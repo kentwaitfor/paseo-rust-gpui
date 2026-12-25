@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +31,19 @@ async function program(provider: string): Promise<number> {
   return Number((await readFile(pids, "utf8")).trim().split("\n").at(-1));
 }
 
+/** Until the system has ended a program. On a busy machine that can take longer than the waits below. */
+async function ended(pid: number): Promise<void> {
+  const isThere = () => {
+    try {
+      const state = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" });
+      return !state.trim().startsWith("Z");
+    } catch {
+      return false;
+    }
+  };
+  while (isThere()) await delay(1);
+}
+
 // The daemon needs a moment to clean up after a program. The user does not have to wait for that.
 test.each(["codex", "echo"])(
   "a message right after the program of %s was killed gets its answer",
@@ -42,6 +56,7 @@ test.each(["codex", "echo"])(
     for (const [index, wait] of [3, 6, 10].entries()) {
       const killed = await program(provider);
       process.kill(killed, "SIGKILL");
+      await ended(killed);
       await delay(wait);
       await client.sendMessage(id, `Message ${index + 1}`);
       expect(await client.waitForFinish(id, 15_000)).toMatchObject({ status: "idle", error: null });

@@ -213,6 +213,9 @@ async fn refresh(daemon: &Daemon, request: CheckoutRefreshRequest) -> CheckoutRe
     daemon.workspaces.read_again(&request.cwd).await;
     let folder = daemon.workspaces.absolute(&request.cwd);
     let state = daemon.workspaces.repository(&folder).await;
+    if let Ok(Some(state)) = &state {
+        daemon.diffs.read_again(&state.root);
+    }
     let error = match state {
         Err(error) => Some(unknown(&error)),
         Ok(_) if !Path::new(&folder).exists() => Some(unknown(&Failure::NotStarted)),

@@ -62,6 +62,9 @@ export async function worldFolder(label: string): Promise<string> {
 /** Logs, locks, sockets and process records. They exist only for the running process. */
 const RUNTIME_FILES = /\.log(\.\d+)?$|\.(db-wal|db-shm|pid|sock|lock)$|^(run|terminal-worker)\//;
 
+/** Paseo writes a file under such a name first, and then gives it its own. */
+const UNFINISHED = /\.\d+(\.\d+)?\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
+
 /** One daemon, its empty home, a fixed git repository and the recorder in front of it. */
 export class World {
   readonly root: string;
@@ -151,7 +154,7 @@ export class World {
       worktrees,
       status: (await git(this.repo, "status", "--porcelain")).split("\n").filter(Boolean),
       repoFiles: await fileHashes(this.repo, [".git"]),
-      paseoHome: (await fileNames(path.join(this.root, "home", ".paseo"))).filter(
+      paseoHome: (await finishedFileNames(path.join(this.root, "home", ".paseo"))).filter(
         (name) => !RUNTIME_FILES.test(name),
       ),
     };
@@ -171,6 +174,22 @@ async function fileNames(root: string, skip: string[] = []): Promise<string[]> {
   };
   await walk(root);
   return names.sort();
+}
+
+/**
+ * The files in a folder, listed once more if one of them was just being written. If it is still unfinished
+ * then, it was left behind and stays in the list.
+ */
+export async function finishedFileNames(root: string, waitMs = 1_000): Promise<string[]> {
+  let names = await fileNames(root);
+  for (let round = 0; round < 10; round++) {
+    const unfinished = names.filter((name) => UNFINISHED.test(name));
+    if (unfinished.length === 0) break;
+    await delay(waitMs);
+    names = await fileNames(root);
+    if (unfinished.some((name) => names.includes(name))) break;
+  }
+  return names;
 }
 
 async function fileHashes(root: string, skip: string[]): Promise<Record<string, string>> {

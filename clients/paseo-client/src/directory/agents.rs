@@ -48,6 +48,24 @@ impl Agents {
         self.0.values().map(|agent| &**agent)
     }
 
+    pub(super) fn all(&self) -> &BTreeMap<String, Arc<Agent>> {
+        &self.0
+    }
+
+    pub(super) fn of(agents: impl IntoIterator<Item = Agent>) -> Self {
+        let agents = agents.into_iter();
+        let all = agents.map(|agent| (agent.said.id.clone(), Arc::new(agent)));
+        Self(Arc::new(all.collect()))
+    }
+
+    /// Adds those that are not here yet.
+    pub(super) fn add_missing(&mut self, others: &Self) {
+        let own = Arc::make_mut(&mut self.0);
+        for (id, agent) in &*others.0 {
+            own.entry(id.clone()).or_insert_with(|| agent.clone());
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.0 = Arc::default();
     }

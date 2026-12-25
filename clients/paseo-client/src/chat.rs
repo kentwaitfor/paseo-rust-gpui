@@ -4,6 +4,7 @@
 //! piece, and as pages of finished rows. [`Chat`] makes the same rows of both, and notices when it
 //! missed something.
 
+mod kept;
 mod live;
 mod metrics;
 mod page;
@@ -15,6 +16,7 @@ mod tasks;
 mod text;
 mod tool_call;
 
+pub use kept::{KeptChat, KeptStretch};
 pub use live::{Heard, Live, LiveEvent};
 pub use metrics::starts_turn;
 pub use page::{Page, PageContext, Running, Taken};
