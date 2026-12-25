@@ -14,6 +14,7 @@ use super::face::{Face, FaceKind, Fonts};
 use super::passage::{
     Builder, Frame, Look, Margin, Object, ObjectKind, Passage, Setting, Side, Spaces,
 };
+use super::picture::{Picture, Pictures};
 use super::style::{
     CHECKBOX, CODE_PADDING, CODE_RADIUS, GLYPH_INSET, ITEM_GAP, LIST_INDENT, QUOTE_EDGE,
     QUOTE_INDENT, QUOTE_PADDING, Style,
@@ -43,7 +44,7 @@ pub(crate) enum Content {
     Table(Box<Table>),
     /// A picture of its own. The number says which one it is of the document.
     Picture(usize),
-    Video(usize),
+    Video,
 }
 
 #[derive(Debug, Clone)]
@@ -102,7 +103,8 @@ pub(crate) struct Table {
 #[derive(Debug, Clone)]
 pub(crate) struct Row {
     pub surface: Hsla,
-    pub cells: Vec<Text>,
+    /// What is in each: text, and perhaps pictures between.
+    pub cells: Vec<Vec<Block>>,
 }
 
 /// A place to go to.
@@ -131,10 +133,14 @@ impl Link {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Picture {
-    pub target: Target,
+pub(crate) struct Figure {
+    /// Where it is, as somebody wrote it.
+    pub source: String,
     pub description: String,
     pub link: Option<usize>,
+    pub origin: Spot,
+    /// How wide it is if it is one high.
+    pub aspect: f32,
 }
 
 /// A whole document.
@@ -142,7 +148,7 @@ pub(crate) struct Picture {
 pub(crate) struct Blocks {
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
-    pub pictures: Vec<Picture>,
+    pub figures: Vec<Figure>,
 }
 
 /// Where a node is.
@@ -165,19 +171,24 @@ struct Inside {
 struct Reader<'a> {
     style: &'a Style,
     fonts: &'a Fonts<'a>,
+    pictures: &'a Pictures,
     found: Blocks,
     /// The next leaf of the tree. See [`Node::is_leaf`].
     leaf: usize,
     quotes: usize,
+    /// The pictures that ended the text before them, if pictures do so here.
+    breaks: Option<Vec<(Builder, usize)>>,
 }
 
-pub(crate) fn read(document: &Node, style: &Style, fonts: &Fonts) -> Blocks {
+pub(crate) fn read(document: &Node, style: &Style, fonts: &Fonts, pictures: &Pictures) -> Blocks {
     let mut reader = Reader {
         style,
         fonts,
+        pictures,
         found: Blocks::default(),
         leaf: 0,
         quotes: 0,
+        breaks: None,
     };
     let count = document.children.len();
     let mut blocks = Vec::with_capacity(count);
@@ -212,7 +223,7 @@ impl Reader<'_> {
         let below = self.below(inside);
         let content = match &node.kind {
             Kind::Paragraph { .. } => return self.paragraph(node, inside),
-            Kind::Heading { level } => self.heading(node, *level),
+            Kind::Heading { level } => self.heading(node, *level, inside),
             Kind::Quote => Content::Group(Box::new(self.quote(node, inside))),
             Kind::Admonition(kind) => {
                 Content::Group(Box::new(self.admonition(node, *kind, inside)))
@@ -232,17 +243,10 @@ impl Reader<'_> {
                 self.origin();
                 Content::Rule(self.style.border)
             }
-            Kind::Table { columns } => Content::Table(Box::new(self.table(node, *columns))),
-            Kind::Video { url } => {
+            Kind::Table { columns } => Content::Table(Box::new(self.table(node, *columns, inside))),
+            Kind::Video { .. } => {
                 self.origin();
-                Content::Video(self.picture(
-                    Target {
-                        url: url.clone(),
-                        title: None,
-                    },
-                    node,
-                    None,
-                ))
+                Content::Video
             }
             Kind::DisplayMath => self.formula(node),
             // Text without a paragraph: a line break between the blocks of an item.
@@ -298,27 +302,67 @@ impl Reader<'_> {
     /// Pictures that are alone in their paragraph are as wide as they can be.
     fn pictures(&mut self, node: &Node, inside: Inside) -> Vec<Block> {
         let below = self.below(inside);
-        let mut blocks = Vec::new();
-        for mut child in &node.children {
+        let mut pictures = Vec::new();
+        let count = node.children.len();
+        for (at, mut child) in node.children.iter().enumerate() {
+            let below = if at + 1 == count {
+                below
+            } else {
+                self.style.gap
+            };
             let mut link = None;
             while let Kind::Link(target) = &child.kind {
                 link = Some(self.link(child, target.clone(), false));
                 child = &child.children[0];
             }
             if let Kind::Image(target) = &child.kind {
-                self.origin();
-                let picture = self.picture(target.clone(), child, link);
-                blocks.push(Block {
-                    above: 0.,
-                    below,
-                    content: Content::Picture(picture),
-                });
+                let figure = self.figure(target, child, link);
+                pictures.push(picture_block(figure, below));
             }
         }
+        let is_single =
+            matches!(node.children.as_slice(), [only] if !matches!(only.kind, Kind::Link(_)));
+        if is_single || inside.parent == Parent::Item {
+            return pictures;
+        }
+        vec![Block {
+            above: 0.,
+            below,
+            content: grouped(pictures),
+        }]
+    }
+
+    /// Text in which pictures are blocks, because the original forgets to put them in its lines.
+    fn broken(&mut self, node: &Node, look: Look, setting: Setting, inside: Inside) -> Vec<Block> {
+        let below = self.below(inside);
+        let mut builder = Builder::new(Spaces::Collapse);
+        let outer = self.breaks.replace(Vec::new());
+        self.children(node, look, &mut builder);
+        let breaks = std::mem::replace(&mut self.breaks, outer).unwrap_or_default();
+        let is_whole = breaks.is_empty();
+        let mut blocks = Vec::with_capacity(2 * breaks.len() + 1);
+        let text = |builder: Builder, blocks: &mut Vec<Block>| {
+            if !builder.is_empty() || is_whole {
+                let passage = builder.shape(self.fonts).into();
+                blocks.push(Block {
+                    above: 0.,
+                    below: 0.,
+                    content: Content::Text(Box::new(Text { passage, setting })),
+                });
+            }
+        };
+        let count = breaks.len();
+        for (at, (before, figure)) in breaks.into_iter().enumerate() {
+            text(before, &mut blocks);
+            let is_last = at + 1 == count && builder.is_empty();
+            let below = if is_last { below } else { self.style.gap };
+            blocks.push(picture_block(figure, below));
+        }
+        text(builder, &mut blocks);
         blocks
     }
 
-    fn heading(&mut self, node: &Node, level: u8) -> Content {
+    fn heading(&mut self, node: &Node, level: u8, inside: Inside) -> Content {
         let (size, line_height) = self.style.heading(level);
         let face = Face {
             size,
@@ -330,23 +374,17 @@ impl Reader<'_> {
         } else {
             self.style.text
         };
-        let mut builder = Builder::new(Spaces::Collapse);
-        self.children(
-            node,
-            Look {
-                face,
-                color,
-                ..self.style.look()
-            },
-            &mut builder,
-        );
+        let look = Look {
+            face,
+            color,
+            ..self.style.look()
+        };
         let setting = Setting {
             face,
             line_height: Some(line_height),
             side: Side::Left,
         };
-        let passage = builder.shape(self.fonts).into();
-        Content::Text(Box::new(Text { passage, setting }))
+        grouped(self.broken(node, look, setting, inside))
     }
 
     /// The blocks in a quote or an admonition.
@@ -530,7 +568,16 @@ impl Reader<'_> {
             children.push(self.text(lead, 0., 0.));
         }
         for (at, child) in rest {
-            children.extend(self.block(child, inside_at(at)));
+            let mut blocks = self.block(child, inside_at(at));
+            // A paragraph with several pictures is apart from what is before it.
+            if at > 0
+                && matches!(child.kind, Kind::Paragraph { .. })
+                && child.children.len() > 1
+                && let Some(first) = blocks.first_mut()
+            {
+                first.above = ITEM_GAP;
+            }
+            children.extend(blocks);
         }
         Group {
             children,
@@ -622,9 +669,11 @@ impl Reader<'_> {
         }))
     }
 
-    fn table(&mut self, node: &Node, columns: usize) -> Table {
+    fn table(&mut self, node: &Node, columns: usize, inside: Inside) -> Table {
         let style = self.style;
         let mut rows = Vec::new();
+        let all_rows = node.children.iter().flat_map(|part| &part.children);
+        let mut cells_left: usize = all_rows.map(|row| row.children.len()).sum();
         for part in &node.children {
             let is_head = part.kind == Kind::TableHead;
             for (at, row) in part.children.iter().enumerate() {
@@ -636,7 +685,12 @@ impl Reader<'_> {
                 let cells = row
                     .children
                     .iter()
-                    .map(|cell| self.cell(cell, is_head))
+                    .map(|cell| {
+                        // Only the very last cell can end the document.
+                        cells_left -= 1;
+                        let is_last = inside.is_last && cells_left == 0;
+                        self.cell(cell, is_head, Inside { is_last, ..inside })
+                    })
                     .collect();
                 rows.push(Row { surface, cells });
             }
@@ -648,14 +702,12 @@ impl Reader<'_> {
         }
     }
 
-    fn cell(&mut self, node: &Node, is_head: bool) -> Text {
+    fn cell(&mut self, node: &Node, is_head: bool, inside: Inside) -> Vec<Block> {
         let mut look = self.style.look();
         look.face.is_bold = is_head;
         if is_head {
             look.color = self.style.foreground;
         }
-        let mut builder = Builder::new(Spaces::Collapse);
-        self.children(node, look, &mut builder);
         let side = match node.kind {
             Kind::Cell {
                 align: Align::Center,
@@ -667,14 +719,12 @@ impl Reader<'_> {
             } => Side::Right,
             _ => Side::Left,
         };
-        Text {
-            passage: builder.shape(self.fonts).into(),
-            setting: Setting {
-                face: look.face,
-                side,
-                ..self.setting()
-            },
-        }
+        let setting = Setting {
+            face: look.face,
+            side,
+            ..self.setting()
+        };
+        self.broken(node, look, setting, inside)
     }
 
     fn children(&mut self, node: &Node, look: Look, builder: &mut Builder) {
@@ -735,13 +785,17 @@ impl Reader<'_> {
                 self.linked(node, target, true, look, builder);
             }
             Kind::Image(target) => {
-                let origin = self.origin();
-                let picture = self.picture(target.clone(), node, look.link);
+                let figure = self.figure(target, node, look.link);
+                if let Some(breaks) = &mut self.breaks {
+                    let before = std::mem::replace(builder, Builder::new(Spaces::Collapse));
+                    breaks.push((before, figure));
+                    return;
+                }
+                let Figure { origin, aspect, .. } = self.found.figures[figure];
                 let size = style.line_height();
                 let object = Object {
-                    kind: ObjectKind::Picture(picture),
-                    // Its own once it is known.
-                    width: 0.,
+                    kind: ObjectKind::Picture(figure),
+                    width: size * aspect,
                     height: size,
                     margin: Margin::default(),
                 };
@@ -784,14 +838,17 @@ impl Reader<'_> {
         self.found.links.len() - 1
     }
 
-    fn picture(&mut self, target: Target, node: &Node, link: Option<usize>) -> usize {
-        let description = node.text().trim().to_owned();
-        self.found.pictures.push(Picture {
-            target,
-            description,
+    fn figure(&mut self, target: &Target, node: &Node, link: Option<usize>) -> usize {
+        let origin = self.origin();
+        let picture = self.pictures.get(&target.url);
+        self.found.figures.push(Figure {
+            aspect: picture.map_or(1., Picture::aspect),
+            source: target.url.clone(),
+            description: node.text().trim().to_owned(),
             link,
+            origin,
         });
-        self.found.pictures.len() - 1
+        self.found.figures.len() - 1
     }
 }
 
@@ -816,6 +873,30 @@ fn checkbox(is_checked: bool) -> Object {
             above: 3.,
             below: 3.,
         },
+    }
+}
+
+fn grouped(mut blocks: Vec<Block>) -> Content {
+    if let [
+        Block {
+            content: Content::Text(_),
+            ..
+        },
+    ] = blocks.as_slice()
+    {
+        return blocks.remove(0).content;
+    }
+    Content::Group(Box::new(Group {
+        children: blocks,
+        ..Group::default()
+    }))
+}
+
+fn picture_block(figure: usize, below: f32) -> Block {
+    Block {
+        above: 0.,
+        below,
+        content: Content::Picture(figure),
     }
 }
 
