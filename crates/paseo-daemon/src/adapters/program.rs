@@ -320,6 +320,11 @@ impl Program {
         reply.wait(limit).await
     }
 
+    /// Whether somebody waits for an answer of the program.
+    pub fn is_asked(&self) -> bool {
+        self.replies.are_expected()
+    }
+
     /// Ends the program's input, which makes it save and end. After `limit` it is ended by force.
     pub async fn close(&self, limit: Duration) {
         let group = Arc::clone(&self.group);

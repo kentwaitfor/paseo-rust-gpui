@@ -32,6 +32,7 @@ mod tabs;
 #[cfg(test)]
 mod testing;
 mod workspace;
+pub mod worktree_setup;
 
 pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity, archives_with_tab};

@@ -36,12 +36,17 @@ pub enum Scheme {
     Dark,
 }
 
+/// The width of a chat as long as nobody chose another one.
+const CONTENT_WIDTH: Pixels = px(820.);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     pub scheme: Scheme,
     pub colors: Colors,
     pub shadows: Shadows,
     pub font_sizes: FontSizes,
+    /// The widest that a chat and what stands with it get. See [`set_content_width`].
+    pub content_width: Pixels,
 }
 
 /// The names are Paseo's.
@@ -618,6 +623,7 @@ impl ThemeName {
             colors: picks.colors(),
             shadows: picks.scheme.shadows(),
             font_sizes: FontSizes::default(),
+            content_width: CONTENT_WIDTH,
         }
     }
 }
@@ -721,9 +727,10 @@ pub(crate) fn follow_system(window: &Window, cx: &mut App) {
     if name != active.name {
         let active = cx.global_mut::<Active>();
         active.name = name;
-        let font_sizes = active.theme.font_sizes;
+        let (font_sizes, content_width) = (active.theme.font_sizes, active.theme.content_width);
         active.theme = Theme {
             font_sizes,
+            content_width,
             ..name.theme()
         };
         cx.refresh_windows();
@@ -734,6 +741,15 @@ pub(crate) fn follow_system(window: &Window, cx: &mut App) {
 pub fn set_font_sizes(sizes: FontSizes, cx: &mut App) {
     if cx.theme().font_sizes != sizes {
         cx.global_mut::<Active>().theme.font_sizes = sizes;
+        cx.refresh_windows();
+    }
+}
+
+/// Nothing means all the space there is. It stays when the theme changes.
+pub fn set_content_width(most: Option<Pixels>, cx: &mut App) {
+    let width = most.unwrap_or(Pixels::MAX);
+    if cx.theme().content_width != width {
+        cx.global_mut::<Active>().theme.content_width = width;
         cx.refresh_windows();
     }
 }
