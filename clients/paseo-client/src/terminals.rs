@@ -168,16 +168,21 @@ impl Terminals {
 
     /// Asks for all lists again that somebody looks at.
     pub fn refresh(&mut self, now: Moment, connection: &mut Connection) {
-        for place in self.watched.keys() {
-            let asked = ListTerminalsRequest {
-                r#type: Default::default(),
-                cwd: Some(place.folder.clone()),
-                workspace_id: Some(place.workspace.clone()),
-                request_id: String::new(),
-            };
-            let question = connection.ask(now, asked);
-            self.questions.insert(question, place.clone());
+        let places: Vec<_> = self.watched.keys().cloned().collect();
+        for place in places {
+            self.ask(now, connection, place);
         }
+    }
+
+    fn ask(&mut self, now: Moment, connection: &mut Connection, place: Place) {
+        let asked = ListTerminalsRequest {
+            r#type: Default::default(),
+            cwd: Some(place.folder.clone()),
+            workspace_id: Some(place.workspace.clone()),
+            request_id: String::new(),
+        };
+        let question = connection.ask(now, asked);
+        self.questions.insert(question, place);
     }
 
     /// Takes what is for the lists, and gives back everything else.
@@ -218,23 +223,32 @@ impl Terminals {
                 if let Some(watched) = self.watched.get_mut(&place) {
                     watched.subscription = None;
                 }
-                self.change(&place, |list| {
-                    if list.progress != Progress::Ready {
-                        list.progress = Progress::Failed(failure);
-                    }
-                });
+                // Paseo's app gets the list separately, so it has one here too.
+                self.ask(now, connection, place);
                 None
             }
             Effect::Answer(id, answer) => {
                 let Some(place) = self.questions.remove(&id) else {
                     return Some(Effect::Answer(id, answer));
                 };
-                // Without an answer, the list stays as it is until the daemon tells more.
-                if let Ok(message) = answer
-                    && let SessionOutboundMessage::ListTerminalsResponse(answer) = &*message
-                {
-                    let terminals = answer.payload.terminals.iter();
-                    self.take(&place, terminals.map(Into::into).collect());
+                match answer {
+                    Ok(message) => {
+                        if let SessionOutboundMessage::ListTerminalsResponse(answer) = &*message {
+                            let terminals = answer.payload.terminals.iter();
+                            self.take(&place, terminals.map(Into::into).collect());
+                        }
+                    }
+                    // The list stays as it is if the daemon tells more, or told something before.
+                    Err(failure) => {
+                        let watched = self.watched.get(&place);
+                        if watched.is_none_or(|watched| watched.subscription.is_none()) {
+                            self.change(&place, |list| {
+                                if list.progress != Progress::Ready {
+                                    list.progress = Progress::Failed(failure);
+                                }
+                            });
+                        }
+                    }
                 }
                 None
             }
