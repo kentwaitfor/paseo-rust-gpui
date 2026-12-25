@@ -446,6 +446,13 @@ pub trait Handle: Send + Sync {
     /// Stops the turn. [`What::Ended`] follows. A turn that is already over is not an error.
     fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>>;
 
+    /// Ends the whole program, because it does not react to [`Handle::interrupt`], which nobody waits
+    /// for any more. [`What::Ended`] follows, and the next message opens the conversation again.
+    /// `None` if the provider has no such way.
+    fn end_program<'a>(&'a self, _turn: &'a str) -> Option<BoxFuture<'a, ()>> {
+        None
+    }
+
     /// Passes on the user's answer. [`What::Answered`] follows. If the agent needs a new turn for
     /// what the user allowed, this returns what to begin it with.
     fn answer<'a>(

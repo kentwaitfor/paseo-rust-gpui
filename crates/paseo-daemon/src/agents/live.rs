@@ -22,7 +22,7 @@ use paseo_core::agents::{
 };
 use paseo_core::timeline::{Difference, Entry, Grouping, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
-use tokio::sync::{Mutex, MutexGuard, mpsc, oneshot, watch};
+use tokio::sync::{Mutex, MutexGuard, Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -50,6 +50,9 @@ const STOP_ANSWER_LIMIT: Duration = Duration::from_secs(30);
 /// How long the end of a turn may take after that. A turn that the provider stopped then counts
 /// as over.
 const STOP_LIMIT: Duration = Duration::from_secs(2);
+
+/// A Stop ends the provider's program if the one before is at least this old and still waits.
+const PATIENCE: Duration = Duration::from_secs(2);
 
 /// Counts the conversations of all agents.
 static OPENED: AtomicU64 = AtomicU64::new(0);
@@ -81,6 +84,18 @@ pub struct Live {
     /// Opens the conversation anew. Whoever asks for that meanwhile waits for the same work.
     refreshing: StdMutex<Option<Refreshing>>,
     written: watch::Receiver<Written>,
+    /// The latest Stop of the user.
+    stop: StdMutex<Option<Stop>>,
+}
+
+/// A Stop of the user, for a provider whose program can be ended.
+struct Stop {
+    turn: String,
+    since: Instant,
+    /// Told to end the program.
+    force: Arc<Notify>,
+    /// How it went. The other end is gone as soon as nobody works on it.
+    outcome: watch::Receiver<Option<Result<(), AgentError>>>,
 }
 
 /// Told when the follower waits. It goes on when the other end is gone.
@@ -115,6 +130,8 @@ pub struct State {
     /// The turn that the provider has not taken yet, and since when it runs. Clients do not hear
     /// of one that cannot start, only of its failure, as in Paseo.
     starting: Option<Starting>,
+    /// The turn that somebody stopped last.
+    stopped: Option<String>,
     /// The agent is about to move to another provider.
     moving: bool,
     /// The last turn began with news about an agent that this one follows.
@@ -203,6 +220,7 @@ impl Live {
                 told: None,
                 settled: HashSet::new(),
                 starting: None,
+                stopped: None,
                 moving: false,
                 has_news: false,
                 unheard: None,
@@ -224,6 +242,7 @@ impl Live {
             saver: StdMutex::new(Some(saver)),
             refreshing: StdMutex::default(),
             written,
+            stop: StdMutex::default(),
         }
     }
 
@@ -582,7 +601,7 @@ impl Live {
             state.leaves(End::Archived, by)
         };
         // The provider ends with its conversation, so this only makes the end a better one.
-        if let Err(error) = self.cancel("stop").await {
+        if let Err(error) = self.cancel().await {
             tracing::warn!(%error, "an agent was archived in the middle of a turn");
         }
         let _lane = self.alone().await;
@@ -626,7 +645,9 @@ impl Live {
     }
 
     async fn refresh_alone(self: &Arc<Self>) -> Result<Refreshed, AgentError> {
-        self.cancel("reload").await?;
+        if let Some(turn) = self.hold_all().await {
+            self.stop(&turn, "reload").await?;
+        }
         let _lane = self.alone().await;
         self.bring_back(|_| {}).await?;
         let agent = self.state.lock().await.agent.clone();
@@ -1508,18 +1529,16 @@ impl Live {
             Ok::<_, AgentError>(())
         };
         if let Err(error) = given.await {
-            self.state.lock().await.reject(&turn);
-            let error_text = error.to_string();
-            self.end(
-                &turn,
-                Outcome::Failed {
-                    error: error_text,
-                    code: None,
-                    details: None,
-                },
-            )
-            .await;
-            return Err(error);
+            let (outcome, canceled) = {
+                let mut state = self.state.lock().await;
+                state.reject(&turn);
+                let outcome = state.failure(&turn, error.to_string());
+                let is_canceled = matches!(outcome, Outcome::Canceled { .. });
+                let canceled = || AgentError::NotDelivered(state.agent.id.clone());
+                (outcome, is_canceled.then(canceled))
+            };
+            self.end(&turn, outcome).await;
+            return Err(canceled.unwrap_or(error));
         }
         for message in messages {
             self.note_completed(message).await;
@@ -1536,28 +1555,96 @@ impl Live {
         Ok(handle.stop_work(id).await?)
     }
 
-    /// Stops what the agent does. Messages that wait stay where they are until the next one.
-    /// `action` is what this is for.
-    pub async fn cancel(&self, action: &'static str) -> Result<(), AgentError> {
-        let turn = {
-            let mut state = self.state.lock().await;
-            state.hold();
-            state.agent.turn().map(|turn| turn.id.clone())
-        };
-        match turn {
-            Some(turn) => self.stop(&turn, action).await,
+    /// Stops what the agent does, as the user wants. Messages that wait stay where they are until
+    /// the next one.
+    pub async fn cancel(&self) -> Result<(), AgentError> {
+        match self.hold_all().await {
+            Some(turn) => self.stop_by_user(&turn).await,
             None => Ok(()),
         }
     }
 
+    /// Keeps the messages that wait. Returns the turn that runs.
+    async fn hold_all(&self) -> Option<String> {
+        let mut state = self.state.lock().await;
+        state.hold();
+        state.agent.turn().map(|turn| turn.id.clone())
+    }
+
+    /// What the user's Stop does. The second one, or one after a Stop that did not work, ends the
+    /// provider's program.
+    async fn stop_by_user(&self, turn: &str) -> Result<(), AgentError> {
+        let handle = self.handle();
+        if handle.is_none_or(|handle| handle.end_program(turn).is_none()) {
+            return self.stop(turn, "stop").await;
+        }
+        let force = Arc::new(Notify::new());
+        let (tell, outcome) = watch::channel(None);
+        let earlier = {
+            let mut stop = lock(&self.stop);
+            let before = stop.as_ref().filter(|stop| stop.turn == turn);
+            match before.filter(|before| before.outcome.has_changed().is_ok()) {
+                Some(running) => {
+                    if running.since.elapsed() >= PATIENCE {
+                        running.force.notify_one();
+                    }
+                    Some(running.outcome.clone())
+                }
+                None => {
+                    if before.is_some_and(|before| matches!(*before.outcome.borrow(), Some(Err(_))))
+                    {
+                        force.notify_one();
+                    }
+                    *stop = Some(Stop {
+                        turn: turn.into(),
+                        since: Instant::now(),
+                        force: Arc::clone(&force),
+                        outcome,
+                    });
+                    None
+                }
+            }
+        };
+        if let Some(mut earlier) = earlier {
+            let outcome = earlier.wait_for(Option::is_some).await;
+            return outcome
+                .ok()
+                .and_then(|outcome| outcome.clone())
+                .unwrap_or(Ok(()));
+        }
+        let stopped = self.stop_or_force(turn, "stop", &force).await;
+        tell.send_replace(Some(stopped.clone()));
+        stopped
+    }
+
     async fn stop(&self, turn: &str, action: &'static str) -> Result<(), AgentError> {
+        self.stop_or_force(turn, action, &Notify::new()).await
+    }
+
+    /// When `force` is told, this ends the provider's program instead of waiting for its answer.
+    async fn stop_or_force(
+        &self,
+        turn: &str,
+        action: &'static str,
+        force: &Notify,
+    ) -> Result<(), AgentError> {
         let mut changed = self.changed.subscribe();
+        self.state.lock().await.stopped = Some(turn.into());
         let refused = match self.handle() {
             Some(handle) => {
-                let asked = tokio::time::timeout(STOP_ANSWER_LIMIT, handle.interrupt(turn)).await;
-                match asked {
-                    Ok(answer) => answer.err().map(|error| error.to_string()),
-                    Err(_) => Some("no answer in time".into()),
+                let asked = tokio::time::timeout(STOP_ANSWER_LIMIT, handle.interrupt(turn));
+                tokio::select! {
+                    biased;
+                    () = force.notified() => {
+                        if let Some(ending) = handle.end_program(turn) {
+                            ending.await;
+                        }
+                        None
+                    }
+                    asked = asked => match asked {
+                        Ok(answer) => answer.err().map(|error| error.to_string()),
+                        Err(_) => Some("no answer in time".into()),
+                    },
                 }
             }
             None => None,
@@ -1569,7 +1656,9 @@ impl Live {
         if tokio::time::timeout(STOP_LIMIT, over).await.is_err() {
             if let Some(error) = refused {
                 tracing::warn!(turn, error, "the provider refused to stop the turn");
-                let agent = self.state.lock().await.agent.id.clone();
+                let mut state = self.state.lock().await;
+                state.stopped = None;
+                let agent = state.agent.id.clone();
                 return Err(AgentError::StillRunning { agent, action });
             }
             tracing::warn!(turn, "the provider did not stop the turn in time");
@@ -1889,15 +1978,8 @@ impl Live {
             state.hold();
         }
         if let Some(turn) = state.agent.turn().map(|turn| turn.id.clone()) {
-            let error = "The provider stopped before it finished".into();
-            state.end(
-                &turn,
-                Outcome::Failed {
-                    error,
-                    code: None,
-                    details: None,
-                },
-            );
+            let outcome = state.failure(&turn, "The provider stopped before it finished".into());
+            state.end(&turn, outcome);
         }
         self.changed.send_replace(());
     }
@@ -1981,6 +2063,20 @@ async fn wait_until(due: Option<Instant>) {
 }
 
 impl State {
+    /// How a turn ended that did not get to its end. If somebody stopped it, this is no failure.
+    fn failure(&self, turn: &str, error: String) -> Outcome {
+        match self.stopped.as_deref() == Some(turn) {
+            true => Outcome::Canceled {
+                reason: "interrupted".into(),
+            },
+            false => Outcome::Failed {
+                error,
+                code: None,
+                details: None,
+            },
+        }
+    }
+
     /// The conversation, read from the disk at the first time.
     pub fn history(&mut self) -> Result<&mut Conversation, AgentError> {
         let history = match self.history.take() {

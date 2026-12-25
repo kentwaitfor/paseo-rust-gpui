@@ -132,6 +132,8 @@ pub enum AgentError {
         "Cannot {action} agent {agent} because its active run cancellation was not acknowledged"
     )]
     StillRunning { agent: String, action: &'static str },
+    #[error("Agent {0} run was canceled before its turn started; its prompt was not delivered")]
+    NotDelivered(String),
     #[error(
         "toolPolicy preapproval '{server}.{tool}' requires MCP server '{server}' in the same agent request"
     )]
@@ -805,7 +807,7 @@ impl Agents {
 
     /// Stops the running turn, if there is one.
     pub async fn cancel(&self, id: &str) -> Result<(), AgentError> {
-        self.find(id).await?.cancel("stop").await
+        self.find(id).await?.cancel().await
     }
 
     /// Goes back to before a message. `by` is the client that asked for it.
