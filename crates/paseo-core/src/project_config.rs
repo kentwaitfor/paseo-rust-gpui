@@ -1,5 +1,7 @@
 //! What a project's `paseo.json` may hold, by Paseo's own rules.
 
+use std::time::Duration;
+
 use serde_json::{Map, Value, json};
 
 /// The file is small on purpose. In bytes.
@@ -48,8 +50,19 @@ pub fn setup(config: &Value) -> Vec<String> {
     commands(config["worktree"].get("setup"))
 }
 
+/// The commands that clean up before a worktree is deleted.
+pub fn teardown(config: &Value) -> Vec<String> {
+    commands(config["worktree"].get("teardown"))
+}
+
+/// How long all of [`teardown`] may take together.
+pub fn teardown_limit(config: &Value) -> Duration {
+    let chosen = config["worktree"]["teardownTimeoutMs"].as_u64();
+    Duration::from_millis(chosen.unwrap_or(60_000))
+}
+
 /// JavaScript writes 1.0 as 1.
-fn whole_numbers(value: &mut Value) {
+pub fn whole_numbers(value: &mut Value) {
     match value {
         Value::Number(number) => {
             let whole = number.as_f64().filter(|_| number.is_f64());

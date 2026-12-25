@@ -5,6 +5,7 @@ mod branches;
 mod changes;
 mod commits;
 mod config;
+mod heads;
 mod making;
 mod metadata;
 mod note;
@@ -13,18 +14,23 @@ mod push;
 mod refs;
 mod stashes;
 mod status;
+pub mod wording;
 mod worktrees;
 
 pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
 pub use changes::{Entry, NotCounted};
 pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
+pub use heads::{Head, head};
 pub use making::{Wanted, folder_name, free_name};
 pub use metadata::{Followed, SILENT};
-pub use note::{NOTE, note};
+pub use note::{NOTE, Note};
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
-pub use refs::{BadStart, Base, BaseBranch, Compared, From, Named, Refs, Start, Update};
+pub use refs::{
+    BadStart, Base, BaseBranch, Basis, Compared, From, Named, OtherBase, Refs, Start, Update,
+    is_apart,
+};
 pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
 pub use worktrees::Worktree;
