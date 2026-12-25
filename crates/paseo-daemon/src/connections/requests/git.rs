@@ -29,8 +29,8 @@ pub use worktrees::source as worktree;
 
 use super::{Reply, unless_missing};
 use crate::adapters::git::{self, Report};
-use crate::connections::Daemon;
 use crate::connections::outbox::Outbox;
+use crate::connections::{Daemon, worktree_archives};
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -56,6 +56,11 @@ pub async fn answer(
         Request::PaseoWorktreeListRequest(request) => {
             SessionOutboundMessage::PaseoWorktreeListResponse(Box::new(
                 worktrees::list(daemon, *request).await,
+            ))
+        }
+        Request::PaseoWorktreeArchiveRequest(request) => {
+            SessionOutboundMessage::PaseoWorktreeArchiveResponse(Box::new(
+                worktree_archives::archive(daemon, *request, outbox).await,
             ))
         }
         Request::CreatePaseoWorktreeRequest(request) => {

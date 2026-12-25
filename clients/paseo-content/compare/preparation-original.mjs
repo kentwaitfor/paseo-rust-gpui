@@ -73,11 +73,12 @@ function forgeReferences(sigils) {
 export async function originalPreparation(checkout, packages = checkout) {
   const load = findSources(path.resolve(checkout), path.resolve(packages));
   const markdown = "app/src/components/markdown";
-  const [math, html, source, streaming, links, preview, assistant, { recognizeTextLinks }] = await Promise.all([
+  const [math, html, source, streaming, reveal, links, preview, assistant, { recognizeTextLinks }] = await Promise.all([
     load(`${markdown}/math`),
     load(`${markdown}/html`),
     load(`${markdown}/source`),
     load(`${markdown}/streaming`),
+    load("app/src/agent-stream/text-reveal"),
     load("app/src/assistant-file-links/parse"),
     load(`${markdown}/image-source`),
     load("app/src/utils/assistant-image-source"),
@@ -148,6 +149,33 @@ export async function originalPreparation(checkout, packages = checkout) {
       const prepared = prepare(text, options);
       const { text: inText, inlineCode } = prepared.linkRecognition;
       return short(recognizeTextLinks(read(render(prepared), "soft"), inText, inlineCode));
+    },
+    // As `useRevealedText` does it, with frames at given times.
+    reveal(text, { lumps }) {
+      const characters = [...text];
+      const shown = [];
+      let state = reveal.beginTextReveal("");
+      let lastFrame = null;
+      let [count, now] = [0, 0];
+      const show = () => shown.push(reveal.visibleRevealedText(state, { streaming: true }));
+      for (const [lump, frames] of lumps) {
+        count += lump;
+        const next = characters.slice(0, count).join("");
+        const isNew = next !== state.target;
+        state = reveal.retargetTextReveal(state, next);
+        if (isNew && reveal.isTextRevealSettled(state)) lastFrame = null;
+        show();
+        for (const wait of frames) {
+          now += wait;
+          const frame = !reveal.isTextRevealSettled(state) && reveal.nextTextRevealFrame(lastFrame, now);
+          if (frame) {
+            lastFrame = frame.frameAtMs;
+            state = reveal.advanceTextReveal(state, frame.elapsedMs);
+          }
+          show();
+        }
+      }
+      return [...shown, text];
     },
     stream(text) {
       const split = streaming.createStreamingMarkdownSplitter();

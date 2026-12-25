@@ -1,4 +1,4 @@
-//! Icons, drawn in one color. They are from Lucide, except for Paseo's own mark.
+//! Icons, drawn in one color. They are from Lucide, except for two of Paseo's own.
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
@@ -7,8 +7,8 @@ use crate::layout::Sizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
-    /// Paseo's own mark, whose lines keep their width.
     Archive,
+    ArchiveRestore,
     ArrowRightLeft,
     Bot,
     Brain,
@@ -16,9 +16,12 @@ pub enum Icon {
     Chain,
     Check,
     ChevronDown,
+    ChevronLeft,
     ChevronRight,
     Circle,
+    CircleAlert,
     CircleCheck,
+    CircleCheckBig,
     CircleDot,
     CircleGauge,
     CircleQuestionMark,
@@ -30,17 +33,31 @@ pub enum Icon {
     Eye,
     EyeOff,
     FileSymlink,
+    Folder,
+    FolderGit2,
     FolderPlus,
     Form,
+    FunnelX,
+    GitMerge,
+    GitPullRequest,
+    GitPullRequestClosed,
+    Globe,
+    HeartPulse,
+    Import,
     Info,
     Link,
     ListFilter,
     MicVocal,
+    Monitor,
+    /// Paseo's own: a folder with gaps in its line.
+    NoProject,
     PanelLeft,
+    /// Paseo's own mark, whose lines keep their width.
     Paseo,
     Pencil,
     Plus,
     QrCode,
+    RotateCcw,
     Scissors,
     Search,
     Server,
@@ -60,6 +77,7 @@ impl Icon {
     const fn file(self) -> &'static str {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
+            Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
             Self::ArrowRightLeft => include_str!("../assets/icons/arrow-right-left.svg"),
             Self::Bot => include_str!("../assets/icons/bot.svg"),
             Self::Brain => include_str!("../assets/icons/brain.svg"),
@@ -67,9 +85,12 @@ impl Icon {
             Self::Chain => include_str!("../assets/icons/link.svg"),
             Self::Check => include_str!("../assets/icons/check.svg"),
             Self::ChevronDown => include_str!("../assets/icons/chevron-down.svg"),
+            Self::ChevronLeft => include_str!("../assets/icons/chevron-left.svg"),
             Self::ChevronRight => include_str!("../assets/icons/chevron-right.svg"),
             Self::Circle => include_str!("../assets/icons/circle.svg"),
+            Self::CircleAlert => include_str!("../assets/icons/circle-alert.svg"),
             Self::CircleCheck => include_str!("../assets/icons/circle-check.svg"),
+            Self::CircleCheckBig => include_str!("../assets/icons/circle-check-big.svg"),
             Self::CircleDot => include_str!("../assets/icons/circle-dot.svg"),
             Self::CircleGauge => include_str!("../assets/icons/circle-gauge.svg"),
             Self::CircleQuestionMark => include_str!("../assets/icons/circle-question-mark.svg"),
@@ -82,16 +103,30 @@ impl Icon {
             Self::EyeOff => include_str!("../assets/icons/eye-off.svg"),
             Self::Form => include_str!("../assets/icons/form.svg"),
             Self::FileSymlink => include_str!("../assets/icons/file-symlink.svg"),
+            Self::Folder => include_str!("../assets/icons/folder.svg"),
+            Self::FolderGit2 => include_str!("../assets/icons/folder-git-2.svg"),
             Self::FolderPlus => include_str!("../assets/icons/folder-plus.svg"),
+            Self::FunnelX => include_str!("../assets/icons/funnel-x.svg"),
+            Self::GitMerge => include_str!("../assets/icons/git-merge.svg"),
+            Self::GitPullRequest => include_str!("../assets/icons/git-pull-request.svg"),
+            Self::GitPullRequestClosed => {
+                include_str!("../assets/icons/git-pull-request-closed.svg")
+            }
+            Self::Globe => include_str!("../assets/icons/globe.svg"),
+            Self::HeartPulse => include_str!("../assets/icons/heart-pulse.svg"),
+            Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Info => include_str!("../assets/icons/info.svg"),
             Self::Link => include_str!("../assets/icons/link-2.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
             Self::MicVocal => include_str!("../assets/icons/mic-vocal.svg"),
+            Self::Monitor => include_str!("../assets/icons/monitor.svg"),
+            Self::NoProject => include_str!("../assets/no-project.svg"),
             Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
             Self::Paseo => include_str!("../assets/paseo.svg"),
             Self::Pencil => include_str!("../assets/icons/pencil.svg"),
             Self::Plus => include_str!("../assets/icons/plus.svg"),
             Self::QrCode => include_str!("../assets/icons/qr-code.svg"),
+            Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),

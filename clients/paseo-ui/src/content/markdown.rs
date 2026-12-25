@@ -15,6 +15,7 @@ use gpui::{
 use paseo_content::links::Tooltip as Said;
 use paseo_content::markdown::copy::{self, Spot};
 use paseo_content::markdown::prepare::{Growth, Options};
+use paseo_content::markdown::reveal::Reveal;
 
 use super::blocks::Copies;
 use super::document::Document;
@@ -77,8 +78,28 @@ pub(crate) struct Hover {
     pub blocks: Vec<bool>,
 }
 
+/// How a growing text is shown bit by bit.
+struct Pace {
+    reveal: Reveal,
+    clock: Box<dyn Fn(&App) -> Duration>,
+    /// Whether the next frame will show more.
+    is_waiting: bool,
+}
+
+impl Pace {
+    fn new(shown: &str, cx: &App) -> Self {
+        let start = cx.background_executor().now();
+        Self {
+            reveal: Reveal::new(shown),
+            clock: Box::new(move |cx| cx.background_executor().now() - start),
+            is_waiting: false,
+        }
+    }
+}
+
 pub struct Markdown {
     document: Rc<RefCell<Document>>,
+    pace: Option<Pace>,
     choices: Choices,
     density: Density,
     /// Where it is among other texts that can be selected with it.
@@ -103,6 +124,7 @@ impl Markdown {
     pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
         Self {
             document: Rc::new(RefCell::new(Document::new(source, options))),
+            pace: None,
             choices,
             density,
             place: Place::default(),
@@ -125,6 +147,56 @@ impl Markdown {
         source: &str,
         growth: Growth,
         options: Options,
+        cx: &mut Context<Self>,
+    ) {
+        self.pace = None;
+        self.show_text(source, growth, Some(options), cx);
+    }
+
+    /// As [`set_source`], but new text comes at an even pace while it grows, as Paseo shows what an agent writes.
+    ///
+    /// [`set_source`]: Self::set_source
+    pub fn grow(
+        &mut self,
+        source: &str,
+        growth: Growth,
+        options: Options,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut pace = self
+            .pace
+            .take()
+            .unwrap_or_else(|| Pace::new(self.document.borrow().source(), cx));
+        pace.reveal.set_text(source, growth);
+        self.show_text(pace.reveal.shown(), growth, Some(options), cx);
+        self.go_on(pace, window, cx);
+    }
+
+    /// Shows a little more of a growing text with each frame.
+    fn go_on(&mut self, mut pace: Pace, window: &mut Window, cx: &mut Context<Self>) {
+        if !pace.reveal.is_settled() && !pace.is_waiting {
+            pace.is_waiting = true;
+            cx.on_next_frame(window, |markdown, window, cx| {
+                let Some(mut pace) = markdown.pace.take() else {
+                    return;
+                };
+                pace.is_waiting = false;
+                if !pace.reveal.is_settled() {
+                    pace.reveal.advance((pace.clock)(cx));
+                    markdown.show_text(pace.reveal.shown(), Growth::Growing, None, cx);
+                }
+                markdown.go_on(pace, window, cx);
+            });
+        }
+        self.pace = Some(pace);
+    }
+
+    fn show_text(
+        &mut self,
+        source: &str,
+        growth: Growth,
+        options: Option<Options>,
         cx: &mut Context<Self>,
     ) {
         if self.document.borrow().is_of(source, growth, options) {
@@ -520,6 +592,11 @@ impl Render for Markdown {
 
 #[cfg(feature = "driver")]
 impl Markdown {
+    /// The text as far as it is shown.
+    pub fn source(&self) -> String {
+        self.document.borrow().source().to_owned()
+    }
+
     /// How far one of the wide tables is scrolled.
     pub fn scrolled(&self, table: usize) -> f32 {
         self.scrolls[table]

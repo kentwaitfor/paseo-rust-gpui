@@ -4,7 +4,7 @@
 
 /** The shell command that the prompt asks for. */
 export function commandIn(prompt: string): string | null {
-  const quoted = /(?:run the|with the exact) command `([^`]+)`/i.exec(prompt);
+  const quoted = /(?:(?:run the|with the exact) command|shell tool to run:) `([^`]+)`/i.exec(prompt);
   if (quoted) return quoted[1] ?? null;
   const plain = /^run(?: this bash command)?:\s*(.+)$/i.exec(prompt.trim());
   return plain?.[1] ?? null;

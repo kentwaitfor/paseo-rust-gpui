@@ -9,6 +9,7 @@ mod prompts;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
+mod terminals;
 
 #[cfg(target_family = "wasm")]
 mod browser;
@@ -23,3 +24,4 @@ pub use client::{
 };
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
 pub use shelf::{Kept, Shelf, StoreError};
+pub use terminals::{NewTerminal, WorkspaceTerminals};

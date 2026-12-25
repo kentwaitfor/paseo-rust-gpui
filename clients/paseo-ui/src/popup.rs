@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot};
+use crate::layout::Viewport;
 use crate::names::{Name, Named};
 use crate::theme::{Theme, radius};
 
@@ -64,11 +65,13 @@ impl Opening {
     }
 }
 
-/// On which side of its button a picker opens.
+/// On which side of its button a picker or a menu opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opens {
     /// Above it, and both begin at the left.
     Above,
+    /// Above it, and both end at the right.
+    AboveAtEnd,
     /// Below it, and both begin at the left.
     Below,
     /// Below it, and both end at the right.
@@ -76,15 +79,25 @@ pub enum Opens {
 }
 
 /// Paseo's phone app places its pickers in another way than its web page and its desktop app.
-const IS_NATIVE: bool = cfg!(target_os = "ios");
+pub(crate) const IS_NATIVE: bool = cfg!(target_os = "ios");
 
 impl Opens {
+    /// Where a picker goes.
     pub(crate) fn spot(self) -> Spot {
+        if IS_NATIVE {
+            Self::Below.spot_everywhere()
+        } else {
+            self.spot_everywhere()
+        }
+    }
+
+    /// Where a menu goes, which is not different in the phone app.
+    pub(crate) const fn spot_everywhere(self) -> Spot {
         let (side, align) = match self {
-            _ if IS_NATIVE => (Side::Bottom, Align::Start),
             Self::Above => (Side::Top, Align::Start),
             Self::Below => (Side::Bottom, Align::Start),
             Self::BelowAtEnd => (Side::Bottom, Align::End),
+            Self::AboveAtEnd => (Side::Top, Align::End),
         };
         Spot {
             side,
@@ -92,15 +105,22 @@ impl Opens {
             distance: if IS_NATIVE { px(4.) } else { px(5.) },
             margin: px(16.),
             turns: IS_NATIVE,
+            uncounted: px(0.),
         }
     }
+}
+
+/// Whether they come from the end of the window as a sheet.
+pub(crate) fn is_compact(window: &Window) -> bool {
+    let area = window.viewport_size();
+    Viewport::new(area.width.into(), area.height.into()).is_compact()
 }
 
 /// Covers the rest of the window. A press on it does nothing else than what `close` does.
 pub(crate) fn backdrop(
     name: Name,
     close: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     div()
         .named(name)
         .size_full()
