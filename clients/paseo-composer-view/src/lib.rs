@@ -15,3 +15,4 @@ mod waiting;
 
 pub use message_box::{BoxEvent, FOCUS_KEY, Feed, MessageBox};
 pub use references::{ReferenceEvent, References, Repository};
+pub use sizes::BESIDE_BOX;
