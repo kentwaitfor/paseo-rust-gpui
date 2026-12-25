@@ -136,6 +136,7 @@ pub async fn fetch_workspaces(
     let wanted = wanted(daemon, &request, outbox);
     let window = agent_requests::window(request.page.map(|page| (page.limit, page.cursor)));
     let agents = daemon.agents.all(true).await;
+    let terminals = daemon.terminals.all();
     let standings = &outbox.session.standings;
     standings.keep_only(&daemon.workspaces.active().await);
     let mut places = HashMap::new();
@@ -146,7 +147,7 @@ pub async fn fetch_workspaces(
         };
         let id = entry.workspace.workspace_id.clone();
         places.insert(id, entry.workspace.clone());
-        let row = describe::listed(entry, &agents, standings);
+        let row = describe::listed(entry, &agents, &terminals, standings);
         rows.push((Rank::of_workspace(&row, closeness), row));
     }
     let sort = request.sort.unwrap_or_default();

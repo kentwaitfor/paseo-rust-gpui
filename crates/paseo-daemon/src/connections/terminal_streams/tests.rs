@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use paseo_protocol::SessionInboundMessage as Request;
+use paseo_terminals::Reported;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
@@ -534,6 +535,57 @@ async fn lists_of_terminals_follow_what_happens() {
     let listed = old.message("list_terminals_response").await;
     let expected = json!({"cwd": cwd, "terminals": [], "requestId": "a"});
     assert_eq!(listed, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn old_clients_hear_of_the_terminals_in_their_lists() {
+    let place = Place::new().await;
+    let mut new = place.client("new", new_form());
+    let mut near = place.client("near", old_form());
+    let mut far = place.client("far", old_form());
+    let _screens = [&new, &near, &far].map(|client| place.daemon.screens.open(&client.outbox));
+    let look = |at: &str| {
+        json!({"type": "client_heartbeat", "deviceType": "web", "focusedAgentId": null,
+            "lastActivityAt": at, "appVisible": true})
+    };
+    let now = jiff::Timestamp::now();
+    let before = now - jiff::SignedDuration::from_secs(9);
+    near.ask(look(&before.to_string())).await;
+    far.ask(look(&now.to_string())).await;
+    for (client, workspace) in [(&mut near, &*place.workspace), (&mut far, "other")] {
+        let follow = json!({"type": "subscribe_terminals_request", "workspaceId": workspace});
+        client.ask(follow).await;
+        client.message("terminals_changed").await;
+    }
+
+    let script = "echo \"<$PASEO_ACTIVITY_TOKEN>\"; sleep 60";
+    let terminal = place.run(&mut new, script).await;
+    new.show(&terminal, Value::Null).await;
+    let (_, shown) = new.until(">").await;
+    let (_, token) = shown.split_once('<').unwrap();
+    let (token, _) = token.split_once('>').unwrap();
+    let id = Id::new(terminal["id"].as_str().unwrap());
+    let terminals = &place.daemon.terminals;
+    assert!(!terminals.report(&id, "guess", Reported::Attention));
+    assert!(terminals.report(&id, token, Reported::Attention));
+    let notice = near.message("terminal_attention_required").await;
+    let expected = json!({"serverId": "s", "terminalId": terminal["id"], "cwd": place.cwd(),
+        "workspaceId": place.workspace, "reason": "needs_input", "title": "Terminal needs input",
+        "body": "Terminal 1", "shouldNotify": true});
+    assert_eq!(notice, expected);
+    // The new client did not ask for them, and the list of the other one is about something else.
+    terminals.kill(&id);
+    near.message("terminals_changed").await;
+    for client in [&mut new, &mut far] {
+        while let Ok(outgoing) = client.inbox.queue.try_recv() {
+            client.take(outgoing).await;
+        }
+        let is_notice = |got: &Got| match got {
+            Got::Message(message) => message["type"] == "terminal_attention_required",
+            Got::Frame(..) => false,
+        };
+        assert!(!client.got.iter().any(is_notice));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

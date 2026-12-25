@@ -73,7 +73,7 @@ pub async fn archive(daemon: &Daemon, request: ArchiveWorkspaceRequest, outbox: 
     }
     let archived = match summary(&warnings) {
         Some(blocked) => Err(blocked),
-        None => put_away(daemon, &id, request.force == Some(true))
+        None => put_away(daemon, &id, request.force == Some(true), outbox)
             .await
             .map_err(|error| {
                 tracing::error!(%error, workspace = id, "a workspace was not archived");
@@ -117,7 +117,12 @@ struct Away {
 
 /// Archives a workspace and everything that works in it. `force` also deletes the files in a
 /// folder that was made for it.
-async fn put_away(daemon: &Daemon, id: &str, force: bool) -> Result<Away, ArchiveError> {
+async fn put_away(
+    daemon: &Daemon,
+    id: &str,
+    force: bool,
+    outbox: &Outbox,
+) -> Result<Away, ArchiveError> {
     let entry = daemon.workspaces.find(id).await;
     let entry = entry.ok_or_else(|| ArchiveError::Unknown(id.into()))?;
     if let Some(at) = entry.workspace.archived_at {
@@ -127,7 +132,10 @@ async fn put_away(daemon: &Daemon, id: &str, force: bool) -> Result<Away, Archiv
     let at = now();
     let ids = [id.to_owned()];
     daemon.workspaces.show_archiving(&ids, Some(&at));
-    daemon.agents.archive_all(id, &at).await;
+    tokio::join!(
+        daemon.agents.archive_all(id, &at),
+        daemon.terminals.end_all_of(id, &outbox.session.id),
+    );
     let saved = daemon.workspaces.archive(id, &at).await;
     daemon.workspaces.show_archiving(&ids, None);
     saved?;
@@ -271,7 +279,9 @@ pub async fn remove_project(
     let error = match summary(&all.collect::<Vec<_>>()) {
         Some(blocked) => Some(blocked),
         None => {
-            let error = clear(daemon, &id, &workspaces, &mut removed).await.err();
+            let error = clear(daemon, &id, &workspaces, &mut removed, outbox)
+                .await
+                .err();
             if let Some(error) = &error {
                 tracing::error!(%error, project = id, "a project was not removed");
                 let error = format!("Failed to remove project: {error}");
@@ -301,18 +311,19 @@ async fn clear(
     id: &str,
     workspaces: &[Workspace],
     removed: &mut Vec<String>,
+    outbox: &Outbox,
 ) -> Result<(), ArchiveError> {
     // Nothing is touched if a part of it cannot be done.
     workspaces.iter().try_for_each(can_go)?;
     for workspace in workspaces {
-        put_away(daemon, &workspace.workspace_id, false).await?;
+        put_away(daemon, &workspace.workspace_id, false, outbox).await?;
         removed.push(workspace.workspace_id.clone());
     }
     let removed = removed.clone();
     Ok(daemon.workspaces.remove_project(id, removed).await?)
 }
 
-/// The user has seen what the agents of these workspaces did. Open questions stay.
+/// The user has seen what the agents and terminals of these workspaces did. Open questions stay.
 pub async fn seen(daemon: &Daemon, request: WorkspaceClearAttentionRequest) -> Answer {
     let (ids, workspace_id) = match request.workspace_id {
         Asked::Text(id) => (vec![id.clone()], Answered::Text(id)),
@@ -441,5 +452,6 @@ async fn see(daemon: &Daemon, workspace: &str) -> Result<Vec<String>, String> {
     let here: Vec<_> = here.map(|agent| agent.id).collect();
     let seen = daemon.agents.seen(&here).await;
     seen.map_err(|error| error.to_string())?;
+    daemon.terminals.seen_in(workspace);
     Ok(here)
 }

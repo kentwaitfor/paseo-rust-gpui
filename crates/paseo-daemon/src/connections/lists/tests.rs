@@ -71,7 +71,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         installations: Installations::default(),
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         lists: Lists::default(),
-        terminals: Terminals::new(starter, terminals::start(None), Arc::clone(&updates)),
+        terminals: Terminals::new(starter, terminals::start(None), None, Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
         sessions: Sessions::new(Arc::default()),

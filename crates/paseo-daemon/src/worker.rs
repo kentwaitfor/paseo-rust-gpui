@@ -23,7 +23,7 @@ use crate::catalogs::{self, Catalogs, Known};
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
     self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, WebApp, agent_door,
-    settings,
+    settings, terminal_reports,
 };
 use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, begun};
@@ -62,9 +62,9 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     let listen = network.local_addr()?;
-    let (own_door, url) = agent_door::place(listen).await?;
+    let (own_door, near) = agent_door::place(listen).await?;
     let door = Door {
-        url,
+        url: format!("{near}{}", agent_door::PATH),
         keys: Arc::default(),
     };
     let agent_keys = Arc::clone(&door.keys);
@@ -112,13 +112,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let cli = std::env::var("PASEO_CLI").ok();
     let start = terminals::start(cli.as_deref());
+    let reports = Some(format!("{near}{}", terminal_reports::PATH));
     let daemon = Arc::new(Daemon {
         agents,
         followers,
         installations: Installations::default(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
-        terminals: Terminals::new(starter, start, Arc::clone(&updates)),
+        terminals: Terminals::new(starter, start, reports, Arc::clone(&updates)),
         sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
@@ -150,6 +151,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let servers = tokio::spawn(async { tokio::try_join!(strangers, owner) });
     if let Some(own_door) = own_door {
         let routes = agent_door::alone(Arc::clone(&daemon));
+        let routes = routes.into_make_service_with_connect_info::<SocketAddr>();
         let door = axum::serve(without_delay(own_door), routes)
             .with_graceful_shutdown(begun(stopping.follow()));
         tokio::spawn(door.into_future());
