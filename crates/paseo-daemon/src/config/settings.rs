@@ -162,6 +162,10 @@ impl Settings {
         self.lock().get("enableTerminalAgentHooks") == Some(&Value::Bool(true))
     }
 
+    pub fn archives_after_merge(&self) -> bool {
+        self.lock().get("autoArchiveAfterMerge") == Some(&Value::Bool(true))
+    }
+
     /// What the file has now, also what clients cannot change.
     pub fn saved(&self) -> anyhow::Result<Value> {
         Ok(open_file(&self.file)?.unwrap_or_default())
