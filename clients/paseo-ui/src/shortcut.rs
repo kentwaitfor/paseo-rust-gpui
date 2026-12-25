@@ -21,24 +21,25 @@ impl Keyboard {
         Self::Other
     };
 
-    pub(crate) fn of(cx: &App) -> Self {
+    pub fn of(cx: &App) -> Self {
         *cx.global()
     }
 }
 
-/// A key that is pressed with others.
+/// A key that does something, mostly together with others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shortcut {
-    pub mac: &'static str,
-    pub other: &'static str,
+    mac: &'static str,
+    other: &'static str,
     with: With,
 }
 
-/// What is held on a Mac. Other keyboards have Control for both.
+/// What is held on a Mac. Other keyboards have Control for the first two.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum With {
     Command,
     Control,
+    Nothing,
 }
 
 impl Shortcut {
@@ -58,15 +59,21 @@ impl Shortcut {
         Self { mac, other, with }
     }
 
-    fn written(self, keyboard: Keyboard) -> SharedString {
-        match keyboard {
-            Keyboard::Mac => match self.with {
-                With::Command => format!("⌘{}", self.mac),
-                With::Control => format!("⌃{}", self.mac),
-            },
-            Keyboard::Other => format!("Ctrl+{}", self.other),
+    /// Without Command or Control.
+    pub const fn alone(key: &'static str) -> Self {
+        Self {
+            with: With::Nothing,
+            ..Self::same(key)
         }
-        .into()
+    }
+
+    pub fn written(self, keyboard: Keyboard) -> SharedString {
+        match keyboard {
+            _ if self.with == With::Nothing => self.mac.into(),
+            Keyboard::Mac if self.with == With::Control => format!("⌃{}", self.mac).into(),
+            Keyboard::Mac => format!("⌘{}", self.mac).into(),
+            Keyboard::Other => format!("Ctrl+{}", self.other).into(),
+        }
     }
 
     pub(crate) fn badge(self, keyboard: Keyboard, line: Pixels, theme: &Theme) -> Div {
@@ -94,5 +101,6 @@ mod tests {
         let terminal = Shortcut::control("⇧`", "Shift+`");
         assert_eq!(terminal.written(Keyboard::Mac), "⌃⇧`");
         assert_eq!(terminal.written(Keyboard::Other), "Ctrl+Shift+`");
+        assert_eq!(Shortcut::alone("Esc").written(Keyboard::Mac), "Esc");
     }
 }
