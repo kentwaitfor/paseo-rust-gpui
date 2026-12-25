@@ -15,6 +15,8 @@ mod profiles;
 mod project_config;
 mod settings;
 mod setup;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod signals;
 mod storage;
 
 use std::rc::Rc;
@@ -72,6 +74,8 @@ fn main() {
         settings::tell_screens(&choices, cx);
         #[cfg(target_os = "macos")]
         menus::init(cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        signals::follow(cx);
         let kept = Kept { storage, choices };
         cx.set_global(kept.clone());
         open(kept, cx);
