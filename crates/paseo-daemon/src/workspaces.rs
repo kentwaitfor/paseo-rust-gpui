@@ -57,6 +57,8 @@ pub struct Entry {
     pub active: bool,
     /// Since when it is being put away.
     pub archiving_at: Option<String>,
+    /// Since when it was archived, if this change brought it back. Its agents were not told yet.
+    pub back_since: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

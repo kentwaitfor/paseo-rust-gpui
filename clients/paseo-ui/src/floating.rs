@@ -39,18 +39,29 @@ impl Side {
     }
 }
 
-/// Where the content goes: centered beside the anchor, at a distance.
+/// Where something above or below another is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Align {
+    Start,
+    Center,
+}
+
+/// Where the content goes: beside the anchor, at a distance.
 fn place(
     anchor: Bounds<Pixels>,
     content: Size<Pixels>,
     window: Size<Pixels>,
-    side: Side,
+    (side, align): (Side, Align),
     distance: Pixels,
 ) -> Point<Pixels> {
     let middle = anchor.center() - point(content.width / 2., content.height / 2.);
+    let x = match align {
+        Align::Start => anchor.left(),
+        Align::Center => middle.x,
+    };
     let wanted = match side.with_room(anchor, content, window) {
-        Side::Bottom => point(middle.x, anchor.bottom() + distance),
-        Side::Top => point(middle.x, anchor.top() - content.height - distance),
+        Side::Bottom => point(x, anchor.bottom() + distance),
+        Side::Top => point(x, anchor.top() - content.height - distance),
         Side::Left => point(anchor.left() - content.width - distance, middle.y),
         Side::Right => point(anchor.right() + distance, middle.y),
     };
@@ -65,6 +76,7 @@ fn place(
 pub(crate) fn beside(side: Side, distance: Pixels, content: impl IntoElement) -> Beside {
     Beside {
         side,
+        align: Align::Center,
         distance,
         content: Some(content.into_any_element()),
     }
@@ -72,8 +84,19 @@ pub(crate) fn beside(side: Side, distance: Pixels, content: impl IntoElement) ->
 
 pub(crate) struct Beside {
     side: Side,
+    align: Align,
     distance: Pixels,
     content: Option<AnyElement>,
+}
+
+impl Beside {
+    /// Where the other one starts, and not centered.
+    pub(crate) fn at_start(self) -> Self {
+        Self {
+            align: Align::Start,
+            ..self
+        }
+    }
 }
 
 impl Element for Beside {
@@ -125,7 +148,7 @@ impl Element for Beside {
             bounds,
             size,
             window.viewport_size(),
-            self.side,
+            (self.side, self.align),
             self.distance,
         );
         window.defer_draw(content, place, 1, None);
@@ -156,7 +179,7 @@ mod tests {
         let [x, y, width, height] = anchor.map(px);
         let anchor = Bounds::new(point(x, y), size(width, height));
         let content = size(px(content[0]), px(content[1]));
-        let place = place(anchor, content, WINDOW, side, px(8.));
+        let place = place(anchor, content, WINDOW, (side, Align::Center), px(8.));
         [place.x.into(), place.y.into()]
     }
 

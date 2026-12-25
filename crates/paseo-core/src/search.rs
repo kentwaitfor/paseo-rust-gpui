@@ -42,6 +42,12 @@ impl Search {
         }
         Some(worst)
     }
+
+    /// The same, but names with a typing mistake are there too. They fit worst.
+    pub fn about(&self, names: &[&str]) -> Option<Closeness> {
+        let forgiven = || self.finds(names).then_some(Closeness::Scattered);
+        self.closeness(names).or_else(forgiven)
+    }
 }
 
 fn closeness(asked: &[char], name: &str) -> Option<Closeness> {
