@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::conversation::text;
 use super::items;
+use super::questions;
 use super::rewind::Messages;
 use super::server::Server;
 use super::subagents::{self, Maker, Subagents};
@@ -363,10 +364,13 @@ fn told(entries: Vec<Entry>, cwd: &str, status: Option<ToolStatus>) -> Thread {
             (Some("userMessage"), _) => Some(subagents::asked(&item)),
             (Some("contextCompaction"), _) => Some(compaction(false)),
             // As in Paseo, one without a text is shown too.
-            (Some("agentMessage"), _) => Some(Item::AssistantMessage {
-                text: item["text"].as_str().unwrap_or_default().into(),
-                message_id: text(&item["id"]),
-            }),
+            (Some("agentMessage"), _) => {
+                let said = || Item::AssistantMessage {
+                    text: item["text"].as_str().unwrap_or_default().into(),
+                    message_id: text(&item["id"]),
+                };
+                Some(questions::row(&item).unwrap_or_else(said))
+            }
             (_, Some(mut call)) => {
                 if activity.is_some() {
                     items::settle_helper(&mut call, ended);

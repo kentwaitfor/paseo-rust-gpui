@@ -26,6 +26,7 @@ pub mod log_file;
 pub mod log_lines;
 pub mod machine;
 pub mod mock;
+pub mod omp;
 pub mod opencode;
 pub mod owner_socket;
 pub mod program;

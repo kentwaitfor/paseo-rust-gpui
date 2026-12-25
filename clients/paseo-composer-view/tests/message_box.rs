@@ -13,10 +13,11 @@ use paseo_attachments::Item;
 use paseo_attachments_view::{Album, names as attached};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
+use paseo_completion::{File, Own, Provided};
 use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
 use paseo_composer::models::{Models, Offer, Provider, Row as Model};
 use paseo_composer::{Context as Held, Queue, Situation, Waiting};
-use paseo_composer_view::{BoxEvent, Feed, MessageBox, Wanted, names};
+use paseo_composer_view::{BoxEvent, Commands, Feed, MessageBox, Offers, Wanted, names};
 use paseo_protocol::ActiveTurnBehavior;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
@@ -379,6 +380,8 @@ fn offer(models: Models) -> Offer {
         }],
         provider: "somebody".into(),
         model: "fast".into(),
+        profiles: None,
+        can_edit_profiles: true,
     }
 }
 
@@ -823,4 +826,133 @@ fn a_phone_opens_the_details_of_the_meter_from_below() {
     assert_eq!((left, width), (0., f32::from(PHONE.width)));
     assert_eq!(top + height, whole);
     assert!(height < whole / 3.);
+}
+
+/// With three commands and with files.
+fn offering() -> Feed {
+    let commands = ["fast", "fix", "review"].map(|name| Provided {
+        name: name.into(),
+        description: format!("Does {name}"),
+        ..Provided::default()
+    });
+    Feed {
+        offers: Offers {
+            commands: Commands::Ready(Rc::from(commands)),
+            provider: Some("Mock".into()),
+            has_own: true,
+            has_files: true,
+            is_connected: true,
+        },
+        ..feed()
+    }
+}
+
+impl Writer {
+    fn found(&mut self, query: &str, paths: &[&str]) {
+        let files = paths.iter().map(|path| File {
+            path: (*path).into(),
+            is_folder: false,
+        });
+        let files = files.collect();
+        let own = self.own.clone();
+        self.driver.update(|_, cx| {
+            own.update(cx, |own, cx| own.found_files(query, Ok(files), cx));
+        });
+    }
+}
+
+#[test]
+fn commands_are_offered_above_the_box() {
+    let mut writer = Writer::at_desk(offering());
+    writer.driver.type_text("/f");
+    let [left, top, width, height] = writer.at(&names::COMPLETION);
+    let [own_left, own_top, own_width, _] = writer.at(&names::BOX);
+    assert_eq!((left, width), (own_left, own_width));
+    assert_eq!(height, 82., "two rows");
+    assert_eq!(top + height, own_top - 12.);
+    // The best one is the closest to the text.
+    assert!(!writer.is_there(&names::completion("/review")));
+    let [_, best, ..] = writer.at(&names::completion("/fix"));
+    let [_, other, ..] = writer.at(&names::completion("/fast"));
+    assert_eq!((best - other).abs(), 36.);
+
+    writer.driver.type_text("a");
+    writer.driver.press("tab");
+    assert_eq!(writer.text(), "/fast ");
+    assert!(!writer.is_there(&names::COMPLETION));
+    assert!(writer.heard().is_empty(), "it is not sent yet");
+}
+
+#[test]
+fn a_press_on_a_command_writes_it() {
+    let mut writer = Writer::at_desk(offering());
+    writer.driver.type_text("/r");
+    writer.driver.click(&names::completion("/review"));
+    assert_eq!(writer.text(), "/review ");
+    assert!(writer.driver.has_focus(&names::TEXT));
+    writer.driver.type_text("it");
+    assert_eq!(writer.text(), "/review it");
+}
+
+#[test]
+fn escape_takes_away_a_command_but_not_from_a_working_agent() {
+    let mut writer = Writer::at_desk(offering());
+    writer.driver.type_text("/f");
+    writer.driver.press("escape");
+    assert_eq!(writer.text(), "");
+    let mut feed = offering();
+    feed.situation.is_working = true;
+    let mut writer = Writer::at_desk(feed);
+    writer.driver.type_text("/f");
+    writer.driver.press("escape");
+    assert_eq!(writer.text(), "/f");
+}
+
+#[test]
+fn paseos_own_commands_run_at_once() {
+    let mut writer = Writer::at_desk(offering());
+    writer.driver.type_text("/exi");
+    writer.driver.press("enter");
+    assert_eq!(writer.heard(), [BoxEvent::Run(Own::Exit)]);
+    assert_eq!(writer.text(), "");
+    // Another name for the same is not to see, but works.
+    writer.driver.type_text("/new");
+    assert!(writer.is_there(&names::completion("/clear")));
+    writer.driver.press("enter");
+    assert_eq!(writer.heard(), [BoxEvent::Run(Own::Clear)]);
+
+    let mut feed = offering();
+    feed.offers.has_own = false;
+    let mut writer = Writer::at_desk(feed);
+    writer.driver.type_text("/exit");
+    assert!(!writer.is_there(&names::completion("/exit")));
+}
+
+#[test]
+fn files_are_looked_for_after_a_moment() {
+    let mut writer = Writer::at_desk(offering());
+    writer.driver.type_text("See @rea");
+    writer.driver.wait(Duration::from_millis(200));
+    // As in Paseo, all files are looked for as soon as there is an `@`.
+    let searches = ["", "rea"].map(|text| BoxEvent::SearchFiles(text.into()));
+    assert_eq!(writer.heard(), searches);
+    assert!(writer.is_there(&names::COMPLETION_LOADING));
+    writer.found("other", &["wrong.md"]);
+    assert!(!writer.is_there(&names::completion("wrong.md")));
+    writer.found("rea", &["README.md", "docs/read.md"]);
+    writer.driver.press("up up enter");
+    assert_eq!(writer.text(), "See \"README.md\"");
+}
+
+#[test]
+fn commands_that_failed_can_be_asked_for_again() {
+    let mut feed = offering();
+    feed.offers.commands = Commands::Failed("It broke".into());
+    let mut writer = Writer::at_desk(feed);
+    writer.driver.type_text("/");
+    writer.driver.click(&names::COMPLETION_RETRY);
+    assert_eq!(writer.heard(), [BoxEvent::RetryCommands]);
+    // There is nothing to choose, so the key does what it always does.
+    writer.driver.press("enter");
+    assert_eq!(writer.heard(), [send("/", NOW)]);
 }

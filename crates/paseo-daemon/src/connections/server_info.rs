@@ -13,6 +13,7 @@ use paseo_protocol::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::installations::Presence;
 use crate::terminal_worker::{ReapError, unconfirmed};
 
 use super::Daemon;
@@ -129,11 +130,12 @@ pub async fn http_status(State(daemon): State<Arc<Daemon>>) -> Json<Value> {
 }
 
 /// What `paseo daemon status` shows.
+/// `providers` are those that it tells of.
 /// It fails if nobody can say whether all terminals that had to end are gone.
 pub fn details(
     daemon: &Daemon,
     request_id: String,
-    providers: bool,
+    providers: Vec<Presence>,
 ) -> Result<DaemonGetStatusResponse, ReapError> {
     let left = unconfirmed(&daemon.home)?.into_iter().map(|one| {
         DaemonGetStatusResponsePayloadTerminalCleanupUnconfirmedItem {
@@ -144,17 +146,14 @@ pub fn details(
         }
     });
     let program = std::env::current_exe().unwrap_or_default();
-    let available = |provider: &str| DaemonGetStatusResponsePayloadProvidersItem {
-        provider: provider.into(),
-        available: true,
-        error: Some(None),
-    };
-    let providers = if providers {
-        let known = daemon.agents.providers();
-        known.keys().map(|id| available(id)).collect()
-    } else {
-        vec![]
-    };
+    let providers = providers.into_iter().map(|found| {
+        let error = found.is_there.as_ref().err().cloned();
+        DaemonGetStatusResponsePayloadProvidersItem {
+            provider: found.provider,
+            available: found.is_there == Ok(true),
+            error: Some(error),
+        }
+    });
     Ok(DaemonGetStatusResponse {
         r#type: Default::default(),
         payload: DaemonGetStatusResponsePayload {
@@ -168,7 +167,7 @@ pub fn details(
             tailscale: None,
             extra_listeners: None,
             relay: Some(Some(daemon.relay.status())),
-            providers,
+            providers: providers.collect(),
             terminal_cleanup_unconfirmed: Some(left.collect()),
             terminals_unavailable: daemon.terminals.newer().map(ToString::to_string),
             password_configured: Some(daemon.passwords.is_set()),

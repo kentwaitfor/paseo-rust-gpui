@@ -7,19 +7,22 @@ use gpui::{
 use paseo_chat::{Section, Told};
 use paseo_content::markdown::prepare::Growth;
 use paseo_ui::color::Color;
+use paseo_ui::content::Lettering;
 use paseo_ui::font;
 use paseo_ui::names::Name;
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::names;
 use crate::scroll::{Capped, Sideways};
-use crate::texts::{Lines, Shelf};
+use crate::texts::{Letters, Lines, Shelf};
 
 const PADDING: Pixels = px(12.);
 /// Below a command or a change, and after its longest line.
 const EXTRA_BELOW: Pixels = px(12.);
 const EXTRA_AFTER: Pixels = px(16.);
 const FIELD_LABEL: Pixels = px(120.);
+/// How many texts a section can have.
+const TEXTS: usize = 1 << 8;
 
 /// Where they are.
 #[derive(Debug, Clone, Copy)]
@@ -106,7 +109,7 @@ fn background(section: &Section, cx: &App) -> Option<Color> {
 
 fn draw(
     section: &Section,
-    part: usize,
+    at: usize,
     of: &Of,
     corner: Pixels,
     window: &Window,
@@ -118,7 +121,8 @@ fn draw(
         shelf,
         growth,
     } = of;
-    let name = names::code(name, part);
+    let name = names::code(name, at);
+    let part = at * TEXTS;
     let code = |lines| shelf.code(part, lines);
     let plain = |text: &String| Lines::Text(text.clone());
     match section {
@@ -161,12 +165,17 @@ fn draw(
         Section::Lines(text) => code(plain(text)).into_any_element(),
         Section::Text(text) => div()
             .p(PADDING)
-            .text_size(cx.theme().font_sizes.base)
-            .line_height(px(22.))
-            .text_color(colors.foreground)
-            .map(|own| match growth {
-                Some(growth) => own.child(shelf.thinking(part, text, *growth)),
-                None => own.child(SharedString::from(text)),
+            .child({
+                let lettering = Lettering {
+                    size: cx.theme().font_sizes.base,
+                    line_height: px(22.),
+                    color: colors.foreground,
+                };
+                let text = shelf.letters(part, text, lettering);
+                match growth {
+                    Some(growth) => text.paced(*growth),
+                    None => text,
+                }
             })
             .into_any_element(),
         Section::Value { title, text } => div()
@@ -188,15 +197,25 @@ fn draw(
             .into_any_element(),
         Section::Prose { title, text } => {
             let size = cx.theme().font_sizes.content;
-            let text = div()
-                .text_size(size)
-                .line_height((size * 1.5).round())
-                .text_color(colors.foreground)
-                .child(SharedString::from(text));
+            let lettering = Lettering {
+                size,
+                line_height: (size * 1.5).round(),
+                color: colors.foreground,
+            };
+            let text = shelf.letters(part, text, lettering);
             titled(title, text, window, cx).into_any_element()
         }
         Section::Fields { title, fields } => {
-            let fields = fields.iter().map(|(label, value)| field(label, value, cx));
+            let size = cx.theme().font_sizes.base;
+            let lettering = Lettering {
+                size,
+                line_height: (size * 1.5).round(),
+                color: colors.foreground,
+            };
+            let fields = fields.iter().enumerate().map(|(nth, (label, value))| {
+                let value = shelf.letters(part + nth, value, lettering);
+                field(label, value, lettering, cx)
+            });
             let fields = div().flex().flex_col().gap_3().children(fields);
             titled(title, fields, window, cx).into_any_element()
         }
@@ -259,14 +278,13 @@ fn titled(title: &'static str, content: impl IntoElement, window: &Window, cx: &
         .child(content)
 }
 
-fn field(label: &str, value: &str, cx: &App) -> Div {
+fn field(label: &str, value: Letters, lettering: Lettering, cx: &App) -> Div {
     let theme = cx.theme();
-    let size = theme.font_sizes.base;
     div()
         .flex()
         .items_start()
         .gap_4()
-        .line_height((size * 1.5).round())
+        .line_height(lettering.line_height)
         .child(
             div()
                 .w(FIELD_LABEL)
@@ -275,14 +293,7 @@ fn field(label: &str, value: &str, cx: &App) -> Div {
                 .text_color(theme.colors.foreground_muted)
                 .child(SharedString::from(label)),
         )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(size)
-                .text_color(theme.colors.foreground)
-                .child(SharedString::from(value)),
-        )
+        .child(div().flex_1().min_w_0().child(value))
 }
 
 fn nothing(window: &Window, cx: &App) -> AnyElement {

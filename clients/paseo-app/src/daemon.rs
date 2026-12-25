@@ -17,8 +17,10 @@ use gpui::{
 use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
+use paseo_client::chat::Place;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
+use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
@@ -33,13 +35,14 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentProfile, AgentRewindMode,
+    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
+    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Screens, Setup,
-    Switched, Told, Waited, Web, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
+    Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
     Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
@@ -51,6 +54,7 @@ use paseo_workspaces::adding;
 
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
+use crate::profiles;
 use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
@@ -386,6 +390,28 @@ impl Daemon for Shared {
         Box::pin(async move { client.rewind(&agent, &message, mode).await })
     }
 
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+        let client = self.client.clone();
+        let (agent, query) = (agent.to_owned(), query.to_owned());
+        Box::pin(async move {
+            let found = client.search_chat(&agent, &query, cursor).await?;
+            Ok(found.into())
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.client.return_to_end(agent);
+    }
+
+    fn jump(&self, agent: &str, to: Place) {
+        self.client.jump(agent, to);
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let (queue, message) = (self.queue(agent), message.to_owned());
         let shows = if at_once {
@@ -454,6 +480,18 @@ impl Daemon for Shared {
         Box::pin(async move { client.attach_files(files).await })
     }
 
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.list_commands(&agent).await })
+    }
+
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        // As many as Paseo asks for.
+        const MOST: u32 = 50;
+        let (folders, text) = (self.client.folders(folder), text.to_owned());
+        Box::pin(async move { folders.search(&text, MOST).await })
+    }
+
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let client = self.client.clone();
         Box::pin(async move { client.read_file(file).await })
@@ -463,6 +501,18 @@ impl Daemon for Shared {
         if let Some(queue) = self.queue(agent) {
             queue.retry();
         }
+    }
+
+    fn new_profile_id(&self) -> String {
+        profiles::new_id()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        profiles::add(&self.client, profile)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        profiles::remove(&self.client, id)
     }
 
     fn create_terminal(
@@ -578,6 +628,8 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
+        lists_prompts: can("agentTimelinePromptIndex"),
+        keeps_profiles: can("agentProfiles") && can("agentConfigApply"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         detaches: can("agentDetach"),
@@ -606,7 +658,7 @@ fn show_screens(
     is_near: bool,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 4] {
+) -> [Task<()>; 6] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -650,6 +702,8 @@ fn show_screens(
         }
     });
 
+    let kept = profiles::follow(client, &screens, window, cx);
+    let providers = profiles::follow_providers(client, &screens, window, cx);
     let (mut subagents, view) = (client.subagents(), screens.clone());
     let subagents = window.spawn(cx, async move |cx| {
         while let Some(shown) = subagents.changed().await {
@@ -665,7 +719,7 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, subagents, chats]
+    [directories, states, kept, providers, subagents, chats]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -705,7 +759,7 @@ pub(crate) struct Daemons {
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 4])>,
+    shown: Option<(LinkId, [Task<()>; 6])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 3])>,
 }
@@ -1130,6 +1184,18 @@ impl Daemons {
         self.tell_settings(cx);
     }
 
+    /// Whoever added a host in the settings goes on with its page.
+    fn show_in_settings(&self, id: LinkId, cx: &mut Context<Self>) {
+        let shell = self.shell.upgrade();
+        let is_open = shell.is_some_and(|shell| shell.read(cx).has_front());
+        let link = self.links.get(&id).filter(|_| is_open);
+        if let Some(host) = link.and_then(|link| self.hosts.at(&link.connection)) {
+            let host = host.server_id().clone();
+            self.settings
+                .update(cx, |settings, cx| settings.show_host(host, cx));
+        }
+    }
+
     /// The setup is for the first known host.
     fn set_up(&mut self, id: LinkId, cx: &mut Context<Self>) {
         let Some(link) = self.links.get(&id) else {
@@ -1195,6 +1261,7 @@ impl Daemons {
                     daemons.set_up(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
                     daemons.show(id, window, cx);
+                    daemons.show_in_settings(id, cx);
                 }
                 Err(failure) => {
                     client.close();

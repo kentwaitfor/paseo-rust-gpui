@@ -17,8 +17,8 @@ use paseo_core::agents::letters::{Sender, delivered, shown};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
 use paseo_core::agents::news::{End, about_message};
 use paseo_core::agents::{
-    Agent, Answer, Block, Change, Command, Outcome, Reason, Request, Session, Status, Visibility,
-    notices, patch,
+    Agent, Answer, Block, Change, Command, Outcome, Prompt, Reason, Request, RequestKind, Session,
+    Status, Visibility, notices, patch,
 };
 use paseo_core::timeline::{Difference, Entry, Grouping, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
@@ -38,7 +38,7 @@ use crate::adapters::storage::{
 use crate::catalogs::Catalogs;
 use crate::followers::Seen;
 use crate::providers::{
-    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Row, What,
+    Changed, Event, Handle, Opened, Opening, Past, Provider, ProviderError, Row, Unanswered, What,
 };
 use crate::updates::{Departure, News, Notice, Stream, Update, Updates};
 
@@ -108,6 +108,8 @@ pub struct State {
     stops: u64,
     /// Requests whose answer is on its way to the provider. The agent no longer shows them.
     answering: HashMap<String, Request>,
+    /// The latest request of which clients know the answer.
+    told: Option<String>,
     /// Requests that the agent's tool policy answers. Clients never hear of them.
     settled: HashSet<String>,
     /// The turn that the provider has not taken yet, and since when it runs. Clients do not hear
@@ -198,6 +200,7 @@ impl Live {
                 queue: Mailbox::default(),
                 stops: 0,
                 answering: HashMap::new(),
+                told: None,
                 settled: HashSet::new(),
                 starting: None,
                 moving: false,
@@ -326,7 +329,9 @@ impl Live {
             agent.config.model = model;
         }
         let title = agent.title_to_open().map(str::to_owned);
+        let waiting = self.state.lock().await.unanswered();
         let opening = Opening {
+            waiting,
             agent: agent.id,
             workspace: agent.workspace_id,
             title,
@@ -354,6 +359,9 @@ impl Live {
         } else {
             state.agent.reopen(session, &now());
             state.publish_agent();
+            for request in handle.waiting() {
+                state.agent.ask(request, &now());
+            }
             state.agent.ready(&now());
             state.publish_agent();
         }
@@ -699,11 +707,14 @@ impl Live {
 
     /// [`Self::shut`] without telling those who watch the agent. `false` if nothing was open.
     async fn shut_quietly(&self) -> bool {
-        let Some(handle) = lock(&self.handle).take() else {
+        let handle = lock(&self.handle).take();
+        // A plan can still wait after its program ended.
+        if handle.is_none() && self.state.lock().await.agent.requests().is_empty() {
             return false;
-        };
-        handle.close().await;
-        drop(handle);
+        }
+        if let Some(handle) = handle {
+            handle.close().await;
+        }
         let follower = lock(&self.follower).take();
         if let Some(mut follower) = follower
             && tokio::time::timeout(STOP_LIMIT, &mut follower)
@@ -778,10 +789,9 @@ impl Live {
         {
             let mut state = self.state.lock().await;
             state.flush();
-            if self.handle().is_some() {
-                let provider = self.catalogs.provider(&state.agent.provider);
-                state.give_up_calls(provider.as_deref());
-            }
+            let open = self.handle();
+            let provider = open.and_then(|_| self.catalogs.provider(&state.agent.provider));
+            state.give_up_calls(provider.as_deref());
             state.stop_subagents();
             if state.agent.status() != Status::Closed {
                 state.agent.close();
@@ -1421,6 +1431,32 @@ impl Live {
         messages: &[Message],
         goes_on: Option<u64>,
     ) -> Result<(), AgentError> {
+        self.start_with(together(messages), messages, goes_on).await
+    }
+
+    /// Starts a turn that nobody sent a message for. It replaces the one that runs.
+    async fn go_on(self: &Arc<Self>, prompt: Prompt) -> Result<(), AgentError> {
+        let _lane = self.alone().await;
+        let running = self
+            .state
+            .lock()
+            .await
+            .agent
+            .turn()
+            .map(|turn| turn.id.clone());
+        if let Some(turn) = running {
+            self.make_room(&turn, "replace").await?;
+        }
+        self.start_with((prompt, vec![]), &[], None).await
+    }
+
+    /// The part of [`Self::start`] after the messages became one prompt, with their rows.
+    async fn start_with(
+        self: &Arc<Self>,
+        (mut prompt, rows): (Prompt, Vec<Item>),
+        messages: &[Message],
+        goes_on: Option<u64>,
+    ) -> Result<(), AgentError> {
         let (open, settled) = match self.reopens_in_turn().await {
             true => (None, Ok(())),
             false => {
@@ -1429,7 +1465,6 @@ impl Live {
             }
         };
         let turn = Uuid::new_v4().to_string();
-        let (mut prompt, rows) = together(messages);
         {
             let mut state = self.state.lock().await;
             state.introduce(&mut prompt)?;
@@ -1554,7 +1589,13 @@ impl Live {
     }
 
     /// Passes on the user's answer.
-    pub async fn answer(&self, request: &str, answer: &Answer) -> Result<(), AgentError> {
+    pub async fn answer(
+        self: &Arc<Self>,
+        request: &str,
+        answer: &Answer,
+    ) -> Result<(), AgentError> {
+        let mut changed = self.changed.subscribe();
+        self.open_for_answer(request).await?;
         {
             let mut state = self.state.lock().await;
             if state.answering.contains_key(request) {
@@ -1569,18 +1610,50 @@ impl Live {
             state.answering.insert(request.into(), asked);
         }
         // Clients hear about the answer with the provider's own event.
-        let passed = match self.handle() {
+        let handle = self.handle();
+        let passed = match &handle {
             Some(handle) => handle.answer(request, answer).await,
             None => Err(ProviderError("The provider is not running".into())),
         };
+        if let Ok(Some(prompt)) = passed {
+            // Clients should hear about the answer before the next turn.
+            let told =
+                async { while !self.has_told(request).await && changed.changed().await.is_ok() {} };
+            let _ = tokio::time::timeout(STOP_LIMIT, told).await;
+            self.state.lock().await.answering.remove(request);
+            return self.go_on(prompt).await;
+        }
         let mut state = self.state.lock().await;
         let asked = state.answering.remove(request);
-        if let (Err(_), Some(asked), Some(_)) = (&passed, asked, state.agent.turn()) {
+        let waits = |request: &Request| request.id == asked.as_ref().map_or("", |asked| &asked.id);
+        let waits = handle.is_some_and(|handle| handle.waiting().iter().any(waits));
+        if let (Err(_), Some(asked), true) = (&passed, asked, waits || state.agent.turn().is_some())
+        {
             // The user can try again.
             state.agent.ask(asked, &now());
             state.publish_agent();
         }
-        Ok(passed?)
+        passed?;
+        Ok(())
+    }
+
+    /// Some requests wait longer than the program that made them. The answer needs a new one.
+    async fn open_for_answer(self: &Arc<Self>, request: &str) -> Result<(), AgentError> {
+        if self.handle().is_some_and(|handle| !handle.is_over()) {
+            return Ok(());
+        }
+        let _lane = self.lane.lock().await;
+        let waiting = self.state.lock().await.agent.requests().to_vec();
+        let asked = waiting.iter().find(|asked| asked.id == request);
+        let kinds = [RequestKind::Plan, RequestKind::Question];
+        if asked.is_some_and(|asked| kinds.contains(&asked.kind)) && self.reopens_in_turn().await {
+            self.connect_again(true).await?;
+        }
+        Ok(())
+    }
+
+    async fn has_told(&self, request: &str) -> bool {
+        self.state.lock().await.told.as_deref() == Some(request)
     }
 
     /// Takes over what the provider sends until its conversation closes.
@@ -1743,6 +1816,8 @@ impl Live {
                     }
                     let at = now();
                     state.agent.answered(&request, &at);
+                    state.told = Some(request.clone());
+                    self.changed.send_replace(());
                     state.publish_agent();
                     state.publish_news(Some(&turn), at, News::Answered { request, answer });
                 }
@@ -1773,12 +1848,19 @@ impl Live {
         };
         let mut state = self.state.lock().await;
         let id = &state.agent.id;
-        let Err(error) = given else {
+        let Err(error) = &given else {
             tracing::info!(
                 agent = id,
                 request = request.name,
                 "the tool policy answered"
             );
+            let agent = id.clone();
+            drop(state);
+            if let Ok(Some(prompt)) = given
+                && let Err(error) = self.go_on(prompt).await
+            {
+                tracing::warn!(agent, %error, "the next turn did not start");
+            }
             return;
         };
         tracing::warn!(agent = id, %error, "a provider did not take the answer of a tool policy");
@@ -2321,9 +2403,38 @@ impl State {
         self.publish_queue();
     }
 
+    /// The requests that the user has not answered yet.
+    fn unanswered(&mut self) -> Vec<Unanswered> {
+        let requests = self.agent.requests().to_vec();
+        if requests.is_empty() {
+            return vec![];
+        }
+        let rows = self.history().and_then(|history| Ok(history.open_calls()?));
+        let rows = rows.unwrap_or_else(|error| {
+            tracing::error!(%error, "open tool calls cannot be read");
+            vec![]
+        });
+        let turn_of = |request: &Request| {
+            let about = |entry: &&Entry| matches!(&entry.item, Item::ToolCall(call) if call.call_id == request.id);
+            rows.iter()
+                .find(about)
+                .and_then(|entry| entry.turn_id.clone())
+        };
+        let requests = requests.into_iter();
+        let waiting = requests.map(|request| Unanswered {
+            turn: turn_of(&request),
+            request,
+        });
+        waiting.collect()
+    }
+
     /// Notes that no result of a tool call is expected any more, if the provider sees it like that.
+    /// The rows of requests that still wait are over in any case.
     fn give_up_calls(&mut self, provider: Option<&dyn Provider>) {
-        if !provider.is_some_and(Provider::gives_up_calls) {
+        let all = provider.is_some_and(Provider::gives_up_calls);
+        let waiting = self.agent.requests().iter();
+        let waiting: Vec<_> = waiting.map(|request| request.id.clone()).collect();
+        if !all && waiting.is_empty() {
             return;
         }
         let Ok(history) = self.history() else { return };
@@ -2333,6 +2444,13 @@ impl State {
         });
         for entry in open {
             if let Item::ToolCall(mut call) = entry.item {
+                let asks = waiting.contains(&call.call_id);
+                if !all && !asks {
+                    continue;
+                }
+                if asks {
+                    call.metadata.get_or_insert_default();
+                }
                 call.status = ToolStatus::Canceled;
                 self.record(Item::ToolCall(call), entry.turn_id.as_deref());
             }

@@ -318,7 +318,7 @@ impl Handle for Conversation {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         Box::pin(async move {
             let mut state = self.state.lock().await;
             let asked = state
@@ -331,7 +331,7 @@ impl Handle for Conversation {
             // Paseo tells clients about the answer only after the turn that it ends.
             let (request, answer) = (request.to_owned(), answer.clone());
             out.send(What::Answered { request, answer }).await;
-            Ok(())
+            Ok(None)
         })
     }
 

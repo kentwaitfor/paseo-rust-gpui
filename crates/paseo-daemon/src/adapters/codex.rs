@@ -6,10 +6,13 @@ mod background;
 mod conversation;
 mod form;
 mod history;
+mod hooks;
 mod instructions;
 mod items;
 mod options;
+mod plans;
 mod prompts;
+mod questions;
 mod requests;
 mod rewind;
 mod server;
@@ -26,7 +29,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
     About, Answer, Block, Capabilities, Catalog, Change, Command, Earlier, Mode, Outcome, Prompt,
-    Session, ToolPolicy, ToolServers, patch, written,
+    Request, Session, ToolPolicy, ToolServers, patch, written,
 };
 use paseo_core::names::by_language;
 use serde_json::{Map, Value, json};
@@ -39,7 +42,9 @@ use self::conversation::{Conversation, Response};
 use self::history::{Told, Used};
 use self::instructions::Instructions;
 pub use self::options::rename_speed;
+use self::plans::Plan;
 use self::prompts::Typed;
+use self::questions::{QUESTIONS, Questions, Resolution};
 use self::server::{Incoming, Server, TURN_LIMIT};
 use self::setup::{Defaults, Offer, Preset, Version, some_choice};
 use self::skills::Skill;
@@ -48,7 +53,7 @@ use super::installed;
 use super::program::Launch;
 use crate::providers::{
     Changed, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
-    ProviderError, Rewound, Search, THINKING_LATER, What,
+    ProviderError, Rewound, Row, Search, THINKING_LATER, What,
 };
 
 pub const ID: &str = "codex";
@@ -135,6 +140,10 @@ impl Provider for Codex {
 
     fn check(&self, options: &Map<String, Value>) -> Result<(), ProviderError> {
         checked(options.clone()).map(drop)
+    }
+
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -329,6 +338,7 @@ impl Codex {
             resume,
             passing,
             title,
+            waiting,
             ..
         } = opening;
         // A saved agent goes on in the mode that its user saw, chosen or not.
@@ -389,6 +399,8 @@ impl Codex {
             Some(session) => session.id.clone(),
             None => new_thread(&server, &cwd, &turn, &instructions, passing).await?,
         };
+        let earlier = resume.as_ref();
+        let earlier = earlier.and_then(|session| session.metadata.get(QUESTIONS));
         let mut metadata = json!({
             "provider": ID,
             "cwd": cwd,
@@ -396,7 +408,7 @@ impl Codex {
             "threadId": thread,
             "model": model,
             "thinkingOptionId": effort,
-            "asyncQuestions": [],
+            QUESTIONS: Questions::read(earlier).saved(),
         });
         if let Some(mode) = &mode {
             metadata["modeId"] = mode.as_str().into();
@@ -423,8 +435,9 @@ impl Codex {
         // Codex writes a conversation down with its first turn, so before that there is nothing
         // to go back to.
         let is_resumed = resume.is_some();
-        let conversation =
+        let mut conversation =
             Conversation::new(thread.clone(), cwd.clone(), metadata, is_resumed, plans);
+        conversation.keep_plan(waiting);
         if is_resumed {
             let saved = conversation.saved();
             session.id = saved.id;
@@ -446,6 +459,7 @@ impl Codex {
             events: sender.downgrade(),
             ending: AsyncMutex::default(),
             unread: AsyncMutex::new(is_resumed),
+            order: Mutex::default(),
             background,
         });
         if let Some(resumed) = resume {
@@ -552,6 +566,8 @@ struct Talk {
     ending: AsyncMutex<()>,
     /// The conversation is from before, and nobody looked yet at what is in it.
     unread: AsyncMutex<bool>,
+    /// The next message, if it is about a plan that the user agreed to.
+    order: Mutex<Option<String>>,
     background: Background,
 }
 
@@ -644,20 +660,29 @@ impl Talk {
 
     /// Before the first new turn, this finds out what the user said before, and which helpers there
     /// are. Those outlive a daemon.
-    async fn look_back(&self) -> Result<(), ProviderError> {
+    /// Gives the rows of what it read.
+    async fn look_back(&self) -> Result<Vec<Row>, ProviderError> {
         let mut unread = self.unread.lock().await;
         if *unread {
             let told = history::read(&self.server, &self.thread(), &self.cwd).await?;
             lock(&self.conversation).remember(told.messages, told.known);
             *unread = false;
+            return Ok(told.rows);
         }
-        Ok(())
+        Ok(vec![])
     }
 
     async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
-        let input = self.input(prompt).await?;
+        let dismissed = lock(&self.conversation).dismiss_plan("Dismissed by a new prompt");
+        self.publish(dismissed).await;
+        let order = lock(&self.order).take();
+        let input = match order.is_some_and(|order| order == prompt.typed()) {
+            // A name in the plan is not the user's wish for a skill.
+            true => input(&prompt.blocks).collect(),
+            false => self.input(prompt).await?,
+        };
         self.load().await?;
         self.look_back().await?;
         let settings = lock(&self.turn).clone();
@@ -910,13 +935,115 @@ impl Talk {
         Ok(changed)
     }
 
-    async fn pass_on(&self, request: &str, answer: &Answer) -> Result<(), ProviderError> {
+    /// Adds a message to the turn that runs. `false` if Codex did not take it. For `is_hidden`, see
+    /// [`Conversation::add`].
+    async fn join(
+        &self,
+        native: &str,
+        prompt: &Prompt,
+        is_hidden: bool,
+    ) -> Result<bool, ProviderError> {
+        let input: Value = input(&prompt.blocks).collect();
+        lock(&self.conversation).add(prompt, subagents::words(&input), is_hidden);
+        let mut params = json!({
+            "threadId": self.thread(),
+            "expectedTurnId": native,
+            "input": input,
+        });
+        if let [.., id] = &prompt.ids[..] {
+            params["clientUserMessageId"] = id.as_str().into();
+        }
+        let steered = self.server.ask_within(TURN_LIMIT, "turn/steer", params);
+        let Err(refusal) = steered.await else {
+            return Ok(true);
+        };
+        lock(&self.conversation).not_added(prompt);
+        match not_taken(&refusal) {
+            true => Ok(false),
+            false => Err(refusal.into()),
+        }
+    }
+
+    /// The answers to questions that Codex did not wait for. They join the turn that runs, or begin
+    /// a new one.
+    async fn settle_question(
+        &self,
+        request: &str,
+        answer: &Answer,
+        (resolution, text): (Resolution, Option<String>),
+    ) -> Result<Option<Prompt>, ProviderError> {
+        let running = lock(&self.conversation).running();
+        let mut order = text.map(|text| Prompt::from(&*text));
+        if let (Some(answers), Some((_, native))) = (&mut order, &running) {
+            answers.ids = vec![Uuid::new_v4().to_string()];
+            let joined = match native {
+                Some(native) => self.join(native, answers, true).await?,
+                None => false,
+            };
+            if !joined {
+                let why = "The active Codex turn changed. Retry sending your answer.";
+                return Err(ProviderError(why.into()));
+            }
+            order = None;
+        }
+        let turn = running.map(|(turn, _)| turn).unwrap_or_default();
+        let settled =
+            lock(&self.conversation).settle_question(request, resolution, answer.clone(), &turn);
+        self.publish(settled).await;
+        if let Some(order) = &order {
+            *lock(&self.order) = Some(order.typed());
+        }
+        Ok(order)
+    }
+
+    async fn pass_on(
+        &self,
+        request: &str,
+        answer: &Answer,
+    ) -> Result<Option<Prompt>, ProviderError> {
+        let plan = lock(&self.conversation).take_plan(request);
+        if let Some(plan) = plan {
+            return self.settle_plan(plan, answer).await;
+        }
+        let resolved = lock(&self.conversation).resolve_question(request, answer);
+        if let Some(resolved) = resolved {
+            return self.settle_question(request, answer, resolved?).await;
+        }
         let answered = lock(&self.conversation).answer(request, answer);
         let Some((events, id, reply)) = answered else {
             return Err(ProviderError(format!("No pending request {request}")));
         };
         self.publish(events).await;
-        Ok(self.server.answer(&id, reply)?)
+        self.server.answer(&id, reply)?;
+        Ok(None)
+    }
+
+    /// If the user agrees to the plan, planning is over and Codex gets a turn for the work.
+    async fn settle_plan(
+        &self,
+        plan: Plan,
+        answer: &Answer,
+    ) -> Result<Option<Prompt>, ProviderError> {
+        let mut happened = vec![];
+        let mut order = None;
+        if matches!(answer, Answer::Allow { .. }) {
+            let off = Map::from_iter([(setup::PLAN.to_owned(), false.into())]);
+            let changed = self.change_settings(&Change::Options(off.clone()))?;
+            let facts = changed.facts.into_iter();
+            let facts = facts.map(|(name, value)| What::Fact { name, value });
+            let whats = [What::Options(off)].into_iter().chain(facts);
+            let turn = String::new();
+            happened.extend(whats.map(|what| Event {
+                turn: turn.clone(),
+                what,
+            }));
+            let text = plan.order();
+            *lock(&self.order) = Some(text.clone());
+            order = Some(text.as_str().into());
+        }
+        happened.extend(plan.answered(answer.clone(), ""));
+        self.publish(happened).await;
+        Ok(order)
     }
 }
 
@@ -948,23 +1075,8 @@ impl Handle for Talk {
             if lock(&self.conversation).native_turn(turn).as_ref() != Some(&native) {
                 return Ok(false);
             }
-            let input: Value = input(&prompt.blocks).collect();
-            lock(&self.conversation).add(prompt, subagents::words(&input));
-            let mut params = json!({
-                "threadId": self.thread(),
-                "expectedTurnId": native,
-                "input": input,
-            });
-            if let [.., id] = &prompt.ids[..] {
-                params["clientUserMessageId"] = id.as_str().into();
-            }
-            let steered = self.server.ask_within(TURN_LIMIT, "turn/steer", params);
-            if let Err(refusal) = steered.await {
-                lock(&self.conversation).not_added(prompt);
-                if not_taken(&refusal) {
-                    return Ok(false);
-                }
-                return Err(refusal.into());
+            if !self.join(&native, prompt, false).await? {
+                return Ok(false);
             }
             // The message counts as the answer to whatever the agent waits for.
             let waiting = lock(&self.conversation).waiting();
@@ -1002,7 +1114,7 @@ impl Handle for Talk {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         Box::pin(self.pass_on(request, answer))
     }
 
@@ -1038,6 +1150,10 @@ impl Handle for Talk {
         Box::pin(self.background.stop(&self.server, id))
     }
 
+    fn waiting(&self) -> Vec<Request> {
+        lock(&self.conversation).open_requests()
+    }
+
     fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
         Box::pin(async {
             if self.server.has_ended() {
@@ -1045,7 +1161,7 @@ impl Handle for Talk {
             }
             let is_used = || {
                 let conversation = lock(&self.conversation);
-                conversation.has_turn() || !conversation.waiting().is_empty()
+                conversation.has_turn() || conversation.is_waiting()
             };
             if is_used() || self.server.is_asked() {
                 return Ok(false);

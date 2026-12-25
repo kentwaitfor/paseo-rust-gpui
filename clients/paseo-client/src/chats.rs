@@ -48,12 +48,20 @@ pub struct OpenChat {
     pub has_newer: bool,
     pub older: Load,
     pub jump: Load,
+    /// How many jumps came to their end, in one way or the other.
+    pub ended_jumps: u64,
+    /// The newest rows, which the user wants to go to while newer pages follow.
+    pub newest: Load,
+    /// How often asking for them came to its end, in one way or the other.
+    pub ended_returns: u64,
     /// The turn that the rows belong to, if they can still miss its end. The agent can be done
     /// already.
     pub unsettled: Option<OpenTurn>,
     pub tasks: Vec<Task>,
     /// The prompts that are on their way to the daemon, by the ID that this client gave them.
     pub sending: Vec<String>,
+    /// The number of the last time that messages were taken away. It is `None` if that never happened.
+    pub rewound: Option<i64>,
     /// It took a page, which can be one without any use for it.
     had_page: bool,
     /// Which part of the chat came from the disk, until the first page. It goes on from there.
@@ -223,6 +231,12 @@ impl Chats {
         self.jumps += 1;
         let jump = For::Jump(self.jumps);
         self.fetch(around, agent, Asked::Around(to), jump);
+    }
+
+    /// Asks for the newest rows, which take the place of the pages in between.
+    pub fn return_to_end(&mut self, around: &mut Around<'_>, agent: &str) {
+        self.change(agent).newest = Load::Loading;
+        self.fetch(around, agent, Asked::Tail, For::Return);
     }
 
     /// Shows what the user sends, before the daemon has it. `id` is the client's name for it.
@@ -398,6 +412,20 @@ impl Chats {
             time: Time::default(),
         };
         self.live(around, &told.agent_id, &live);
+        self.show_rewind(&told.agent_id);
+    }
+
+    fn show_rewind(&mut self, agent: &str) {
+        let Some(open) = self.open.get(agent) else {
+            return;
+        };
+        let epoch = open.chat.coverage.as_ref().map(|own| &own.epoch);
+        let last = self.rewinds.get(agent);
+        let last = last.filter(|last| Some(&last.epoch) == epoch);
+        let last = last.map(|last| last.seq);
+        if open.rewound != last {
+            self.change(agent).rewound = last;
+        }
     }
 
     fn live(&mut self, around: &mut Around<'_>, agent: &str, live: &Live) {
@@ -544,9 +572,16 @@ impl Chats {
             }
             For::Older if self.open.contains_key(agent) => self.change(agent).older = load(),
             For::Jump(jump) if jump == self.jumps && self.open.contains_key(agent) => {
-                self.change(agent).jump = load();
+                let open = self.change(agent);
+                open.jump = load();
+                open.ended_jumps += 1;
             }
-            For::Replacement | For::Older | For::Jump(_) => {}
+            For::Return if self.open.contains_key(agent) => {
+                let open = self.change(agent);
+                open.newest = load();
+                open.ended_returns += 1;
+            }
+            For::Replacement | For::Older | For::Jump(_) | For::Return => {}
         }
     }
 
@@ -583,6 +618,7 @@ impl Chats {
             ..page.clone()
         });
         let missing = self.apply(around.directory, forced.as_ref().unwrap_or(page));
+        self.show_rewind(agent);
         if let Some(place) = missing {
             self.recover(around, agent, place);
         }

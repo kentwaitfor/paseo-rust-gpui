@@ -34,6 +34,8 @@ pub enum Choice {
     Thinking(String),
     /// An option of the provider. Null takes it back.
     Option(String, Value),
+    /// All of these at once, each of another kind.
+    Several(Vec<Self>),
 }
 
 /// Something that the provider has to say about a choice that it took.
@@ -63,7 +65,15 @@ impl Choice {
 
     /// Another model can have other modes and levels, so what comes after it can't come before it.
     fn is_barrier(&self) -> bool {
-        matches!(self, Self::Model(_))
+        matches!(self, Self::Model(_) | Self::Several(_))
+    }
+
+    /// What shows by itself, and ends by itself.
+    fn parts(&self) -> &[Self] {
+        match self {
+            Self::Several(parts) => parts,
+            one => std::slice::from_ref(one),
+        }
     }
 
     fn apply(&self, agent: &mut AgentSnapshotPayload) {
@@ -96,6 +106,11 @@ impl Choice {
                 let options = agent.options.get_or_insert_default();
                 options.insert(key.clone(), value.clone());
             }
+            Self::Several(parts) => {
+                for part in parts {
+                    part.apply(agent);
+                }
+            }
         }
     }
 
@@ -125,6 +140,7 @@ impl Choice {
                 let said = agent.options.as_ref().and_then(|options| options.get(key));
                 said.unwrap_or(&Value::Null) == value
             }
+            Self::Several(parts) => parts.iter().all(|part| part.is_said_by(agent, model)),
         }
     }
 
@@ -155,21 +171,38 @@ impl Choice {
                 request_id,
             }
             .into(),
-            Self::Option(key, value) => AgentConfigApplyRequestMessage {
+            Self::Option(..) | Self::Several(_) => AgentConfigApplyRequestMessage {
                 r#type: Default::default(),
                 agent_id,
-                config: AgentConfigApply {
-                    options: Some([(key.clone(), value.clone())].into_iter().collect()),
-                    model_id: None,
-                    mode_id: None,
-                    thinking_option_id: None,
-                    feature_values: None,
-                },
+                config: self.config(),
                 expected_provider: provider,
                 request_id,
             }
             .into(),
         }
+    }
+
+    fn config(&self) -> AgentConfigApply {
+        let mut config = AgentConfigApply {
+            model_id: None,
+            mode_id: None,
+            thinking_option_id: None,
+            feature_values: None,
+            options: None,
+        };
+        for part in self.parts() {
+            match part {
+                Self::Model(id) => config.model_id = Some(Some(id.clone())),
+                Self::Mode(id) => config.mode_id = Some(id.clone()),
+                Self::Thinking(id) => config.thinking_option_id = Some(Some(id.clone())),
+                Self::Option(key, value) => {
+                    let options = config.options.get_or_insert_default();
+                    options.insert(key.clone(), value.clone());
+                }
+                Self::Several(_) => {}
+            }
+        }
+        config
     }
 
     /// The name of the request, for a refusal that does not say why.
@@ -178,7 +211,7 @@ impl Choice {
             Self::Model(_) => SetAgentModelRequestMessage::NAME,
             Self::Mode(_) => SetAgentModeRequestMessage::NAME,
             Self::Thinking(_) => SetAgentThinkingRequestMessage::NAME,
-            Self::Option(..) => AgentConfigApplyRequestMessage::NAME,
+            Self::Option(..) | Self::Several(_) => AgentConfigApplyRequestMessage::NAME,
         }
     }
 }
@@ -311,13 +344,15 @@ impl Choices {
             waiting: VecDeque::new(),
             asked: None,
         });
-        line.shows.retain(|old| !old.choice.is_same_kind(&choice));
-        line.shows.push(Shows {
-            number,
-            choice: choice.clone(),
-            model: running_model(said).map(Into::into),
-            until: None,
-        });
+        for part in choice.parts() {
+            line.shows.retain(|old| !old.choice.is_same_kind(part));
+            line.shows.push(Shows {
+                number,
+                choice: part.clone(),
+                model: running_model(said).map(Into::into),
+                until: None,
+            });
+        }
         line.queue(Waiting {
             number,
             choice,
@@ -353,19 +388,18 @@ impl Choices {
             return;
         };
         let answer = answer.and_then(|answer| taken(&asked.choice, &answer));
-        let own = line.shows.iter().position(|one| one.number == asked.number);
-        let result = match (own, answer) {
-            // Something else was chosen since, so nobody cares any more.
-            (None, _) => Ok(None),
-            (Some(at), Ok(notice)) => {
-                line.shows[at].until = Some(now.steady + FOLLOWS_WITHIN);
-                Ok(notice)
+        let own = |one: &Shows| one.number == asked.number;
+        // Otherwise something else was chosen since, so nobody cares any more.
+        let counts = asked.choice.parts().is_empty() || line.shows.iter().any(own);
+        match answer {
+            Ok(_) => {
+                for one in line.shows.iter_mut().filter(|one| own(one)) {
+                    one.until = Some(now.steady + FOLLOWS_WITHIN);
+                }
             }
-            (Some(at), Err(failure)) => {
-                line.shows.remove(at);
-                Err(failure)
-            }
-        };
+            Err(_) => line.shows.retain(|one| !own(one)),
+        }
+        let result = if counts { answer } else { Ok(None) };
         (asked.done)(result);
         ask_next(now, connection, &agent, line);
     }
@@ -452,7 +486,7 @@ fn taken(choice: &Choice, answer: &SessionOutboundMessage) -> Result<Option<Noti
             Choice::Model(_) => "setAgentModel",
             Choice::Mode(_) => "setAgentMode",
             Choice::Thinking(_) => "setAgentThinkingOption",
-            Choice::Option(..) => "applyAgentConfig",
+            Choice::Option(..) | Choice::Several(_) => "applyAgentConfig",
         };
         let error = said.error.clone();
         return Err(Failure::Refused {
