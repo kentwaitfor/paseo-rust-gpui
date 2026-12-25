@@ -1138,6 +1138,7 @@ dependencies = [
  "indexmap",
  "jiff",
  "paseo-core",
+ "paseo-highlight",
  "paseo-protocol",
  "rand 0.10.5",
  "rusqlite",

@@ -17,9 +17,9 @@ pub struct Place {
 /// All folders of the repository around `folder` that can be used, the first one first.
 pub async fn worktrees(folder: &str) -> Result<Vec<Place>, Failure> {
     let list = run(folder, &["worktree", "list", "--porcelain", "-z"]).await?;
-    let here = run(folder, &["rev-parse", "--show-toplevel"]).await?.text;
+    let here = run(folder, &["rev-parse", "--show-toplevel"]).await?.text();
     let here = real(here.trim_end_matches('\n'));
-    let known = Worktree::read(&list.text).into_iter();
+    let known = Worktree::read(&list.text()).into_iter();
     // A locked worktree stays in Git's list without its folder.
     let there = known.filter(|worktree| Path::new(&worktree.path).exists());
     let places = there.map(|mut worktree| {

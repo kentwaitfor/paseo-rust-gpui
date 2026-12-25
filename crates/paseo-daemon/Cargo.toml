@@ -19,6 +19,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 indexmap = "2.15.0"
 jiff = "1.1.1"
 paseo-core = { path = "../paseo-core" }
+paseo-highlight = { path = "../paseo-highlight" }
 paseo-protocol = { path = "../paseo-protocol" }
 rand = "0.10.5"
 rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }

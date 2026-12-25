@@ -25,7 +25,7 @@ pub async fn commits(folder: &str) -> Result<History, Failure> {
     }
     if !history.own.is_empty() || !history.of_base.is_empty() {
         let unpushed = run(folder, &["rev-list", "HEAD", "--not", "--remotes"]).await?;
-        history.unpushed = unpushed.text.lines().map(str::to_owned).collect();
+        history.unpushed = unpushed.text().lines().map(str::to_owned).collect();
     }
     Ok(history)
 }
