@@ -7,6 +7,7 @@ use gpui::{App, Context};
 use paseo_content::source::Text;
 use paseo_content::source::buffer::Selection;
 use paseo_content::source::commands::{self, Indent};
+use paseo_content::source::comments::Comments;
 use paseo_highlight::{Brackets, Break, Language, Syntax};
 
 use super::Source;
@@ -89,6 +90,23 @@ impl Source {
         match self.syntax(cx)?.indent(place, breaks) {
             paseo_highlight::Indent::Same => None,
             paseo_highlight::Indent::After { code, steps } => Some(Indent { like: code, steps }),
+        }
+    }
+
+    /// How comments are written at each place.
+    pub(super) fn comments(
+        &mut self,
+        selection: Selection,
+        cx: &App,
+    ) -> impl Fn(usize) -> Comments + use<'_> {
+        let everywhere = self.language().map(Language::comments).unwrap_or_default();
+        let syntax = self.syntax(cx);
+        move |place| {
+            let own = syntax.map_or(everywhere, |own| own.comments(place, selection.head));
+            Comments {
+                line: own.line,
+                block: own.block,
+            }
         }
     }
 
