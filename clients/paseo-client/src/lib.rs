@@ -8,6 +8,7 @@ pub mod address;
 pub mod cache;
 pub mod chat;
 pub mod chats;
+pub mod checkouts;
 pub mod connection;
 pub mod directory;
 pub mod frames;

@@ -52,7 +52,8 @@ const NOTHING = {
 
 /**
  * Builds these parts of the app from its source. What has to do with a screen or a disk is left out, unless `standIns`
- * has code for it, by the name of the package. `screens` names the files that draw something and are wanted anyway.
+ * has code for it, by the name of the package, or by the name in `@/` for a file of the app. `screens` names the files
+ * that draw something and are wanted anyway.
  */
 export async function buildApp(source, exports, standIns = {}, screens = []) {
   const app = path.resolve(source, "packages/app/src");
@@ -63,8 +64,8 @@ export async function buildApp(source, exports, standIns = {}, screens = []) {
       build.onResolve({ filter: /^\.\.\/.*\/modules\// }, ({ path: name }) => ({ path: name, namespace: "nothing" }));
       build.onResolve({ filter: /^[^./]/ }, ({ path: name, kind }) => {
         if (kind === "entry-point") return;
-        if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
         if (Object.hasOwn(standIns, name)) return { path: name, namespace: "stand-in" };
+        if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
         if (name.startsWith("zustand")) return { path: name, namespace: "store" };
         if (!/^(@getpaseo\/|fast-deep-equal$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
         return { path: pathToFileURL(require.resolve(name)).href, external: true };

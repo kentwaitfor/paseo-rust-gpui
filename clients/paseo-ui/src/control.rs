@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, App, ClickEvent, Context, Div, Entity, FocusHandle, Pixels, Role,
-    Stateful, Subscription, Task, Window, div, point, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
+    Pixels, Role, Stateful, Subscription, Task, Window, div, point, px,
 };
 
 use crate::floating::{Side, beside};
@@ -22,6 +22,8 @@ pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 /// How long the mouse rests on most buttons before their tooltip comes.
 pub const DELAY: Duration = Duration::from_millis(300);
 pub(crate) const FADE: Duration = Duration::from_millis(80);
+/// How wide most tooltips can get.
+const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
 #[derive(Debug, Clone, Copy)]
@@ -64,6 +66,41 @@ impl Tooltip {
         Self {
             delay: Duration::ZERO,
             ..self
+        }
+    }
+}
+
+/// A tooltip that tells more than what the button is called.
+pub struct Details {
+    pub side: Side,
+    pub delay: Duration,
+    pub content: AnyElement,
+}
+
+enum Hint {
+    Tooltip(Tooltip),
+    Details(Details),
+}
+
+impl Hint {
+    fn delay(&self) -> Duration {
+        match self {
+            Self::Tooltip(tooltip) => tooltip.delay,
+            Self::Details(details) => details.delay,
+        }
+    }
+
+    fn side(&self) -> Side {
+        match self {
+            Self::Tooltip(tooltip) => tooltip.side,
+            Self::Details(details) => details.side,
+        }
+    }
+
+    fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
+        match self {
+            Self::Tooltip(tooltip) => tooltip.draw(name, window, cx),
+            Self::Details(details) => tooltip(name, MOST, cx.theme()).child(details.content),
         }
     }
 }
@@ -231,7 +268,7 @@ pub struct Control {
     name: Name,
     button: Stateful<Div>,
     ring: Ring,
-    tooltip: Option<Tooltip>,
+    hint: Option<Hint>,
     is_disabled: bool,
 }
 
@@ -241,7 +278,7 @@ impl Control {
             name,
             button,
             ring,
-            tooltip: None,
+            hint: None,
             is_disabled: false,
         }
     }
@@ -256,7 +293,12 @@ impl Control {
     }
 
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
-        self.tooltip = Some(tooltip);
+        self.hint = Some(Hint::Tooltip(tooltip));
+        self
+    }
+
+    pub fn details(mut self, details: Details) -> Self {
+        self.hint = Some(Hint::Details(details));
         self
     }
 
@@ -286,15 +328,14 @@ impl RenderOnce for Control {
             name,
             button,
             ring,
-            tooltip,
+            hint,
             is_disabled,
         } = self;
         // A finger does not rest over anything.
-        let tooltip = tooltip.filter(|_| !Pointer::of(cx).is_finger());
+        let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
         let id = Name::of(name.as_str(), "control").shared();
-        let state = window.use_keyed_state(id, cx, |window, cx| {
-            State::new(tooltip.is_some(), window, cx)
-        });
+        let state =
+            window.use_keyed_state(id, cx, |window, cx| State::new(hint.is_some(), window, cx));
         let State {
             focus,
             has_keyboard,
@@ -308,22 +349,23 @@ impl RenderOnce for Control {
         } else {
             button.track_focus(focus).cursor_pointer().children(ring)
         };
-        let Some(tooltip) = tooltip else {
+        let Some(hint) = hint else {
             return button;
         };
         let leaving = stage.read(cx).shown();
         let pressed = state.clone();
         let name = Name::of(name.as_str(), "tooltip");
+        let (side, delay) = (hint.side(), hint.delay());
         button
             .on_hover(move |hovered, _, cx| {
-                state.update(cx, |state, cx| state.hover(*hovered, tooltip.delay, cx));
+                state.update(cx, |state, cx| state.hover(*hovered, delay, cx));
             })
             .on_click(move |_, _, cx| pressed.update(cx, State::press))
             .when_some(leaving, |button, leaving| {
                 button.child(beside(
-                    tooltip.side,
+                    side,
                     px(8.),
-                    faded(tooltip.draw(name, window, cx), leaving),
+                    faded(hint.draw(name, window, cx), leaving),
                 ))
             })
     }
@@ -338,7 +380,7 @@ impl Tooltip {
         } else {
             (theme.font_sizes.base, line)
         };
-        tooltip(name, px(280.), theme)
+        tooltip(name, MOST, theme)
             .flex()
             .items_center()
             .gap_2()
