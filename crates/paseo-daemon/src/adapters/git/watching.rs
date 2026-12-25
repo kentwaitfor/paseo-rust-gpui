@@ -176,6 +176,8 @@ impl Watched {
             return Followed::is_told_by_own(&path.to_string_lossy());
         }
         match path.strip_prefix(&self.common) {
+            // The files in a new folder are told one by one.
+            Ok(short) if short.starts_with("refs") && path.is_dir() => false,
             Ok(path) if path != Path::new("") => {
                 followed.is_told_by_shared(&path.to_string_lossy(), is_first)
             }
@@ -254,7 +256,7 @@ mod tests {
         commands(path, &[&add]).await;
 
         let upstream = paseo_core::git::Upstream::None;
-        let on = |branch| Followed::new(Some(branch), Some("refs/heads/main"), &upstream);
+        let on = |branch| Followed::new(Some(branch), ["refs/heads/main"], &upstream);
         let mut first = watch(path).await.unwrap();
         let mut second = watch(side.to_str().unwrap()).await.unwrap();
         for watched in [&mut first, &mut second] {
@@ -281,6 +283,13 @@ mod tests {
         commands(path, &["add new"]).await;
         hears(&mut first, &on("main")).await;
         hears_nothing(&mut second, &on("side")).await;
+        settle(&mut second, &on("side")).await;
+        // The first branch of a remote comes with a new folder.
+        commands(path, &["update-ref refs/remotes/origin/other HEAD"]).await;
+        hears_nothing(&mut second, &on("side")).await;
+        commands(path, &["update-ref refs/remotes/other/side HEAD"]).await;
+        hears(&mut second, &on("side")).await;
+        settle(&mut second, &on("side")).await;
         // This is what the other one is compared with.
         commands(path, &["commit -q -m c"]).await;
         hears(&mut second, &on("side")).await;

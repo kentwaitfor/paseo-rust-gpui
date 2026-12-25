@@ -180,21 +180,32 @@ impl Directory {
         Ok(Some(result))
     }
 
-    /// Gives a workspace a better title than the start of its first message, which is `first`. Does
-    /// nothing if the user chose another one.
+    /// Gives a workspace a better title than the start of its first message, which is `first`. A title that
+    /// the user chose stays. `branch` is the new name of its branch, if that got one too.
     pub async fn name_better(
         &self,
         id: &str,
         title: String,
+        branch: Option<String>,
         first: Option<&str>,
         at: &str,
     ) -> io::Result<()> {
+        let can_change = |workspace: &Workspace| {
+            let now = workspace.title.as_deref().filter(|now| !now.is_empty());
+            now.is_none_or(|now| Some(now) == first)
+        };
         let found = self.find(id).await;
-        let now = found.as_ref().map(|entry| entry.workspace.title.as_deref());
-        if now.is_some_and(|now| now.is_none_or(|now| now.is_empty() || Some(now) == first)) {
-            self.rename(id, Some(title), at).await?;
+        let is_better = found.is_some_and(|entry| can_change(&entry.workspace));
+        if !is_better && branch.is_none() {
+            return Ok(());
         }
-        Ok(())
+        let better = |workspace: &mut Workspace| {
+            if can_change(workspace) {
+                workspace.title = Some(title);
+            }
+            workspace.branch = branch.or(workspace.branch.take());
+        };
+        self.edit(id, at, better).await.map(drop)
     }
 
     /// Puts a workspace away. Its folder stays as it is.
