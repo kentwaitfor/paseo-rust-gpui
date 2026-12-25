@@ -857,7 +857,14 @@ fn on_a_phone_the_explorer_comes_from_the_right() {
 
     driver.click(&names::EXPLORER_TOGGLE);
     driver.wait(ARRIVED);
-    assert_eq!(at(&mut driver), Some(0.));
+    assert_places(
+        &mut driver,
+        &[
+            (FILE_TABS, [0., 0., 342., 44.]),
+            (names::EXPLORER_CLOSE, [342., 0., 44., 44.]),
+            (FILES, [0., 44., 390., 800.]),
+        ],
+    );
     driver.click(&names::EXPLORER_CLOSE);
     driver.wait(ARRIVED);
     assert_eq!(at(&mut driver), None);
