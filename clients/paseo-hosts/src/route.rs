@@ -60,7 +60,9 @@ fn is_loopback(endpoint: &Endpoint) -> bool {
 
 fn is_tailscale(endpoint: &Endpoint) -> bool {
     let host = endpoint.host().to_lowercase();
-    let is_named = host.strip_suffix(".ts.net").is_some_and(|it| !it.is_empty());
+    let is_named = host
+        .strip_suffix(".ts.net")
+        .is_some_and(|it| !it.is_empty());
     // Tailscale's part of the addresses for carriers, 100.64.0.0/10.
     let is_v4 = host.parse::<Ipv4Addr>().is_ok_and(|host| {
         let [first, second, ..] = host.octets();
