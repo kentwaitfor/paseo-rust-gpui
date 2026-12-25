@@ -2,19 +2,24 @@
 
 use std::sync::Arc;
 
-use paseo_core::git::{Distance, PUBLISH_REMOTE, Upstream};
+use paseo_core::git::{Change, Commit, Distance, PUBLISH_REMOTE, Upstream};
 use paseo_protocol::{
+    CheckoutCommitsListRequest, CheckoutCommitsListResponse, CheckoutCommitsListResponsePayload,
+    CheckoutCommitsListResponsePayloadCommitsItem,
+    CheckoutCommitsListResponsePayloadCommitsItemFilesItem,
+    CheckoutCommitsListResponsePayloadCommitsItemFilesItemStatus as FileStatus,
     CheckoutDiffGetResponsePayloadError, CheckoutDiffGetResponsePayloadErrorCode,
     CheckoutStatusRequest, CheckoutStatusResponse, CheckoutStatusResponsePayload,
     CheckoutStatusResponsePayloadOption, CheckoutStatusResponsePayloadOption2,
     CheckoutStatusResponsePayloadOption2AheadBehind,
     CheckoutStatusResponsePayloadOptionBaseRefBranch,
-    CheckoutStatusResponsePayloadOptionUpstreamState as UpstreamState,
-    SessionInboundMessage as Request, SessionOutboundMessage,
+    CheckoutStatusResponsePayloadOptionUpstreamState as UpstreamState, CheckoutWorktree,
+    CheckoutWorktreesListRequest, CheckoutWorktreesListResponse,
+    CheckoutWorktreesListResponsePayload, SessionInboundMessage as Request, SessionOutboundMessage,
 };
 
 use super::Reply;
-use crate::adapters::git::Report;
+use crate::adapters::git::{self, Report};
 use crate::connections::Daemon;
 use crate::connections::outbox::Outbox;
 
@@ -28,6 +33,16 @@ pub async fn answer(
     let answer = match request {
         Request::CheckoutStatusRequest(request) => {
             SessionOutboundMessage::CheckoutStatusResponse(Box::new(status(daemon, *request).await))
+        }
+        Request::CheckoutCommitsListRequest(request) => {
+            SessionOutboundMessage::CheckoutCommitsListResponse(Box::new(
+                commits(daemon, *request).await,
+            ))
+        }
+        Request::CheckoutWorktreesListRequest(request) => {
+            SessionOutboundMessage::CheckoutWorktreesListResponse(Box::new(
+                worktrees(daemon, *request).await,
+            ))
         }
         other => return Err(other),
     };
@@ -48,10 +63,7 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
         }
         Err(error) => {
             let mut none = no_repository(request);
-            none.error = Some(CheckoutDiffGetResponsePayloadError {
-                code: CheckoutDiffGetResponsePayloadErrorCode::UNKNOWN,
-                message: error.to_string(),
-            });
+            none.error = Some(unknown(&error));
             CheckoutStatusResponsePayload::Option(Box::new(none))
         }
     };
@@ -128,6 +140,99 @@ fn describe(
         is_dirty: report.dirty,
         has_remote: report.remote.is_some(),
         remote_url: report.remote,
+    }
+}
+
+fn unknown(error: &impl ToString) -> CheckoutDiffGetResponsePayloadError {
+    CheckoutDiffGetResponsePayloadError {
+        code: CheckoutDiffGetResponsePayloadErrorCode::UNKNOWN,
+        message: error.to_string(),
+    }
+}
+
+async fn commits(
+    daemon: &Daemon,
+    request: CheckoutCommitsListRequest,
+) -> CheckoutCommitsListResponse {
+    let found = git::commits(&daemon.workspaces.absolute(&request.cwd)).await;
+    let error = found.as_ref().err().map(unknown);
+    let found = found.unwrap_or_default();
+    let is_new = |commit: &Commit| found.unpushed.contains(&commit.id);
+    let own = found.own.iter().map(|commit| (commit, false));
+    let of_base = found.of_base.iter().map(|commit| (commit, true));
+    let commits = own.chain(of_base);
+    let commits =
+        commits.map(|(commit, on_base)| describe_commit(commit, !is_new(commit), on_base));
+    CheckoutCommitsListResponse {
+        r#type: Default::default(),
+        payload: CheckoutCommitsListResponsePayload {
+            cwd: request.cwd,
+            commits: commits.collect(),
+            base_ref: found.base,
+            error,
+            request_id: request.request_id,
+        },
+    }
+}
+
+fn describe_commit(
+    commit: &Commit,
+    is_on_remote: bool,
+    is_on_base: bool,
+) -> CheckoutCommitsListResponsePayloadCommitsItem {
+    let files =
+        commit.files.iter().map(
+            |file| CheckoutCommitsListResponsePayloadCommitsItemFilesItem {
+                path: file.path.clone(),
+                additions: f64::from(file.added).into(),
+                deletions: f64::from(file.deleted).into(),
+                status: file.change.map(|change| match change {
+                    Change::Added => FileStatus::Added,
+                    Change::Modified => FileStatus::Modified,
+                    Change::Deleted => FileStatus::Deleted,
+                    Change::Renamed => FileStatus::Renamed,
+                }),
+            },
+        );
+    CheckoutCommitsListResponsePayloadCommitsItem {
+        sha: commit.id.clone(),
+        short_sha: commit.short_id.clone(),
+        subject: commit.subject.clone(),
+        author_name: commit.author.clone(),
+        author_date: commit.date.clone(),
+        is_on_remote,
+        is_on_base: Some(is_on_base),
+        files: files.collect(),
+    }
+}
+
+async fn worktrees(
+    daemon: &Daemon,
+    request: CheckoutWorktreesListRequest,
+) -> CheckoutWorktreesListResponse {
+    let folder = daemon.workspaces.absolute(&request.cwd);
+    // A folder that Paseo made is not part of a repository around it.
+    let found = match daemon.workspaces.is_apart(&folder) {
+        true => Ok(vec![]),
+        false => git::worktrees(&folder).await,
+    };
+    let error = found.as_ref().err().map(unknown);
+    let worktrees = found.unwrap_or_default().into_iter();
+    let worktrees = worktrees.map(|place| CheckoutWorktree {
+        path: place.worktree.path,
+        branch_name: place.worktree.branch,
+        head: place.worktree.head,
+        created_at: place.created_at,
+        contains_cwd: place.is_here,
+    });
+    CheckoutWorktreesListResponse {
+        r#type: Default::default(),
+        payload: CheckoutWorktreesListResponsePayload {
+            cwd: request.cwd,
+            worktrees: worktrees.collect(),
+            error,
+            request_id: request.request_id,
+        },
     }
 }
 
