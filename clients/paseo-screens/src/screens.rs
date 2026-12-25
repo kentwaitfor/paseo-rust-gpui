@@ -46,6 +46,7 @@ use crate::daemon::{Daemon, Told};
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
+use crate::reading::Reading;
 use crate::sending::Sending;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
@@ -61,6 +62,7 @@ pub struct Screens {
     pub(crate) clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) sending: Sending,
+    pub(crate) reading: Reading,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
     activities: Activities,
@@ -125,7 +127,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 impl Screens {
@@ -173,6 +175,12 @@ impl Screens {
                         let is_covered = shell.read(cx).is_covered();
                         screens.cover_box(is_covered, cx);
                     }),
+                    cx.observe_global_in::<Reading>(window, |screens, window, cx| {
+                        screens.reading = Reading::of(cx);
+                        screens.show_chats(window, cx);
+                        screens.show_subagent(window, cx);
+                        cx.notify();
+                    }),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
                         if let Some(agent) = screens.shown_agent() {
@@ -185,6 +193,7 @@ impl Screens {
                 clock,
                 shell: weak,
                 sending: Sending::of(cx),
+                reading: Reading::of(cx),
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),
@@ -529,6 +538,7 @@ impl Screens {
             } else {
                 Forks::AfterReplies
             },
+            shows: self.reading.shows,
             rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
@@ -552,7 +562,7 @@ impl Screens {
 
     /// Paseo's phone app has none.
     pub(crate) fn has_outline(&self) -> bool {
-        self.told.lists_prompts && !cfg!(target_os = "ios")
+        self.reading.has_outline && self.told.lists_prompts && !cfg!(target_os = "ios")
     }
 
     /// Shows a picture of the chat that is to see as large as the window allows.

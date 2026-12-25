@@ -9,7 +9,7 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Answered, Fetched};
-use paseo_chat_view::{Feed, Forks};
+use paseo_chat_view::{Feed, Forks, Shows};
 use paseo_client::chat::{
     Compaction, Content, Coverage, Image, Level, Notice, Picture, Position, Prompt, ProviderSwitch,
     Reply, Row, Switched, Task, TaskList, TaskNews, TaskStatus, Thought, Time, ToolCall,
@@ -270,6 +270,7 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         rewinds: Rc::default(),
         has_outline: false,
         forks: Forks::AfterRows,
+        shows: Shows::default(),
     }
 }
 

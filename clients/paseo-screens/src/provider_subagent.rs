@@ -121,6 +121,7 @@ impl Screens {
             has_outline: false,
             forks: Forks::Nowhere,
             rewinds: Rc::default(),
+            shows: self.reading.shows,
         }
     }
 

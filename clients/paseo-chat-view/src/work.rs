@@ -37,6 +37,8 @@ pub(crate) type Grant = Rc<dyn Fn(Wish, &mut App)>;
 pub(crate) struct Work<'a> {
     pub(crate) opened: &'a Opened,
     pub(crate) known: &'a Known,
+    /// Thoughts that stand for themselves are open, also on a phone.
+    pub(crate) shows_thoughts: bool,
     pub(crate) wish: Grant,
     pub(crate) texts: Entity<Texts>,
     /// Calls and groups open in sheets.
@@ -133,9 +135,15 @@ impl Work<'_> {
             growth,
         };
         let id = id.to_owned();
-        let look = (self.is_compact && told.opens).then(|| self.look(&id, told));
-        let fold = Fold::Call { id, is_alone };
-        let is_open = !self.is_compact && told.opens && self.opened.has(&fold);
+        let starts_open = growth.is_some() && is_alone && self.shows_thoughts;
+        let has_sheet = self.is_compact && !starts_open;
+        let look = (has_sheet && told.opens).then(|| self.look(&id, told));
+        let fold = Fold::Call {
+            id,
+            is_alone,
+            starts_open,
+        };
+        let is_open = !has_sheet && told.opens && self.opened.has(&fold);
         let open_file = told.file.clone().map(|file| -> Act {
             let wish = self.wish.clone();
             Rc::new(move |_, cx| wish(Wish::OpenFile(file.clone()), cx))
