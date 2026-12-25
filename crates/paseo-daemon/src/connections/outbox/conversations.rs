@@ -91,19 +91,19 @@ impl Outbox {
             return followers.map(replacement).collect();
         }
         let rows = daemon.agents.look(agent_id, |agent, history| {
-            let news = history.entries().iter().map(|entry| Stream {
+            let news = history.entries()?.into_iter().map(|entry| Stream {
                 agent: agent.id.clone(),
-                provider: entry.provider.clone(),
-                turn: entry.turn_id.clone(),
-                at: entry.timestamp.clone(),
+                provider: entry.provider,
+                turn: entry.turn_id,
+                at: entry.timestamp,
                 news: News::Row {
-                    item: entry.item.clone(),
+                    item: entry.item,
                     seq: entry.seq_end,
                     epoch: retired.epoch.clone(),
                     retirements: retired.count,
                 },
             });
-            news.collect::<Vec<_>>()
+            Ok(news.collect::<Vec<_>>())
         });
         let rows = rows.await.unwrap_or_default().into_iter();
         rows.filter_map(|row| describe_agent::stream(&row, None, false).ok())

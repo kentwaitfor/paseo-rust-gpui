@@ -47,5 +47,7 @@ const cases = STEPS.flatMap((step) => {
   const chosen = longest ? texts.filter((text) => text.length < longest) : [...texts, ...samples.map(sample)];
   return chosen.map((text) => [step, randomOptions(step, random), text]);
 });
-const results = cases.map((one) => `${JSON.stringify(one)}\n${JSON.stringify(prepare(one))}`).filter(isPublic);
+// A page has every letter of every line, so only small ones are kept.
+const isSmall = (result) => !result.startsWith('["page"') || result.length < 12_000;
+const results = cases.map((one) => `${JSON.stringify(one)}\n${JSON.stringify(prepare(one))}`).filter(isSmall).filter(isPublic);
 writeFileSync(path.join(TESTS, "original-preparation.jsonl"), `${results.join("\n")}\n`);
