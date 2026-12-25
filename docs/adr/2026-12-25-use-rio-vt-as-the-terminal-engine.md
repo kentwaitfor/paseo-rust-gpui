@@ -26,26 +26,33 @@ embedded in other programs, as xterm.js is, and that it needs no build tools bey
   their own words. rio-vt sits behind that in an adapter, and none of its types appear outside of it.
 - **The version is pinned exactly**, with its default features off. An update is its own pull request and has to pass
   the comparison below.
-- **The port follows 0.22.4 where it can do so outside the engine.** It decides which queries are answered and how,
-  and writes the saved terminal itself.
+- **The port puts the engine right from the outside.** One crate, `crates/paseo-screen`, wraps rio-vt for the daemon and
+  the clients. It decides which queries are answered and how, and writes the saved terminal. It also gives the result of
+  0.22.4 where rio-vt alone gives another one: for clearing the screen, wrapping lines anew after a resize, the width
+  of emoji, tabs, origin mode, and inserting and deleting lines. It works around one plain fault in rio-vt as well:
+  clearing above the cursor on the second row leaves the first one.
 - **What remains different is an exception to parity**, listed here and nowhere else:
 
-| Difference from 0.22.4 | Scenarios | Why it is accepted |
-| --- | --- | --- |
-| Not known yet. The results of the 71 scenarios go here | | |
+| Difference from 0.22.4 | Why it is accepted |
+| --- | --- |
+| A full-screen program's terminal gets narrower and then wider again. xterm.js shows the cells that did not fit again, and the port has dropped them | Such programs normally draw the screen anew after a resize |
+| `CSI u` without a saved cursor, and links left open while the cursor is restored or the screen is switched | It changes the style or character set of a little text, after unusual output |
+| A few edits of wide characters at the right edge: 4 of 1,000 random cases. Not all were traced | It needs an edit exactly at the edge |
 
-This record can only be accepted once the table is filled in.
+These are not exceptions, and are still to be done with the width table of xterm.js's add-on: vowel signs of Indian
+scripts, lone combining marks, characters without width, the soft hyphen, and characters that are new in Unicode.
 
 **Ghostty is the fallback.** The port changes to it if differences remain that people would notice daily and that cannot
-be fixed without changing rio-vt itself.
+be fixed without changing rio-vt itself. The trial at the end found none so far.
 
 ## Other options
 
-- **Ghostty (libghostty-vt 1.1.0)**, the fallback, through Paseo's crate for the client and our own piece for the daemon. It is the
-  best tested option: 52 of the 71 scenarios are the same as in 0.22.4, 6 differ only in blanks, and 13 really differ,
-  most of them in answers to queries that the port could adjust. Paseo itself is moving to it, and its crate already has
-  input, selection and search. But the library is written in Zig. Paseo ships a ready-made build for Macs only, so Linux
-  would need the Zig compiler or a build that we publish and keep up to date, and the Rust side needs bindgen. It was not tried in a browser.
+- **Ghostty (libghostty-vt 1.1.0)**, the fallback, through Paseo's crate for the client and our own piece for the
+  daemon. Without code around it, 52 of the 71 scenarios are the same as in 0.22.4, 6 differ only in blanks, and 13
+  really differ, most of them in answers to queries that the port could adjust. Paseo itself is moving to it, and its
+  crate already has input, selection and search. But the library is written in Zig. Paseo ships a ready-made build for
+  Macs only, so Linux would need the Zig compiler or a build that we publish and keep up to date, and the Rust side
+  needs bindgen. It was not tried in a browser.
 - **Alacritty (alacritty_terminal 0.26.0)**, Apache-2.0. It is the engine of a widely used terminal. It was not run
   through the scenarios, so nothing is known about how close it comes.
 - **xterm.js in a Node helper for the daemon.** That would match 0.22.4 exactly on that side, and the daemon already has
@@ -64,6 +71,8 @@ be fixed without changing rio-vt itself.
   used only while building.
 - **We write more ourselves.** rio-vt's own way to save a terminal covers the visible screen, not the history, so the
   daemon needs its own. Turning key presses into bytes is not part of it either, while Paseo's crate has that.
+- **The code around it is ours to keep right.** It leans on how rio-vt behaves today, so each update needs the full
+  comparison.
 - **It is young.** The crate was first published in July 2026 and changes often. Pinning it and the ports keep a later
   change of engine small, but do not make it free.
 - Terminals still run in worker processes of their own, so that a fault ends one worker and not the daemon.
@@ -71,6 +80,23 @@ be fixed without changing rio-vt itself.
 ## How to check it
 
 - The check `terminal-screen` runs the 71 scenarios through the engine and compares replies, titles, saved terminals and
-  screens with what 0.22.4 gave. Only the differences in the table above may remain.
-- `rio_vt` is named only in the two adapters and their tests.
+  screens with what 0.22.4 gave. All of them have to be the same.
+- `rio_vt` is named only in `crates/paseo-screen`.
 - `Cargo.toml` pins the version with `=` and turns the default features off.
+
+### What the trial showed
+
+| | Same as 0.22.4 |
+| --- | --- |
+| The 71 scenarios, rio-vt alone | 54, and 17 really differ |
+| The 71 scenarios, with the port's code around it | 71 |
+| Saved terminals in the scenarios, byte by byte | 153 of 153 |
+| Screens after random mixed output | 8,315 of 9,000 (92%) |
+
+**Only some of the 685 random screens that differ were traced to a cause.** The table of exceptions can therefore
+grow, and a new line in it needs the maintainer's yes.
+
+With the port's code around it, rio-vt reads 730 MB of plain text in a second, 161 MB of colored text and 135 MB of
+other Unicode text. xterm.js read 42, 38 and 34 MB in an earlier run. Saving 10,000 lines of history takes 11 to 16 ms.
+
+Not tried: images, live agent programs, and builds for iOS and macOS with this code.
