@@ -3,6 +3,7 @@
 import { cpSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { withoutProviders } from "../../parity/src/programs.ts";
 
 import { originalDaemon } from "../../parity/src/daemon.ts";
 import { World } from "../../parity/src/world.ts";
@@ -38,20 +39,34 @@ function told({ type, filePath, content, offset, unifiedDiff, oldString, newStri
   };
 }
 
-/** Calls `use` with a function that opens one of the texts or calls, by name, on a page of its own. */
+/** Its scale is that of a real screen. Playwright's own only enlarges the picture, and text would sit elsewhere by half
+ * a point. */
+export const openBrowser = (options = {}) =>
+  chromium.launch({ args: ["--disable-3d-apis", "--force-device-scale-factor=2"], ...options });
+
+export async function resize(page: any, size: Look["size"]) {
+  const metrics = { ...size, deviceScaleFactor: 0, mobile: false };
+  await (await page.context().newCDPSession(page)).send("Emulation.setDeviceMetricsOverride", metrics);
+}
+
+/**
+ * Calls `use` with a function that opens one of the texts or calls, by name, on a page of its own. `fill` puts more
+ * into the repository first, and `seen` can ask the daemon about it.
+ */
 export async function withChats(
   texts: Record<string, string | Call>,
   use: (open: (name: string, look: Look) => Promise<any>) => Promise<void>,
   port = 47_630,
+  fill: (repo: string) => void = () => {},
+  seen?: (client: any, repo: string) => Promise<void>,
 ) {
-  const settings = { PASEO_WEB_UI_ENABLED: "1", PATH: "/usr/bin:/bin" };
+  const settings = { PASEO_WEB_UI_ENABLED: "1", PATH: withoutProviders("/usr/bin:/bin") };
   const world = await World.create(originalDaemon(), "markdown", settings, port);
-  // The scale of a real screen. Playwright's own only enlarges the picture, and text would sit elsewhere by half a
-  // point.
-  const browser = await chromium.launch({ args: ["--disable-3d-apis", "--force-device-scale-factor=2"] });
+  const browser = await openBrowser();
   try {
     // What the texts show.
     cpSync(path.join(import.meta.dirname, "../paseo-ui/tests/pictures"), world.repo, { recursive: true });
+    fill(world.repo);
     const command = [process.execPath, path.join(import.meta.dirname, "calling-agent.cjs")];
     const calling = { extends: "acp", label: "Calling", command };
     writeFileSync(
@@ -84,6 +99,7 @@ export async function withChats(
         }),
       ),
     );
+    await seen?.(client, world.repo);
     const contexts = new Map<string, Promise<any>>();
     const contextFor = (theme: string) => {
       const context = contexts.get(theme) ?? makeContext(theme);
@@ -108,8 +124,7 @@ export async function withChats(
           );
         });
       }
-      const metrics = { ...size, deviceScaleFactor: 0, mobile: false };
-      await (await context.newCDPSession(page)).send("Emulation.setDeviceMetricsOverride", metrics);
+      await resize(page, size);
       await page.goto(`http://127.0.0.1:${world.daemon.port}/h/srv_parity/agent/${agents.get(name)}`);
       const shown = typeof text === "string" ? "assistant-message" : "tool-call-badge";
       await page.getByTestId(shown).filter({ visible: true }).first().waitFor();
@@ -125,10 +140,10 @@ export async function withChats(
 }
 
 /** Fonts that every computer of this kind has. The examples of paseo-ui use the same. */
-const FONTS = process.platform === "darwin" ? { ui: "system-ui", mono: "Menlo" } : { ui: "Liberation Sans", mono: "Liberation Mono" };
+export const FONTS = process.platform === "darwin" ? { ui: "system-ui", mono: "Menlo" } : { ui: "Liberation Sans", mono: "Liberation Mono" };
 
 /** Runs in the page before the app. */
-function prepare({ endpoint, theme, fonts }: { endpoint: string; theme: string; fonts: typeof FONTS }) {
+export function prepare({ endpoint, theme, fonts }: { endpoint: string; theme: string; fonts: typeof FONTS }) {
   const time = "2026-01-01T00:00:00.000Z";
   const connection = { id: `direct:${endpoint}`, type: "directTcp", endpoint };
   const host = { serverId: "srv_parity", label: "parity-host", connections: [connection], preferredConnectionId: connection.id, createdAt: time, updatedAt: time };

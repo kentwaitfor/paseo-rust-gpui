@@ -18,8 +18,10 @@ pub struct Shown<'a> {
     pub pinned: bool,
     /// When something last happened there.
     pub active_at: &'a str,
-    /// Its repository was read since the daemon started.
+    /// Its repository was read since the daemon started, and its code host was asked.
     pub is_read: bool,
+    /// Its branch has an open pull request.
+    pub has_pull_request: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,20 +30,32 @@ pub struct Plan {
     pub watch: BTreeSet<String>,
     /// Folders to read once, in this order.
     pub read: Vec<String>,
+    /// Folders that are not watched, but whose pull request is.
+    pub ask: BTreeSet<String>,
 }
 
 impl Plan {
     /// Watching costs a lot in large folders, so it is only for where something happens.
     pub fn new<'a>(shown: impl IntoIterator<Item = Shown<'a>>) -> Self {
         let mut watch = BTreeSet::new();
+        let mut ask = BTreeSet::new();
         let mut others = vec![];
         for one in shown {
             if one.looked_at || (one.is_working && !one.background) {
                 watch.insert(one.folder.to_owned());
-            } else if !one.background && !one.is_read {
+                continue;
+            }
+            if one.background {
+                continue;
+            }
+            if one.has_pull_request {
+                ask.insert(one.folder.to_owned());
+            }
+            if !one.is_read {
                 others.push(one);
             }
         }
+        ask.retain(|folder| !watch.contains(folder));
         others.sort_by(|a, b| {
             let first = |one: &Shown| (one.urgency.is_none(), one.urgency, !one.pinned);
             let newest = b.active_at.cmp(a.active_at);
@@ -53,7 +67,7 @@ impl Plan {
                 read.push(one.folder.to_owned());
             }
         }
-        Self { watch, read }
+        Self { watch, read, ask }
     }
 }
 
@@ -72,6 +86,7 @@ mod tests {
             pinned: false,
             active_at: "",
             is_read: false,
+            has_pull_request: false,
         }
     }
 
@@ -82,6 +97,7 @@ mod tests {
                 looked_at: true,
                 background: true,
                 is_read: true,
+                has_pull_request: true,
                 ..shown("1", "/looked-at")
             },
             shown("2", "/looked-at"),
@@ -96,6 +112,7 @@ mod tests {
             },
             Shown {
                 is_read: true,
+                has_pull_request: true,
                 ..shown("5", "/read")
             },
             shown("6", "/new"),
@@ -104,6 +121,7 @@ mod tests {
         let watch = ["/looked-at", "/works"].map(str::to_owned);
         assert_eq!(plan.watch, BTreeSet::from(watch));
         assert_eq!(plan.read, ["/new"]);
+        assert_eq!(plan.ask, BTreeSet::from(["/read".to_owned()]));
     }
 
     #[test]

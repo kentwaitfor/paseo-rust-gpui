@@ -8,6 +8,7 @@ mod agent_keys;
 mod agent_tools;
 mod agents;
 mod catalogs;
+mod code_hosts;
 mod config;
 mod connections;
 mod followers;
@@ -20,6 +21,7 @@ mod passwords;
 mod project_configs;
 mod providers;
 mod scripts;
+mod setups;
 mod supervisor;
 mod terminal_worker;
 mod terminals;
@@ -36,7 +38,10 @@ use crate::config::{Config, Places};
 
 /// Options that count before what the environment says, with the variable and the value that they
 /// stand for. Where two name the same variable, the later one here wins.
-const OPTIONS: [(&str, &str, &str); 2] = [
+const OPTIONS: [(&str, &str, &str); 5] = [
+    ("--relay", "PASEO_RELAY_ENABLED", "1"),
+    ("--no-relay", "PASEO_RELAY_ENABLED", "0"),
+    ("--relay-use-tls", "PASEO_RELAY_USE_TLS", "1"),
     ("--web-ui", "PASEO_WEB_UI_ENABLED", "1"),
     ("--no-web-ui", "PASEO_WEB_UI_ENABLED", "0"),
 ];
