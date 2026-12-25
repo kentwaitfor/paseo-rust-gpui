@@ -44,7 +44,8 @@ fn wrapper() -> Div {
     div().w_full().max_w(WIDEST).px(BESIDE)
 }
 
-fn rail(cx: &App) -> Div {
+/// The line beside what belongs to the row above.
+pub(crate) fn rail(cx: &App) -> Div {
     div()
         .ml(px(1.))
         .pl(INDENT - px(2.))

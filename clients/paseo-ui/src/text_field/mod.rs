@@ -596,7 +596,7 @@ impl TextField {
     }
 }
 
-/// What stands for a character of a secret.
+/// What stands for a character of a secret. It is one unit of UTF-16, in which systems count.
 const DOT: &str = "•";
 /// The width of the caret.
 const CARET: Pixels = px(1.);

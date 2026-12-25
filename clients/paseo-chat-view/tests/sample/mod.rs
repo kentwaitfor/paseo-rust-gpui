@@ -6,9 +6,13 @@ use std::time::Duration;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use paseo_chat_view::Feed;
-use paseo_client::chat::{Content, Coverage, Position, Prompt, Reply, Row, Time};
+use paseo_client::chat::{
+    Compaction, Content, Coverage, Level, Notice, Position, Prompt, ProviderSwitch, Reply, Row,
+    Switched, Task, TaskList, TaskNews, TaskStatus, Thought, Time, ToolCall, ToolStatus,
+};
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::OpenTurn;
+use serde_json::{Value, from_value, json};
 
 /// So many milliseconds after the start of 1970, in a place without a time zone of its own.
 pub fn at(millis: i64) -> Zoned {
@@ -50,6 +54,102 @@ pub fn reply(at: i64, turn: i64, text: &str) -> Row {
     row(at, turn, Content::Reply(reply))
 }
 
+pub fn thought(at: i64, turn: i64, text: &str) -> Row {
+    let thought = Thought {
+        text: text.into(),
+        is_streaming: false,
+    };
+    row(at, turn, Content::Thought(thought))
+}
+
+/// A tool call with details as the daemon sends them.
+pub fn call(at: i64, turn: i64, name: &str, status: ToolStatus, detail: Value) -> Row {
+    let call = ToolCall {
+        provider: "mock".into(),
+        call_id: format!("call-{at}"),
+        name: name.into(),
+        mcp: None,
+        status,
+        detail: from_value(detail).expect("details that there are"),
+        metadata: None,
+        agent_message: None,
+    };
+    row(at, turn, Content::ToolCall(Box::new(call)))
+}
+
+pub fn shell(at: i64, turn: i64, command: &str, output: &str) -> Row {
+    let detail = json!({ "type": "shell", "command": command, "output": output });
+    call(at, turn, "Bash", ToolStatus::Completed, detail)
+}
+
+pub fn read(at: i64, turn: i64, path: &str, content: &str) -> Row {
+    let detail = json!({ "type": "read", "filePath": path, "content": content });
+    call(at, turn, "Read", ToolStatus::Completed, detail)
+}
+
+/// Everything else that an agent can leave in a chat.
+pub fn notes(at: i64, turn: i64) -> Vec<Row> {
+    let task = |text: &str, status| Task {
+        text: text.into(),
+        completed: status == TaskStatus::Completed,
+        id: None,
+        status: Some(status),
+        active_form: Some(format!("Doing: {text}")),
+    };
+    let notice = |level, message: &str| {
+        Content::Notice(Notice {
+            level,
+            is_error: false,
+            message: message.into(),
+        })
+    };
+    let switched = json!({
+        "type": "provider_switch",
+        "fromProvider": "one",
+        "toProvider": "two",
+        "fromModel": "small",
+        "context": {
+            "includedItems": 12,
+            "truncated": true,
+            "charCount": 11_500,
+            "budgetChars": 12_000,
+            "omittedReasons": ["char_budget"],
+        },
+    });
+    let contents = [
+        Content::Tasks(TaskList {
+            provider: "mock".into(),
+            tasks: vec![
+                task("Look at it", TaskStatus::Completed),
+                task("Change it", TaskStatus::InProgress),
+                task("Test it", TaskStatus::Pending),
+            ],
+            news: TaskNews::Started {
+                task: "Change it".into(),
+            },
+        }),
+        notice(Level::Info, "This is how it is."),
+        notice(Level::Warning, "This is not quite as it should be."),
+        notice(Level::Error, "This went wrong."),
+        Content::Compaction(Compaction {
+            is_done: true,
+            is_automatic: Some(true),
+            tokens_before: None,
+        }),
+        Content::Compaction(Compaction {
+            is_done: false,
+            is_automatic: None,
+            tokens_before: None,
+        }),
+        Content::ProviderSwitch(Box::new(ProviderSwitch {
+            pending: None,
+            switched: Switched::Done(from_value(switched).expect("a switch")),
+        })),
+    ];
+    let rows = (at..).zip(contents);
+    rows.map(|(at, content)| row(at, turn, content)).collect()
+}
+
 /// Turns of a prompt and a reply each. The rows count from twice the first turn.
 pub fn turns(turns: std::ops::Range<i64>) -> Vec<Row> {
     let turn = |turn| {
@@ -80,6 +180,7 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         open: Arc::new(open),
         activity: Activity::default(),
         waits_for_permission: false,
+        known: Arc::default(),
     }
 }
 

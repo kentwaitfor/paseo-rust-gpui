@@ -102,13 +102,15 @@ impl TerminalFont {
     }
 }
 
-/// What a browser takes for `monospace` depends on the system, and GPUI can't ask for it.
+/// What a browser takes for `monospace` depends on the system, and GPUI can't ask for it. The last
+/// one comes with the web page, where a family that is missing would stop the app.
 fn any_monospace(installed: &[String]) -> SharedString {
     [
         "DejaVu Sans Mono",
         "Noto Sans Mono",
         "Courier New",
         "Courier",
+        "JetBrains Mono NL",
     ]
     .into_iter()
     .find(|family| installed.iter().any(|name| name == family))
