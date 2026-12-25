@@ -66,6 +66,8 @@ pub struct Offers {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum CompletionEvent {
     Chosen(Pick),
+    /// Somebody begins to write a command.
+    Command,
     /// Look for files with this text.
     Search(String),
     /// Ask for the commands again.
@@ -121,14 +123,23 @@ impl Completion {
     /// Hears what the caret is in now. With `None`, there is nothing to offer.
     pub(crate) fn follow(&mut self, typed: Option<Typed>, cx: &mut Context<Self>) {
         self.chosen.follow(typed.as_ref().map(Typed::query));
+        let was_command = self.is_command();
         self.typed = typed;
+        if self.is_command() && !was_command {
+            cx.emit(CompletionEvent::Command);
+        }
         self.wait_for_commands(cx);
         self.settle(cx);
         self.refresh(cx);
     }
 
+    /// Whether the caret is in a command.
+    pub(crate) fn is_command(&self) -> bool {
+        matches!(self.typed, Some(Typed::Command(_)))
+    }
+
     fn wait_for_commands(&mut self, cx: &Context<Self>) {
-        if !matches!(self.typed, Some(Typed::Command(_))) {
+        if !self.is_command() {
             self.is_revealed = false;
             self.revealing = None;
         } else if self.revealing.is_none() {

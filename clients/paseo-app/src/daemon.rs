@@ -497,9 +497,13 @@ impl Daemon for Shared {
         Box::pin(async move { client.attach_files(files).await })
     }
 
-    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
-        Box::pin(async move { client.list_commands(&agent).await })
+    fn list_commands(
+        &self,
+        agent: &str,
+        setup: Option<&Setup>,
+    ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        let (client, agent, setup) = (self.client.clone(), agent.to_owned(), setup.cloned());
+        Box::pin(async move { client.list_commands(&agent, setup).await })
     }
 
     fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
