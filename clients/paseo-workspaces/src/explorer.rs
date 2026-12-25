@@ -10,7 +10,7 @@ pub enum ExplorerView {
 
 impl ExplorerView {
     /// What Paseo calls it.
-    pub(crate) const fn kind(self) -> &'static str {
+    pub const fn kind(self) -> &'static str {
         match self {
             Self::Files => "files",
             Self::Changes => "changes_tree",

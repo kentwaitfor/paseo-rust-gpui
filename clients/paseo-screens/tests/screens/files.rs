@@ -11,7 +11,7 @@ use super::*;
 /// The open files, by their paths.
 #[derive(Default)]
 pub struct Files {
-    heard: Heard<News>,
+    pub heard: Heard<News>,
     /// What is in each file. The daemon can read no other.
     texts: Rc<RefCell<BTreeMap<String, String>>>,
 }
@@ -78,7 +78,7 @@ fn about(path: &str, text: &str) -> AboutFile {
 
 impl App {
     /// As [`App::tell_while`], with the workspaces in a folder of their own.
-    fn tell_files(&mut self, agents: Vec<Agent>, is_connected: bool) {
+    pub fn tell_files(&mut self, agents: Vec<Agent>, is_connected: bool) {
         self.follow(Told {
             directory: directory_in("/repo", agents.clone(), &["one", "two"]),
             ..Self::told(agents, is_connected)
@@ -106,17 +106,17 @@ impl App {
         self.driver.wait(Duration::from_millis(200));
     }
 
-    fn label(&mut self, name: &Name) -> Option<String> {
+    pub fn label(&mut self, name: &Name) -> Option<String> {
         self.driver.heard(name)?.label
     }
 }
 
-fn file_tab(path: &str) -> Name {
+pub fn file_tab(path: &str) -> Name {
     list::tab(&Subject::File(path.into()))
 }
 
 /// Workspace "one" with an agent, and with these files in tabs from the last time.
-fn with_files(files: &[Value]) -> App {
+pub fn with_files(files: &[Value]) -> App {
     let tab = |file: &Value| {
         let mut target = file.clone();
         target["kind"] = "file".into();

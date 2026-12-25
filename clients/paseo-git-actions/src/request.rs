@@ -1,6 +1,7 @@
 //! What the host of a repository says about its change request.
 
-use paseo_protocol::{CheckoutPrStatusMergeable, CheckoutPrStatusResponsePayload as Payload};
+use paseo_client::checkouts::{ForgeAccess, PullRequestStatus};
+use paseo_protocol::CheckoutPrStatusMergeable;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -102,9 +103,12 @@ pub struct Merging {
     pub preferred: Option<Method>,
 }
 
-impl From<&Payload> for Hosting {
-    fn from(payload: &Payload) -> Self {
-        let request = payload.status.as_ref().filter(|told| !told.url.is_empty());
+impl From<&PullRequestStatus> for Hosting {
+    fn from(told: &PullRequestStatus) -> Self {
+        let request = told
+            .pull_request
+            .as_ref()
+            .filter(|told| !told.url.is_empty());
         let request = request.map(|told| {
             let older = || {
                 let mut facts = serde_json::to_value(told.github.as_ref()?).ok()?;
@@ -134,14 +138,14 @@ impl From<&Payload> for Hosting {
             }
         });
         Self {
-            forge: Forge::new(payload.forge.as_deref()),
-            is_connected: payload.github_features_enabled,
-            sign_in: match payload.auth_state.as_ref().and_then(Value::as_str) {
-                Some("cli_missing") => SignIn::ProgramMissing,
-                Some("unauthenticated") => SignIn::Missing,
+            forge: Forge::new(told.forge.as_deref()),
+            is_connected: told.has_forge_features,
+            sign_in: match told.access {
+                ForgeAccess::NoProgram => SignIn::ProgramMissing,
+                ForgeAccess::Unauthenticated => SignIn::Missing,
                 _ => SignIn::NothingToDo,
             },
-            problem: payload.error.as_ref().map(|error| error.message.clone()),
+            problem: told.error.as_ref().map(|error| error.message.clone()),
             request,
         }
     }

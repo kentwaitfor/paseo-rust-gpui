@@ -1,5 +1,6 @@
 //! The folders that somebody works in, for an app.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use paseo_changes::File;
@@ -263,6 +264,13 @@ impl Progresses {
         let all = self.0.shown.borrow();
         let shown = all.get(&self.0.folder);
         shown.map_or(Progress::Idle, |shown| shown.progress(action))
+    }
+
+    /// Those that are not idle.
+    pub fn shown(&self) -> BTreeMap<ActionKind, Progress> {
+        let all = self.0.shown.borrow();
+        let shown = all.get(&self.0.folder);
+        shown.map(|shown| shown.actions.clone()).unwrap_or_default()
     }
 
     /// Waits until one of them is further. `None` if the client is closed.

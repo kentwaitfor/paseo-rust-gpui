@@ -3987,6 +3987,7 @@ dependencies = [
  "jiff",
  "objc2-app-kit 0.3.2",
  "objc2-ui-kit",
+ "paseo-changes",
  "paseo-client",
  "paseo-composer",
  "paseo-diagnostics",
@@ -4259,6 +4260,7 @@ dependencies = [
 name = "paseo-git-actions"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "paseo-client",
  "paseo-protocol",
  "serde",
  "serde_json",
@@ -4373,6 +4375,8 @@ dependencies = [
  "jiff",
  "paseo-attachments",
  "paseo-attachments-view",
+ "paseo-changes",
+ "paseo-changes-view",
  "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
@@ -4382,6 +4386,7 @@ dependencies = [
  "paseo-content",
  "paseo-files",
  "paseo-files-view",
+ "paseo-git-actions",
  "paseo-profiles-view",
  "paseo-protocol",
  "paseo-terminal",

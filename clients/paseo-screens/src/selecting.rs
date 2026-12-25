@@ -90,16 +90,6 @@ impl Screens {
         }
     }
 
-    fn show_soon(&self, cx: &mut Context<Self>) {
-        let (screens, window) = (cx.weak_entity(), self.window);
-        cx.defer(move |cx| {
-            // There may be no window any more.
-            let _ = window.update(cx, |_, window, cx| {
-                screens.update(cx, |screens, cx| screens.show(window, cx))
-            });
-        });
-    }
-
     /// Forgets what is gone, and brings the bar up to date.
     pub(crate) fn follow_selection(&mut self, cx: &mut Context<Self>) {
         let mut selecting = self.selecting.take();

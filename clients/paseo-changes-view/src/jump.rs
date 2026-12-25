@@ -70,6 +70,10 @@ impl Jump {
         }
     }
 
+    pub fn set_offers(&mut self, offers: Offers, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, _| files.set_offers(offers));
+    }
+
     pub fn set_files(&mut self, files: Vec<Arc<File>>, cx: &mut Context<Self>) {
         self.files.update(cx, |tree, cx| tree.set_files(files, cx));
     }

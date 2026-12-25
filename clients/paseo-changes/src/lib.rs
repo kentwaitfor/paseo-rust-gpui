@@ -9,6 +9,7 @@ mod commits;
 mod comparison;
 mod frames;
 mod older;
+mod place;
 mod revision;
 mod tree;
 
@@ -19,5 +20,6 @@ pub use comparison::Comparison;
 pub use paseo_content::diff::{Body, Change, File};
 
 pub use older::{file, file_without_text};
+pub use place::Place;
 pub use revision::{Broken, Revisions, Told};
 pub use tree::{Row, Tree};

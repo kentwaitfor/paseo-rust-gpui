@@ -6,6 +6,7 @@ use std::time::Duration;
 use gpui::{Context, Task, Window};
 use paseo_client::Failure;
 use paseo_client::workspaces::Archived;
+use paseo_git_actions::Archiving;
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
 use paseo_ui::question::{self, Question};
 use paseo_ui::shortcut::Shortcut;
@@ -172,6 +173,39 @@ impl Screens {
         let is_here = self.told.host.as_deref() == Some(&*key.host.0);
         let own = self.told.directory.workspaces.get(&key.id);
         own.filter(|_| is_here)
+    }
+
+    /// Whether the open workspace can be archived now.
+    pub(crate) fn archiving(&self) -> Archiving {
+        let open = self.selected.as_ref();
+        let Some((key, said)) = open.and_then(|key| Some((key, self.listed(key)?))) else {
+            return Archiving::Impossible;
+        };
+        let attempt = self.archives.attempts.get(key);
+        if is_archiving(said) || attempt.is_some() {
+            let is_slow = matches!(attempt, Some(Attempt::Slow));
+            return Archiving::Running {
+                is_shown: is_slow || is_archiving(said),
+            };
+        }
+        match self.told.workspaces.archives {
+            true => Archiving::Possible,
+            false => Archiving::Impossible,
+        }
+    }
+
+    /// The window is busy with the press that led here.
+    pub(crate) fn archive_soon(&self, key: WorkspaceKey, cx: &mut Context<Self>) {
+        let (screens, window) = (cx.weak_entity(), self.window);
+        cx.defer(move |cx| {
+            // There may be no window any more.
+            let _ = window.update(cx, |_, window, cx| {
+                screens.update(cx, |screens, cx| {
+                    screens.archive(&key, window, cx);
+                    screens.show(window, cx);
+                })
+            });
+        });
     }
 
     /// Archives a workspace, and asks the user before if something would be lost.

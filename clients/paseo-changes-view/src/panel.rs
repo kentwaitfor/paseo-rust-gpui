@@ -357,6 +357,15 @@ impl Panel {
         cx.notify();
     }
 
+    /// What a person can do with a file from now on.
+    pub fn set_offers(&mut self, offers: Offers, cx: &mut Context<Self>) {
+        self.jump
+            .update(cx, |jump, cx| jump.set_offers(offers.clone(), cx));
+        self.files
+            .update(cx, |files, _| files.set_offers(offers.clone()));
+        self.offers = offers;
+    }
+
     pub fn set_look(&mut self, look: Choices, cx: &mut Context<Self>) {
         let mono = look.mono.clone();
         self.commits.update(cx, |list, cx| list.set_mono(mono, cx));

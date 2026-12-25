@@ -68,53 +68,70 @@ impl Kept {
     }
 }
 
-/// How the user left the panels, in Paseo's name and shape.
+const PANELS: &str = "panel-state";
+const PANELS_VERSION: u32 = 17;
+
+/// What Paseo keeps about all panels together, by its names. Parts of it belong to different views,
+/// so each one reads it again before it writes.
+fn panel_state(storage: &dyn Storage) -> Map<String, Value> {
+    let mut kept: Value = storage
+        .read(PANELS)
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    // An older or newer Paseo may mean something else by the same names.
+    let same_version = kept["version"] == PANELS_VERSION;
+    match kept.get_mut("state").map(Value::take) {
+        Some(Value::Object(state)) if same_version => state,
+        _ => Map::new(),
+    }
+}
+
+/// What is kept about the panels under this name.
+pub fn read_panels(storage: &dyn Storage, name: &str) -> Option<Value> {
+    panel_state(storage).remove(name)
+}
+
+/// Changes what is kept about the panels under this name, and nothing else of them.
+pub fn change_panels(storage: &dyn Storage, name: &str, change: impl FnOnce(&mut Value)) {
+    let mut state = panel_state(storage);
+    change(state.entry(name).or_insert(Value::Null));
+    let kept = json!({ "state": state, "version": PANELS_VERSION });
+    storage.write(PANELS, &kept.to_string());
+}
+
+/// How the user left the sidebar, in Paseo's name and shape.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Panels {
     pub(crate) sidebar_open: bool,
     pub(crate) sidebar_width: f32,
-    /// What Paseo keeps with them and the port does not use yet.
-    rest: Map<String, Value>,
 }
-
-const PANELS: &str = "panel-state";
-const PANELS_VERSION: u32 = 17;
 
 impl Panels {
     pub(crate) fn read(storage: &dyn Storage, open_at_first: bool) -> Self {
-        let mut kept: Value = storage
-            .read(PANELS)
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        // An older or newer Paseo may mean something else by the same names.
-        let same_version = kept["version"] == PANELS_VERSION;
-        let rest = match kept.get_mut("state").map(Value::take) {
-            Some(Value::Object(state)) if same_version => state,
-            _ => Map::new(),
-        };
-        let open = rest.get("desktop").map(|desktop| &desktop["agentListOpen"]);
-        let width = rest.get("sidebarWidth").and_then(Value::as_f64);
+        let state = panel_state(storage);
+        let open = state
+            .get("desktop")
+            .map(|desktop| &desktop["agentListOpen"]);
+        let width = state.get("sidebarWidth").and_then(Value::as_f64);
         Self {
             sidebar_open: open.and_then(Value::as_bool).unwrap_or(open_at_first),
             #[expect(clippy::cast_possible_truncation, reason = "a width on a screen")]
             sidebar_width: width.map_or(SIDEBAR_WIDTH, |width| width as f32),
-            rest,
         }
     }
 
-    pub(crate) fn write(&mut self, storage: &dyn Storage) {
-        let desktop = self
-            .rest
-            .entry("desktop")
-            .or_insert_with(|| json!({ "focusModeEnabled": false }));
-        if !desktop.is_object() {
-            *desktop = json!({});
-        }
-        desktop["agentListOpen"] = self.sidebar_open.into();
-        self.rest
-            .insert("sidebarWidth".into(), self.sidebar_width.into());
-        let kept = json!({ "state": self.rest, "version": PANELS_VERSION });
-        storage.write(PANELS, &kept.to_string());
+    pub(crate) fn write(&self, storage: &dyn Storage) {
+        change_panels(storage, "desktop", |desktop| {
+            if desktop.is_null() {
+                *desktop = json!({ "focusModeEnabled": false });
+            } else if !desktop.is_object() {
+                *desktop = json!({});
+            }
+            desktop["agentListOpen"] = self.sidebar_open.into();
+        });
+        change_panels(storage, "sidebarWidth", |width| {
+            *width = self.sidebar_width.into();
+        });
     }
 }
 
@@ -145,10 +162,14 @@ mod tests {
         assert_eq!((panels.sidebar_open, panels.sidebar_width), (false, 400.5));
 
         panels.sidebar_open = true;
+        // Somebody else keeps something meanwhile.
+        change_panels(&storage, "treeRailWidth", |width| *width = 260.into());
         panels.write(&storage);
         let kept: Value = serde_json::from_str(&storage.read(PANELS).unwrap()).unwrap();
         let mut expected = paseos;
         expected["state"]["desktop"]["agentListOpen"] = true.into();
+        expected["state"]["treeRailWidth"] = 260.into();
+        assert_eq!(read_panels(&storage, "treeRailWidth"), Some(260.into()));
         assert_eq!(kept, expected);
     }
 
