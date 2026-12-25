@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Catalog, Change, Command, Config, Earlier, Prompt, RemoteServer, Session,
-    Setting, ToolServer,
+    About, Answer, Catalog, Change, Command, Config, Earlier, Prompt, RemoteServer, Request,
+    Session, Setting, ToolServer,
 };
 use paseo_core::timeline::Item;
 use serde_json::{Map, Value};
@@ -288,6 +288,10 @@ impl Handle for Holding {
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         self.handle.stop_work(id)
+    }
+
+    fn waiting(&self) -> Vec<Request> {
+        self.handle.waiting()
     }
 
     fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {

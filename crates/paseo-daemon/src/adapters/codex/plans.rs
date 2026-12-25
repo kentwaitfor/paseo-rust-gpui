@@ -97,6 +97,10 @@ impl Plan {
         })
     }
 
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
     pub fn id(&self) -> &str {
         &self.request.id
     }

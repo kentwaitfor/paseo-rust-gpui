@@ -19,6 +19,8 @@ const HAS_ROLLBACK = Number(VERSION.split(".")[1]) < 156;
 /** The skills that a test gives the program. See support/codex-stand-in.ts. */
 const SKILLS = path.join(HOME, "stand-in-skills.json");
 const MODES = path.join(HOME, "stand-in-modes.json");
+/** With this file, a message can join a turn that runs. */
+const STEERS = path.join(HOME, "stand-in-steers");
 const LOG = path.join(HOME, "stand-in.jsonl");
 const HAS_GOALS = process.argv.join(" ").includes("--enable goals");
 const INVALID_REQUEST = -32600;
@@ -165,7 +167,7 @@ const answers: Record<string, (params: Fields) => Fields> = {
     const shownTurns = turns.map((turn, index) => ({
       id: turn,
       status: "completed",
-      items: [userMessage(turn, prompts[index] ?? "")],
+      items: [userMessage(turn, prompts[index] ?? ""), ...questions(turn, prompts[index] ?? "")],
     }));
     return { thread: { id, turns: params.includeTurns ? shownTurns : [] } };
   },
@@ -237,6 +239,14 @@ const answers: Record<string, (params: Fields) => Fields> = {
     setImmediate(() => void play(thread, turn, prompt, earlier));
     return { turn: shown(turn, "inProgress") };
   },
+  "turn/steer": (params) => {
+    if (!existsSync(STEERS)) throw new RpcError(METHOD_NOT_FOUND, "The stand-in does not know turn/steer");
+    const { id, turn } = loaded(params);
+    if (!turn) throw new RpcError(INVALID_REQUEST, "no active turn to steer");
+    const item = { ...userMessage(randomUUID(), promptOf(params)), clientId: params.clientUserMessageId ?? null };
+    setImmediate(() => notify("item/completed", { threadId: id, turnId: turn.id, item }));
+    return { turnId: turn.id };
+  },
   "turn/interrupt": (params) => {
     const { turn } = loaded(params);
     if (!turn) throw new RpcError(INVALID_REQUEST, "no active turn to interrupt");
@@ -263,6 +273,16 @@ function userMessage(turn: string, text: string): Fields {
   return { type: "userMessage", id: `user_${turn}`, content: [{ type: "text", text }] };
 }
 
+/** What the model wants to know without waiting for it. Each line "ASK Which? | this | that" is one question. */
+function questions(turn: string, prompt: string): Fields[] {
+  const asked = [...prompt.matchAll(/^ASK (.+)$/gm)].map(([, line]) => {
+    const [title, ...options] = (line ?? "").split(" | ");
+    return { title, options };
+  });
+  const item = { type: "agentMessage", id: `ask_${turn}`, text: "", delivery: "async", questions: asked };
+  return asked.length > 0 ? [item] : [];
+}
+
 function promptOf(params: Fields): string {
   const input = params.input as Array<{ type: string; text?: string }>;
   return input.map((part) => (part.type === "text" ? (part.text ?? "") : "")).join("");
@@ -278,6 +298,10 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   const item = userMessage(turn.id, prompt);
   notify("item/started", { ...about, item });
   notify("item/completed", { ...about, item });
+  for (const question of questions(turn.id, prompt)) {
+    notify("item/started", { ...about, item: question });
+    notify("item/completed", { ...about, item: question });
+  }
   const command = commandIn(prompt);
   let outcome: "done" | "stopped" = "done";
   if (prompt === "Emit a turn failure.") return fail(thread, turn);
