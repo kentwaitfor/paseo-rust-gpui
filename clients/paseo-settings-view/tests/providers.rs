@@ -263,3 +263,39 @@ fn a_person_adds_and_removes_models() {
         [ProviderChange::RemoveModel("own".into())]
     );
 }
+
+#[test]
+fn a_provider_opens_over_a_list_of_models() {
+    let mut person = Person::new();
+    let screen = person.app.screen.clone();
+    person.driver.update(|window, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.show_provider("one".into(), window, cx);
+        });
+    });
+    person.driver.wait(Duration::from_millis(400));
+    let title = |person: &mut Person| {
+        let sheet = person.driver.heard(&names::PROVIDER_SHEET);
+        sheet.and_then(|sheet| sheet.label)
+    };
+    assert_eq!(title(&mut person).as_deref(), Some("one"));
+    person.tell(Ok(vec![provider("one", Status::Ready, &["a", "b"])]));
+    assert_eq!(title(&mut person).as_deref(), Some("My one"));
+    // Its page is the same, but nothing leads back to the list of all.
+    assert!(person.has(&names::PROVIDER_DETAIL));
+    assert!(!person.has(&names::PROVIDER_BACK));
+    // The settings behind it still show all of them.
+    assert!(person.has(&names::PROVIDER_LIST));
+
+    person.click(&names::ADD_MODEL);
+    assert!(person.has(&names::ADD_MODEL_SHEET));
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+    assert!(!person.has(&names::ADD_MODEL_SHEET));
+    assert!(person.has(&names::PROVIDER_DETAIL));
+    person.click(&names::PROVIDER_ON);
+    assert_eq!(person.changes(), [ProviderChange::Turn(false)]);
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+    assert!(!person.has(&names::PROVIDER_SHEET));
+}

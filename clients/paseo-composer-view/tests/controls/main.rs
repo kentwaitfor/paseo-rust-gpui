@@ -2,5 +2,6 @@
 
 mod picker;
 mod profiles;
+mod provider_settings;
 mod sheet;
 mod support;

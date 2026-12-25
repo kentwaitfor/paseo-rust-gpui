@@ -190,7 +190,12 @@ pub enum Asked {
     Diagnostics,
 }
 
+/// The user wants the settings of the provider with this ID, over what is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderWanted(pub String);
+
 impl EventEmitter<Asked> for Shell {}
+impl EventEmitter<ProviderWanted> for Shell {}
 impl EventEmitter<ExplorerMoved> for Shell {}
 
 /// How far the start got.

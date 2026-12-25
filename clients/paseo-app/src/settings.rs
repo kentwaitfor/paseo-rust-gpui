@@ -7,7 +7,7 @@ use gpui::{App, Entity, Window};
 use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows};
 use paseo_settings::{self as settings, Device, Settings};
 use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen};
-use paseo_ui::shell::{Asked, Shell};
+use paseo_ui::shell::{Asked, ProviderWanted, Shell};
 use paseo_ui::storage::Storage;
 
 const DEVICE: Device = if cfg!(target_os = "ios") {
@@ -109,6 +109,14 @@ pub(crate) fn follow(
                 | Asked::NewWorkspace
                 | Asked::Diagnostics => {}
             }
+        })
+        .detach();
+    let settings = screen.clone();
+    window
+        .subscribe(shell, cx, move |_, wanted: &ProviderWanted, window, cx| {
+            settings.update(cx, |settings, cx| {
+                settings.show_provider(wanted.0.clone(), window, cx);
+            });
         })
         .detach();
     let follower = shell.downgrade();
