@@ -69,7 +69,7 @@ impl Screens {
         match self.shown_tab()?.clone() {
             Subject::Agent(id) => Some(Parent::Agent(id)),
             Subject::Subagent(SubagentKey { agent, id }) => Some(Parent::Subagent { agent, id }),
-            Subject::Terminal(_) => None,
+            Subject::Terminal(_) | Subject::Draft(_) => None,
         }
     }
 
