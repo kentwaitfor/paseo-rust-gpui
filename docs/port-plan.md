@@ -50,7 +50,7 @@ Five facts drive the plan:
 
 | Piece | Use | Why |
 | --- | --- | --- |
-| `paseo-ghostty-vt`, the Rust terminal engine | Reuse | It has no interface framework in it and covers input, selection and search |
+| `paseo-ghostty-vt`, the Rust terminal engine | Reuse, unless [rio-vt](adr/2026-12-25-use-rio-vt-as-the-terminal-engine.md) replaces it (proposed) | It has no interface framework in it and covers input, selection and search |
 | Terminal painter and markdown renderer | Adapt | Useful drawing code, but wired to the React Native host |
 | React Native host and V8 | Do not build on it | It keeps the TypeScript interface that the port sets out to replace |
 | Its list of gaps and `.gpui` overrides | Use as a checklist | It shows where GPUI needed special handling: drag and drop, diffs, focus, notifications |
