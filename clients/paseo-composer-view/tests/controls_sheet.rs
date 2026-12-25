@@ -525,3 +525,64 @@ fn a_box_in_a_narrow_area_folds_its_controls() {
         assert_eq!(on.is_there(&names::SHEET), folds, "at {width}");
     }
 }
+
+/// Wide enough for all but the options.
+fn with_gathered() -> Try {
+    let mut on = Try::open_in(px(560.), DESKTOP, Pointer::Mouse, controls());
+    on.click(&names::OPTIONS);
+    on
+}
+
+/// The place of a choice in the list of an option.
+fn choice(option: &str, at: usize) -> Name {
+    let list = Name::of(names::OPTION_CHOICES.as_str(), option);
+    Name::of(list.as_str(), format!("option-{at}"))
+}
+
+#[test]
+fn options_without_room_are_in_a_dialog() {
+    let mut on = with_gathered();
+    let sheet = on.driver.heard(&names::GATHERED).expect("it is open");
+    assert_eq!(sheet.label.as_deref(), Some("Features"));
+    let [x, y, width, height] = on.at(&names::option("fast"));
+    assert_eq!([width, height], [478., 44.]);
+    let below = on.at(&names::option("speed"));
+    assert_eq!([below[0], below[1]], [x, y + 60.]);
+    // One that is on or off has a list too.
+    on.click(&names::option("fast"));
+    let list = on.at(&choice("fast", 0));
+    assert_eq!([list[0], list[2]], [x + 1., 476.]);
+    on.click(&choice("fast", 0));
+    on.click(&names::option("branch"));
+    on.click(&choice("branch", 2));
+    let heard = on.heard();
+    let choose = |key: &str, value| BoxEvent::Choose(Choice::Option(key.into(), value));
+    assert!(heard.contains(&choose("fast", true.into())));
+    assert!(heard.contains(&choose("branch", "c".to_owned().into())));
+    assert!(on.is_there(&names::GATHERED));
+}
+
+#[test]
+fn escape_closes_the_list_of_an_option_first() {
+    let mut on = with_gathered();
+    on.click(&names::option("speed"));
+    on.press("escape");
+    assert!(!on.is_there(&choice("speed", 0)));
+    assert!(on.is_there(&names::GATHERED));
+    on.press("escape");
+    assert!(!on.is_there(&names::GATHERED));
+    assert!(on.driver.update(|_, cx| on.own.read(cx).is_focused()));
+}
+
+#[test]
+fn gathered_options_show_what_changes() {
+    let mut on = with_gathered();
+    let mut fewer = controls();
+    fewer.options.truncate(1);
+    on.show(fewer.clone());
+    assert!(on.is_there(&names::option("fast")));
+    assert!(!on.is_there(&names::option("speed")));
+    fewer.options.clear();
+    on.show(fewer);
+    assert!(!on.is_there(&names::GATHERED));
+}
