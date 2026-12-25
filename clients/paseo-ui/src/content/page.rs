@@ -274,6 +274,55 @@ impl Page {
     }
 }
 
+#[cfg(feature = "driver")]
+impl Page {
+    /// Where each piece of text is on each line: what it says, and its left, top, width and height.
+    pub fn places(&self) -> Vec<(String, [f32; 4])> {
+        let mut places: Vec<(String, [f32; 4])> = Vec::new();
+        for text in self
+            .texts
+            .iter()
+            .map(|text| &text.item)
+            .filter(|text| !text.is_marker)
+        {
+            let passage = &text.passage;
+            for line in &text.lines {
+                let mut last = None;
+                for stretch in passage.stretches_in(line.range.clone()) {
+                    let start = line.range.start.max(stretch.range.start);
+                    let end = line.range.end.min(stretch.range.end);
+                    for (at, _) in passage.text[start..end].char_indices() {
+                        let at = start + at;
+                        let next = at + passage.text[at..].chars().next().map_or(0, char::len_utf8);
+                        let x = |at| text.x + line.x + at - passage.x(line.range.start);
+                        let leaf = passage.origin(at).leaf;
+                        let right = if next == stretch.range.end {
+                            x(stretch.x + f32::from(stretch.glyphs.width))
+                        } else {
+                            x(passage.letter_x(next))
+                        };
+                        if last != Some((leaf, stretch.range.start)) {
+                            // The original may have spaces at the start as a piece of their own.
+                            if passage.text[at..next].trim().is_empty() {
+                                continue;
+                            }
+                            let top = text.y + line.baseline - stretch.reach.above;
+                            let height = stretch.reach.above + stretch.reach.below;
+                            let place = [x(passage.letter_x(at)), top, 0., height];
+                            places.push((String::new(), place));
+                            last = Some((leaf, stretch.range.start));
+                        }
+                        let (said, place) = places.last_mut().expect("one was added above");
+                        said.push_str(&passage.text[at..next]);
+                        place[2] = right - place[0];
+                    }
+                }
+            }
+        }
+        places
+    }
+}
+
 /// How far down the blocks reach, and the margin that the next one may share.
 #[derive(Debug, Clone, Copy)]
 struct Flow {

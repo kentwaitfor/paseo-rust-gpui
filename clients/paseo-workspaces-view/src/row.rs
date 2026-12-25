@@ -34,10 +34,7 @@ pub(crate) fn row(
     let theme = cx.theme();
     let own = &*row.workspace;
     let name = names::row(&own.key);
-    let backdrop = Backdrop {
-        item: name.as_str().to_owned().into(),
-        is_selected,
-    };
+    let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), is_selected);
     let (hovered, selected) = (
         theme.colors.surface_sidebar_hover,
         theme.colors.surface_sidebar_selected,

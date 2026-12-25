@@ -87,10 +87,12 @@ impl Element for Sheet {
     ) -> Laid {
         let width = f32::from(bounds.size.width);
         let page = self.document.borrow_mut().page(&self.style, width, window);
+        let visible = bounds.intersect(&window.content_mask().bounds);
         let scrolls = self.markdown.update(cx, |markdown, cx| {
             let scrolls = markdown.scrolls(&page);
             let seen = Seen {
                 bounds,
+                visible,
                 page: page.clone(),
                 scrolls: scrolls.clone(),
             };
@@ -134,6 +136,7 @@ impl Element for Sheet {
             style: &self.style,
             scrolls: &laid.scrolls,
             selected: markdown.selected(cx),
+            marking: self.style.selected,
             hovered: markdown.hovered_link(),
             figures: &blocks.figures,
             pictures: document.pictures(),
