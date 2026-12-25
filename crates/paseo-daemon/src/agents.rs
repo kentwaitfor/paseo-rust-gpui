@@ -562,7 +562,11 @@ impl Agents {
         agent.ready(&now());
         let live = self.watch(agent, Some(history));
         live.connect(handle, events);
-        live.state.lock().await.publish_agent();
+        {
+            let state = live.state.lock().await;
+            state.publish_agent();
+            state.tell_of_opening(&*provider);
+        }
         {
             // Checked with the lock held, so that `close` sees every agent that gets past here.
             let mut all = self.live.write().await;

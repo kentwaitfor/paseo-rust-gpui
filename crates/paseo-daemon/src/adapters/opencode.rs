@@ -682,6 +682,10 @@ impl Drop for Conversation {
 }
 
 impl Provider for OpenCode {
+    fn reopens_in_turn(&self) -> bool {
+        true
+    }
+
     fn about(&self) -> About {
         About {
             label: "OpenCode".into(),
