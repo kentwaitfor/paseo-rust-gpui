@@ -6,7 +6,7 @@ import { hiddenPrograms } from "./programs.ts";
 /** The home folder of the user, also if HOME names one for a test. */
 export const HOME = os.userInfo().homedir;
 
-/** What macOS allows in the sandbox of the tests. `port` is that of the user's own Paseo. */
+/** What macOS allows in the sandbox of the tests. `port` is that of the user's own Paseo. The port has another one. */
 export function sandboxRules(searchPath: string, port = 6767): string {
   const at = (...parts: string[]) => JSON.stringify(path.join(HOME, ...parts));
   const installed = hiddenPrograms(searchPath).map((program) => `(literal ${JSON.stringify(program)})`);
@@ -15,6 +15,7 @@ export function sandboxRules(searchPath: string, port = 6767): string {
 (deny network-outbound (remote tcp "*:*"))
 (allow network-outbound (remote tcp "localhost:*"))
 (deny network-outbound (remote tcp "localhost:${port}"))
+(deny network-outbound (remote tcp "localhost:6869"))
 (allow process-exec (with no-sandbox) (literal "/bin/ps"))
 (deny file-write* (subpath ${at()}))
 (deny file-read* (subpath ${at(".paseo")}) (subpath ${at(".claude")}) (subpath ${at(".codex")})
