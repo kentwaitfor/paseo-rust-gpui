@@ -4,12 +4,12 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{Context, Window};
+use gpui::{Context, Entity, Window};
 use paseo_client::Failure;
 use paseo_client::files::folders::Found;
-use paseo_completion::{File, Provided};
-use paseo_composer::provider_label;
-use paseo_composer_view::{Commands, Offers};
+use paseo_completion::{File, Missing, Provided};
+use paseo_composer::{Setup, provider_label};
+use paseo_composer_view::{Commands, MessageBox, Offers};
 use paseo_protocol::{
     DirectorySuggestionsResponsePayloadEntriesItemKind as FileKind,
     ListCommandsResponsePayloadCommandsItem as Told,
@@ -18,6 +18,7 @@ use paseo_protocol::{
 };
 use web_time::Instant;
 
+use crate::daemon::Answer;
 use crate::screens::Screens;
 
 /// Older ones are asked for again when the user comes to the chat.
@@ -25,6 +26,23 @@ const FRESH: Duration = Duration::from_mins(10);
 /// After a failure, it is tried again so often.
 const TRIES: u32 = 3;
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
+
+/// New agents stay known for so long after the answer.
+const KEPT: Duration = Duration::from_mins(30);
+
+/// Whose commands they are.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Whose {
+    Agent(String),
+    /// A new agent with this setup, in JSON. All that are set up alike have the same.
+    New(String),
+}
+
+impl Whose {
+    fn new(setup: &Setup) -> Self {
+        Self::New(serde_json::to_string(setup).unwrap_or_default())
+    }
+}
 
 /// The commands of one agent. What came before stays while they are asked for again.
 #[derive(Default)]
@@ -81,6 +99,11 @@ impl Known {
         is_connected && (has_changed || !self.is_asking && !is_fresh && (is_back || has_come))
     }
 
+    fn is_kept(&self, now: Instant) -> bool {
+        let is_kept = |since| now.saturating_duration_since(since) < KEPT;
+        self.is_asking || self.since.is_some_and(is_kept)
+    }
+
     fn ask(&mut self) -> u64 {
         self.round += 1;
         self.is_asking = true;
@@ -126,9 +149,8 @@ impl Screens {
     /// What the box of an agent can offer now.
     pub(crate) fn offers(&self, id: &str) -> Offers {
         let agent = self.agent(id).map(|agent| &agent.said);
-        let known = self.boxes.commands.get(id);
         Offers {
-            commands: known.map_or_else(Commands::default, |own| own.shown.clone()),
+            commands: self.commands_of(&Whose::Agent(id.into())),
             provider: agent
                 .map(|agent| provider_label(self.providers_of(id), &agent.provider).to_owned()),
             // Nothing can archive the agent from here yet.
@@ -136,6 +158,31 @@ impl Screens {
             has_files: agent.is_some_and(|agent| !agent.cwd.trim().is_empty()),
             is_connected: self.told.is_connected,
         }
+    }
+
+    /// What the box of a new agent can offer now. Without a provider, it has no setup.
+    pub(crate) fn offers_of_new(&self, folder: &str, setup: Option<&Setup>) -> Offers {
+        let missing = if folder.trim().is_empty() {
+            Missing::Project
+        } else {
+            Missing::Model
+        };
+        let providers = self.providers.get(folder).map(|all| &**all);
+        Offers {
+            commands: setup.map_or(Commands::Missing(missing), |setup| {
+                self.commands_of(&Whose::new(setup))
+            }),
+            provider: setup.map(|setup| provider_label(providers, &setup.provider).to_owned()),
+            // They are about an agent that exists.
+            has_own: false,
+            has_files: setup.is_some(),
+            is_connected: self.told.is_connected,
+        }
+    }
+
+    fn commands_of(&self, whose: &Whose) -> Commands {
+        let known = self.boxes.commands.get(whose);
+        known.map_or_else(Commands::default, |own| own.shown.clone())
     }
 
     /// Asks for the commands of an agent, if they are not known or may be others by now.
@@ -153,23 +200,76 @@ impl Screens {
         let entry = providers.iter().find(|entry| entry.provider == *provider);
         let entry = entry.cloned();
         let now = cx.background_executor().now();
-        let known = self.boxes.commands.entry(id.to_owned()).or_default();
+        let whose = Whose::Agent(id.into());
+        let known = self.boxes.commands.entry(whose.clone()).or_default();
         if known.follow(entry.as_ref(), self.told.is_connected, has_come, now) {
-            self.ask_for_commands(id, window, cx);
+            self.ask_for_commands(whose, id, None, window, cx);
+        }
+    }
+
+    /// The same for a new agent. Its commands are only asked for while the user writes one.
+    pub(crate) fn follow_commands_of_new(
+        &mut self,
+        draft: &str,
+        setup: &Setup,
+        has_come: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let providers = self.providers.get(&setup.cwd);
+        let mut providers = providers.into_iter().flat_map(|all| all.iter());
+        let entry = providers.find(|entry| entry.provider == setup.provider);
+        let entry = entry.cloned();
+        let now = cx.background_executor().now();
+        let whose = Whose::new(setup);
+        self.boxes.commands.retain(|own, known| {
+            matches!(own, Whose::Agent(_)) || *own == whose || known.is_kept(now)
+        });
+        let known = self.boxes.commands.entry(whose.clone()).or_default();
+        if known.follow(entry.as_ref(), self.told.is_connected, has_come, now) {
+            self.ask_for_commands(whose, draft, Some(setup.clone()), window, cx);
         }
     }
 
     /// Asks for them as if it was the first time.
     pub(crate) fn retry_commands(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let known = self.boxes.commands.entry(id.to_owned()).or_default();
-        known.shown = Commands::Loading;
-        known.since = None;
-        self.ask_for_commands(id, window, cx);
-        self.refresh_box(id, window, cx);
+        self.retry(Whose::Agent(id.into()), id, None, window, cx);
     }
 
-    fn ask_for_commands(&mut self, id: &str, window: &Window, cx: &Context<Self>) {
-        let known = self.boxes.commands.entry(id.to_owned()).or_default();
+    pub(crate) fn retry_commands_of_new(
+        &mut self,
+        draft: &str,
+        setup: Setup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.retry(Whose::new(&setup), draft, Some(setup), window, cx);
+    }
+
+    fn retry(
+        &mut self,
+        whose: Whose,
+        id: &str,
+        setup: Option<Setup>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let known = self.boxes.commands.entry(whose.clone()).or_default();
+        known.shown = Commands::Loading;
+        known.since = None;
+        self.ask_for_commands(whose, id, setup, window, cx);
+        self.refresh_shown_box(window, cx);
+    }
+
+    fn ask_for_commands(
+        &mut self,
+        whose: Whose,
+        id: &str,
+        setup: Option<Setup>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        let known = self.boxes.commands.entry(whose.clone()).or_default();
         let round = known.ask();
         let id = id.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
@@ -178,8 +278,8 @@ impl Screens {
             let result = loop {
                 // The app may be closing, or it was asked again.
                 let answer = screens.update(cx, |screens, _| {
-                    let is_last = screens.boxes.commands.get(&id)?.round == round;
-                    is_last.then(|| screens.daemon.list_commands(&id))
+                    let is_last = screens.boxes.commands.get(&whose)?.round == round;
+                    is_last.then(|| screens.daemon.list_commands(&id, setup.as_ref()))
                 });
                 let Ok(Some(answer)) = answer else { return };
                 let result = answer.await;
@@ -193,34 +293,61 @@ impl Screens {
             // As above.
             let _ = screens.update_in(cx, |screens, window, cx| {
                 let now = cx.background_executor().now();
-                let known = screens.boxes.commands.get_mut(&id);
+                let known = screens.boxes.commands.get_mut(&whose);
                 if let Some(known) = known.filter(|own| own.round == round) {
                     known.told(result, now);
-                    screens.refresh_box(&id, window, cx);
+                    screens.refresh_shown_box(window, cx);
                 }
             });
         })
         .detach();
     }
 
-    /// Looks for files of the workspace that fit a text.
+    /// Looks for files of a folder that fit a text, for a box.
     pub(crate) fn search_files(
         &self,
-        agent: &str,
+        own: &Entity<MessageBox>,
+        folder: &str,
         query: &str,
-        window: &Window,
         cx: &Context<Self>,
     ) {
-        let Some(said) = self.agent(agent).map(|agent| &agent.said) else {
-            return;
-        };
-        let answer = self.daemon.search_files(said.cwd.trim(), query);
+        let answer = self.daemon.search_files(folder.trim(), query);
         let query = query.to_owned();
-        self.answer(agent, answer, window, cx, move |own, result, _, _, cx| {
+        tell(own, answer, cx, move |own, result, cx| {
             let result = result.map(files).map_err(|why| why.to_string());
             own.found_files(&query, result, cx);
         });
     }
+
+    /// The same for the issues and pull requests of its repository.
+    pub(crate) fn search_references(
+        &self,
+        own: &Entity<MessageBox>,
+        folder: &str,
+        text: &str,
+        cx: &Context<Self>,
+    ) {
+        let answer = self.daemon.search_references(folder.trim(), text);
+        let text = text.to_owned();
+        tell(own, answer, cx, move |own, result, cx| {
+            own.found_references(&text, result.ok(), cx);
+        });
+    }
+}
+
+/// Lets `take` tell a box what the daemon said, if it is still there.
+fn tell<T: 'static>(
+    own: &Entity<MessageBox>,
+    answer: Answer<T>,
+    cx: &Context<Screens>,
+    take: impl FnOnce(&mut MessageBox, Result<T, Failure>, &mut Context<MessageBox>) + 'static,
+) {
+    let own = own.downgrade();
+    cx.spawn(async move |_, cx| {
+        let result = answer.await;
+        let _ = own.update(cx, |own, cx| take(own, result, cx));
+    })
+    .detach();
 }
 
 #[cfg(test)]

@@ -49,7 +49,8 @@ const { openAgentForm } = await load("provider-selection/agent-form-store.ts");
 const { filterSelectableModels } = await load("provider-selection/model-catalog.ts");
 const selection = await load("provider-selection/provider-selection.ts");
 const { buildProviderDefinitions } = await load("utils/provider-definitions.ts");
-const { mergeProviderPreferences } = await load("create-agent-preferences/preferences.ts");
+const { applyAgentProfilePreferences, mergeProviderPreferences } = await load("create-agent-preferences/preferences.ts");
+const { materializeAgentProfile } = await load("agent-profiles/internal/materialize-profile.ts");
 const { validateDraftSubmission } = await load("composer/draft/workspace-tab-core.ts");
 const options = await load("agent-controls/draft-options-model.ts");
 
@@ -98,6 +99,16 @@ const start = () => ({
   model: pick([reference(), null]),
   thinkingOptionId: pick([...LEVELS, "gone", null]),
   ...maybe("systemPrompt", " be short ", 0.3),
+});
+const profile = () => ({
+  id: "p",
+  name: "P",
+  provider: pick(PROVIDERS),
+  ...maybe("model", pick([reference(), " "])),
+  ...maybe("modeId", pick([...MODES, "gone", ""])),
+  ...maybe("thinkingOptionId", pick([...LEVELS, "gone"])),
+  ...maybe("options", { ...optionValues(), ...maybe("fast", null, 0.2) }),
+  ...maybe("systemPrompt", " be quick ", 0.4),
 });
 const answer = () => ({
   controls: [
@@ -178,6 +189,7 @@ class Draft {
       const listed = filterSelectableModels(this.entry.models ?? []);
       this.update(step.pick.provider, { model: step.pick.model.trim() || rules.resolveDefaultModelId(listed) || undefined });
     }
+    if (step.profile) this.apply(materializeAgentProfile(step.profile));
     if (step.mode && provider) {
       this.form.dispatch({ type: "SET_MODE_FROM_USER", modeId: step.mode });
       this.update(provider, { mode: step.mode });
@@ -198,6 +210,38 @@ class Draft {
       const { modeId, thinkingOptionId } = this.state;
       this.update(provider, { model: id || undefined, mode: modeId || undefined, ...(id && thinkingOptionId ? { thinkingByModel: { [id]: thinkingOptionId } } : {}) });
     }
+  }
+  // The list only has profiles whose provider works.
+  apply(profile) {
+    const providerDef = this.definitions(rules.SELECTABLE_PROVIDER_STATUSES).get(profile.provider);
+    if (!providerDef) return;
+    const previous = this.state.provider;
+    const modes = (id) => this.entries.find((entry) => entry.provider === id)?.modes ?? [];
+    this.form.dispatch({
+      type: "APPLY_PROFILE_FROM_USER",
+      ...profile,
+      providerDef,
+      providerModels: filterSelectableModels(this.entries.find((entry) => entry.provider === profile.provider).models ?? []),
+      providerPrefs: this.preferences.providerPreferences?.[profile.provider],
+    });
+    const { model, modeId, thinkingOptionId } = this.state;
+    this.preferences = applyAgentProfilePreferences({
+      preferences: this.preferences,
+      previousProvider: previous,
+      previousProviderModeIds: previous ? modes(previous).map((mode) => mode.id) : [],
+      provider: profile.provider,
+      modelId: model,
+      modeId,
+      thinkingOptionId,
+      options: profile.options,
+    });
+    this.options.applyProfile(profile);
+  }
+  get commands() {
+    const { provider, modeId, model, thinkingOptionId } = this.state;
+    const chosen = { provider, modeId, modelId: model, thinkingOptionId, modeOptions: this.entry?.modes ?? [], availableModels: this.models };
+    const { modelId, thinkingOptionId: level } = this.effective;
+    return selection.buildDraftCommandTarget({ selection: chosen, cwd: "/repo", effectiveModelId: modelId, effectiveThinkingOptionId: level, providerOptions: options.ownDraftOptions(this.options.getState()) }).config ?? null;
   }
   get now() {
     const { provider, systemPrompt } = this.state;
@@ -221,6 +265,7 @@ class Draft {
     return {
       agent: { provider: provider ?? "", model: modelId, mode: modeId, thinking: thinkingOptionId, systemPrompt, options: own ?? {} },
       shown: shown?.options ?? {},
+      commands: this.commands,
       problem,
       last: this.preferences,
     };
@@ -228,7 +273,7 @@ class Draft {
 }
 
 function step(draft) {
-  const kind = pick(["providers", "providers", "connected", "pick", "pick", "mode", "thinking", "thinking", "option", "option", "answer", "answer", "answer", "remember"]);
+  const kind = pick(["providers", "providers", "connected", "pick", "pick", "mode", "thinking", "thinking", "option", "option", "answer", "answer", "answer", "remember", "profile", "profile"]);
   switch (kind) {
     case "providers":
       return { providers: some(PROVIDERS, 0.9).map(entry) };
@@ -240,6 +285,8 @@ function step(draft) {
       return { mode: pick(MODES) };
     case "thinking":
       return { thinking: pick(LEVELS) };
+    case "profile":
+      return { profile: profile() };
     case "option":
       return { option: pick([["fast", true], ["fast", false], ["fast", null], ["tier", "y"], ["raw", null], ["ultracode", false]]) };
     case "answer":
