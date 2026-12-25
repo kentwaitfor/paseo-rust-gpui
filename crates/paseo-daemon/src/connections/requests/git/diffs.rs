@@ -26,6 +26,7 @@ use crate::connections::Daemon;
 
 /// How long all files may be in a message, in bytes. More does not fit through Paseo's relay.
 const LONGEST: usize = 24_108_008;
+pub(super) const TOO_LARGE: &str = "Diff too large to display";
 
 pub async fn of_commit(
     daemon: &Daemon,
@@ -80,18 +81,10 @@ pub async fn of_checkout(
         request_id: request.request_id,
     };
     match changes(&folder, &request.compare).await {
-        Ok(files) => {
-            let sizes = files
-                .iter()
-                .map(|file| serde_json::to_vec(file).map_or(0, |json| json.len()));
-            // There are brackets around the files, and a comma between two.
-            let size: usize = sizes.sum::<usize>() + files.len().max(1) + 1;
-            if size > LONGEST {
-                payload.error = Some(unknown(&"Diff too large to display"));
-                payload.diff_too_large = Some(true);
-            } else {
-                payload.files = files;
-            }
+        Ok(files) if fits(&files) => payload.files = files,
+        Ok(_) => {
+            payload.error = Some(unknown(&TOO_LARGE));
+            payload.diff_too_large = Some(true);
         }
         Err(failed) => {
             payload.error = Some(failed.error);
@@ -104,25 +97,36 @@ pub async fn of_checkout(
     }
 }
 
+/// Whether the files fit into a message.
+pub(super) fn fits(files: &[File]) -> bool {
+    let sizes = files.iter();
+    let sizes = sizes.map(|file| serde_json::to_vec(file).map_or(0, |json| json.len()));
+    // There are brackets around the files, and a comma between two.
+    sizes.sum::<usize>() + files.len().max(1) < LONGEST
+}
+
 struct Failed {
     error: CheckoutDiffGetResponsePayloadError,
     /// The comparison had begun. Paseo then also says that its size was not the reason.
     is_late: bool,
 }
 
+/// Why there is nothing to compare.
+pub(super) fn not_begun(error: &Unread) -> CheckoutDiffGetResponsePayloadError {
+    let mut described = unknown(error);
+    if matches!(error, Unread::NoRepository(_)) {
+        described.code = Code::NOTGITREPO;
+    }
+    described
+}
+
 async fn changes(
     folder: &str,
     compare: &CheckoutDiffGetRequestCompare,
 ) -> Result<Vec<File>, Failed> {
-    let early = |error: Unread| {
-        let mut described = unknown(&error);
-        if matches!(error, Unread::NoRepository(_)) {
-            described.code = Code::NOTGITREPO;
-        }
-        Failed {
-            error: described,
-            is_late: false,
-        }
+    let early = |error: Unread| Failed {
+        error: not_begun(&error),
+        is_late: false,
     };
     let from = match compare.mode {
         Mode::Uncommitted => From::Commit("HEAD".into()),
@@ -164,7 +168,7 @@ async fn files(root: &str, sides: &Sides) -> Result<Vec<File>, Unread> {
     Ok(files)
 }
 
-fn describe(entry: &Entry, body: Option<Body>) -> File {
+pub(super) fn describe(entry: &Entry, body: Option<Body>) -> File {
     let number = |count: u32| f64::from(count).into();
     File {
         path: entry.path.clone(),

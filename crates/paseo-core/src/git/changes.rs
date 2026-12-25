@@ -14,6 +14,8 @@ pub struct Entry {
     pub is_text: bool,
     pub added: u32,
     pub deleted: u32,
+    /// What Git says about the two files, such as their hashes. Empty for one that it does not know.
+    pub facts: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -62,9 +64,23 @@ impl Entry {
                 is_text: counted.is_text,
                 added: counted.added,
                 deleted: counted.deleted,
+                facts: header.to_owned(),
             });
         }
         Ok(entries)
+    }
+
+    /// The mode and the hash of the file on the old side. `None` if it is not there.
+    pub fn facts_before(&self) -> Option<(&str, &str)> {
+        let mut facts = self.facts.split(' ');
+        let (mode, hash) = (facts.next()?, facts.nth(1)?);
+        (self.change != Change::Added).then_some((mode, hash))
+    }
+
+    /// Whether it is a repository inside this one.
+    pub fn is_module(&self) -> bool {
+        let mut modes = self.facts.trim_start_matches(':').split(' ').take(2);
+        modes.any(|mode| mode == "160000")
     }
 
     /// Where the file is on the old side.
@@ -112,8 +128,9 @@ mod tests {
         let raw = ":100644 100644 1 2 M\0a\tb\0:100644 100644 1 2 R090\0old\0new\0\
             :000000 100644 0 1 A\0picture\0:100644 000000 1 0 D\0gone\0";
         let counts = "1\t2\ta\tb\x003\t0\t\0old\0new\0-\t-\tpicture\x000\t4\tgone\0";
-        let entry = |path: &str, change, added, deleted| Entry {
+        let entry = |path: &str, change, added, deleted, facts: &str| Entry {
             path: path.into(),
+            facts: facts.into(),
             old_path: None,
             change,
             is_text: true,
@@ -121,18 +138,21 @@ mod tests {
             deleted,
         };
         let expected = [
-            entry("a\tb", Change::Modified, 1, 2),
+            entry("a\tb", Change::Modified, 1, 2, ":100644 100644 1 2 M"),
             Entry {
                 old_path: Some("old".into()),
-                ..entry("new", Change::Renamed, 3, 0)
+                ..entry("new", Change::Renamed, 3, 0, ":100644 100644 1 2 R090")
             },
             Entry {
                 is_text: false,
-                ..entry("picture", Change::Added, 0, 0)
+                ..entry("picture", Change::Added, 0, 0, ":000000 100644 0 1 A")
             },
-            entry("gone", Change::Deleted, 0, 4),
+            entry("gone", Change::Deleted, 0, 4, ":100644 000000 1 0 D"),
         ];
         assert_eq!(Entry::read(raw, counts, false).unwrap(), expected);
+        let facts = expected.each_ref().map(Entry::facts_before);
+        assert_eq!(facts[..2], [Some((":100644", "1")); 2]);
+        assert_eq!(facts[2..], [None, Some((":100644", "1"))]);
         assert_eq!(expected[1].path_before(), "old");
         assert_eq!(expected[0].path_before(), "a\tb");
     }

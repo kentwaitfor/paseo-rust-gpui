@@ -22,7 +22,28 @@ pub(super) struct Repositories {
     turns: AtomicU64,
     /// Until when somebody looks at these folders.
     looks: StdMutex<HashMap<String, Instant>>,
+    /// How many things that somebody follows are in these folders.
+    followed: Arc<StdMutex<HashMap<String, usize>>>,
     pub(super) updates: Arc<Updates>,
+}
+
+/// Somebody looks at a folder until this is dropped.
+pub struct Looking {
+    folder: String,
+    followed: Arc<StdMutex<HashMap<String, usize>>>,
+    updates: Arc<Updates>,
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        let mut followed = locked(&self.followed);
+        if let Some(count) = followed.get_mut(&self.folder) {
+            *count -= 1;
+        }
+        followed.retain(|_, count| *count > 0);
+        drop(followed);
+        self.updates.looks.notify_one();
+    }
 }
 
 struct Seen {
@@ -37,6 +58,7 @@ impl Repositories {
             seen: StdMutex::default(),
             turns: AtomicU64::default(),
             looks: StdMutex::default(),
+            followed: Arc::default(),
             updates,
         }
     }
@@ -95,12 +117,30 @@ impl Directory {
         self.repositories.updates.looks.notify_one();
     }
 
-    /// The folders that somebody looks at, and until when.
+    /// Somebody follows something in this folder.
+    pub fn keep_looking(&self, path: &str) -> Looking {
+        let folder = self.absolute(path);
+        let Repositories {
+            followed, updates, ..
+        } = &self.repositories;
+        *locked(followed).entry(folder.clone()).or_default() += 1;
+        updates.looks.notify_one();
+        Looking {
+            folder,
+            followed: Arc::clone(followed),
+            updates: Arc::clone(updates),
+        }
+    }
+
+    /// The folders that somebody looks at, and until when at least.
     pub fn looks(&self) -> HashMap<String, Instant> {
         let mut looks = locked(&self.repositories.looks);
         let now = Instant::now();
         looks.retain(|_, until| *until > now);
-        looks.clone()
+        let mut looks = looks.clone();
+        let followed = locked(&self.repositories.followed);
+        looks.extend(followed.keys().map(|folder| (folder.clone(), now + A_LOOK)));
+        looks
     }
 
     /// What Git said about a folder when it was last read.

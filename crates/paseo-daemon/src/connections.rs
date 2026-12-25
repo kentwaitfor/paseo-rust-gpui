@@ -80,6 +80,7 @@ use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
 use crate::lifecycle::{Stopping, begun};
+use crate::live_diffs::LiveDiffs;
 use crate::passwords::{Cut, Passwords};
 use crate::terminals::Terminals;
 use crate::updates::Updates;
@@ -125,6 +126,7 @@ pub struct Daemon {
     pub icons: Icons,
     pub installations: Installations,
     pub creations: Creations,
+    pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
     pub terminals: Terminals,
     pub updates: Arc<Updates>,

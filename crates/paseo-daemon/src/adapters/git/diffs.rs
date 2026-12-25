@@ -12,13 +12,17 @@ use super::command::{Call, Failure, LONGEST, Printed, run};
 
 mod base;
 mod colors;
+mod identities;
 mod index;
 mod sources;
 
 pub use base::{base, commit as named_commit};
+#[cfg(test)]
+pub use colors::Run;
 pub use colors::Runs;
+pub use identities::{Rules, rules};
 use index::PrivateIndex;
-use sources::{Places, Sources};
+use sources::Sources;
 
 /// What Git calls a folder without files.
 const NOTHING: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -48,9 +52,13 @@ const PATCH: [&str; 9] = [
 #[derive(Debug, thiserror::Error)]
 pub enum Unread {
     #[error("{0}")]
+    Invalid(&'static str),
+    #[error("{0}")]
     NoRepository(&'static str),
     #[error("Revision not found: {0}")]
     NoRevision(String),
+    #[error("Comparison base is unavailable")]
+    NothingToCompareWith,
     #[error("Base ref not found: {0}")]
     NoBase(String),
     #[error("Base branch not found: {0}")]
@@ -64,18 +72,22 @@ pub enum Unread {
 }
 
 /// The state that changes are counted from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum From {
     Nothing,
+    /// What the user has added for the next commit.
+    Index,
     Commit(String),
     /// Where the new side left this one.
     Split(String),
 }
 
 /// The state that is shown.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum To {
     Commit(String),
+    /// What the user has added for the next commit.
+    Index,
     /// The files in the folder, saved or not.
     Folder,
 }
@@ -87,12 +99,27 @@ pub struct Sides {
     pub are_spaces_ignored: bool,
 }
 
+/// What the names of the two sides stood for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Places {
+    pub from: String,
+    /// For the files in the folder, this is the last commit.
+    pub to: String,
+    /// Empty if nobody asked for it or if there is none.
+    pub split: String,
+}
+
 /// The files that are different on the two sides.
 pub struct Comparison {
     root: String,
+    pub places: Places,
+    /// What the changes are counted from.
     base: String,
     /// `None` for the files in the folder.
     head: Option<String>,
+    has_colors: bool,
+    /// The files whose lines somebody will ask for. Empty for all.
+    selected: Vec<bool>,
     args: Vec<String>,
     index: Option<PrivateIndex>,
     files: Vec<Listed>,
@@ -165,34 +192,59 @@ pub async fn of_commit(
 impl Comparison {
     /// `root` is where the repository is checked out.
     pub async fn new(root: &str, sides: &Sides) -> Result<Self, Unread> {
-        let base = match &sides.from {
-            From::Nothing => NOTHING.to_owned(),
-            From::Commit(name) | From::Split(name) => commit(root, name).await?,
+        let mut index = match sides.from == From::Index || sides.to == To::Index {
+            true => Some(PrivateIndex::copy(root).await?),
+            false => None,
         };
-        let to = match &sides.to {
-            To::Commit(name) => name,
-            To::Folder => "HEAD",
+        let from = match (&sides.from, &index) {
+            (From::Commit(name) | From::Split(name), _) => commit(root, name).await?,
+            (From::Index, Some(index)) => index.tree(root).await?,
+            _ => NOTHING.to_owned(),
         };
-        let to = commit(root, to).await?;
-        let base = match &sides.from {
-            From::Split(_) => split(root, base, &to).await?,
-            _ => base,
+        let to = match (&sides.to, &index) {
+            (To::Commit(name), _) => commit(root, name).await?,
+            (To::Index, Some(index)) => index.tree(root).await?,
+            _ => commit(root, "HEAD").await?,
         };
-        let head = matches!(sides.to, To::Commit(_)).then_some(to);
-        let index = match head {
-            Some(_) => None,
-            None => PrivateIndex::with_forgotten(root, &base).await?,
-        };
+        let mut base = from.clone();
+        let mut split = None;
+        if matches!(sides.from, From::Split(_)) {
+            let last = match sides.to {
+                To::Index => commit(root, "HEAD").await?,
+                _ => to.clone(),
+            };
+            if last == NOTHING {
+                base = NOTHING.to_owned();
+            } else if from != NOTHING {
+                split = last_common(root, &from, &last).await?;
+                base = split.clone().unwrap_or(base);
+            }
+        }
+        if sides.to == To::Folder && index.is_none() {
+            index = PrivateIndex::with_forgotten(root, &base).await?;
+        }
         let mut args: Vec<String> = PATCH.map(str::to_owned).into();
-        args.push(base.clone());
-        args.extend(head.clone());
+        match (&sides.from, &sides.to) {
+            (From::Index, _) => {}
+            (_, To::Folder) => args.push(base.clone()),
+            (_, To::Index) => args.extend(["--cached".to_owned(), base.clone()]),
+            (_, To::Commit(_)) => args.extend([base.clone(), to.clone()]),
+        }
+        let head = (sides.to != To::Folder).then(|| to.clone());
         if sides.are_spaces_ignored {
             args.push("-w".into());
         }
         let mut comparison = Self {
             root: root.to_owned(),
+            places: Places {
+                from,
+                to,
+                split: split.unwrap_or_default(),
+            },
             base,
             head,
+            has_colors: true,
+            selected: Vec::new(),
             args,
             index,
             files: Vec::new(),
@@ -201,6 +253,16 @@ impl Comparison {
         };
         comparison.files = comparison.list(sides.are_spaces_ignored).await?;
         Ok(comparison)
+    }
+
+    pub fn without_colors(mut self) -> Self {
+        self.has_colors = false;
+        self
+    }
+
+    /// Reads only the lines of these files, by their place in the list.
+    pub fn select(&mut self, selected: Vec<bool>) {
+        self.selected = selected;
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
@@ -301,14 +363,14 @@ impl Comparison {
     async fn color(&mut self, place: usize, hunks: Vec<Hunk>) -> Result<Vec<(Hunk, Runs)>, Unread> {
         let entries: Vec<&Entry> = self.files.iter().map(|file| &file.entry).collect();
         let path = entries[place].path.clone();
-        if !colors::is_colored(&path, &hunks) {
+        if !self.has_colors || !colors::is_colored(&path, &hunks) {
             let plain = |hunk: Hunk| {
                 let runs = vec![None; hunk.lines.len()];
                 (hunk, runs)
             };
             return Ok(hunks.into_iter().map(plain).collect());
         }
-        let places = Places {
+        let places = sources::Places {
             root: &self.root,
             old: &self.base,
             new: self.head.as_deref(),
@@ -335,7 +397,9 @@ impl Comparison {
             false => (place..self.files.len())
                 .filter(|&place| {
                     let file = &self.files[place];
-                    file.unknown.is_none() && file.entry.is_text && !is_renamed(place)
+                    let is_selected = self.selected.get(place).is_none_or(|one| *one);
+                    let is_plain = file.unknown.is_none() && !is_renamed(place);
+                    is_selected && is_plain && file.entry.is_text
                 })
                 .take(AT_ONCE)
                 .collect(),
@@ -411,17 +475,11 @@ async fn commit(root: &str, name: &str) -> Result<String, Unread> {
     }
 }
 
-/// The last commit that both have, or `base` itself if there is none.
-async fn split(root: &str, base: String, head: &str) -> Result<String, Unread> {
-    if head == NOTHING {
-        return Ok(NOTHING.to_owned());
-    }
-    if base == NOTHING {
-        return Ok(base);
-    }
-    let find = Call::new(root, &["merge-base", &base, head]).also_fine(1);
+/// The last commit that both have.
+async fn last_common(root: &str, one: &str, other: &str) -> Result<Option<String>, Unread> {
+    let find = Call::new(root, &["merge-base", one, other]).also_fine(1);
     let found = find.run().await?.text().trim().to_owned();
-    Ok(if found.is_empty() { base } else { found })
+    Ok((!found.is_empty()).then_some(found))
 }
 
 /// A file that Git does not know. `None` if it is something else, such as a folder with a repository.
@@ -447,6 +505,7 @@ fn inspect(root: &Path, path: &str) -> std::io::Result<Option<Listed>> {
         is_text: bytes.is_some(),
         added,
         deleted: 0,
+        facts: String::new(),
     };
     Ok(Some(Listed {
         entry,
