@@ -4,6 +4,7 @@
 //! after Paseo keeps Paseo's names, so that both can be compared.
 
 pub mod button;
+pub mod clamped;
 pub mod color;
 pub mod content;
 pub mod control;

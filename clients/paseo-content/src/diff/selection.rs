@@ -73,7 +73,7 @@ struct Chosen<'a> {
 
 impl Document {
     /// What is at a place of the page. `scroll` is how far the page is scrolled, and `sideways` how far the lines of
-    /// the file there are.
+    /// the file there are. In the room below a line there is nothing.
     pub fn hit(&self, x: f64, y: f64, scroll: f64, sideways: f64) -> Option<Hit> {
         // It covers the lines behind it.
         if let Some(pinned) = self.section_at(scroll) {
@@ -91,6 +91,9 @@ impl Document {
         let rows = section.shown_rows();
         let row = rows.partition_point(|row| row.top + row.height <= y);
         let cells = rows.get(row)?.cells()?;
+        if y - rows[row].top >= rows[row].text_height() {
+            return None;
+        }
         let width = self.column_width(cells);
         let column = (x / width).floor().clamp(0., cells.count() as f64 - 1.);
         let x = x - column * width - section.gutter - PADDING + sideways;

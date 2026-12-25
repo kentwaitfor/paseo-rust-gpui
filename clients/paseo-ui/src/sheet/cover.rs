@@ -1,54 +1,87 @@
-//! A sheet with something that scrolls by itself, such as a tree. It is only for narrow windows.
+//! A sheet with a view that fills it, such as a tree that scrolls by itself. It is only for narrow windows.
 
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, Context, Empty, Entity, KeyDownEvent, Pixels, Role, ScrollHandle, SharedString,
-    Subscription, Window, div, px,
+    AnyView, App, Context, Empty, Entity, EventEmitter, KeyDownEvent, Pixels, Role, ScrollHandle,
+    SharedString, Subscription, Window, div, px,
 };
 
-use super::header::header_with;
-use super::{Leave, Panel, Stops, panel};
+use super::header::{Heading, header_with};
+use super::{Gone, Leave, Panel, Stops, panel};
 use crate::icon::Icon;
 use crate::names::Name;
 use crate::pointer::sizing;
 use crate::popup::{Opening, is_compact};
 
-const STOPS: Stops = Stops::Two(0.65, 0.9);
+const STOPS: [f32; 2] = [0.65, 0.9];
+
+/// Somebody closed it, and it is out of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoverGone;
 
 /// Draw it anywhere in what opens it. It is over everything else.
 pub struct Cover {
     name: Name,
-    icon: Icon,
-    title: SharedString,
+    heading: Heading,
     content: AnyView,
     /// How far the content is scrolled. At its start, a finger drags the sheet instead.
     scroll: ScrollHandle,
     opening: Opening,
     panel: Entity<Panel>,
-    _panel: Subscription,
+    _panel: [Subscription; 2],
 }
+
+impl EventEmitter<CoverGone> for Cover {}
 
 impl Cover {
     pub fn new(
         name: Name,
-        (icon, title): (Icon, impl Into<SharedString>),
+        (icon, title): (impl Into<Option<Icon>>, impl Into<SharedString>),
         content: impl Into<AnyView>,
         scroll: ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        let panel = cx.new(|cx| Panel::new(STOPS, cx));
+        let [low, high] = STOPS;
+        let panel = cx.new(|cx| Panel::new(Stops::Two(low, high), cx));
         Self {
             name,
-            icon,
-            title: title.into(),
+            heading: Heading {
+                icon: icon.into(),
+                title: title.into(),
+                subtitle: None,
+            },
             content: content.into(),
             scroll,
             opening: Opening::new(cx),
-            _panel: cx.observe(&panel, |_, _, cx| cx.notify()),
+            _panel: [
+                cx.observe(&panel, |_, _, cx| cx.notify()),
+                cx.subscribe(&panel, |_, _, _: &Gone, cx| cx.emit(CoverGone)),
+            ],
             panel,
         }
+    }
+
+    /// How much of the window it covers at first, and at most.
+    #[must_use]
+    pub fn covers(self, low: f32, high: f32, cx: &mut Context<Self>) -> Self {
+        self.panel
+            .update(cx, |panel, _| panel.set_stops(Stops::Two(low, high)));
+        self
+    }
+
+    /// What stands below the title.
+    pub fn set_subtitle(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.heading.subtitle = Some(text.into());
+        cx.notify();
+    }
+
+    /// Takes it away at once. Nobody is told.
+    pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening.close(window, cx);
+        self.panel.update(cx, Panel::hide);
+        cx.notify();
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -84,7 +117,7 @@ impl Render for Cover {
             own.update(cx, |own, cx| own.close(window, cx));
             true
         });
-        let (icon, title) = (self.icon, self.title.clone());
+        let heading = self.heading.clone();
         let (content, focus) = (self.content.clone(), self.opening.focus().clone());
         let from_button = leave.clone();
         let make = move |window: &mut Window, cx: &mut App| {
@@ -95,11 +128,11 @@ impl Render for Cover {
                 from_button(window, cx);
             });
             let sizing = sizing(window, cx);
-            let header = header_with(Some(icon), title.clone(), close, sizing, window, cx);
+            let header = header_with(heading.clone(), close, sizing, window, cx);
             div()
                 .id("cover")
                 .role(Role::Dialog)
-                .aria_label(title.clone())
+                .aria_label(heading.title.clone())
                 .track_focus(&focus)
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {

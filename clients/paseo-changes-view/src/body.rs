@@ -1,7 +1,9 @@
 //! The page of changes, or why there is none.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, Entity, EventEmitter, SharedString, Window, div, px};
+use gpui::{
+    AnyElement, AnyView, Context, Div, Entity, EventEmitter, SharedString, Window, div, px,
+};
 use paseo_changes::Comparison;
 use paseo_ui::button::ghost_button;
 use paseo_ui::content::Diffs;
@@ -34,6 +36,8 @@ pub struct Switched(pub Comparison);
 pub struct Body {
     diffs: Entity<Diffs>,
     says: Says,
+    /// What floats over all of it.
+    over: Option<AnyView>,
 }
 
 impl EventEmitter<Switched> for Body {}
@@ -43,7 +47,13 @@ impl Body {
         Self {
             diffs,
             says: Says::Checking,
+            over: None,
         }
+    }
+
+    pub fn float(&mut self, over: impl Into<AnyView>, cx: &mut Context<Self>) {
+        self.over = Some(over.into());
+        cx.notify();
     }
 
     pub fn say(&mut self, says: Says, cx: &mut Context<Self>) {
@@ -138,7 +148,11 @@ impl Render for Body {
                     .into_any_element()
             }
         };
-        div().size_full().child(content)
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .children(self.over.clone())
     }
 }
 

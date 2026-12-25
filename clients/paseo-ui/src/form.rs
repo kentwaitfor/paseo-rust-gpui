@@ -57,6 +57,23 @@ pub(crate) fn ring(radius: Pixels, color: Color) -> gpui::Div {
         .border_color(color)
 }
 
+/// A field for several lines, in a frame. Its text is as large as `size`.
+pub fn lines_field(
+    frame: Name,
+    field: &Entity<TextField>,
+    ground: Color,
+    size: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    framed(frame, field, State::Usual, window, cx)
+        .p_3()
+        .bg(ground)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .child(field.clone())
+}
+
 /// A field for one line, in a frame. Whoever draws it has to do so again when it gets or loses the
 /// focus.
 pub fn field(
@@ -69,6 +86,26 @@ pub fn field(
 ) -> Stateful<gpui::Div> {
     let theme = cx.theme();
     let size = theme.font_sizes.base;
+    framed(frame, field, state, window, cx)
+        .min_h(height(sizing))
+        .px_3()
+        .flex()
+        .items_center()
+        .bg(theme.colors.surface2)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}
+
+/// The frame with its ring.
+fn framed(
+    frame: Name,
+    field: &Entity<TextField>,
+    state: State,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
     let is_disabled = state == State::Disabled;
     let wrong = (state == State::Wrong).then_some(WRONG);
     let is_focused = field.focus_handle(cx).is_focused(window) && !is_disabled;
@@ -78,10 +115,6 @@ pub fn field(
     div()
         .named(frame)
         .relative()
-        .min_h(height(sizing))
-        .px_3()
-        .flex()
-        .items_center()
         .rounded(radius::LG)
         .border_1()
         .border_color(wrong.unwrap_or(if is_focused {
@@ -89,9 +122,6 @@ pub fn field(
         } else {
             Color::TRANSPARENT
         }))
-        .bg(theme.colors.surface2)
-        .text_size(size)
-        .line_height((size * 1.4).round())
         .text_color(theme.colors.foreground)
         .when(is_disabled, |frame| frame.opacity(0.5))
         .when(!is_disabled, |frame| {
@@ -107,5 +137,4 @@ pub fn field(
                 })
         })
         .children(ring)
-        .child(div().flex_1().min_w_0().child(field.clone()))
 }

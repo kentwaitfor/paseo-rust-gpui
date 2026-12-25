@@ -28,6 +28,7 @@ use self::entries::{Does, Mark, Path, Status};
 pub use self::entries::{Entry, Item};
 pub use self::opening::AsksForMenu;
 pub(crate) use self::opening::on_long_press;
+use crate::clamped::clamped;
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot, beside_at, over};
 use crate::font::lines;
@@ -475,11 +476,10 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .children(description.map(|description| {
                 div()
                     .mt(px(2.))
-                    .line_clamp(2)
                     .text_size(theme.font_sizes.sm)
                     .line_height(lines(window).1)
                     .text_color(colors.foreground_muted)
-                    .child(description)
+                    .child(clamped(description, 2))
             }));
         let at_end = match (&item.does, item.mark) {
             (Does::Open { value, has_dot, .. }, _) => Some(

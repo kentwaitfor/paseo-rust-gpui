@@ -18,7 +18,7 @@ mod sheet;
 mod source;
 mod style;
 
-pub use diffs::{Diffs, DiffsEvent};
+pub use diffs::{Diffs, DiffsEvent, DrawNote, Notes};
 pub use listing::Listing;
 pub use markdown::{Enlarged, Followed, KnownPlace, Markdown, Press};
 pub use picture::{Bitmap, Picture};

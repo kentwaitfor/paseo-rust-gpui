@@ -20,13 +20,24 @@ pub(crate) fn header(
     window: &Window,
     cx: &App,
 ) -> Div {
-    header_with(None, title, close, sizing, window, cx)
+    let heading = Heading {
+        icon: None,
+        title,
+        subtitle: None,
+    };
+    header_with(heading, close, sizing, window, cx)
 }
 
-/// It begins with an icon.
+#[derive(Clone)]
+pub(super) struct Heading {
+    pub icon: Option<Icon>,
+    pub title: SharedString,
+    /// It can take several lines.
+    pub subtitle: Option<SharedString>,
+}
+
 pub(super) fn header_with(
-    icon: Option<Icon>,
-    title: SharedString,
+    heading: Heading,
     close: Press,
     sizing: Sizing,
     window: &Window,
@@ -40,18 +51,38 @@ pub(super) fn header_with(
     let close = icon_button(named, Icon::X, muted, Place::Sheet, sizing, theme)
         .tooltip(Tooltip::new("Close", Side::Bottom))
         .on_click(close);
+    let Heading {
+        icon,
+        title,
+        subtitle,
+    } = heading;
+    let (line, small_line) = lines(window);
     let title = div()
-        .flex_1()
-        .min_w_0()
         .truncate()
         .text_size(theme.font_sizes.base)
-        .line_height(lines(window).0)
+        .line_height(line)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.foreground)
         .child(title);
+    let subtitle = subtitle.map(|subtitle| {
+        div()
+            .text_size(theme.font_sizes.sm)
+            .line_height(small_line)
+            .text_color(muted)
+            .child(subtitle)
+    });
+    let title = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(title)
+        .children(subtitle);
     let row = div()
-        .h(px(64.))
+        .min_h(px(64.))
         .px_6()
+        .py_4()
         .flex()
         .items_center()
         .gap_2()

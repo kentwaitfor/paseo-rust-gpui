@@ -31,6 +31,21 @@ pub const SWITCH: Name = Name::new("changes-empty-switch-mode");
 pub const LOADING: Name = Name::new("changes-loading");
 pub const MESSAGE: Name = Name::new("changes-message");
 
+pub const EDITOR: Name = Name::new("inline-review-editor");
+pub const EDITOR_FRAME: Name = Name::new("inline-review-editor-input-container");
+pub const EDITOR_INPUT: Name = Name::new("inline-review-editor-input");
+pub const EDITOR_CANCEL: Name = Name::new("inline-review-editor-cancel");
+pub const EDITOR_SAVE: Name = Name::new("inline-review-editor-save");
+pub const COMMENT_SHEET: Name = Name::new("review-comment-sheet");
+/// These are not in Paseo, where they have only labels.
+pub const SHEET_FRAME: Name = Name::new("review-comment-sheet-input-container");
+pub const SHEET_INPUT: Name = Name::new("review-comment-sheet-input");
+pub const SHEET_CANCEL: Name = Name::new("review-comment-sheet-cancel");
+pub const SHEET_SAVE: Name = Name::new("review-comment-sheet-save");
+pub const FEEDBACK: Name = Name::new("review-feedback");
+pub const FEEDBACK_MENU: Name = Name::new("review-feedback-agents");
+pub const FEEDBACK_NOTICE: Name = Name::new("review-feedback-notice");
+
 pub const TEXT_MENU: Name = Name::new("diff-source-context-menu");
 pub const COPY: Name = Name::new("diff-source-copy-selection");
 pub const COPY_LINE: Name = Name::new("diff-source-copy-line");

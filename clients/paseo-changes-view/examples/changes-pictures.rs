@@ -4,6 +4,7 @@
 //!   cargo run -p paseo-changes-view --example changes-pictures -- <folder> [part of a name]
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 use std::{env, fs};
@@ -13,8 +14,10 @@ use gpui::{Context, Entity, Pixels, Point, Window, div, point, px, size};
 use jiff::Timestamp;
 use paseo_changes::{Checkout, Commits, Diff, Git, Tree, file};
 use paseo_changes_view::{
-    GitButton, GitButtonStyle, Layout, Panel, Preferences, Shows, Status, Told,
+    GitButton, GitButtonStyle, Layout, Panel, Place, Preferences, Recipient, Reviews, Shows,
+    Status, Told,
 };
+use paseo_content::diff::Arrangement;
 use paseo_git_actions::{
     Actions, Archiving, Base, Hosting, Progress, Repository, Ship, Situation, Upstream,
 };
@@ -22,7 +25,9 @@ use paseo_protocol::{CheckoutCommitsListResponsePayload, CheckoutDiffGetResponse
 use paseo_ui::content::Choices;
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::file_menu::{FileAction, Offers};
+use paseo_ui::icon::Icon;
 use paseo_ui::shortcut::Shortcut;
+use paseo_ui::storage::Memory;
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 
 const UI: &str = "Liberation Sans";
@@ -122,6 +127,23 @@ fn cases() -> Vec<Case> {
         layout: shows_tree,
         ..case("both", Shows::Both, vec![])
     };
+    let away = Step::MoveTo(at(5., 5.));
+    let edit = |y| Step::MoveTo(at(1132., y));
+    let comment = |name, steps: Vec<Step>| {
+        let first = Step::MoveTo(at(980., 182.));
+        case(name, Shows::Both, [vec![first], steps].concat())
+    };
+    let wait = vec![Step::Wait(Duration::from_millis(600))];
+    let written = [
+        vec![Step::MoveTo(at(100., 206.5)), Step::Click(at(35., 207.), 1)],
+        wait.clone(),
+        vec![
+            Step::Click(at(100., 600.), 1),
+            Step::Write("One line\nand another"),
+            Step::Wait(Duration::from_millis(100)),
+        ],
+    ]
+    .concat();
     vec![
         case("tree", Shows::Tree, vec![]),
         case("hover", Shows::Tree, vec![Step::MoveTo(at(1040., 220.))]),
@@ -157,8 +179,76 @@ fn cases() -> Vec<Case> {
         case("phone-git", Shows::Both, click(at(358., 65.5))),
         case("phone-jump", Shows::Both, click(at(350., 775.))),
         case("phone-branches", Shows::Both, click(at(38., 65.5))),
+        comment("comment-point", vec![]),
+        comment("comment-new", start(75., 0.)),
+        comment(
+            "comment-text",
+            [start(75., 0.), vec![Step::Write("One line\nand another")]].concat(),
+        ),
+        comment("comment-saved", [two(0.), vec![away]].concat()),
+        comment("comment-hover", [two(0.), vec![edit(230.)]].concat()),
+        comment(
+            "comment-edit",
+            [
+                two(0.),
+                vec![
+                    Step::Click(at(1132., 230.), 1),
+                    Step::Wait(Duration::from_millis(100)),
+                    Step::Write("Also: "),
+                ],
+            ]
+            .concat(),
+        ),
+        comment(
+            "comment-covers",
+            [
+                two(0.),
+                vec![away, Step::Scroll(at(1000., 400.), at(0., 130.))],
+            ]
+            .concat(),
+        ),
+        comment("comment-split", [two(154.), start(57., 154.)].concat()),
+        case("phone-comment", Shows::Both, written.clone()),
+        case(
+            "phone-commented",
+            Shows::Both,
+            [
+                written,
+                vec![Step::Click(at(325., 810.), 1)],
+                wait,
+                vec![away],
+            ]
+            .concat(),
+        ),
     ]
 }
+
+/// Starts a comment on a line, as `compare/changes-pictures.ts` does. `x` is where its column begins.
+fn start(y: f32, x: f32) -> Vec<Step> {
+    let at = |x, y| point(px(x), px(y));
+    vec![
+        Step::MoveTo(at(980. + x, 107. + y)),
+        Step::Click(at(915. + x, 107. + y), 1),
+        Step::Wait(Duration::from_millis(100)),
+    ]
+}
+
+/// Two comments on one line.
+fn two(x: f32) -> Vec<Step> {
+    let write = |text| {
+        let save = vec![Step::Write(text), Step::Press("ctrl-enter")];
+        [
+            start(75., x),
+            save,
+            vec![Step::Wait(Duration::from_millis(100))],
+        ]
+        .concat()
+    };
+    [write(LONG), write("And this")].concat()
+}
+
+const LONG: &str =
+    "This is about more than one line of the text, because it goes on and on, and then it is cut.";
 
 fn told(files: &[CheckoutDiffGetResponsePayloadFilesItem], commits: &Commits) -> Told {
     let git = Git {
@@ -181,6 +271,11 @@ fn told(files: &[CheckoutDiffGetResponsePayloadFilesItem], commits: &Commits) ->
         },
         refreshes: Some(false),
         commits: commits.clone(),
+        agents: vec![Recipient {
+            agent: "one".into(),
+            label: "one".into(),
+            icon: Icon::Bot,
+        }],
         ..Told::default()
     }
 }
@@ -260,8 +355,13 @@ fn main() {
                         let mut panel = Panel::new(case.shows, look, offers, window, cx);
                         panel.set_layout(case.layout.clone(), cx);
                         let is_inline = case.shows == Shows::Both;
+                        let arrangement = match case.name.ends_with("split") {
+                            true => Arrangement::Split,
+                            false => Arrangement::Unified,
+                        };
                         let preferences = Preferences {
                             is_inline,
+                            arrangement,
                             ..Preferences::default()
                         };
                         panel.set_preferences(preferences, cx);
@@ -270,6 +370,13 @@ fn main() {
                             true => commits.clone(),
                             false => Commits::Loading,
                         };
+                        let reviews = cx.new(|_| Reviews::new(Rc::new(Memory::default())));
+                        let place = Place {
+                            host: "local".into(),
+                            workspace: None,
+                            folder: "/repo".into(),
+                        };
+                        panel.review(reviews, place, cx);
                         panel.tell(told(&changed, &commits), cx);
                         let branches = vec!["feature".into(), "main".into()];
                         let git = panel.git_button(cx).clone();

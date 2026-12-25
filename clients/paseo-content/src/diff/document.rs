@@ -7,8 +7,9 @@ use std::sync::Arc;
 use super::anchor::{Anchor, Held};
 use super::fragments::{self, Fragment};
 use super::lines::{self, Cells};
+use super::rooms::Rooms;
 use super::shaping::Ruler;
-use super::{Body, File, Hunk, Piece, Side};
+use super::{Body, File, Hunk, Piece, Side, Spot};
 use crate::changes::Kind;
 
 /// The height of the bar with a file's name.
@@ -188,7 +189,10 @@ fn guessed_width(c: char) -> usize {
 pub struct Row {
     /// How far it is below the file's header.
     pub top: f64,
+    /// With the room below its text.
     pub height: f64,
+    /// How much of the height is that room.
+    pub room: f64,
     pub content: Content,
 }
 
@@ -200,6 +204,10 @@ pub enum Content {
 }
 
 impl Row {
+    pub fn text_height(&self) -> f64 {
+        self.height - self.room
+    }
+
     pub fn cells(&self) -> Option<&Cells<Cell>> {
         match &self.content {
             Content::Cells(cells) => Some(cells),
@@ -247,6 +255,7 @@ impl Section {
             let row = Row {
                 top,
                 height,
+                room: 0.,
                 content,
             };
             top += height;
@@ -283,6 +292,27 @@ impl Section {
             gutter,
             rows,
             overflow: 0.,
+        }
+    }
+
+    /// The line that a cell shows, if it has a number.
+    pub fn spot(&self, cell: &Cell) -> Option<Spot> {
+        Some(Spot {
+            path: self.file.path.clone(),
+            side: cell.id.side,
+            number: cell.number?,
+        })
+    }
+
+    /// The rows are where they belong once the page is settled.
+    fn make_room(&mut self, rooms: &Rooms) {
+        for row in &mut self.rows {
+            let below = row.cells().into_iter().flat_map(|cells| cells.iter());
+            let below = below
+                .filter_map(|(_, cell)| rooms.below(&self.file.path, cell.id.side, cell.number?));
+            let room = below.fold(0., f64::max);
+            row.height += room - row.room;
+            row.room = room;
         }
     }
 
@@ -348,7 +378,7 @@ impl Section {
                         let text = cell.text(&self.file);
                         cell.extent = Extent::Measured(fragments::fragments(text, room, ruler));
                     }
-                    row.height = height(cells, &self.file, setting);
+                    row.height = height(cells, &self.file, setting) + row.room;
                 }
                 if measures_width {
                     let widths = cells.iter().map(|(_, cell)| match &cell.extent {
@@ -418,6 +448,13 @@ impl Document {
         Self {
             sections: sections.collect(),
             setting,
+        }
+    }
+
+    /// Keeps room below lines. After this, the page has to be settled.
+    pub fn make_room(&mut self, rooms: &Rooms) {
+        for section in &mut self.sections {
+            section.make_room(rooms);
         }
     }
 

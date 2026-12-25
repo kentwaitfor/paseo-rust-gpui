@@ -85,6 +85,7 @@ pub enum Icon {
     Scan,
     Scissors,
     Search,
+    Send,
     Server,
     Settings,
     Sliders,
@@ -198,6 +199,7 @@ impl Icon {
             Self::Scan => include_str!("../assets/icons/scan.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
+            Self::Send => include_str!("../assets/icons/send.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),
             Self::Settings => include_str!("../assets/icons/settings.svg"),
             Self::Sliders => include_str!("../assets/icons/settings-2.svg"),
@@ -224,10 +226,16 @@ impl Icon {
     /// Paseo's lines are thinner than Lucide's own, and a little less so for a finger.
     pub fn draw(self, size: Pixels, sizing: Sizing) -> Svg {
         let stroke = match sizing {
-            Sizing::Touch => r#"stroke-width="1.75""#,
-            Sizing::Pointer => r#"stroke-width="1.5""#,
+            Sizing::Touch => 1.75,
+            Sizing::Pointer => 1.5,
         };
-        let file = self.file().replace(r#"stroke-width="2""#, stroke);
+        self.draw_with(size, stroke)
+    }
+
+    /// With lines of this width, in a drawing of 24 points.
+    pub(crate) fn draw_with(self, size: Pixels, stroke: f32) -> Svg {
+        let stroke = format!(r#"stroke-width="{stroke}""#);
+        let file = self.file().replace(r#"stroke-width="2""#, &stroke);
         svg().data(file.as_bytes()).size(size).flex_none()
     }
 }
