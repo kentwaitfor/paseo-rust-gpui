@@ -30,10 +30,10 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// What the app uses as long as the user chose nothing.
+    /// What the user chose in the settings, or else what the app uses.
     pub fn of(cx: &App) -> Self {
         Self {
-            ui: font::family(),
+            ui: font::interface(cx),
             mono: font::code(cx),
             syntax: paseo_highlight::Theme::One,
         }
