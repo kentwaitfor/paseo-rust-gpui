@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Entity, Window};
-use paseo_screens::{SendBehavior, SendKey, Sending};
+use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows};
 use paseo_settings::{self as settings, Device, Settings};
 use paseo_settings_view::{Choices, Leave, SettingsScreen};
 use paseo_ui::shell::{Asked, Shell};
@@ -40,11 +40,27 @@ fn sending(settings: &Settings) -> Sending {
     }
 }
 
+fn reading(settings: &Settings) -> Reading {
+    Reading {
+        shows: Shows {
+            display: match settings.chat_display {
+                settings::ChatDisplay::Full => Display::Full,
+                settings::ChatDisplay::CollapseToolCalls => Display::Grouped,
+                settings::ChatDisplay::CollapseTurns => Display::Folded,
+            },
+            thoughts: settings.expands_thoughts,
+        },
+        has_outline: settings.has_outline,
+    }
+}
+
 /// Lets the chats go by what is chosen, now and after each change.
 pub(crate) fn tell_screens(choices: &Entity<Choices>, cx: &mut App) {
     sending(choices.read(cx).settings()).set(cx);
+    reading(choices.read(cx).settings()).set(cx);
     cx.observe(choices, |choices, cx| {
         sending(choices.read(cx).settings()).set(cx);
+        reading(choices.read(cx).settings()).set(cx);
     })
     .detach();
 }
