@@ -15,6 +15,7 @@ use super::outbox::Outbox;
 use super::server_info::{PASEO_VERSION, session, status};
 use super::{Daemon, subscription_id};
 use crate::agents::AgentError;
+use crate::terminal_worker::Newer;
 
 mod agents;
 mod daemon;
@@ -122,8 +123,17 @@ fn refused(text: &str, error: ListError) -> DaemonFrame {
         ListError::Missing(_) => "unsupported",
         ListError::Invalid(_) => "invalid_request",
         ListError::Cursor(_) => "invalid_cursor",
+        ListError::Terminals(_) if !has_request_id(text) => {
+            let message = Value::String(error.to_string());
+            return status("error", Map::from_iter([("message".to_owned(), message)]));
+        }
+        ListError::Terminals(_) => Newer::CODE,
     };
     failed(text, code, error.to_string())
+}
+
+fn has_request_id(text: &str) -> bool {
+    request_of(text).is_some_and(|(id, _)| !id.is_empty())
 }
 
 /// Changes what the client hears about. This happens before the next message is read, so a client

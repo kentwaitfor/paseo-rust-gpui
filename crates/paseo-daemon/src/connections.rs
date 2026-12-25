@@ -46,6 +46,7 @@ mod workspace_requests;
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,7 +79,7 @@ use crate::config::Settings;
 use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
-use crate::lifecycle::{Stopping, begun};
+use crate::lifecycle::{Stopping, TerminalFate, begun};
 use crate::passwords::{Cut, Passwords};
 use crate::terminals::Terminals;
 use crate::updates::Updates;
@@ -107,6 +108,8 @@ const LAST_CHANCE: Duration = Duration::from_secs(5);
 type MakeProviders = Box<dyn Fn(&Settings) -> anyhow::Result<Known> + Send + Sync>;
 
 pub struct Daemon {
+    /// The folder with everything that the daemon keeps.
+    pub home: PathBuf,
     pub identity: ServerIdentity,
     pub passwords: Passwords,
     /// The secrets of the agents that have an open conversation.
@@ -178,7 +181,7 @@ async fn open(
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let stopping = daemon.stopping.follow();
-    if *stopping.borrow() {
+    if stopping.borrow().is_some() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     // The password can change from here on.
@@ -221,7 +224,7 @@ async fn welcome(
     origin: Origin,
     password: Option<String>,
     cut: CutOff,
-    stopping: watch::Receiver<bool>,
+    stopping: watch::Receiver<Option<TerminalFate>>,
 ) -> Result<(), axum::Error> {
     let mut proof = (origin.peer == Peer::Owner).then_some(Proof::OwnerSocket);
     if let Some(password) = password.filter(|_| proof.is_none() && daemon.passwords.is_set()) {
@@ -316,7 +319,7 @@ async fn serve(
     origin: Origin,
     proof: Option<Proof>,
     mut cut: CutOff,
-    stopping: watch::Receiver<bool>,
+    stopping: watch::Receiver<Option<TerminalFate>>,
 ) -> Result<(), axum::Error> {
     let welcome = tokio::select! {
         goodbye = cut.comes(None) => Ok(Err(goodbye)),
@@ -426,7 +429,7 @@ async fn serve(
                 message = from.next() => {
                     let Some(message) = message else { return Ok(()) };
                     silence = Silence::default();
-                    if *stops.borrow() {
+                    if stops.borrow().is_some() {
                         continue;
                     }
                     let text = match incoming.take(message?).await {

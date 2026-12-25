@@ -70,6 +70,7 @@ use super::server_info::status;
 use super::{Daemon, describe_agent as describe};
 use crate::agents::{AgentError, Reading, SwitchError, When, failure};
 use crate::providers::Extent;
+use crate::terminal_worker::Newer;
 use crate::workspaces::Entry;
 
 /// Entries in a page when the client does not say.
@@ -86,6 +87,9 @@ pub enum ListError {
     Invalid(&'static str),
     #[error("{0}")]
     Cursor(#[from] CursorError),
+    /// A later Paseo has the terminals.
+    #[error(transparent)]
+    Terminals(#[from] Newer),
 }
 
 impl From<Missing> for ListError {
