@@ -82,7 +82,13 @@ impl Screens {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 // There is no view of a file yet. The rest is only for the chats of agents.
-                ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } | ChatEvent::Rewind { .. } => {}
+                ChatEvent::OpenFile(_)
+                | ChatEvent::Answer { .. }
+                | ChatEvent::LoadEnd
+                | ChatEvent::Rewind { .. }
+                | ChatEvent::Search { .. }
+                | ChatEvent::ListPrompts(_)
+                | ChatEvent::Jump(_) => {}
                 ChatEvent::OpenPage(url) => cx.open_url(url),
             },
         )
@@ -109,6 +115,7 @@ impl Screens {
             waits_for_permission: false,
             approvals: Vec::new(),
             known: self.known(folder.or_else(starter)),
+            has_outline: false,
             rewinds: Rc::default(),
         }
     }

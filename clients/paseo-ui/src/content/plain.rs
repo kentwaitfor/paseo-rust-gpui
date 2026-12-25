@@ -296,13 +296,15 @@ impl Element for Text {
     ) {
         let plain = self.plain.read(cx);
         let selection = plain.selection.as_ref();
+        let marks = selection.map(|(selection, _)| selection.read(cx));
         let painter = Painter {
             origin: bounds.origin,
             page: &laid.page,
             style: &self.style,
             scrolls: &[],
-            selected: selection.and_then(|(selection, _)| selection.read(cx).within(plain.place)),
+            selected: marks.and_then(|selection| selection.within(plain.place)),
             marking: self.style.selected_plainly,
+            found: marks.and_then(|selection| selection.found_in(plain.place)),
             hovered: None,
             figures: &[],
             pictures: &Pictures::new(),

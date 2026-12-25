@@ -12,11 +12,12 @@ use paseo_attachments::{Source, There, written_out};
 use paseo_attachments_view::Album;
 use paseo_client::chat::Picture as WrittenOut;
 use paseo_content::links::{PicturePlace, picture_place};
+use paseo_content::markdown::find::Query;
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
 use paseo_ui::content::{
-    Bitmap, Choices, Density, Enlarged, Followed, Lettering, Listing, Markdown, Picture, Place,
-    Plain, Press, Rows, Selection,
+    Bitmap, Choices, Density, Enlarged, Followed, Lettering, Listing, Markdown, Match, Picture,
+    Place, Plain, Press, Rows, Selection,
 };
 use paseo_ui::layout::Viewport;
 
@@ -169,6 +170,25 @@ impl Texts {
 
     pub(crate) fn selection(&self) -> &Entity<Selection> {
         &self.selection
+    }
+
+    /// Where a message has what somebody looks for. Only what people and agents wrote is searched.
+    pub(crate) fn matches(&self, row: &str, query: &Query, cx: &App) -> Vec<Match> {
+        let row = SharedString::from(row);
+        let place = self.place(&Key { row, part: 0 });
+        place.map_or_else(Vec::new, |place| {
+            self.selection.read(cx).matches(place, query)
+        })
+    }
+
+    pub(crate) fn mark(&self, found: Option<Match>, cx: &mut App) {
+        self.selection
+            .update(cx, |selection, cx| selection.mark(found, cx));
+    }
+
+    /// Where a match starts in the window, if it was drawn last.
+    pub(crate) fn top_of(&self, found: &Match, cx: &App) -> Option<Pixels> {
+        self.selection.read(cx).top_of(found)
     }
 
     pub(crate) fn set_folder(&mut self, folder: Option<&str>) {
