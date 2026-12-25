@@ -214,13 +214,11 @@ impl FoundPipeline {
             may_fail: job.allow_failure.unwrap_or(false),
             seconds: job.duration,
         });
-        Pipeline {
-            url: self.web_url,
-            reference: self.r#ref,
-            commit: self.sha,
-            ..Pipeline::new(self.id, self.status)
-        }
-        .with_jobs(jobs.collect())
+        let mut pipeline = Pipeline::new(self.id, self.status);
+        pipeline.url = self.web_url;
+        pipeline.reference = self.r#ref;
+        pipeline.commit = self.sha;
+        pipeline.with_jobs(jobs.collect())
     }
 }
 

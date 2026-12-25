@@ -38,7 +38,7 @@ impl GitLab {
             // `glab` does not say how many there are, so this asks whether there is one more.
             let next = format!("{path}?per_page=1&page={}", PAGE + 1);
             let more = self.ask::<Vec<IgnoredAny>>(place, &["api", &next]).await;
-            more.is_ok_and(|more| more.is_empty()) == false
+            !more.is_ok_and(|more| more.is_empty())
         };
         let entries = discussions
             .into_iter()

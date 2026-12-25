@@ -20,7 +20,9 @@ pub use gitlab::{GitLabFacts, PipelineFacts};
 pub use looks::{Budget, Looks, Outcome};
 pub use merging::{Action, Allowed, Current, Method, NotAllowed};
 pub use pipelines::{Pipeline, PipelineJob, Stage, Standing, is_running};
-pub use timeline::{Author, Entry, Kind, NoTimeline, NoTimelineReason, Remark, Timeline, Verdict};
+pub use timeline::{
+    Author, Entry, Kind, NoTimeline, NoTimelineReason, Remark, Thread, Timeline, Verdict,
+};
 
 /// A pull request that somebody wants to open.
 #[derive(Debug, Clone, PartialEq, Eq)]

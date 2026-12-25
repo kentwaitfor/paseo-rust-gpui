@@ -24,6 +24,7 @@ pub fn runtime(said: Said) -> Runtime {
 }
 
 fn request(found: PullRequest) -> Request {
+    let together = found.checks_together();
     Request {
         number: found.number.map(super::number),
         url: found.url,
@@ -38,7 +39,7 @@ fn request(found: PullRequest) -> Request {
             Mergeable::Conflicts => Fits::CONFLICTING,
             Mergeable::Unknown => Fits::UNKNOWN,
         }),
-        checks_status: Some(match found.checks_together() {
+        checks_status: Some(match together {
             Checks::None => Together::None,
             Checks::Success => Together::Success,
             Checks::Failure => Together::Failure,
