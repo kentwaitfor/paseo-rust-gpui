@@ -140,8 +140,8 @@ pub(crate) fn beside_at(spot: Spot, content: impl IntoElement) -> Beside {
     }
 }
 
-/// Like [`beside_at`], for content that needs to know where the anchor is.
-pub(crate) fn beside_with(
+/// As [`beside_at`], with what `make` makes.
+pub(crate) fn beside_made(
     spot: Spot,
     make: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> Beside {

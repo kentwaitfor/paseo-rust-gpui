@@ -12,6 +12,7 @@ use tokio::time::Instant;
 
 use crate::adapters::git::Report;
 use crate::adapters::github::GitHub;
+use crate::adapters::gitlab::GitLab;
 use crate::adapters::ssh;
 
 mod acting;
@@ -38,6 +39,7 @@ const KEPT: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 pub struct CodeHosts {
     github: GitHub,
+    gitlab: GitLab,
     /// When each host was asked, and what kind it is.
     hosts: Mutex<HashMap<String, (Option<HostKind>, Instant)>>,
     /// What the names in addresses for SSH stand for.
@@ -324,6 +326,7 @@ impl CodeHosts {
     fn kind(&self, kind: HostKind) -> &dyn CodeHost {
         match kind {
             HostKind::GitHub => &self.github,
+            HostKind::GitLab => &self.gitlab,
         }
     }
 

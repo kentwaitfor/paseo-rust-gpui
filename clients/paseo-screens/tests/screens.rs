@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Size, Task, px, size};
+use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Point, Size, Task, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
@@ -24,40 +24,42 @@ use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
-use paseo_client::workspaces::{Archived, Removed};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, CreationSnapshotWorkspace,
-    SessionInboundMessage, SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage,
-    UploadedFileAttachment, WorkspaceArchiveWarning, WorkspaceLabelColor, WorkspaceLabelDefinition,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, SessionInboundMessage,
+    SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Added, AddsProjects, Answer, ArchivesWorkspaces, Available, ChangesWorkspaces, Daemon,
-    Delivery, FromTerminal, Hear, History, Imported, ImportsSessions, LabelsWorkspaces, Matches,
-    Removal, RemovesProjects, Screens, Setup, Switched, Told, Waited, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Waited, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
-use paseo_ui::question;
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Memory, storage};
 use paseo_ui::theme::Preference;
-use paseo_ui::toast;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::adding::{self, Repository, Wish};
-use paseo_workspaces::importing::{self, Found, Question, Session, SessionKey};
-use paseo_workspaces::{
-    Abilities as WorkspaceAbilities, Assignment, HostId, Label, LabelName, ProjectHome, Subject,
-    WorkspaceKey,
-};
+use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+#[path = "screens/adding.rs"]
+mod adding;
+#[path = "screens/archiving.rs"]
+mod archiving;
+#[path = "screens/changing.rs"]
+mod changing;
+#[path = "screens/importing.rs"]
+mod importing;
+#[path = "screens/labels.rs"]
+mod labels;
+#[path = "screens/removing.rs"]
+mod removing;
 #[path = "screens/subagents.rs"]
 mod subagents;
 
@@ -75,10 +77,12 @@ struct Asked {
     terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
     /// What would be lost with a workspace, or nothing if the daemon does not say it.
-    losses: RefCell<Option<Vec<WorkspaceArchiveWarning>>>,
+    losses: RefCell<Option<Vec<paseo_protocol::WorkspaceArchiveWarning>>>,
     /// How the next archives end. All others are done.
-    archives: RefCell<VecDeque<Archived>>,
-    removals: RefCell<VecDeque<Removed>>,
+    archives: RefCell<VecDeque<paseo_client::workspaces::Archived>>,
+    removals: RefCell<VecDeque<paseo_client::workspaces::Removed>>,
+    /// Its answers do not come.
+    is_slow: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
 }
@@ -128,7 +132,13 @@ impl Asked {
             true => Err(Failure::TimedOut("It took too long".into())),
             false => Ok(what),
         };
-        Box::pin(async move { answer })
+        let is_slow = self.is_slow.get();
+        Box::pin(async move {
+            if is_slow {
+                std::future::pending::<()>().await;
+            }
+            answer
+        })
     }
 
     fn answer_later<T: 'static>(&self, answer: T, cx: &gpui::App) -> Task<Result<T, String>> {
@@ -141,141 +151,6 @@ impl Asked {
             wait.await;
             answer
         })
-    }
-}
-
-impl AddsProjects for Asked {
-    fn find_folders(&self, text: &str) -> Answer<Matches<String>> {
-        self.note(format!("find {text}"));
-        self.answer(Matches {
-            found: vec!["/src/alpha".into(), "/src/alphabet".into()],
-            problem: None,
-        })
-    }
-
-    fn find_repositories(&self, text: &str) -> Answer<Matches<Repository>> {
-        self.note(format!("find repositories {text}"));
-        let (name, address) = ("owner/alpha", "https://example.com/owner/alpha.git");
-        let found = Repository::found("r1".into(), name.into(), address.into(), None);
-        self.answer(Matches {
-            found: vec![found],
-            problem: None,
-        })
-    }
-
-    fn add_project(&self, wish: &Wish) -> Added {
-        self.note(match wish {
-            Wish::Open { path } => format!("add {path}"),
-            Wish::Clone {
-                address, location, ..
-            } => format!("clone {address} into {location}"),
-            Wish::Create { name, location } => format!("create {name} in {location}"),
-        });
-        let is_broken = self.is_broken.get();
-        Box::pin(async move { if is_broken { Err(None) } else { Ok(()) } })
-    }
-}
-
-impl ChangesWorkspaces for Asked {
-    fn rename_workspace(&self, workspace: &str, title: String) -> Answer<Option<String>> {
-        self.note(format!("rename {workspace} to {title}"));
-        self.answer(Some(title))
-    }
-
-    fn pin_workspace(&self, workspace: &str, is_pinned: bool) -> Answer<()> {
-        let what = if is_pinned { "pin" } else { "unpin" };
-        self.note(format!("{what} {workspace}"));
-        self.answer(())
-    }
-
-    fn mark_workspace_read(&self, workspace: &str) -> Answer<()> {
-        self.note(format!("read {workspace}"));
-        self.answer(())
-    }
-
-    fn mark_workspace_unread(&self, workspace: &str) -> Answer<()> {
-        self.note(format!("unread {workspace}"));
-        self.answer(())
-    }
-}
-
-impl ArchivesWorkspaces for Asked {
-    fn inspect_archive(
-        &self,
-        workspaces: Vec<String>,
-    ) -> Answer<BTreeMap<String, Vec<WorkspaceArchiveWarning>>> {
-        self.note(format!("inspect {}", workspaces.join(" ")));
-        let Some(losses) = self.losses.borrow().clone() else {
-            return Box::pin(std::future::pending());
-        };
-        let all = workspaces.into_iter().map(|id| (id, losses.clone()));
-        self.answer(all.collect())
-    }
-
-    fn archive_workspace(&self, workspace: &str, force: bool) -> Answer<Archived> {
-        let how = if force { " with all in it" } else { "" };
-        self.note(format!("archive {workspace}{how}"));
-        let done = self.archives.borrow_mut().pop_front();
-        self.answer(done.unwrap_or(Archived::Done { left_behind: None }))
-    }
-
-    fn undo_archive(&self, workspace: &str, before: Box<CreationSnapshotWorkspace>) -> Answer<()> {
-        assert_eq!(before.id, workspace);
-        self.note(format!("undo {workspace}"));
-        self.answer(())
-    }
-}
-
-impl RemovesProjects for Asked {
-    fn remove_project(&self, project: &str, force: bool) -> Answer<Removed> {
-        let how = if force { " with all in it" } else { "" };
-        self.note(format!("remove {project}{how}"));
-        let done = self.removals.borrow_mut().pop_front();
-        self.answer(done.unwrap_or(Removed::Done))
-    }
-}
-
-impl LabelsWorkspaces for Asked {
-    fn label_workspace(&self, workspace: &str, own: &Assignment) -> Answer<()> {
-        let what = if own.is_assigned { "label" } else { "unlabel" };
-        let Label { name, color } = &own.label;
-        let label = format!("{} {}", name.as_str(), color.label());
-        self.note(format!("{what} {workspace}: {label}"));
-        self.answer(())
-    }
-}
-
-impl ImportsSessions for Asked {
-    fn list_sessions(&self, question: &Question) -> Answer<Found> {
-        self.note(format!("sessions of {}", question.provider));
-        let session = Session {
-            key: SessionKey {
-                provider: question.provider.clone(),
-                handle: "s".into(),
-            },
-            folder: "/".into(),
-            title: Some("Sort".into()),
-            first_prompt: None,
-            last_prompt: None,
-            last_activity: Default::default(),
-        };
-        self.answer(Found {
-            sessions: vec![session],
-            ..Found::default()
-        })
-    }
-
-    fn import_session(&self, wish: &importing::Wish) -> Answer<Imported> {
-        self.note(format!("import {}", wish.session.handle));
-        self.answer(Imported {
-            agent: "d".into(),
-            folder: wish.folder.clone(),
-            workspace: Some("two".into()),
-        })
-    }
-
-    fn follow_session_providers(&self, folder: Option<Option<&str>>) {
-        self.note(format!("providers {folder:?}"));
     }
 }
 
@@ -453,17 +328,20 @@ impl Daemon for Asked {
         self.answer(())
     }
 
-    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+    fn archive(&self, wish: ArchiveWish) -> Answer<paseo_screens::History> {
         assert_eq!(wish.wanted, Wanted::Archived);
         self.note(format!("archive {}", wish.agent));
-        self.answer(History::Same)
+        self.answer(paseo_screens::History::Same)
     }
 
-    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<paseo_screens::History>> {
         assert!(wishes.iter().all(|wish| wish.at_once));
         let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
         self.note(format!("archive all {}", agents.join(" ")));
-        wishes.iter().map(|_| self.answer(History::Same)).collect()
+        wishes
+            .iter()
+            .map(|_| self.answer(paseo_screens::History::Same))
+            .collect()
     }
 
     fn archive_subagents(
@@ -578,12 +456,12 @@ impl App {
             has_queue: true,
             detaches: true,
             shows_subagents: true,
-            sessions: importing::Abilities {
+            sessions: paseo_workspaces::importing::Abilities {
                 lists: true,
                 searches: true,
                 fills_workspaces: true,
             },
-            projects: adding::Abilities {
+            projects: paseo_workspaces::adding::Abilities {
                 adds: true,
                 browses: false,
                 clones: true,
@@ -592,20 +470,6 @@ impl App {
             },
             switches_providers: true,
             directory: directory(agents),
-            ..Told::default()
-        });
-    }
-
-    fn show_directory(&mut self, directory: Shown) {
-        self.follow(Told {
-            host: Some("host".into()),
-            is_connected: true,
-            sessions: importing::Abilities {
-                lists: true,
-                searches: true,
-                fills_workspaces: true,
-            },
-            directory,
             ..Told::default()
         });
     }
@@ -859,6 +723,22 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
     assert!(!app.is_there(&shell::SIDEBAR));
     assert!(app.is_there(&list::HEADER_TITLE));
     assert!(app.is_there(&names::CHAT_LOADING));
+}
+
+/// The sidebar takes 320 points of the window, and the row of tabs needs 500.
+#[test]
+fn a_narrow_place_beside_the_sidebar_has_the_header_of_a_phone() {
+    let mut app = App::open(size(px(819.), px(800.)));
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.driver.wait(Duration::from_secs(1));
+    assert!(app.is_there(&shell::SIDEBAR));
+    assert!(app.is_there(&list::SWITCHER_BUTTON));
+    assert!(!app.is_there(&list::TABS));
+
+    app.driver.resize(size(px(820.), px(800.)));
+    assert!(!app.is_there(&list::SWITCHER_BUTTON));
+    assert!(app.is_there(&list::TABS));
 }
 
 #[test]
@@ -1605,533 +1485,66 @@ fn a_message_from_the_queue_brings_its_provider_back() {
     assert!(app.is_there(&composer::SWITCH));
 }
 
-const COMMAND_Z: &str = match Keyboard::NATIVE {
-    Keyboard::Mac => "cmd-z",
-    Keyboard::Other => "ctrl-z",
-};
-const ARCHIVE: &str = match Keyboard::NATIVE {
-    Keyboard::Mac => "cmd-shift-backspace",
-    Keyboard::Other => "ctrl-shift-backspace",
-};
-const COMMAND_O: &str = match Keyboard::NATIVE {
-    Keyboard::Mac => "cmd-o",
-    Keyboard::Other => "ctrl-o",
-};
-
-#[test]
-fn a_project_is_added() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.asked.take();
-    app.driver.click(&shell::SIDEBAR_ADD_PROJECT);
-    app.settle();
-    assert!(app.is_there(&list::ADDING));
-    app.driver.type_text("alpha");
-    app.settle();
-    app.driver.press("down enter");
-    app.settle();
-    // As the original, it searches for nothing until the user pauses.
-    let wanted = ["find ", "find alpha", "add /src/alphabet"];
-    assert_eq!(app.asked.take(), wanted);
-    assert!(!app.is_there(&list::ADDING));
-
-    // It stays as long as it did not work, and does what it is asked again.
-    app.asked.is_broken.set(true);
-    app.driver.press(COMMAND_O);
-    app.settle();
-    app.driver.click(&list::ADDING_NEW_FOLDER);
-    app.driver.type_text("beta");
-    app.driver.press("enter");
-    app.settle();
-    assert!(app.is_there(&list::ADDING_PROBLEM));
-    app.asked.is_broken.set(false);
-    app.driver.click(&list::ADDING_SUBMIT);
-    app.settle();
-    let asked = app.asked.take();
-    assert_eq!(asked.len(), 2, "{asked:?}");
-    assert_eq!(asked[0], asked[1]);
-    assert!(asked[0].starts_with("create beta in "), "{asked:?}");
-    assert!(!app.is_there(&list::ADDING));
-}
-
-/// Opens the sheet over an empty list, with one session in it.
-fn with_sessions() -> App {
-    let mut app = App::open(WIDE);
-    app.tell(vec![]);
-    let without = Shown {
-        workspaces: Workspaces::default(),
-        ..directory(vec![])
-    };
-    app.show_directory(without);
-    app.asked.take();
-    app.driver.click(&list::IMPORT_SESSION);
-    app.settle();
-    assert_eq!(app.asked.take(), ["providers Some(None)"]);
-    let screens = app.screens.clone();
-    let entry = json!({ "provider": "mock", "status": "ready", "label": "Mock" });
-    let catalog = vec![from(entry)].into();
-    app.driver.update(|window, cx| {
-        screens.update(cx, |screens, cx| {
-            screens.follow_session_providers(None, &catalog, window, cx);
-        });
-    });
-    app.settle();
-    assert_eq!(app.asked.take(), ["sessions of mock"]);
-    app
-}
-
-fn session() -> Name {
-    list::importing_session(&SessionKey {
-        provider: "mock".into(),
-        handle: "s".into(),
-    })
-}
-
-#[test]
-fn an_imported_session_opens_once_its_workspace_is_there() {
-    let mut app = with_sessions();
-    app.driver.click(&session());
-    app.settle();
-    assert_eq!(app.asked.take(), ["import s", "providers None", "add /"]);
-    assert!(!app.is_there(&list::IMPORTING));
-    app.tell(vec![agent("c", "two", &json!({}))]);
-    app.tell(vec![
-        agent("c", "two", &json!({})),
-        agent("d", "two", &json!({})),
-    ]);
-    assert!(app.asked.take().contains(&"view d".to_owned()));
-}
-
-/// The user went to another workspace meanwhile.
-#[test]
-fn an_imported_session_does_not_take_the_user_away() {
-    let mut app = with_sessions();
-    app.driver.click(&session());
-    app.settle();
-    let mut only_one = directory(vec![agent("a", "one", &json!({}))]);
-    let one = only_one.workspaces.get("one").cloned();
-    let project = only_one.workspaces.project("repo").cloned();
-    only_one.workspaces = Workspaces::new(project, one);
-    app.show_directory(only_one);
-    app.driver.click(&row("one"));
-    app.asked.take();
-    app.tell(agents());
-    let asked = app.asked.take();
-    assert!(!asked.iter().any(|asked| asked == "view d"), "{asked:?}");
-}
-
-#[test]
-fn a_session_that_is_not_imported_stays_in_the_sheet() {
-    let mut app = with_sessions();
-    app.asked.is_broken.set(true);
-    app.driver.click(&session());
-    app.settle();
-    assert_eq!(app.asked.take(), ["import s"]);
-    assert!(app.is_there(&session()));
-}
-
-fn key(workspace: &str) -> WorkspaceKey {
-    WorkspaceKey {
-        host: HostId("host".into()),
-        id: workspace.into(),
-    }
-}
+const OVER_THE_CHAT: Point<Pixels> = point(px(900.), px(300.));
 
 impl App {
-    /// Chooses something from the menu of a row, after a right click.
-    fn choose(&mut self, workspace: &str, what: &str) {
-        self.driver.right_click(&row(workspace));
-        self.settle();
-        self.driver.click(&list::menu_item(what, &key(workspace)));
-        self.settle();
+    fn drag(&mut self, files: Option<Vec<PathBuf>>) {
+        self.driver.drag_files(files.expect("files"), OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
     }
 
-    fn copied(&mut self) -> Option<String> {
-        self.driver
-            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
-    }
-
-    fn follow_labels(&mut self, all: &[WorkspaceLabelDefinition]) {
-        let screens = self.screens.clone();
-        self.driver.update(|window, cx| {
-            screens.update(cx, |screens, cx| {
-                screens.follow_labels(all, false, window, cx);
-            });
-        });
-        self.settle();
-    }
-
-    /// Tells what [`directory`] has, from a daemon that can do everything with a workspace.
-    fn tell_able(&mut self, agents: Vec<Agent>) {
-        self.tell_all_of(directory(agents));
-    }
-
-    fn tell_all_of(&mut self, directory: Shown) {
-        self.follow(Told {
-            host: Some("host".into()),
-            is_connected: true,
-            has_times: true,
-            workspaces: WorkspaceAbilities {
-                pins: true,
-                marks_unread: true,
-                archives: true,
-                tells_losses: true,
-                removes_projects: true,
-            },
-            has_labels: true,
-            directory,
-            ..Told::default()
-        });
+    fn drop(&mut self, files: Option<Vec<PathBuf>>) {
+        self.drag(files);
+        self.driver.drop_files(OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
     }
 }
 
 #[test]
-fn a_workspace_is_pinned_and_marked_from_its_menu() {
-    let mut app = App::open(WIDE);
-    app.tell_able(agents());
-    app.asked.take();
-    app.choose("two", "pin");
-    app.choose("two", "mark-as-unread");
-    assert_eq!(app.asked.take(), ["pin two", "unread two"]);
-    app.choose("two", "copy-path");
-    assert_eq!(app.copied().as_deref(), Some("/"));
-
-    // A daemon that can't do it is not asked.
-    app.tell(agents());
-    app.driver.right_click(&row("two"));
-    app.settle();
-    assert!(app.is_there(&list::menu_item("rename", &key("two"))));
-    assert!(!app.is_there(&list::menu_item("pin", &key("two"))));
-    assert!(!app.is_there(&list::menu_item("mark-as-unread", &key("two"))));
-}
-
-#[test]
-fn a_label_is_made_for_a_workspace_and_taken_away() {
-    let mut app = App::open(WIDE);
-    app.tell_able(agents());
-    let red = |name: &str| WorkspaceLabelDefinition {
-        name: name.into(),
-        color: WorkspaceLabelColor::Red,
-    };
-    app.follow_labels(&[red("Urgent")]);
-    app.asked.take();
-    let urgent = list::label_choice(&LabelName::new("Urgent").unwrap());
-    app.choose("two", "labels");
-    app.driver.click(&urgent);
-    app.settle();
-    assert_eq!(app.asked.take(), ["label two: Urgent Red"]);
-
-    app.driver.click(&list::CREATE_LABEL);
-    app.settle();
-    app.driver.type_text("Later");
-    app.asked.is_broken.set(true);
-    app.driver.click(&list::SUBMIT_LABEL);
-    app.settle();
-    assert_eq!(app.asked.take(), ["label two: Later Violet"]);
-    let problem = app.driver.heard(&list::LABEL_PROBLEM).unwrap();
-    assert_eq!(problem.label.as_deref(), Some("It took too long"));
-
-    app.asked.is_broken.set(false);
-    app.driver.click(&list::SUBMIT_LABEL);
-    app.settle();
-    assert_eq!(app.asked.take(), ["label two: Later Violet"]);
-    assert!(!app.is_there(&list::NEW_LABEL));
-    assert!(app.is_there(&urgent));
-}
-
-#[test]
-fn a_title_is_written_in_the_list_or_in_a_sheet() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.asked.take();
-    app.choose("two", "rename");
-    app.driver.type_text("new");
+fn files_dropped_on_a_chat_go_into_its_box() {
+    let files = Files::new("drop", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.drag(files.paths(&["a.csv", "b.png"]));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
     app.driver.press("enter");
-    app.settle();
-    assert_eq!(app.asked.take(), ["rename two to new"]);
-
-    app.driver.resize(size(px(900.), px(800.)));
-    app.settle();
-    app.choose("one", "rename");
-    let sheet = list::rename_sheet(&key("one"));
-    assert!(app.is_there(&sheet));
-    app.driver.type_text("newer");
-    app.driver.press("enter");
-    app.settle();
-    assert_eq!(app.asked.take(), ["rename one to newer"]);
-    assert!(!app.is_there(&sheet));
-}
-
-#[test]
-fn what_is_marked_unread_is_not_seen_until_the_user_turns_to_it() {
-    let mut app = App::open(WIDE);
-    let news = json!({ "requiresAttention": true, "attentionReason": "finished" });
-    app.tell_able(vec![agent("c", "two", &json!({}))]);
-    app.driver.click(&row("two"));
-    app.load("c", Status::Ready, true);
-    app.asked.take();
-    app.choose("two", "mark-as-unread");
-    app.tell_able(vec![agent("c", "two", &news)]);
-    app.settle();
-    assert_eq!(app.asked.take(), ["unread two"]);
-    app.driver.click(&chat::CHAT);
-    assert_eq!(app.asked.take(), ["seen c"]);
-}
-
-fn loss(message: &str) -> WorkspaceArchiveWarning {
-    from(json!({ "message": message }))
-}
-
-/// As the list is once a workspace is archived.
-fn without(workspace: &str) -> Shown {
-    let mut shown = directory(agents());
-    let all = std::mem::take(&mut shown.workspaces);
-    let left = all.iter().filter(|own| own.id != workspace).cloned();
-    shown.workspaces = Workspaces::new(all.projects().cloned(), left);
-    shown
-}
-
-impl App {
-    fn open_to_archive(losses: &[WorkspaceArchiveWarning]) -> Self {
-        let mut app = Self::open(WIDE);
-        app.asked.losses.replace(Some(losses.to_vec()));
-        app.tell_able(agents());
-        app.driver.click(&row("one"));
-        app.asked.take();
-        app
-    }
-
-    /// The message in the sidebar.
-    fn message(&mut self) -> Option<String> {
-        let kinds = [toast::TOAST, names::ARCHIVED];
-        kinds.iter().find_map(|name| self.driver.heard(name)?.label)
-    }
-
-    fn archived(&self) -> Vec<String> {
-        let mut asked = self.asked.take();
-        asked.retain(|one| {
-            let starts = ["inspect", "archive", "undo"];
-            starts.iter().any(|start| one.starts_with(start))
-        });
-        asked
-    }
-}
-
-#[test]
-fn a_workspace_with_nothing_to_lose_is_archived_at_once_and_comes_back() {
-    let mut app = App::open_to_archive(&[]);
-    app.choose("two", "archive");
-    assert_eq!(app.archived(), ["inspect two", "archive two"]);
-    assert!(!app.is_there(&question::QUESTION));
-    app.tell_all_of(without("two"));
-    app.settle();
-    assert_eq!(app.message().as_deref(), Some("Workspace archived"));
-    app.driver.click(&names::UNDO_ARCHIVE);
-    assert_eq!(app.archived(), ["undo two"]);
-    app.settle();
-    assert!(!app.is_there(&names::ARCHIVED));
-
-    // There is nothing more to take back.
-    app.driver.press(COMMAND_Z);
-    assert!(app.archived().is_empty());
-}
-
-#[test]
-fn the_keys_archive_the_open_workspace_and_take_back_the_last_one() {
-    let mut app = App::open_to_archive(&[]);
-    app.driver.press(ARCHIVE);
-    app.settle();
-    assert_eq!(app.archived(), ["inspect one", "archive one"]);
-    app.tell_all_of(without("one"));
-    app.choose("two", "archive");
-    assert_eq!(app.archived(), ["inspect two", "archive two"]);
-    app.driver.press(COMMAND_Z);
-    app.settle();
-    assert_eq!(app.archived(), ["undo two"]);
-
-    // The other one is not offered any more.
-    app.driver.press(COMMAND_Z);
-    assert!(app.archived().is_empty());
-}
-
-#[test]
-fn the_offer_to_take_it_back_ends() {
-    let mut app = App::open_to_archive(&[]);
-    app.choose("two", "archive");
-    app.archived();
-    app.driver.wait(Duration::from_secs(7));
-    app.settle();
-    assert!(!app.is_there(&names::ARCHIVED));
-    app.driver.press(COMMAND_Z);
-    assert!(app.archived().is_empty());
-}
-
-#[test]
-fn what_would_be_lost_is_asked_about() {
-    let mut app = App::open_to_archive(&[loss("Work is lost")]);
-    app.choose("two", "archive");
-    assert!(app.is_there(&question::QUESTION));
-    app.driver.click(&question::NO);
-    app.settle();
-    assert_eq!(app.archived(), ["inspect two"]);
-
-    // It changed since the daemon looked.
-    let blocked = Archived::Blocked(vec![loss("More is lost")]);
-    app.asked.archives.borrow_mut().push_back(blocked);
-    app.choose("two", "archive");
-    app.driver.click(&question::YES);
-    app.settle();
     assert_eq!(
-        app.archived(),
-        ["inspect two", "archive two with all in it"]
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "the box has the caret"
     );
-    assert!(app.is_there(&question::QUESTION));
-    assert!(!app.is_there(&names::ARCHIVED));
-    app.driver.click(&question::YES);
-    app.settle();
-    assert_eq!(app.archived(), ["archive two with all in it"]);
-    assert_eq!(app.message().as_deref(), Some("Workspace archived"));
 }
 
 #[test]
-fn a_daemon_that_looks_for_long_is_waited_for() {
-    let mut app = App::open(WIDE);
-    app.tell_able(agents());
-    app.asked.take();
-    app.choose("two", "archive");
-    assert_eq!(app.archived(), ["inspect two"]);
-    assert!(app.is_there(&list::ARCHIVING));
-    app.driver.click(&row("one"));
-    app.driver.press(ARCHIVE);
-    app.driver.press(ARCHIVE);
-    assert_eq!(app.archived(), ["inspect one"], "once is enough");
+fn the_backdrop_goes_with_the_files() {
+    let files = Files::new("leave", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.drag(files.paths(&["a.csv"]));
+    app.driver.move_files(point(px(20.), px(300.)));
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP), "over the sidebar");
+    app.driver.move_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.take_files_away();
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert!(app.asked.take().is_empty());
 }
 
 #[test]
-fn an_archive_that_fails_or_leaves_a_folder_says_so() {
-    let mut app = App::open_to_archive(&[]);
-    app.asked.is_broken.set(true);
-    app.choose("two", "archive");
-    assert_eq!(app.message().as_deref(), Some("It took too long"));
-    app.asked.is_broken.set(false);
-    let left_behind = Some("/src/two".into());
-    let done = Archived::Done { left_behind };
-    app.asked.archives.borrow_mut().push_back(done);
-    app.archived();
-    app.choose("two", "archive");
-    let text = "Workspace archived. Its folder is still on disk: /src/two";
-    assert_eq!(app.message().as_deref(), Some(text));
-    app.driver.click(&names::UNDO_ARCHIVE);
-    assert_eq!(app.archived(), ["inspect two", "archive two", "undo two"]);
-}
-
-#[test]
-fn nothing_is_archived_while_the_daemon_is_away() {
-    let mut app = App::open_to_archive(&[]);
-    app.follow(Told {
-        host: Some("host".into()),
-        workspaces: WorkspaceAbilities {
-            archives: true,
-            ..WorkspaceAbilities::default()
-        },
-        directory: directory(agents()),
-        ..Told::default()
-    });
-    app.asked.take();
-    app.driver.press(ARCHIVE);
-    app.settle();
-    assert!(app.archived().is_empty());
-    assert_eq!(app.message().as_deref(), Some("Host is not connected"));
-}
-
-fn project() -> ProjectHome {
-    ProjectHome {
-        host: HostId("host".into()),
-        id: "repo".into(),
-    }
-}
-
-impl App {
-    /// As a page that offers it does. What came of it is in the list then.
-    fn remove(&mut self) -> Rc<RefCell<Vec<Removal>>> {
-        let ended = Rc::new(RefCell::new(vec![]));
-        let (screens, out) = (self.screens.clone(), ended.clone());
-        self.driver.update(|window, cx| {
-            screens.update(cx, |screens, cx| {
-                let then = move |removal, _: &mut _, _: &mut _| out.borrow_mut().push(removal);
-                screens.remove_project(&project(), "repo", then, window, cx);
-            });
-        });
-        self.settle();
-        ended
-    }
-
-    fn removed(&self) -> Vec<String> {
-        let mut asked = self.asked.take();
-        asked.retain(|one| one.starts_with("inspect") || one.starts_with("remove"));
-        asked
-    }
-}
-
-#[test]
-fn a_project_is_removed_once_the_user_agrees() {
-    let mut app = App::open_to_archive(&[]);
-    let ended = app.remove();
-    assert!(app.is_there(&question::QUESTION));
-    let again = app.remove();
-    assert_eq!(*again.borrow(), [Removal::Busy]);
-    app.driver.click(&question::NO);
-    app.settle();
-    assert_eq!(*ended.borrow(), [Removal::Canceled]);
-    assert_eq!(app.removed(), ["inspect one two"]);
-
-    let ended = app.remove();
-    app.driver.click(&question::YES);
-    app.settle();
-    assert_eq!(*ended.borrow(), [Removal::Removed]);
-    assert_eq!(app.removed(), ["inspect one two", "remove repo"]);
-}
-
-#[test]
-fn a_project_that_is_blocked_is_asked_about_again() {
-    let mut app = App::open_to_archive(&[loss("Work is lost")]);
-    let blocked = || Removed::Blocked(vec![("two".into(), vec![loss("More is lost")])]);
-    app.asked
-        .removals
-        .borrow_mut()
-        .extend([blocked(), blocked()]);
-    let ended = app.remove();
-    app.driver.click(&question::YES);
-    app.settle();
-    assert_eq!(
-        app.removed(),
-        ["inspect one two", "remove repo with all in it"]
-    );
-    assert!(app.is_there(&question::QUESTION));
-    app.driver.click(&question::YES);
-    app.settle();
-    assert_eq!(app.removed(), ["remove repo with all in it"]);
-    assert_eq!(*ended.borrow(), [Removal::Failed]);
-    let text = "Failed to remove some workspaces";
-    assert_eq!(app.message().as_deref(), Some(text));
-}
-
-#[test]
-fn the_user_reads_why_a_project_stays() {
-    let mut app = App::open_to_archive(&[]);
-    app.asked.is_broken.set(true);
-    assert_eq!(*app.remove().borrow(), [Removal::Failed]);
-    assert_eq!(app.message().as_deref(), Some("It took too long"));
-
-    // An older daemon can't do it. As in Paseo, the user is asked before.
-    app.asked.is_broken.set(false);
-    app.tell(agents());
-    app.asked.take();
-    let ended = app.remove();
-    app.driver.click(&question::YES);
-    app.settle();
-    assert_eq!(*ended.borrow(), [Removal::Failed]);
-    let text = "Update the host to remove projects.";
-    assert_eq!(app.message().as_deref(), Some(text));
-    assert!(app.removed().is_empty());
+fn a_box_that_sends_takes_no_files() {
+    let files = Files::new("busy", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.asked.is_slow.set(true);
+    app.drop(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.drag(files.paths(&["a.csv"]));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    assert!(app.asked.take().is_empty());
 }

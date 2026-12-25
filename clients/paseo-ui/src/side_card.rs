@@ -11,7 +11,7 @@ use gpui::{
     Stateful, Window, canvas, div, point, px,
 };
 
-use crate::floating::{Align, Side, Spot, beside_with};
+use crate::floating::{Align, Side, Spot, beside_made};
 use crate::theme::{ActiveTheme, radius};
 
 /// How long the mouse may be away before it goes.
@@ -36,7 +36,7 @@ pub fn side_card(
     place: Rc<Cell<Bounds<Pixels>>>,
     moved: impl Fn(bool, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    beside_with(SPOT, move |anchor, _, cx| {
+    beside_made(SPOT, move |anchor, _, cx| {
         place.set(anchor);
         let theme = cx.theme();
         let shadow = gpui::BoxShadow {

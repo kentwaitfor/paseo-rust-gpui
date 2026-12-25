@@ -24,7 +24,7 @@ use crate::button::{Look, text_button};
 use crate::color::Color;
 use crate::font::line_height;
 use crate::icon::Icon;
-use crate::layout::{Layout, Placement, Sizing, Viewport};
+use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
 use crate::names::{Name, Named};
 use crate::shortcut::Shortcut;
 use crate::theme::{ActiveTheme, Theme, radius};
@@ -708,7 +708,7 @@ pub(crate) fn over_list(end: f32, cx: &App) -> Div {
 /// Where messages are: below the header, and below the tabs if there are any, in the middle of what
 /// is beside the sidebars then.
 pub(crate) fn place(viewport: &Viewport, layout: &Layout, has_tabs: bool) -> Div {
-    let has_tabs = has_tabs && !viewport.is_compact();
+    let has_tabs = has_tabs && layout.center.header == Header::Full;
     let below = viewport.below_header();
     let beside = |is_docked: bool, width: f32| if has_tabs && is_docked { width } else { 0. };
     let sidebar = &layout.sidebar.region;

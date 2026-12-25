@@ -37,6 +37,10 @@ const looks = [
     { name, size: WIDE, page: "/hosts/projects" },
     { name: `${name}-phone`, size: PHONE, page: "/hosts/projects" },
   ]),
+  ...["tools", "tool-groups", "prompt", "skills"].flatMap((name) => [
+    { name, size: WIDE, page: "/hosts/tools" },
+    { name: `${name}-phone`, size: PHONE, page: "/hosts/tools" },
+  ]),
 ];
 /** What each project says about itself. The first one is a repository in which this is new. */
 const files = {
@@ -99,8 +103,9 @@ async function measure({ name, size, page: route }) {
   await page.addInitScript(() => {
     localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: "2026-01-01T00:00:00Z" }));
   });
-  const isAboutProjects = route === "/hosts/projects";
-  await page.goto(`http://${new URL(daemon.url).host}/settings${isAboutProjects ? "/hosts" : route}`);
+  // One of the pages of the host.
+  const hostPage = route.split("/")[2];
+  await page.goto(`http://${new URL(daemon.url).host}/settings${hostPage ? "/hosts" : route}`);
   if (route.startsWith("/hosts")) {
     const row = page.locator('[data-testid^="client-host-row-"]');
     await row.getByText("v0.").waitFor();
@@ -118,9 +123,22 @@ async function measure({ name, size, page: route }) {
       await page.getByTestId("client-host-detail-page").waitFor();
     }
   }
-  if (isAboutProjects) {
+  if (hostPage) {
     const id = await page.evaluate(() => JSON.parse(localStorage.getItem("@paseo:daemon-registry"))[0].serverId);
-    await page.goto(`http://${new URL(daemon.url).host}/settings/hosts/${id}/projects`);
+    await page.goto(`http://${new URL(daemon.url).host}/settings/hosts/${id}/${hostPage}`);
+  }
+  if (hostPage === "tools") {
+    await page.getByTestId("host-agent-skills-card").waitFor();
+    const [opens, opened] = {
+      "tool-groups": [page.getByTestId("host-page-tools-row-toggle"), "host-page-tool-group-schedules"],
+      prompt: [page.getByTestId("host-page-append-system-prompt-edit"), "host-page-append-system-prompt-save"],
+      skills: [page.getByLabel("Choose skills"), "skill-selection-save"],
+    }[name.replace("-phone", "")] ?? [];
+    await page.waitForTimeout(500);
+    await opens?.click();
+    if (opened) await page.getByTestId(opened).waitFor();
+  }
+  if (hostPage === "projects") {
     const wanted = { project: "shop", script: "shop", "blank-project": "blank", "broken-project": "broken" }[name.replace("-phone", "")];
     const row = (project) => page.locator(`[data-testid^="project-row-"][data-testid$="/${project}"]`);
     await row("shop").waitFor();
@@ -136,8 +154,8 @@ async function measure({ name, size, page: route }) {
   const first = { general: "Language", appearance: "Theme", sidebar: "Sidebar view", chat: "Sending", notifications: "Enable notifications", about: "App version" };
   if (!route.startsWith("/hosts")) {
     const isAlonePage = size === PHONE && route !== "";
-    const own = isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general");
-    await own.first().waitFor();
+    const text = isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general");
+    await text.first().waitFor();
   }
   await page.mouse.move(size.width - 1, size.height - 1);
   await page.waitForTimeout(1500);

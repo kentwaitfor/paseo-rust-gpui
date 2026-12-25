@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, Window, px,
+    App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent,
+    TouchId, TouchPhase, VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
@@ -241,6 +241,33 @@ impl Driver {
     pub fn choose_files(&mut self, paths: Option<Vec<PathBuf>>) {
         self.window.simulate_path_prompt_response(|_| paths);
         self.window.run_until_parked();
+    }
+
+    /// Drags files from another program over the window.
+    pub fn drag_files(&mut self, paths: Vec<PathBuf>, to: Point<Pixels>) {
+        let paths = ExternalPaths(paths.into_iter().collect());
+        let entered = FileDropEvent::Entered {
+            position: to,
+            paths,
+        };
+        self.window.simulate_event(entered);
+    }
+
+    /// Moves the files of [`Self::drag_files`] on.
+    pub fn move_files(&mut self, to: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Pending { position: to });
+    }
+
+    /// Lets go of them.
+    pub fn drop_files(&mut self, at: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Submit { position: at });
+    }
+
+    /// Takes them out of the window again.
+    pub fn take_files_away(&mut self) {
+        self.window.simulate_event(FileDropEvent::Exited);
     }
 
     /// For what the other methods can't do.
