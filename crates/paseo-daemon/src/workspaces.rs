@@ -20,6 +20,7 @@ mod lists;
 mod managed;
 mod projects;
 mod repositories;
+mod roots;
 mod worktrees;
 
 pub use filter::{Filter, Query};
@@ -292,6 +293,7 @@ mod tests {
         let (again, mut heard) = load(&base);
         assert_eq!(again.list(&Filter::default()).await[0].git, None);
         assert_eq!(again.read_folder(&repo).await, Reading::New);
+        assert_eq!(heard.recv().await, Some(Update::Checkout(repo.clone())));
         assert_eq!(heard.recv().await, Some(Update::Workspace(id.clone())));
         assert_eq!(again.read_folder(&repo).await, Reading::Same);
         assert!(heard.try_recv().is_err());

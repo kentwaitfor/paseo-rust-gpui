@@ -98,15 +98,7 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
     let folder = daemon.workspaces.absolute(&request.cwd);
     daemon.workspaces.look(&folder);
     let payload = match daemon.workspaces.repository(&folder).await {
-        Ok(Some(report)) => {
-            CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))
-        }
-        Ok(None) => {
-            let mut none = no_repository(request);
-            none.upstream_ref = Some(None);
-            none.worktree_relative_cwd = Some(None);
-            CheckoutStatusResponsePayload::Option(Box::new(none))
-        }
+        Ok(report) => status_of(report, request),
         Err(error) => {
             let mut none = no_repository(request);
             none.error = Some(unknown(&error));
@@ -117,6 +109,20 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
         r#type: Default::default(),
         payload,
     }
+}
+
+/// `None` if there is no repository.
+pub fn status_of(
+    report: Option<Report>,
+    request: CheckoutStatusRequest,
+) -> CheckoutStatusResponsePayload {
+    let Some(report) = report else {
+        let mut none = no_repository(request);
+        none.upstream_ref = Some(None);
+        none.worktree_relative_cwd = Some(None);
+        return CheckoutStatusResponsePayload::Option(Box::new(none));
+    };
+    CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))
 }
 
 fn describe(

@@ -5,6 +5,7 @@ use std::path::Path;
 use paseo_core::git::Refs;
 use paseo_core::workspaces::Checkout;
 
+mod arrivals;
 mod branches;
 mod command;
 mod commits;
@@ -21,6 +22,7 @@ mod sending;
 mod watching;
 mod worktrees;
 
+pub use arrivals::{Arrivals, Mark};
 pub use branches::{
     Found, NotDone, Source, find, rename, save, stashes, suggest, switch, take_back,
 };

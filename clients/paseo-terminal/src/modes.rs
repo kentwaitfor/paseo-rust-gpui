@@ -1,24 +1,8 @@
 //! What the program in the terminal asked for about its input.
 
+pub use paseo_screen::InputModes;
+
 const ESC: u8 = 0x1b;
-
-/// The modes that change what keys and pasted text send.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct InputModes {
-    /// The flags of the Kitty keyboard protocol. None are set if it is off.
-    pub kitty_flags: u32,
-    /// Windows' own way to report keys.
-    pub win32: bool,
-    pub application_cursor: bool,
-    pub bracketed_paste: bool,
-}
-
-impl InputModes {
-    /// Whether the program can tell Shift+Enter from Enter.
-    pub fn tells_enters_apart(self) -> bool {
-        self.kitty_flags > 0 || self.win32
-    }
-}
 
 /// Finds the modes in the output of the program.
 ///
