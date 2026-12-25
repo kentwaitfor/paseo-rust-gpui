@@ -232,6 +232,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         model,
         thinking,
         facts,
+        settled: Map::new(),
         settings: settings
             .filter_map(|setting| serde_json::from_value(setting).ok())
             .collect(),

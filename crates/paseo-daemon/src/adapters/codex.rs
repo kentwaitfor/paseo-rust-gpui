@@ -384,6 +384,9 @@ impl Codex {
         };
 
         let plans = setup::plans(&options);
+        let settled = offer.settle(Some(&model), &options);
+        let mut options = options;
+        options.extend(settled.clone());
         let turn = TurnSettings {
             model: Some(model.clone()),
             effort: effort.clone(),
@@ -427,6 +430,7 @@ impl Codex {
             modes: setup::modes(version).into_iter().map(plain).collect(),
             capabilities: CAPABILITIES,
             settings: offer.settings(Some(&model)),
+            settled,
             facts: offer.facts(&turn.options),
             usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
             model: Some(model),
