@@ -842,12 +842,14 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         let behind = behind.on_mouse_down(MouseButton::Right, move |_, window, cx| {
             by_right(window, cx);
         });
+        // From a point it always goes down and to the right.
+        let opens = self.at.map_or(self.opens, |_| Opens::Below);
         let spot = Spot {
             distance: self.distance,
             margin: MARGIN,
             turns: true,
             uncounted: LINE_AROUND,
-            ..self.opens.spot_everywhere()
+            ..opens.spot_everywhere()
         };
         over(spot, behind, move |_, window, cx| {
             own.update(cx, |menu, cx| menu.draw(window, cx))

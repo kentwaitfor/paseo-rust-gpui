@@ -225,7 +225,7 @@ impl Shell {
             explorer: None,
             sheet: None,
             switcher: None,
-            toasts: Toasts::of(cx),
+            toasts: Toasts::of_app(cx),
             has_tabs: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
@@ -742,7 +742,7 @@ impl Shell {
             self.workspaces.clone(),
             Self::press_toggle(cx),
             Self::press_settings(cx.weak_entity()),
-            cx.theme(),
+            cx,
         );
         div()
             .named(names::SIDEBAR)
@@ -893,7 +893,7 @@ impl Shell {
                     sidebar::top_of_list(layout, !self.intent.touch, close, theme)
                 },
                 Self::press_settings(cx.weak_entity()),
-                theme,
+                cx,
             )
         } else {
             sidebar::wide(
@@ -901,7 +901,7 @@ impl Shell {
                 self.workspaces.clone(),
                 Self::press_toggle(cx),
                 Self::press_settings(cx.weak_entity()),
-                theme,
+                cx,
             )
         };
         Self::covering(names::SIDEBAR_BACKDROP, place, cx).child(
@@ -1092,6 +1092,8 @@ pub(crate) fn viewport(window: &Window) -> Viewport {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.arrange(window, cx);
+        let has_sidebar = matches!(self.stage, Stage::Started) && self.is_sidebar_open(window);
+        cx.defer(move |cx| toast::follow_sidebar(has_sidebar, cx));
         let buttons = self.window_buttons(window);
         let drawn = buttons == WindowButtons::Drawn;
         // A window that fills the screen has no edge to grab.

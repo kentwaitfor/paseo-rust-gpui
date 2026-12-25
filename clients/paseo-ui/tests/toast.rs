@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use gpui::{Pixels, Size, point, px, size};
 use paseo_ui::driver::{Driver, Heard};
-use paseo_ui::names::Name;
+use paseo_ui::names::{Name, SIDEBAR, SIDEBAR_SETTINGS};
 use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
-use paseo_ui::toast::{self, Button, Gone, Id, TOAST, Toast};
+use paseo_ui::toast::{self, Button, Gone, Id, ROOM, TOAST, Toast};
 use paseo_ui::window_buttons::WindowButtons;
 
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -161,4 +161,63 @@ fn a_long_one_has_several_lines() {
         assert!((f32::from(found.size.width) - most).abs() < 1., "{found:?}");
         assert!(found.size.height > px(60.), "{found:?}");
     }
+}
+
+#[test]
+fn one_of_the_list_is_at_the_end_of_the_sidebar() {
+    let mut driver = open(DESKTOP, true);
+    driver.update(|_, cx| toast::show_in_sidebar(Toast::new("Pinned"), cx));
+    settle(&mut driver);
+    let sidebar = driver.find(&SIDEBAR).unwrap();
+    let footer = driver.find(&SIDEBAR_SETTINGS).unwrap();
+    let own = driver.find(&TOAST).unwrap();
+    assert_eq!(own.center().x, sidebar.center().x - px(0.5));
+    assert!(own.bottom() < footer.top());
+    // Another one of the app does not replace it.
+    let heard = Rc::new(RefCell::new(vec![]));
+    let gone = heard.clone();
+    let first = Toast::new("Pinned").when_gone(move |gone_how, _| gone.borrow_mut().push(gone_how));
+    driver.update(|_, cx| toast::show_in_sidebar(first, cx));
+    show(&mut driver, Toast::new("Other"));
+    assert!(heard.borrow().is_empty());
+}
+
+#[test]
+fn one_of_the_list_goes_with_the_sidebar() {
+    let mut driver = open(DESKTOP, false);
+    let heard = Rc::new(RefCell::new(vec![]));
+    let gone = heard.clone();
+    let toast = Toast::new("Pinned").when_gone(move |how, _| gone.borrow_mut().push(how));
+    driver.update(|_, cx| toast::show_in_sidebar(toast, cx));
+    driver.press("ctrl-b");
+    settle(&mut driver);
+    assert_eq!(*heard.borrow(), [Gone::Dismissed]);
+    assert!(driver.find(&TOAST).is_none());
+    // Without the sidebar it is where the others are.
+    driver.update(|_, cx| toast::show_in_sidebar(Toast::new("Pinned"), cx));
+    settle(&mut driver);
+    let own = driver.find(&TOAST).unwrap();
+    assert_eq!(own.center().x, DESKTOP.width / 2.);
+    assert!(own.top() < px(100.));
+}
+
+#[test]
+fn the_list_gets_room_for_what_covers_its_end() {
+    let mut driver = Driver::open(DESKTOP, Preference::Auto, |window, cx| {
+        let mut shell = Shell::new(window, cx);
+        shell.start(cx);
+        let room = toast::room_in_sidebar(cx);
+        shell.list_workspaces(room, cx);
+        shell
+    });
+    let height = |driver: &mut Driver| driver.find(&ROOM).map_or(px(0.), |room| room.size.height);
+    assert_eq!(height(&mut driver), px(0.));
+    let id = driver.update(|_, cx| toast::show_in_sidebar(Toast::new("Pinned"), cx));
+    settle(&mut driver);
+    let own = driver.find(&TOAST).unwrap();
+    assert_eq!(height(&mut driver), own.size.height + px(8.));
+    driver.update(|_, cx| toast::dismiss(id, cx));
+    settle(&mut driver);
+    settle(&mut driver);
+    assert_eq!(height(&mut driver), px(0.));
 }

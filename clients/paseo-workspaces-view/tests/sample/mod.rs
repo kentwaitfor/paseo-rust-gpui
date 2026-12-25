@@ -1,12 +1,15 @@
 //! The made-up workspaces that the original showed when it was measured, and an app around the list.
 
+#[allow(dead_code, reason = "only some use it")]
+pub mod switched;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Size, Window, px, size};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, Zoned, tz::TimeZone};
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{MENU_BUTTON, Name};
@@ -14,7 +17,7 @@ use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{
-    Activities, Arrangement, Grouping, Host, HostId, List, Told, WorkspaceKey, list,
+    Abilities, Activities, Arrangement, Grouping, Host, HostId, List, Told, WorkspaceKey, list,
 };
 use paseo_workspaces_view::{ListEvent, ListView};
 use serde::Deserialize;
@@ -82,27 +85,13 @@ pub struct App {
 
 impl App {
     fn list(&mut self) -> List {
-        let id = HostId("srv_parity".into());
+        let measured = &self.measured;
         let told = match self.is_empty {
-            true => Told {
-                projects: vec![],
-                workspaces: vec![],
-            },
-            false => Told {
-                projects: self.measured.projects.iter().collect(),
-                workspaces: self.measured.workspaces.iter().collect(),
-            },
+            true => (&[][..], &[][..]),
+            false => (&*measured.projects, &*measured.workspaces),
         };
-        let host = Host {
-            id: &id,
-            told: Some(told),
-            activities: &Activities::default(),
-            is_connected: true,
-            has_times: true,
-            adds_workspaces: true,
-            adds_loose_workspaces: true,
-        };
-        list(&[host], &mut self.arrangement, self.selected.as_ref())
+        let (arrangement, selected) = (&mut self.arrangement, self.selected.as_ref());
+        with_host(told, |host| list(&[host], arrangement, selected))
     }
 
     fn hear(&mut self, event: &ListEvent, cx: &mut Context<Self>) {
@@ -126,6 +115,42 @@ impl App {
         let (list, selected) = (self.list(), self.selected.clone());
         self.view
             .update(cx, |view, cx| view.show(list, selected, cx));
+    }
+}
+
+/// Does something with the only daemon.
+pub fn with_host<R>(
+    (projects, workspaces): (
+        &[WorkspaceProjectDescriptorPayload],
+        &[CreationSnapshotWorkspace],
+    ),
+    act: impl FnOnce(Host<'_>) -> R,
+) -> R {
+    act(Host {
+        id: &HostId("srv_parity".into()),
+        told: Some(Told {
+            projects: projects.iter().collect(),
+            workspaces: workspaces.iter().collect(),
+        }),
+        activities: &Activities::default(),
+        is_connected: true,
+        has_times: true,
+        adds_workspaces: true,
+        adds_loose_workspaces: true,
+        can: Abilities {
+            pins: true,
+            marks_unread: true,
+        },
+    })
+}
+
+/// It starts at `now`, in milliseconds since 1970, and goes on with the time of the app.
+pub fn clock(now: i64, cx: &gpui::App) -> impl Fn(&gpui::App) -> Zoned + 'static {
+    let start = cx.background_executor().now();
+    move |cx| {
+        let since = cx.background_executor().now() - start;
+        let time = Timestamp::from_millisecond(now).expect("a time") + since;
+        time.to_zoned(TimeZone::UTC)
     }
 }
 
@@ -163,19 +188,11 @@ pub fn shell(
             "status" => Grouping::State,
             _ => Grouping::None,
         });
-        let now = measured.now;
-        let clock = {
-            let start = cx.background_executor().now();
-            move |cx: &gpui::App| {
-                let since = cx.background_executor().now() - start;
-                let time = Timestamp::from_millisecond(now).expect("a time") + since;
-                time.to_zoned(TimeZone::UTC)
-            }
-        };
+        let clock = clock(measured.now, cx);
         let top = Shell::top_of_list(cx);
         let app = cx.new(|cx| {
             let nothing = list(&[], &mut Arrangement::default(), None);
-            let view = cx.new(|_| ListView::new(top, nothing, clock));
+            let view = cx.new(|cx| ListView::new(top, nothing, clock, window, cx));
             cx.subscribe(&view, |app: &mut App, _, event, cx| app.hear(event, cx))
                 .detach();
             let mut app = App {

@@ -18,6 +18,7 @@ mod shelf;
 mod sqlite;
 mod subagents;
 mod terminals;
+mod workspaces;
 
 #[cfg(target_family = "wasm")]
 mod browser;

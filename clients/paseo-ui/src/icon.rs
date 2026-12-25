@@ -54,6 +54,7 @@ pub enum Icon {
     Cpu,
     Download,
     Ellipsis,
+    EllipsisVertical,
     ExternalLink,
     Eye,
     EyeOff,
@@ -212,6 +213,9 @@ impl Icon {
             Self::Cpu => include_str!("../assets/icons/cpu.svg"),
             Self::Download => include_str!("../assets/icons/download.svg"),
             Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
+            Self::EllipsisVertical => {
+                include_str!("../assets/icons/ellipsis-vertical.svg")
+            }
             Self::ExternalLink => include_str!("../assets/icons/external-link.svg"),
             Self::Eye => include_str!("../assets/icons/eye.svg"),
             Self::EyeOff => include_str!("../assets/icons/eye-off.svg"),

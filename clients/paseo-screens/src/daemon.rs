@@ -15,9 +15,10 @@ use paseo_protocol::{
     TerminalStreamExitPayload,
 };
 use paseo_terminal::session::Abilities;
-use paseo_workspaces::adding;
+use paseo_workspaces::{Abilities as WorkspaceAbilities, adding};
 
 use crate::adding::AddsProjects;
+use crate::workspaces::ChangesWorkspaces;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -53,7 +54,7 @@ pub enum Withdrawn {
     Busy,
 }
 
-pub trait Daemon: AddsProjects {
+pub trait Daemon: AddsProjects + ChangesWorkspaces {
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
@@ -160,5 +161,6 @@ pub struct Told {
     pub terminals: Abilities,
     /// What it can do for new projects.
     pub projects: adding::Abilities,
+    pub workspaces: WorkspaceAbilities,
     pub directory: directory::Shown,
 }

@@ -128,7 +128,7 @@ impl Found {
         let key = project.as_ref().map(|(key, _)| key.clone());
         let activity = host.activities.get(said.id.trim());
         Self {
-            workspace: Arc::new(Workspace::new(said, host.id, key, activity)),
+            workspace: Arc::new(Workspace::new(said, host, key, activity)),
             title: text(&said.title).unwrap_or_else(|| said.name.clone()),
             project,
             change_request: number,

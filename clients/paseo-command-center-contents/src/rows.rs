@@ -45,6 +45,7 @@ impl Rows {
                 has_times: true,
                 adds_workspaces: false,
                 adds_loose_workspaces: false,
+                can: paseo_workspaces::Abilities::default(),
             })
             .collect();
         let everywhere = Everywhere::of(&told, |host| names[host].clone());

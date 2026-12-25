@@ -4308,6 +4308,7 @@ name = "paseo-workspaces-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "gpui_platform",
  "jiff",
  "paseo-client",
  "paseo-protocol",

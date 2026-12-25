@@ -4,6 +4,7 @@
 //! them and in what order, and what waits behind "Show more". [`Arrangement`] is what the user
 //! chose for it.
 
+mod actions;
 mod activity;
 pub mod adding;
 mod arrangement;
@@ -14,13 +15,17 @@ mod everywhere;
 mod key;
 mod list;
 mod project;
+mod recent;
+mod renaming;
 mod state;
 pub mod subagents;
+pub mod switcher;
 mod tabs;
 #[cfg(test)]
 mod testing;
 mod workspace;
 
+pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, Checks};
@@ -29,6 +34,8 @@ pub use everywhere::{Everywhere, Found};
 pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
+pub use recent::{RECENT, Recent};
+pub use renaming::{Renaming, Written};
 pub use state::State;
 pub use tabs::own_title;
 pub use tabs::{Subject, Tab, Tabs, row_scrolls, tab_widths};

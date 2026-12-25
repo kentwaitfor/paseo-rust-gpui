@@ -5,6 +5,7 @@ mod daemon;
 mod hosts;
 mod settings;
 mod storage;
+mod workspaces;
 
 use gpui::prelude::*;
 use gpui::{

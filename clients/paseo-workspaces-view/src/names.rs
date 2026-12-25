@@ -77,6 +77,38 @@ pub fn row(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-row", key)
 }
 
+/// What opens the menu of a row.
+pub fn kebab(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-kebab", key)
+}
+
+/// `what` is one of the things to do, as Paseo calls it.
+pub fn menu_item(what: &str, key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-menu", format_args!("{what}-{key}"))
+}
+
+/// Not in Paseo, where the menu behind the three dots has no name.
+pub const ACTIONS: Name = Name::new("sidebar-workspace-actions");
+
+/// The menu after a right click.
+pub fn context_menu(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-context-menu", key)
+}
+
+pub const SCRIM: Name = Name::new("sidebar-workspace-trailing-scrim");
+
+/// In place of the title, while the user writes another one.
+pub fn rename_field(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-rename-input", key)
+}
+
+/// Not in Paseo, where it has no name.
+pub const TITLE_PLACE: Name = Name::new("sidebar-workspace-rename-place");
+
+pub fn rename_sheet(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-rename-modal", key)
+}
+
 pub fn title(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-title", key)
 }
@@ -172,6 +204,21 @@ pub fn group_more(key: &GroupKey) -> Name {
 /// In an open project that has no workspaces.
 pub fn first_workspace(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-new-workspace-row", project)
+}
+
+pub const RECENT: Name = Name::new("workspace-switcher-hud");
+pub const RECENT_BACKDROP: Name = Name::new("workspace-switcher-backdrop");
+pub const RECENT_LIST: Name = Name::new("workspace-switcher-list");
+pub const RECENT_FOOTER: Name = Name::new("workspace-switcher-footer");
+pub const RECENT_NO_PROJECT: Name = Name::new("workspace-switcher-no-project-icon");
+
+pub fn recent_row(key: &WorkspaceKey) -> Name {
+    Name::of("workspace-switcher-row", key)
+}
+
+/// `number` is the key that opens the workspace.
+pub fn recent_key(number: usize) -> Name {
+    Name::of("workspace-switcher-keycap", number)
 }
 
 pub const ADDING: Name = Name::new("add-project-flow");
