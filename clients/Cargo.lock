@@ -3983,6 +3983,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-composer"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-composer-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-client",
+ "paseo-composer",
+ "paseo-protocol",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-content"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4040,6 +4060,8 @@ dependencies = [
  "jiff",
  "paseo-chat-view",
  "paseo-client",
+ "paseo-composer",
+ "paseo-composer-view",
  "paseo-protocol",
  "paseo-ui",
  "paseo-workspaces",

@@ -19,6 +19,8 @@ pub enum Place {
     Footer,
     /// Beside the title of a section.
     Section,
+    /// At the end of a row in a list.
+    Row,
     /// Among others in a round bar that floats over a list.
     Capsule,
 }
@@ -30,7 +32,8 @@ impl Place {
             (Self::Header, Sizing::Pointer) => (px(26.), icon::MD),
             (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
             (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
-            (Self::Header | Self::Footer | Self::Section, Sizing::Touch) => {
+            (Self::Row, Sizing::Pointer) => (px(20.), icon::SM),
+            (Self::Header | Self::Footer | Self::Section | Self::Row, Sizing::Touch) => {
                 (px(44.), icon::TOUCH_MD)
             }
             (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
@@ -68,7 +71,7 @@ pub fn icon_button(
             style.text_color(theme.colors.foreground)
         });
     let ring = match place {
-        Place::Header => Ring::Inside(radius::MD),
+        Place::Header | Place::Row => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
         Place::Capsule => Ring::Inside(radius::FULL),
@@ -103,7 +106,7 @@ fn frame(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .active(move |style| style.bg(highlight));
     match place {
-        Place::Header | Place::Section => button
+        Place::Header | Place::Section | Place::Row => button
             .rounded(radius::MD)
             .hover(move |style| style.bg(highlight)),
         Place::Footer => button.rounded(radius::FULL),

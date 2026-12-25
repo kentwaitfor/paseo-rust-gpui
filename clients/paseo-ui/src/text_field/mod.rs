@@ -201,8 +201,11 @@ impl TextField {
 
     /// What it says while it is empty.
     pub fn set_placeholder(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.placeholder = text.into();
-        cx.notify();
+        let text = text.into();
+        if self.placeholder != text {
+            self.placeholder = text;
+            cx.notify();
+        }
     }
 
     /// Also shows or hides a secret.

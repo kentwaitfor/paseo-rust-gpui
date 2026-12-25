@@ -188,21 +188,26 @@ impl Client {
     /// The prompts that wait for an agent, for as long as somebody has this.
     pub fn queue(&self, agent: &str) -> Queue {
         let (busy, _) = watch::channel(BTreeSet::new());
+        let list = self.sync(AgentQueue {
+            agent: agent.into(),
+        });
         Queue {
             agent: agent.into(),
-            list: self.sync(AgentQueue {
-                agent: agent.into(),
-            }),
+            changes: list.changes(),
+            list: Arc::new(list),
             client: self.clone(),
             busy: Arc::new(busy),
         }
     }
 }
 
-/// The prompts that wait for an agent.
+/// The prompts that wait for an agent. A clone is the same queue, so that one can wait for changes
+/// while something is done with the other.
+#[derive(Clone)]
 pub struct Queue {
     agent: String,
-    list: Synced<AgentQueue>,
+    list: Arc<Synced<AgentQueue>>,
+    changes: watch::Receiver<Shown<AgentQueue>>,
     client: Client,
     /// The prompts that something is done with right now.
     busy: Arc<watch::Sender<BTreeSet<String>>>,
@@ -237,7 +242,7 @@ impl Queue {
     pub async fn changed(&mut self) -> Option<Shown<AgentQueue>> {
         let mut busy = self.busy.subscribe();
         tokio::select! {
-            changed = self.list.changed() => { changed?; }
+            changed = self.changes.changed() => { changed.ok()?; }
             // It has a sender for as long as this lives.
             _ = busy.changed() => {}
         }

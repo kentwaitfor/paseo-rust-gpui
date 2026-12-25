@@ -1,0 +1,472 @@
+//! The box where people write to an agent.
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Entity, EventEmitter,
+    FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString, Subscription, Window, div,
+    ease_in_out, point, px,
+};
+use paseo_client::prompts::When;
+use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
+use paseo_ui::color::Color;
+use paseo_ui::control::Press;
+use paseo_ui::font::line_height;
+use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::names::Named;
+use paseo_ui::pointer::Pointer;
+use paseo_ui::shortcut::{Keyboard, Shortcut};
+use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
+use paseo_ui::theme::ActiveTheme;
+
+use crate::sizes::Sizes;
+use crate::waiting::{self, Tell};
+use crate::{alert, disc, meter, names};
+
+/// Browsers and desktops leave room for two lines, and an iPhone for one.
+const LEAST: Pixels = if cfg!(target_os = "ios") {
+    px(30.)
+} else {
+    px(46.)
+};
+/// The most on a phone, and the least that a large window allows.
+const MOST: Pixels = px(160.);
+/// How much of a large window the text may take.
+const MOST_OF_WINDOW: f32 = 0.5;
+const FADE: Duration = Duration::from_millis(200);
+/// The key that puts the caret here, together with Command or Control.
+pub const FOCUS_KEY: &str = "l";
+const FOCUS: Shortcut = Shortcut::same("L");
+
+/// All that the box shows of an agent.
+#[derive(Debug, Clone, Default)]
+pub struct Feed {
+    pub is_connected: bool,
+    /// The user has stopped the agent, but it still works.
+    pub is_stopping: bool,
+    pub situation: Situation,
+    pub context: Held,
+    pub queue: Queue,
+    /// What the user has sent before, with the newest first.
+    pub sent: Rc<[String]>,
+}
+
+/// What the user wants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoxEvent {
+    /// The text is another one.
+    Changed,
+    /// The box waits until its owner tells it with [`MessageBox::sent`] what came of it.
+    Send {
+        text: String,
+        when: When,
+    },
+    Stop,
+    /// These are for messages that wait, by their IDs.
+    Edit(String),
+    SendNow(String),
+    Cancel(String),
+    RetryQueue,
+}
+
+/// A message on its way.
+struct Sending {
+    text: String,
+    /// The number of the text that was left behind.
+    revision: u64,
+}
+
+pub struct MessageBox {
+    feed: Feed,
+    field: Entity<TextField>,
+    /// Goes up with every change of the text.
+    revision: u64,
+    sending: Option<Sending>,
+    error: Option<SharedString>,
+    recall: Recall,
+    is_focused: bool,
+    /// How often it got or lost the focus, so that only a change of it fades.
+    fades: usize,
+    _heard: Subscription,
+}
+
+impl EventEmitter<BoxEvent> for MessageBox {}
+
+impl Focusable for MessageBox {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.field.focus_handle(cx)
+    }
+}
+
+fn is_compact(window: &Window) -> bool {
+    let size = window.viewport_size();
+    Viewport::new(size.width.into(), size.height.into()).is_compact()
+}
+
+impl MessageBox {
+    /// `text` is what the user had written before.
+    pub fn new(feed: Feed, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let own = cx.weak_entity();
+        let kind = kind(window);
+        let field = cx.new(|cx| {
+            let help = Help {
+                knows_words: true,
+                ..Help::default()
+            };
+            let field = TextField::new(names::TEXT, "Message agent...", kind, window, cx);
+            let mut field = field.help(help).on_key(move |key, window, cx| {
+                let hear = own.update(cx, |own, cx| own.hear_key(key, window, cx));
+                hear.unwrap_or(false)
+            });
+            field.set_text(text, window, cx);
+            field
+        });
+        Self {
+            _heard: cx.subscribe(&field, Self::hear_field),
+            feed,
+            field,
+            revision: 0,
+            sending: None,
+            error: None,
+            recall: Recall::default(),
+            is_focused: false,
+            fades: 0,
+        }
+    }
+
+    /// Shows what is new.
+    pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
+        self.feed = feed;
+        cx.notify();
+    }
+
+    pub fn text<'a>(&self, cx: &'a App) -> &'a str {
+        self.field.read(cx).text()
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.is_focused
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.field.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
+    /// Puts another text in place of what is written, and the caret behind it.
+    pub fn replace(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| {
+            let all = 0..field.text().len();
+            field.replace(all, text, window, cx);
+        });
+        self.changed(cx);
+    }
+
+    /// What came of the message. One that failed comes back, unless something else is written by
+    /// now.
+    pub fn sent(
+        &mut self,
+        result: Result<(), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sending = self.sending.take();
+        if let Err(why) = result {
+            if let Some(sending) = sending.filter(|sending| sending.revision == self.revision) {
+                self.replace(&sending.text, window, cx);
+            }
+            self.fail(why, cx);
+        }
+        cx.notify();
+    }
+
+    /// Says what went wrong, until the next message is sent.
+    pub fn fail(&mut self, why: String, cx: &mut Context<Self>) {
+        self.error = Some(why.into());
+        cx.notify();
+    }
+
+    /// Also for Escape. Nothing happens if there is nothing to stop.
+    pub fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.feed.situation.is_working && self.feed.is_connected {
+            cx.emit(BoxEvent::Stop);
+            self.focus(window, cx);
+        }
+    }
+
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.revision += 1;
+        cx.emit(BoxEvent::Changed);
+        cx.notify();
+    }
+
+    fn hear_field(&mut self, _: Entity<TextField>, event: &TextFieldEvent, cx: &mut Context<Self>) {
+        match event {
+            TextFieldEvent::Changed => self.changed(cx),
+            TextFieldEvent::Focused | TextFieldEvent::Blurred => {
+                self.is_focused = *event == TextFieldEvent::Focused;
+                self.fades += 1;
+                cx.notify();
+            }
+            // Pictures and files can't be attached yet.
+            TextFieldEvent::Moved | TextFieldEvent::Return | TextFieldEvent::Pasted(_) => {}
+        }
+    }
+
+    /// True keeps the key from the text.
+    fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let keys = &key.modifiers;
+        let is_plain = !keys.modified();
+        let arrow = match key.key.as_str() {
+            "up" => Arrow::Up,
+            "down" => Arrow::Down,
+            // The keyboard of a phone has no other key for a new line. While a message is on its
+            // way, there is a new line too, as in Paseo.
+            "enter" if !keys.shift && !Pointer::of(cx).is_finger() && self.sending.is_none() => {
+                let otherwise = keys.control || keys.platform;
+                self.send(otherwise, window, cx);
+                return true;
+            }
+            _ => return false,
+        };
+        if !is_plain {
+            return false;
+        }
+        let field = self.field.read(cx);
+        let (text, selected) = (field.text(), field.selection());
+        let recalled = self.recall.press(arrow, text, &selected, &self.feed.sent);
+        let Some(text) = recalled else { return false };
+        self.replace(&text, window, cx);
+        true
+    }
+
+    fn send(&mut self, otherwise: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text(cx).trim().to_owned();
+        if text.is_empty() || self.sending.is_some() {
+            return;
+        }
+        let situation = self.feed.situation;
+        let when = if otherwise {
+            situation.send_otherwise()
+        } else {
+            situation.send()
+        };
+        self.replace("", window, cx);
+        self.error = None;
+        self.sending = Some(Sending {
+            text: text.clone(),
+            revision: self.revision,
+        });
+        cx.emit(BoxEvent::Send { text, when });
+    }
+
+    fn button(&self, cx: &App) -> Button {
+        let has_text = !self.text(cx).trim().is_empty();
+        let situation = self.feed.situation;
+        situation.button(has_text, self.sending.is_some())
+    }
+
+    fn press(&self, cx: &Context<Self>) -> Press {
+        let own = cx.weak_entity();
+        Box::new(move |_, window, cx| {
+            // The box may be gone by then.
+            let _ = own.update(cx, |own, cx| match own.button(cx) {
+                Button::Send => {
+                    own.send(false, window, cx);
+                    // On a phone, this would only bring the keyboard back.
+                    if !Pointer::of(cx).is_finger() {
+                        own.focus(window, cx);
+                    }
+                }
+                Button::Stop | Button::Sending => own.stop(window, cx),
+                Button::Nothing => {}
+            });
+        })
+    }
+
+    fn border(&self, is_focused: bool, cx: &App) -> Color {
+        let colors = &cx.theme().colors;
+        if is_focused {
+            colors.border_focus
+        } else {
+            colors.border
+        }
+    }
+
+    /// The text, and at its right how to get there.
+    fn draw_text(&self, is_compact: bool, window: &Window, cx: &App) -> impl IntoElement {
+        let theme = cx.theme();
+        let size = theme.font_sizes.content;
+        let has_hint = !is_compact
+            && !Pointer::of(cx).is_finger()
+            && !self.is_focused
+            && self.text(cx).is_empty();
+        let hint = has_hint.then(|| {
+            let size = theme.font_sizes.sm;
+            let keys = FOCUS.written(Keyboard::of(cx));
+            div()
+                .named(names::FOCUS_HINT)
+                .flex_none()
+                .pl_2()
+                .text_size(size)
+                .line_height(line_height(size, window))
+                .text_color(theme.colors.foreground_muted)
+                .opacity(0.5)
+                .child(format!("{keys} to focus"))
+        });
+        // On a phone there is room for the button that makes the box larger.
+        let after = if is_compact { px(36.) } else { px(0.) };
+        div()
+            .min_h_0()
+            .flex()
+            .items_start()
+            .text_size(size)
+            .line_height(size * 1.4)
+            .text_color(theme.colors.foreground)
+            .child(div().flex_1().min_w_0().pr(after).child(self.field.clone()))
+            .children(hint)
+    }
+
+    fn draw_buttons(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let feed = &self.feed;
+        let button = disc::draw(
+            self.button(cx),
+            feed.situation,
+            feed.is_connected,
+            feed.is_stopping,
+            self.press(cx),
+            sizes,
+            cx,
+        );
+        div()
+            .flex_none()
+            .min_h(sizes.row)
+            .mx(-sizes.overhang)
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(sizes.gap)
+            .child(meter::draw(feed.context, sizes, window, cx))
+            .child(button)
+    }
+
+    /// The line around the box. It is an element of its own, because each fade needs a new name, and a
+    /// button in an element that gets one between the press and the release would not be clicked.
+    fn draw_border(&self, sizes: Sizes, cx: &App) -> AnyElement {
+        let from = self.border(!self.is_focused, cx);
+        let to = self.border(self.is_focused, cx);
+        // It lies over the edge of what is inside the box's own border.
+        let edge = px(-1.);
+        let line = div()
+            .absolute()
+            .top(edge)
+            .right(edge)
+            .bottom(edge)
+            .left(edge)
+            .rounded(sizes.radius)
+            .border_1()
+            .border_color(to);
+        if self.fades == 0 {
+            return line.into_any_element();
+        }
+        let fade = Animation::new(FADE).with_easing(ease_in_out);
+        line.with_animation(("fade", self.fades), fade, move |line, part| {
+            line.border_color(between(from.into(), to.into(), part))
+        })
+        .into_any_element()
+    }
+
+    fn draw_box(
+        &self,
+        is_compact: bool,
+        sizes: Sizes,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let shadow = theme.shadows.sm;
+        let shadow = BoxShadow {
+            color: shadow.color.into(),
+            offset: point(px(0.), shadow.drop),
+            blur_radius: shadow.blur,
+            spread_radius: px(0.),
+            inset: false,
+        };
+        div()
+            .named(names::BOX)
+            .relative()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .pt(sizes.top)
+            .px(sizes.side)
+            .pb(sizes.bottom)
+            .rounded(sizes.radius)
+            .border_1()
+            .border_color(Color::TRANSPARENT)
+            .bg(theme.colors.surface1)
+            .when(is_compact, |surface| surface.shadow(vec![shadow]))
+            .child(self.draw_border(sizes, cx))
+            .child(self.draw_text(is_compact, window, cx))
+            .child(self.draw_buttons(sizes, window, cx))
+    }
+}
+
+fn between(from: Rgba, to: Rgba, part: f32) -> Rgba {
+    let mix = |from: f32, to: f32| from + (to - from) * part;
+    Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: mix(from.a, to.a),
+    }
+}
+
+fn kind(window: &Window) -> Kind {
+    let height = (window.viewport_size().height * MOST_OF_WINDOW).floor();
+    let most = if is_compact(window) {
+        MOST
+    } else {
+        height.max(MOST)
+    };
+    Kind::Lines { least: LEAST, most }
+}
+
+impl Render for MessageBox {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_compact = is_compact(window);
+        let placeholder = if is_compact {
+            "Message, @files, /commands"
+        } else {
+            "Message the agent, tag @files, or use /commands and /skills"
+        };
+        self.field.update(cx, |field, cx| {
+            field.set_kind(kind(window), cx);
+            field.set_placeholder(placeholder, cx);
+        });
+        let is_touch = is_compact || Pointer::of(cx).is_finger();
+        let sizes = Sizes::of(if is_touch {
+            Sizing::Touch
+        } else {
+            Sizing::Pointer
+        });
+        let own = cx.weak_entity();
+        let tell: Tell = Rc::new(move |event, cx| {
+            // The box may be gone by then.
+            let _ = own.update(cx, |_, cx| cx.emit(event));
+        });
+        let queue = waiting::draw(&self.feed.queue, is_compact, sizes, &tell, window, cx);
+        let error = self.error.clone();
+        div()
+            .w_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(queue)
+            .children(error.map(|error| alert::error(error, window, cx)))
+            .child(self.draw_box(is_compact, sizes, window, cx))
+    }
+}

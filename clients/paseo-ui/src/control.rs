@@ -234,6 +234,7 @@ pub struct Control {
     button: Stateful<Div>,
     ring: Ring,
     hint: Option<Hint>,
+    is_disabled: bool,
 }
 
 impl Control {
@@ -243,7 +244,17 @@ impl Control {
             button,
             ring,
             hint: None,
+            is_disabled: false,
         }
+    }
+
+    /// It is pale, and a press does nothing. Set this before what a press does.
+    pub fn disabled(mut self, is_disabled: bool) -> Self {
+        self.is_disabled = is_disabled;
+        if is_disabled {
+            self.button = self.button.opacity(0.5);
+        }
+        self
     }
 
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
@@ -257,7 +268,9 @@ impl Control {
     }
 
     pub fn on_click(mut self, press: Press) -> Self {
-        self.button = self.button.on_click(press);
+        if !self.is_disabled {
+            self.button = self.button.on_click(press);
+        }
         self
     }
 }
@@ -275,6 +288,7 @@ impl RenderOnce for Control {
             button,
             ring,
             hint,
+            is_disabled,
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
@@ -291,7 +305,7 @@ impl RenderOnce for Control {
         let button = button
             .track_focus(focus)
             .relative()
-            .cursor_pointer()
+            .when(!is_disabled, Styled::cursor_pointer)
             .children(ring);
         let Some(hint) = hint else {
             return button;
