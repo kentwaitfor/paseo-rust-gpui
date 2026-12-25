@@ -4064,6 +4064,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-hosts-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-hosts",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
