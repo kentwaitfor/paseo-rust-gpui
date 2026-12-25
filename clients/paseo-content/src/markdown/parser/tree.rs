@@ -100,6 +100,16 @@ impl Admonition {
         Self::Caution,
     ];
 
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Note => "Note",
+            Self::Tip => "Tip",
+            Self::Important => "Important",
+            Self::Warning => "Warning",
+            Self::Caution => "Caution",
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Note => "note",
@@ -170,6 +180,23 @@ impl Node {
         let mut text = String::new();
         collect(self, &mut text);
         text
+    }
+
+    /// Whether a selection can start or end in this node itself. The leaves are counted in the order of the text, and
+    /// an admonition is one for its title.
+    pub fn is_leaf(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Text(_)
+                | Kind::HardBreak
+                | Kind::SoftBreak
+                | Kind::Image(_)
+                | Kind::InlineMath
+                | Kind::DisplayMath
+                | Kind::Video { .. }
+                | Kind::Rule
+                | Kind::Admonition(_)
+        )
     }
 
     fn is_separator(&self) -> bool {

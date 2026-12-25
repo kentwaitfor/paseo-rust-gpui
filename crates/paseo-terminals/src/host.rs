@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use paseo_screen::{Palette, Size};
+use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
 use crate::activity::{Activity, Reported};
@@ -16,12 +17,14 @@ use crate::pty::Pty;
 use crate::starter::Starter;
 use crate::terminal::{Cut, Id, Lines, Opened, Revision, Terminal};
 use crate::title;
+use crate::wire::{PaletteForm, SizeForm};
 
 /// Lets a shell show its prompt before anybody types.
 const PROMPT: Duration = Duration::from_millis(50);
 
 /// A terminal to open.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Request {
     pub id: Id,
     /// A whole path.
@@ -36,7 +39,9 @@ pub struct Request {
     /// What this terminal gets on top of [`Start`].
     pub environment: Environment,
     pub start: Start,
+    #[serde(with = "SizeForm")]
     pub size: Size,
+    #[serde(with = "PaletteForm")]
     pub palette: Palette,
 }
 
@@ -45,13 +50,17 @@ pub struct Request {
 pub(crate) type Listener = Arc<dyn Fn(News) + Send + Sync>;
 
 /// What happens to the terminals.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum News {
     Opened {
         terminal: Opened,
         title: Option<String>,
         /// Brings the keyboard of a client that joins now up to date.
         preamble: String,
+        /// The program has written something, which was not told as [`News::Output`].
+        #[serde(default)]
+        has_written: bool,
     },
     Output {
         terminal: Id,
@@ -71,6 +80,16 @@ pub enum News {
     Exited(Id, Exit),
 }
 
+/// A terminal as it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Listed {
+    pub terminal: Opened,
+    pub title: Option<String>,
+    pub activity: Option<Activity>,
+    pub preamble: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum CannotStart {
     #[error("{0}: command not found")]
@@ -88,6 +107,20 @@ pub struct Host {
 
 type Terminals = Vec<Arc<Terminal>>;
 
+/// A terminal that nobody has heard of yet. Its program runs already.
+pub struct Started(Arc<Terminal>);
+
+impl Started {
+    pub fn opened(&self) -> &Opened {
+        &self.0.opened
+    }
+
+    /// Ends the program, which has these times for it as in [`Host::end`].
+    pub async fn end(self, limit: Duration, limit_of_force: Duration) {
+        self.0.end(limit, limit_of_force).await;
+    }
+}
+
 impl Host {
     pub fn new(starter: Starter, listener: impl Fn(News) + Send + Sync + 'static) -> Self {
         Self {
@@ -97,9 +130,9 @@ impl Host {
         }
     }
 
-    /// Returns the terminal and its title. It can be gone again, if its program ended at once.
-    pub async fn open(&self, request: Request) -> Result<(Opened, Option<String>), CannotStart> {
-        // Counted before it starts, so two that start together get the same number, as in Paseo.
+    /// Starts the program of a terminal. [`Self::announce`] has to follow.
+    pub async fn start(&self, request: Request) -> Result<Started, CannotStart> {
+        // Two that start together would get the same number. The daemon starts one after the other.
         let number = {
             let same_place = |one: &&Arc<Terminal>| one.opened.cwd == request.cwd;
             let terminals = lock(&self.terminals);
@@ -151,14 +184,8 @@ impl Host {
             created: SystemTime::now(),
             process,
         };
-        let (terminal, running) = Terminal::new(
-            opened.clone(),
-            pty,
-            child,
-            request.size,
-            request.palette,
-            title,
-        );
+        let (terminal, running) =
+            Terminal::new(opened, pty, child, request.size, request.palette, title);
         let terminal = Arc::new(terminal);
         let (terminals, running_terminal) = (Arc::clone(&self.terminals), Arc::clone(&terminal));
         tokio::spawn(async move {
@@ -166,13 +193,29 @@ impl Host {
             lock(&terminals).retain(|one| !Arc::ptr_eq(one, &running_terminal));
         });
         tokio::time::sleep(PROMPT).await;
+        Ok(Started(terminal))
+    }
 
+    /// Returns the terminal and its title. It can be gone again, if its program ended at once.
+    pub fn announce(&self, Started(terminal): Started) -> (Opened, Option<String>) {
         let mut terminals = lock(&self.terminals);
         let title = terminal.announce(Arc::clone(&self.listener));
+        let opened = terminal.opened.clone();
         if !terminal.has_ended() {
             terminals.push(terminal);
         }
-        Ok((opened, title))
+        (opened, title)
+    }
+
+    /// In the order in which they were announced.
+    pub fn all(&self) -> Vec<Listed> {
+        let terminals = lock(&self.terminals).clone();
+        terminals.iter().filter_map(|one| one.listed()).collect()
+    }
+
+    /// Whether no program runs any more, not even that of a closed terminal.
+    pub fn is_empty(&self) -> bool {
+        lock(&self.terminals).is_empty()
     }
 
     fn find(&self, id: &Id) -> Option<Arc<Terminal>> {

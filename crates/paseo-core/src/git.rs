@@ -5,7 +5,9 @@ mod branches;
 mod changes;
 mod commits;
 mod config;
+mod making;
 mod metadata;
+mod note;
 mod patch;
 mod push;
 mod refs;
@@ -17,16 +19,19 @@ pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
 pub use changes::{Entry, NotCounted};
 pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
+pub use making::{Wanted, folder_name, free_name};
 pub use metadata::{Followed, SILENT};
+pub use note::{NOTE, note};
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
-pub use refs::{Base, BaseBranch, Compared, From, Named, Refs, Update};
+pub use refs::{BadStart, Base, BaseBranch, Compared, From, Named, Refs, Start, Update};
 pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
 pub use worktrees::Worktree;
 
 const HEADS: &str = "refs/heads/";
 const REMOTES: &str = "refs/remotes/";
+const TAGS: &str = "refs/tags/";
 
 /// The remote that a branch without one is sent to.
 pub const PUBLISH_REMOTE: &str = "origin";

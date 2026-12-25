@@ -11,11 +11,13 @@ mod pty;
 mod starter;
 mod terminal;
 mod title;
+mod wire;
 mod zsh;
 
 pub use activity::{Activity, Attention, Reported, Working};
 pub use environment::{Environment, Start};
 pub use exit::Exit;
-pub use host::{CannotStart, Host, News, Request};
+pub use host::{CannotStart, Host, Listed, News, Request, Started};
 pub use starter::{Starter, become_program};
 pub use terminal::{Cut, Id, Lines, Opened, Revision};
+pub use wire::{PaletteForm, SizeForm};

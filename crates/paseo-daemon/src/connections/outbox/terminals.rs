@@ -2,7 +2,10 @@
 
 use std::sync::atomic::Ordering;
 
-use paseo_protocol::DaemonFrame;
+use paseo_protocol::{
+    DaemonFrame, ScriptStatusUpdateMessage, ScriptStatusUpdateMessagePayload,
+    SessionEventSubscription as Event, SessionOutboundMessage,
+};
 use paseo_terminals::Id;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
@@ -10,7 +13,7 @@ use uuid::Uuid;
 use super::{Outbox, Outgoing, Waiting};
 use crate::connections::server_info::session;
 use crate::connections::terminal_streams::{Frame, Seat, Slot};
-use crate::connections::{Daemon, lists};
+use crate::connections::{Daemon, describe, lists};
 use crate::terminals::is_within;
 
 /// A list of terminals that the client follows.
@@ -98,6 +101,46 @@ impl Outbox {
             });
             concerned.cloned().collect()
         };
+        self.lists_of_terminals(wanted, daemon).await
+    }
+
+    /// Every list of terminals, because one of them belongs to a script now.
+    pub(super) async fn all_terminals(&self, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let wanted = self.wanted().terminals.clone();
+        self.lists_of_terminals(wanted, daemon).await
+    }
+
+    /// The scripts of a workspace, for everybody who wants to know how they do.
+    pub(super) async fn scripts(&self, workspace: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
+        let followers = self.followers(Event::ScriptStatusUpdate);
+        let entry = match followers.is_empty() {
+            true => None,
+            false => daemon.workspaces.find(workspace).await,
+        };
+        let Some(entry) = entry else {
+            return vec![];
+        };
+        let scripts = daemon.scripts.of(&entry.workspace).await;
+        let scripts = describe::scripts(scripts);
+        let update = |subscription_id| {
+            let update = ScriptStatusUpdateMessage {
+                r#type: Default::default(),
+                payload: ScriptStatusUpdateMessagePayload {
+                    subscription_id,
+                    workspace_id: workspace.to_owned(),
+                    scripts: scripts.clone(),
+                },
+            };
+            session(SessionOutboundMessage::ScriptStatusUpdate(Box::new(update)))
+        };
+        followers.into_iter().map(update).collect()
+    }
+
+    async fn lists_of_terminals(
+        &self,
+        wanted: Vec<WantedTerminals>,
+        daemon: &Daemon,
+    ) -> Vec<DaemonFrame> {
         let mut messages = Vec::with_capacity(wanted.len());
         for one in wanted {
             let changed = lists::terminals_changed(daemon, one, None, self).await;
