@@ -17,6 +17,7 @@ mod key;
 mod layouts;
 mod list;
 pub mod new_workspace;
+mod on_host;
 mod project;
 mod retry;
 mod state;
@@ -37,6 +38,10 @@ pub use elsewhere::Elsewhere;
 pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
+pub use on_host::{
+    AgentId, AgentKey, Folder, FolderKey, OnHost, ParentKey, SubagentOnHost, TabKey, TerminalId,
+    TerminalKey,
+};
 pub use project::{Host, Placed, Told, placed};
 pub use retry::Retry;
 pub use state::State;
