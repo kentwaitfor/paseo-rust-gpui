@@ -7,8 +7,10 @@ use paseo_core::git::{
 use paseo_core::pull_requests::Search;
 use serde_json::Value;
 
+use super::command::Failure;
 use super::diffs::named_commit;
 use super::making::is_made;
+use super::notes::UnreadNote;
 use super::{Places, git, refs_of_checkout};
 
 /// The state of a checkout, read once.
@@ -49,15 +51,19 @@ pub struct Base {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Git could not read the repository at {0}")]
-pub struct Unreadable(String);
+pub enum Unreadable {
+    #[error("Git could not read the repository at {0}")]
+    Git(String),
+    #[error(transparent)]
+    Note(UnreadNote),
+}
 
 /// Reads a checkout. `None` if the folder is not in a repository. `all` has the worktrees that Paseo made.
 pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadable> {
     let Some(places) = Places::of(folder).await else {
         return Ok(None);
     };
-    let unreadable = || Unreadable(folder.to_owned());
+    let unreadable = || Unreadable::Git(folder.to_owned());
     let status = [
         "status",
         "--porcelain=v2",
@@ -68,13 +74,16 @@ pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadab
     let (status, config, refs, main_root) = tokio::join!(
         git(folder, &status),
         git(folder, &["config", "--list", "-z"]),
-        refs_of_checkout(folder),
+        refs_of_checkout(folder, all),
         places.main_root(folder),
     );
     let status = status.as_deref().and_then(Status::read);
     let status = status.ok_or_else(unreadable)?;
     let config = Config::read(&config.unwrap_or_default());
-    let refs = refs.map_err(|_| unreadable())?;
+    let refs = refs.map_err(|error| match error {
+        Failure::Note(error) => Unreadable::Note(error),
+        _ => unreadable(),
+    })?;
 
     let branch = match &status.commit {
         Some(_) => status.branch.clone().or_else(|| moving(&places.own)),
