@@ -20,6 +20,7 @@ pub const TOOLS: Name = Name::new("onboarding-enable-tools");
 pub const fn step(step: Step) -> Name {
     Name::new(match step {
         Step::Appearance => "onboarding-step-appearance",
+        Step::Providers => "onboarding-step-providers",
         Step::Projects => "onboarding-step-projects",
         Step::Orchestration => "onboarding-step-orchestration",
     })

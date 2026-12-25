@@ -2,8 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle, SharedString, Window,
-    div, px,
+    AnyElement, AnyView, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle, SharedString,
+    Window, div, px,
 };
 use paseo_settings_view::{Choices, theme_tiles};
 use paseo_setup::{Host, Open, Setup, State, Step, Visit};
@@ -33,6 +33,8 @@ pub enum SetupEvent {
 pub struct FirstSetup {
     setup: Setup,
     choices: Entity<Choices>,
+    /// The list of them, which opens each in a sheet over this one.
+    providers: AnyView,
     /// The folders of the daemon's projects.
     projects: Vec<SharedString>,
     wants_tools: bool,
@@ -49,10 +51,11 @@ impl EventEmitter<Done> for FirstSetup {}
 
 impl FirstSetup {
     /// `was_completed` tells whether the user was done with it at an earlier start.
-    pub fn new(was_completed: bool, choices: Entity<Choices>) -> Self {
+    pub fn new(was_completed: bool, choices: Entity<Choices>, providers: AnyView) -> Self {
         Self {
             setup: Setup::new(was_completed),
             choices,
+            providers,
             projects: vec![],
             wants_tools: true,
             is_applying: false,
@@ -161,6 +164,7 @@ impl FirstSetup {
             Step::Appearance => {
                 theme_tiles(&self.choices, is_compact(window), window, cx).into_any_element()
             }
+            Step::Providers => self.providers.clone().into_any_element(),
             Step::Projects => self.projects(sizing, window, cx),
             Step::Orchestration => {
                 let turn = cx.listener(|this, _, _, cx| {
@@ -244,7 +248,7 @@ impl Filling for FirstSetup {
     const WIDTH: Pixels = px(880.);
     const HEIGHT: Option<Pixels> = Some(px(640.));
     const IS_BARE: bool = true;
-    /// Behind the one that adds a project.
+    /// Behind the ones for a provider and for adding a project.
     const STAYS_BEHIND: bool = true;
 
     fn title(&self) -> SharedString {

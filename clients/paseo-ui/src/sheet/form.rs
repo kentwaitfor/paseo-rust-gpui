@@ -56,6 +56,9 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// Whether the body scrolls by itself, inside the usual room around it. The dialog is as high as
     /// the body wants, until the window has no more.
     const SCROLLS_INSIDE: bool = false;
+    /// Whether a button in its corner closes it. Without one, it looks like a page of the sheet
+    /// behind it, and should have a way [back](Self::has_back).
+    const HAS_CLOSE: bool = true;
 
     fn title(&self) -> SharedString;
 
@@ -117,6 +120,11 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// Whether there is a page to go back to.
     fn has_back(&self) -> bool {
         false
+    }
+
+    /// What the button says that goes back.
+    fn back_label(&self) -> &'static str {
+        "Back"
     }
 
     fn go_back(&mut self, _: &mut Window, _: &mut Context<Self>) {}
@@ -321,7 +329,7 @@ impl<F: Filling> Form<F> {
             let go = move |_: &_, window: &mut Window, cx: &mut App| {
                 own.update(cx, |filling, cx| filling.go_back(window, cx));
             };
-            Box::new(go) as Press
+            (filling.back_label(), Box::new(go) as Press)
         });
         let close = (names::SHEET_CLOSE, Self::press_close(cx));
         let (header, close) = if is_bare {
@@ -337,6 +345,7 @@ impl<F: Filling> Form<F> {
                     .filling
                     .update(cx, |filling, cx| filling.header_actions(sizing, window, cx)),
             };
+            let close = F::HAS_CLOSE.then_some(close);
             (Some(heading(words, back, close, sizing, window, cx)), None)
         };
         let (body, footer) = self.filling.update(cx, |filling, cx| {

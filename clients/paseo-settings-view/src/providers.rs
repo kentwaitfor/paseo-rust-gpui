@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Div, Entity, Role, SharedString, Stateful, Subscription, Task, Toggled,
-    WeakEntity, Window, div, px,
+    AnyElement, Context, Div, Entity, EventEmitter, Role, SharedString, Stateful, Subscription,
+    Task, Toggled, WeakEntity, Window, div, px,
 };
 use jiff::{Timestamp, Zoned};
 use paseo_settings::host::{Change, HostSettings};
@@ -29,6 +29,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::pulsing;
 use paseo_ui::names::{Name, Named};
+use paseo_ui::pointer::sizing;
 use paseo_ui::shell::Shell;
 use paseo_ui::switch::switch;
 use paseo_ui::text_button::{Look, TextButton};
@@ -64,9 +65,24 @@ struct Opened {
     tick: Option<Task<()>>,
 }
 
+/// Where the providers are to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Surface {
+    /// In the settings.
+    Page,
+    /// One of them in a sheet, which has its name and leads back.
+    Sheet,
+    /// All of them as a step of the first setup. Each opens in a sheet over it.
+    Setup,
+}
+
+/// The user wants to see the provider with this ID, over the first setup.
+pub(crate) struct Wanted(pub(crate) String);
+
+impl EventEmitter<Wanted> for ProvidersPage {}
+
 pub(crate) struct ProvidersPage {
-    /// It is in a sheet, which has the name of the provider and leads back.
-    is_sheet: bool,
+    surface: Surface,
     shell: WeakEntity<Shell>,
     store: Option<Rc<dyn HostStore>>,
     told: Told,
@@ -84,9 +100,9 @@ pub(crate) struct ProvidersPage {
 }
 
 impl ProvidersPage {
-    pub(crate) fn new(shell: &Entity<Shell>, is_sheet: bool) -> Self {
+    pub(crate) fn new(shell: &Entity<Shell>, surface: Surface) -> Self {
         Self {
-            is_sheet,
+            surface,
             shell: shell.downgrade(),
             store: None,
             told: None,
@@ -171,7 +187,10 @@ impl ProvidersPage {
     }
 
     fn press_open(id: Option<String>, cx: &Context<Self>) -> Press {
-        Box::new(cx.listener(move |this, _, _, cx| this.open(id.clone(), cx)))
+        Box::new(cx.listener(move |this, _, _, cx| match &id {
+            Some(id) if this.surface == Surface::Setup => cx.emit(Wanted(id.clone())),
+            _ => this.open(id.clone(), cx),
+        }))
     }
 
     /// The models of a provider that come first, also while that is being saved.
@@ -425,7 +444,7 @@ impl ProvidersPage {
 
     fn page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let provider = self.found();
-        if self.is_sheet {
+        if self.surface == Surface::Sheet {
             let content = match provider {
                 Some(provider) => self.detail(&provider, window, cx).into_any_element(),
                 None => self.nothing(window, cx).into_any_element(),
@@ -948,6 +967,9 @@ fn texts(model: &Model, window: &Window, cx: &gpui::App) -> Vec<Stateful<Div>> {
 
 impl Render for ProvidersPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.surface == Surface::Setup {
+            self.sizing = sizing(window, cx);
+        }
         match self.opened.as_ref().map(|opened| opened.id.clone()) {
             Some(id) => self.page(&id, window, cx),
             None => self.list(window, cx),
