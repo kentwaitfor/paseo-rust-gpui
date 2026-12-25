@@ -19,6 +19,7 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::copy::CopyButton;
 use crate::names;
+use crate::stats::StatsButton;
 use crate::when::when;
 
 /// The size of texts that tell about messages.
@@ -71,6 +72,17 @@ pub(crate) fn completed(footer: &Footer, now: &Zoned, cx: &App) -> Stateful<Div>
                 .when(copies, |row| {
                     let copy = div().flex_none().ml(px(-4.)).child(copy);
                     row.child(div().h(HEIGHT).flex().items_center().child(copy))
+                })
+                .when(!footer.metrics.is_empty(), |row| {
+                    let stats = StatsButton::new(&footer.id, &footer.metrics);
+                    row.child(
+                        div()
+                            .h(HEIGHT)
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .child(stats),
+                    )
                 })
                 .children(label),
         )

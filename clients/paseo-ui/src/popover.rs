@@ -79,7 +79,29 @@ impl Popover {
         make: impl Fn(&mut Window, &mut Context<V>) -> V + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sheet = cx.new(|cx| Panel::new(STOPS, cx));
+        Self::in_sheet(name, title, opens, STOPS, make, cx)
+    }
+
+    /// As [`Self::fitting`], but the sheet is no higher than its content.
+    pub(crate) fn details<V: Render>(
+        name: Name,
+        title: impl Into<SharedString>,
+        opens: Opens,
+        make: impl Fn(&mut Window, &mut Context<V>) -> V + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::in_sheet(name, title, opens, Stops::Content(0.8), make, cx)
+    }
+
+    fn in_sheet<V: Render>(
+        name: Name,
+        title: impl Into<SharedString>,
+        opens: Opens,
+        stops: Stops,
+        make: impl Fn(&mut Window, &mut Context<V>) -> V + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sheet = cx.new(|cx| Panel::new(stops, cx));
         let shape = Shape::Fitting(Fitting {
             title: title.into(),
             _moved: cx.observe(&sheet, |_, _, cx| cx.notify()),
@@ -234,7 +256,7 @@ impl Popover {
             .child(
                 div()
                     .id("popover-content")
-                    .flex_1()
+                    .flex_auto()
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&own.scroll)

@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
-use paseo_chat_view::Provider;
+use paseo_chat_view::{Provider, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::{Agents, Choice, Notice, Tone};
@@ -237,6 +237,9 @@ impl Screens {
                 switches: self.has_staged(id),
             },
             context: Held::of(usage),
+            session: agent
+                .and_then(|agent| agent.said.session_metrics.as_deref())
+                .map_or_else(Rc::default, reported),
             queue: queue.unwrap_or_default(),
             switch,
             sent: Rc::from(sent(rows)),

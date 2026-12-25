@@ -21,6 +21,7 @@ mod row;
 mod scroll;
 mod scrollbar;
 mod shimmer;
+mod stats;
 mod tasks;
 mod text;
 mod texts;
@@ -29,4 +30,5 @@ mod when;
 mod work;
 
 pub use known::{Known, Provider};
+pub use stats::reported;
 pub use view::{ChatEvent, ChatView, Feed};
