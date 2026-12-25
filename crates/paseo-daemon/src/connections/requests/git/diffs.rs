@@ -80,7 +80,7 @@ pub async fn of_checkout(
         diff_too_large: None,
         request_id: request.request_id,
     };
-    match changes(&folder, &request.compare).await {
+    match changes(&folder, &request.compare, daemon.workspaces.all_worktrees()).await {
         Ok(files) if fits(&files) => payload.files = files,
         Ok(_) => {
             payload.error = Some(unknown(&TOO_LARGE));
@@ -123,6 +123,7 @@ pub(super) fn not_begun(error: &Unread) -> CheckoutDiffGetResponsePayloadError {
 async fn changes(
     folder: &str,
     compare: &CheckoutDiffGetRequestCompare,
+    all: &Path,
 ) -> Result<Vec<File>, Failed> {
     let early = |error: Unread| Failed {
         error: not_begun(&error),
@@ -130,7 +131,7 @@ async fn changes(
     };
     let from = match compare.mode {
         Mode::Uncommitted => From::Commit("HEAD".into()),
-        Mode::Base | Mode::All => match base(folder, compare.base_ref.as_deref()).await {
+        Mode::Base | Mode::All => match base(folder, compare.base_ref.as_deref(), all).await {
             Ok(Some(base)) => From::Split(base),
             Ok(None) => return Ok(Vec::new()),
             Err(error) => return Err(early(error)),
