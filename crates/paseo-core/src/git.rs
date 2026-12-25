@@ -24,10 +24,13 @@ pub use config::Config;
 pub use heads::{Head, head};
 pub use making::{Wanted, folder_name, free_name};
 pub use metadata::{Followed, SILENT};
-pub use note::{NOTE, note, note_again};
+pub use note::{NOTE, Note};
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
-pub use refs::{BadStart, Base, BaseBranch, Compared, From, Named, Refs, Start, Update};
+pub use refs::{
+    BadStart, Base, BaseBranch, Basis, Compared, From, Named, OtherBase, Refs, Start, Update,
+    is_apart,
+};
 pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
 pub use worktrees::Worktree;

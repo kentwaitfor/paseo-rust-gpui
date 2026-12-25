@@ -295,7 +295,7 @@ impl Control {
     }
 
     /// Like [`Self::disabled`], for one that is drawn pale already.
-    pub(crate) const fn inert(mut self, is_disabled: bool) -> Self {
+    pub const fn inert(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
         self
     }

@@ -8,11 +8,13 @@ use paseo_core::remotes::Repository;
 
 use super::program::Launch;
 
+mod acting;
 mod batch;
 mod command;
 mod finding;
 mod reading;
 
+pub use acting::Opened;
 pub use batch::Wanted;
 pub use command::Failure;
 use command::{Call, Failure::HostUnclear};
@@ -55,9 +57,13 @@ impl GitHub {
     }
 
     async fn run(&self, place: &Place, args: &[&str]) -> Result<String, Failure> {
+        self.call(place, args).run().await
+    }
+
+    fn call<'a>(&'a self, place: &'a Place, args: &[&str]) -> Call<'a> {
         let call = Call::new(&self.program, args).within(&place.folder);
         // Without this, some commands go to github.com, whatever the repository is.
-        call.on(place.host.as_deref()).run().await
+        call.on(place.host.as_deref())
     }
 
     /// Fails if the user is not signed in on the host. `again` asks also if that was seen a moment ago.

@@ -25,6 +25,8 @@ pub enum Failure {
     },
     #[error("Could not read gh response: {0}")]
     Unreadable(&'static str),
+    #[error("Unable to resolve GitHub repository for pull request creation")]
+    NoRepository,
     #[error("Unable to verify GitHub Enterprise host {0}")]
     HostUnclear(String),
     /// The regular looks leave the rest of what GitHub allows to the user.
@@ -60,6 +62,7 @@ pub struct Call<'a> {
     host: Option<&'a str>,
     limit: Duration,
     is_quiet: bool,
+    has_questions: bool,
 }
 
 impl<'a> Call<'a> {
@@ -71,6 +74,7 @@ impl<'a> Call<'a> {
             host: None,
             limit: LIMIT,
             is_quiet: false,
+            has_questions: true,
         }
     }
 
@@ -84,11 +88,17 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// `gh` fails if it wants to know something, and does not try to ask.
+    pub fn without_questions(mut self) -> Self {
+        self.has_questions = false;
+        self
+    }
+
     /// Only whether it works counts. What it prints is never read, because it can be a token.
     pub fn quietly(mut self, limit: Duration) -> Self {
         self.is_quiet = true;
         self.limit = limit;
-        self
+        self.without_questions()
     }
 
     /// Returns what it printed.
@@ -107,7 +117,7 @@ impl<'a> Call<'a> {
             })
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        if self.is_quiet {
+        if !self.has_questions {
             command.env("GH_PROMPT_DISABLED", "1");
         }
         if let Some(folder) = self.folder {

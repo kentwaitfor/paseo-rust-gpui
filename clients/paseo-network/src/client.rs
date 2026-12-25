@@ -400,6 +400,15 @@ impl Client {
         let _ = self.orders.send(Order::WithDirectory(act));
     }
 
+    /// Waits until everything asked for so far shows.
+    pub(crate) async fn settled(&self) -> Result<(), Failure> {
+        let (tell, told) = oneshot::channel();
+        self.with_chats(move |_, _| {
+            let _ = tell.send(());
+        });
+        told.await.map_err(|_| Failure::Closed)
+    }
+
     fn with_chats(&self, act: impl FnOnce(&mut Chats, &mut Around<'_>) + Send + 'static) {
         let _ = self.orders.send(Order::WithChats(Box::new(act)));
     }
@@ -511,6 +520,11 @@ pub struct Synced<R: Resource> {
 impl<R: Resource> Synced<R> {
     pub fn shown(&self) -> Shown<R> {
         self.shown.borrow().clone()
+    }
+
+    /// Has what is to see, for those who can't wait with [`Synced::changed`].
+    pub(crate) fn changes(&self) -> watch::Receiver<Shown<R>> {
+        self.shown.clone()
     }
 
     /// Waits until there is something else to see. `None` if the client is closed.
