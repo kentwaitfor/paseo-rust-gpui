@@ -30,6 +30,7 @@ pub mod registry;
 pub mod relay_socket;
 pub mod service_ports;
 mod shapes;
+pub mod shell;
 mod shrink;
 pub mod ssh;
 pub mod storage;

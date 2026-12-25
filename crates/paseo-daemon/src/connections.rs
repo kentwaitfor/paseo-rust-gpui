@@ -44,6 +44,7 @@ mod script_requests;
 mod server_info;
 mod sessions;
 pub mod settings;
+mod setup_requests;
 mod subagent_requests;
 mod subscription_id;
 pub mod terminal_reports;
@@ -422,6 +423,8 @@ async fn serve(
         background: says(|able| able.background_agents),
         projectless: says(|able| able.projectless_workspaces),
         replays: names_it("terminal_chunked_replay"),
+        setups: names_it("workspace_setup_observation"),
+        blocked_setups: names_it("workspace_setup_blocked"),
         rewinds: says(|able| able.timeline_rewind_operations),
         replacements: says(|able| able.timeline_replacement_invalidation),
         steers: names_it("agent_active_turn_behaviors"),
