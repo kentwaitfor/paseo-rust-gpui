@@ -4234,6 +4234,7 @@ dependencies = [
  "paseo-content",
  "paseo-highlight",
  "paseo-ui",
+ "paseo-vim",
  "ratex-font",
  "ratex-layout",
  "ratex-parser",

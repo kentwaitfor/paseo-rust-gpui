@@ -49,7 +49,7 @@ impl Source {
     }
 
     /// The language's view of the text, if there is one in time.
-    fn syntax(&mut self, cx: &App) -> Option<&Syntax> {
+    pub(super) fn syntax(&mut self, cx: &App) -> Option<&Syntax> {
         let text = self.buffer.text().clone();
         if self.coding.of(&text).is_none() && !self.coding.is_slow {
             let until = (self.clock)(cx) + WAIT;
@@ -124,8 +124,7 @@ impl Source {
         };
         let edit = commands::indent_anew(&text, self.buffer.selection(), indent);
         if let Some(edit) = edit {
-            let now = (self.clock)(cx);
-            self.buffer.edit(edit, now);
+            self.edit(edit, cx);
         }
     }
 }

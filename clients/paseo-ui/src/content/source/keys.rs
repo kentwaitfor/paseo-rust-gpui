@@ -21,6 +21,20 @@ pub(super) enum Goal {
     All(Direction),
 }
 
+impl Goal {
+    pub const fn direction(self) -> Direction {
+        match self {
+            Self::Letter(to)
+            | Self::Word(to)
+            | Self::RowEdge(to)
+            | Self::LineEdge(to)
+            | Self::Row(to)
+            | Self::Page(to)
+            | Self::All(to) => to,
+        }
+    }
+}
+
 /// Up to where something is deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Erased {

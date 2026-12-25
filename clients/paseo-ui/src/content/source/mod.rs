@@ -8,21 +8,25 @@ mod input;
 mod keys;
 mod page;
 mod ruler;
+mod vim;
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels,
-    Point, ScrollEvent, SharedString, Size, Task, Window, div, point, px,
+    Point, ScrollEvent, SharedString, Size, Task, Window, WindowTextSystem, div, point, px,
 };
-use paseo_content::source::buffer::{Buffer, Selection};
+use paseo_content::source::buffer::{Buffer, Selection, Step};
 use paseo_content::source::commands::Direction;
 use paseo_content::source::going::Origin;
 use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap};
 use paseo_highlight::Syntax;
+pub use paseo_vim::Mode as VimMode;
+use paseo_vim::{Change, Update};
 
 use super::code::{self, Pieces};
 use super::face::{Face, Fonts};
@@ -116,6 +120,7 @@ pub enum SourceEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Follows {
     Caret,
+    Place(usize),
     /// All of it, if there is room.
     Selection,
 }
@@ -124,6 +129,9 @@ type Clock = Box<dyn Fn(&App) -> Duration>;
 
 struct Laid {
     document: Document,
+    /// What measured it.
+    system: Rc<WindowTextSystem>,
+    scale: f32,
     font: (Face, SharedString),
     fixed: Option<f64>,
     /// What is beside the lines.
@@ -158,9 +166,16 @@ pub struct Source {
     ends_row: bool,
     /// Where the caret wants to be while it goes up and down through shorter rows.
     wanted_x: Option<f64>,
+    /// Which side of its place it is on, if a key said so.
+    side: Option<Direction>,
     /// It has moved and has to be seen.
     follows: Option<Follows>,
     finding: Finding,
+    keys: vim::Keys,
+    /// How high the row for commands is.
+    below: Pixels,
+    /// What was changed since the owner heard of it.
+    steps: Vec<Step>,
     has_focus: bool,
     is_caret_lit: bool,
     blink: Option<Task<()>>,
@@ -203,8 +218,12 @@ impl Source {
             drag: None,
             ends_row: false,
             wanted_x: None,
+            side: None,
             follows: None,
             finding: Finding::default(),
+            keys: vim::Keys::default(),
+            below: px(0.),
+            steps: Vec::new(),
             has_focus: false,
             is_caret_lit: false,
             blink: None,
@@ -271,6 +290,10 @@ impl Source {
             return false;
         }
         let head = self.buffer.selection().head;
+        let change = Change {
+            range: 0..self.text().len(),
+            added: text.to_owned(),
+        };
         self.buffer = Buffer::new(Arc::new(Text::new(text.into())));
         if self.is_editable {
             self.buffer.select(Selection::at(head.min(text.len())));
@@ -283,6 +306,11 @@ impl Source {
         self.wanted_x = None;
         self.finding.count(self.buffer.text());
         self.color(cx);
+        let update = Update {
+            changes: vec![change],
+            selects: true,
+        };
+        self.tell_vim(update, cx);
         cx.notify();
         true
     }
@@ -304,6 +332,7 @@ impl Source {
         self.buffer.select(Selection::at(start));
         self.ends_row = false;
         self.wanted_x = None;
+        self.tell_vim_selected(cx);
         cx.notify();
     }
 
@@ -395,6 +424,8 @@ impl Source {
         document.settle(&mut self.scroll, view, seen, &ruler);
         self.laid = Some(Laid {
             document,
+            system: fonts.system.clone(),
+            scale: fonts.scale,
             font,
             fixed,
             gutter,
@@ -412,9 +443,11 @@ impl Source {
         ruler: &Measure,
     ) {
         let caret = self.spot();
-        let other = match what {
-            Follows::Caret => caret,
-            Follows::Selection => Spot::at(self.buffer.selection().anchor),
+        let [other, caret] = match what {
+            Follows::Caret => [caret; 2],
+            Follows::Place(place) if place != caret.place => [Spot::at(place); 2],
+            Follows::Place(_) => [caret; 2],
+            Follows::Selection => [Spot::at(self.buffer.selection().anchor), caret],
         };
         let (view, width) = (f64::from(room.height), f64::from(room.width));
         let row = document.setting().line_height as f32;
@@ -596,9 +629,15 @@ impl Source {
 
     fn drag_to(&mut self, on: &Range<usize>, spot: Spot, cx: &mut Context<Self>) {
         let Some(drag) = &self.drag else { return };
-        self.buffer.select(drag.selection(on));
+        let selection = drag.selection(on);
+        let has_moved = self.buffer.selection() != selection;
+        self.buffer.select(selection);
         self.ends_row = drag.unit == Unit::Letter && spot.ends_row;
         self.wanted_x = None;
+        self.side = None;
+        if has_moved {
+            self.tell_vim_selected(cx);
+        }
         self.light(cx);
     }
 
@@ -624,6 +663,7 @@ impl Source {
             anchor: 0,
             head: self.text().len(),
         });
+        self.tell_vim_selected(cx);
         cx.notify();
     }
 
@@ -682,18 +722,20 @@ impl Render for Source {
             }
         };
         let (more, less) = (tab(Direction::Ahead), tab(Direction::Back));
-        div()
+        let row = self.vim_row(window, cx);
+        let text = div()
             .named(self.name.clone())
             .role(role)
             .aria_label(self.label.clone())
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .overflow_hidden()
-            .bg(cx.theme().colors.surface0)
             .track_focus(&self.focus)
             .key_context(CONTEXT)
-            .on_action(cx.listener(|source, _: &Copy, _, cx| {
+            .on_action(cx.listener(|source, _: &Copy, window, cx| {
                 if source.is_editable {
-                    source.copy(cx);
+                    source.hear_copy(window, cx);
                 } else if let Some(text) = source.copied() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
@@ -705,7 +747,15 @@ impl Render for Source {
                 less(source, window, cx);
             }))
             .on_key_down(cx.listener(Self::press_key))
-            .child(page::Page::new(cx.entity(), style))
+            .child(page::Page::new(cx.entity(), style));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(cx.theme().colors.surface0)
+            .child(text)
+            .children(row)
     }
 }
 

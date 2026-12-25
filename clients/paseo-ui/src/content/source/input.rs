@@ -88,6 +88,9 @@ impl EntityInputHandler for Source {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.write_vim(text, true, window, cx) {
+            return;
+        }
         let (range, text, now) = (self.meant(range), plain(text), (self.clock)(cx));
         let kind = if self.buffer.composing().is_some() {
             Kind::Composing
@@ -95,8 +98,8 @@ impl EntityInputHandler for Source {
             Kind::Typing
         };
         self.buffer.write(range, &text, kind, now);
-        self.indent_anew(cx);
         self.changed(cx);
+        self.indent_anew(cx);
         window.invalidate_character_coordinates();
     }
 
@@ -108,6 +111,9 @@ impl EntityInputHandler for Source {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.write_vim(text, false, window, cx) {
+            return;
+        }
         let (range, text, now) = (self.meant(range), plain(text), (self.clock)(cx));
         let selected = selected.map(|selected| utf16::range_to(&text, &selected));
         self.buffer.compose(range, &text, selected, now);

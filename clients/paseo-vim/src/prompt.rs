@@ -78,6 +78,18 @@ pub struct Reply {
     pub caret: Option<usize>,
 }
 
+impl Prompt {
+    /// What is before the place to write in. The middle of it is bold.
+    pub fn label(&self) -> [&str; 3] {
+        match &self.asks {
+            Asks::Search(Searching { forward: true, .. }) => ["/", "", ""],
+            Asks::Search(_) => ["?", "", ""],
+            Asks::Command => [":", "", ""],
+            Asks::Replace(replacing) => ["replace with ", &replacing.with, " (y/n/a/q/l)"],
+        }
+    }
+}
+
 impl Reply {
     fn write(value: String, caret: Option<usize>) -> Self {
         let caret = caret.filter(|caret| *caret != 0);

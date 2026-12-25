@@ -47,20 +47,60 @@ const CODE_FAMILIES: [&str; 9] = [
     "JetBrains Mono NL",
 ];
 
+/// What a browser takes for `monospace`. It depends on the system, and GPUI can't ask for it.
+const PLAIN_CODE_FAMILIES: [&str; 6] = [
+    "Menlo",
+    "DejaVu Sans Mono",
+    "Noto Sans Mono",
+    "Courier New",
+    "Courier",
+    "JetBrains Mono NL",
+];
+
+/// What a browser writes with in a field that nobody gave a font.
+const FIELD_FAMILIES: [&str; 2] = ["Arial", "Liberation Sans"];
+
 struct Code(SharedString);
 
 impl Global for Code {}
+
+/// What a page has where Paseo says nothing about the font.
+struct Plain {
+    code: SharedString,
+    field: SharedString,
+}
+
+impl Global for Plain {}
 
 pub(crate) fn init(cx: &mut App) {
     add_files(cx);
     let installed = cx.text_system().all_font_names();
     let family = code_family(&installed).map_or_else(family, SharedString::from);
+    let plain = |families| first(families, &installed).map(SharedString::from);
+    cx.set_global(Plain {
+        code: plain(&PLAIN_CODE_FAMILIES).unwrap_or_else(|| family.clone()),
+        field: plain(&FIELD_FAMILIES).unwrap_or_else(self::family),
+    });
     cx.set_global(Code(family));
 }
 
 fn code_family(installed: &[String]) -> Option<&'static str> {
-    let is_there = |family: &&str| installed.iter().any(|name| name == family);
-    CODE_FAMILIES.into_iter().find(is_there)
+    first(&CODE_FAMILIES, installed)
+}
+
+fn first(families: &[&'static str], installed: &[String]) -> Option<&'static str> {
+    let is_there = |family: &&&str| installed.iter().any(|name| name == *family);
+    families.iter().find(is_there).copied()
+}
+
+/// The family of code where Paseo names none.
+pub(crate) fn plain_code(cx: &App) -> SharedString {
+    cx.global::<Plain>().code.clone()
+}
+
+/// The family of a field where Paseo names none.
+pub(crate) fn plain_field(cx: &App) -> SharedString {
+    cx.global::<Plain>().field.clone()
 }
 
 /// The family of code, whose letters are all equally wide.
@@ -70,8 +110,13 @@ pub fn code(cx: &App) -> SharedString {
 
 /// The height that a browser gives to a line of the interface that asks for none.
 pub fn line_height(size: Pixels, window: &Window) -> Pixels {
+    line_height_in(family(), size, window)
+}
+
+/// The same for text in another family.
+pub(crate) fn line_height_in(family: SharedString, size: Pixels, window: &Window) -> Pixels {
     let texts = window.text_system();
-    let font: Font = font(family());
+    let font: Font = font(family);
     let font = texts.resolve_font(&font);
     let above = texts.ascent(font, size);
     let below = texts.descent(font, size).abs();

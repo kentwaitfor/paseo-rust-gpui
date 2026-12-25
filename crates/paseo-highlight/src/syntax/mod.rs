@@ -3,6 +3,7 @@
 
 mod brackets;
 mod indenting;
+mod parts;
 
 use std::ops::Range;
 
@@ -14,6 +15,7 @@ use crate::stream::Tokens;
 
 pub use brackets::Brackets;
 pub use indenting::{Break, Indent};
+pub use parts::{Element, Part};
 
 /// How much is read before it asks whether to go on.
 const READS_PER_STEP: usize = 200;

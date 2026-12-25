@@ -408,7 +408,11 @@ pub fn picture_after<V: Render + 'static>(
                         ..Keystroke::default()
                     };
                     let write = |_, window: &mut Window, cx: &mut App| {
+                        let up = KeyUpEvent {
+                            keystroke: key.clone(),
+                        };
                         window.dispatch_keystroke(key, cx);
+                        window.dispatch_event(PlatformInput::KeyUp(up), cx);
                     };
                     app.update_window(window.into(), write)
                         .expect("the window is still there");

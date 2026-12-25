@@ -20,6 +20,7 @@ use paseo_files::{Content, Link, Page, Reader, Source as Presentation, Viewer, s
 use paseo_ui::color::Color;
 use paseo_ui::content::{
     Choices, Cursor, Enlarged, Followed, Form, Picture, Press as LinkPress, Source, SourceEvent,
+    VimMode,
 };
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
@@ -142,6 +143,7 @@ pub struct FileView {
     /// The one that was opened last is the first.
     going: Vec<Going>,
     asks_for_line: bool,
+    has_vim_keys: bool,
 }
 
 impl EventEmitter<FileEvent> for FileView {}
@@ -165,6 +167,7 @@ impl FileView {
             wants_find: false,
             going: Vec::new(),
             asks_for_line: false,
+            has_vim_keys: false,
         }
     }
 
@@ -242,6 +245,24 @@ impl FileView {
             }
         }
         cx.notify();
+    }
+
+    /// Turns Vim's keys in the editor on or off, as the settings say.
+    pub fn set_vim_keys(&mut self, is_on: bool, cx: &mut Context<Self>) {
+        if self.has_vim_keys != is_on {
+            self.has_vim_keys = is_on;
+            self.start_vim_keys(cx);
+        }
+    }
+
+    fn start_vim_keys(&self, cx: &mut Context<Self>) {
+        if let Body::Text(Text {
+            source: Some((source, _)),
+            ..
+        }) = &self.body
+        {
+            source.update(cx, |source, cx| source.use_vim(self.has_vim_keys, cx));
+        }
     }
 
     /// Answers [`FileEvent::Wanted`].
@@ -420,6 +441,7 @@ impl FileView {
             self.ask_for_pictures(cx);
             return;
         }
+        let has_vim_keys = self.has_vim_keys && text.source.is_none();
         let (source, _) = text.source.get_or_insert_with(|| {
             let choices = choices.clone();
             let label = "File content";
@@ -457,6 +479,9 @@ impl FileView {
             if source.set_text(lines.as_deref().unwrap_or(&whole), cx) && is_colored {
                 source.color_as(path, cx);
             }
+            if has_vim_keys {
+                source.use_vim(true, cx);
+            }
             if let Some(line) = line {
                 source.show_line(line, cx);
             }
@@ -485,17 +510,19 @@ impl FileView {
         // The original starts another editor each time.
         self.stop_finding(cx);
         self.going.clear();
+        self.start_vim_keys(cx);
         self.fill(cx);
         cx.notify();
     }
 
-    fn cursor(&self, cx: &App) -> Option<Cursor> {
+    /// The editor that is seen.
+    fn editor<'cx>(&self, cx: &'cx App) -> Option<&'cx Source> {
         let Body::Text(text) = &self.body else {
             return None;
         };
         let is_edited = self.presentation() == Presentation::Editable && !self.shows_preview();
         let (source, _) = text.source.as_ref().filter(|_| is_edited)?;
-        Some(source.read(cx).cursor())
+        Some(source.read(cx))
     }
 
     fn bar(&self, text: &Text, window: &Window, cx: &Context<Self>) -> Stateful<gpui::Div> {
@@ -507,7 +534,25 @@ impl FileView {
         let size = about(names::FILE_SIZE, format!("File size {size}"), size);
         let lead = div().flex_1().min_w_0().flex().items_center().gap_2();
         let status = self.status().map(|status| self.saving(status, window, cx));
-        let cursor = self.cursor(cx).map(|Cursor { line, column }| {
+        let editor = self.editor(cx);
+        let mode = editor.and_then(Source::vim_mode).map(|mode| {
+            let mode = match mode {
+                VimMode::Normal => "NORMAL",
+                VimMode::Insert => "INSERT",
+                VimMode::Visual => "VISUAL",
+                VimMode::Replace => "REPLACE",
+            };
+            about(
+                names::FILE_VIM_MODE,
+                format!("Vim mode {mode}"),
+                mode.to_owned(),
+            )
+            .flex_none()
+            .font_family(self.forgotten())
+            .text_color(theme.colors.foreground_muted)
+        });
+        let cursor = editor.map(Source::cursor);
+        let cursor = cursor.map(|Cursor { line, column }| {
             let label = format!("Line {line}, column {column}");
             about(
                 names::FILE_CURSOR,
@@ -546,6 +591,7 @@ impl FileView {
                     .items_center()
                     .gap_2()
                     .children(status.flatten())
+                    .children(mode)
                     .children(cursor),
             )
             .children(views)

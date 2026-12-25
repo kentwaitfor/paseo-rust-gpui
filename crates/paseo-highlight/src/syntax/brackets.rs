@@ -72,7 +72,7 @@ fn partners(kind: &Node, direction: Direction) -> Option<Vec<&str>> {
 
 /// What a letter is part of. A bracket in a text doesn't go with one that is code.
 #[derive(Clone, Copy)]
-enum Kind {
+pub(super) enum Kind {
     Plain,
     Part(&'static Node),
     Token(Option<stream::Kind>),
@@ -107,6 +107,13 @@ impl Syntax {
         })
     }
 
+    /// What the bracket before or after a place goes with, or what is there instead.
+    pub fn beyond_bracket(&self, place: usize, is_ahead: bool) -> Option<Range<usize>> {
+        let direction = if is_ahead { Ahead } else { Back };
+        let other = self.bracket(self.code.unit(place), direction)?.other?;
+        Some(self.code.places(other))
+    }
+
     fn bracket(&self, at: usize, direction: Direction) -> Option<Brackets> {
         if let Structure::Tree(nodes) = &self.structure {
             let inner = nodes.innermost(at, direction.side());
@@ -124,7 +131,7 @@ impl Syntax {
         self.in_text(at, direction)
     }
 
-    fn kind(&self, at: usize, side: Side) -> Kind {
+    pub(super) fn kind(&self, at: usize, side: Side) -> Kind {
         match &self.structure {
             Structure::Plain => Kind::Plain,
             Structure::Tree(nodes) => Kind::Part(nodes.kind(nodes.innermost(at, side))),
