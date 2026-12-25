@@ -14,7 +14,7 @@ use paseo_protocol::{
 use paseo_settings_view::Choices;
 use paseo_setup::{Host, RECORD, Record, Visit};
 use paseo_setup_view::{FirstSetup, SetupEvent, names::SETUP};
-use paseo_ui::shell::Shell;
+use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_ui::toast::{self, Toast};
 
@@ -115,8 +115,9 @@ impl Guide {
                     shell.open_sheet(SETUP, setup, window, cx);
                 });
             }
-            // There is nothing yet in which to choose a folder.
-            SetupEvent::AddProject => {}
+            SetupEvent::AddProject => {
+                let _ = self.shell.update(cx, |_, cx| cx.emit(Asked::AddProject));
+            }
             SetupEvent::UseTools { is_on, visit } => self.use_tools(*is_on, *visit, cx),
             SetupEvent::Completed => {
                 self.storage.write(RECORD, &Record::new(now()).to_text());

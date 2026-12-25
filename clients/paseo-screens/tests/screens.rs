@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Size, Task, px, size};
+use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Point, Size, Task, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
@@ -46,6 +46,9 @@ use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+#[path = "screens/adding.rs"]
+mod adding;
+
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
 const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#;
@@ -59,6 +62,8 @@ struct Asked {
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
+    /// Its answers do not come.
+    is_slow: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
 }
@@ -108,7 +113,13 @@ impl Asked {
             true => Err(Failure::TimedOut("It took too long".into())),
             false => Ok(what),
         };
-        Box::pin(async move { answer })
+        let is_slow = self.is_slow.get();
+        Box::pin(async move {
+            if is_slow {
+                std::future::pending::<()>().await;
+            }
+            answer
+        })
     }
 
     fn answer_later<T: 'static>(&self, answer: T, cx: &gpui::App) -> Task<Result<T, String>> {
@@ -382,6 +393,13 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            projects: paseo_workspaces::adding::Abilities {
+                adds: true,
+                browses: false,
+                clones: true,
+                searches_repositories: true,
+                creates_folders: true,
+            },
             switches_providers: true,
             directory: directory(agents),
             ..Told::default()
@@ -469,6 +487,13 @@ impl App {
     fn written(&mut self) -> String {
         let heard = self.driver.heard(&composer::TEXT).expect("a box");
         heard.value.unwrap_or_default()
+    }
+
+    /// Until sheets have come or gone and searches are over.
+    fn settle(&mut self) {
+        for _ in 0..60 {
+            self.driver.wait(Duration::from_millis(16));
+        }
     }
 
     fn is_there(&mut self, name: &Name) -> bool {
@@ -630,6 +655,22 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
     assert!(!app.is_there(&shell::SIDEBAR));
     assert!(app.is_there(&list::HEADER_TITLE));
     assert!(app.is_there(&names::CHAT_LOADING));
+}
+
+/// The sidebar takes 320 points of the window, and the row of tabs needs 500.
+#[test]
+fn a_narrow_place_beside_the_sidebar_has_the_header_of_a_phone() {
+    let mut app = App::open(size(px(819.), px(800.)));
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.driver.wait(Duration::from_secs(1));
+    assert!(app.is_there(&shell::SIDEBAR));
+    assert!(app.is_there(&list::SWITCHER_BUTTON));
+    assert!(!app.is_there(&list::TABS));
+
+    app.driver.resize(size(px(820.), px(800.)));
+    assert!(!app.is_there(&list::SWITCHER_BUTTON));
+    assert!(app.is_there(&list::TABS));
 }
 
 #[test]
@@ -1371,4 +1412,68 @@ fn a_message_from_the_queue_brings_its_provider_back() {
     app.driver.wait(Duration::from_millis(16));
     assert_eq!(app.written(), "waited");
     assert!(app.is_there(&composer::SWITCH));
+}
+
+const OVER_THE_CHAT: Point<Pixels> = point(px(900.), px(300.));
+
+impl App {
+    fn drag(&mut self, files: Option<Vec<PathBuf>>) {
+        self.driver.drag_files(files.expect("files"), OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+
+    fn drop(&mut self, files: Option<Vec<PathBuf>>) {
+        self.drag(files);
+        self.driver.drop_files(OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn files_dropped_on_a_chat_go_into_its_box() {
+    let files = Files::new("drop", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.drag(files.paths(&["a.csv", "b.png"]));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.driver.press("enter");
+    assert_eq!(
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "the box has the caret"
+    );
+}
+
+#[test]
+fn the_backdrop_goes_with_the_files() {
+    let files = Files::new("leave", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.drag(files.paths(&["a.csv"]));
+    app.driver.move_files(point(px(20.), px(300.)));
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP), "over the sidebar");
+    app.driver.move_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.take_files_away();
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert!(app.asked.take().is_empty());
+}
+
+#[test]
+fn a_box_that_sends_takes_no_files() {
+    let files = Files::new("busy", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.asked.is_slow.set(true);
+    app.drop(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.drag(files.paths(&["a.csv"]));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    assert!(app.asked.take().is_empty());
 }

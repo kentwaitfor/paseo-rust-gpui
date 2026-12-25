@@ -19,6 +19,7 @@ mod push;
 mod refs;
 mod stashes;
 mod status;
+mod turns;
 pub mod wording;
 mod worktrees;
 
@@ -42,6 +43,7 @@ pub use refs::{
 };
 pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
+pub use turns::{Limits, Turn, Turns, Urgency};
 pub use worktrees::Worktree;
 
 const HEADS: &str = "refs/heads/";
