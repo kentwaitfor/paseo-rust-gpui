@@ -1,6 +1,7 @@
 //! What tells this daemon from others: its lasting id in `server-id`, and its keys for connections
 //! through a relay in `daemon-keypair.json`.
 
+use std::fmt;
 use std::io;
 use std::path::Path;
 
@@ -36,8 +37,15 @@ pub fn server_id(home: &Path, chosen: Option<&str>) -> io::Result<String> {
 }
 
 /// The half of the daemon's keys that clients may know, in base64.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PublicKey(pub String);
+
+/// Without the key, because whoever knows it can pair, as with a link.
+impl fmt::Debug for PublicKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PublicKey").finish_non_exhaustive()
+    }
+}
 
 /// Makes the keys if there are none. Like Paseo, it also replaces keys that cannot be read, and
 /// then clients have to pair again.
@@ -103,7 +111,8 @@ mod tests {
     fn keys_stay_the_same_and_only_broken_ones_are_replaced() {
         let folder = files::TestFolder::new();
         let path = folder.0.join("daemon-keypair.json");
-        key_pair(&folder.0).unwrap();
+        let public = key_pair(&folder.0).unwrap();
+        assert_eq!(format!("{public:?}"), "PublicKey { .. }");
         let first = std::fs::read_to_string(&path).unwrap();
         key_pair(&folder.0).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
