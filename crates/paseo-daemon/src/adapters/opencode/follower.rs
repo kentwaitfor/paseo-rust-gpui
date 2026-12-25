@@ -17,7 +17,7 @@ use super::super::child::lock;
 use super::background::Background;
 use super::children::Children;
 use super::http::{Events, Failure};
-use super::talk::{Ending, Talk, Turn, yes};
+use super::talk::{Ending, State, Talk, Turn, yes};
 use super::timeline::{Place, Timeline, Voice};
 use super::wire::{self, End, Event, Kind, Message, ModelRef, Problem, Tokens};
 use super::{catalog, history, metrics};
@@ -278,6 +278,10 @@ impl Follower {
     }
 
     fn hear_words(&mut self, event: &Event, voice: Voice, begins: bool) -> bool {
+        let has_form = |state: &State| state.turn.as_ref().is_some_and(|turn| turn.form);
+        if voice == Voice::Text && has_form(&lock(&self.talk.state)) {
+            return false;
+        }
         let place = place(event, voice);
         if begins {
             self.timeline.begins(place);
@@ -511,9 +515,18 @@ impl Follower {
                 if is_old() {
                     return Ok(false);
                 }
-                Outcome::Completed {
-                    usage: Some(lock(&talk.state).usage()),
-                    metrics: metrics::of_last_turn(&self.history),
+                if turn.form && !self.timeline.has_formed() {
+                    let why = "OpenCode finished without submitting the required structured output";
+                    Outcome::Failed {
+                        error: why.into(),
+                        code: None,
+                        details: None,
+                    }
+                } else {
+                    Outcome::Completed {
+                        usage: Some(lock(&talk.state).usage()),
+                        metrics: metrics::of_last_turn(&self.history),
+                    }
                 }
             }
             ending => {

@@ -11,10 +11,15 @@ use serde_json::json;
 use super::bridge::Tools;
 use super::details;
 use super::history::is_settled;
-use super::wire::{Assistant, Kind, Message, Part, ToolUse};
+use super::wire::{Assistant, Kind, Message, Part, Progress, ToolUse};
 
 /// The user's own name for a message, in what Paseo adds to it.
 pub const CLIENT_ID: &str = "paseoClientMessageId";
+/// The form that the answer to a message must have. Paseo's plugin gives the model a tool for it,
+/// which checks the answer and keeps it with the call.
+pub const FORM: &str = "paseoOutputSchema";
+const FORM_TOOL: &str = "paseo_structured_output";
+const FORMED: &str = "paseoStructuredOutput";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Voice {
@@ -51,11 +56,23 @@ pub struct Timeline {
     /// Answers that can still change.
     answers: IndexMap<String, Shown>,
     settled: HashSet<String>,
-    users: HashSet<String>,
+    /// The user's messages.
+    users: HashMap<String, Asked>,
+    /// The newest of them.
+    last_user: String,
     /// Whether it is over.
     compactions: HashMap<String, bool>,
     /// The tools that the daemon brought.
     tools: Option<Arc<Tools>>,
+}
+
+/// What a message of the user asks for.
+#[derive(Debug, Default)]
+struct Asked {
+    /// The answer must have a form, so what is said besides it does not count.
+    form: bool,
+    /// An answer in this form is there.
+    formed: bool,
 }
 
 /// What was shown of an answer.
@@ -139,6 +156,12 @@ impl Timeline {
         self.answers.values().any(|answer| answer.read)
     }
 
+    /// Whether the newest message of the user has an answer in the form that it asked for.
+    pub fn has_formed(&self) -> bool {
+        let asked = self.users.get(&self.last_user);
+        asked.is_some_and(|asked| asked.formed)
+    }
+
     /// The rows for what is new in these messages.
     pub fn read(&mut self, messages: &[Message]) -> Vec<Step> {
         let mut steps = vec![];
@@ -151,7 +174,13 @@ impl Timeline {
     pub fn read_one(&mut self, message: &Message, steps: &mut Vec<Step>) {
         match &message.kind {
             Kind::User { text, metadata } => {
-                if self.users.insert(message.id.clone()) {
+                self.last_user.clone_from(&message.id);
+                if !self.users.contains_key(&message.id) {
+                    let asked = Asked {
+                        form: metadata.contains_key(FORM),
+                        formed: false,
+                    };
+                    self.users.insert(message.id.clone(), asked);
                     let client = metadata.get(CLIENT_ID).and_then(|id| id.as_str());
                     steps.push(Step::Row(Item::UserMessage {
                         text: text.clone(),
@@ -164,7 +193,10 @@ impl Timeline {
             Kind::Assistant(answer) if !self.settled.contains(&message.id) => {
                 let shown = self.answers.entry(message.id.clone()).or_default();
                 shown.read = true;
-                shown.read(&message.id, answer, self.tools.as_deref(), steps);
+                let mut nothing = Asked::default();
+                let asked = self.users.get_mut(&self.last_user);
+                let asked = asked.unwrap_or(&mut nothing);
+                shown.read(&message.id, answer, self.tools.as_deref(), asked, steps);
                 if is_settled(message) {
                     self.answers.shift_remove(&message.id);
                     self.settled.insert(message.id.clone());
@@ -190,6 +222,7 @@ impl Shown {
         message: &str,
         answer: &Assistant,
         tools: Option<&Tools>,
+        asked: &mut Asked,
         steps: &mut Vec<Step>,
     ) {
         let (mut texts, mut thoughts) = (0, 0);
@@ -197,6 +230,22 @@ impl Shown {
             let (voice, count, text) = match part {
                 Part::Text { text } => (Voice::Text, &mut texts, text),
                 Part::Reasoning { text } => (Voice::Reasoning, &mut thoughts, text),
+                Part::Tool(tool) if tool.name == FORM_TOOL => {
+                    let kept = tool.state.metadata.as_ref();
+                    let answer = kept.and_then(|kept| kept.get(FORMED));
+                    let is_over = tool.state.status == Progress::Completed;
+                    if let Some(answer) = answer
+                        && is_over
+                        && !std::mem::replace(&mut asked.formed, true)
+                        && asked.form
+                    {
+                        steps.push(Step::Row(Item::AssistantMessage {
+                            text: answer.to_string(),
+                            message_id: Some(message.into()),
+                        }));
+                    }
+                    continue;
+                }
                 Part::Tool(tool) => {
                     self.read_tool(at, tool, tools, steps);
                     continue;
@@ -205,6 +254,9 @@ impl Shown {
             };
             let number = *count;
             *count += 1;
+            if asked.form && voice == Voice::Text {
+                continue;
+            }
             let place = Place {
                 message,
                 voice,
@@ -368,6 +420,31 @@ mod tests {
         let last = timeline.read(&answer(tool("completed", "y"), Some(2)));
         assert!(matches!(&last[..], [Step::Row(Item::ToolCall(_))]));
         assert_eq!(timeline.read(&answer(tool("completed", "z"), Some(2))), []);
+    }
+
+    #[test]
+    fn an_answer_in_a_form_replaces_what_is_said_and_is_shown_once() {
+        let tool = |status: &str| {
+            json!({ "type": "tool", "id": "c", "name": FORM_TOOL, "state": {
+                "status": status, "input": {}, "metadata": { FORMED: { "name": "x" } },
+            } })
+        };
+        let says_it = |status: &str| {
+            answer(
+                json!([{ "type": "text", "text": "Hm" }, tool(status)]),
+                None,
+            )
+        };
+        let user = json!([{ "id": "u", "type": "user", "metadata": { FORM: true } }]);
+        let user: Vec<Message> = serde_json::from_value(user).unwrap();
+        let mut timeline = Timeline::default();
+        timeline.read(&user);
+        assert_eq!(timeline.read(&says_it("running")), []);
+        assert!(!timeline.has_formed());
+        let rows = timeline.read(&says_it("completed"));
+        assert_eq!(rows, [Step::Row(says("{\"name\":\"x\"}"))]);
+        assert!(timeline.has_formed());
+        assert_eq!(timeline.read(&says_it("completed")), []);
     }
 
     #[test]

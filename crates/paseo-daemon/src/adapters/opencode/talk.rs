@@ -25,7 +25,7 @@ use super::link::Binding;
 use super::options::{self, AUTO_ACCEPT};
 use super::prompt::{Prepared, prepare};
 use super::requests::{Reply, Requests, dropped};
-use super::timeline::{CLIENT_ID, Step};
+use super::timeline::{CLIENT_ID, FORM, Step};
 use super::wire::{Answer as Data, End, Form, Kind, ModelRef, Permission, Problem, Session};
 use crate::providers::{Changed, Event, ProviderError, Rewound, What, refuse_fixed_options};
 
@@ -85,6 +85,8 @@ pub struct Turn {
     pub accepted: bool,
     /// The end of the turn before, in OpenCode's words.
     pub idle_before: Option<u64>,
+    /// The answer must have a form.
+    pub form: bool,
     /// When it began here.
     pub began: u64,
     /// The user denied a request, which stops the turn.
@@ -283,6 +285,7 @@ impl Talk {
             id,
             accepted: true,
             idle_before: state.session.time.idle,
+            form: false,
             began: 0,
             denied: false,
             interrupted: false,
@@ -329,6 +332,11 @@ impl Talk {
     }
 
     pub async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
+        let is_schema = |form: &Value| form.is_object() || form.is_boolean();
+        if !prompt.form.as_ref().is_none_or(is_schema) {
+            let why = "The form of the answer has to be a JSON schema";
+            return Err(ProviderError(why.into()));
+        }
         {
             let mut state = lock(&self.state);
             if state.out.is_none() {
@@ -342,6 +350,7 @@ impl Talk {
                 id: turn.into(),
                 accepted: false,
                 idle_before: state.session.time.idle,
+                form: prompt.form.is_some(),
                 began: milliseconds(),
                 denied: false,
                 interrupted: false,
@@ -386,6 +395,9 @@ impl Talk {
             }
             Prepared::Prompt(content) => {
                 let mut body = json!({ "metadata": self.name(prompt) });
+                if let Some(form) = &prompt.form {
+                    body["metadata"][FORM] = form.clone();
+                }
                 content.add_to(&mut body);
                 self.ask("/prompt", &body).await?;
             }

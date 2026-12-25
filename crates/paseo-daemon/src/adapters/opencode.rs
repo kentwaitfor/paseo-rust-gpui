@@ -1026,6 +1026,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_turn_without_the_answer_in_the_wanted_form_fails() {
+        let mut scene = Scene::open(json!({})).await;
+        let form = json!({ "type": "object" });
+        let mut prompt = Prompt::from("hello");
+        prompt.form = Some(form.clone());
+        scene.opened.handle.prompt("1", &prompt).await.unwrap();
+        let events = scene.until(is_end).await;
+        assert_eq!(said(&events), "");
+        let end = &events.last().unwrap().what;
+        assert!(matches!(end, What::Ended(Outcome::Failed { error, .. })
+            if error.contains("required structured output")));
+        let path = "POST /api/session/ses_1/prompt";
+        let sent = scene.server.asked_for(path)[0]["metadata"]["paseoOutputSchema"].clone();
+        assert_eq!(sent, form);
+        scene.say("2", "hello").await;
+        assert_eq!(said(&scene.until(is_end).await), "HEARD: hello");
+    }
+
+    #[tokio::test]
     async fn the_user_is_asked_and_the_answer_counts_once() {
         let mut scene = Scene::open(json!({})).await;
         scene.say("1", "RUN").await;
