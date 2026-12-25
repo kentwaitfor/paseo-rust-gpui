@@ -14,6 +14,7 @@ use paseo_protocol::{
 };
 
 use super::actions::act;
+use super::pull_requests::ask_again;
 use super::{Reply, unknown};
 use crate::adapters::git::{self, Merge, NotDone};
 use crate::connections::Daemon;
@@ -64,6 +65,9 @@ async fn pull(daemon: &Arc<Daemon>, request: CheckoutPullRequest) -> CheckoutPul
     let folder = request.cwd.clone();
     let work = async move { git::pull(&folder).await };
     let error = act(daemon, &request.cwd, work).await.err();
+    if error.is_none() {
+        ask_again(daemon, &request.cwd);
+    }
     CheckoutPullResponse {
         r#type: Default::default(),
         payload: CheckoutPullResponsePayload {
@@ -79,6 +83,9 @@ async fn send(daemon: &Arc<Daemon>, request: CheckoutPushRequest) -> CheckoutPus
     let folder = request.cwd.clone();
     let work = async move { git::send(&folder).await };
     let error = act(daemon, &request.cwd, work).await.err();
+    if error.is_none() {
+        ask_again(daemon, &request.cwd);
+    }
     CheckoutPushResponse {
         r#type: Default::default(),
         payload: CheckoutPushResponsePayload {
@@ -99,6 +106,9 @@ async fn merge_from(
     let only_clean = request.require_clean_target != Some(false);
     let work = async move { git::merge_from(&folder, base.as_deref(), only_clean).await };
     let error = act(daemon, &request.cwd, work).await.err();
+    if error.is_none() {
+        ask_again(daemon, &request.cwd);
+    }
     CheckoutMergeFromBaseResponse {
         r#type: Default::default(),
         payload: CheckoutMergeFromBaseResponsePayload {
@@ -145,6 +155,7 @@ async fn try_merge_into(
     };
     let work = async move { git::merge_into(&folder, &base, how).await };
     let place = act(daemon, &request.cwd, work).await?;
+    ask_again(daemon, &place);
     if place != request.cwd {
         daemon.workspaces.read_again(&place).await;
     }
