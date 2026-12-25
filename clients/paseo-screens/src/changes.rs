@@ -2,7 +2,6 @@
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, Subscription, Window};
-use paseo_changes::Comparison;
 use paseo_changes_view::{BranchEvent, Panel, PanelEvent, Preferences, Shows};
 use paseo_client::files::ReadFile;
 use paseo_client::files::folders::{Change, NotChanged};
@@ -133,7 +132,7 @@ impl ChangesPane {
         if can.duplicate_files {
             offers.push(FileAction::Duplicate);
         }
-        if can.discard && comparison == Comparison::Uncommitted {
+        if can.discard {
             offers.push(FileAction::Discard);
         }
         let has_other_offers = self.offers != offers;

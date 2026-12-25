@@ -79,6 +79,8 @@ pub struct Diffs {
     drag: Option<Drag>,
     /// The file whose header the mouse is on.
     active: Option<String>,
+    /// The file that was pressed last. Nobody sees that, but it is told.
+    selected: Option<String>,
     /// Where the scrollbar was taken, and how far the page was scrolled then.
     held: Option<(Pixels, Pixels)>,
     /// The line that the menu was opened on.
@@ -142,6 +144,7 @@ impl Diffs {
             selection: None,
             drag: None,
             active: None,
+            selected: None,
             held: None,
             menu: None,
             notes: None,
@@ -232,6 +235,7 @@ impl Diffs {
         cx.emit(DiffsEvent::Pressed {
             path: path.to_owned(),
         });
+        self.selected = Some(path.to_owned());
         if !self.collapsed.remove(path) {
             self.collapsed.insert(path.to_owned());
         }
@@ -555,6 +559,8 @@ impl Diffs {
                 }
                 let document = self.document().expect("something was hit");
                 let path = document.sections()[section].file.path.clone();
+                self.selected = Some(path.clone());
+                cx.notify();
                 DiffsEvent::HeaderMenu { path, at: window }
             }
             hit => {

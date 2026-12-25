@@ -36,19 +36,26 @@ impl Page {
     }
 
     /// What is pressed to open and close a file. The page draws it, and this is only for the mouse and the keyboard.
-    fn header(&self, at: usize, section: &Section, folds: bool) -> AnyElement {
+    fn header(&self, at: usize, section: &Section, diffs: &Diffs) -> AnyElement {
         let name = diff_header(at);
         let path = section.file.path.clone();
         let header = div()
             .w_full()
             .h(px(header::HEIGHT))
             .named(name.clone())
-            .role(if folds { Role::Button } else { Role::Heading })
+            .role(if diffs.folds {
+                Role::Button
+            } else {
+                Role::Heading
+            })
             .aria_label(Header::label(&section.file));
-        if !folds {
+        if !diffs.folds {
             return header.into_any_element();
         }
-        let header = header.aria_expanded(!section.is_collapsed);
+        let is_selected = diffs.selected.as_ref() == Some(&path);
+        let header = header
+            .aria_expanded(!section.is_collapsed)
+            .aria_selected(is_selected);
         let diffs = self.diffs.clone();
         Control::new(name, header, Ring::Missing)
             .on_click(Box::new(move |_, _, cx| {
@@ -134,7 +141,7 @@ impl Element for Page {
             };
             for at in document.sections_in(seen) {
                 let top = document.header_top(at, diffs.scroll) - diffs.scroll;
-                let header = self.header(at, &document.sections()[at], diffs.folds);
+                let header = self.header(at, &document.sections()[at], diffs);
                 let place = Bounds::new(point(px(0.), px(top as f32)), bounds.size);
                 parts.push((header, place));
             }

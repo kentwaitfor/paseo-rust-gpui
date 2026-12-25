@@ -8,10 +8,10 @@ use std::time::Duration;
 use gpui::{AppContext, Context, Entity, Pixels, Point, Size, px, size};
 use paseo_changes::{Checkout, Diff, Git};
 use paseo_changes_view::{
-    Feedback, Panel, PanelEvent, Place, Recipient, Reviews, Shows, Status, Told, names,
+    Feedback, Panel, PanelEvent, Place, Preferences, Recipient, Reviews, Shows, Status, Told, names,
 };
 use paseo_content::changes::Kind::{Added, Removed};
-use paseo_content::diff::{Body, Change, File, Hunk, Line, Span};
+use paseo_content::diff::{Arrangement, Body, Change, File, Hunk, Line, Span};
 use paseo_ui::content::Choices;
 use paseo_ui::driver::Driver;
 use paseo_ui::file_menu::Offers;
@@ -465,4 +465,161 @@ fn a_phone_writes_in_a_sheet() {
     assert_eq!(person.kept("body"), ["One"]);
     let edit = person.button("edit");
     assert!(person.sees(&edit));
+}
+
+#[test]
+fn the_button_goes_when_the_page_moves() {
+    let mut person = Person::reads(WINDOW);
+    let lines = vec![Arc::new(File {
+        body: Body::Hunks(vec![Hunk {
+            old: Span { start: 0, count: 0 },
+            new: Span {
+                start: 1,
+                count: 120,
+            },
+            lines: (0..120)
+                .map(|at| Line {
+                    kind: Added,
+                    text: format!("line {at}"),
+                    pieces: vec![],
+                })
+                .collect(),
+        }]),
+        ..(*file("a.rs")).clone()
+    })];
+    person.tell(told(lines, &["one"]));
+    let line = person.line();
+    person.driver.move_mouse(line);
+    let button = person.driver.find(&DIFF_COMMENT).expect("a button");
+    assert_eq!(button.size, size(px(22.), px(22.)));
+    let scroll = gpui::ScrollEvent {
+        position: line,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-240.))),
+        ..gpui::ScrollEvent::default()
+    };
+    person.driver.update(|window, cx| {
+        window.dispatch_event(gpui::InputEvent::to_platform_input(scroll), cx);
+    });
+    assert!(!person.sees(&DIFF_COMMENT));
+    // The header stays at the top, over a line.
+    let header = person.driver.find(&diff_header(0)).expect("a header");
+    let below = header.bottom_left() + gpui::point(px(300.), px(20.));
+    for _ in 0..2 {
+        person.driver.move_mouse(below);
+        assert!(person.sees(&DIFF_COMMENT));
+        person.driver.move_mouse(header.center());
+        assert!(!person.sees(&DIFF_COMMENT));
+    }
+}
+
+#[test]
+fn a_comment_is_written_on_the_side_of_its_line() {
+    let mut person = Person::reads(WINDOW);
+    let split = Preferences {
+        arrangement: Arrangement::Split,
+        ..Preferences::default()
+    };
+    let panel = person.panel.clone();
+    person.driver.update(|_, cx| {
+        panel.update(cx, |panel, cx| panel.set_preferences(split, cx));
+    });
+    person.settle();
+    let header = person.driver.find(&diff_header(0)).expect("a header");
+    // Under the row that begins the lines.
+    let line = header.bottom_left() + gpui::point(header.size.width * 0.75, px(18. * 1.5));
+    person.driver.move_mouse(line);
+    person.driver.click(&DIFF_COMMENT);
+    person.settle();
+    let editor = person.driver.find(&names::EDITOR).expect("an editor");
+    assert!(editor.left() >= header.center().x && editor.right() <= header.right());
+}
+
+#[test]
+fn an_unfinished_comment_survives_other_changes_and_sizes() {
+    let mut person = Person::reads(WINDOW);
+    person.start();
+    person.driver.type_text("One");
+    let files = ["a.rs", "b.rs", "c.rs"].map(file).to_vec();
+    person.tell(told(files, &["one"]));
+    assert!(person.sees(&names::EDITOR));
+    person.driver.type_text("Two");
+    let value = |person: &mut Person, name: &Name| person.driver.heard(name)?.value;
+    let written = value(&mut person, &names::EDITOR_INPUT);
+    assert_eq!(written.as_deref(), Some("OneTwo"));
+    person.driver.resize(PHONE);
+    person.settle();
+    person.settle();
+    assert!(!person.sees(&names::EDITOR));
+    let written = value(&mut person, &names::SHEET_INPUT);
+    assert_eq!(written.as_deref(), Some("OneTwo"));
+    person.driver.resize(WINDOW);
+    person.settle();
+    person.settle();
+    assert!(!person.sees(&names::SHEET_FRAME));
+    let written = value(&mut person, &names::EDITOR_INPUT);
+    assert_eq!(written.as_deref(), Some("OneTwo"));
+    person.driver.click(&names::EDITOR_SAVE);
+    person.settle();
+    assert_eq!(person.kept("body"), ["OneTwo"]);
+}
+
+#[test]
+fn a_change_of_what_is_being_sent_stays() {
+    let mut person = Person::reads(WINDOW);
+    person.comment("One");
+    person.sent();
+    person.driver.click(&names::FEEDBACK);
+    let feedback = person.sent().pop().expect("it was sent");
+    let edit = person.button("edit");
+    person.driver.click(&edit);
+    person.settle();
+    person.driver.type_text("Not ");
+    person.was_sent(feedback, Ok(()));
+    assert_eq!(person.kept("body"), [""; 0]);
+    assert!(person.sees(&names::EDITOR));
+    person.driver.press("ctrl-enter");
+    person.settle();
+    assert_eq!(person.kept("body"), ["Not One"]);
+}
+
+#[test]
+fn comments_of_a_file_that_went_away_come_back_with_it() {
+    let mut person = Person::reads(WINDOW);
+    person.comment("One");
+    let edit = person.button("edit");
+    person.tell(told(vec![file("b.rs")], &["one"]));
+    assert!(!person.sees(&edit));
+    // Another one can still be sent, without the first.
+    person.comment("Two");
+    let label = person.label(&names::FEEDBACK);
+    assert_eq!(label.as_deref(), Some("Send feedback (1)"));
+    person.sent();
+    person.driver.click(&names::FEEDBACK);
+    let feedback = person.sent().pop().expect("it was sent");
+    person.was_sent(feedback, Ok(()));
+    assert_eq!(person.kept("body"), ["One"]);
+    person.told(&["one"]);
+    assert!(person.sees(&edit));
+    let label = person.label(&names::FEEDBACK);
+    assert_eq!(label.as_deref(), Some("Send feedback (1)"));
+}
+
+#[test]
+fn the_list_of_agents_works_with_the_keyboard() {
+    let mut person = Person::reads(WINDOW);
+    person.comment("One");
+    person.told(&["one", "two"]);
+    let two = Name::of(names::FEEDBACK_MENU.as_str(), "agent-two");
+    while !person.driver.has_focus(&names::FEEDBACK) {
+        person.driver.press("tab");
+    }
+    for _ in 0..2 {
+        person.driver.press("enter");
+        person.settle();
+        assert!(person.sees(&two));
+        person.driver.press("escape");
+        person.settle();
+        assert!(!person.sees(&two));
+        assert!(person.driver.has_focus(&names::FEEDBACK));
+    }
 }

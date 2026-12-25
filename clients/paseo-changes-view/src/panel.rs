@@ -168,7 +168,8 @@ pub struct Panel {
 impl EventEmitter<PanelEvent> for Panel {}
 
 impl Panel {
-    /// `offers` is what a person can do with a file here.
+    /// `offers` is what a person can do with a file here. What was changed can only be taken back
+    /// where nothing else is shown, so the panel leaves that out of the other comparisons.
     pub fn new(
         shows: Shows,
         look: Choices,
@@ -177,11 +178,12 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Self {
         let layout = Layout::default();
+        let now = offered(&offers, Comparison::default());
         let branches = cx.new(|cx| Branches::new(shows == Shows::Tree, cx));
         let commits = cx.new(|_| CommitList::new(look.mono.clone()));
-        let jump = cx.new(|cx| Jump::new(offers.clone(), window, cx));
+        let jump = cx.new(|cx| Jump::new(now.clone(), window, cx));
         let diffs = cx.new(|cx| Diffs::new(vec![], look, cx));
-        let files = cx.new(|cx| Files::new(offers.clone(), cx));
+        let files = cx.new(|cx| Files::new(now, cx));
         let body = cx.new(|_| Body::new(diffs.clone()));
         let rail = cx.new(|_| {
             let (body, files) = (AnyView::from(body.clone()), AnyView::from(files.clone()));
@@ -380,9 +382,22 @@ impl Panel {
     pub fn set_comparison(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
         if self.comparison != comparison {
             self.comparison = comparison;
+            self.offer(cx);
             self.follow(cx);
             self.say(cx);
         }
+    }
+
+    /// What a person can do may change with the daemon.
+    pub fn set_offers(&mut self, offers: Offers, cx: &mut Context<Self>) {
+        self.offers = offers;
+        self.offer(cx);
+    }
+
+    fn offer(&mut self, cx: &mut Context<Self>) {
+        let now = offered(&self.offers, self.comparison);
+        self.jump.update(cx, |jump, cx| jump.set_offers(&now, cx));
+        self.files.update(cx, |files, _| files.set_offers(now));
     }
 
     pub fn set_preferences(&mut self, preferences: Preferences, cx: &mut Context<Self>) {
@@ -413,15 +428,6 @@ impl Panel {
         });
         self.layout = layout;
         cx.notify();
-    }
-
-    /// What a person can do with a file from now on.
-    pub fn set_offers(&mut self, offers: Offers, cx: &mut Context<Self>) {
-        self.jump
-            .update(cx, |jump, cx| jump.set_offers(offers.clone(), cx));
-        self.files
-            .update(cx, |files, _| files.set_offers(offers.clone()));
-        self.offers = offers;
     }
 
     pub fn set_look(&mut self, look: Choices, cx: &mut Context<Self>) {
@@ -581,7 +587,8 @@ impl Panel {
                 };
                 let row = (&names::header(index), kind(&files[index]));
                 self.header_path.clone_from(path);
-                self.offers.open(&self.header_menu, row, *at, window, cx);
+                let offers = offered(&self.offers, self.comparison);
+                offers.open(&self.header_menu, row, *at, window, cx);
             }
             DiffsEvent::TextMenu { at } => {
                 self.text_menu
@@ -663,6 +670,17 @@ impl Panel {
             .update(cx, |menu, cx| menu.show(options, cx));
         Some(bar)
     }
+}
+
+/// What can be done with the files of a comparison.
+fn offered(offers: &Offers, comparison: Comparison) -> Offers {
+    let mut offers = offers.clone();
+    if comparison != Comparison::Uncommitted {
+        offers
+            .actions
+            .retain(|action| *action != FileAction::Discard);
+    }
+    offers
 }
 
 impl Render for Panel {
