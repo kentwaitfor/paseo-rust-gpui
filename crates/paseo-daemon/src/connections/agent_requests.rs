@@ -60,7 +60,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::creations::{FirstMessage, NewAgent, NewWorkspace, Order, Said};
+use super::creations::{FirstMessage, Location, NewAgent, NewWorkspace, Order, Said};
 use super::describe_agent;
 use super::naming::{self, Namer};
 use super::order::{self, Basis, By, CursorError, Rank, Sorting, Way, Window};
@@ -754,10 +754,18 @@ pub async fn create_workspace(
     }
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
-    let source = match request.source {
-        WorkspaceCreateRequestSource::Directory(source) => Some(source),
-        WorkspaceCreateRequestSource::ManagedDirectory(_) => None,
-        WorkspaceCreateRequestSource::Worktree(_) => return Err("make a worktree"),
+    let (place, project) = match request.source {
+        WorkspaceCreateRequestSource::Directory(source) => {
+            (Location::There(source.path), source.project_id)
+        }
+        WorkspaceCreateRequestSource::ManagedDirectory(_) => (Location::NewFolder, None),
+        WorkspaceCreateRequestSource::Worktree(source) => {
+            let project = source.project_id.clone();
+            (
+                Location::NewWorktree(super::requests::worktree(*source)?),
+                project,
+            )
+        }
     };
     let agent = agent.map(new_agent);
     let first = request.first_agent_context.map(|first| {
@@ -786,11 +794,11 @@ pub async fn create_workspace(
             .unwrap_or_else(|| request.request_id.clone()),
         request: asked,
         workspace: Some(NewWorkspace {
-            path: source.as_ref().map(|source| source.path.clone()),
+            place,
             wishes: Wishes {
                 id: request.workspace_id,
                 title: title.or_else(|| title_from(prompt.as_deref()?)),
-                project: source.and_then(|source| source.project_id),
+                project,
                 metadata: request.metadata.unwrap_or_default().into_iter().collect(),
                 background: request.background,
                 parent: None,
@@ -811,7 +819,7 @@ pub async fn create_workspace(
     let created = daemon.creations.create(daemon.makers(), order, &tell).await;
     let (creation, error, error_code) = match created {
         Ok(at) => (Some(at.clone()), at.error, at.error_code),
-        Err(error) => (None, Some(error.to_string()), Some("unknown".into())),
+        Err(error) => (None, Some(error.to_string()), Some(error.code().into())),
     };
     let made = creation.as_ref();
     let payload = WorkspaceCreateResponsePayload {

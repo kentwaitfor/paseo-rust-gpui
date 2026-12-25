@@ -23,8 +23,11 @@ mod branches;
 mod diffs;
 mod live;
 mod merges;
+mod worktrees;
 
-use super::Reply;
+pub use worktrees::source as worktree;
+
+use super::{Reply, unless_missing};
 use crate::adapters::git::{self, Report};
 use crate::connections::Daemon;
 use crate::connections::outbox::Outbox;
@@ -49,6 +52,17 @@ pub async fn answer(
             SessionOutboundMessage::CheckoutWorktreesListResponse(Box::new(
                 worktrees(daemon, *request).await,
             ))
+        }
+        Request::PaseoWorktreeListRequest(request) => {
+            SessionOutboundMessage::PaseoWorktreeListResponse(Box::new(
+                worktrees::list(daemon, *request).await,
+            ))
+        }
+        Request::CreatePaseoWorktreeRequest(request) => {
+            let made = worktrees::create(daemon, *request).await;
+            let made = made
+                .map(|made| SessionOutboundMessage::CreatePaseoWorktreeResponse(Box::new(made)));
+            return Ok(unless_missing(text, made));
         }
         Request::CheckoutCommitsFileDiffRequest(request) => {
             SessionOutboundMessage::CheckoutCommitsFileDiffResponse(Box::new(
