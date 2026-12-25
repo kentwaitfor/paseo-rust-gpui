@@ -682,6 +682,11 @@ impl Drop for Conversation {
 }
 
 impl Provider for OpenCode {
+    /// For OpenCode, the request may just be over already.
+    fn answered_in_vain(&self, _: &str) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     fn reopens_in_turn(&self) -> bool {
         true
     }

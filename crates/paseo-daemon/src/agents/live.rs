@@ -300,11 +300,11 @@ impl Live {
                 .clone_from(&model);
             agent.config.model = model;
         }
-        let title = agent.session.metadata.get("title").and_then(Value::as_str);
+        let title = agent.title_to_open().map(str::to_owned);
         let opening = Opening {
             agent: agent.id,
             workspace: agent.workspace_id,
-            title: title.map(str::to_owned),
+            title,
             cwd: agent.cwd,
             config: agent.config,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
@@ -1471,7 +1471,11 @@ impl Live {
                 return Err(AgentError::AlreadyAnswered);
             }
             let asked = state.agent.answered(request, &now());
-            let asked = asked.ok_or_else(|| AgentError::NoRequest(request.into()))?;
+            let Some(asked) = asked else {
+                let provider = self.catalogs.provider(&state.agent.provider);
+                let gone = || AgentError::NoRequest(request.into());
+                return Ok(provider.ok_or_else(gone)?.answered_in_vain(request)?);
+            };
             state.answering.insert(request.into(), asked);
         }
         // Clients hear about the answer with the provider's own event.
@@ -1582,7 +1586,7 @@ impl Live {
                 }
                 What::Fact { name, value } => {
                     let mut state = self.state.lock().await;
-                    state.agent.session.facts.insert(name, value);
+                    state.agent.learned(name, value);
                 }
                 What::Measured(metrics) => {
                     let mut state = self.state.lock().await;

@@ -194,6 +194,9 @@ pub struct Session {
     pub native_handle: Option<Value>,
     /// What the provider needs to open the conversation again.
     pub metadata: Map<String, Value>,
+    /// [`Self::metadata`] tells how the conversation was opened. Later changes don't go in, except
+    /// for the name that the provider gives the conversation.
+    pub metadata_fixed: bool,
 }
 
 /// What a provider needs to go back to a conversation. See [`Session`].
@@ -264,6 +267,8 @@ pub struct Agent {
     last_turn: Option<String>,
     background: Option<Vec<Going>>,
     awaited: usize,
+    /// The title in [`Session::metadata`] before the provider put its own there. Not saved.
+    title_before: Option<Value>,
     /// When a helper that the provider started changed last, while one of them works. It is not
     /// saved, because no helper outlives the daemon.
     pub subagents_work_since: Option<String>,
@@ -342,6 +347,7 @@ impl Agent {
             last_turn: None,
             background: None,
             awaited: 0,
+            title_before: None,
             subagents_work_since: None,
             former: vec![],
         }
@@ -402,9 +408,26 @@ impl Agent {
         self.config.model = Some(model);
     }
 
+    /// Notes a fact about the conversation from its provider.
+    pub fn learned(&mut self, name: String, value: Value) {
+        if self.session.metadata_fixed && name == "title" {
+            let before = self.session.metadata.insert(name.clone(), value.clone());
+            self.title_before = self.title_before.take().or(before);
+        }
+        self.session.facts.insert(name, value);
+    }
+
+    /// The title that the provider gets when it opens the conversation again.
+    pub fn title_to_open(&self) -> Option<&str> {
+        let saved = || self.session.metadata.get("title");
+        self.title_before.as_ref().or_else(saved)?.as_str()
+    }
+
     /// Notes a mode that the provider changed to, so that the conversation is opened in it again.
     pub fn changed_mode(&mut self, mode: String) {
-        if let Some(saved) = self.session.metadata.get_mut("modeId") {
+        let fixed = self.session.metadata_fixed;
+        let saved = self.session.metadata.get_mut("modeId");
+        if let Some(saved) = saved.filter(|_| !fixed) {
             *saved = mode.as_str().into();
         }
         self.config.mode = Some(mode.clone());

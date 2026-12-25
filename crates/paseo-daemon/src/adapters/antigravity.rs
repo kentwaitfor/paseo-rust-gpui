@@ -265,6 +265,7 @@ impl Antigravity {
             capabilities: CAPABILITIES,
             settings: state.settings,
             metadata,
+            metadata_fixed: true,
             ..Session::default()
         };
         Ok(Opened {
@@ -432,6 +433,11 @@ impl Asked {
 }
 
 impl Provider for Antigravity {
+    /// Paseo passes the answer on to a plugin, which says nothing about it.
+    fn answered_in_vain(&self, _: &str) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
     fn about(&self) -> About {
         About {
             label: "Antigravity".into(),

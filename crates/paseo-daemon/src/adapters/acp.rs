@@ -294,6 +294,7 @@ impl Acp {
                 id: id.into(),
                 native_handle: Some(id.into()),
                 metadata: metadata.as_object().cloned().unwrap_or_default(),
+                metadata_fixed: true,
                 modes: conversation.offer.modes(),
                 capabilities: Capabilities {
                     mcp_servers: takes_servers,
