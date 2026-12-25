@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::{App, WIDE, agent, from, kept, row};
 
-const ROW: &str = "row";
+pub(crate) const ROW: &str = "row";
 pub(crate) const FRAME: Duration = Duration::from_millis(16);
 
 /// A chat with a message that came with a picture and a file, and an agent that can go back.

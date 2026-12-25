@@ -2,7 +2,9 @@
 
 use paseo_client::chat::Picture;
 use paseo_client::references::{Found, Kind as Referred, Reference};
-use paseo_protocol::{AgentAttachment, UploadedFileAttachment, UploadedFileAttachmentRole};
+use paseo_protocol::{
+    AgentAttachment, AgentAttachmentText, UploadedFileAttachment, UploadedFileAttachmentRole,
+};
 
 use crate::entry::{Entry, Glyph, Kind, Lead, Source, There};
 use crate::sent::{change_request, other};
@@ -18,6 +20,8 @@ pub enum Item {
     Returned(AgentAttachment),
     /// An issue or change request.
     Reference(Found),
+    /// What was said in the chat that this one forks.
+    Chat(AgentAttachmentText),
 }
 
 /// Such as "issue #7".
@@ -67,6 +71,7 @@ impl Item {
                 Referred::Issue => format!("issue:{}", found.number),
                 Referred::ChangeRequest => format!("change_request:{}", found.number),
             },
+            Self::Chat(_) => "chat_history".into(),
         }
     }
 
@@ -75,7 +80,7 @@ impl Item {
         match self {
             Self::Reference(found) => Some(found.reference()),
             Self::Returned(attachment) => Reference::of(attachment),
-            Self::Picture(_) | Self::File(_) => None,
+            Self::Picture(_) | Self::File(_) | Self::Chat(_) => None,
         }
     }
 
@@ -108,6 +113,10 @@ impl Item {
                     remove_label: Some(format!("Remove {name}")),
                     ..other(&found.clone().attachment(), at)
                 };
+            }
+            Self::Chat(chat) => {
+                let entry = other(&AgentAttachment::Text(Box::new(chat.clone())), at);
+                (entry, "Remove chat history attachment")
             }
         };
         Entry {
@@ -149,8 +158,10 @@ impl Basket {
         !self.pending.is_empty()
     }
 
+    /// What was said in another chat stays behind all others.
     pub fn add(&mut self, items: impl IntoIterator<Item = Item>) {
         self.items.extend(items);
+        self.items.sort_by_key(|item| matches!(item, Item::Chat(_)));
     }
 
     /// Takes away the one with this key.
@@ -221,6 +232,7 @@ pub fn split(items: Vec<Item>) -> (Vec<Picture>, Vec<AgentAttachment>) {
             Item::File(file) => others.push(AgentAttachment::UploadedFile(Box::new(file))),
             Item::Returned(attachment) => others.push(attachment),
             Item::Reference(found) => others.push(found.attachment()),
+            Item::Chat(chat) => others.push(AgentAttachment::Text(Box::new(chat))),
         }
     }
     (pictures, others)
@@ -284,6 +296,25 @@ mod tests {
         assert!(basket.is_uploading());
         basket.uploaded(&later);
         assert!(!basket.is_uploading());
+    }
+
+    #[test]
+    fn what_was_said_in_another_chat_comes_last() {
+        let chat = json!({
+            "type": "text", "mimeType": "text/plain", "text": "hi", "title": "Fix it",
+            "contextKind": "chat_history",
+        });
+        let mut basket = Basket::new(vec![Item::Chat(serde_json::from_value(chat).unwrap())]);
+        basket.add([file("a.csv")]);
+        let entry = basket.entries().remove(1);
+        assert_eq!(
+            (&*entry.title, &*entry.label),
+            ("Fix it", "Previous conversation")
+        );
+        let label = entry.remove_label.as_deref();
+        assert_eq!(label, Some("Remove chat history attachment"));
+        basket.remove(&entry.key);
+        assert_eq!(titles(&basket), ["a.csv"]);
     }
 
     #[test]
