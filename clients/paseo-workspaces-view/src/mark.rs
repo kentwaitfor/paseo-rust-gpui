@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Pixels, SharedString, Stateful, Svg, div, px, svg};
+use gpui::{AnyElement, Div, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg};
 use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
@@ -29,18 +29,56 @@ pub(crate) struct Backdrop {
     /// The item, by the name of its group.
     pub(crate) item: SharedString,
     pub(crate) is_selected: bool,
+    is_tab: bool,
 }
 
 impl Backdrop {
-    fn behind(&self, mark: Stateful<Div>, theme: &Theme) -> Stateful<Div> {
-        let selected = theme.colors.surface_sidebar_selected;
-        if self.is_selected {
-            return mark.bg(selected);
+    pub(crate) fn of_item(item: SharedString, is_selected: bool) -> Self {
+        Self {
+            item,
+            is_selected,
+            is_tab: false,
         }
-        let hovered = theme.colors.surface_sidebar_hover;
-        mark.bg(theme.colors.surface_sidebar)
-            .group_hover(self.item.clone(), move |mark| mark.bg(hovered))
-            .group_active(self.item.clone(), move |mark| mark.bg(selected))
+    }
+
+    pub(crate) fn of_tab(item: SharedString, is_selected: bool) -> Self {
+        Self {
+            item,
+            is_selected,
+            is_tab: true,
+        }
+    }
+
+    /// As it is, under a mouse, and pressed or selected. A press does not change a tab.
+    fn colors(&self, theme: &Theme) -> [Color; 3] {
+        let colors = &theme.colors;
+        let [plain, hovered, pressed] = match self.is_tab {
+            true => [colors.surface0, colors.surface_hover, colors.surface_hover],
+            false => [
+                colors.surface_sidebar,
+                colors.surface_sidebar_hover,
+                colors.surface_sidebar_selected,
+            ],
+        };
+        match (self.is_selected, self.is_tab) {
+            (false, _) => [plain, hovered, pressed],
+            (true, false) => [pressed; 3],
+            (true, true) => [colors.surface_selected; 3],
+        }
+    }
+
+    /// `paint` gives the mark a color.
+    fn behind(
+        &self,
+        mark: Stateful<Div>,
+        paint: impl Fn(StyleRefinement, Color) -> StyleRefinement + Copy + 'static,
+        theme: &Theme,
+    ) -> Stateful<Div> {
+        let [plain, hovered, pressed] = self.colors(theme);
+        let mut mark = mark;
+        *mark.style() = paint(mark.style().clone(), plain);
+        mark.group_hover(self.item.clone(), move |mark| paint(mark, hovered))
+            .group_active(self.item.clone(), move |mark| paint(mark, pressed))
     }
 }
 
@@ -267,7 +305,48 @@ fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Op
         .named(names::PROJECT_BADGE)
         .role(gpui::Role::Status)
         .aria_label(state.label());
-    Some(backdrop.behind(badge, theme).into_any_element())
+    Some(
+        backdrop
+            .behind(badge, |mark, color| mark.bg(color), theme)
+            .into_any_element(),
+    )
+}
+
+/// The icon of an agent, with how it is in the corner.
+pub(crate) fn agent(state: Option<State>, icon: Color, backdrop: &Backdrop, theme: &Theme) -> Div {
+    const SIZE: Pixels = px(14.);
+    let hovered = theme.colors.foreground;
+    let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
+    let ring = |drawing: AnyElement, label: &'static str| {
+        let ring = corner(px(5.))
+            .rounded_full()
+            .child(ring_frame().child(drawing));
+        let ring = ring.named(names::TAB_BADGE).role(gpui::Role::Status);
+        backdrop.behind(ring.aria_label(label), |mark, color| mark.bg(color), theme)
+    };
+    let dot = |color: Color| {
+        let dot = corner(px(2.)).size(DOT + px(2.)).rounded_full();
+        let dot = dot.bg(color).border_1().named(names::TAB_BADGE);
+        backdrop.behind(dot, |mark, color| mark.border_color(color), theme)
+    };
+    let badge = state.and_then(|state| {
+        let color = color(state, theme)?;
+        Some(match state {
+            State::Running => ring(RunningRing::new(color).into_any_element(), "Agent running"),
+            State::Waiting => ring(
+                waiting_ring().text_color(color).into_any_element(),
+                "Agent waiting",
+            ),
+            State::NeedsInput => corner(px(3.))
+                .child(alert(Sizing::Pointer, theme))
+                .named(names::TAB_BADGE),
+            State::Failed | State::Attention | State::Done => dot(color),
+        })
+    });
+    let icon = Icon::Bot.draw(SIZE, Sizing::Pointer).text_color(icon);
+    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
+    let place = div().relative().size(SIZE).flex_none();
+    place.child(icon).children(badge)
 }
 
 /// What stands before the name of a state.
