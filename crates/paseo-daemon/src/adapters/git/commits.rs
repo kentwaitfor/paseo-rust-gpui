@@ -1,16 +1,17 @@
-use paseo_core::git::{Commit, Compared, History, Named, OF_BASE, Refs};
+use paseo_core::git::{Commit, Compared, History, Named, OF_BASE, Refs, Update, is_apart};
 
 use super::command::{Failure, run};
+use super::diffs::{Unread, named_commit};
 use super::report::{distance, moving};
-use super::{git, read_refs};
+use super::{git, refs_of_checkout};
 
 /// The commits of a checkout. There are none without a branch.
-pub async fn commits(folder: &str) -> Result<History, Failure> {
+pub async fn commits(folder: &str) -> Result<History, Unread> {
     let Some(branch) = branch(folder).await else {
         return Ok(History::default());
     };
-    let refs = read_refs(folder).await?;
-    let base = compared(folder, &refs, &branch).await;
+    let refs = refs_of_checkout(folder).await?;
+    let base = compared(folder, &refs, &branch).await?;
     let mut history = History::default();
     let mut shared = Some("HEAD".to_owned());
     if let Some(base) = base {
@@ -40,12 +41,39 @@ async fn branch(folder: &str) -> Option<String> {
 }
 
 /// What the commits of a branch are compared with. `None` on the base branch.
-async fn compared(folder: &str, refs: &Refs, branch: &str) -> Option<Named> {
-    let base = refs.base(None)?;
-    if !base.is_apart_from(branch) {
-        return None;
+async fn compared(folder: &str, refs: &Refs, branch: &str) -> Result<Option<Named>, Unread> {
+    if let Some(kept) = refs.kept()
+        && let Ok(Some(from)) = refs.update_from(None)
+    {
+        if !is_apart(kept, branch) {
+            return Ok(None);
+        }
+        let is_branch = matches!(from, Update::Branch(_) | Update::Missing(_));
+        match found(folder, from).await {
+            // The branch can be gone since, or have another name. Only a full name says so for sure.
+            Err(_) if !(is_branch && kept.starts_with("refs/")) => {}
+            base => return base.map(Some),
+        }
     }
-    newest(folder, refs.compared(&base.branch)?).await.ok()
+    let main = refs.base(None).filter(|main| main.is_apart_from(branch));
+    Ok(match main.and_then(|main| refs.compared(&main.branch)) {
+        Some(main) => newest(folder, main).await.ok(),
+        None => None,
+    })
+}
+
+pub(super) async fn found(folder: &str, from: Update) -> Result<Named, Unread> {
+    match from {
+        Update::Branch(branch) => Ok(newest(folder, branch).await?),
+        Update::Missing(name) => Err(Unread::NoBase(name)),
+        Update::Commit(name) => {
+            let reference = named_commit(folder, name).await?;
+            Ok(Named {
+                name: reference.clone(),
+                reference,
+            })
+        }
+    }
 }
 
 /// The local branch, unless the one of `origin` has more commits of its own.

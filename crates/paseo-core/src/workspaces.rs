@@ -31,7 +31,16 @@ pub enum Checkout {
         remote: Option<String>,
         /// The repository's first folder, if this one is an extra worktree of it.
         main_root: Option<String>,
+        /// Paseo made this worktree.
+        ours: Option<Ours>,
     },
+}
+
+/// What is known about a worktree that Paseo made.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ours {
+    /// The full name of what it is compared with. Without one, it is the repository's main branch.
+    pub base: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -515,7 +524,10 @@ impl Workspaces {
                 && one.main_repo_root == placement.main_repo_root
         });
         let is_ours = ours.is_some();
-        let base_branch = ours.and_then(|one| one.base_branch.clone());
+        let base_branch = match folder.checkout {
+            Checkout::Git { ours, .. } => ours.as_ref().and_then(|ours| ours.base.clone()),
+            Checkout::None => None,
+        };
         let name = match placement.branch.clone() {
             Some(branch) => branch,
             None if is_made && *folder.checkout == Checkout::None => "New workspace".into(),
@@ -665,6 +677,7 @@ mod tests {
             branch: Some(branch.into()),
             remote: None,
             main_root: None,
+            ours: None,
         }
     }
 
