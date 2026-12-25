@@ -28,6 +28,8 @@ mod timeline;
 mod wire;
 
 use std::path::PathBuf;
+
+pub use plugin::unpack_first;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 

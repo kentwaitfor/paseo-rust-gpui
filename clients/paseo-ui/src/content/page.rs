@@ -3,15 +3,19 @@
 //! The places are what a browser finds for the original: blocks below each other whose margins
 //! overlap, lines of text, and tables whose columns share the width by what is in them.
 
+use std::cmp::Ordering;
 use std::rc::Rc;
 
-use gpui::{Bounds, Hsla, Pixels, point, px, size};
+use gpui::{Bounds, Hsla, Pixels, black, point, px, size};
 use paseo_content::markdown::Admonition;
+use paseo_content::markdown::copy::Spot;
 
-use super::blocks::{Block, Blocks, Bullet, Content, Copies, Group, Marker, Table, Text};
+use super::blocks::{Block, Blocks, Bullet, Content, Copies, Figure, Group, Marker, Table, Text};
 use super::face::{Face, Fonts};
 use super::passage::{Line, ObjectKind, Passage};
-use super::style::{CELL_PADDING, PICTURE_HEIGHT, TABLE_BORDER, TABLE_RADIUS};
+use super::style::{
+    CELL_PADDING, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER, TABLE_RADIUS, VIDEO_ASPECT,
+};
 
 /// In points, from the corner of the document.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -42,7 +46,8 @@ pub(crate) struct Page {
     /// In the order in which they are painted, all below the text.
     pub shapes: Vec<Placed<Shape>>,
     pub texts: Vec<Placed<SetText>>,
-    pub objects: Vec<Placed<(ObjectKind, Area)>>,
+    pub checkboxes: Vec<Placed<Checkbox>>,
+    pub pictures: Vec<Placed<PlacedPicture>>,
     /// Tables that are wider than the page, by their number.
     pub scrolled: Vec<Scrolled>,
     pub buttons: Vec<Button>,
@@ -114,6 +119,22 @@ pub(crate) struct SetText {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Checkbox {
+    pub area: Area,
+    pub is_checked: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlacedPicture {
+    /// Which figure of the document it is.
+    pub figure: usize,
+    pub area: Area,
+    pub origin: Spot,
+    /// Whether it stands in a line. Then it fills its area, and otherwise only as much of it as its shape allows.
+    pub is_inline: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Scrolled {
     pub area: Area,
     /// How wide everything in it is.
@@ -131,6 +152,7 @@ pub(crate) struct Button {
 pub(crate) fn lay(blocks: &Blocks, width: f32, fonts: &Fonts) -> Page {
     let mut layer = Layer {
         fonts,
+        figures: &blocks.figures,
         page: Page::default(),
         scrolled: None,
     };
@@ -138,11 +160,38 @@ pub(crate) fn lay(blocks: &Blocks, width: f32, fonts: &Fonts) -> Page {
     for block in &blocks.blocks {
         // Only here margins don't overlap.
         let mut flow = Flow { y, margin: 0. };
-        layer.block(block, 0., width, &mut flow);
-        y = flow.y + flow.margin;
+        flow.margin(block.above);
+        layer.content(&block.content, 0., width, &mut flow);
+        flow.settle();
+        y = flow.y + block.below;
     }
     layer.page.height = y;
     layer.page
+}
+
+/// Something in a page that a selection can start or end at, and whether its end is closest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Closest {
+    Letter {
+        text: usize,
+        letter: usize,
+        is_after: bool,
+    },
+    Picture {
+        origin: Spot,
+        is_after: bool,
+    },
+}
+
+/// First how far up or down, and then how far to the side.
+type Distance = (f32, f32);
+
+fn outside(at: f32, start: f32, end: f32) -> f32 {
+    (start - at).max(at - end).max(0.)
+}
+
+fn compared(a: Distance, b: Distance) -> Ordering {
+    a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
 }
 
 impl Page {
@@ -154,9 +203,34 @@ impl Page {
             .unwrap_or_default()
     }
 
-    /// The letter closest to a place: in which text, where in it, and whether its end is closest.
-    pub fn letter_at(&self, x: f32, y: f32, scrolls: &[f32]) -> Option<(usize, usize, bool)> {
-        let outside = |at: f32, start: f32, end: f32| (start - at).max(at - end).max(0.);
+    /// What is closest to a place.
+    pub fn closest(&self, x: f32, y: f32, scrolls: &[f32]) -> Option<Closest> {
+        let letter = self.letter_at(x, y, scrolls);
+        let pictures = self
+            .pictures
+            .iter()
+            .filter(|picture| !picture.item.is_inline);
+        let pictures = pictures.map(|Placed { item, scrolled }| {
+            let area = item.area;
+            let x = x + Self::scroll(scrolls, *scrolled);
+            let bottom = area.y + area.height;
+            let distance = (outside(y, area.y, bottom), outside(x, area.x, area.right()));
+            let is_after = y >= bottom || y >= area.y && x > area.x + area.width / 2.;
+            (distance, item.origin, is_after)
+        });
+        let picture = pictures.min_by(|a, b| compared(a.0, b.0));
+        match (letter, picture) {
+            (Some((of_letter, _)), Some((distance, origin, is_after)))
+                if compared(distance, of_letter).is_lt() =>
+            {
+                Some(Closest::Picture { origin, is_after })
+            }
+            (None, Some((_, origin, is_after))) => Some(Closest::Picture { origin, is_after }),
+            (letter, _) => letter.map(|(_, letter)| letter),
+        }
+    }
+
+    fn letter_at(&self, x: f32, y: f32, scrolls: &[f32]) -> Option<(Distance, Closest)> {
         let texts = self
             .texts
             .iter()
@@ -181,11 +255,8 @@ impl Page {
                 outside(x, left + start, left + end),
             )
         };
-        let (at, text) = texts.min_by(|(_, a), (_, b)| {
-            distance(a)
-                .partial_cmp(&distance(b))
-                .expect("places are numbers")
-        })?;
+        let (at, text) = texts.min_by(|(_, a), (_, b)| compared(distance(a), distance(b)))?;
+        let distance = distance(text);
         let x = x + Self::scroll(scrolls, text.scrolled) - text.item.x;
         let y = y - text.item.y;
         let lines = &text.item.lines;
@@ -194,7 +265,12 @@ impl Page {
             .find(|line| y < line.top + line.height)
             .or(lines.last())?;
         let (letter, is_after) = text.item.passage.letter_at(line, x);
-        Some((at, letter, is_after))
+        let letter = Closest::Letter {
+            text: at,
+            letter,
+            is_after,
+        };
+        Some((distance, letter))
     }
 }
 
@@ -219,6 +295,7 @@ impl Flow {
 
 struct Layer<'f> {
     fonts: &'f Fonts<'f>,
+    figures: &'f [Figure],
     page: Page,
     scrolled: Option<usize>,
 }
@@ -242,7 +319,12 @@ impl Layer<'_> {
 
     fn block(&mut self, block: &Block, x: f32, width: f32, flow: &mut Flow) {
         flow.margin(block.above);
-        match &block.content {
+        self.content(&block.content, x, width, flow);
+        flow.margin(block.below);
+    }
+
+    fn content(&mut self, content: &Content, x: f32, width: f32, flow: &mut Flow) {
+        match content {
             Content::Text(text) => {
                 let y = flow.settle();
                 flow.y += self.text(text, x, y, width);
@@ -266,25 +348,30 @@ impl Layer<'_> {
                 let y = flow.settle();
                 flow.y += self.table(table, x, y, width);
             }
-            Content::Picture(picture) | Content::Video(picture) => {
+            Content::Picture(figure) => {
                 let y = flow.settle();
+                self.picture(*figure, x, y, width);
+                flow.y += PICTURE_HEIGHT;
+            }
+            // GPUI can't play it.
+            Content::Video => {
+                let y = flow.settle();
+                let height = width / VIDEO_ASPECT;
                 let area = Area {
                     x,
                     y,
                     width,
-                    height: PICTURE_HEIGHT,
+                    height,
                 };
-                let object = self.placed((ObjectKind::Picture(*picture), area));
-                self.page.objects.push(object);
-                flow.y += PICTURE_HEIGHT;
+                self.fill(area, black(), Corners::all(PICTURE_RADIUS));
+                flow.y += height;
             }
         }
-        flow.margin(block.below);
     }
 
     fn text(&mut self, text: &Text, x: f32, y: f32, width: f32) -> f32 {
         let lines = text.passage.lines(width, text.setting, self.fonts);
-        let height = lines.last().map_or(0., |line| line.top + line.height);
+        let height = height_of(&lines);
         self.set(&text.passage, lines, text.setting.face, x, y);
         height
     }
@@ -301,8 +388,21 @@ impl Layer<'_> {
                 width: object.width,
                 height: object.height,
             };
-            let object = self.placed((object.kind, area));
-            self.page.objects.push(object);
+            match object.kind {
+                ObjectKind::Checkbox { is_checked } => {
+                    let checkbox = self.placed(Checkbox { area, is_checked });
+                    self.page.checkboxes.push(checkbox);
+                }
+                ObjectKind::Picture(figure) => {
+                    let picture = self.placed(PlacedPicture {
+                        figure,
+                        area,
+                        origin: self.figures[figure].origin,
+                        is_inline: true,
+                    });
+                    self.page.pictures.push(picture);
+                }
+            }
         }
         let space = f32::from(self.fonts.shape(" ", face).width);
         let text = self.placed(SetText {
@@ -321,6 +421,7 @@ impl Layer<'_> {
         let is_box = group.surface.is_some() || group.icon.is_some();
         let edge = group.edge.map_or(0., |(_, width)| width);
         let first_text = self.page.texts.len();
+        let first_picture = self.page.pictures.len();
         // The box is painted below what is in it, but how high it is comes out later.
         let first_shape = self.page.shapes.len();
         let mut inner = *flow;
@@ -334,6 +435,7 @@ impl Layer<'_> {
         if is_box {
             inner.settle();
         }
+        let bottom = inner.y;
         inner.y += padding.bottom;
         *flow = inner;
         let area = Area {
@@ -381,7 +483,10 @@ impl Layer<'_> {
                 let line = text.item.lines.first()?;
                 (!text.item.is_marker).then_some(text.item.y + line.baseline)
             });
-            if let Some(baseline) = line {
+            // Next to a picture it is at the bottom.
+            let has_picture = self.page.pictures.len() > first_picture;
+            let below = has_picture.then_some(bottom + 0.5);
+            if let Some(baseline) = line.or(below) {
                 self.marker(marker, left, baseline);
             }
         }
@@ -432,11 +537,45 @@ impl Layer<'_> {
         }
     }
 
+    /// Sets what is in a cell, and tells how high it is.
+    fn cell<'a>(&self, cell: &'a [Block], width: f32) -> (Vec<Part<'a>>, f32) {
+        let mut height = 0.;
+        let parts = cell.iter().filter_map(|block| match &block.content {
+            Content::Text(text) => {
+                let lines = text.passage.lines(width, text.setting, self.fonts);
+                height += height_of(&lines);
+                Some(Part::Text(text, lines))
+            }
+            Content::Picture(figure) => {
+                height += PICTURE_HEIGHT + block.below;
+                Some(Part::Picture(*figure, block.below))
+            }
+            _ => None,
+        });
+        (parts.collect(), height)
+    }
+
+    fn picture(&mut self, figure: usize, x: f32, y: f32, width: f32) {
+        let area = Area {
+            x,
+            y,
+            width,
+            height: PICTURE_HEIGHT,
+        };
+        let picture = self.placed(PlacedPicture {
+            figure,
+            area,
+            origin: self.figures[figure].origin,
+            is_inline: false,
+        });
+        self.page.pictures.push(picture);
+    }
+
     fn table(&mut self, table: &Table, x: f32, y: f32, width: f32) -> f32 {
         // Neighbors share a border, so that each cell has half of it on each side.
         let half = TABLE_BORDER / 2.;
         let [beside, above] = CELL_PADDING.map(|padding| padding + half);
-        let widths = columns(table, width - 2. * half, 2. * beside);
+        let widths = columns(table, self.figures, width - 2. * half, 2. * beside);
         let inner: f32 = widths.iter().sum();
         let full = inner + 2. * half;
         let outer_scrolled = self.scrolled;
@@ -458,14 +597,9 @@ impl Layer<'_> {
                 .cells
                 .iter()
                 .zip(&widths)
-                .map(|(cell, width)| {
-                    cell.passage
-                        .lines(width - 2. * beside, cell.setting, self.fonts)
-                })
+                .map(|(cell, width)| self.cell(cell, width - 2. * beside))
                 .collect();
-            let height_of =
-                |lines: &Vec<Line>| lines.last().map_or(0., |line| line.top + line.height);
-            let content = set.iter().map(height_of).fold(0., f32::max);
+            let content = set.iter().map(|(_, height)| *height).fold(0., f32::max);
             let height = content + 2. * above;
             surfaces.push((
                 Area {
@@ -477,16 +611,23 @@ impl Layer<'_> {
                 row.surface,
             ));
             let mut left = x + half;
-            for ((cell, lines), width) in row.cells.iter().zip(set).zip(&widths) {
-                let offset = (content - height_of(&lines)) / 2.;
+            for ((parts, height), width) in set.into_iter().zip(&widths) {
+                let offset = (content - height) / 2.;
                 let offset = (offset * self.fonts.scale).floor() / self.fonts.scale;
-                self.set(
-                    &cell.passage,
-                    lines,
-                    cell.setting.face,
-                    left + beside,
-                    top + above + offset,
-                );
+                let (x, mut y) = (left + beside, top + above + offset);
+                for part in parts {
+                    match part {
+                        Part::Text(text, lines) => {
+                            let height = height_of(&lines);
+                            self.set(&text.passage, lines, text.setting.face, x, y);
+                            y += height;
+                        }
+                        Part::Picture(figure, below) => {
+                            self.picture(figure, x, y, width - 2. * beside);
+                            y += PICTURE_HEIGHT + below;
+                        }
+                    }
+                }
                 left += width;
             }
             top += height;
@@ -550,14 +691,32 @@ impl Layer<'_> {
     }
 }
 
+/// What is in a cell of a table.
+enum Part<'a> {
+    Text(&'a Text, Vec<Line>),
+    /// Which figure it is, and the space below it.
+    Picture(usize, f32),
+}
+
+fn height_of(lines: &[Line]) -> f32 {
+    lines.last().map_or(0., |line| line.top + line.height)
+}
+
 /// How wide each column is: what it needs, and a share of the rest.
-fn columns(table: &Table, room: f32, padding: f32) -> Vec<f32> {
+fn columns(table: &Table, figures: &[Figure], room: f32, padding: f32) -> Vec<f32> {
     let mut least = vec![padding; table.columns];
     let mut full = least.clone();
     for row in &table.rows {
         for (at, cell) in row.cells.iter().enumerate().take(table.columns) {
-            least[at] = least[at].max(cell.passage.least_width() + padding);
-            full[at] = full[at].max(cell.passage.full_width() + padding);
+            for block in cell {
+                let (least_width, full_width) = match &block.content {
+                    Content::Text(text) => (text.passage.least_width(), text.passage.full_width()),
+                    Content::Picture(figure) => (0., PICTURE_HEIGHT * figures[*figure].aspect),
+                    _ => continue,
+                };
+                least[at] = least[at].max(least_width + padding);
+                full[at] = full[at].max(full_width + padding);
+            }
         }
     }
     let (least_sum, full_sum): (f32, f32) = (least.iter().sum(), full.iter().sum());

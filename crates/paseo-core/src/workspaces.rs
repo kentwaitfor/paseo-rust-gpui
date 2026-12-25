@@ -569,6 +569,21 @@ impl Workspaces {
         Some(self.projects[index].project_id.clone())
     }
 
+    /// Takes over what Git says about a folder, for every active project and workspace that is
+    /// exactly there.
+    pub fn take_over(&mut self, folder: &Folder, around: &Surroundings) {
+        for index in 0..self.projects.len() {
+            if self.projects[index].archived_at.is_none() {
+                self.follow_project(index, folder, around);
+            }
+        }
+        for workspace in &mut self.workspaces {
+            if workspace.archived_at.is_none() && workspace.cwd == folder.path {
+                workspace.follow(folder.checkout, around.now);
+            }
+        }
+    }
+
     /// Takes over what Git says about a project, if the project is at this folder.
     fn follow_project(&mut self, index: usize, folder: &Folder, around: &Surroundings) {
         let kind = match folder.checkout {
@@ -735,6 +750,46 @@ mod tests {
         let unknown = known.create(&folder, &around, wishes(Some("prj_x")));
         assert_eq!(unknown, Err(CreateError::UnknownProject("prj_x".into())));
         assert_eq!(known.workspaces.len(), 2);
+    }
+
+    #[test]
+    fn a_folder_that_becomes_a_repository_keeps_its_workspace_and_project() {
+        let mut known = Workspaces::default();
+        let before = open(&mut known, "/code/repo", &Checkout::None, 1);
+        let other = open(&mut known, "/code/other", &Checkout::None, 2);
+        let take_over = |known: &mut Workspaces, checkout: &Checkout, now: &str| {
+            let folder = Folder {
+                path: "/code/repo",
+                real_path: "/code/repo",
+                checkout,
+                managed: Managed::Outside,
+            };
+            let around = Surroundings {
+                server_id: "srv",
+                now,
+                random_id: &|| unreachable!("nothing is new"),
+            };
+            known.take_over(&folder, &around);
+        };
+        take_over(&mut known, &git("main"), "later");
+        let project = known
+            .project(before.project_id.as_deref().unwrap())
+            .unwrap();
+        assert_eq!(
+            (project.kind, &*project.updated_at),
+            (ProjectKind::Git, "later")
+        );
+        let after = &known.workspaces[0];
+        assert_eq!(after.workspace_id, before.workspace_id);
+        assert_eq!(after.kind, WorkspaceKind::LocalCheckout);
+        assert_eq!(after.branch.as_deref(), Some("main"));
+        assert_eq!(known.workspaces[1], other);
+
+        let same = known.clone();
+        take_over(&mut known, &git("main"), "much later");
+        assert_eq!(known, same);
+        take_over(&mut known, &Checkout::None, "at last");
+        assert_eq!(known.workspaces[0].kind, WorkspaceKind::Directory);
     }
 
     #[test]

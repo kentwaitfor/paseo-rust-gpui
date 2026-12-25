@@ -25,6 +25,7 @@ const ACTIONS: [string, string, (page: any, message: any) => Promise<void>][] = 
   ["tables", "select", (page, message) => select(message)],
   ["quotes", "select", (page, message) => select(message)],
   ["code", "select", (page, message) => select(message)],
+  ["pictures-in-lists", "select", (page, message) => select(message)],
   ["links", "hover", async (page, message) => {
     await message.getByText("the documentation").hover();
     await page.waitForTimeout(700);
@@ -63,7 +64,7 @@ const texts = Object.fromEntries(
 await withChats(texts, async (open) => {
   for (const theme of values.themes.split(",")) {
     await Promise.all(ACTIONS.map(async ([name, action, act]) => {
-      const page = await open(name, { theme, size: { width: 1440, height: 2400 } });
+      const page = await open(name, { theme, size: { width: 1440, height: 3000 } });
       const text = page.getByTestId("assistant-message").filter({ visible: true }).first().locator(".enrm-text").first();
       const { x, y, width, height } = (await text.boundingBox())!;
       await act(page, text);
