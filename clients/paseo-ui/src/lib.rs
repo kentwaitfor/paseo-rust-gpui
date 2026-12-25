@@ -30,6 +30,7 @@ pub mod metrics;
 pub mod names;
 pub mod overlay;
 pub mod picker;
+pub mod pill;
 pub mod pointer;
 pub mod popover;
 mod popup;

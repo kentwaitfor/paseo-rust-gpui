@@ -6,6 +6,8 @@ pub const WORKSPACE_LOADING: Name = Name::new("workspace-loading");
 pub const CHAT_LOADING: Name = Name::new("agent-history-overlay");
 /// Not in Paseo, where it has none.
 pub const SPINNER: Name = Name::new("loading-spinner");
+pub const SUBAGENT: Name = Name::new("provider-subagent-panel");
+pub const SUBAGENT_UNSUPPORTED: Name = Name::new("provider-subagent-panel-unsupported");
 pub const CHAT_FAILED: Name = Name::new("agent-load-error");
 pub const CHAT_RETRY: Name = Name::new("agent-load-error-retry");
 /// Not in Paseo, where it has none.
