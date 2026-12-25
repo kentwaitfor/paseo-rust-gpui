@@ -31,6 +31,14 @@ const comment = (y: number, text?: string, x = 100) => async (page: any) => {
   await page.keyboard.press("Control+Enter");
   await page.waitForTimeout(300);
 };
+/** Opens the tab of the oldest commit, which has a file. */
+const openCommit = async (page: any) => {
+  await click("commits-section-header")(page);
+  await page.waitForTimeout(700);
+  await page.locator('[data-testid^="commit-row-"]').last().click();
+  await page.waitForTimeout(700);
+  await page.mouse.move(5, 5);
+};
 const LONG = "This is about more than one line of the text, because it goes on and on, and then it is cut.";
 /** One line with two comments, and another one with one. */
 const commented = async (page: any) => {
@@ -62,6 +70,12 @@ const cases: Record<string, (page: any) => Promise<void>> = {
     await click("commits-section-header")(page);
     await page.waitForTimeout(700);
     await page.locator('[data-testid^="commit-row-"]').nth(1).hover();
+  },
+  commit: openCommit,
+  "commit-split": async (page) => {
+    await openCommit(page);
+    await click("commit-diff-toggle-layout")(page);
+    await page.mouse.move(5, 5);
   },
   branches: click("changes-branch-switcher"),
   "branch-tooltip": (page) => seen(page, "changes-branch-switcher").hover(),
@@ -167,6 +181,9 @@ async function keep(client: any, repo: string) {
   writeFileSync(path.join(folder!, "changed.json"), JSON.stringify(diff.files));
   const commits = await client.listCheckoutCommits(repo);
   writeFileSync(path.join(folder!, "commits.json"), JSON.stringify({ cwd: "/", requestId: "", error: null, ...commits }));
+  const { sha, files } = commits.commits.filter((commit: any) => !commit.isOnBase).at(-1);
+  const read = files.map(async (file: any) => (await client.getCommitFileDiff(repo, sha, file.path)).file);
+  writeFileSync(path.join(folder!, "commit.json"), JSON.stringify(await Promise.all(read)));
 }
 
 await withChats({ one: "Hello" }, take, PORT, change, keep);

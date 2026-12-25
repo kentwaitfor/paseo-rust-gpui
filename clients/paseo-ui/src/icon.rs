@@ -99,6 +99,7 @@ pub enum Icon {
     SquareTerminal,
     Summary,
     Terminal,
+    TextAlignJustify,
     TextWrap,
     Trash,
     TriangleAlert,
@@ -215,6 +216,9 @@ impl Icon {
             Self::SquareTerminal => include_str!("../assets/icons/square-terminal.svg"),
             Self::Summary => include_str!("../assets/icons/summary.svg"),
             Self::Terminal => include_str!("../assets/icons/terminal.svg"),
+            Self::TextAlignJustify => {
+                include_str!("../assets/icons/text-align-justify.svg")
+            }
             Self::TextWrap => include_str!("../assets/icons/text-wrap.svg"),
             Self::Trash => include_str!("../assets/icons/trash.svg"),
             Self::TriangleAlert => include_str!("../assets/icons/triangle-alert.svg"),

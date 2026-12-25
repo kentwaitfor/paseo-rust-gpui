@@ -107,6 +107,16 @@ pub const COMMITS_FAILED: Name = Name::new("commits-section-error");
 pub const COMMIT_LIST: Name = Name::new("commits-section-list");
 pub const COMMIT_COUNT: Name = Name::new("commits-section-count");
 
+pub const ONE_COMMIT: Name = Name::new("commit-diff-panel");
+pub const COMMIT_BAR: Name = Name::new("commit-diff-header");
+pub const COMMIT_LAYOUT: Name = Name::new("commit-diff-toggle-layout");
+pub const COMMIT_UNSUPPORTED: Name = Name::new("commit-diff-capability-missing");
+pub const COMMIT_FAILED: Name = Name::new("commit-diff-error");
+pub const COMMIT_LOADING: Name = Name::new("commit-diff-loading");
+pub const COMMIT_EMPTY: Name = Name::new("commit-diff-empty");
+/// Not in Paseo, where it has no name.
+pub const COMMIT_NO_FOLDER: Name = Name::new("commit-diff-no-folder");
+
 pub fn commit(short_sha: &str) -> Name {
     Name::of("commit-row", short_sha)
 }

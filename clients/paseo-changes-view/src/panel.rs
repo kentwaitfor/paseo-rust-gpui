@@ -4,8 +4,8 @@ use std::collections::HashSet;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, ClipboardItem, Context, Div, Entity, EventEmitter, Pixels, SharedString,
-    Stateful, Subscription, Window, div, px, relative,
+    AnyView, App, Context, Div, Entity, EventEmitter, Pixels, SharedString, Stateful, Subscription,
+    Window, div, px, relative,
 };
 use paseo_changes::{Checkout, Commits, Comparison, Diff, Git};
 use paseo_content::diff::Arrangement;
@@ -16,7 +16,7 @@ use paseo_ui::content::{Choices, Diffs, DiffsEvent};
 use paseo_ui::file_menu::{FileAction, Offers, file_menu};
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
-use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
+use paseo_ui::menu::{Menu, MenuEvent};
 use paseo_ui::names::Named;
 use paseo_ui::pointer::sizing;
 use paseo_ui::rail::{Rail, Resized};
@@ -31,6 +31,7 @@ use crate::git_button::GitButton;
 use crate::jump::{self, Jump, JumpEvent};
 use crate::names;
 use crate::reviews::{Attached, Feedback, Place, Recipient, Reviews};
+use crate::text_menu::{self, TextAction};
 use crate::toolbar::{Bar, Choice, Parts, comparison_menu, comparisons, option_menu};
 
 /// What a panel is for.
@@ -140,14 +141,6 @@ pub enum PanelEvent {
     Attached(Option<Attached>),
 }
 
-/// What can be done with the text of the changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TextAction {
-    Copy,
-    CopyLine,
-    SelectAll,
-}
-
 /// It has the color of what it is in.
 pub struct Panel {
     shows: Shows,
@@ -199,7 +192,7 @@ impl Panel {
         let comparisons = cx.new(comparison_menu);
         let options = cx.new(option_menu);
         let header_menu = cx.new(|cx| file_menu(names::header(0), cx));
-        let text_menu = cx.new(|cx| Menu::new(names::TEXT_MENU, Opens::Below, cx));
+        let text_menu = cx.new(text_menu::menu);
         let subscriptions = vec![
             cx.subscribe(&branches, |_, _, event, cx| {
                 cx.emit(PanelEvent::Branch(event.clone()));
@@ -238,11 +231,7 @@ impl Panel {
                     panel.want(*action, path, cx);
                 }
             }),
-            cx.subscribe(&text_menu, |panel, _, event, cx| {
-                if let MenuEvent::Chosen(action) = event {
-                    panel.act_on_text(*action, cx);
-                }
-            }),
+            text_menu::hear(&text_menu, &diffs, cx),
         ];
         Self {
             shows,
@@ -576,20 +565,6 @@ impl Panel {
         });
     }
 
-    fn act_on_text(&mut self, action: TextAction, cx: &mut Context<Self>) {
-        let diffs = self.diffs.read(cx);
-        let copied = match action {
-            TextAction::Copy => diffs.copied(),
-            TextAction::CopyLine => diffs.menu_line(),
-            TextAction::SelectAll => {
-                return self.diffs.update(cx, |diffs, cx| diffs.select_all(cx));
-            }
-        };
-        if let Some(copied) = copied {
-            cx.write_to_clipboard(ClipboardItem::new_string(copied));
-        }
-    }
-
     fn hear_diffs(
         &mut self,
         diffs: &Entity<Diffs>,
@@ -617,21 +592,7 @@ impl Panel {
                 offers.open(&self.header_menu, row, *at, window, cx);
             }
             DiffsEvent::TextMenu { at } => {
-                let shown = diffs.read(cx);
-                let (has_text, has_line) = (shown.copied().is_some(), shown.menu_line().is_some());
-                let copy = Item::new(names::COPY, "Copy", TextAction::Copy);
-                let line = Item::new(names::COPY_LINE, "Copy line", TextAction::CopyLine);
-                let all = Item::new(names::SELECT_ALL, "Select all", TextAction::SelectAll);
-                let entries = vec![
-                    copy.disabled(!has_text).into(),
-                    line.disabled(!has_line).into(),
-                    Entry::Separator,
-                    all.into(),
-                ];
-                self.text_menu.update(cx, |menu, cx| {
-                    menu.show(entries, cx);
-                    menu.open_at(*at, window, cx);
-                });
+                text_menu::open(&self.text_menu, diffs, *at, window, cx);
             }
         }
     }

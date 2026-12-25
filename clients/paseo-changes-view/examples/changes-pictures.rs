@@ -12,10 +12,10 @@ use std::{env, fs};
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Point, Window, div, point, px, size};
 use jiff::Timestamp;
-use paseo_changes::{Checkout, Commits, Diff, Git, Tree, file};
+use paseo_changes::{Checkout, CommitDiff, Commits, Diff, Git, Tree, file};
 use paseo_changes_view::{
-    GitButton, GitButtonStyle, Layout, Panel, Place, Preferences, Recipient, Reviews, Shows,
-    Status, Told,
+    CommitPanel, CommitSays, GitButton, GitButtonStyle, Layout, Panel, Place, Preferences,
+    Recipient, Reviews, Shows, Status, Told,
 };
 use paseo_content::diff::Arrangement;
 use paseo_git_actions::{
@@ -50,6 +50,20 @@ impl Render for Page {
             .bg(cx.theme().colors.surface0)
             .font_family(UI)
             .child(panel)
+    }
+}
+
+/// The tab of a commit where the original has it, between the sidebars.
+struct Tab(Entity<CommitPanel>);
+
+impl Render for Tab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let place = div().absolute().left(px(320.)).right(px(320.));
+        div()
+            .size_full()
+            .bg(cx.theme().colors.surface0)
+            .font_family(UI)
+            .child(place.top(px(72.)).bottom_0().child(self.0.clone()))
     }
 }
 
@@ -164,6 +178,12 @@ fn cases() -> Vec<Case> {
                 Step::Wait(Duration::from_millis(100)),
                 Step::MoveTo(at(1040., 762.)),
             ],
+        ),
+        case("commit", Shows::Changes, vec![]),
+        case(
+            "commit-split",
+            Shows::Changes,
+            vec![Step::Click(at(330., 89.5), 1), away],
         ),
         case("branches", Shows::Tree, click(at(918., 53.5))),
         case(
@@ -295,6 +315,11 @@ fn main() {
         commit.author_date = Timestamp::now().to_string();
     }
     let commits = Commits::from(&commits);
+    let commit = fs::read_to_string(folder.join("commit.json")).expect("a commit");
+    let commit: Vec<CheckoutDiffGetResponsePayloadFilesItem> =
+        serde_json::from_str(&commit).expect("files");
+    let commit = commit.iter().map(|wire| Arc::new(file(wire))).collect();
+    let commit = CommitSays::Commit(CommitDiff::Files(commit));
     let look = Choices {
         ui: UI.into(),
         mono: "Liberation Mono".into(),
@@ -326,6 +351,22 @@ fn main() {
                 true => size(px(390.), px(844.)),
                 false => size(px(1200.), px(800.)),
             };
+            if case.shows == Shows::Changes {
+                picture_after(
+                    &steps,
+                    &folder.join(name),
+                    area,
+                    Preference::Always(theme),
+                    |window, cx| {
+                        Tab(cx.new(|cx| {
+                            let mut panel = CommitPanel::new(look.clone(), window, cx);
+                            panel.tell(commit.clone(), cx);
+                            panel
+                        }))
+                    },
+                );
+                continue;
+            }
             if case.name.starts_with("git") {
                 picture_after(
                     &steps,
