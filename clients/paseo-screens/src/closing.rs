@@ -31,11 +31,11 @@ impl Screens {
         if !can_close(&tabs) {
             return;
         }
-        let losses: Vec<_> = tabs.iter().map(|tab| self.loss(tab)).collect();
+        let losses: Vec<_> = tabs.iter().map(|tab| self.loss(tab, cx)).collect();
         let tabs: Vec<_> = tabs.into_iter().cloned().collect();
         let is_one = closing == Closing::Itself;
         let Some(asked) = closing.question(&losses) else {
-            self.close_now(&key, &tabs, is_one);
+            self.close_now(&key, &tabs, is_one, cx);
             self.show(window, cx);
             return;
         };
@@ -55,7 +55,7 @@ impl Screens {
                     screens.show_closing(cx);
                 }
                 if is_yes {
-                    screens.close_now(&key, &tabs, is_one);
+                    screens.close_now(&key, &tabs, is_one, cx);
                     screens.show(window, cx);
                 }
             });
@@ -63,8 +63,10 @@ impl Screens {
         .detach();
     }
 
-    fn loss(&self, subject: &Subject) -> Loss {
+    fn loss(&self, subject: &Subject, cx: &Context<Self>) -> Loss {
         match subject {
+            Subject::Draft(id) if self.has_written(id, cx) => Loss::Changes,
+            Subject::Draft(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
             Subject::Subagent(_) => Loss::Nothing,
             Subject::Agent(id) => {
@@ -82,13 +84,24 @@ impl Screens {
     }
 
     /// The tabs go at once, whatever the daemon says later.
-    fn close_now(&mut self, key: &WorkspaceKey, closed: &[Subject], is_one: bool) {
+    fn close_now(
+        &mut self,
+        key: &WorkspaceKey,
+        closed: &[Subject],
+        is_one: bool,
+        cx: &mut Context<Self>,
+    ) {
+        for tab in closed {
+            if let Subject::Draft(id) = tab {
+                self.forget_draft(key, id, cx);
+            }
+        }
         if let Some(tabs) = self.tabs.get_mut(key) {
             tabs.close(closed);
         }
         let terminal = |tab: &Subject| match tab {
             Subject::Terminal(id) => Some(id.clone()),
-            Subject::Agent(_) | Subject::Subagent(_) => None,
+            Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
         };
         let terminals: Vec<_> = closed.iter().filter_map(terminal).collect();
         self.close_terminals(key, terminals, is_one);

@@ -2,10 +2,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::future::poll_fn;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use gpui::{
@@ -18,6 +20,7 @@ use paseo_chat::outline::Prompt as Listed;
 use paseo_chat_view::names as chat;
 use paseo_client::chat::{Content, Coverage, Image, Position, Prompt, Reply, Row, Time};
 use paseo_client::chats::{self, Load, OpenChat, ShownChat, Status};
+use paseo_client::creation::NewAgent;
 use paseo_client::directory::{
     Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn,
     Wanted, Workspaces,
@@ -55,7 +58,7 @@ use paseo_ui::theme::Preference;
 
 use paseo_ui::toast::{self, TOAST};
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{HostId, Layouts, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
@@ -89,6 +92,7 @@ struct Asked {
     asked_commands: RefCell<Vec<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
+    started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
 }
@@ -109,8 +113,15 @@ impl Default for Asked {
             asked_commands: RefCell::default(),
             is_slow: Cell::default(),
             refuses: RefCell::default(),
+            started: Rc::default(),
         }
     }
+}
+
+/// What becomes of a new agent.
+enum Started {
+    Waits(Waker),
+    Done(Result<String, Failure>),
 }
 
 /// How long the daemon takes to answer.
@@ -270,6 +281,23 @@ impl Daemon for Asked {
             TerminalInputMessage::Palette(_) => format!("colors {id}"),
             other => panic!("{other:?}"),
         });
+    }
+
+    fn start_agent(&self, new: NewAgent) -> Answer<String> {
+        let text = |text: Option<String>| text.unwrap_or_else(|| "none".into());
+        let (provider, prompt, folder) = (&new.provider, &new.prompt.text, &new.folder);
+        let (workspace, model, mode) = (&new.workspace, text(new.model), text(new.mode));
+        self.note(format!(
+            "start {provider} {model} {mode} in {workspace} {folder}: {prompt}"
+        ));
+        let started = self.started.clone();
+        Box::pin(poll_fn(move |cx| {
+            let waits = Started::Waits(cx.waker().clone());
+            match started.replace(Some(waits)) {
+                Some(Started::Done(result)) => Poll::Ready(result),
+                _ => Poll::Pending,
+            }
+        }))
     }
 
     fn send(
@@ -2106,4 +2134,206 @@ fn messages_are_sent_as_the_user_set_it() {
     app.queue("a", &["one"]);
     app.driver.click(&composer::send_now("one"));
     assert_eq!(app.asked.take(), ["interrupt a one"]);
+}
+
+impl App {
+    /// With an agent in the open workspace, and a provider for others.
+    fn with_provider() -> Self {
+        Self::with_provider_again(&Rc::new(Memory::default()))
+    }
+
+    fn with_provider_again(kept: &Rc<Memory>) -> Self {
+        let mut app = Self::open_again(WIDE, kept);
+        app.tell(vec![agent("a", "one", &json!({}))]);
+        app.driver.click(&row("one"));
+        app.provide();
+        app.asked.take();
+        app
+    }
+
+    fn provide(&mut self) {
+        let model = |id: &str| json!({ "provider": "mock", "id": id, "label": id });
+        let modes = json!([{ "id": "ask", "label": "Ask" }, { "id": "do", "label": "Do" }]);
+        let provider = from(json!({
+            "provider": "mock", "status": "ready", "defaultModeId": "ask", "modes": modes,
+            "models": [model("small"), model("large")],
+        }));
+        let screens = self.screens.clone();
+        self.driver.update(|window, cx| {
+            let all = vec![provider].into();
+            screens.update(cx, |own, cx| own.follow_providers("/", all, window, cx));
+        });
+    }
+
+    /// The only tab for an agent that is not there yet.
+    fn draft(&mut self) -> Subject {
+        let kept = self
+            .driver
+            .update(|_, cx| storage(cx).read(Layouts::NAME))
+            .expect("the tabs are kept");
+        let (_, id) = kept.split_once(r#""draftId":""#).expect("a draft");
+        Subject::Draft(id.split('"').next().expect("its name").into())
+    }
+
+    fn finish(&mut self, result: Result<String, Failure>) {
+        let before = self.asked.started.replace(Some(Started::Done(result)));
+        let Some(Started::Waits(waker)) = before else {
+            panic!("no agent is starting");
+        };
+        waker.wake();
+        self.driver.wait(Duration::ZERO);
+    }
+
+    fn title(&mut self, tab: &Subject) -> String {
+        let heard = self.driver.heard(&list::tab(tab)).expect("a tab");
+        heard.label.unwrap_or_default()
+    }
+}
+
+/// In the chat, before and after the agent is there.
+fn first_prompt(draft: &Subject) -> Name {
+    let Subject::Draft(id) = draft else {
+        panic!("{draft:?} has no agent yet");
+    };
+    chat::prompt(&format!("{id}:initial-message"))
+}
+
+const NEW_AGENT: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-a"
+} else {
+    "ctrl-shift-a"
+};
+
+#[test]
+fn the_first_message_starts_an_agent_in_the_same_tab() {
+    let mut app = App::with_provider();
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::NEW_AGENT);
+    let draft = app.draft();
+    assert_eq!(app.title(&draft), "New Agent");
+    assert!(app.driver.has_focus(&composer::TEXT));
+    assert_eq!(app.asked.take(), ["view nothing"]);
+
+    app.driver.type_text("Hello");
+    app.driver.press("enter");
+    assert_eq!(app.written(), "Hello", "no model is chosen");
+    assert!(app.is_there(&composer::ERROR));
+    app.driver.click(&composer::MODEL);
+    app.driver.click(&composer::model("mock", "large"));
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.asked.take(), ["options of mock"]);
+    app.driver.click(&composer::TEXT);
+    app.driver.press("shift-tab");
+    app.driver.press("enter");
+    let started = "start mock large do in one /: Hello";
+    assert_eq!(app.asked.take(), ["options of mock", started]);
+
+    // The chat shows the message already, and the box takes nothing more.
+    assert_eq!(app.title(&draft), "Hello");
+    assert!(app.is_there(&first_prompt(&draft)));
+    assert!(!app.is_there(&composer::ERROR));
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("More");
+    assert_eq!(app.written(), "");
+
+    // The daemon tells of the agent before it answers.
+    let none = json!({});
+    app.tell(vec![agent("a", "one", &none), agent("new", "one", &none)]);
+    assert!(!app.is_there(&agent_tab("new")));
+    app.finish(Ok("new".into()));
+    assert!(app.is_there(&agent_tab("new")));
+    assert!(!app.is_there(&list::tab(&draft)));
+    assert!(app.is_there(&first_prompt(&draft)), "the chat goes on");
+    assert_eq!(app.asked.take(), ["view new", "keep a new"]);
+    app.load("new", Status::Ready, true);
+    assert!(app.driver.has_focus(&composer::TEXT));
+    app.driver.type_text("More");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send new: More"]);
+}
+
+#[test]
+fn a_message_comes_back_if_no_agent_started() {
+    let mut app = App::with_provider();
+    app.driver.press(NEW_AGENT);
+    let draft = app.draft();
+    app.driver.click(&composer::MODEL);
+    app.driver.click(&composer::model("mock", "small"));
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Hello");
+    app.driver.press("enter");
+    app.finish(Err(Failure::TimedOut("It took too long".into())));
+    assert_eq!(app.written(), "Hello");
+    assert_eq!(app.title(&draft), "New Agent");
+    assert!(app.is_there(&composer::ERROR));
+    assert!(!app.is_there(&first_prompt(&draft)));
+    app.asked.take();
+    app.driver.press("enter");
+    let started = "start mock small ask in one /: Hello";
+    assert_eq!(app.asked.take(), [started], "it has the caret again");
+}
+
+#[test]
+fn an_unfinished_new_agent_is_there_again_after_a_restart() {
+    let kept = Rc::new(Memory::default());
+    let mut app = App::with_provider_again(&kept);
+    app.driver.press(NEW_AGENT);
+    let draft = app.draft();
+    app.driver.click(&composer::MODEL);
+    app.driver.click(&composer::model("mock", "large"));
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Unfinished");
+    app.driver.wait(Duration::from_secs(1));
+
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.provide();
+    assert!(app.is_there(&list::tab(&draft)));
+    assert_eq!(app.written(), "Unfinished");
+    assert_eq!(app.model(), "Select model (large)");
+
+    // The user would lose it.
+    app.driver.hover(&list::tab(&draft));
+    app.driver.click(&list::close_tab(&draft));
+    app.driver.click(&NO);
+    assert!(app.is_there(&list::tab(&draft)));
+    app.driver.hover(&list::tab(&draft));
+    app.driver.click(&list::close_tab(&draft));
+    app.driver.click(&YES);
+    assert!(!app.is_there(&list::tab(&draft)));
+    app.driver.wait(Duration::from_secs(1));
+    let drafts = app.driver.update(|_, cx| storage(cx).read("paseo-drafts"));
+    assert!(!drafts.expect("they are kept").contains("Unfinished"));
+}
+
+#[test]
+fn an_empty_new_agent_closes_at_once() {
+    let mut app = App::with_provider();
+    app.driver.press(NEW_AGENT);
+    let draft = app.draft();
+    app.driver.right_click(&list::tab(&draft));
+    app.driver.click(&list::tab_menu_item(&draft, "close"));
+    assert!(!app.is_there(&YES));
+    assert!(!app.is_there(&list::tab(&draft)));
+    assert!(app.is_there(&agent_tab("a")));
+}
+
+#[test]
+fn an_agent_whose_draft_closed_gets_a_tab_of_its_own() {
+    let mut app = App::with_provider();
+    app.driver.press(NEW_AGENT);
+    let draft = app.draft();
+    app.driver.click(&composer::MODEL);
+    app.driver.click(&composer::model("mock", "small"));
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Hello");
+    app.driver.press("enter");
+    app.driver.hover(&list::tab(&draft));
+    app.driver.click(&list::close_tab(&draft));
+    assert!(!app.is_there(&YES), "the message is on its way");
+    app.finish(Ok("new".into()));
+    assert!(!app.is_there(&agent_tab("new")));
+    let none = json!({});
+    app.tell(vec![agent("a", "one", &none), agent("new", "one", &none)]);
+    assert!(app.is_there(&agent_tab("new")));
 }

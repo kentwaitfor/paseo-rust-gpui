@@ -28,14 +28,14 @@ impl Screens {
         let open = self.tabs.values().flat_map(|tabs| tabs.open());
         open.filter_map(|open| match open {
             Subject::Subagent(key) => Some(key),
-            Subject::Agent(_) | Subject::Terminal(_) => None,
+            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
         })
     }
 
     fn shown_subagent(&self) -> Option<SubagentKey> {
         match self.shown_tab()? {
             Subject::Subagent(key) => Some(key.clone()),
-            Subject::Agent(_) | Subject::Terminal(_) => None,
+            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
         }
     }
 

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use paseo_client::subagents::SubagentKey;
 use serde_json::{Map, Value, json};
 
 use crate::key::WorkspaceKey;
@@ -219,6 +220,12 @@ fn subject(tab: &Value) -> Option<Subject> {
     match target["kind"].as_str()? {
         "agent" => text_of(&target["agentId"]).map(Subject::Agent),
         "terminal" => text_of(&target["terminalId"]).map(Subject::Terminal),
+        "draft" => text_of(&target["draftId"]).map(Subject::Draft),
+        "provider_subagent" => {
+            let agent = text_of(&target["parentAgentId"])?;
+            let id = text_of(&target["subagentId"])?;
+            Some(Subject::Subagent(SubagentKey { agent, id }))
+        }
         _ => None,
     }
 }
@@ -227,6 +234,10 @@ fn target(subject: &Subject) -> Value {
     match subject {
         Subject::Agent(id) => json!({ "kind": "agent", "agentId": id }),
         Subject::Terminal(id) => json!({ "kind": "terminal", "terminalId": id }),
+        Subject::Draft(id) => json!({ "kind": "draft", "draftId": id }),
+        Subject::Subagent(SubagentKey { agent, id }) => {
+            json!({ "kind": "provider_subagent", "parentAgentId": agent, "subagentId": id })
+        }
     }
 }
 
@@ -234,5 +245,11 @@ fn tab_id(subject: &Subject) -> String {
     match subject {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
+        Subject::Draft(id) => id.clone(),
+        Subject::Subagent(SubagentKey { agent, id }) => {
+            let length = |text: &str| text.encode_utf16().count();
+            let (own, parent) = (length(id), length(agent));
+            format!("provider_subagent_{parent}_{agent}_{own}_{id}")
+        }
     }
 }

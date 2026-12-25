@@ -7,6 +7,7 @@ use gpui::{App, Task};
 use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
+use paseo_client::creation::NewAgent;
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
@@ -86,6 +87,8 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
+    /// Starts an agent with its first prompt, and tells its ID.
+    fn start_agent(&self, new: NewAgent) -> Answer<String>;
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
     fn list_terminals(
         &self,

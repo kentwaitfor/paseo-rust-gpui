@@ -16,6 +16,7 @@ use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
 use paseo_client::connection::State;
+use paseo_client::creation::NewAgent;
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
@@ -297,6 +298,11 @@ impl Daemon for Shared {
 
     fn tell_terminal(&self, message: SessionInboundMessage) {
         self.client.tell_now(message);
+    }
+
+    fn start_agent(&self, new: NewAgent) -> Answer<String> {
+        let client = self.client.clone();
+        Box::pin(async move { client.start_agent(new).await.map(|agent| agent.id) })
     }
 
     fn send(
