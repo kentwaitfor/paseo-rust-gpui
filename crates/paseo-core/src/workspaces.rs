@@ -299,6 +299,17 @@ impl Workspaces {
         true
     }
 
+    /// Gives a project a name of its own, or takes that away. `false` if there is no such project.
+    pub fn rename_project(&mut self, id: &str, name: Option<String>, now: &str) -> bool {
+        let mut projects = self.projects.iter_mut();
+        let Some(project) = projects.find(|project| project.project_id == id) else {
+            return false;
+        };
+        project.custom_name = name;
+        project.updated_at = now.into();
+        true
+    }
+
     /// Forgets a project. The records of its workspaces stay.
     pub fn remove_project(&mut self, id: &str) {
         self.projects.retain(|project| project.project_id != id);
@@ -502,7 +513,7 @@ impl Workspaces {
 
     /// The oldest active project of exactly this folder, or a new one. A folder that belongs to
     /// Paseo has none.
-    fn project_at(&mut self, folder: &Folder, around: &Surroundings) -> Option<String> {
+    pub fn project_at(&mut self, folder: &Folder, around: &Surroundings) -> Option<String> {
         if folder.managed != Managed::Outside {
             return None;
         }

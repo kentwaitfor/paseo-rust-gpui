@@ -74,14 +74,19 @@ impl Directory {
         asked: &str,
         change: impl FnOnce(&mut Workspaces, &Folder, &Surroundings) -> Result<String, OpenError>,
     ) -> Result<Entry, OpenError> {
-        let path = self.absolute(asked);
-        let is_folder = tokio::fs::metadata(&path)
-            .await
-            .is_ok_and(|found| found.is_dir());
-        if !is_folder {
-            return Err(OpenError::NotFound(path));
-        }
+        let path = self.existing(asked).await?;
         self.change_at(path, change).await
+    }
+
+    /// The full path of a folder that has to be there.
+    pub(super) async fn existing(&self, asked: &str) -> Result<String, OpenError> {
+        let given = self.without_tilde(asked);
+        let found = tokio::fs::metadata(&given).await;
+        match found.is_ok_and(|found| found.is_dir()) {
+            true => Ok(self.absolute(asked)),
+            // Clients see the path as it was given.
+            false => Err(OpenError::NotFound(given.to_string_lossy().into_owned())),
+        }
     }
 
     /// The same for a folder that may be missing.
@@ -123,7 +128,7 @@ impl Directory {
 
     /// Saves what is known if it changed. The lock is held meanwhile, so that saves cannot overtake
     /// each other.
-    fn save(&self, known: &mut Workspaces, next: Workspaces) -> io::Result<()> {
+    pub(super) fn save(&self, known: &mut Workspaces, next: Workspaces) -> io::Result<()> {
         if next != *known {
             tokio::task::block_in_place(|| self.registry.save(&next))?;
             *known = next;
@@ -273,7 +278,7 @@ impl Directory {
         Ok(())
     }
 
-    fn publish(&self, update: Update) {
+    pub(super) fn publish(&self, update: Update) {
         self.repositories.updates.publish(update);
     }
 

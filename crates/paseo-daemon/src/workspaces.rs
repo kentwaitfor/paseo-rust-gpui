@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 use paseo_core::workspaces::{CreateError, Project, Workspace, Workspaces};
 use tokio::sync::Mutex;
 
+use crate::adapters::files::real_path;
 use crate::adapters::git;
 use crate::adapters::registry::Registry;
 use crate::updates::Updates;
@@ -16,6 +17,7 @@ mod changes;
 mod filter;
 mod lists;
 mod managed;
+mod projects;
 mod repositories;
 
 pub use filter::{Filter, Query};
@@ -57,8 +59,26 @@ pub enum OpenError {
     NeedsNewer,
     #[error("{0}")]
     Create(#[from] CreateError),
+    #[error("Cannot add a Paseo-managed workspace directory as a project")]
+    Managed,
     #[error("Failed to save the workspace: {0}")]
     Save(#[from] io::Error),
+}
+
+/// Makes a path absolute and takes out `.` and `..`. A `~` is a folder of that name here.
+pub fn resolved(path: &Path) -> String {
+    let path = std::path::absolute(Path::new(".").join(path)).unwrap_or_else(|_| path.into());
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => {
+                plain.pop();
+            }
+            Component::CurDir => {}
+            part => plain.push(part),
+        }
+    }
+    plain.to_string_lossy().into_owned()
 }
 
 impl Directory {
@@ -86,6 +106,17 @@ impl Directory {
         &self.home
     }
 
+    /// Puts the user's home in the place of a `~` at the start.
+    fn without_tilde(&self, asked: &str) -> PathBuf {
+        match asked.strip_prefix('~') {
+            Some("") => self.user_home.clone(),
+            Some(rest) if rest.starts_with('/') => {
+                self.user_home.join(rest.trim_start_matches('/'))
+            }
+            _ => asked.into(),
+        }
+    }
+
     /// Makes `~` and relative paths absolute, and takes out `.` and `..`.
     pub fn absolute(&self, asked: &str) -> String {
         self.within(Path::new("."), asked)
@@ -93,30 +124,8 @@ impl Directory {
 
     /// Like `absolute`, for a path that starts at `base`.
     pub fn within(&self, base: &Path, asked: &str) -> String {
-        let path = match asked.strip_prefix('~') {
-            Some("") => self.user_home.clone(),
-            Some(rest) if rest.starts_with('/') => {
-                self.user_home.join(rest.trim_start_matches('/'))
-            }
-            _ => std::path::absolute(base.join(asked)).unwrap_or_else(|_| asked.into()),
-        };
-        let mut plain = PathBuf::new();
-        for part in path.components() {
-            match part {
-                Component::ParentDir => {
-                    plain.pop();
-                }
-                Component::CurDir => {}
-                part => plain.push(part),
-            }
-        }
-        plain.to_string_lossy().into_owned()
+        resolved(&base.join(self.without_tilde(asked)))
     }
-}
-
-fn real_path(path: &str) -> String {
-    let real = std::fs::canonicalize(path);
-    real.map_or_else(|_| path.into(), |real| real.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

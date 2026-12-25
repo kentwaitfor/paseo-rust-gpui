@@ -20,6 +20,7 @@ mod naming;
 mod order;
 mod outbox;
 mod password_requests;
+mod project_requests;
 mod projectless;
 mod provider_requests;
 mod provider_tools;

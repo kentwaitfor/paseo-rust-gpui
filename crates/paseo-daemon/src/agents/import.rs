@@ -160,6 +160,33 @@ impl Agents {
                 limited * 3
             },
         };
+        let mut found = self.search(providers, query, &search).await;
+        let sessions = &mut found.sessions;
+        sessions.retain(|(_, session)| fits(session));
+        let before = sessions.len();
+        sessions
+            .retain(|(provider, session)| !taken.contains(&(provider.clone(), session.id.clone())));
+        found.imported = before - sessions.len();
+        sessions.truncate(limit);
+        found
+    }
+
+    /// The last conversations of these providers, or of all, also those that agents have.
+    pub async fn conversations(&self, providers: Option<&[String]>) -> Found {
+        let search = Search {
+            cwd: None,
+            limit: SEARCHED,
+            scan: SEARCHED,
+        };
+        self.search(providers, None, &search).await
+    }
+
+    async fn search(
+        &self,
+        providers: Option<&[String]>,
+        query: Option<&str>,
+        search: &Search,
+    ) -> Found {
         let known = self.providers();
         let asked = known.iter().filter(|(id, provider)| {
             let wanted = providers.is_none_or(|wanted| wanted.contains(id));
@@ -186,12 +213,6 @@ impl Agents {
         let sessions = &mut found.sessions;
         sessions.sort_by(|(_, a), (_, b)| b.changed_at.cmp(&a.changed_at));
         sessions.truncate(search.limit);
-        sessions.retain(|(_, session)| fits(session));
-        let before = sessions.len();
-        sessions
-            .retain(|(provider, session)| !taken.contains(&(provider.clone(), session.id.clone())));
-        found.imported = before - sessions.len();
-        sessions.truncate(limit);
         found
     }
 

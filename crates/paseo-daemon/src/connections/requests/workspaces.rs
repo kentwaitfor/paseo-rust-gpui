@@ -11,10 +11,12 @@ use paseo_protocol::{
     SessionOutboundMessage,
 };
 
-use super::{Reply, unless_missing};
+use super::{Reply, failed, unless_missing};
 use crate::connections::order::{self, Basis, By, CursorError, Rank, Sorting};
 use crate::connections::outbox::Outbox;
-use crate::connections::{Daemon, agent_requests, describe, lists, workspace_requests};
+use crate::connections::{
+    Daemon, agent_requests, describe, lists, project_requests, workspace_requests,
+};
 use crate::workspaces::{Filter, OpenError, Query};
 
 /// Gives the request back if it is about something else.
@@ -41,6 +43,20 @@ pub async fn answer(
         }
         Request::WorkspaceArchiveInspectRequest(request) => {
             workspace_requests::inspect(daemon, *request).await
+        }
+        Request::ProjectAddRequest(request) => project_requests::add(daemon, *request).await,
+        Request::ProjectCreateDirectoryRequest(request) => {
+            project_requests::make(daemon, *request).await
+        }
+        Request::ProjectRenameRequest(request) => {
+            project_requests::rename(daemon, *request, outbox).await
+        }
+        Request::ProjectSuggestionsRequest(request) => {
+            let suggested = project_requests::suggest(daemon, *request).await;
+            let refused = |error: project_requests::SuggestError| {
+                failed(text, "invalid_since", error.to_string()).into()
+            };
+            return Ok(suggested.map_or_else(refused, Reply::from));
         }
         Request::ProjectRemoveRequest(request) => {
             workspace_requests::remove_project(daemon, *request, outbox).await
