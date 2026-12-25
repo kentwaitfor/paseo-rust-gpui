@@ -5,6 +5,7 @@
 //! and when, and says what to do about it.
 
 pub mod address;
+pub mod chat;
 pub mod connection;
 pub mod directory;
 pub mod frames;
