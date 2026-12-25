@@ -5,6 +5,7 @@ mod agent_making;
 mod agent_requests;
 mod archives;
 mod change_requests;
+mod clearing;
 mod config_requests;
 mod creations;
 mod describe;
@@ -50,6 +51,7 @@ pub mod watching;
 pub mod web_app;
 mod wire;
 mod workspace_requests;
+mod worktree_archives;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
