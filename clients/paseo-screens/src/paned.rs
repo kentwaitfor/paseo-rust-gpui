@@ -15,6 +15,8 @@ use paseo_workspaces_view::{PanesEvent, PanesView, TabsEvent, TabsView};
 use crate::screens::Screens;
 use crate::waiting;
 
+type Retry = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// What is below the row of tabs.
 pub(crate) enum Body {
     Nothing,
@@ -22,7 +24,7 @@ pub(crate) enum Body {
     Loading(Name, &'static str),
     NoFolder,
     /// Why a chat did not load, and what tries it again.
-    Failed(String, Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>),
+    Failed(String, Retry),
 }
 
 /// What a pane shows now.
