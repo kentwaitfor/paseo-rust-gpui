@@ -150,6 +150,9 @@ impl HostStore for Settings {
         agreed: Vec<String>,
         _: &gpui::App,
     ) -> Task<Result<Saved, String>> {
+        if let Some(why) = self.refusal.take() {
+            return Task::ready(Err(why.into()));
+        }
         let mut skills = self.skills.borrow_mut();
         let gone = skills.available.iter().filter(|name| !selection.has(name));
         let gone: Vec<_> = gone.cloned().collect();
