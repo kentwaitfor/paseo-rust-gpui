@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// Opens a chat with an agent whose daemon has these profiles.
-    fn with_profiles(profiles: Value) -> Self {
+    pub(crate) fn with_profiles(profiles: Value) -> Self {
         let mut app = Self::open_chat(Turn::default());
         let provider = |id: &str, model: &str| {
             from(json!({
@@ -25,7 +25,7 @@ impl App {
         app
     }
 
-    fn pick_profile(&mut self, id: &str) {
+    pub(crate) fn pick_profile(&mut self, id: &str) {
         self.driver.click(&composer::MODEL);
         self.driver.click(&composer::RAIL_PROFILES);
         self.driver.click(&composer::profile(id));

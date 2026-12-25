@@ -60,6 +60,12 @@ impl Options {
         }
     }
 
+    /// Starts over with other options. What the daemon told of the same provider stays.
+    pub(crate) fn start_over(&mut self, seed: Values) {
+        self.seed = seed;
+        self.edits.clear();
+    }
+
     pub(crate) fn edits(&self) -> &Values {
         &self.edits
     }

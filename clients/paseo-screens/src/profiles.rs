@@ -28,6 +28,13 @@ pub(crate) struct Profiles {
     providers: Option<Catalog>,
 }
 
+impl Profiles {
+    pub(crate) fn get(&self, id: &str) -> Option<&AgentProfile> {
+        let mut kept = self.kept.iter().flatten();
+        kept.find(|profile| profile.id == id)
+    }
+}
+
 impl Screens {
     /// Takes over which agent profiles the daemon keeps.
     pub fn follow_profiles(
@@ -53,9 +60,11 @@ impl Screens {
         self.refresh_shown_box(window, cx);
     }
 
-    fn refresh_shown_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_shown_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(agent) = self.shown_agent() {
             self.refresh_box(&agent, window, cx);
+        } else if let Some(draft) = self.shown_draft().map(ToOwned::to_owned) {
+            self.show_new_agent(&draft, window, cx);
         }
     }
 
@@ -90,8 +99,7 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut kept = self.profiles.kept.iter().flatten();
-        let Some(profile) = kept.find(|profile| profile.id == id) else {
+        let Some(profile) = self.profiles.get(id) else {
             return;
         };
         let agents = &self.told.directory.agents;
@@ -108,7 +116,7 @@ impl Screens {
     }
 
     /// Makes a profile at once, without a form. A message offers to take it back.
-    fn create_profile(&self, seed: &Seed, window: &Window, cx: &Context<Self>) {
+    pub(crate) fn create_profile(&self, seed: &Seed, window: &Window, cx: &Context<Self>) {
         let id = self.daemon.new_profile_id();
         let profile = seed.profile(id.clone(), self.profiles.providers.as_deref());
         let name = profile.name.clone();
