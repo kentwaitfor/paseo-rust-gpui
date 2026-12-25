@@ -349,6 +349,21 @@ pub fn setup_problem(number: Number) -> Name {
     Name::of(SETUP_PROBLEM.as_str(), number.0)
 }
 
+pub const RECENT: Name = Name::new("workspace-switcher-hud");
+pub const RECENT_BACKDROP: Name = Name::new("workspace-switcher-backdrop");
+pub const RECENT_LIST: Name = Name::new("workspace-switcher-list");
+pub const RECENT_FOOTER: Name = Name::new("workspace-switcher-footer");
+pub const RECENT_NO_PROJECT: Name = Name::new("workspace-switcher-no-project-icon");
+
+pub fn recent_row(key: &WorkspaceKey) -> Name {
+    Name::of("workspace-switcher-row", key)
+}
+
+/// `number` is the key that opens the workspace.
+pub fn recent_key(number: usize) -> Name {
+    Name::of("workspace-switcher-keycap", number)
+}
+
 pub const ADDING: Name = Name::new("add-project-flow");
 pub const ADDING_WAYS: Name = Name::new("add-project-flow-tabs");
 pub const ADDING_EXISTING: Name = Name::new("add-project-flow-tab-existing");
