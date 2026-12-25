@@ -16,23 +16,23 @@ use crate::shortcut::{Keyboard, Shortcut};
 use crate::theme::{ActiveTheme, Theme, radius};
 
 /// What a press does.
-pub(crate) type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// How long the mouse rests on most buttons before their tooltip comes.
-pub(crate) const DELAY: Duration = Duration::from_millis(300);
+pub const DELAY: Duration = Duration::from_millis(300);
 const FADE: Duration = Duration::from_millis(80);
 
 /// What a tooltip says and where.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Tooltip {
-    pub(crate) label: &'static str,
-    pub(crate) shortcut: Option<Shortcut>,
-    pub(crate) side: Side,
-    pub(crate) delay: Duration,
+pub struct Tooltip {
+    pub label: &'static str,
+    pub shortcut: Option<Shortcut>,
+    pub side: Side,
+    pub delay: Duration,
 }
 
 impl Tooltip {
-    pub(crate) const fn new(label: &'static str, side: Side) -> Self {
+    pub const fn new(label: &'static str, side: Side) -> Self {
         Self {
             label,
             shortcut: None,
@@ -41,14 +41,14 @@ impl Tooltip {
         }
     }
 
-    pub(crate) const fn shortcut(self, shortcut: Shortcut) -> Self {
+    pub const fn shortcut(self, shortcut: Shortcut) -> Self {
         Self {
             shortcut: Some(shortcut),
             ..self
         }
     }
 
-    pub(crate) const fn at_once(self) -> Self {
+    pub const fn at_once(self) -> Self {
         Self {
             delay: Duration::ZERO,
             ..self
@@ -58,7 +58,7 @@ impl Tooltip {
 
 /// Where the ring of the keyboard's focus is.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Ring {
+pub enum Ring {
     /// The original forgets it on some.
     Missing,
     /// Along the edge, inside. For what is close to something else.
@@ -193,7 +193,7 @@ impl State {
 
 /// Something to press.
 #[derive(IntoElement)]
-pub(crate) struct Control {
+pub struct Control {
     name: Name,
     button: Stateful<Div>,
     ring: Ring,
@@ -201,7 +201,7 @@ pub(crate) struct Control {
 }
 
 impl Control {
-    pub(crate) const fn new(name: Name, button: Stateful<Div>, ring: Ring) -> Self {
+    pub const fn new(name: Name, button: Stateful<Div>, ring: Ring) -> Self {
         Self {
             name,
             button,
@@ -210,12 +210,12 @@ impl Control {
         }
     }
 
-    pub(crate) fn tooltip(mut self, tooltip: Tooltip) -> Self {
+    pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.tooltip = Some(tooltip);
         self
     }
 
-    pub(crate) fn on_click(mut self, press: Press) -> Self {
+    pub fn on_click(mut self, press: Press) -> Self {
         self.button = self.button.on_click(press);
         self
     }

@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement, KeyBinding,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, ScrollEvent,
-    ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, Window, actions, canvas,
-    div, point, px,
+    AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement,
+    KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
+    ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase, Window,
+    actions, canvas, div, point, px,
 };
 
 use crate::control::Press;
@@ -54,9 +54,20 @@ const HIGHLIGHT_DELAY: Duration = Duration::from_millis(100);
 /// Paseo's app for phones and tablets differs from its web app in a few places.
 const MOBILE_APP: bool = cfg!(target_os = "ios");
 
+/// What fills the main area.
+#[derive(Clone)]
+pub struct Screen {
+    /// Beside the button that opens the sidebar, and as high as the line at the top.
+    pub header: Option<AnyView>,
+    /// Everything below that line.
+    pub body: AnyView,
+}
+
 /// The root of every window. The screens come into it.
 pub struct Shell {
     started: bool,
+    screen: Option<Screen>,
+    workspaces: Option<AnyView>,
     window_buttons_at_left: bool,
     intent: Intent,
     slide: Slide,
@@ -94,6 +105,8 @@ impl Shell {
         window.focus(&focus, cx);
         Self {
             started: false,
+            screen: None,
+            workspaces: None,
             window_buttons_at_left: cfg!(target_os = "macos"),
             intent: Intent {
                 sidebar_open: !MOBILE_APP,
@@ -136,6 +149,19 @@ impl Shell {
     /// Replaces the logo with the screens.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.started = true;
+        cx.notify();
+    }
+
+    /// Fills the main area, in place of what was there.
+    pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.screen = Some(screen);
+        cx.notify();
+    }
+
+    /// Puts the list of workspaces below its title in the sidebar. It scrolls by itself, and on a
+    /// phone it leaves room at its end for [`covered_end_of_list`].
+    pub fn list_workspaces(&mut self, list: AnyView, cx: &mut Context<Self>) {
+        self.workspaces = Some(list);
         cx.notify();
     }
 
@@ -317,7 +343,12 @@ impl Shell {
     }
 
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
-        let content = sidebar::wide(layout, Self::press_toggle(cx), cx.theme());
+        let content = sidebar::wide(
+            layout,
+            self.workspaces.clone(),
+            Self::press_toggle(cx),
+            cx.theme(),
+        );
         div()
             .named(names::SIDEBAR)
             .relative()
@@ -448,9 +479,21 @@ impl Shell {
             } else {
                 0.
             };
-            sidebar::compact(layout, above, !self.intent.touch, close(), theme)
+            sidebar::compact(
+                layout,
+                self.workspaces.clone(),
+                above,
+                !self.intent.touch,
+                close(),
+                theme,
+            )
         } else {
-            sidebar::wide(layout, Self::press_toggle(cx), theme)
+            sidebar::wide(
+                layout,
+                self.workspaces.clone(),
+                Self::press_toggle(cx),
+                theme,
+            )
         };
         div()
             .absolute()
@@ -514,8 +557,15 @@ impl Shell {
             .h_full()
             .flex()
             .items_center()
+            .gap_2()
             .border_b_1()
-            .children(toggle);
+            .children(toggle)
+            .children(
+                self.screen
+                    .as_ref()
+                    .and_then(|screen| screen.header.clone())
+                    .map(|header| div().flex_1().min_w_0().h_full().child(header)),
+            );
         div().child(
             moves_window(div())
                 .named(names::HEADER)
@@ -565,6 +615,16 @@ fn end_momentum(window: &mut Window, cx: &mut App) {
             ..TouchEvent::default()
         };
         window.dispatch_event(PlatformInput::Touch(finger), cx);
+    }
+}
+
+/// How much of the end of the list of workspaces lies below the buttons that float over it.
+pub fn covered_end_of_list(window: &Window) -> Pixels {
+    let viewport = viewport(window);
+    if viewport.is_compact() {
+        px(sidebar::FLOATING_BAR_HEIGHT + viewport.safe_area.bottom)
+    } else {
+        px(0.)
     }
 }
 
@@ -623,7 +683,16 @@ impl Render for Shell {
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .child(self.header(&layout, cx)),
+                        .flex()
+                        .flex_col()
+                        .child(self.header(&layout, cx))
+                        .children(self.screen.as_ref().map(|screen| {
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(screen.body.clone())
+                        })),
                 ),
         )
         .when(covering, |root| {
