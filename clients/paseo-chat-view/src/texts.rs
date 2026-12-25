@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window};
-use paseo_attachments::{Source, There};
+use paseo_attachments::{Source, There, written_out};
 use paseo_attachments_view::Album;
+use paseo_client::chat::Picture as WrittenOut;
 use paseo_content::links::{PicturePlace, picture_place};
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
@@ -119,6 +120,23 @@ impl Lines {
 }
 
 impl EventEmitter<TextsEvent> for Texts {}
+
+/// There is no way yet to load something from the web.
+fn source_of(place: PicturePlace) -> Option<Source> {
+    match place {
+        PicturePlace::File { folder, path } => Some(Source::Daemon(There {
+            folder: Some(folder),
+            path,
+        })),
+        PicturePlace::Address(address) => Some(Source::Here(WrittenOut {
+            bytes: written_out(&address)?.into(),
+            id: address,
+            name: None,
+            // What it is shows in the bytes.
+            mime: String::new(),
+        })),
+    }
+}
 
 impl Texts {
     pub(crate) fn new(album: Entity<Album>, cx: &mut Context<Self>) -> Self {
@@ -251,10 +269,9 @@ impl Texts {
         if waiting.any(|(text, source, _)| text == key && *source == written) {
             return;
         }
-        let picture = match picture_place(&written, None, self.folder.as_deref()) {
-            Some(PicturePlace::File { folder, path }) => {
-                let folder = Some(folder);
-                let source = Source::Daemon(There { folder, path });
+        let place = picture_place(&written, None, self.folder.as_deref());
+        let picture = match place.and_then(source_of) {
+            Some(source) => {
                 let picture = self.album.update(cx, |album, cx| album.ask(&source, cx));
                 if matches!(picture, Picture::Pending) {
                     self.waiting.push((key.clone(), written, source));
@@ -262,8 +279,7 @@ impl Texts {
                 }
                 picture
             }
-            // There is no way yet to load something from the web.
-            Some(PicturePlace::Address(_)) | None => Picture::Unavailable,
+            None => Picture::Unavailable,
         };
         view.update(cx, |view, cx| view.set_picture(&written, picture, cx));
     }
