@@ -55,6 +55,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-composer/src` | Written in Rust after the parts of Paseo's app that decide what its message box does, with their texts |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces, its menu and the sheet for adding a project show, with their texts |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace shows that a chat or a terminal loads, adds a project and changes a workspace, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its menu and its sheet for adding a project, with their texts, sizes and test IDs |
@@ -82,6 +83,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-archive/tests/original-searches.jsonl` | What Paseo's app found in the archives of random hosts and asked them, in 60 random stories recorded from its source |
 | `clients/paseo-text-match/src` | Written in Rust after the way Paseo searches in texts and marks what it found |
 | `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
+| `clients/paseo-command-center/src` | Written in Rust after the part of Paseo's app that decides what its command center lists and what its keys do, with its texts |
+| `clients/paseo-command-center/tests/original-lists.jsonl` | What the command center of Paseo's app listed and marked in 25 random runs recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-hosts-view/src` | Written in Rust after the form of Paseo's app for a direct connection |

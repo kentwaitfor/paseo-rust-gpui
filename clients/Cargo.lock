@@ -4112,8 +4112,11 @@ dependencies = [
  "gpui",
  "paseo-client",
  "paseo-composer",
+ "paseo-git-actions",
  "paseo-protocol",
+ "paseo-references",
  "paseo-ui",
+ "serde_json",
 ]
 
 [[package]]
@@ -4188,6 +4191,15 @@ dependencies = [
  "indexmap",
  "regex",
  "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "paseo-references"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
  "serde_json",
  "url",
 ]
