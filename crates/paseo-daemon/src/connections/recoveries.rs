@@ -17,14 +17,14 @@ use super::Daemon;
 use crate::workspaces::Entry;
 
 /// What it takes to bring a workspace back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Way {
     /// Its folder is still there.
     Unarchive,
     /// Its folder was made by the daemon, and is made again without the files.
     NewFolder,
-    /// Its worktree is gone, and Git can make it again.
-    Worktree,
+    /// Its worktree is gone, and Git can make it again from this repository.
+    Worktree(String),
 }
 
 /// Why a workspace cannot come back.
@@ -74,9 +74,9 @@ pub async fn way(daemon: &Daemon, id: &str) -> Result<(Way, Workspace), Lost> {
         // Older versions did not save where the repository is.
         let project = entry.project.map(|project| project.root_path);
         let source = workspace.main_repo_root.clone().or(project);
-        match source.is_some_and(|source| Path::new(&source).is_dir()) {
-            true => Way::Worktree,
-            false => return Err(Lost::Repository),
+        match source.filter(|source| Path::new(source).is_dir()) {
+            Some(source) => Way::Worktree(source),
+            None => return Err(Lost::Repository),
         }
     };
     Ok((way, workspace))
@@ -84,8 +84,7 @@ pub async fn way(daemon: &Daemon, id: &str) -> Result<(Way, Workspace), Lost> {
 
 /// The branch that a workspace was on. `None` if it was on none.
 fn branch(workspace: &Workspace) -> Option<String> {
-    let head = workspace.extra.get("head").and_then(|head| head.as_str());
-    match head.filter(|head| !head.is_empty()) {
+    match workspace.head() {
         Some(head) => head.strip_prefix("refs/heads/").map(str::to_owned),
         None => workspace.branch.clone().filter(|name| !name.is_empty()),
     }
@@ -102,7 +101,7 @@ pub async fn inspect(daemon: &Daemon, request: WorkspaceRecoveryInspectRequest) 
                 action: match way {
                     Way::Unarchive => "unarchive",
                     Way::NewFolder => "recreate_directory",
-                    Way::Worktree => "restore",
+                    Way::Worktree(_) => "restore",
                 }
                 .into(),
                 // A new folder is empty, so no branch comes back.
@@ -141,11 +140,16 @@ pub async fn with_agents(daemon: &Daemon, opened: Entry) -> Entry {
     if let Some(since) = &opened.back_since {
         let id = &opened.workspace.workspace_id;
         daemon.agents.unarchive_all(id, since, true).await;
+        daemon.workspaces.is_back(id);
     }
     opened
 }
 
 async fn bring_back_now(daemon: &Daemon, id: &str) -> Result<(), String> {
+    let found = daemon.workspaces.find(id).await;
+    let found = found.ok_or_else(|| Lost::Workspace.to_string())?;
+    // Somebody may still delete the worktree.
+    let _turn = daemon.workspaces.turn(&found.workspace).await;
     let (way, workspace) = way(daemon, id).await.map_err(|lost| lost.to_string())?;
     match way {
         Way::Unarchive => {}
@@ -153,12 +157,15 @@ async fn bring_back_now(daemon: &Daemon, id: &str) -> Result<(), String> {
             let made = tokio::fs::create_dir_all(&workspace.cwd).await;
             made.map_err(|error| error.to_string())?;
         }
-        // This needs what makes worktrees. The rest of this function then works for it too.
-        Way::Worktree => return Err("This daemon cannot make a worktree again yet.".into()),
+        Way::Worktree(source) => {
+            let made = daemon.workspaces.make_again(&workspace, &source).await;
+            made.map_err(|error| error.to_string())?;
+        }
     }
     let back = daemon.workspaces.bring_back(id).await;
     if let Some(since) = back.map_err(|error| error.to_string())? {
         daemon.agents.unarchive_all(id, &since, true).await;
+        daemon.workspaces.is_back(id);
     }
     Ok(())
 }
@@ -192,7 +199,9 @@ pub async fn undo(daemon: &Arc<Daemon>, request: WorkspaceArchiveUndoRequest) ->
             }
             // It stopped before the workspace was away, but its agents may be.
             if let Some(since) = since {
+                this.workspaces.returns(&id);
                 this.agents.unarchive_all(&id, &since, false).await;
+                this.workspaces.is_back(&id);
             }
             Ok(())
         });

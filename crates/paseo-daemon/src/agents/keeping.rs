@@ -116,15 +116,25 @@ impl Agents {
     }
 
     /// Archives everything that works in a workspace, internal agents too.
-    pub async fn archive_all(&self, workspace: &str, at: &str) {
+    pub async fn archive_all(&self, workspace: &str, at: &str) -> Vec<String> {
         let agents = self.also_internal().await.into_iter();
         let here = agents.filter(|agent| {
             agent.archived_at.is_none() && agent.workspace_id.as_deref() == Some(workspace)
         });
-        let archived = here.map(|agent| async move { self.archive_at(&agent.id, at, None).await });
-        for error in join_all(archived).await.into_iter().filter_map(Result::err) {
-            tracing::warn!(%error, workspace, "an agent was not archived with its workspace");
+        let archived = here.map(|agent| async move {
+            let archived = self.archive_at(&agent.id, at, None).await;
+            archived.map(|_| agent.id)
+        });
+        let mut ids = vec![];
+        for archived in join_all(archived).await {
+            match archived {
+                Ok(id) => ids.push(id),
+                Err(error) => {
+                    tracing::warn!(%error, workspace, "an agent was not archived with its workspace");
+                }
+            }
         }
+        ids
     }
 
     async fn archive_at(&self, id: &str, at: &str, by: Option<&str>) -> Result<String, AgentError> {

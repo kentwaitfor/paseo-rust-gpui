@@ -230,7 +230,7 @@ impl Popover {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(Self::hear_key))
-            .child(header(title, close, Sizing::Touch, window, cx))
+            .child(header(title, None, close, Sizing::Touch, window, cx))
             .child(
                 div()
                     .id("popover-content")

@@ -2,6 +2,7 @@
 
 use gpui::{Pixels, SharedString};
 
+use crate::color::Color;
 use crate::icon::Icon;
 use crate::names::Name;
 use crate::shortcut::Shortcut;
@@ -10,7 +11,7 @@ use crate::theme::icon;
 /// `A` is what a person can choose, such as one of the actions of a screen.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<A> {
-    Item(Item<A>),
+    Item(Box<Item<A>>),
     /// Above the items that belong together.
     Label(SharedString),
     Separator,
@@ -20,7 +21,7 @@ pub enum Entry<A> {
 
 impl<A> From<Item<A>> for Entry<A> {
     fn from(item: Item<A>) -> Self {
-        Self::Item(item)
+        Self::Item(Box::new(item))
     }
 }
 
@@ -31,8 +32,11 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) icon: Option<(Icon, Pixels)>,
+    /// Muted if there is none.
+    pub(super) icon_color: Option<Color>,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
+    pub(super) hint: Option<SharedString>,
     pub(super) status: Status,
     pub(super) is_disabled: bool,
     pub(super) is_muted: bool,
@@ -105,8 +109,10 @@ impl<A> Item<A> {
             does,
             description: None,
             icon: None,
+            icon_color: None,
             mark: Mark::None,
             shortcut: None,
+            hint: None,
             status: Status::Idle,
             is_disabled: false,
             is_muted: false,
@@ -123,6 +129,12 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn icon(self, icon: Icon) -> Self {
         self.icon_of(icon, icon::MD)
+    }
+
+    #[must_use]
+    pub const fn icon_color(mut self, color: Color) -> Self {
+        self.icon_color = Some(color);
+        self
     }
 
     /// Paseo draws some of them smaller than others.
@@ -150,6 +162,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
         self.shortcut = Some(shortcut);
+        self
+    }
+
+    /// A few small letters at the end, such as the start of an ID.
+    #[must_use]
+    pub fn hint(mut self, text: impl Into<SharedString>) -> Self {
+        self.hint = Some(text.into());
         self
     }
 
@@ -222,6 +241,14 @@ impl<A> Item<A> {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) fn action(&self) -> Option<&A> {
+        match &self.does {
+            Does::Act { action, .. } => Some(action),
+            Does::Open { .. } => None,
+        }
+    }
+
     pub(super) fn can_be_pressed(&self) -> bool {
         !self.is_disabled && self.status == Status::Idle
     }
@@ -268,7 +295,7 @@ impl Path {
         for name in self.0.get(..depth)? {
             menu = menu.1.iter().find_map(|entry| match entry {
                 Entry::Item(item) if item.name == *name => match &item.does {
-                    Does::Open { entries, .. } => Some((Some(item), entries.as_slice())),
+                    Does::Open { entries, .. } => Some((Some(&**item), entries.as_slice())),
                     Does::Act { .. } => None,
                 },
                 _ => None,

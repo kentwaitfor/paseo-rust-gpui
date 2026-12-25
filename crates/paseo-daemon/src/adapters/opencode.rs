@@ -9,8 +9,7 @@ mod children;
 mod details;
 mod follower;
 mod history;
-mod http;
-mod https;
+pub(super) mod http;
 mod images;
 mod link;
 mod mcp;
@@ -28,6 +27,8 @@ mod timeline;
 mod wire;
 
 use std::path::PathBuf;
+
+pub use plugin::unpack_first;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
