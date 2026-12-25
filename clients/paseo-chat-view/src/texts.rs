@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, Window};
 use paseo_attachments::{Source, There, written_out};
 use paseo_attachments_view::Album;
-use paseo_client::chat::Picture as WrittenOut;
+use paseo_client::chat::{Picture as WrittenOut, Time};
 use paseo_content::links::{PicturePlace, picture_place};
 use paseo_content::markdown::find::Query;
 use paseo_content::markdown::prepare::{Growth, Options};
@@ -40,6 +40,8 @@ pub(crate) enum TextsEvent {
 pub(crate) struct Texts {
     selection: Entity<Selection>,
     order: Order,
+    /// When the messages were written.
+    times: HashMap<String, Time>,
     /// Where the agent works.
     folder: Option<String>,
     written: HashMap<Key, Written>,
@@ -158,6 +160,7 @@ impl Texts {
         Self {
             selection: cx.new(Selection::new),
             order: Order::default(),
+            times: HashMap::new(),
             folder: None,
             written: HashMap::new(),
             listed: HashMap::new(),
@@ -198,10 +201,14 @@ impl Texts {
     }
 
     /// Takes the rows that there are now, from the first to the last, each of them once.
-    pub(crate) fn arrange<'a>(&mut self, rows: impl Iterator<Item = &'a str> + Clone) {
+    pub(crate) fn arrange(&mut self, rows: &[(&str, Option<Time>)]) {
+        let times = rows.iter().copied();
+        let rows = rows.iter().map(|(id, _)| *id);
         if self.order.is_of(rows.clone()) {
             return;
         }
+        let times = times.filter_map(|(id, time)| Some((id.to_owned(), time?)));
+        self.times = times.collect();
         let gone = self.order.set(rows.map(String::from).collect());
         let stays = |key: &Key| !gone.iter().any(|row| *row == key.row);
         self.written.retain(|key, _| stays(key));
@@ -301,10 +308,13 @@ impl Texts {
         if waiting.any(|(text, source, _)| text == key && *source == written) {
             return;
         }
+        let since = self.times.get(&*key.row).copied();
         let place = picture_place(&written, None, self.folder.as_deref());
         let picture = match place.and_then(source_of) {
             Some(source) => {
-                let picture = self.album.update(cx, |album, cx| album.ask(&source, cx));
+                let picture = self
+                    .album
+                    .update(cx, |album, cx| album.ask(&source, since, cx));
                 if matches!(picture, Picture::Pending) {
                     self.waiting.push((key.clone(), written, source));
                     return;
@@ -319,7 +329,8 @@ impl Texts {
     fn look_for_pictures(&mut self, album: &Entity<Album>, cx: &mut Context<Self>) {
         let mut waiting = std::mem::take(&mut self.waiting);
         waiting.retain(|(key, written, source)| {
-            let picture = match album.read(cx).get(source) {
+            let since = self.times.get(&*key.row).copied();
+            let picture = match album.read(cx).get(source, since) {
                 None | Some(Picture::Pending) => return true,
                 Some(picture) => picture.clone(),
             };
