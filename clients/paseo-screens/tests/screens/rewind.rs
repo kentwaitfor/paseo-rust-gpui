@@ -34,6 +34,13 @@ fn open_rewindable() -> App {
         attachments: vec![AgentAttachment::UploadedFile(Box::new(kept("a.csv")))],
         ..Prompt::default()
     };
+    show_row(&mut app, Content::Prompt(prompt));
+    app.asked.take();
+    app
+}
+
+/// Fills the chat with `a` with this alone.
+pub(crate) fn show_row(app: &mut App, content: Content) {
     let said = Row {
         id: ROW.into(),
         position: Some(Position {
@@ -44,15 +51,13 @@ fn open_rewindable() -> App {
         turn: None,
         time: Time(0),
         metrics: vec![],
-        content: Content::Prompt(prompt),
+        content,
     };
     let mut open = OpenChat::default();
     open.is_synced = true;
     open.chat.rows.settled = [Arc::new(said)].into_iter().collect();
     app.follow_open("a", Status::Ready, open);
     app.driver.wait(Duration::from_millis(16));
-    app.asked.take();
-    app
 }
 
 fn rewind(app: &mut App, with: &Name) {
