@@ -1,4 +1,5 @@
-//! Draws a picker in several states into a folder, light and dark, without opening a window.
+//! Draws a picker in several states into a folder, light and dark, without opening a window. In a
+//! narrow one it is a sheet.
 //!
 //!   cargo run -p paseo-ui --features driver --example pickers -- <folder>
 
@@ -86,6 +87,16 @@ fn page(act: Act, window: &mut Window, cx: &mut Context<Page>) -> Page {
     Page { picker }
 }
 
+fn tabs(window: &mut Window, cx: &mut Context<Page>) -> Page {
+    let picker = cx.new(|cx| Picker::new(Name::new("tabs"), "Workspace tabs", Opens::Below, cx));
+    picker.update(cx, |picker, cx| {
+        let tab = Choice::new("one", "one").icon(Icon::Server);
+        picker.show(vec![tab], Some("one"), cx);
+        picker.open(window, cx);
+    });
+    Page { picker }
+}
+
 fn main() {
     let folder: PathBuf = std::env::args().nth(1).expect("a folder").into();
     std::fs::create_dir_all(&folder).expect("a folder to write to");
@@ -103,5 +114,12 @@ fn main() {
                 page(act, window, cx)
             });
         }
+        let phone = size(px(390.), px(844.));
+        let file = |name: &str| folder.join(format!("{name}-{theme:?}-port.png").to_lowercase());
+        let preference = Preference::Always(theme);
+        picture(&file("mode"), phone, preference, |window, cx| {
+            page(Act::Nothing, window, cx)
+        });
+        picture(&file("tabs"), phone, preference, tabs);
     }
 }

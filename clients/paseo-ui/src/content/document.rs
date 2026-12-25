@@ -90,15 +90,24 @@ impl Document {
         document
     }
 
-    /// Whether this would change nothing.
-    pub fn is_of(&self, source: &str, growth: Growth, options: Options) -> bool {
-        self.source == source && self.growth == growth && self.reading.options() == options
+    pub fn source(&self) -> &str {
+        &self.source
     }
 
-    /// Reads another text, or the same one with more in it. Then only its end is read.
-    pub fn set_source(&mut self, source: &str, growth: Growth, options: Options) {
-        let is_same_reading = self.reading.options() == options;
-        if !is_same_reading {
+    /// Whether this would change nothing.
+    pub fn is_of(&self, source: &str, growth: Growth, options: Option<Options>) -> bool {
+        self.source == source && self.growth == growth && self.is_read_with(options)
+    }
+
+    fn is_read_with(&self, options: Option<Options>) -> bool {
+        options.is_none_or(|options| self.reading.options() == options)
+    }
+
+    /// Reads another text, or the same one with more in it. Then only its end is read. Without options, they stay the
+    /// same.
+    pub fn set_source(&mut self, source: &str, growth: Growth, options: Option<Options>) {
+        let is_same_reading = self.is_read_with(options);
+        if let Some(options) = options.filter(|_| !is_same_reading) {
             self.reading = options.into();
         }
         source.clone_into(&mut self.source);
@@ -289,12 +298,12 @@ mod tests {
             let mut grown = empty();
             let ends = text.char_indices().map(|(at, _)| at).step_by(61);
             for end in ends.chain([text.len()]) {
-                grown.set_source(&text[..end], Growth::Growing, OPTIONS);
+                grown.set_source(&text[..end], Growth::Growing, Some(OPTIONS));
                 let mut new = empty();
-                new.set_source(&text[..end], Growth::Growing, OPTIONS);
+                new.set_source(&text[..end], Growth::Growing, Some(OPTIONS));
                 assert_eq!(grown.node, new.node, "{end} of {}", file.display());
             }
-            grown.set_source(&text, Growth::Complete, OPTIONS);
+            grown.set_source(&text, Growth::Complete, Some(OPTIONS));
             assert_eq!(grown.node, Document::new(&text, OPTIONS).node);
         }
     }
@@ -303,9 +312,9 @@ mod tests {
     fn other_options_read_all_of_a_text_again() {
         let mut document = Document::new("See #12 here", Options::default());
         let before = document.node.clone();
-        assert!(document.is_of("See #12 here", Growth::Complete, Options::default()));
-        assert!(!document.is_of("See #12 here", Growth::Complete, OPTIONS));
-        document.set_source("See #12 here", Growth::Complete, OPTIONS);
+        assert!(document.is_of("See #12 here", Growth::Complete, Some(Options::default())));
+        assert!(!document.is_of("See #12 here", Growth::Complete, Some(OPTIONS)));
+        document.set_source("See #12 here", Growth::Complete, Some(OPTIONS));
         assert_ne!(document.node, before);
     }
 }
