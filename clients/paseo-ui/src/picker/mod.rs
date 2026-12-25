@@ -37,7 +37,6 @@ use crate::pointer::sizing;
 pub use crate::popup::Opens;
 use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, header, panel, search_field, search_row};
-use crate::shortcut::Keyboard;
 use crate::text_field::{Kind, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, Theme, icon};
 
@@ -782,7 +781,7 @@ fn content<T>(
             .child(note)
     });
     let keys = choice.shortcut;
-    let keys = keys.map(|keys| keys.badge(Keyboard::of(cx), small_line, theme));
+    let keys = keys.and_then(|keys| keys.draw(small_line, cx));
     let mark = if note.is_some() || keys.is_some() {
         // The mark has its place there also if there is none.
         let mark = mark.unwrap_or_else(|| slot().into_any_element());

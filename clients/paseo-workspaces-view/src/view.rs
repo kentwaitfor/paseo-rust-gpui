@@ -22,6 +22,7 @@ use paseo_ui::menu::{Menu, MenuEvent, OpenedSubmenu};
 use paseo_ui::names::{Named, SIDEBAR_DISPLAY, SIDEBAR_WORKSPACES};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::covered_end_of_list;
+use paseo_ui::shortcuts::Numbers;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
 use paseo_workspaces::{
@@ -137,6 +138,7 @@ pub struct ListView {
     display_menu: Entity<Menu<ListEvent>>,
     _display_menu: Subscription,
     _resized: Subscription,
+    _numbers: Subscription,
 }
 
 struct About {
@@ -198,6 +200,7 @@ impl ListView {
             project: None,
             _menu: cx.subscribe_in(&menu, window, Self::hear_menu),
             _submenu: cx.subscribe_in(&menu, window, Self::open_labels),
+            _numbers: cx.observe(&Numbers::of(cx), |_, _, cx| cx.notify()),
             menu,
             catalog: Catalog::default(),
             labelling: None,
@@ -360,6 +363,10 @@ impl ListView {
         };
         let labelling = Labelling::new(key.clone(), &self.catalog, on_key, hear, window, cx);
         self.labelling = Some(labelling);
+    }
+
+    pub const fn list(&self) -> &List {
+        &self.list
     }
 
     /// What the list knows of a workspace, if its row is to see.
@@ -698,7 +705,12 @@ impl ListView {
             };
         let is_picked = self.selection.as_ref().map(|all| all.has(key));
         let is_hovered = is_hovered && is_picked.is_none();
-        let has_kebab = (is_hovered || sizes.shows_all()) && is_picked.is_none();
+        let numbers = Numbers::of(cx).read(cx);
+        let number = numbers.are_shown().then(|| self.list.number(key)).flatten();
+        let has_kebab =
+            (is_hovered || sizes.shows_all()) && is_picked.is_none() && number.is_none();
+        // It is drawn on the color that a row has under the mouse.
+        let is_hovered = is_hovered && (number.is_none() || own.is_archiving);
         let kebab = (has_kebab && !own.is_archiving).then(|| {
             let about = self.about.as_ref();
             let is_here = about.is_some_and(|about| about.key == *key && !about.is_at_mouse);
@@ -721,6 +733,7 @@ impl ListView {
             is_dragged,
             cards: self.cards_of(own, look, cx),
             field,
+            number,
         }
     }
 

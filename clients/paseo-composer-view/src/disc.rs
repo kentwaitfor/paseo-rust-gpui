@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Role, Stateful, div, px};
 use paseo_composer::{Button, SendKey, Situation};
+use paseo_shortcuts::Action;
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
@@ -10,6 +11,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::shortcut::Shortcut;
+use paseo_ui::shortcuts::KeyHint;
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::names;
@@ -41,7 +43,12 @@ fn disc(
 }
 
 /// Its tooltip comes at once.
-fn control(name: Name, disc: Stateful<Div>, tip: &'static str, keys: Shortcut) -> Control {
+fn control(
+    name: Name,
+    disc: Stateful<Div>,
+    tip: &'static str,
+    keys: impl Into<KeyHint>,
+) -> Control {
     let tooltip = Tooltip::new(tip, Side::Top).shortcut(keys);
     Control::new(name, disc, Ring::Around(radius::FULL)).tooltip(tooltip.at_once())
 }
@@ -146,7 +153,7 @@ fn stop(is_connected: bool, is_stopping: bool, press: Press, sizes: Sizes, cx: &
     )
     .when(is_connected, |disc| disc.active(|disc| disc.opacity(0.7)))
     .min_w(px(0.));
-    control(names::STOP, disc, "Interrupt", Shortcut::alone("Esc"))
+    control(names::STOP, disc, "Interrupt", Action::InterruptAgent)
         .inert(!is_connected)
         .on_click(press)
 }

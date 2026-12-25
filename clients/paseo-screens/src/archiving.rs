@@ -8,9 +8,9 @@ use paseo_client::Failure;
 use paseo_client::directory::{Agent, ArchiveWish, Wanted};
 use paseo_completion::Own;
 use paseo_composer::new_draft;
+use paseo_shortcuts::Action;
 use paseo_ui::toast::{self, Button, Toast};
 use paseo_workspaces::{ClosedTab, DraftSetup, Loss, Subject, WorkspaceKey};
-use paseo_workspaces_view::REOPEN_CLOSED;
 
 use crate::daemon::{Answer, History};
 use crate::names;
@@ -142,7 +142,7 @@ impl Screens {
             });
         });
         let (text, undo) = match count {
-            1 => ("Agent archived".into(), undo.shortcut(REOPEN_CLOSED)),
+            1 => ("Agent archived".into(), undo.shortcut(Action::ReopenTab)),
             _ => (format!("{count} agents archived"), undo),
         };
         let toast = Toast::new(text).named(names::AGENT_ARCHIVED);

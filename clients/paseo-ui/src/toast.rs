@@ -34,7 +34,7 @@ use crate::icon::Icon;
 use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
-use crate::shortcut::Shortcut;
+use crate::shortcuts::KeyHint;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 pub use notice::Notice;
@@ -86,7 +86,7 @@ pub enum Gone {
 pub struct Button {
     name: Name,
     label: SharedString,
-    shortcut: Option<Shortcut>,
+    shortcut: Option<KeyHint>,
     is_outlined: bool,
     act: Act,
 }
@@ -112,8 +112,8 @@ impl Button {
 
     /// The keys that do the same. It only shows them.
     #[must_use]
-    pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
-        self.shortcut = Some(shortcut);
+    pub fn shortcut(mut self, shortcut: impl Into<KeyHint>) -> Self {
+        self.shortcut = Some(shortcut.into());
         self
     }
 

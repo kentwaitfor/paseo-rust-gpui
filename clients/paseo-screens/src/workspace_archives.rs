@@ -7,8 +7,8 @@ use gpui::{Context, Task, Window};
 use paseo_client::Failure;
 use paseo_client::workspaces::Archived;
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
+use paseo_shortcuts::Action;
 use paseo_ui::question::{self, Question};
-use paseo_ui::shortcut::Shortcut;
 use paseo_ui::toast::{self, Button, Gone, Toast};
 use paseo_workspaces::{WorkspaceKey, deeper_first, question_before_archiving};
 
@@ -393,7 +393,7 @@ impl Screens {
         });
         let screens = cx.weak_entity();
         let toast = Toast::new(text)
-            .button(undo.shortcut(Shortcut::same("Z")))
+            .button(undo.shortcut(Action::UndoArchiveWorkspace))
             .named(names::WORKSPACE_ARCHIVED)
             .stays(UNDO_STAYS)
             .when_gone(move |gone, cx| {
@@ -556,6 +556,10 @@ impl Screens {
                 self.lists.remove(&own.key);
             }
         }
+    }
+
+    pub(crate) fn offers_undo(&self) -> bool {
+        self.archives.chances.iter().any(|own| own.offer.is_some())
     }
 
     pub(crate) fn undo_last_archive(&mut self, cx: &mut Context<Self>) {

@@ -7,6 +7,7 @@ use paseo_ui::alert;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::names::{Name, Named};
+use paseo_ui::shortcuts::MESSAGE_INPUT;
 use paseo_ui::text_field::Kind;
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 
@@ -73,6 +74,7 @@ impl MessageBox {
         let error = error.map(|error| alert::error(names::ERROR, error, window, cx));
         div()
             .named(names::LARGE)
+            .key_context(MESSAGE_INPUT)
             .size_full()
             .p_4()
             .flex()

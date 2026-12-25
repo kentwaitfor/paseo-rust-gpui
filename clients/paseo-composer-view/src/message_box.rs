@@ -2,6 +2,7 @@
 
 mod creating;
 mod holding;
+mod keys;
 mod large;
 mod linked;
 
@@ -25,6 +26,7 @@ use paseo_client::references::Found;
 use paseo_completion::{File, Key, Own, Pick, Typed};
 use paseo_composer::controls::Controls;
 use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
+use paseo_shortcuts::Action;
 use paseo_ui::alert;
 use paseo_ui::color::Color;
 use paseo_ui::content::Bitmap;
@@ -36,15 +38,15 @@ use paseo_ui::names::Named;
 use paseo_ui::picker::PickerEvent;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::popover::Opens;
-use paseo_ui::shell::{FocusNext, FocusPrevious};
-use paseo_ui::shortcut::{Keyboard, Shortcut};
+use paseo_ui::shell::FocusNext;
+use paseo_ui::shortcuts::{self, MESSAGE_INPUT, written};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 
 use crate::attach::{self, Wanted};
 use crate::completion::{Completion, CompletionEvent, Offers};
-use crate::controls::{ProfileAct, Row, RowEvent, is_toggle};
+use crate::controls::{ProfileAct, Row, RowEvent};
 use crate::references::{References, Repository};
 use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
@@ -62,9 +64,6 @@ const MOST: Pixels = px(160.);
 /// How much of a large window the text may take.
 const MOST_OF_WINDOW: f32 = 0.5;
 const FADE: Duration = Duration::from_millis(200);
-/// The key that puts the caret here, together with Command or Control.
-pub const FOCUS_KEY: &str = "l";
-const FOCUS: Shortcut = Shortcut::same("L");
 
 /// What the round button does with what is written.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -295,6 +294,7 @@ impl MessageBox {
             is_large: false,
             hold: Hold::None,
         };
+        shortcuts::answer(&cx.entity(), window, cx);
         own.show_repository(&repository, cx);
         own.follow_links(cx);
         own.feed.repository = repository;
@@ -584,30 +584,7 @@ impl MessageBox {
 
     /// True keeps the key from the text.
     fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if is_toggle(key, cx) {
-            if self.row.read(cx).is_folded() {
-                self.row.update(cx, |row, cx| row.toggle_sheet(window, cx));
-                return true;
-            }
-            // The button that it opens above is not there in the large box.
-            let models = self.row.read(cx).list_of_models();
-            let models = models.filter(|_| !self.is_large);
-            let is_there = models.is_some();
-            if let Some(models) = models {
-                models.update(cx, |models, cx| models.toggle(window, cx));
-            }
-            return is_there;
-        }
         let keys = &key.modifiers;
-        let is_command = match Keyboard::of(cx) {
-            Keyboard::Mac => keys.platform && !keys.control,
-            Keyboard::Other => keys.control && !keys.platform,
-        };
-        // Some systems name the key by what it writes together with Shift.
-        let is_slash = key.key == "/" && keys.shift || key.key == "?";
-        if is_command && is_slash && !keys.alt {
-            return self.choose_next(Controls::next_level, cx);
-        }
         if !Pointer::of(cx).is_finger() && self.press_completion(&key.key, window, cx) {
             return true;
         }
@@ -638,20 +615,6 @@ impl MessageBox {
     }
 
     /// False if there is no other choice.
-    fn choose_next(
-        &self,
-        next: impl Fn(&Controls) -> Option<Choice>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let controls = self.feed.controls.as_ref();
-        let controls = controls.filter(|_| self.feed.is_open());
-        let Some(choice) = controls.and_then(next) else {
-            return false;
-        };
-        cx.emit(BoxEvent::Choose(choice));
-        true
-    }
-
     fn send(&mut self, when: When, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
         if text.is_empty() && !self.basket.has_items() || self.is_blocked(cx) {
@@ -734,7 +697,9 @@ impl MessageBox {
         let has_hint = has_hint && !self.is_focused && self.text(cx).is_empty();
         let hint = has_hint.then(|| {
             let size = theme.font_sizes.sm;
-            let keys = FOCUS.written(Keyboard::of(cx));
+            // Without any keys, Paseo leaves their place empty.
+            let keys = written(Action::FocusMessage, cx).unwrap_or_default();
+            let keys = keys.into_iter().next().unwrap_or_default();
             div()
                 .named(names::FOCUS_HINT)
                 .flex_none()
@@ -869,6 +834,7 @@ impl MessageBox {
         };
         div()
             .named(names::BOX)
+            .key_context(MESSAGE_INPUT)
             .relative()
             .min_h_0()
             .flex()
@@ -885,12 +851,6 @@ impl MessageBox {
             .on_action(cx.listener(|own, _: &FocusNext, _, cx| {
                 let completion = own.completion.clone();
                 if !own.is_focused || !completion.update(cx, |own, cx| own.choose(cx)) {
-                    cx.propagate();
-                }
-            }))
-            // The window would go to what is before the text.
-            .on_action(cx.listener(|own, _: &FocusPrevious, _, cx| {
-                if !own.is_focused || !own.choose_next(Controls::next_mode, cx) {
                     cx.propagate();
                 }
             }))

@@ -45,6 +45,6 @@ pub use recent::{Held, RecentEvent, RecentView};
 pub use scripts::{Scripts, ScriptsEvent, ScriptsView};
 pub use setup_panel::{Observed, SetupEvent, SetupPanel};
 pub use switcher::SwitcherView;
-pub use tabs::{NewTab, NewTabs, REOPEN_CLOSED, TabsEvent, TabsView, TerminalProfile};
+pub use tabs::{NewTab, NewTabs, TabsEvent, TabsView, TerminalProfile};
 pub use track::{Background, Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};

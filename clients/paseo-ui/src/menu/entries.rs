@@ -6,7 +6,7 @@ use crate::color::Color;
 use crate::icon::Icon;
 use crate::menu::row::Row;
 use crate::names::Name;
-use crate::shortcut::Shortcut;
+use crate::shortcuts::KeyHint;
 use crate::theme::icon;
 
 /// `A` is what a person can choose, such as one of the actions of a screen.
@@ -53,7 +53,7 @@ pub struct Item<A> {
     pub(super) has_room_for_icon: bool,
     pub(super) has_bright_icon: bool,
     pub(super) mark: Mark,
-    pub(super) shortcut: Option<Shortcut>,
+    pub(super) shortcut: Option<KeyHint>,
     pub(super) hint: Option<SharedString>,
     pub(super) status: Status,
     pub(super) is_disabled: bool,
@@ -217,8 +217,8 @@ impl<A> Item<A> {
 
     /// The keys that do the same, at the end in place of a check mark.
     #[must_use]
-    pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
-        self.shortcut = Some(shortcut);
+    pub fn shortcut(mut self, shortcut: impl Into<KeyHint>) -> Self {
+        self.shortcut = Some(shortcut.into());
         self
     }
 

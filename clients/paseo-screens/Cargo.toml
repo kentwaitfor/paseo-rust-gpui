@@ -22,6 +22,7 @@ paseo-content = { path = "../paseo-content" }
 paseo-files = { path = "../paseo-files" }
 paseo-files-view = { path = "../paseo-files-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-terminal-view = { path = "../paseo-terminal-view" }
 paseo-ui = { path = "../paseo-ui" }
