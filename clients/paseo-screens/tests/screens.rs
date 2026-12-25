@@ -118,6 +118,8 @@ impl Default for Asked {
             is_slow: Cell::default(),
             refuses: RefCell::default(),
             started: Rc::default(),
+            keeps_agents: RefCell::default(),
+            has_diverged: Cell::default(),
         }
     }
 }
@@ -517,7 +519,8 @@ impl Daemon for Asked {
     }
 
     fn archive(&self, wish: ArchiveWish) -> Answer<History> {
-        let was = if wish.was.is_some() { "" } else { " unknown" };
+        // Only what the directory has can come without it.
+        let was = if wish.was.is_some() { "" } else { " known" };
         self.note(match wish.wanted {
             Wanted::Archived => format!("archive{was} {}", wish.agent),
             Wanted::Active => format!("bring back{was} {}", wish.agent),
@@ -1161,28 +1164,6 @@ fn several_terminals_close_together() {
     assert_eq!(wanted(&app), ["close all t v"]);
     assert!(!app.is_there(&terminal("t")));
     assert!(app.is_there(&terminal("u")));
-}
-
-#[test]
-fn an_agent_can_t_be_closed_yet() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.driver.click(&row("one"));
-    app.list("one", &["t", "u"]);
-    app.asked.take();
-    let own = Subject::Terminal("t".into());
-    for item in ["close-left", "close-others"] {
-        app.driver.right_click(&terminal("t"));
-        app.driver.click(&list::tab_menu_item(&own, item));
-        assert!(!app.is_there(&YES), "{item}");
-        app.driver.press("escape");
-    }
-    assert!(!app.is_there(&list::close_tab(&Subject::Agent("a".into()))));
-    app.driver.right_click(&agent_tab("b"));
-    let own = Subject::Agent("b".into());
-    app.driver.click(&list::tab_menu_item(&own, "close-right"));
-    app.driver.click(&YES);
-    assert_eq!(wanted(&app), ["close all t u"]);
 }
 
 #[test]

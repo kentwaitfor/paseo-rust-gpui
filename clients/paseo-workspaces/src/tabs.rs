@@ -376,6 +376,7 @@ impl Tabs {
                     let prompt = self.starting.get(id);
                     let named = prompt.filter(|prompt| !prompt.is_empty());
                     Tab {
+                        provider: None,
                         title: Some(named.map_or("New Agent", |prompt| prompt).into()),
                         state: prompt.map(|_| State::Running),
                         last_activity: None,
@@ -726,7 +727,9 @@ mod tests {
         tabs.select(&draft);
         tabs.follow(agents[..1].iter(), true);
         let shown = |tabs: &Tabs| {
-            let tab = tabs.shown(|_| None, &none_yet()).swap_remove(1);
+            let tab = tabs
+                .shown(|_| None, &none_yet(), &none_inside())
+                .swap_remove(1);
             (tab.title.unwrap_or_default(), tab.state)
         };
         assert_eq!(shown(&tabs), ("New Agent".into(), None));

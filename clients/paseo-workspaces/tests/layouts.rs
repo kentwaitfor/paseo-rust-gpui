@@ -101,6 +101,7 @@ fn name(subject: &Subject) -> String {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
         Subject::Draft(id) => id.clone(),
+        Subject::Subagent(_) => unreachable!("the stories have none"),
     }
 }
 
