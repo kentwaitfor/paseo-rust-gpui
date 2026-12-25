@@ -244,7 +244,12 @@ pub(crate) fn reply(
         .w_full()
         .pt_3()
         .when(!placed.is_close_to_footer, |message| message.pb_3())
-        .child(shelf.prose(0, start.unwrap_or(text)).growing(growth))
+        .child(
+            shelf
+                .prose(0, start.unwrap_or(text))
+                .growing(growth)
+                .with_commands(),
+        )
         .children(notice)
         .named(names::reply(id))
 }
