@@ -3984,6 +3984,7 @@ dependencies = [
 name = "paseo-content"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "icu_segmenter",
  "serde_json",
  "url",
 ]

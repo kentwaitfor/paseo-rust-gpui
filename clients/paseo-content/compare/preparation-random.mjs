@@ -43,6 +43,12 @@ const GROWING = [
   "e.g. **a _b c_ d** e", "[**b** `c`](u)", "[a][b]", "\\*", "é**é**", "“**q**”",
 ];
 
+/** Characters of several parts, and code that ends. */
+const REVEALED = [
+  "```js\n", "```\n", "```", "``", "`", "~~~\n", "~~~~\n", "~", "    ```\n", "- ```\n", "  ```\n", "1. ~~~\n", "   ~~~\n", "> ```\n> a\n",
+  "code\n", "\n", "\n\n", "\r\n", "\r", "text ", "🇯🇵", "🇯", "👨‍👩‍👧", "👍🏽", "❤️", "\u200d", "e\u0301", "가", "कः", "क्ष", "ก็", "😀", " ",
+];
+
 /** What the addresses of pictures are made of. */
 const IN_PATHS = [
   "a.png", "b", "docs", "/", "/", "\\", "\\\\srv\\x", "\\\\SRV/X\\", "//srv/x/", "\\\\?\\UNC\\srv\\x\\", "\\\\?\\C:\\", "\\\\.\\", "C:\\",
@@ -50,7 +56,7 @@ const IN_PATHS = [
   "file:///", "FILE:///", "file:///C:/", "http://a.b/", "data:image/png;base64,xx", "blob:x", "/w/p", "/w/p/", "é", "日本", "%E3%81%82",
 ];
 
-export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream", "picture"];
+export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream", "picture", "reveal"];
 
 /**
  * What a step reads must be the same for both, so it is without broken characters. A byte order mark at the start
@@ -61,6 +67,10 @@ const clean = (text) => text.replace(/^\ufeff/, "").toWellFormed();
 export function randomOptions(step, random) {
   const pick = (list) => list[random(list.length)];
   if (step === "outline") return pick([{ html: true }, { html: true, tables: true }, { html: false }]);
+  if (step === "reveal") {
+    const wait = () => pick([4, 8, 16, 17, 17, 33, 60, 200, 400]);
+    return { lumps: Array.from({ length: 1 + random(8) }, () => [random(60), Array.from({ length: random(5) }, wait)]) };
+  }
   if (["math", "blocks", "html", "stream"].includes(step)) return {};
   return {
     workspace: pick([null, "/w/p", "/w/p/", "/", "C:\\w\\p", "c:/w", "", "~/x", "/w//p", "\\\\srv\\x"]),
@@ -98,6 +108,8 @@ export function randomText(step, random) {
       for (let count = 1 + random(4); count > 0; count--) characters.splice(random(characters.length + 1), 0, pick(SHOWN));
       return clean(characters.join(""));
     }
+    case "reveal":
+      return clean(Array.from({ length: 1 + random(30) }, () => pick(random(3) ? REVEALED : PIECES)).join(""));
     case "stream": {
       let text = random(3) ? "" : markdown().slice(0, 120);
       for (let count = 1 + random(7); count > 0; count--) {
