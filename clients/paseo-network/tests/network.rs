@@ -62,8 +62,8 @@ async fn end(client: &Client) -> String {
 
 #[tokio::test]
 async fn nobody_listens() {
-    let (listener, port) = listener().await;
-    drop(listener);
+    // The system gives this port to nobody, so no other test can listen there meanwhile.
+    let port = 1;
     let failure = client(port).connect().await.unwrap_err();
     assert!(failure.to_string().contains("refused"), "{failure}");
 }

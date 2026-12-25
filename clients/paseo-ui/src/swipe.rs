@@ -21,6 +21,7 @@ const RESTED: Duration = Duration::from_millis(40);
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Swipe {
     opening: bool,
+    first: Option<(f32, Duration)>,
     /// Since the finger came down, and then since the sidebar began to follow.
     moved: f32,
     follow: Option<Follow>,
@@ -47,6 +48,7 @@ impl Swipe {
     pub(crate) const fn new(opening: bool) -> Self {
         Self {
             opening,
+            first: None,
             moved: 0.,
             follow: None,
             recent: VecDeque::new(),
@@ -55,6 +57,18 @@ impl Swipe {
 
     pub(crate) const fn is_followed(&self) -> bool {
         self.follow.is_some()
+    }
+
+    /// The first movement. It counts once nothing else wanted it.
+    pub(crate) fn start(&mut self, by: f32, now: Duration) {
+        self.first = Some((by, now));
+    }
+
+    /// Nothing else wanted the first movement.
+    pub(crate) fn catch_up(&mut self, place: f32, width: f32) {
+        if let Some((by, at)) = self.first.take() {
+            self.step(by, at, place, width);
+        }
     }
 
     /// The finger moved. `place` is where the sidebar is, and `width` how wide it is.
