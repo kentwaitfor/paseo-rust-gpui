@@ -29,7 +29,15 @@ pub(crate) struct Backdrop {
     /// The item, by the name of its group.
     pub(crate) item: SharedString,
     pub(crate) is_selected: bool,
-    is_tab: bool,
+    on: On,
+}
+
+/// Where the item is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum On {
+    Sidebar,
+    Tabs,
+    Panel,
 }
 
 impl Backdrop {
@@ -37,7 +45,7 @@ impl Backdrop {
         Self {
             item,
             is_selected,
-            is_tab: false,
+            on: On::Sidebar,
         }
     }
 
@@ -45,22 +53,32 @@ impl Backdrop {
         Self {
             item,
             is_selected,
-            is_tab: true,
+            on: On::Tabs,
+        }
+    }
+
+    /// In a list that opens over the chat.
+    pub(crate) fn of_panel(item: SharedString) -> Self {
+        Self {
+            item,
+            is_selected: false,
+            on: On::Panel,
         }
     }
 
     /// As it is, under a mouse, and pressed or selected. A press does not change a tab.
     fn colors(&self, theme: &Theme) -> [Color; 3] {
         let colors = &theme.colors;
-        let [plain, hovered, pressed] = match self.is_tab {
-            true => [colors.surface0, colors.surface_hover, colors.surface_hover],
-            false => [
+        let [plain, hovered, pressed] = match self.on {
+            On::Tabs => [colors.surface0, colors.surface_hover, colors.surface_hover],
+            On::Panel => [colors.surface1, colors.surface2, colors.surface2],
+            On::Sidebar => [
                 colors.surface_sidebar,
                 colors.surface_sidebar_hover,
                 colors.surface_sidebar_selected,
             ],
         };
-        match (self.is_selected, self.is_tab) {
+        match (self.is_selected, self.on == On::Tabs) {
             (false, _) => [plain, hovered, pressed],
             (true, false) => [pressed; 3],
             (true, true) => [colors.surface_selected; 3],
@@ -312,6 +330,17 @@ fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Op
     )
 }
 
+/// Beside a text, with no space around what there is to see.
+pub(crate) fn plain(state: State, theme: &Theme) -> Div {
+    let color = color(state, theme).unwrap_or(theme.colors.border);
+    let ring = |drawing: AnyElement| ring_frame().m(px(-1.)).child(drawing);
+    match state {
+        State::Running => ring(RunningRing::new(color).into_any_element()),
+        State::Waiting => ring(waiting_ring().text_color(color).into_any_element()),
+        _ => dot(DOT, color),
+    }
+}
+
 /// The icon of a tab, with how its agent or terminal is in the corner. The original calls both an
 /// agent.
 pub(crate) fn tab(
@@ -351,7 +380,9 @@ pub(crate) fn tab(
         })
     });
     let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
-    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
+    let icon = icon.when(backdrop.on == On::Tabs, |icon| {
+        icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
+    });
     let place = div().relative().size(SIZE).flex_none();
     place.child(icon).children(badge)
 }

@@ -133,6 +133,13 @@ fn levels(model: Option<&Model>, runs: Runs<'_>) -> (Option<String>, Vec<Level>)
     (level.map(Into::into), all)
 }
 
+/// The ID if the provider does not list the model.
+pub(super) fn label_of(provider: Option<&ProviderSnapshotEntry>, id: &str) -> String {
+    let models = provider.map(selectable).unwrap_or_default();
+    let listed = models.iter().find(|model| model.id == id);
+    listed.map_or(id, |model| &model.label).into()
+}
+
 /// What the button of the model says. `provider` is `None` if it is not among those that are known.
 pub fn model_name(
     provider: Option<&ProviderSnapshotEntry>,

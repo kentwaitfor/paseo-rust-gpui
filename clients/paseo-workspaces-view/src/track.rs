@@ -1,0 +1,275 @@
+//! What floats above the message box of an agent: the way back to the agent that started it, and the
+//! subagents that it started itself.
+//!
+//! The original has more there, such as the tasks of the agent and what runs in the background.
+
+mod rows;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle, SharedString,
+    Subscription, Window, div, linear_color_stop, linear_gradient, px, size,
+};
+use paseo_ui::control::{Control, Ring};
+use paseo_ui::icon::Icon;
+use paseo_ui::layout::Sizing;
+use paseo_ui::menu::{Menu, MenuEvent, Opens};
+use paseo_ui::names::{Name, Named};
+use paseo_ui::pill::{self, pill};
+use paseo_ui::theme::{ActiveTheme, icon};
+use paseo_ui::tight::tight;
+use paseo_workspaces::subagents::{Child, Part, Row, summary};
+use paseo_workspaces::{Elsewhere, State};
+
+use crate::sizes::Sizes;
+use crate::{mark, names};
+
+/// As the chat and the message box.
+const WIDEST: Pixels = px(820.);
+const BESIDE: Pixels = px(16.);
+const SHADE: Pixels = px(24.);
+
+/// What there is to see.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Track {
+    /// The agent that started this one.
+    pub starter: Option<Starter>,
+    pub rows: Vec<TrackRow>,
+    /// Whether the daemon can let a subagent stand for itself.
+    pub detaches: bool,
+    /// How many could not be archived when all that are done were meant to be.
+    pub failed: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Starter {
+    /// `None` until it has a name of its own.
+    pub label: Option<String>,
+    /// `None` if it is not known.
+    pub state: Option<State>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackRow {
+    pub row: Row,
+    /// Below its name.
+    pub facts: Option<String>,
+    /// Only if it works in another workspace.
+    pub elsewhere: Option<Elsewhere>,
+}
+
+/// What the user wants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackEvent {
+    OpenStarter,
+    Open(Child),
+    Detach(Child),
+    Archive(Child),
+    /// All that are done.
+    ArchiveFinished,
+    OpenPage(String),
+}
+
+pub struct TrackView {
+    track: Track,
+    menu: Entity<Menu<TrackEvent>>,
+    scroll: ScrollHandle,
+    _menu: [Subscription; 2],
+}
+
+impl EventEmitter<TrackEvent> for TrackView {}
+
+impl TrackView {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let menu = cx.new(|cx| {
+            Menu::new(names::SUBAGENTS_PANEL, Opens::Above, cx)
+                .distance(px(12.))
+                .least_width(px(280.))
+                .most(size(px(620.), px(440.)))
+                .sheet_on_phones(Some("Subagents".into()))
+        });
+        Self {
+            _menu: [
+                cx.subscribe(&menu, |_, _, event: &MenuEvent<TrackEvent>, cx| {
+                    if let MenuEvent::Chosen(what) = event {
+                        cx.emit(what.clone());
+                    }
+                }),
+                cx.observe(&menu, |_, _, cx| cx.notify()),
+            ],
+            track: Track::default(),
+            menu,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    pub fn show(&mut self, track: Track, window: &mut Window, cx: &mut Context<Self>) {
+        if self.track == track {
+            return;
+        }
+        self.track = track;
+        let entries = rows::entries(&self.track, cx);
+        let is_empty = self.track.rows.is_empty();
+        self.menu.update(cx, |menu, cx| {
+            menu.show(entries, cx);
+            if is_empty {
+                menu.close(window, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    fn draw_starter(&self, starter: &Starter, window: &Window, cx: &Context<Self>) -> Control {
+        let theme = cx.theme();
+        let name = names::STARTER;
+        let group = SharedString::from(name.as_str().to_owned());
+        let (muted, bright) = (theme.colors.foreground_muted, theme.colors.foreground);
+        let label = starter.label.clone();
+        let label = label.unwrap_or_else(|| "Back to parent".into());
+        let is_touch = Sizes::new(window, cx).is_touch();
+        let chevron = Icon::ChevronLeft
+            .draw(icon::SM, Sizing::Pointer)
+            .text_color(muted)
+            .group_hover(group.clone(), move |icon| icon.text_color(bright));
+        let button = pill(
+            (name.clone(), format!("Back to {label}")),
+            false,
+            window,
+            cx,
+        );
+        let button = button
+            .group(group.clone())
+            .gap(px(6.))
+            .pl_2()
+            .child(chevron)
+            .children(starter.state.map(|state| mark::plain(state, theme)))
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .max_w(if is_touch { px(140.) } else { px(240.) })
+                    .group_hover(group, move |label| label.text_color(bright))
+                    .child(tight(label).shortens()),
+            );
+        Control::new(name, button, Ring::Around(pill::RADIUS)).on_click(Box::new(cx.listener(
+            |_, _, _, cx| {
+                cx.emit(TrackEvent::OpenStarter);
+            },
+        )))
+    }
+
+    fn draw_subagents(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+        if self.track.rows.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let rows: Vec<_> = self.track.rows.iter().map(|row| row.row.clone()).collect();
+        let parts = summary(&rows);
+        let says: Vec<_> = parts.iter().map(|part| &*part.text).collect();
+        let is_open = self.menu.read(cx).is_open();
+        let draw = |(at, part): (usize, &Part)| {
+            div()
+                .named(names::subagents_part(at))
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(part.state.map(|state| mark::plain(state, theme)))
+                .child(tight(part.text.clone()))
+        };
+        let button = pill((names::SUBAGENTS, says.join(", ")), is_open, window, cx)
+            .aria_expanded(is_open)
+            .gap_4()
+            .children(parts.iter().enumerate().map(draw));
+        let menu = self.menu.clone();
+        let button = Control::new(names::SUBAGENTS, button, Ring::Around(pill::RADIUS)).on_click(
+            Box::new(move |_, window, cx| menu.update(cx, |menu, cx| menu.toggle(window, cx))),
+        );
+        // The menu is beside the button, so that a press in it is none on the button.
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(button)
+                .child(self.menu.clone()),
+        )
+    }
+
+    /// It shows that there is more on this side.
+    fn draw_shade(&self, is_left: bool, cx: &App) -> Option<AnyElement> {
+        let (at, most) = (-self.scroll.offset().x, self.scroll.max_offset().x);
+        let is_needed = if is_left {
+            at > px(1.)
+        } else {
+            at < most - px(1.)
+        };
+        let color = cx.theme().colors.surface0;
+        let shade = linear_gradient(
+            if is_left { 90. } else { 270. },
+            linear_color_stop(color, 0.),
+            linear_color_stop(color.alpha(0.), 1.),
+        );
+        let place = div().absolute().top_0().bottom_0().w(SHADE).bg(shade);
+        is_needed.then(|| {
+            if is_left {
+                place.left_0()
+            } else {
+                place.right_0()
+            }
+            .into_any_element()
+        })
+    }
+}
+
+impl Render for TrackView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_touch = Sizes::new(window, cx).is_touch();
+        let starter = self.track.starter.as_ref();
+        let starter = starter.map(|starter| self.draw_starter(starter, window, cx));
+        let subagents = self.draw_subagents(window, cx);
+        if starter.is_none() && subagents.is_none() {
+            return div().into_any_element();
+        }
+        // It is only as wide as what is in it, so that the chat can be reached beside it.
+        let row = div()
+            .named(names::TRACK)
+            .max_w_full()
+            .overflow_x_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(starter)
+            .children(subagents);
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .px(BESIDE)
+            .pb(pill::below(is_touch))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .max_w(WIDEST)
+                    .flex()
+                    .child(row)
+                    .children(self.draw_shade(true, cx))
+                    .children(self.draw_shade(false, cx)),
+            )
+            .into_any_element()
+    }
+}
+
+/// What a row is called until it has a name.
+fn label(row: &Row) -> SharedString {
+    row.label
+        .clone()
+        .map_or("Loading...".into(), SharedString::from)
+}
+
+fn row_name(kind: &str, row: &Row) -> Name {
+    Name::of(kind, row.child.id())
+}

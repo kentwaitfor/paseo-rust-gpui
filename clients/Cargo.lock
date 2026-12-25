@@ -4197,6 +4197,7 @@ dependencies = [
  "gpui",
  "jiff",
  "paseo-client",
+ "paseo-content",
  "paseo-protocol",
  "paseo-ui",
  "paseo-workspaces",
