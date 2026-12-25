@@ -54,7 +54,14 @@ pub async fn answer(
         Request::SetVoiceMode(request) => voice::switch(*request).into(),
         Request::Ping(request) => server_info::pong(*request).into(),
         Request::DaemonGetStatusRequest(request) => {
-            let providers = request.include_providers != Some(false);
+            let providers = match request.include_providers {
+                Some(false) => vec![],
+                _ => {
+                    let again = request.force_refresh == Some(true);
+                    let catalogs = daemon.agents.catalogs();
+                    daemon.installations.present(catalogs, again).await
+                }
+            };
             match server_info::details(daemon, request.request_id, providers) {
                 Ok(details) => {
                     SessionOutboundMessage::DaemonGetStatusResponse(Box::new(details)).into()

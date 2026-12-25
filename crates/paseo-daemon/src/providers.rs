@@ -263,6 +263,11 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// Whether the vendor's program is on this machine and starts. Asking runs it for a moment.
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(true) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>>;
 
     /// Whether a program that ended is started again as a part of the next turn. If that fails, the

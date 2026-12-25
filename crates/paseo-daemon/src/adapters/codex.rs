@@ -129,6 +129,10 @@ impl Provider for Codex {
         checked(options.clone()).map(drop)
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
+    }
+
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(self.converse(opening))
     }
