@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -30,7 +31,7 @@ fn at(x: f32, y: f32) -> Point<Pixels> {
 }
 
 impl Person {
-    fn reads(files: Vec<Rc<File>>) -> Self {
+    fn reads(files: Vec<Arc<File>>) -> Self {
         let shown = Rc::new(RefCell::new(None));
         let view = shown.clone();
         let window = size(px(800.), px(692.));
@@ -283,6 +284,7 @@ fn a_very_long_line_does_not_stop_anybody() {
     let span = Span { start: 1, count: 1 };
     let file = File {
         path: "bundle.js".into(),
+        old_path: None,
         change: Change::Added,
         additions: 1,
         deletions: 0,
@@ -293,7 +295,7 @@ fn a_very_long_line_does_not_stop_anybody() {
         }]),
     };
     let start = Instant::now();
-    let mut person = Person::reads(vec![Rc::new(file)]);
+    let mut person = Person::reads(vec![Arc::new(file)]);
     person.scroll(at(300., 60.), at(2_000_000., 0.));
     person.driver.wait(Duration::from_millis(10));
     // It takes far less, but this also runs on busy machines.

@@ -28,7 +28,7 @@ const STORE = `
       },
     };
     state = init(api.setState, api.getState, api);
-    return Object.assign(() => state, api);
+    return Object.assign((select) => (select ? select(state) : state), api);
   };
   export const create = (init) => (init ? make(init) : make);
   export const createStore = create;
@@ -41,14 +41,17 @@ const STORE = `
   export const shallow = Object.is;
 `;
 
+const LEFT_OUT = `const nothing = new Proxy(function () {}, {
+  get: (_, name) => (name === "__esModule" ? false : name === Symbol.toPrimitive ? () => "" : nothing),
+  apply: () => nothing, construct: () => nothing, getPrototypeOf: () => nothing,
+});`;
+
 /** In place of what is left out. It takes any use. */
-const NOTHING = {
-  contents: `const nothing = new Proxy(function () {}, {
-    get: (_, name) => (name === "__esModule" ? false : name === Symbol.toPrimitive ? () => "" : nothing),
-    apply: () => nothing, construct: () => nothing, getPrototypeOf: () => nothing,
-  }); module.exports = nothing;`,
-  loader: "js",
-};
+const NOTHING = { contents: `${LEFT_OUT} module.exports = nothing;`, loader: "js" };
+
+/** A package of which only these parts do something, for `standIns`. `before` is code that they use. */
+export const partly = (parts, before = "") =>
+  `${LEFT_OUT} ${before} module.exports = Object.setPrototypeOf({${parts}}, nothing);`;
 
 /**
  * Builds these parts of the app from its source. What has to do with a screen or a disk is left out, unless `standIns`
