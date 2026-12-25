@@ -29,7 +29,19 @@ pub struct Watched {
     known: HashSet<PathBuf>,
     /// When to ask Git again which folders it ignores.
     ask_at: Option<Instant>,
+    /// What changed, and when it has been quiet for long enough.
+    told: Option<(Told, Instant)>,
     quiet: Duration,
+}
+
+/// What changed in a checkout. Each one says that the ones before it may have changed, too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Told {
+    Files,
+    /// What the user has added for the next commit.
+    Index,
+    /// Commits, branches or settings.
+    Notes,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -57,6 +69,7 @@ pub async fn watch(folder: &str) -> Result<Watched, NotWatched> {
         notes,
         known: HashSet::new(),
         ask_at: None,
+        told: None,
         quiet: QUIET,
     })
 }
@@ -70,30 +83,48 @@ async fn left_out(root: &Path) -> Vec<PathBuf> {
 }
 
 impl Watched {
+    /// Tells of a change after this time without another one.
+    pub fn after(mut self, quiet: Duration) -> Self {
+        self.quiet = quiet;
+        self
+    }
+
     /// Returns when something has changed and it is quiet again. After an error, the checkout is not
-    /// watched any more.
-    pub async fn changed(&mut self, followed: &Followed) -> Result<(), WatchError> {
-        let mut quiet_at: Option<Instant> = None;
+    /// watched any more. Dropping the future loses nothing.
+    pub async fn changed(&mut self, followed: &Followed) -> Result<Told, WatchError> {
         loop {
             tokio::select! {
                 told = self.files.next() => {
                     if self.has_news(told.ok_or_else(ended)??.into_iter().map(|one| one.path)) {
-                        quiet_at = Some(Instant::now() + self.quiet);
+                        self.note(Told::Files);
                     }
                 }
                 told = self.notes.next() => {
                     let told = told.ok_or_else(ended)??;
-                    if told.iter().any(|one| self.is_told_by(followed, &one.path)) {
-                        quiet_at = Some(Instant::now() + self.quiet);
+                    let told = told.iter().map(|one| one.path.as_path());
+                    let told = told.filter(|path| self.is_told_by(followed, path));
+                    let index = self.own.join("index");
+                    let told = told.map(|path| if path == index { Told::Index } else { Told::Notes });
+                    if let Some(told) = told.max() {
+                        self.note(told);
                     }
                 }
                 () = at(self.ask_at) => {
-                    self.ask_at = None;
                     self.files.ignore(left_out(&self.root).await).await?;
+                    self.ask_at = None;
                 }
-                () = at(quiet_at) => return Ok(()),
+                () = at(self.told.map(|(_, at)| at)) => {
+                    if let Some((told, _)) = self.told.take() {
+                        return Ok(told);
+                    }
+                }
             }
         }
+    }
+
+    fn note(&mut self, told: Told) {
+        let before = self.told.map_or(told, |(before, _)| before);
+        self.told = Some((told.max(before), Instant::now() + self.quiet));
     }
 
     /// Whether files of the checkout changed. Notes when there may be new folders that Git ignores.

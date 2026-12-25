@@ -131,6 +131,8 @@ struct Wanted {
     terminals: Vec<WantedTerminals>,
     /// The terminals that the client shows.
     shown: terminals::Shown,
+    /// The same for changed lines. The number marks the bytes that belong to them.
+    diffs: Vec<(String, Option<u8>, oneshot::Sender<()>)>,
 }
 
 pub struct Inbox {
@@ -269,6 +271,7 @@ impl Outbox {
             wanted.terminals.len(),
             wanted.shown.count(),
             wanted.labels.len(),
+            wanted.diffs.len(),
         ];
         let used = kinds.iter().filter(|count| **count > 0);
         (kinds.iter().sum(), used.count())
@@ -281,6 +284,26 @@ impl Outbox {
         files.retain(|(id, _)| *id != subscription);
         files.push((subscription, wanted));
         ended
+    }
+
+    /// The same for changed lines that come as messages.
+    pub fn follow_diff(&self, subscription: String) -> oneshot::Receiver<()> {
+        let (wanted, ended) = oneshot::channel();
+        let diffs = &mut self.wanted().diffs;
+        diffs.retain(|(id, ..)| *id != subscription);
+        diffs.push((subscription, None, wanted));
+        ended
+    }
+
+    /// The same for changed lines that come as bytes, with the number that marks them. `None` if all
+    /// numbers are in use.
+    pub fn follow_diff_bytes(&self, subscription: String) -> Option<(u8, oneshot::Receiver<()>)> {
+        let (wanted, ended) = oneshot::channel();
+        let diffs = &mut self.wanted().diffs;
+        let is_free = |slot: &u8| diffs.iter().all(|(_, used, _)| *used != Some(*slot));
+        let slot = (0..=u8::MAX).find(is_free)?;
+        diffs.push((subscription, Some(slot), wanted));
+        Some((slot, ended))
     }
 
     pub fn release(&self, subscription: &str) {
@@ -296,6 +319,7 @@ impl Outbox {
         wanted.terminals.retain(|one| one.id != subscription);
         wanted.shown.leave(|one| one.subscription == subscription);
         wanted.labels.retain(|(id, _)| id != subscription);
+        wanted.diffs.retain(|(id, ..)| id != subscription);
         wanted
             .workspaces
             .retain(|wanted| wanted.subscription != subscription);

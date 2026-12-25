@@ -126,6 +126,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         updates,
         screens: Screens::default(),
         downloads: Downloads::default(),
+        diffs: Arc::default(),
         identity,
         passwords,
         agent_keys,
