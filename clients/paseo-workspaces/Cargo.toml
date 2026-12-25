@@ -1,0 +1,15 @@
+[package]
+name = "paseo-workspaces"
+description = "The list of workspaces, as people see it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-client = { path = "../paseo-client" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+serde_json = "1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
