@@ -9,5 +9,5 @@ publish.workspace = true
 [dependencies]
 paseo-client = { path = "../paseo-client" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
-paseo-search = { path = "../paseo-search" }
+paseo-text-match = { path = "../paseo-text-match" }
 serde_json = "1"

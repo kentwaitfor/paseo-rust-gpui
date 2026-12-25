@@ -56,7 +56,6 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-composer/src` | Written in Rust after the parts of Paseo's app that decide what its message box does, with their texts |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
-| `clients/paseo-search/src` | Written in Rust after the ranked search in Paseo's protocol package |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace and shows that a chat or a terminal loads, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
@@ -76,6 +75,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |
 | `clients/paseo-shortcuts/src` | Written in Rust after the part of Paseo's app that knows its keyboard shortcuts, with its texts and names |
 | `clients/paseo-shortcuts/tests/original-shortcuts.jsonl` | Which shortcuts Paseo's app ran for random keys and how it listed them, in 100 random stories recorded from its source |
+| `clients/paseo-archive/src` | Written in Rust after the part of Paseo's app that searches in archived workspaces and agents |
+| `clients/paseo-archive/tests/original-searches.jsonl` | What Paseo's app found in the archives of random hosts and asked them, in 60 random stories recorded from its source |
 | `clients/paseo-text-match/src` | Written in Rust after the way Paseo searches in texts and marks what it found |
 | `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
