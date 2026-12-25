@@ -2,11 +2,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, Task, px, size};
+use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Size, Task, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
@@ -14,16 +15,20 @@ use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
-use paseo_client::prompts::When;
+use paseo_client::prompts::{Switch, When};
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
+use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
     TerminalDefaultColors, TerminalInputMessage,
 };
-use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn, names};
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Withdrawn, names,
+};
 use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
@@ -178,6 +183,11 @@ impl Daemon for Asked {
         listen(&self.terminals, asked.terminal_id, hear, cx)
     }
 
+    fn send_file(&self, file: File, cx: &mut gpui::App) -> Task<Result<String, String>> {
+        self.note(format!("send {file:?}"));
+        self.answer_later(format!("/kept/{}", file.name), cx)
+    }
+
     fn tell_terminal(&self, message: SessionInboundMessage) {
         let SessionInboundMessage::TerminalInput(told) = message else {
             panic!("{message:?} is not for a terminal");
@@ -193,10 +203,38 @@ impl Daemon for Asked {
         });
     }
 
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let how = if when == When::Later { "queue" } else { "send" };
-        self.note(format!("{how} {agent}: {text}"));
-        self.answer(())
+        let with = switch.as_ref().map(|switch| {
+            let model = switch.model.as_deref().unwrap_or_default();
+            format!(" with {} {model}", switch.provider)
+        });
+        self.note(format!("{how} {agent}: {text}{}", with.unwrap_or_default()));
+        let answer = self.answer(());
+        Box::pin(async move {
+            let result = answer.await;
+            let switched = match switch.filter(|_| result.is_ok()) {
+                None => Switched::No,
+                Some(_) if when == When::Later => Switched::Later,
+                Some(switch) => Switched::To(switch.provider),
+            };
+            Delivery { result, switched }
+        })
+    }
+
+    fn options(&self, setup: Setup) -> Answer<Available> {
+        self.note(format!("options of {}", setup.provider));
+        let fast = json!([{ "type": "toggle", "key": "fast_mode", "label": "Fast" }]);
+        self.answer(Available {
+            controls: from(fast),
+            options: setup.provider_options.into_iter().flatten().collect(),
+        })
     }
 
     fn stop(&self, agent: &str) -> Answer<()> {
@@ -218,7 +256,10 @@ impl Daemon for Asked {
         self.note(format!("{how} {agent} {message}"));
         self.answer(match message {
             "late" => Withdrawn::TooLate,
-            _ => Withdrawn::Text("waited".into()),
+            _ => Withdrawn::Message {
+                text: "waited".into(),
+                switch: (message == "switches").then(|| from(json!({ "provider": "other" }))),
+            },
         })
     }
 
@@ -234,6 +275,11 @@ impl Daemon for Asked {
 
     fn follow_providers(&self, folder: Option<&str>) {
         self.folders.borrow_mut().push(folder.map(Into::into));
+    }
+
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+        self.note(format!("retry {provider} in {folder}"));
+        self.answer(())
     }
 
     fn retry_queue(&self, agent: &str) {
@@ -285,6 +331,7 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            switches_providers: true,
             directory: directory(agents),
             ..Told::default()
         });
@@ -835,6 +882,96 @@ fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
     assert!(!app.driver.has_focus(&terminal("t")));
 }
 
+const SURFACE: Name = Name::new("terminal-surface");
+
+/// One that takes what is typed.
+fn with_terminal() -> App {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.asked.take();
+    app
+}
+
+fn copy(app: &mut App, item: ClipboardItem) {
+    app.driver.update(|_, cx| cx.write_to_clipboard(item));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_to_paste() {
+    let mut app = with_terminal();
+    copy(&mut app, ClipboardItem::new_string("a\nb".into()));
+    app.driver.right_click(&SURFACE);
+    // Nothing is selected, so the keyboard begins with the second one.
+    app.driver.press("enter");
+    let told = app.asked.take();
+    assert!(told.contains(&"type t a\rb".into()), "{told:?}");
+    assert!(!app.is_there(&names::TERMINAL_MENU));
+    // The terminal goes on where it was.
+    app.driver.type_text("x");
+    assert_eq!(app.asked.take(), ["type t x"]);
+}
+
+fn paste_picture(app: &mut App, bytes: usize) {
+    let picture = Image::from_bytes(ImageFormat::Jpeg, vec![0; bytes]);
+    copy(app, ClipboardItem::new_image(&picture));
+    app.driver.right_click(&SURFACE);
+    app.driver.click(&names::TERMINAL_PASTE);
+}
+
+fn sent_files(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| told.starts_with("send") || told.starts_with("type"));
+    told
+}
+
+const NAME: &str = if cfg!(target_os = "macos") {
+    "image.jpg"
+} else {
+    "clipboard.jpg"
+};
+
+#[test]
+fn a_pasted_picture_becomes_the_path_of_a_file() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    let sent = |bytes| format!("send File({NAME}, image/jpeg, {bytes} bytes)");
+    let typed = format!("type t '/kept/{NAME}' ");
+    // One after the other.
+    assert_eq!(sent_files(&app), [sent(1)]);
+    assert!(app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [sent(2), typed.clone()]);
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [typed]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+}
+
+#[test]
+fn a_picture_may_not_arrive() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, LARGEST_FILE + 1);
+    assert_eq!(sent_files(&app), [""; 0]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+
+    // Ctrl+C drops all that wait.
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    app.driver.press("ctrl-c");
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE * 3);
+    assert_eq!(sent_files(&app).len(), 2);
+
+    paste_picture(&mut app, 3);
+    app.tell_while(vec![], false);
+    app.driver.wait(WHILE);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+    assert_eq!(sent_files(&app).len(), 1);
+}
+
 #[test]
 fn a_message_goes_to_the_agent_whose_chat_is_open() {
     let mut app = App::open_chat(Turn::default());
@@ -988,4 +1125,81 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
+}
+
+impl App {
+    /// Opens a chat whose agent can go on with another provider, and chooses a model of that.
+    fn switching(turn: Turn) -> Self {
+        let mut app = Self::open_chat(turn);
+        let model = |provider: &str, id: &str| {
+            let models = json!([{ "provider": provider, "id": id, "label": id }]);
+            from(json!({ "provider": provider, "status": "ready", "models": models }))
+        };
+        let screens = app.screens.clone();
+        app.driver.update(|window, cx| {
+            let all = vec![model("mock", "small"), model("other", "large")].into();
+            screens.update(cx, |own, cx| own.follow_providers("/", all, window, cx));
+        });
+        app.driver.click(&composer::MODEL);
+        app.driver.click(&composer::provider("other"));
+        app.driver.click(&composer::model("other", "large"));
+        app.driver.wait(Duration::from_millis(16));
+        app
+    }
+
+    fn model(&mut self) -> String {
+        let heard = self.driver.heard(&composer::MODEL).expect("a button");
+        heard.label.unwrap_or_default()
+    }
+}
+
+#[test]
+fn another_provider_goes_with_the_next_message() {
+    let mut app = App::switching(Turn::default());
+    assert_eq!(app.asked.take(), ["options of other"]);
+    assert!(app.is_there(&composer::SWITCH));
+    assert_eq!(app.model(), "Select model (large)");
+
+    // Its options belong to it, and not to the agent yet.
+    app.driver.click(&composer::option("fast_mode"));
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.asked.take(), ["options of other"]);
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Go with other large"]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(app.is_there(&composer::SWITCH), "it failed");
+    assert_eq!(app.written(), "Go");
+
+    app.asked.is_broken.set(false);
+    app.driver.press("enter");
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.asked.take(), ["send a: Go with other large"]);
+    assert!(!app.is_there(&composer::SWITCH));
+}
+
+#[test]
+fn another_provider_can_be_cancelled() {
+    let mut app = App::switching(Turn::default());
+    app.driver.click(&composer::SWITCH_CANCEL);
+    assert!(!app.is_there(&composer::SWITCH));
+    assert_eq!(app.model(), "Select model (small)");
+    app.asked.take();
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Go"]);
+}
+
+#[test]
+fn a_message_from_the_queue_brings_its_provider_back() {
+    let mut app = App::open_chat(Turn::default());
+    app.queue("a", &["switches"]);
+    app.driver.click(&composer::edit("switches"));
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.written(), "waited");
+    assert!(app.is_there(&composer::SWITCH));
 }

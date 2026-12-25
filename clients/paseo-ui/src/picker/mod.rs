@@ -14,7 +14,6 @@
 //! ```
 
 mod choices;
-mod matching;
 
 use std::rc::Rc;
 
@@ -63,6 +62,16 @@ pub enum PickerEvent<T> {
     Closed,
 }
 
+/// What a choice drawn with [`Picker::draw_with`] has to show of itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub is_chosen: bool,
+    /// Return picks it.
+    pub is_active: bool,
+}
+
+type Draw<T> = Rc<dyn Fn(&Choice<T>, Look, &Window, &App) -> AnyElement>;
+
 /// Somebody typed this into the search of a [`Picker`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Searched(pub String);
@@ -86,6 +95,7 @@ pub struct Picker<T> {
     least_width: Option<Pixels>,
     search: Option<Search>,
     nothing_found: SharedString,
+    draw_choice: Option<Draw<T>>,
     choices: Vec<Choice<T>>,
     chosen: Option<T>,
     /// The numbers of the choices that are in the list now.
@@ -139,6 +149,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
             least_width: None,
             search: None,
             nothing_found: "No options match your search.".into(),
+            draw_choice: None,
             choices: Vec::new(),
             chosen: None,
             shown: Vec::new(),
@@ -169,6 +180,16 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     #[must_use]
     pub fn nothing_found(mut self, text: impl Into<SharedString>) -> Self {
         self.nothing_found = text.into();
+        self
+    }
+
+    /// Draws the choices in another way, with all of their space. The picker only listens to them.
+    #[must_use]
+    pub fn draw_with(
+        mut self,
+        draw: impl Fn(&Choice<T>, Look, &Window, &App) -> AnyElement + 'static,
+    ) -> Self {
+        self.draw_choice = Some(Rc::new(draw));
         self
     }
 
@@ -441,6 +462,22 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         let choice = &self.choices[index];
         let is_chosen = self.is_chosen(index);
         let is_active = self.active == Some(place);
+        let row = div()
+            .named(Name::of(self.name.as_str(), format!("option-{index}")))
+            .role(Role::ListBoxOption)
+            .aria_label(choice.label.clone())
+            .aria_selected(is_chosen)
+            .when(is_active, |row| row.aria_active_descendant())
+            .flex_none()
+            .cursor_pointer()
+            .on_click(cx.listener(move |own, _, window, cx| own.pick(place, window, cx)));
+        if let Some(draw) = &self.draw_choice {
+            let look = Look {
+                is_chosen,
+                is_active,
+            };
+            return row.child(draw(choice, look, window, cx));
+        }
         let (line, small_line) = lines(window);
         let (least_height, glyph) = match sizing {
             Sizing::Pointer => (px(36.), icon::MD),
@@ -466,30 +503,22 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                 .child(description)
         });
         let is_in_line = description.is_some();
-        div()
-            .named(Name::of(self.name.as_str(), format!("option-{index}")))
-            .role(Role::ListBoxOption)
-            .aria_label(choice.label.clone())
-            .aria_selected(is_chosen)
-            .flex_none()
-            .flex()
+        row.flex()
             .items_center()
             .min_h(least_height)
             .gap_2()
             .px_3()
             .py_2()
             .when(IS_NATIVE, |row| row.mx_1().mb_1())
-            .cursor_pointer()
             .when(self.is_busy, |row| row.opacity(0.55))
             .map(|row| {
                 if is_active {
-                    row.aria_active_descendant().bg(pressed)
+                    row.bg(pressed)
                 } else {
                     row.hover(move |row| row.bg(hovered))
                         .active(move |row| row.bg(pressed))
                 }
             })
-            .on_click(cx.listener(move |own, _, window, cx| own.pick(place, window, cx)))
             .children(choice.icon.map(|drawing| {
                 let (size, color) = if choice.has_quiet_icon {
                     (icon::SM, colors.foreground_muted)

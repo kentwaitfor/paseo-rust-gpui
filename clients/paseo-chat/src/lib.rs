@@ -7,6 +7,7 @@
 
 mod approval;
 mod call;
+mod capped;
 mod folding;
 mod grouping;
 mod item;
@@ -22,6 +23,7 @@ mod work;
 
 pub use approval::{Action, Approval, Asks, Leave, approval};
 pub use call::{Outcome, Place, Section, Sign, Told, outcome, spoken, target, tell, thinking};
+pub use capped::capped;
 pub use folding::LiveTurn;
 pub use item::{Folded, Group, Item, Message};
 pub use layout::{Footer, Indent, Placed};
