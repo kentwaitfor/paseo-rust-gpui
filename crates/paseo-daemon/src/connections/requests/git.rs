@@ -25,6 +25,7 @@ mod diffs;
 mod live;
 mod merges;
 mod pull_request_actions;
+mod pull_request_details;
 mod pull_requests;
 mod worktrees;
 
@@ -104,6 +105,10 @@ pub async fn answer(
                 answered => return answered,
             };
             let other = match pull_request_actions::answer(daemon, other, outbox).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            let other = match pull_request_details::answer(daemon, other).await {
                 Err(other) => other,
                 answered => return answered,
             };
