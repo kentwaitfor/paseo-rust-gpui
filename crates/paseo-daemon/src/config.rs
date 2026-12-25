@@ -1,5 +1,6 @@
 //! Settings from the environment and `config.json`.
 
+mod file;
 mod log;
 mod profiles;
 mod providers;
@@ -7,6 +8,7 @@ mod proxies;
 mod relay;
 mod reload;
 mod settings;
+mod shape;
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -162,7 +164,6 @@ impl Resolved {
         saved: &Value,
         variable: impl Fn(&str) -> Option<String>,
     ) -> anyhow::Result<Self> {
-        log::check(saved)?;
         providers::read(saved.pointer("/agents/providers"))
             .context("config.json: agents.providers")?;
         let app = variable("PASEO_APP_BASE_URL")
@@ -279,7 +280,7 @@ fn saved_password(saved: &Value) -> Password {
 
 /// Reads `config.json`, and writes one with the defaults if there is none.
 fn saved_settings(path: &Path) -> anyhow::Result<Value> {
-    if let Some(saved) = open_file(path)? {
+    if let Some(saved) = file::open(path)? {
         return Ok(saved);
     }
     let settings = json!({
@@ -292,15 +293,6 @@ fn saved_settings(path: &Path) -> anyhow::Result<Value> {
     });
     files::write_private(path, format!("{settings:#}\n"))?;
     Ok(settings)
-}
-
-/// `None` if there is no such file.
-fn open_file(path: &Path) -> anyhow::Result<Option<Value>> {
-    let text = files::read_optional(path);
-    let text = text.with_context(|| format!("cannot read {}", path.display()))?;
-    let read = |text: String| serde_json::from_str(text.trim_start_matches('\u{feff}'));
-    let read = text.map(read).transpose();
-    read.with_context(|| format!("{} is not valid JSON", path.display()))
 }
 
 #[cfg(test)]

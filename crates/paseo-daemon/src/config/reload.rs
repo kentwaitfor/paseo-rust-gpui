@@ -452,10 +452,10 @@ mod tests {
         let test = Test::new(&json!({}), &[]);
         let before = test.settings.chosen();
         for (text, why) in [
-            ("{ no", "not valid JSON"),
+            ("{ no", "[Config] Invalid JSON in"),
             (
                 r#"{"agents":{"idleRuntimeCleanup":false},"daemon":{"appendSystemPrompt":1}}"#,
-                "wrong setting",
+                "\n  - daemon.appendSystemPrompt: Invalid input: expected string, received number",
             ),
             (
                 r#"{"agents":{"providers":{"own":{"extends":"codex"}}}}"#,
@@ -463,7 +463,7 @@ mod tests {
             ),
             (
                 r#"{"daemon":{"git":{"maxProcessConcurrency":0}}}"#,
-                "daemon.git",
+                "daemon.git.maxProcessConcurrency: Too small",
             ),
         ] {
             write(&test.folder, text);
