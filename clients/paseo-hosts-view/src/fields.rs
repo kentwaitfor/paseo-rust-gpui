@@ -287,7 +287,7 @@ pub(crate) fn draw_form(
         labelled(label.into(), window, cx).child(form::field(
             Name::of(name.as_str(), "container"),
             field,
-            drawn.is_disabled,
+            form::State::disabled(drawn.is_disabled),
             drawn.sizing,
             window,
             cx,
@@ -333,7 +333,14 @@ pub(crate) fn draw_uri(
     cx: &App,
 ) -> Div {
     let frame = Name::of(names::URI.as_str(), "container");
-    let field = form::field(frame, uri, drawn.is_disabled, drawn.sizing, window, cx);
+    let field = form::field(
+        frame,
+        uri,
+        form::State::disabled(drawn.is_disabled),
+        drawn.sizing,
+        window,
+        cx,
+    );
     let prompt = prompt.map(|(prompt, secret)| {
         let label = format!("Password for {}", prompt.host);
         labelled(label.into(), window, cx).child(draw_secret(
@@ -423,7 +430,7 @@ fn draw_secret(
     form::field(
         frame,
         &secret.field,
-        drawn.is_disabled,
+        form::State::disabled(drawn.is_disabled),
         drawn.sizing,
         window,
         cx,
