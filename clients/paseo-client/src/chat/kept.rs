@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::metrics::starts_turn;
+use super::replace::{Reach, replace};
 use super::row::{Content, Position, Row, Switched, shared_text};
 use super::{Chat, Coverage};
 use crate::directory::OpenTurn;
@@ -70,6 +71,36 @@ impl KeptChat {
             stretch,
             unsettled,
         }
+    }
+}
+
+impl KeptStretch {
+    pub(crate) fn coverage(&self) -> Coverage {
+        Coverage {
+            segment: self.segment,
+            ..Coverage::new(&self.epoch, self.start, self.end)
+        }
+    }
+}
+
+impl Chat {
+    /// Puts kept rows before what happened since the chat opened. Gives the prompts of this client
+    /// that they confirm.
+    pub(crate) fn put_before(&mut self, kept: &KeptChat, sending: &[String]) -> Vec<String> {
+        let rows = &mut self.rows;
+        let mut live = std::mem::take(&mut rows.settled);
+        live.append(&mut rows.live);
+        rows.live = live;
+        let first = rows.live.iter().find_map(|row| row.position.as_ref());
+        // Rows that are only there to show say nothing about what came after them.
+        let (epoch, end) = match &kept.stretch {
+            Some(stretch) => (stretch.epoch.clone(), Some(stretch.end)),
+            None => (first.map_or("".into(), |at| at.epoch.clone()), None),
+        };
+        let reach = Reach { epoch: &epoch, end };
+        let kept_rows = kept.rows.iter().cloned().map(Arc::new).collect();
+        self.coverage = kept.stretch.as_ref().map(KeptStretch::coverage);
+        replace(&mut self.rows, kept_rows, sending, true, reach)
     }
 }
 

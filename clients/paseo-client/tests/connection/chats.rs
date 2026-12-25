@@ -15,7 +15,7 @@ use paseo_client::prompts::Draft;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::support::{Pong, Requests, Rig, ms, settings};
+use crate::support::{Disk, Pong, Requests, Rig, ms, settings};
 
 #[derive(Deserialize)]
 struct Story {
@@ -40,6 +40,10 @@ enum Act {
         time: u64,
     },
     Connect,
+    /// What the app reads from the disk is there.
+    Disk,
+    /// The app ends and starts again.
+    Restart,
     Show {
         viewer: String,
         agents: Vec<String>,
@@ -79,6 +83,11 @@ fn act(rig: &mut Rig, requests: &Requests, act: Act) {
     match act {
         Act::Wait { time } => rig.advance(time),
         Act::Connect => rig.connect(),
+        Act::Disk => rig.read_disk(),
+        Act::Restart => {
+            let disk = rig.take_disk().unwrap();
+            *rig = start(Some(disk));
+        }
         Act::Show { viewer, agents } => {
             rig.does_with_chats(|chats, around| chats.show(around, &viewer, agents));
         }
@@ -104,6 +113,20 @@ fn act(rig: &mut Rig, requests: &Requests, act: Act) {
         } => rig.close(socket, Some(code), &reason),
         Act::Say { socket, text } => rig.receive(socket, Frame::Text(requests.name_in(text))),
     }
+}
+
+fn start(disk: Option<Disk>) -> Rig {
+    let mut settings = settings();
+    settings.checks_regularly = false;
+    let mut rig = match disk {
+        Some(disk) => Rig::with_disk(settings, disk),
+        None => Rig::new(settings),
+    };
+    rig.pong_by_default(Pong::After(ms(0)));
+    rig.does_with_directory(|directory, connection, now| {
+        directory.set_wanted(now, connection, true);
+    });
+    rig
 }
 
 /// What an app shows of a chat, in the words of the recording.
@@ -213,14 +236,12 @@ fn compare(stories: &str) {
     let mut failures = 0;
     for story in stories.lines() {
         let story: Story = serde_json::from_str(story).unwrap();
-        let mut settings = settings();
-        settings.checks_regularly = false;
-        let mut rig = Rig::new(settings);
+        let has_disk = story
+            .steps
+            .iter()
+            .any(|step| matches!(step.act, Act::Disk | Act::Restart));
+        let mut rig = start(has_disk.then(Disk::default));
         let mut requests = Requests::default();
-        rig.pong_by_default(Pong::After(ms(0)));
-        rig.does_with_directory(|directory, connection, now| {
-            directory.set_wanted(now, connection, true);
-        });
         let mut chats = BTreeMap::new();
         for (number, step) in story.steps.into_iter().enumerate() {
             let what = format!("{:.300}", format!("{:?}", step.act));
