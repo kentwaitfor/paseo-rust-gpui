@@ -10,10 +10,11 @@ use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::files::TestFolder;
 use crate::adapters::identity::PublicKey;
 use crate::adapters::mock::Mock;
+use crate::adapters::skills::SkillFolders;
 use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
 use crate::catalogs::{Catalogs, Known, Providers};
-use crate::config::{Password, Proxies, RelayPlace, Settings};
+use crate::config::{Password, Proxies, RelayPlace};
 use crate::connections::outbox::{Inbox, Outgoing};
 use crate::connections::provider_requests::{self, Form, Old};
 use crate::connections::sessions::Session;
@@ -27,6 +28,7 @@ use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
 use crate::providers::Provider;
 use crate::scripts::Scripts;
+use crate::skills::Skills;
 use crate::terminal_worker::launch_inside;
 use crate::terminals::{self, Terminals};
 use crate::updates::{Notice, Updates};
@@ -69,7 +71,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         passwords: Passwords::new(Password::None).unwrap(),
         agent_keys: Arc::default(),
         origins: Vec::new(),
-        settings: Settings::default(),
+        settings: Arc::default(),
         providers: Box::new(|_| Ok(Known::new(Providers::new()))),
         workspaces: workspaces.unwrap(),
         agents,
@@ -81,6 +83,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         lists: Lists::default(),
         terminals,
         agent_hooks: AgentHooks::new(&folder.0, |_| None),
+        skills: Skills::new(SkillFolders::new(&folder.0)),
         scripts: Scripts::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),

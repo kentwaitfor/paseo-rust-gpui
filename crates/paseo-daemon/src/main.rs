@@ -22,6 +22,7 @@ mod project_configs;
 mod providers;
 mod scripts;
 mod setups;
+mod skills;
 mod supervisor;
 mod terminal_worker;
 mod terminals;

@@ -49,6 +49,7 @@ mod server_info;
 mod sessions;
 pub mod settings;
 mod setup_requests;
+mod skill_requests;
 mod subagent_requests;
 mod subscription_id;
 pub mod terminal_reports;
@@ -105,6 +106,7 @@ use crate::lifecycle::{Stopping, TerminalFate, begun};
 use crate::live_diffs::LiveDiffs;
 use crate::passwords::{Cut, Passwords};
 use crate::scripts::Scripts;
+use crate::skills::Skills;
 use crate::terminals::Terminals;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
@@ -149,7 +151,7 @@ pub struct Daemon {
     /// Web pages that may use this daemon, besides its own. `*` stands for all.
     pub origins: Vec<String>,
     /// What clients can see and change.
-    pub settings: Settings,
+    pub settings: Arc<Settings>,
     /// Makes the providers that the settings ask for.
     pub providers: MakeProviders,
     pub workspaces: Directory,
@@ -163,6 +165,7 @@ pub struct Daemon {
     pub lists: Lists,
     pub terminals: Terminals,
     pub agent_hooks: AgentHooks,
+    pub skills: Skills,
     pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,

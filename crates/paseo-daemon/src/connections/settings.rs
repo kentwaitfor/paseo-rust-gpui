@@ -39,7 +39,6 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
         "autoArchiveAfterMerge": false,
         "pluginsEnabled": false,
         "plugins": {},
-        "skills": {},
         "cors": { "allowedOrigins": settings.origins },
     });
     shown.extend(fixed.as_object().cloned().unwrap_or_default());

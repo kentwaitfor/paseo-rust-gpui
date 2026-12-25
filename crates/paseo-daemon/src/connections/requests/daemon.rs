@@ -10,8 +10,11 @@ use super::{Reply, failed, not_done};
 use crate::adapters::log_file::LogFile;
 use crate::connections::outbox::Outbox;
 use crate::connections::server_info::{self, session, status};
-use crate::connections::{Daemon, diagnostics, pairing, password_requests, settings, voice};
+use crate::connections::{
+    Daemon, diagnostics, pairing, password_requests, settings, skill_requests, voice,
+};
 use crate::lifecycle::{Notice, TerminalFate};
+use crate::skills::NotDone;
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -38,6 +41,24 @@ pub async fn answer(
             let frame = changed.map(session);
             let frame = frame.unwrap_or_else(|e| failed(text, e.code(), e.to_string()));
             frame.into()
+        }
+        Request::AgentSkillsGetStatusRequest(request) => done(
+            text,
+            skill_requests::status(daemon, request.request_id).await,
+        ),
+        Request::AgentSkillsReconcileRequest(request) => done(
+            text,
+            skill_requests::reconcile(daemon, request.request_id).await,
+        ),
+        Request::AgentSkillsUninstallRequest(request) => done(
+            text,
+            skill_requests::uninstall(daemon, request.request_id).await,
+        ),
+        Request::AgentSkillsSaveSelectionRequest(request) => {
+            done(text, skill_requests::save(daemon, *request).await)
+        }
+        Request::AgentSkillsImportLegacySelectionRequest(request) => {
+            done(text, skill_requests::import(daemon, *request).await)
         }
         Request::DiagnosticsRequest(request) => {
             diagnostics::answer(daemon, *request, outbox).await.into()
@@ -90,6 +111,13 @@ pub async fn answer(
         }
         other => return Err(other),
     })
+}
+
+fn done(text: &str, answer: Result<SessionOutboundMessage, NotDone>) -> Reply {
+    let frame = answer.map(session);
+    frame
+        .unwrap_or_else(|error| not_done(text, &error.to_string()))
+        .into()
 }
 
 /// Writes to the log itself, because the supervisor may be busy.
