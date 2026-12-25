@@ -91,6 +91,8 @@ mod rewind;
 mod sending;
 #[path = "screens/subagents.rs"]
 mod subagents;
+#[path = "screens/syncing.rs"]
+mod syncing;
 #[path = "screens/tasks.rs"]
 mod tasks;
 #[path = "screens/web.rs"]

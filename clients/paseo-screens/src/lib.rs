@@ -27,6 +27,7 @@ mod rewind;
 mod screens;
 mod sending;
 mod subagents;
+mod syncing;
 mod terminal;
 mod terminals;
 mod waiting;
