@@ -5,7 +5,7 @@ use url::Url;
 
 mod cloning;
 
-pub use cloning::{BadSource, Protocol, Source};
+pub use cloning::{BadSource, Protocol, Source, is_github_name};
 
 /// How Git reaches a repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
