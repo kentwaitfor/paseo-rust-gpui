@@ -320,6 +320,17 @@ impl Area {
     }
 }
 
+/// How far the names of new panes and groups are counted. This is nothing that people see, so panes
+/// with different counts can be the same.
+#[derive(Debug, Clone, Copy, Default)]
+struct Count(u32);
+
+impl PartialEq for Count {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// The panes of a workspace, of which one has the focus. There is always one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Panes {
@@ -328,6 +339,7 @@ pub struct Panes {
     focused: PaneId,
     /// What the user made of the groups. It counts as long as a group has as many parts.
     shares: BTreeMap<GroupId, Vec<f64>>,
+    named: Count,
 }
 
 impl Panes {
@@ -355,6 +367,7 @@ impl Panes {
             docked: Some(docked),
             focused: main,
             shares: BTreeMap::new(),
+            named: Count::default(),
         }
     }
 
@@ -385,6 +398,7 @@ impl Panes {
             docked,
             focused,
             shares,
+            named: Count::default(),
         })
     }
 
@@ -465,26 +479,32 @@ impl Panes {
         if !self.has(pane) {
             return None;
         }
-        let new = PaneId(self.free_name("pane"));
-        let around = GroupId(self.free_name("group"));
+        let (number, new, around) = self.new_names();
         let mut root = self.root.clone();
         root.put_beside(pane, side, &new, &around);
         if root.depth() > DEEPEST {
             return None;
         }
         self.root = root;
+        self.named = number;
         self.focused = new.clone();
         Some(new)
     }
 
-    /// Paseo takes random names. The shares of a group that is gone must not count for a new one.
-    fn free_name(&self, kind: &str) -> String {
-        let panes = self.root.panes().into_iter().map(|pane| &pane.0);
-        let groups = self.root.groups().into_iter().chain(self.shares.keys());
-        let taken: BTreeSet<_> = panes.chain(groups.map(|group| &group.0)).collect();
-        let mut names = (1_u32..).map(|number| format!("{kind}_{number}"));
+    /// Names for a pane and a group. Paseo takes random ones. As there, none comes again after its
+    /// pane has closed: a closed tab remembers its pane, and the shares of a group stay.
+    fn new_names(&self) -> (Count, PaneId, GroupId) {
+        let (panes, shares) = (self.root.panes(), &self.shares);
+        let groups = self.root.groups();
+        let mut names = (self.named.0 + 1..).map(|number| {
+            let pane = PaneId(format!("pane_{number}"));
+            let group = GroupId(format!("group_{number}"));
+            (Count(number), pane, group)
+        });
         names
-            .find(|name| !taken.contains(name))
+            .find(|(_, pane, group)| {
+                !(panes.contains(&pane) || groups.contains(&group) || shares.contains_key(group))
+            })
             .expect("there are fewer panes than numbers")
     }
 

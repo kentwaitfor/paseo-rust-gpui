@@ -336,3 +336,19 @@ fn some_tabs_of_each_pane_stay_as_they_are() {
     assert_eq!(tabs.paned().panes().focused(), &main);
     assert!(!tabs.paned().panes().open().contains(&&side));
 }
+
+#[test]
+fn a_new_pane_is_not_taken_for_one_that_closed() {
+    let mut tabs = Tabs::new(key());
+    let main = tabs.paned().panes().focused().clone();
+    tabs.go_to(agent("a"));
+    tabs.go_to(agent("b"));
+    let first = tabs.split_with(&agent("b"), &main, Side::Right).unwrap();
+    let place = tabs.place_of(&agent("b")).unwrap();
+    tabs.close(&[agent("b")]);
+    let second = tabs.split(&main, Side::Right).unwrap();
+    assert_ne!(first, second);
+    tabs.focus_pane(&main);
+    tabs.put_back(&agent("b"), &place);
+    assert_eq!(tabs.paned().pane_of(&agent("b")), Some(&main));
+}
