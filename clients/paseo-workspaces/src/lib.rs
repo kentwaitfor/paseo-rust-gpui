@@ -24,6 +24,7 @@ mod list;
 mod managing;
 pub mod new_workspace;
 mod project;
+mod recent;
 mod removing;
 mod renaming;
 mod reordering;
@@ -32,6 +33,7 @@ mod selecting;
 mod shown;
 mod state;
 pub mod subagents;
+pub mod switcher;
 mod tabs;
 #[cfg(test)]
 mod testing;
@@ -62,6 +64,7 @@ pub use list::{
 };
 pub use managing::{Draft, End, LabelChange, Managing, question_before_deleting};
 pub use project::{Host, Placed, Told, placed};
+pub use recent::{RECENT, Recent};
 pub use removing::{
     Impact, REMOVE_TITLE, WorkspaceLoss, active_workspaces, question_before_removing,
 };
