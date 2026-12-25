@@ -9,6 +9,7 @@ mod describe;
 mod describe_agent;
 mod describe_client;
 mod diagnostics;
+mod downloads;
 mod file_requests;
 mod frames;
 mod guard;
@@ -40,18 +41,18 @@ pub mod terminal_reports;
 mod terminal_streams;
 mod tool_requests;
 mod voice;
+pub mod watching;
 pub mod web_app;
 mod wire;
 mod workspace_requests;
 
-use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get};
@@ -79,12 +80,14 @@ use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
 use crate::lifecycle::{Stopping, begun};
+use crate::live_diffs::LiveDiffs;
 use crate::passwords::{Cut, Passwords};
 use crate::terminals::Terminals;
 use crate::updates::Updates;
 use crate::workspaces::Directory;
 pub use creations::Creations;
 use creations::Makers;
+pub use downloads::Downloads;
 pub use guard::Peer;
 pub use lists::Lists;
 pub use screens::Screens;
@@ -123,10 +126,12 @@ pub struct Daemon {
     pub icons: Icons,
     pub installations: Installations,
     pub creations: Creations,
+    pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
     pub terminals: Terminals,
     pub updates: Arc<Updates>,
     pub screens: Screens,
+    pub downloads: Downloads,
     pub sessions: Sessions,
     /// The address that clients reach.
     pub listen: String,
@@ -148,7 +153,7 @@ pub fn routes(daemon: Arc<Daemon>) -> Router {
         .route("/ws", any(open))
         .route("/api/health", get(server_info::health))
         .route("/api/status", get(server_info::http_status))
-        .route("/api/files/download", get(download))
+        .route("/api/files/download", get(downloads::download))
         .route(agent_door::PATH, agent_door::route())
         .route(
             terminal_reports::PATH,
@@ -160,14 +165,6 @@ pub fn routes(daemon: Arc<Daemon>) -> Router {
             guard::check,
         ))
         .with_state(daemon)
-}
-
-/// No file has been offered for download yet, so no token is right.
-async fn download(Query(query): Query<HashMap<String, String>>) -> Response {
-    match query.get("token").map(|token| token.trim()) {
-        None | Some("") => guard::refuse(StatusCode::BAD_REQUEST, "Missing download token"),
-        Some(_) => guard::refuse(StatusCode::FORBIDDEN, "Invalid or expired token"),
-    }
 }
 
 async fn open(

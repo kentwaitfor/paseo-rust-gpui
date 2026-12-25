@@ -10,9 +10,11 @@ mod command;
 mod commits;
 pub mod diffs;
 mod discarding;
+mod files;
 mod merging;
 mod report;
 mod sending;
+mod watching;
 mod worktrees;
 
 pub use branches::{
@@ -22,9 +24,11 @@ pub use command::Failure;
 use command::run;
 pub use commits::commits;
 pub use discarding::discard;
+pub use files::rename_file;
 pub use merging::{Merge, merge_from, merge_into};
 pub use report::{Report, Unreadable, report};
 pub use sending::{pull, send};
+pub use watching::{NotWatched, Told, Watched, watch};
 pub use worktrees::worktrees;
 
 /// Runs a command that only reads. `None` if it fails.
@@ -149,7 +153,7 @@ pub async fn ignored(folder: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     /// Runs commands that change a repository. Their words are divided by single spaces.

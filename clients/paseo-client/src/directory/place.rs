@@ -4,9 +4,11 @@ use paseo_protocol::{
     AgentUpdateMessagePayload, ProjectListResponseMessagePayloadSync, ProjectUpdateMessagePayload,
     WorkspaceUpdateMessagePayload,
 };
+use serde::{Deserialize, Serialize};
 
 /// Numbers only compare within a generation, because the daemon starts over when it has to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Place {
     pub generation: String,
     pub seq: i64,

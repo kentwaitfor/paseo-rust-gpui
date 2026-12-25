@@ -31,6 +31,26 @@ pub async fn answer(
             outbox.release(&request.subscription_id);
             file_requests::unfollowed(*request).into()
         }
+        Request::FsFileWriteRequest(request) => {
+            file_requests::write(daemon, *request, outbox).await.into()
+        }
+        Request::FsEntryCreateRequest(request) => {
+            file_requests::make(daemon, *request, outbox).await.into()
+        }
+        Request::FsEntryRenameRequest(request) => {
+            file_requests::rename(daemon, *request, outbox).await.into()
+        }
+        Request::FsEntryDuplicateRequest(request) => {
+            file_requests::duplicate(daemon, *request, outbox)
+                .await
+                .into()
+        }
+        Request::FsEntryDeleteRequest(request) => {
+            file_requests::delete(daemon, *request, outbox).await.into()
+        }
+        Request::FileDownloadTokenRequest(request) => {
+            file_requests::offer(daemon, *request, outbox).await.into()
+        }
         Request::DirectorySuggestionsRequest(request) => {
             file_requests::suggest(daemon, *request, outbox)
                 .await

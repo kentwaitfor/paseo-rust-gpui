@@ -36,7 +36,7 @@ impl Directory {
         Entry {
             workspace: workspace.clone(),
             project: project.and_then(|id| known.project(id)).cloned(),
-            git: self.repositories.seen().get(id).cloned(),
+            git: self.repositories.of(workspace),
             active: known.is_active(workspace),
             archiving_at: {
                 let archiving = self.archiving.lock();
