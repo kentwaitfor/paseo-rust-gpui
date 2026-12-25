@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{HEADS, REMOTES, TAGS, Tracking, branch_name, sorted_remotes};
 
 /// Branch names that projects commonly use for their main branch, most common first.
-const USUAL: [&str; 4] = ["main", "master", "trunk", "develop"];
+pub(super) const USUAL: [&str; 4] = ["main", "master", "trunk", "develop"];
 
 /// Remotes that Paseo adds for a single pull request.
 const OF_PULL_REQUESTS: &str = "paseo-pr-";

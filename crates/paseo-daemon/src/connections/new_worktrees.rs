@@ -1,10 +1,10 @@
 //! Makes a worktree for a new workspace, also from a pull request.
 
-use paseo_core::git::{NewName, Wanted};
+use paseo_core::git::{NewName, Urgency, Wanted};
 use paseo_core::remotes::HostKind;
 use paseo_core::workspaces::Wishes;
 
-use crate::adapters::git::NotMade;
+use crate::adapters::git::{self, NotMade};
 use crate::code_hosts::{CodeHosts, There};
 use crate::workspaces::{Directory, Entry, OpenError, Source};
 
@@ -76,7 +76,8 @@ pub async fn make(
         name,
         wanted,
     };
-    workspaces.create_in_worktree(source, wishes).await
+    let work = Box::pin(workspaces.create_in_worktree(source, wishes));
+    git::with_urgency(Urgency::High, work).await
 }
 
 /// The code host of a repository. As in Paseo, it is github.com if the repository does not say.

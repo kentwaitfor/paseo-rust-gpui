@@ -9,14 +9,14 @@ use paseo_ui::button::header_button;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
-use paseo_ui::layout::Sizing;
+use paseo_ui::layout::{Header, Sizing};
 use paseo_ui::picker::{Choice, Look, Opens, Picker, PickerEvent};
+use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 use paseo_workspaces::Tab;
 
 use crate::mark::{self, Backdrop};
 use crate::names;
-use crate::sizes::Sizes;
 use crate::tabs::{TabsEvent, draw_unsaved, icon_of, one_line};
 
 pub struct SwitcherView {
@@ -62,7 +62,7 @@ impl SwitcherView {
 
 impl Render for SwitcherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !Sizes::new(window, cx).is_touch() {
+        if header_in(window, cx) == Header::Full {
             return div().into_any_element();
         }
         let theme = cx.theme();

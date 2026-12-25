@@ -197,12 +197,7 @@ impl Note {
             base_ref_name: text(branch_name(base)),
             more: More {
                 base_ref: known.map(text),
-                change_request_lookup_target: branch.map(|branch| Target {
-                    head_ref: text(branch),
-                    head_repository_owner: None,
-                    change_request_number: None,
-                    local_branch_name: Some(text(branch)),
-                }),
+                change_request_lookup_target: branch.map(Target::of),
                 ..More::default()
             },
             newer: Newer::default(),
@@ -277,6 +272,27 @@ impl Note {
         self
     }
 
+    /// The name of the branch, if it can get a better one from the first agent.
+    pub fn placeholder(&self) -> Option<&str> {
+        match self.newer.first_agent_branch_auto_name.as_ref()? {
+            AutoName::Pending {
+                placeholder_branch_name: name,
+            } => Some(&name.0),
+            AutoName::Attempted { .. } => None,
+        }
+    }
+
+    /// The note once somebody looks for a better name, because that happens only once. `None` if that was so
+    /// before.
+    pub fn attempted(mut self, at: &str) -> Option<Self> {
+        let placeholder = Text(self.placeholder()?.to_owned());
+        self.newer.first_agent_branch_auto_name = Some(AutoName::Attempted {
+            placeholder_branch_name: placeholder,
+            attempted_at: Text(at.to_owned()),
+        });
+        Some(self)
+    }
+
     /// Whose files these are, if the user does not trust them.
     pub fn untrusted_source(&self) -> Option<&Source> {
         self.more.untrusted_source.as_ref()
@@ -285,6 +301,17 @@ impl Note {
     /// The note after the user allowed the code to run. `None` if that was so before.
     pub fn trusted(mut self) -> Option<Self> {
         self.more.untrusted_source.take().map(|_| self)
+    }
+
+    /// The note with the branch that the worktree was made for. Paseo did not always write that down.
+    /// `None` if the note says it, or if there is no branch.
+    pub fn with_branch(mut self, branch: &str) -> Option<Self> {
+        let target = &mut self.more.change_request_lookup_target;
+        if target.is_some() || branch.is_empty() {
+            return None;
+        }
+        *target = Some(Target::of(branch));
+        Some(self)
     }
 
     /// The note after the branch got another name. `None` if it says nothing about this branch.
@@ -303,6 +330,17 @@ impl Note {
 }
 
 impl Target {
+    /// A branch of the repository itself.
+    fn of(branch: &str) -> Self {
+        let branch = Text(branch.to_owned());
+        Self {
+            head_ref: branch.clone(),
+            head_repository_owner: None,
+            change_request_number: None,
+            local_branch_name: Some(branch),
+        }
+    }
+
     fn is_of(&self, branch: &str) -> bool {
         if let Some(local) = &self.local_branch_name {
             return local.0 == branch;
@@ -331,6 +369,8 @@ impl std::fmt::Display for Note {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -429,5 +469,30 @@ mod tests {
                 r#"{"headRef":"a","headRepositoryOwner":"Some-One","localBranchName":"b"}"#;
             assert_eq!(note(other).renamed(before, "b"), Some(note(expected)));
         }
+    }
+
+    #[test]
+    fn an_older_note_gets_its_branch_once() {
+        let old = r#"{"version":1,"baseRefName":"main","baseRef":"main"}"#;
+        let old = Note::read(old).unwrap();
+        assert_eq!(old.clone().with_branch(""), None);
+        let now = old.with_branch("a").unwrap();
+        assert_eq!(now, Note::new("a", "main", false));
+        assert_eq!(now.with_branch("b"), None);
+    }
+
+    #[test]
+    fn a_better_name_is_looked_for_only_once() {
+        assert_eq!(Note::new("a", "main", false).placeholder(), None);
+        let note = Note::new("a", "main", true);
+        assert_eq!(note.placeholder(), Some("a"));
+        let note = note.attempted("now").unwrap();
+        assert_eq!(note.placeholder(), None);
+        let expected = json!({
+            "status": "attempted", "placeholderBranchName": "a", "attemptedAt": "now",
+        });
+        let written: Value = serde_json::from_str(&note.to_string()).unwrap();
+        assert_eq!(written["firstAgentBranchAutoName"], expected);
+        assert_eq!(note.attempted("later"), None);
     }
 }

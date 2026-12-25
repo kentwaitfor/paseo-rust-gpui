@@ -1,8 +1,11 @@
 //! The app for macOS, Linux, iOS and browsers.
 
+mod adding;
 mod daemon;
+mod host_config;
 mod hosts;
 mod profiles;
+mod project_config;
 mod settings;
 mod storage;
 
@@ -37,6 +40,7 @@ fn main() {
         };
         let choices = settings::load(&storage, cx);
         shell::init(choices.read(cx).preference(), device, cx);
+        choices.update(cx, |choices, cx| choices.set_fonts(cx));
         paseo_screens::init(cx);
         settings::tell_screens(&choices, cx);
         let options = window_options(cx);
