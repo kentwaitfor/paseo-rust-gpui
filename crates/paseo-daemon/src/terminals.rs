@@ -305,12 +305,22 @@ impl Terminals {
         Ok(matches!(reply, Some(Reply::Renamed(true))))
     }
 
-    /// A program in the terminal says what it does. `false` without the right token.
-    pub fn report(&self, id: &Id, token: &str, reported: Reported) -> bool {
+    /// A program in the terminal says what it does. Returns when lists show it. `false` without
+    /// the right token.
+    pub async fn report(
+        &self,
+        id: &Id,
+        token: &str,
+        reported: Reported,
+    ) -> Result<bool, Unanswered> {
         let is_right = lock(&self.hub.tokens)
             .get(id)
             .is_some_and(|own| own == token);
-        is_right && self.tell(id, |terminal| Request::Report { terminal, reported })
+        if !is_right {
+            return Ok(false);
+        }
+        let request = |terminal| Request::Report { terminal, reported };
+        Ok(self.ask(id, request).await?.is_some())
     }
 
     /// The user looks at the terminal.
@@ -324,15 +334,17 @@ impl Terminals {
         }
     }
 
-    /// The user has seen what finished in this workspace. Open questions stay.
-    pub fn seen_in(&self, workspace: &str) {
+    /// The user has seen what finished in this workspace. Open questions stay. Returns when lists
+    /// show it.
+    pub async fn seen_in(&self, workspace: &str) -> Result<(), Unanswered> {
         let of_workspace = |one: &Shown| one.opened.workspace == workspace;
         let finished = Working::No(Some(Attention::Finished));
         for one in self.all().iter().filter(|one| of_workspace(one)) {
             if one.activity.is_some_and(|now| now.working == finished) {
-                self.seen(&one.opened.id);
+                self.ask(&one.opened.id, Request::Seen).await?;
             }
         }
+        Ok(())
     }
 
     /// The lines from `start` to `end`, with both of them. Negative numbers count from the end.
