@@ -149,6 +149,11 @@ impl Screens {
         self.open_page(wish.unwrap_or_default(), window, cx);
     }
 
+    /// For no certain project.
+    pub(crate) fn go_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_page(Wish::default(), window, cx);
+    }
+
     /// The first agent goes on from the chat of another one, and gets to know what was `said`.
     pub(crate) fn fork_to_workspace(
         &mut self,

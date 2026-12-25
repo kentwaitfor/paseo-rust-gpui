@@ -28,6 +28,7 @@ use crate::archiving::DIVERGED;
 use crate::daemon::{Answer, Hear, History};
 use crate::screens::{Clock, Screens};
 use crate::terminals::copy_id;
+use crate::themes::Themes;
 
 pub type LatestWorkspaces = Rc<Latest<LatestWorkspace<HostId>>>;
 pub type LatestAgents = Rc<Latest<Rc<ArchivedAgent<HostId>>>>;
@@ -46,6 +47,9 @@ pub trait SearchesArchive {
         cx: &mut App,
     ) -> Task<()>;
     fn restore_workspace(&self, workspace: &str) -> Answer<()>;
+    /// Tells whether a folder is surely without Git, and tells it again when that changes, as long as
+    /// the task is kept.
+    fn follow_plainness(&self, folder: &str, hear: Hear<bool>, cx: &mut App) -> Task<()>;
 }
 
 pub(crate) struct Finding {
@@ -61,7 +65,16 @@ pub(crate) struct Finding {
     follows_workspace: Option<(WorkspaceKey, Task<()>)>,
     /// While it is open. They wait for answers, and for the user to stop typing.
     waits: Option<Vec<Task<()>>>,
+    /// Also only while it is open.
+    plainness: Option<Plainness>,
     _subscriptions: [Subscription; 2],
+}
+
+/// Whether the folder of the open workspace is without Git.
+struct Plainness {
+    folder: String,
+    is_plain: bool,
+    _follow: Task<()>,
 }
 
 impl Finding {
@@ -75,6 +88,7 @@ impl Finding {
                 cx.observe(&view, |screens, view, cx| {
                     if !view.read(cx).is_open() {
                         screens.finding.waits = None;
+                        screens.finding.plainness = None;
                         screens.finding.finder.look(None);
                     }
                 }),
@@ -87,6 +101,7 @@ impl Finding {
             follows_host: None,
             follows_workspace: None,
             waits: None,
+            plainness: None,
         }
     }
 }
@@ -123,6 +138,7 @@ impl Screens {
             self.finding.waits = Some(vec![]);
             self.finding.finder.look(Some(look));
         }
+        self.follow_plainness(window, cx);
         self.show_found(window, cx);
     }
 
@@ -154,6 +170,7 @@ impl Screens {
     pub(crate) fn follow_center(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_archive(window, cx);
         if self.finding.waits.is_some() {
+            self.follow_plainness(window, cx);
             self.show_center(window, cx);
         }
     }
@@ -267,6 +284,28 @@ impl Screens {
         });
     }
 
+    /// Without Git, nothing else offers to archive the workspace.
+    fn follow_plainness(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let own = self.open_one(cx).and_then(|key| self.known_workspace(key));
+        let folder = own.and_then(|own| own.folder);
+        let known = self.finding.plainness.as_ref().map(|own| &own.folder);
+        if known == folder.as_ref() {
+            return;
+        }
+        self.finding.plainness = folder.map(|folder| {
+            let hear = Self::hear_archive(window, cx, |finding, is_plain| {
+                if let Some(own) = &mut finding.plainness {
+                    own.is_plain = is_plain;
+                }
+            });
+            Plainness {
+                _follow: self.daemon.follow_plainness(&folder, hear, cx),
+                folder,
+                is_plain: false,
+            }
+        });
+    }
+
     fn hear_archive<T: 'static>(
         window: &Window,
         cx: &Context<Self>,
@@ -287,7 +326,7 @@ impl Screens {
     /// Without those that do nothing yet.
     fn entries(&self, window: &Window, cx: &App) -> Vec<Rc<Entry<Paseo>>> {
         let mut all = root(Root {
-            theme: ThemeChoice::Auto,
+            theme: Themes::of(cx).map_or(ThemeChoice::Auto, Themes::chosen),
             grouping: self.arrangement.grouping(),
             has_keyboard: cfg!(not(target_os = "ios")) || Keyboard::of(cx) == Keyboard::Other,
         });
@@ -307,6 +346,13 @@ impl Screens {
             all.extend(workspace(&Workspace {
                 branch: own.as_ref().and_then(|own| own.branch.as_deref()),
                 is_pinned: own.as_ref().and_then(|own| own.is_pinned()),
+                can_archive: self
+                    .finding
+                    .plainness
+                    .as_ref()
+                    .is_some_and(|own| own.is_plain)
+                    && self.can_archive_plain(key),
+                labels: own.as_ref().map_or(vec![], |own| self.label_choices(own)),
                 tabs: tabs.len(),
                 open,
                 ..Workspace::default()
@@ -314,7 +360,11 @@ impl Screens {
         }
         all.retain(|entry| match &entry.task {
             Does::Run(what) => self.can_do(what, window, cx),
-            Does::Open(list) => list.name == SublistName::Files,
+            Does::Open(list) => match list.name {
+                SublistName::Files => true,
+                SublistName::Themes => Themes::of(cx).is_some(),
+                _ => false,
+            },
         });
         sort(&mut all);
         all
@@ -329,9 +379,14 @@ impl Screens {
             }
             Do::Nothing
             | Do::SwitchWorkspace
+            | Do::ImportSession
+            | Do::ShowHome
             | Do::ShowSettings
+            | Do::Theme(_)
             | Do::GroupBy(_)
+            | Do::ArchiveWorkspace
             | Do::RenameWorkspace
+            | Do::Label(_)
             | Do::CopyPath
             | Do::CopyBranch
             | Do::Tab(TabDo::CopyId | TabDo::CloseLeft | TabDo::CloseRight | TabDo::CloseOthers) => {
@@ -370,6 +425,19 @@ impl Screens {
             Do::ShowSettings => {
                 // Without the shell there is nothing left to show them in.
                 let _ = self.shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
+            }
+            Do::ImportSession => self.ask_for_session(None, window, cx),
+            Do::ShowHome => self.go_home(window, cx),
+            Do::Theme(theme) => Themes::choose(*theme, window, cx),
+            Do::ArchiveWorkspace => {
+                if let Some(key) = self.open_one(cx).cloned() {
+                    self.archive(&key, window, cx);
+                }
+            }
+            Do::Label(own) => {
+                if let Some(key) = self.open_one(cx).cloned() {
+                    self.label_quietly(&key, own, cx);
+                }
             }
             Do::GroupBy(grouping) => {
                 self.arrangement.group_by(*grouping);

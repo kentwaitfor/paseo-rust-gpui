@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Entity, Window};
-use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows};
+use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows, Themes};
 use paseo_settings::{self as settings, Device, Settings};
-use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen};
+use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen, choose_theme};
 use paseo_ui::shell::{Asked, ProviderWanted, Shell};
 use paseo_ui::storage::Storage;
 
@@ -54,15 +54,28 @@ fn reading(settings: &Settings) -> Reading {
     }
 }
 
-/// Lets the chats go by what is chosen, now and after each change.
+fn themes(choices: &Entity<Choices>, cx: &App) -> Themes {
+    let own = choices.downgrade();
+    Themes::new(
+        choices.read(cx).settings().theme,
+        move |theme, window, cx| {
+            if let Some(choices) = own.upgrade() {
+                choose_theme(&choices, theme, window, cx);
+            }
+        },
+    )
+}
+
+/// Lets the screens go by what is chosen, now and after each change.
 pub(crate) fn tell_screens(choices: &Entity<Choices>, cx: &mut App) {
-    sending(choices.read(cx).settings()).set(cx);
-    reading(choices.read(cx).settings()).set(cx);
-    cx.observe(choices, |choices, cx| {
+    let tell = |choices: &Entity<Choices>, cx: &mut App| {
         sending(choices.read(cx).settings()).set(cx);
         reading(choices.read(cx).settings()).set(cx);
-    })
-    .detach();
+        themes(choices, cx).set(cx);
+    };
+    tell(choices, cx);
+    cx.observe(choices, move |choices, cx| tell(&choices, cx))
+        .detach();
 }
 
 /// Opens them when the user asks the shell for them. As in Paseo, the key for them also closes them.

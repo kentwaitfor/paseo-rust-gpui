@@ -27,7 +27,7 @@ const icons = texts.flatMap((text) => [...text.matchAll(/"(lucide-react-native\/
 const iconParts = Object.fromEntries(icons.map(([, name, icon]) => [name, `export default ${JSON.stringify(icon)};`]));
 
 /** What the hooks get, and what was done. */
-const now = (globalThis.now = { texts: {}, registry: null, does: [] });
+const now = (globalThis.now = { texts: {}, registry: null, does: [], labels: [] });
 const did = `const did = (...what) => { globalThis.now.does.push(what); };`;
 const translate = `
   const t = (key, all = {}) => {
@@ -83,7 +83,16 @@ const built = await buildApp(source, `
   "@/constants/platform": partly("getIsElectron: () => globalThis.now.hasBrowser, isNative: false, isWeb: true"),
   "@/git/use-actions": partly("useGitActions: () => globalThis.now.git, useGitActionRunner: () => (action) => did('git', action.id)", did),
   "@/git/action-icons": "export const GIT_ACTION_ICONS = { archive: { type: 'archive', props: {} } };",
-  "@/workspace-labels": partly("useWorkspaceLabelProjection: () => ({ labels: [], targetHost: null })"),
+  "@/workspace-labels": `
+    export { buildWorkspaceLabelPickerRows } from "@/workspace-labels/internal/picker-model";
+    ${did}
+    export const workspaceLabelErrorMessage = () => "";
+    export const workspaceLabels = { setAssignment: async ({ label, assigned }) => did("labels", label.name, assigned) };
+    export const useWorkspaceLabelProjection = () => {
+      const labels = globalThis.now.labels.map(([name, color]) => ({ name, color }));
+      return { labels, targetHost: labels.length ? { status: "online" } : null };
+    };`,
+  "@/workspace-labels/swatch": "export const WorkspaceLabelDot = 'label';",
   "@/appearance/theme-options": `
     import { resolveThemeCatalog } from "@/appearance/theme-catalog";
     ${translate} ${did}
@@ -94,7 +103,7 @@ const built = await buildApp(source, `
   "@/components/provider-icons": "export const useProviderIcons = () => (id) => 'provider ' + id;",
   "@/agent-profiles": partly(""),
   "@/plugins/icons": "export const isLucideIconName = () => false, pluginIconComponent = () => null;",
-}, [...Object.values(PARTS).map((name) => path.basename(name)), "provider.tsx", "icon.tsx", "theme-icon.tsx"]);
+}, [...Object.values(PARTS).map((name) => path.basename(name)), "provider.tsx", "icon.tsx", "theme-icon.tsx", "command-center-icon.tsx"]);
 now.texts = built.en;
 
 const GIT = [
@@ -110,6 +119,7 @@ const MODES = [
 /** The name of a drawing, and how thick its lines are, or the color of a dot. */
 function drawn(icon) {
   const { type, props } = icon({ size: 16 });
+  if (type === "label") return [type, props.color];
   if (type === "view") return ["swatch", props.style[1].backgroundColor.toLowerCase()];
   // Those of Git are already drawn.
   return [type, props.strokeWidth ?? 2];
@@ -164,6 +174,9 @@ async function story(seed) {
       { type: "toggle", key: "auto_accept", label: "Auto" },
     ], 0.4).map((control) => ({ ...control, isOn: maybe() })),
   } : null;
+  if (workspace) {
+    workspace.labels = some([["Blocked", "red"], ["later", "violet"], ["Needs review", "sky"]], 0.3).map((label) => [...label, maybe()]);
+  }
   const rewind = agent && Object.fromEntries(["supportsRewindConversation", "supportsRewindFiles", "supportsRewindBoth"].map((name) => [name, maybe()]));
 
   now.registry = built.createCommandCenterRegistry();
@@ -174,7 +187,8 @@ async function story(seed) {
     const git = (id) => ({ id, label: `Label of ${id}`, icon: { type: id, props: {} } });
     const tabs = Array.from({ length: count }, (_, index) => ({ tabId: `${index}`, target: { kind: workspace.open?.place === index ? workspace.open.kind : "draft" } }));
     Object.assign(now, workspace, {
-      workspace: { id: "w", pinnedAt: workspace.isPinned ? "2026-01-01T00:00:00.000Z" : null, gitRuntime: { currentBranch: workspace.branch } },
+      workspace: { id: "w", pinnedAt: workspace.isPinned ? "2026-01-01T00:00:00.000Z" : null, gitRuntime: { currentBranch: workspace.branch },
+        labels: workspace.labels.filter(([,, isAssigned]) => isAssigned).map(([name]) => name.toUpperCase()) },
       canPin: workspace.isPinned !== null,
       git: {
         isGit, archiveWorkspace: !isGit && workspace.canArchive ? () => now.does.push(["archives"]) : null,

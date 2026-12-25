@@ -38,14 +38,19 @@ pub fn theme_tiles(
     let choose = |choice| -> Press {
         let choices = choices.clone();
         Box::new(move |_, window, cx| {
-            choices.update(cx, |choices, cx| {
-                choices.change(|settings| settings.theme = choice, cx);
-            });
-            prefer(preference(choice), window, cx);
+            choose_theme(&choices, choice, window, cx);
         })
     };
     let chosen = choices.read(cx).settings().theme;
     themes(chosen, is_compact, choose, cx.theme(), window)
+}
+
+/// Keeps the theme, and shows it.
+pub fn choose_theme(choices: &Entity<Choices>, theme: ThemeChoice, window: &Window, cx: &mut App) {
+    choices.update(cx, |choices, cx| {
+        choices.change(|settings| settings.theme = theme, cx);
+    });
+    prefer(preference(theme), window, cx);
 }
 
 fn themes(

@@ -50,5 +50,5 @@ pub use hosts::{Known, Problem, Speed, Way};
 pub use page::{AppPage, HostPage, Page};
 pub use projects::{Project, ProjectStore, Projects};
 pub use screen::{HostChange, Leave, SettingsScreen};
-pub use theme_tile::theme_tiles;
+pub use theme_tile::{choose_theme, theme_tiles};
 pub use tools::{HostStore, Tell};
