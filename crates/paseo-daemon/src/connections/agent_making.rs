@@ -266,6 +266,6 @@ impl Tools {
     }
 }
 
-fn is_hidden(agent: &Agent) -> bool {
+pub(super) fn is_hidden(agent: &Agent) -> bool {
     agent.visibility == Visibility::Background
 }
