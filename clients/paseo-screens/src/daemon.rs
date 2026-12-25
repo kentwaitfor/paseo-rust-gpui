@@ -33,6 +33,7 @@ use paseo_protocol::{
 };
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
+use paseo_ui::download;
 use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 
 use crate::adding::AddsProjects;
@@ -236,6 +237,14 @@ pub trait Daemon:
     /// Opens a file, and tells what becomes of it for as long as it is open. It is not asked for
     /// before somebody looks at it.
     fn open_file(&self, file: ReadFile, hear: Hear<News>, cx: &mut App) -> Rc<dyn OpenFile>;
+    /// Keeps a file on this device, where the user wants it, and tells how far that is. It is done
+    /// once the file is here, also if the user is still asked where to put it.
+    fn download(
+        &self,
+        file: ReadFile,
+        hear: Hear<download::Progress>,
+        cx: &mut App,
+    ) -> Task<Result<(), String>>;
     /// Tells what is known of the folders of a workspace. None is asked for before somebody lists it.
     fn folders(&self, workspace: &str, hear: Hear<Folders>, cx: &mut App) -> Rc<dyn Tree>;
     /// Follows how a folder is checked out.

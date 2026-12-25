@@ -16,6 +16,7 @@ use gpui::{
 use crate::content;
 use crate::control::Press;
 use crate::device::Device;
+use crate::download::{self, Downloads};
 use crate::floating::Side;
 use crate::font;
 use crate::grab::{follow_mouse, moves_window};
@@ -56,6 +57,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     theme::init(preference, cx);
     question::init(cx);
     toast::init(cx);
+    download::init(cx);
     content::init(keyboard, cx);
     cx.bind_keys([
         KeyBinding::new("tab", FocusNext, None),
@@ -115,6 +117,7 @@ pub struct Shell {
     /// Each covers all else while it has something to show.
     over: Vec<AnyView>,
     toasts: Entity<Toasts>,
+    downloads: Entity<Downloads>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
     has_usage: bool,
@@ -233,6 +236,7 @@ impl Shell {
             dialog: WeakEntity::new_invalid(),
             over: vec![],
             toasts: Toasts::of_app(cx),
+            downloads: Downloads::of(cx),
             has_tabs: false,
             has_usage: true,
             menus: Menus::default(),
@@ -1260,6 +1264,7 @@ impl Render for Shell {
         let sheets: Vec<_> = self.sheets.iter().map(|sheet| sheet.view.clone()).collect();
         let toasts =
             toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
+        let downloads = download::place(&viewport(window)).child(self.downloads.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         let front = match self.stage {
@@ -1296,6 +1301,7 @@ impl Render for Shell {
                     root.child(self.covering_sidebar(&layout, buttons, cx))
                 })
                 .children(sheets)
+                .child(downloads)
                 .children(self.over.clone())
                 .child(toasts)
                 .children(window_buttons)
@@ -1356,6 +1362,7 @@ impl Render for Shell {
                     .child(Self::follow_pointer(cx))
             })
             .children(sheets)
+            .child(downloads)
             .children(self.over.clone())
             .child(toasts)
             .children(window_buttons)

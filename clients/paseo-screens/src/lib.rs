@@ -19,6 +19,7 @@ mod closing;
 mod commit;
 mod create;
 mod daemon;
+mod download;
 mod explorer;
 mod file;
 mod files;

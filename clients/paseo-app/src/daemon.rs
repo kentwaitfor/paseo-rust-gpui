@@ -57,11 +57,13 @@ use paseo_settings_view::{
 };
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
+use paseo_ui::download::Progress;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::{adding, importing};
 
 use crate::background_work;
+use crate::download;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
 use crate::profiles;
@@ -665,6 +667,15 @@ impl Daemon for Shared {
             file,
             _hearing: hearing,
         })
+    }
+
+    fn download(
+        &self,
+        file: ReadFile,
+        hear: Hear<Progress>,
+        cx: &mut App,
+    ) -> Task<Result<(), String>> {
+        download::download(self.client.clone(), file, hear, cx)
     }
 
     fn folders(&self, workspace: &str, hear: Hear<Folders>, cx: &mut App) -> Rc<dyn Tree> {

@@ -13,6 +13,7 @@ use paseo_ui::content::{Choices, Followed, Picture, Press};
 use paseo_workspaces::FileSpot;
 
 use crate::daemon::{Daemon, OpenFile};
+use crate::download::download;
 
 pub(crate) struct FilePane {
     daemon: Rc<dyn Daemon>,
@@ -171,8 +172,15 @@ impl FilePane {
             }
             FileEvent::Followed(link, press) => self.go(link, *press, cx),
             FileEvent::Wanted(source) => self.get_picture(source, cx),
-            // Both are still to come.
-            FileEvent::Download | FileEvent::Enlarged(_) => {}
+            FileEvent::Download => {
+                let location = self.view.read(cx).location();
+                let folder = location.workspace.as_deref();
+                if let Some(file) = ReadFile::named(&location.path, folder) {
+                    download(file, &*self.daemon, cx);
+                }
+            }
+            // It is still to come.
+            FileEvent::Enlarged(_) => {}
         }
     }
 

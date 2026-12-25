@@ -5,13 +5,15 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use paseo_client::connection::State;
 use paseo_client::creation::{NewAgent, NewWorkspace};
+use paseo_client::files::ReadFile;
+use paseo_client::files::download::NotDownloaded;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::prompts::Draft;
 use paseo_client::{Failure, Settings};
 use paseo_network::{Client, FollowedSubagents, News};
 use paseo_protocol::{CreationSnapshotWorkspace, WSClientType};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -542,4 +544,67 @@ async fn the_daemon_can_refuse_to_detach_an_agent() {
         let (detached, ()) = tokio::join!(client.detach_agent("child"), answer);
         assert_eq!(detached.is_ok(), accepted, "{detached:?}");
     }
+}
+
+/// Says that a file is there, and hands it out as `answer` says.
+async fn hands_out(answer: &'static [u8]) -> Result<Vec<u8>, String> {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome(&listener));
+    connected.unwrap();
+    let daemon = tokio::spawn(async move {
+        let question = socket.next().await.unwrap().unwrap();
+        let question: Value = serde_json::from_str(question.to_text().unwrap()).unwrap();
+        let granted = json!({
+            "type": "session",
+            "message": {
+                "type": "file_download_token_response",
+                "payload": {
+                    "cwd": "/repo", "path": "a", "token": "t&1", "fileName": "a", "mimeType": null,
+                    "size": 5, "error": null, "requestId": question["message"]["requestId"],
+                },
+            },
+        });
+        socket
+            .send(Message::text(granted.to_string()))
+            .await
+            .unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut asked = vec![0; 1000];
+        let length = stream.read(&mut asked).await.unwrap();
+        let asked = String::from_utf8_lossy(&asked[..length]).into_owned();
+        stream.write_all(answer).await.unwrap();
+        asked
+    });
+    let file = ReadFile::new("/repo", "a");
+    let announced = client.announce(&file).await.unwrap();
+    let got = async {
+        let mut download = announced.fetch().await?;
+        let mut all = vec![];
+        while let Some(piece) = download.next().await? {
+            all.extend(piece);
+        }
+        Ok::<_, NotDownloaded>(all)
+    };
+    let got = tokio::time::timeout(PATIENCE, got).await.unwrap();
+    let asked = daemon.await.unwrap();
+    assert!(
+        asked.starts_with("GET /api/files/download?token=t%261 HTTP/1.1\r\n"),
+        "{asked}"
+    );
+    got.map_err(|why| why.to_string())
+}
+
+#[tokio::test]
+async fn only_the_file_itself_is_downloaded() {
+    let whole = hands_out(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello").await;
+    assert_eq!(whole.as_deref(), Ok(&b"hello"[..]));
+    let part = hands_out(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhel").await;
+    assert_eq!(part.unwrap_err(), "Failed to download file.");
+    let page = b"HTTP/1.1 302 Found\r\nlocation: /login\r\ncontent-length: 0\r\n\r\n";
+    let elsewhere = hands_out(page).await;
+    assert_eq!(
+        elsewhere.unwrap_err(),
+        "Failed to download file (HTTP 302)."
+    );
 }

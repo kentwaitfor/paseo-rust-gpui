@@ -8,6 +8,7 @@ use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, EventEmitter, Subscription, Window, div};
 use paseo_changes::Comparison;
 use paseo_changes_view::{GitButton, Layout};
+use paseo_client::files::ReadFile;
 use paseo_git_actions::Archiving;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{Explorer, ExplorerView, FileSpot, Subject, WantedFile, WorkspaceKey};
@@ -20,13 +21,15 @@ use crate::repository::{Repository, ToArchive, Watcher};
 use crate::tree::FilesPane;
 use crate::waiting;
 
-/// What the user wants to see in the main area.
+/// What the user wants to see in the main area, or to keep.
 #[derive(Debug, Clone)]
 pub(crate) enum Wanted {
     File(FileSpot),
     /// Everything that changed, at this file if there is one.
     Changes(Option<String>),
     Commit(String),
+    /// On the own device.
+    Download(ReadFile),
 }
 
 /// Where somebody wants it from.

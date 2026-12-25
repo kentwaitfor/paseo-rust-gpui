@@ -9,6 +9,7 @@ mod changes;
 mod checkouts;
 mod client;
 mod creation;
+mod download;
 mod files;
 mod folders;
 mod labels;
@@ -28,6 +29,8 @@ mod workspaces;
 
 #[cfg(target_family = "wasm")]
 mod browser;
+#[cfg(not(target_family = "wasm"))]
+mod http;
 #[cfg(target_family = "wasm")]
 mod indexed;
 #[cfg(not(target_family = "wasm"))]
@@ -43,6 +46,7 @@ pub use client::{
     Client, Early, Event, Followed, FollowedChats, FollowedConfig, Intended, News, Reply, Status,
     Subscription, Synced, Viewer,
 };
+pub use download::{Announced, Download};
 pub use files::{FileNews, OpenFile, WritesHeld};
 pub use folders::WorkspaceFolders;
 pub use labels::{LookAgain, WorkspaceLabels};

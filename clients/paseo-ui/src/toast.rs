@@ -675,7 +675,6 @@ impl Toasts {
 
 /// What a message is on.
 fn card(name: Name, label: SharedString, edge: Color, theme: &Theme) -> Stateful<Div> {
-    let shadow = theme.shadows.md;
     div()
         .named(name)
         .role(Role::Alert)
@@ -687,14 +686,7 @@ fn card(name: Name, label: SharedString, edge: Color, theme: &Theme) -> Stateful
         .bg(theme.colors.surface0)
         .border_1()
         .border_color(edge)
-        .shadow(vec![gpui::BoxShadow {
-            color: shadow.color.into(),
-            offset: point(px(0.), shadow.drop),
-            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
-            blur_radius: shadow.blur / 2.,
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(shadow(theme))
 }
 
 fn draw_button(
@@ -753,7 +745,19 @@ impl Toast {
     }
 }
 
-fn sizing(window: &Window) -> Sizing {
+pub(crate) fn shadow(theme: &Theme) -> Vec<gpui::BoxShadow> {
+    let shadow = theme.shadows.md;
+    vec![gpui::BoxShadow {
+        color: shadow.color.into(),
+        offset: point(px(0.), shadow.drop),
+        // GPUI's is how far half of it reaches, and that of a browser is twice as much.
+        blur_radius: shadow.blur / 2.,
+        spread_radius: px(0.),
+        inset: false,
+    }]
+}
+
+pub(crate) fn sizing(window: &Window) -> Sizing {
     if crate::shell::viewport(window).is_compact() {
         Sizing::Touch
     } else {

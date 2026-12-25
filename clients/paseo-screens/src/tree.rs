@@ -6,8 +6,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, Subscription, Window};
 use jiff::Timestamp;
-use paseo_client::files::Folder;
 use paseo_client::files::folders::{self, EntryKind, Listed, NotChanged};
+use paseo_client::files::{Folder, ReadFile};
 use paseo_content::links::full_path;
 use paseo_files::{
     Answer, Change, Entry, Folders, Found, Kind, Link, Listing, MOST, Preferences, ROOT, Sort,
@@ -168,6 +168,10 @@ impl FilesPane {
             FilesEvent::Wanted { action, path, .. } => match action {
                 FileAction::CopyPath => copy(&full_path(path, &self.folder), "Path", cx),
                 FileAction::CopyRelativePath => copy(path, "Relative path", cx),
+                FileAction::Download => {
+                    let file = ReadFile::new(self.folder.clone(), path.clone());
+                    cx.emit(Wanted::Download(file));
+                }
                 // The others are still to come, and are not offered.
                 _ => {}
             },
@@ -191,6 +195,7 @@ fn offers(can: Can) -> Offers {
         FileAction::Open,
         FileAction::CopyPath,
         FileAction::CopyRelativePath,
+        FileAction::Download,
     ];
     if can.change_files {
         actions.extend([
