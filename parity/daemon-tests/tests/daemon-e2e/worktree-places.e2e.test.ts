@@ -167,6 +167,35 @@ test("a worktree that was made by hand next to one of Paseo goes with its last w
   expect(existsSync(folder)).toBe(true);
 });
 
+test.each(["a link", "a link above it", "other upper and lower case"])(
+  "a worktree goes with a workspace that was opened by %s",
+  async (spelling) => {
+    // Paseo runs these where the workspace is, and checks first that this is in the worktree.
+    const teardown = `touch '${path.join(root, "ran")}'`;
+    writeFileSync(path.join(repository, "paseo.json"), JSON.stringify({ worktree: { teardown } }));
+    git(repository, "add", ".");
+    commit("teardown");
+    const { id, folder } = await worktree();
+    const link = path.join(root, "link");
+    let other = path.join(path.dirname(folder), "MADE");
+    if (spelling === "a link") {
+      symlinkSync(folder, link);
+      other = link;
+    } else if (spelling === "a link above it") {
+      symlinkSync(path.dirname(folder), link);
+      other = path.join(link, path.basename(folder));
+    }
+    // Not every file system takes this for the same folder.
+    if (!existsSync(other)) return;
+    const last = await opened(other);
+    expect(await archive(id)).toMatchObject({ error: null, removedDirectory: false });
+    rmSync(path.join(root, "ran"));
+    expect(await archive(last)).toMatchObject({ error: null, removedDirectory: true });
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(path.join(root, "ran"))).toBe(true);
+  },
+);
+
 test("a repository of its own next to a worktree goes with its workspace only by force", async () => {
   const { folder } = await worktree();
   const near = path.dirname(folder);
