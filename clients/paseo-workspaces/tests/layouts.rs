@@ -1,0 +1,195 @@
+//! Compares how the tabs of a workspace are kept with what the original app wrote and read.
+//! `compare/record-layouts.mjs` recorded it.
+
+use paseo_client::directory::Progress;
+use paseo_client::terminals::{List, Terminal};
+use paseo_workspaces::{HostId, Layouts, Subject, Tabs, WorkspaceKey};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+struct Story {
+    steps: Vec<Step>,
+    kept: Value,
+    /// The same tabs in panes beside each other.
+    beside: Value,
+    restored: Restored,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Step {
+    Go(Target),
+    Select(Target),
+    Close(Target),
+    Terminals(Vec<String>),
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase"
+)]
+enum Target {
+    Agent { agent_id: String },
+    Terminal { terminal_id: String },
+}
+
+#[derive(Deserialize)]
+struct Restored {
+    open: Vec<String>,
+    selected: Option<String>,
+}
+
+impl From<Target> for Subject {
+    fn from(target: Target) -> Self {
+        match target {
+            Target::Agent { agent_id } => Self::Agent(agent_id),
+            Target::Terminal { terminal_id } => Self::Terminal(terminal_id),
+        }
+    }
+}
+
+fn key() -> WorkspaceKey {
+    WorkspaceKey {
+        host: HostId("host".into()),
+        id: "here".into(),
+    }
+}
+
+fn run(step: Step, tabs: &mut Tabs) {
+    match step {
+        Step::Go(target) => tabs.go_to(target.into()),
+        Step::Select(target) => tabs.select(&target.into()),
+        Step::Close(target) => tabs.close(&[target.into()]),
+        Step::Terminals(ids) => {
+            let terminal = |id: String| Terminal {
+                name: id.clone(),
+                id,
+                title: None,
+                mark: None,
+            };
+            let list = List {
+                // The rest is still to come, so none of them closes.
+                progress: Progress::Loading,
+                terminals: ids.into_iter().map(terminal).collect(),
+            };
+            tabs.follow_terminals(&list, &[]);
+        }
+    }
+}
+
+fn name(subject: &Subject) -> String {
+    match subject {
+        Subject::Agent(id) => format!("agent_{id}"),
+        Subject::Terminal(id) => format!("terminal_{id}"),
+    }
+}
+
+fn written(layouts: &Layouts) -> Value {
+    serde_json::from_str(&layouts.text()).unwrap()
+}
+
+#[test]
+fn tabs_are_kept_as_in_the_original() {
+    let stories = include_str!("original-layouts.jsonl").lines();
+    for (at, story) in stories.enumerate() {
+        let story: Story = serde_json::from_str(story).unwrap();
+        let mut layouts = Layouts::read(None);
+        let mut tabs = layouts.tabs(&key());
+        assert!(!layouts.keep(&tabs, 0));
+        for step in story.steps {
+            run(step, &mut tabs);
+        }
+        if layouts.keep(&tabs, 0) {
+            let kept = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"];
+            assert_eq!(kept, &story.kept, "story {at}");
+        } else {
+            assert!(tabs.open().is_empty(), "story {at}");
+        }
+        let mut again = Layouts::read(Some(&layouts.text()));
+        assert_eq!(again.tabs(&key()).open(), tabs.open(), "story {at}");
+        assert!(!again.keep(&tabs, 0), "story {at}");
+    }
+}
+
+#[test]
+fn panes_beside_each_other_become_one() {
+    let stories = include_str!("original-layouts.jsonl").lines();
+    for (at, story) in stories.enumerate() {
+        let story: Story = serde_json::from_str(story).unwrap();
+        let kept = json!({
+            "state": { "layoutByWorkspace": { "host:here": story.beside } },
+            "version": 2,
+        });
+        let mut layouts = Layouts::read(Some(&kept.to_string()));
+        let tabs = layouts.tabs(&key());
+        let open: Vec<_> = tabs.open().iter().map(name).collect();
+        assert_eq!(open, story.restored.open, "story {at}");
+        let selected = tabs.selected().map(name);
+        assert_eq!(selected, story.restored.selected, "story {at}");
+    }
+}
+
+#[test]
+fn what_the_port_does_not_use_stays() {
+    let explorer = json!({
+        "id": "pane_7", "tabIds": ["files"], "focusedTabId": "files",
+        "tabs": [{ "tabId": "files", "target": { "kind": "files" }, "createdAt": 5 }],
+    });
+    let agent = json!({
+        "tabId": "agent_a", "target": { "kind": "agent", "agentId": "a" }, "createdAt": 6,
+        "state": { "newer": 1 },
+    });
+    let kept = json!({ "version": 2, "state": {
+        "layoutByWorkspace": {
+            "host:other": { "newer": true },
+            "host:here": { "focusedPaneId": "main", "root": { "kind": "group", "group": {
+                "id": "g", "direction": "horizontal", "sizes": [0.5, 0.5], "children": [
+                    { "kind": "pane", "pane": explorer },
+                    { "kind": "pane", "pane": {
+                        "id": "main", "tabIds": ["agent_a"], "focusedTabId": "agent_a", "tabs": [agent],
+                    } },
+                ],
+            } } },
+        },
+        "explorerPaneIdByWorkspace": { "host:here": "pane_7" },
+        "explorerSidebarWidthByWorkspace": { "host:here": 300 },
+    } });
+    let mut layouts = Layouts::read(Some(&kept.to_string()));
+    let mut tabs = layouts.tabs(&key());
+    tabs.go_to(Subject::Agent("b".into()));
+    assert!(layouts.keep(&tabs, 9));
+    let now = &written(&layouts)["state"];
+    assert_eq!(now["explorerSidebarWidthByWorkspace"]["host:here"], 300);
+    assert_eq!(
+        now["pinnedAgentIdsByWorkspace"],
+        json!({ "host:here": ["b"] })
+    );
+    let layouts = &now["layoutByWorkspace"];
+    assert_eq!(layouts["host:other"], json!({ "newer": true }));
+    let panes = &layouts["host:here"]["root"]["group"]["children"];
+    assert_eq!(panes[0]["pane"]["tabs"][0], agent);
+    assert_eq!(panes[0]["pane"]["tabs"][1]["createdAt"], 9);
+    assert_eq!(panes[1]["pane"], explorer);
+}
+
+#[test]
+fn what_can_not_be_read_counts_as_nothing() {
+    let layout = r#"{ "host:here": { "root": 7, "focusedPaneId": [] } }"#;
+    for text in [
+        "",
+        "[]",
+        r#"{ "state": 1, "version": 2 }"#,
+        r#"{ "state": { "layoutByWorkspace": 3 }, "version": 2 }"#,
+        &format!(r#"{{ "state": {{ "layoutByWorkspace": {layout} }}, "version": 2 }}"#),
+    ] {
+        let mut layouts = Layouts::read(Some(text));
+        let mut tabs = layouts.tabs(&key());
+        assert!(tabs.open().is_empty(), "{text}");
+        tabs.go_to(Subject::Terminal("t".into()));
+        assert!(layouts.keep(&tabs, 0));
+        assert_eq!(layouts.tabs(&key()).open(), tabs.open(), "{text}");
+    }
+}

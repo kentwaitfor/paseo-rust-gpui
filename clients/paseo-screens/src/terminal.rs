@@ -1,0 +1,430 @@
+//! One terminal of the open workspace, with what there is to say about it.
+
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{App, Context, Entity, Focusable, Pixels, Point, Subscription, Task, Window, div, rgba};
+use paseo_client::upload::File;
+use paseo_protocol::TerminalDefaultColors;
+use paseo_terminal::attachment::{Attachment, State, TerminalId};
+use paseo_terminal::colors::{Palette, Selection};
+use paseo_terminal::paste::quote_path;
+use paseo_terminal::screen::Rgb;
+use paseo_terminal::session::{Abilities, Order, Place, Session};
+use paseo_terminal::shared::SharedEngine;
+use paseo_terminal::size::Size;
+use paseo_terminal::stream::Event;
+use paseo_terminal_view::font::TerminalFont;
+use paseo_terminal_view::view::{TerminalEvent, TerminalView};
+use paseo_ui::color::Color;
+use paseo_ui::font::line_height;
+use paseo_ui::loader::{SpinnerSize, spinner};
+use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
+use paseo_ui::names::Named;
+use paseo_ui::theme::{self, ActiveTheme, Terminal as Theme};
+use paseo_ui::toast::{self, Toast};
+
+use crate::daemon::{Daemon, FromTerminal};
+use crate::files::{self, Files};
+use crate::names;
+
+/// How many lines above the screen are kept. The user can't choose it yet.
+const HISTORY: u32 = 10_000;
+/// Until the terminal is drawn for the first time.
+const SIZE: Size = Size::new(24, 80).expect("both are more than zero");
+
+type View = TerminalView<SharedEngine>;
+
+pub(crate) struct TerminalPane {
+    daemon: Rc<dyn Daemon>,
+    session: Session,
+    /// `None` without a connection. A new one starts empty, until the daemon sends what is there.
+    view: Option<(Entity<View>, Subscription)>,
+    /// What the daemon sends comes for as long as this is there.
+    attached: Option<Task<()>>,
+    place: Place,
+    has_focused: bool,
+    menu: Option<(Entity<Menu<Act>>, Subscription)>,
+    files: Files,
+    _others: [Subscription; 2],
+}
+
+/// What the menu of the right button does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl TerminalPane {
+    pub(crate) fn new(id: &str, daemon: Rc<dyn Daemon>, cx: &mut Context<Self>) -> Self {
+        let colors = default_colors(&cx.theme().colors.terminal);
+        Self {
+            daemon,
+            session: Session::new(TerminalId(id.into()), colors, HISTORY),
+            view: None,
+            attached: None,
+            place: Place::default(),
+            has_focused: false,
+            menu: None,
+            files: Files::default(),
+            _others: [
+                theme::on_change(cx, Self::follow_theme),
+                cx.on_release(|pane, cx| {
+                    pane.files.cancel(cx);
+                }),
+            ],
+        }
+    }
+
+    /// Takes over where the user is, and what the daemon can do if it is connected. A terminal that
+    /// comes to see gets the keyboard if `takes_focus` says so.
+    pub(crate) fn follow(
+        &mut self,
+        daemon: Option<Abilities>,
+        place: Place,
+        takes_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_connected = self.session.is_connected();
+        if daemon.is_none() {
+            self.view = None;
+            self.menu = None;
+            if self.files.cancel(cx) {
+                files::say_failed("Host is not connected", cx);
+            }
+        } else if self.view.is_none() {
+            self.view = Some(Self::draw_anew(window, cx));
+        }
+        if daemon.is_some() != was_connected {
+            let orders = self.session.connected(daemon);
+            self.obey(orders, cx);
+            cx.notify();
+        }
+        if self.place != place {
+            self.place = place;
+            let orders = self.session.moved(place);
+            self.obey(orders, cx);
+            cx.notify();
+        }
+        // Only once each time, so that the user can put it elsewhere.
+        if !(place.open && place.focused && takes_focus) {
+            self.has_focused = false;
+        } else if let Some((view, _)) = self.view.as_ref().filter(|_| !self.has_focused) {
+            view.focus_handle(cx).focus(window, cx);
+            self.has_focused = true;
+        }
+    }
+
+    fn draw_anew(window: &mut Window, cx: &mut Context<Self>) -> (Entity<View>, Subscription) {
+        let theme = cx.theme();
+        let palette = palette(&theme.colors.terminal);
+        let font = TerminalFont::new(None, Some(theme.font_sizes.code.into()), cx);
+        let engine = SharedEngine::new(SIZE, HISTORY as usize);
+        let view = cx.new(|cx| TerminalView::new(engine, palette, font, window, cx));
+        let events = cx.subscribe_in(&view, window, Self::hear_view);
+        (view, events)
+    }
+
+    fn hear_view(
+        &mut self,
+        _: &Entity<View>,
+        event: &TerminalEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let orders = match event {
+            // Ctrl+C.
+            TerminalEvent::Input(text) if text.contains('\x03') => {
+                self.files.cancel(cx);
+                self.session.input(text.clone()).into_iter().collect()
+            }
+            TerminalEvent::Input(text) => self.session.input(text.clone()).into_iter().collect(),
+            TerminalEvent::Measured(size) => self.session.measured(*size),
+            TerminalEvent::Resize(resize) => self.session.resized(*resize),
+            TerminalEvent::Pressed => self.session.used(),
+            TerminalEvent::Open(page) => {
+                cx.open_url(page);
+                return;
+            }
+            TerminalEvent::Menu { at, has_selection } => {
+                self.open_menu(*at, *has_selection, window, cx);
+                return;
+            }
+            TerminalEvent::PasteImage(image) => {
+                self.paste_file(files::pasted(image), cx);
+                return;
+            }
+            // These are still to come.
+            TerminalEvent::HeldUsed | TerminalEvent::Find => return,
+        };
+        self.obey(orders, cx);
+    }
+
+    /// In the original it is a menu of the system, and only the desktop app has it.
+    fn open_menu(
+        &mut self,
+        at: Point<Pixels>,
+        has_selection: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = cx.new(|cx| {
+            let mut menu = Menu::new(names::TERMINAL_MENU, Opens::Below, cx);
+            let copy = Item::new(names::TERMINAL_COPY, "Copy", Act::Copy);
+            let entries = vec![
+                copy.disabled(!has_selection).into(),
+                Item::new(names::TERMINAL_PASTE, "Paste", Act::Paste).into(),
+                Entry::Separator,
+                Item::new(names::TERMINAL_SELECT_ALL, "Select All", Act::SelectAll).into(),
+            ];
+            menu.show(entries, cx);
+            menu
+        });
+        menu.update(cx, |menu, cx| menu.open_at(at, window, cx));
+        let events = cx.subscribe_in(&menu, window, Self::hear_menu);
+        self.menu = Some((menu, events));
+        cx.notify();
+    }
+
+    fn hear_menu(
+        &mut self,
+        _: &Entity<Menu<Act>>,
+        event: &MenuEvent<Act>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MenuEvent::Opened => {}
+            MenuEvent::Closed => {
+                if let Some((view, _)) = &self.view {
+                    view.focus_handle(cx).focus(window, cx);
+                }
+            }
+            MenuEvent::Chosen(Act::Copy) => self.change_view(cx, |view, cx| view.copy(cx)),
+            MenuEvent::Chosen(Act::Paste) => self.change_view(cx, View::paste),
+            MenuEvent::Chosen(Act::SelectAll) => self.change_view(cx, View::select_all),
+        }
+    }
+
+    /// Gives a file to the daemon and types where it is. Others that wait go first.
+    fn paste_file(&mut self, file: File, cx: &mut Context<Self>) {
+        self.files.add(file);
+        self.send_files(cx);
+    }
+
+    fn send_files(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.files.next(cx) else {
+            return;
+        };
+        let sent = self.daemon.send_file(file, cx);
+        let task = cx.spawn(async move |pane, cx| {
+            let sent = sent.await;
+            let _ = pane.update(cx, |pane, cx| pane.sent(sent, cx));
+        });
+        self.files.wait_for(task);
+    }
+
+    fn sent(&mut self, file: Result<String, String>, cx: &mut Context<Self>) {
+        match file {
+            Ok(path) => {
+                let text = format!("{} ", quote_path(&path));
+                self.change_view(cx, |view, cx| view.insert(&text, cx));
+                self.files.sent(cx);
+                toast::show(Toast::success("File uploaded"), cx);
+            }
+            Err(why) => {
+                self.files.sent(cx);
+                files::say_failed(&why, cx);
+            }
+        }
+        self.send_files(cx);
+    }
+
+    fn hear_daemon(&mut self, told: FromTerminal, cx: &mut Context<Self>) {
+        let orders = match told {
+            FromTerminal::Answer(answer) => self.session.answered(&answer),
+            FromTerminal::Refused(why) => self.session.failed(why),
+            FromTerminal::Ended(exit) => self.session.ended(&exit),
+            FromTerminal::Frame(frame) => {
+                let view = self.view.as_ref().map(|(view, _)| view);
+                for event in self.session.read(&frame) {
+                    let Some(view) = view else { continue };
+                    view.update(cx, |view, cx| match event {
+                        Event::ReplayBegins(size) => view.begin_replay(size, cx),
+                        Event::Replay(bytes) | Event::Output(bytes) => view.write(bytes, cx),
+                        Event::ReplayEnds => view.end_replay(cx),
+                    });
+                }
+                return;
+            }
+        };
+        self.obey(orders, cx);
+        cx.notify();
+    }
+
+    fn obey(&mut self, orders: Vec<Order>, cx: &mut Context<Self>) {
+        for order in orders {
+            match order {
+                Order::Tell(message) => self.daemon.tell_terminal(message),
+                Order::Attach(request) => {
+                    let pane = cx.weak_entity();
+                    let hear = move |told, cx: &mut App| {
+                        // The tab may be closed.
+                        let _ = pane.update(cx, |pane, cx| pane.hear_daemon(told, cx));
+                    };
+                    self.attached = Some(self.daemon.attach(request, Box::new(hear), cx));
+                }
+                Order::Detach => self.attached = None,
+                Order::ClaimSize => self.change_view(cx, View::claim_size),
+                Order::Clear => self.change_view(cx, View::clear),
+            }
+        }
+    }
+
+    fn change_view(&self, cx: &mut Context<Self>, act: impl FnOnce(&mut View, &mut Context<View>)) {
+        if let Some((view, _)) = &self.view {
+            view.update(cx, act);
+        }
+    }
+
+    /// The user chose another theme, or the system did.
+    fn follow_theme(&mut self, cx: &mut Context<Self>) {
+        let theme = &cx.theme().colors.terminal;
+        let (colors, palette) = (default_colors(theme), palette(theme));
+        self.change_view(cx, |view, cx| view.set_palette(palette, cx));
+        let orders = self.session.set_colors(colors);
+        self.obey(orders, cx);
+    }
+
+    /// What to say below the terminal.
+    fn problem(&self) -> Option<&str> {
+        match self.session.state()? {
+            State::Attaching | State::Attached(_) => None,
+            State::Exited => Some(Attachment::EXITED),
+            State::Failed(why) => Some(why),
+        }
+    }
+}
+
+impl Render for TerminalPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (colors, sizes) = (&theme.colors, &theme.font_sizes);
+        let Some((view, _)) = &self.view else {
+            return div()
+                .size_full()
+                .px_4()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .text_size(sizes.base)
+                .line_height(line_height(sizes.base, window))
+                .text_color(colors.foreground_muted)
+                .child("Host is not connected")
+                .named(names::TERMINAL_DISCONNECTED)
+                .into_any_element();
+        };
+        let waits =
+            self.problem().is_none() && !matches!(self.session.state(), Some(State::Attached(_)));
+        let loading = waits.then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x0000_0029))
+                .child(spinner(
+                    names::SPINNER,
+                    SpinnerSize::Small,
+                    colors.foreground_muted,
+                ))
+                .named(names::TERMINAL_LOADING)
+        });
+        let problem = self.problem().map(|why| {
+            div()
+                .flex_none()
+                .px_3()
+                .py_1()
+                .border_t_1()
+                .border_color(colors.border)
+                .bg(colors.surface1)
+                .text_size(sizes.sm)
+                .line_height(line_height(sizes.sm, window))
+                .text_color(colors.destructive)
+                .child(div().line_clamp(2).child(why.to_owned()))
+                .named(names::TERMINAL_PROBLEM)
+        });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colors.surface0)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .bg(colors.background)
+                    .child(view.clone())
+                    .children(loading)
+                    .children(self.menu.as_ref().map(|(menu, _)| menu.clone())),
+            )
+            .children(problem)
+            .into_any_element()
+    }
+}
+
+/// What programs hear that ask for the colors.
+pub(crate) fn default_colors(theme: &Theme) -> TerminalDefaultColors {
+    TerminalDefaultColors {
+        foreground: theme.foreground.to_string(),
+        background: theme.background.to_string(),
+        cursor: Some(theme.cursor.to_string()),
+    }
+}
+
+fn palette(theme: &Theme) -> Palette {
+    let rgb = |color: Color| {
+        let ([red, green, blue], _) = color.parts();
+        Rgb(red, green, blue)
+    };
+    let (_, alpha) = theme.selection_background.parts();
+    let selection = Selection {
+        color: rgb(theme.selection_background),
+        alpha,
+        text: Some(rgb(theme.selection_foreground)),
+    };
+    let named = [
+        theme.black,
+        theme.red,
+        theme.green,
+        theme.yellow,
+        theme.blue,
+        theme.magenta,
+        theme.cyan,
+        theme.white,
+        theme.bright_black,
+        theme.bright_red,
+        theme.bright_green,
+        theme.bright_yellow,
+        theme.bright_blue,
+        theme.bright_magenta,
+        theme.bright_cyan,
+        theme.bright_white,
+    ];
+    let [foreground, background] = [theme.foreground, theme.background].map(rgb);
+    let [cursor, under_cursor] = [theme.cursor, theme.cursor_accent].map(rgb);
+    Palette::new(
+        foreground,
+        background,
+        cursor,
+        under_cursor,
+        selection,
+        named.map(rgb),
+    )
+}

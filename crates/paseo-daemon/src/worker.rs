@@ -22,8 +22,8 @@ use crate::catalogs::{self, Catalogs, Known};
 use crate::code_hosts::CodeHosts;
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
-    self, Creations, Daemon, Downloads, Lists, Pairing, Peer, Screens, ServerIdentity, Sessions,
-    WebApp, agent_door, settings, terminal_reports,
+    self, Creations, Daemon, Downloads, Lists, Pairing, Peer, Relay, Screens, ServerIdentity,
+    Sessions, WebApp, agent_door, settings, terminal_reports,
 };
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -88,7 +88,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         })
     };
     let known = make(&config.settings).context("config.json: agents.providers")?;
-    let public_key = identity::key_pair(&config.home)?;
+    let keys = identity::key_pair(&config.home)?;
     opencode::unpack_first(&config.home).context("cannot write the plugin for OpenCode")?;
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
@@ -154,9 +154,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         listen: listen.clone(),
         stopping: stopping.clone(),
         pairing: Pairing {
-            public_key,
-            relay: config.relay,
+            public_key: keys.public,
+            relay: config.relay.public.clone(),
         },
+        relay: Relay::new(config.relay, keys.keys),
         web_app: WebApp {
             folder: config.web_app,
             proxies: config.proxies,
@@ -188,6 +189,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .with_graceful_shutdown(begun(stopping.follow()));
         tokio::spawn(door.into_future());
     }
+    Relay::follow(&daemon)?;
     stop_on_signals(stopping.clone())?;
     tracing::info!(listen, home = %config.home.display(), "ready");
     Notice::ready(Endpoints {

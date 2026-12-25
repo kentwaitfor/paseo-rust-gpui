@@ -1,6 +1,6 @@
 //! Keeps what somebody reads in its place while the lines around it move.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::File;
 use super::document::{Document, LineId};
@@ -40,7 +40,7 @@ pub struct Held {
 
 #[derive(Debug, Clone)]
 struct HeldFile {
-    file: Rc<File>,
+    file: Arc<File>,
     is_collapsed: bool,
     top: f64,
     bottom: f64,
