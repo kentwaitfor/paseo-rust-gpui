@@ -237,6 +237,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     if ended.is_err() {
         bail!("the daemon did not end in time");
     }
+    tracing::info!("Server closed");
     Ok(())
 }
 
