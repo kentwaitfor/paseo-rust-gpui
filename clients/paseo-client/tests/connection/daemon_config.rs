@@ -1,6 +1,9 @@
 //! How a client knows the settings of its daemon.
 
+use std::sync::{Arc, Mutex};
+
 use paseo_client::directory::Progress;
+use paseo_client::questions::Failure;
 use serde_json::{Value, json};
 
 use crate::support::Rig;
@@ -98,4 +101,103 @@ fn a_failure_shows_until_somebody_tries_again() {
     assert_eq!(rig.config.shown().progress, Progress::Loading);
     answer(&mut rig, 0, true);
     assert_eq!(archives(&rig), Some(true));
+}
+
+type Results = Arc<Mutex<Vec<(&'static str, Result<bool, Failure>)>>>;
+
+/// Adds a profile to those that there are, unless there is one with that name.
+fn add(rig: &mut Rig, results: &Results, name: &'static str) {
+    let results = results.clone();
+    rig.change_config(
+        Box::new(move |config| {
+            let profiles = config.terminal_profiles.iter().flatten();
+            if profiles.clone().any(|one| one.id == name) {
+                return None;
+            }
+            let new = json!({ "id": name, "name": name, "command": name });
+            let mut all: Vec<_> = profiles.map(|one| json!(one)).collect();
+            all.push(new);
+            serde_json::from_value(json!({ "terminalProfiles": all })).ok()
+        }),
+        Box::new(move |result| results.lock().unwrap().push((name, result))),
+    );
+}
+
+/// The names of the profiles that the daemon was asked to have.
+fn wanted(rig: &Rig) -> Vec<String> {
+    let asked = rig.asked(0);
+    assert_eq!(asked["type"], "set_daemon_config_request");
+    let profiles = asked["config"]["terminalProfiles"].as_array().unwrap();
+    let names = profiles.iter().map(|one| one["id"].as_str().unwrap());
+    names.map(Into::into).collect()
+}
+
+/// The daemon has the profiles now that it was asked to have.
+fn write(rig: &mut Rig) {
+    let asked = rig.asked(0).clone();
+    let mut now = config(false);
+    now["terminalProfiles"] = asked["config"]["terminalProfiles"].clone();
+    let payload = json!({ "requestId": asked["requestId"], "config": now });
+    rig.say(
+        0,
+        &json!({ "type": "set_daemon_config_response", "payload": payload }),
+    );
+}
+
+#[test]
+fn changes_wait_for_each_other() {
+    let mut rig = Rig::connected();
+    let results = Results::default();
+    add(&mut rig, &results, "early");
+    assert_eq!(*results.lock().unwrap(), [("early", Ok(false))]);
+    results.lock().unwrap().clear();
+
+    rig.follow_config();
+    agree(&mut rig, 0);
+    answer(&mut rig, 0, false);
+    let sent = rig.sent.len();
+    for name in ["one", "two", "one", "three"] {
+        add(&mut rig, &results, name);
+    }
+    assert_eq!(rig.sent.len(), sent + 1, "the others wait");
+    assert_eq!(wanted(&rig), ["one"]);
+    write(&mut rig);
+    assert_eq!(wanted(&rig), ["one", "two"]);
+    write(&mut rig);
+    assert_eq!(wanted(&rig), ["one", "two", "three"]);
+    write(&mut rig);
+    let shown = rig.config.shown().config.clone().unwrap();
+    assert_eq!(shown.terminal_profiles.as_ref().unwrap().len(), 3);
+    let done = [
+        ("one", true),
+        ("two", true),
+        ("one", false),
+        ("three", true),
+    ];
+    let done = done.map(|(name, is_written)| (name, Ok(is_written)));
+    assert_eq!(*results.lock().unwrap(), done);
+}
+
+#[test]
+fn a_change_that_fails_does_not_hold_up_the_next() {
+    let mut rig = Rig::connected();
+    let results = Results::default();
+    rig.follow_config();
+    agree(&mut rig, 0);
+    answer(&mut rig, 0, false);
+    add(&mut rig, &results, "one");
+    add(&mut rig, &results, "two");
+    let id = rig.asked(0)["requestId"].clone();
+    let payload = json!({
+        "requestId": id, "requestType": "set_daemon_config_request", "error": "no", "code": "x",
+    });
+    rig.say(0, &json!({ "type": "rpc_error", "payload": payload }));
+    assert_eq!(wanted(&rig), ["two"]);
+    // Nothing can be written without a connection.
+    rig.close(0, Some(1006), "");
+    let results = results.lock().unwrap();
+    assert!(
+        matches!(&results[..], [("one", Err(_)), ("two", Err(_))]),
+        "{results:?}"
+    );
 }

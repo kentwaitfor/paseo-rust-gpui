@@ -9,6 +9,7 @@ use paseo_core::workspaces::Workspace;
 
 use super::Daemon;
 use super::lanes::Cancel;
+use crate::adapters::files::real_path;
 use crate::adapters::git::{self, Loss, NotRemoved};
 use crate::adapters::project_command::{self, End};
 use crate::workspaces::{Cleared, Own, own};
@@ -133,7 +134,9 @@ async fn tear_down(
     if cancel.is_wanted() {
         return Err(Stopped::Canceled);
     }
-    if !Path::new(cwd).starts_with(root) {
+    // Somebody can open it by another spelling of its path, or through a link.
+    if !Path::new(cwd).starts_with(root) && !Path::new(&real_path(cwd)).starts_with(real_path(root))
+    {
         let error = format!("Worktree teardown cwd is outside the worktree: {cwd}");
         return Err(Stopped::Failed(error));
     }
