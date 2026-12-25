@@ -79,6 +79,8 @@ mod content_width;
 mod find;
 #[path = "screens/forks.rs"]
 mod forks;
+#[path = "screens/header_menu.rs"]
+mod header_menu;
 #[path = "screens/importing.rs"]
 mod importing;
 #[path = "screens/issues.rs"]

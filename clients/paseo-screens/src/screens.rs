@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, Context, Entity, Subscription, Task, WeakEntity,
-    Window, div,
+    AnyElement, AnyView, AnyWindowHandle, App, ClipboardItem, Context, Entity, Subscription, Task,
+    WeakEntity, Window, div,
 };
 use jiff::Zoned;
 use paseo_attachments::There;
@@ -28,7 +28,7 @@ use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
-use paseo_ui::toast::Notice;
+use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
@@ -36,7 +36,8 @@ use paseo_workspaces::{
     list,
 };
 use paseo_workspaces_view::{
-    Display, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
+    Display, HeaderEvent, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent,
+    TabsView,
 };
 
 use crate::adding::Projects;
@@ -163,7 +164,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 13],
+    _subscriptions: [Subscription; 14],
 }
 
 impl Screens {
@@ -210,6 +211,7 @@ impl Screens {
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.subscribe_in(&unsent, window, Self::follow_unsent),
+                    cx.subscribe(&header, Self::hear_header),
                     cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
@@ -896,6 +898,15 @@ impl Screens {
             ListEvent::ManageLabels => self.manage_labels(window, cx),
         }
         self.show(window, cx);
+    }
+
+    fn hear_header(&mut self, _: Entity<HeaderView>, event: &HeaderEvent, cx: &mut Context<Self>) {
+        let (text, what) = match event {
+            HeaderEvent::CopyFolder(folder) => (folder, "Workspace path"),
+            HeaderEvent::CopyBranch(branch) => (branch, "Branch name"),
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        toast::show(Toast::copied(Some(what)), cx);
     }
 
     /// Of the row and of the list in the header.

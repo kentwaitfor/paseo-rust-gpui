@@ -93,6 +93,8 @@ fn heading(title: &str, project: Option<&str>) -> Option<Heading> {
     Some(Heading {
         title: title.into(),
         project: project.map(Into::into),
+        folder: Some("/repo".into()),
+        branch: None,
     })
 }
 
@@ -306,4 +308,20 @@ fn a_tab_looks_hovered_while_its_menu_is_open() {
     driver.hover(&chip);
     driver.hover(&names::tab(&agent("a")));
     assert!(driver.find(&cross).is_none());
+}
+
+#[test]
+fn only_a_wide_window_has_the_menu_beside_the_title() {
+    let (mut driver, _) = opened(WIDE, heading("Repo", Some("repo")), vec![]);
+    let title = place(&mut driver, &names::HEADER_TITLE);
+    let button = place(&mut driver, &names::HEADER_MENU_BUTTON);
+    assert_eq!(button.left() - title.right(), px(8.));
+    assert_eq!(button.size, size(px(26.), px(26.)));
+    driver.click(&names::HEADER_MENU_BUTTON);
+    assert!(driver.find(&names::COPY_FOLDER).is_some());
+    // It is in none.
+    assert!(driver.find(&names::COPY_BRANCH).is_none());
+
+    let (mut driver, _) = opened(PHONE, heading("Repo", Some("repo")), vec![]);
+    assert!(driver.find(&names::HEADER_MENU_BUTTON).is_none());
 }

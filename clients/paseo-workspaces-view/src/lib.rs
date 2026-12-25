@@ -37,7 +37,7 @@ pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use ago::{ago, until};
 pub use callout::{Callout, callout, subtitle};
 pub use display::Display;
-pub use header::HeaderView;
+pub use header::{HeaderEvent, HeaderView};
 pub use importing::{ImportSession, ImportSessionEvent};
 pub use labels::{ManageLabels, ManageLabelsEvent};
 pub use picture::Picture;

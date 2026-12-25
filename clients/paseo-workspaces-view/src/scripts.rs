@@ -206,7 +206,13 @@ impl Rows {
             .p(px(2.))
             .child(drawing);
         let (own, event) = (self.own.clone(), button.event);
+        // Either one takes the place of the other.
+        let place = match button.name {
+            "start" | "stop" => "start-or-stop",
+            other => other,
+        };
         Control::new(name, drawn, Ring::Around(px(0.)))
+            .in_place(names::script_button(place, &script.name))
             .inert(button.is_disabled)
             .tooltip(Tooltip {
                 delay: DELAY,

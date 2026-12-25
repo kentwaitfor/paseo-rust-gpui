@@ -101,6 +101,12 @@ try {
     await both(move, "mousemove", ...[place[0] + right, place[1] + down].map((side) => String(Math.round(side * SCALE))), ...press);
   };
   await look("first");
+  await point("workspace-header-menu-trigger");
+  await look("header");
+  await point("workspace-header-menu-trigger", "left");
+  await look("header-menu");
+  await point("workspace-header-copy-branch-name", "left");
+  await look("header-copied");
   // The tabs are in the order of their ids, so either may be to see first.
   const chip = page.getByTestId(`workspace-tab-terminal_${ids[1]}`);
   const box = await chip.boundingBox();

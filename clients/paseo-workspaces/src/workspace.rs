@@ -65,6 +65,9 @@ pub struct Heading {
     pub title: String,
     /// The name of its project.
     pub project: Option<String>,
+    /// The path of its folder.
+    pub folder: Option<String>,
+    pub branch: Option<String>,
 }
 
 impl Heading {
@@ -72,6 +75,8 @@ impl Heading {
         Self {
             title: said.name.clone(),
             project: project_name(said),
+            folder: said.workspace_directory.clone(),
+            branch: branch(said),
         }
     }
 
@@ -84,6 +89,7 @@ impl Heading {
     }
 }
 
+/// The one that is checked out, if there is one.
 pub(crate) fn branch(said: &CreationSnapshotWorkspace) -> Option<String> {
     let git = said.git_runtime.as_ref().and_then(Option::as_ref);
     let branch = git
@@ -286,6 +292,8 @@ mod tests {
             let heading = Heading {
                 title: title.into(),
                 project: project.map(Into::into),
+                folder: None,
+                branch: None,
             };
             assert_eq!(heading.is_project_news(), is_news, "{title:?} {project:?}");
         }
