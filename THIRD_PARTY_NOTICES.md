@@ -31,6 +31,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
 | `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs`, `crates/paseo-daemon/src/adapters/opencode/plugin/version-1.mjs` | Paseo's plugins for OpenCode 2 and OpenCode 1, copied without changes from its published server, because both daemons keep the same files |
+| `crates/paseo-relay/src`, `crates/paseo-daemon/src/config/relay.rs`, `crates/paseo-daemon/src/connections/pairing.rs` | Written in Rust after Paseo's pairing links and addresses for its relay |
+| `crates/paseo-daemon/src/connections/pairing/original.json` | QR codes that the published `@getpaseo/server` package made, recorded for tests |
 | `crates/paseo-highlight/src` | Written in Rust after Paseo's package for coloring code, with its file extensions and color themes |
 | `crates/paseo-highlight/tests/original-*.json` | What the published `@getpaseo/highlight` package did, recorded for tests |
 | `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs`, `keys.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
@@ -459,6 +461,12 @@ Wormer.
 <https://github.com/mixmark-io/turndown>, and `turndown-plugin-gfm` 1.0.2,
 <https://github.com/mixmark-io/turndown-plugin-gfm>. Both are available under the MIT License, with the same text as
 above, Copyright (c) 2017 Dom Christie.
+
+## QR codes
+
+`crates/paseo-daemon/src/connections/pairing/qr.rs` was written in Rust after `qrcode` 1.5.4,
+<https://github.com/soldair/node-qrcode>, so that the codes look the same. It is available under the MIT License, with the
+same text as above, Copyright (c) 2012 Ryan Day.
 
 ## Octicons
 
