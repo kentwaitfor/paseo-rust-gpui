@@ -67,6 +67,11 @@ impl Agent {
         std::mem::replace(&mut self.awaited, others) != others
     }
 
+    /// Whether it follows another agent that has not finished.
+    pub fn awaits_others(&self) -> bool {
+        self.awaited > 0
+    }
+
     /// How many things the agent waits for: its work in the background, and other agents.
     pub fn waits_for(&self) -> usize {
         self.background.as_ref().map_or(0, Vec::len) + self.awaited

@@ -29,9 +29,17 @@ pub(crate) struct Backdrop {
     /// The item, by the name of its group.
     pub(crate) item: SharedString,
     pub(crate) is_selected: bool,
-    is_tab: bool,
+    of: Painter,
     /// Whether it looks as if the mouse were on it.
     is_lit: bool,
+}
+
+/// Each has colors of its own for an item under a mouse.
+#[derive(Debug, Clone, Copy)]
+enum Painter {
+    Sidebar,
+    Tabs,
+    Switcher,
 }
 
 impl Backdrop {
@@ -39,7 +47,7 @@ impl Backdrop {
         Self {
             item,
             is_selected,
-            is_tab: false,
+            of: Painter::Sidebar,
             is_lit: false,
         }
     }
@@ -48,27 +56,47 @@ impl Backdrop {
         Self {
             item,
             is_selected,
-            is_tab: true,
+            of: Painter::Tabs,
             is_lit,
+        }
+    }
+
+    pub(crate) fn of_choice(item: SharedString, is_active: bool) -> Self {
+        Self {
+            item,
+            is_selected: is_active,
+            of: Painter::Switcher,
+            is_lit: false,
         }
     }
 
     /// As it is, under a mouse, and pressed or selected. A press does not change a tab.
     fn colors(&self, theme: &Theme) -> [Color; 3] {
         let colors = &theme.colors;
-        let [plain, hovered, pressed] = match self.is_tab {
-            true => [colors.surface0, colors.surface_hover, colors.surface_hover],
-            false => [
+        let [plain, hovered, pressed, selected] = match self.of {
+            Painter::Sidebar => [
                 colors.surface_sidebar,
                 colors.surface_sidebar_hover,
                 colors.surface_sidebar_selected,
+                colors.surface_sidebar_selected,
+            ],
+            Painter::Tabs => [
+                colors.surface0,
+                colors.surface_hover,
+                colors.surface_hover,
+                colors.surface_selected,
+            ],
+            Painter::Switcher => [
+                colors.surface0,
+                colors.surface_selected,
+                colors.surface_selected,
+                colors.surface_selected,
             ],
         };
-        match (self.is_selected, self.is_tab) {
-            (false, _) if self.is_lit => [hovered, hovered, pressed],
-            (false, _) => [plain, hovered, pressed],
-            (true, false) => [pressed; 3],
-            (true, true) => [colors.surface_selected; 3],
+        match self.is_selected {
+            true => [selected; 3],
+            false if self.is_lit => [hovered, hovered, pressed],
+            false => [plain, hovered, pressed],
         }
     }
 
@@ -327,7 +355,10 @@ pub(crate) fn tab(
     const SIZE: Pixels = px(14.);
     let hovered = theme.colors.foreground;
     let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
-    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
+    let icon = match backdrop.of {
+        Painter::Switcher => icon,
+        _ => icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered)),
+    };
     let badge = state.and_then(|state| small_badge(state, backdrop, theme));
     let place = div().relative().size(SIZE).flex_none();
     place.child(icon).children(badge)

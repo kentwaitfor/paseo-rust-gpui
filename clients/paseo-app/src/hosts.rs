@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use jiff::Timestamp;
-use paseo_hosts::{Direct, Password, REGISTRY, Reached, Registry, UNREADABLE_REGISTRY};
+use paseo_hosts::{Direct, Host, Password, REGISTRY, Reached, Registry, UNREADABLE_REGISTRY};
 use paseo_ui::storage::Storage;
 
 use crate::say;
@@ -42,8 +42,14 @@ impl Hosts {
             .find(|host| Some(host.server_id().as_str()) == last);
         let known = last.map_or(hosts, std::slice::from_ref).iter();
         let known = known.map(|host| (host.preferred().clone(), host.password().cloned()));
-        let nearest = nearest.filter(|place| last.is_none() && !self.registry.knows(place));
+        let nearest =
+            nearest.filter(|place| last.is_none() && self.registry.host_at(place).is_none());
         known.chain(nearest.map(|place| (place, None))).collect()
+    }
+
+    /// What the user knows the daemon at this address as.
+    pub(crate) fn label(&self, connection: &Direct) -> Option<&str> {
+        self.registry.host_at(connection).map(Host::label)
     }
 
     pub(crate) fn keep(&mut self, reached: Reached) {
