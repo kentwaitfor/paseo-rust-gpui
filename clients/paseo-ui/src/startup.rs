@@ -6,9 +6,12 @@ use gpui::{IntoElement, MouseButton, Role, Window, div, px, svg};
 use crate::names::{Named, STARTUP_SPLASH};
 use crate::theme::Theme;
 
+/// The logo as Paseo draws it everywhere else.
+pub(crate) const MARK: &[u8] = include_bytes!("../assets/paseo.svg");
+
 /// Paseo's web page and desktop app start with an older drawing of the logo than its phone app.
 const LOGO: &[u8] = if cfg!(target_os = "ios") {
-    include_bytes!("../assets/paseo.svg")
+    MARK
 } else {
     include_bytes!("../assets/startup.svg")
 };

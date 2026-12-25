@@ -141,7 +141,8 @@ the icons that come from Feather:
 
 <https://rsms.me/inter>, version 4.1
 
-`clients/paseo-ui/assets/fonts/Inter-Regular.ttf` is copied without changes. The web app brings it along. Its license:
+`Inter-Regular.ttf` and `Inter-Medium.ttf` in `clients/paseo-ui/assets/fonts` are copied without changes. The web app
+brings them along. Their license:
 
 > Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter)
 >
