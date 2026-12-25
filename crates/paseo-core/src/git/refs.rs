@@ -337,6 +337,11 @@ impl Refs {
         Ok(found.map_or_else(|| Start::Other(asked.to_owned()), Start::Branch))
     }
 
+    /// Whether there is something with this full name.
+    pub fn has(&self, reference: &str) -> bool {
+        self.known.contains(reference)
+    }
+
     pub fn has_local(&self, branch: &str) -> bool {
         self.known.contains(&format!("{HEADS}{branch}"))
     }

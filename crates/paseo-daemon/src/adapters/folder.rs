@@ -53,6 +53,7 @@ fn known(error: &io::Error) -> Option<String> {
         .map(rustix::io::Errno::from_raw_os_error)
     {
         Some(rustix::io::Errno::NOENT) => ("ENOENT", "no such file or directory"),
+        Some(rustix::io::Errno::EXIST) => ("EEXIST", "file already exists"),
         Some(rustix::io::Errno::NOTDIR) => ("ENOTDIR", "not a directory"),
         Some(rustix::io::Errno::ACCESS) => ("EACCES", "permission denied"),
         Some(rustix::io::Errno::PERM) => ("EPERM", "operation not permitted"),

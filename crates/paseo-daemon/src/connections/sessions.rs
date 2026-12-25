@@ -42,6 +42,7 @@ pub struct Visit {
     pub user_agent: Option<String>,
     /// `None` if it did not come over a network.
     pub address: Option<IpAddr>,
+    pub over_relay: bool,
 }
 
 /// A client, however many connections it has.
@@ -248,6 +249,7 @@ impl Visit {
             proof: Proof::None,
             user_agent: None,
             address: None,
+            over_relay: false,
         }
     }
 }
