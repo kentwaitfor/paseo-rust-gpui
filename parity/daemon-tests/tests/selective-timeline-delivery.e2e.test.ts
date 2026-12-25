@@ -438,7 +438,7 @@ test("plugin timeline items are sent only to clients that advertise support (pha
   }
 });
 
-test("a rewind reaches each client in the shape it can apply (phase 2)", async () => {
+test("a rewind reaches each client in the shape it can apply", async () => {
   const initiating = await connect({
     clientId: "rewind-initiating",
     selective: true,

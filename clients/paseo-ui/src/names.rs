@@ -72,6 +72,11 @@ pub const WINDOW_MINIMIZE: Name = Name::new("window-minimize");
 pub const WINDOW_MAXIMIZE: Name = Name::new("window-maximize");
 pub const WINDOW_CLOSE: Name = Name::new("window-close");
 
+/// Not in Paseo, where it has only a label.
+pub const SHEET_CLOSE: Name = Name::new("sheet-close");
+/// The bar by which a finger moves a sheet. Not in Paseo either.
+pub const SHEET_HANDLE: Name = Name::new("sheet-handle");
+
 /// Gives an element its name.
 pub trait Named: InteractiveElement {
     fn named(self, name: Name) -> Stateful<Self> {

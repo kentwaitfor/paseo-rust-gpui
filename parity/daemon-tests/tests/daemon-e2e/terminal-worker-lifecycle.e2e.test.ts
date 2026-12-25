@@ -12,6 +12,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance, stopDaemonInstance } from "@getpaseo/server/daemon-control";
 import { originalDaemon } from "../../../src/daemon.ts";
+import { withoutProviders } from "../../../src/programs.ts";
 import { DaemonClient } from "../../support/daemon-client.ts";
 import { daemonUnderTest } from "../../support/daemon-program.ts";
 import {
@@ -99,7 +100,7 @@ async function startSupervisor(options: { pathPrefix?: string } = {}): Promise<H
     PASEO_VOICE_MODE_ENABLED: "0",
     CI: "true",
     // No provider program is in these folders.
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    PATH: withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin"),
     // Development builds of the Rust daemon start workers from the built program otherwise.
     PASEO_COPY_TERMINAL_WORKER: "1",
   };

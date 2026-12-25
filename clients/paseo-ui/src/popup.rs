@@ -1,0 +1,135 @@
+//! What pickers and menus have in common: they open from a button over everything, take the
+//! keyboard, and give it back.
+
+use gpui::prelude::*;
+use gpui::{
+    App, BoxShadow, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, point, px,
+};
+
+use crate::color::Color;
+use crate::floating::{Align, Side, Spot};
+use crate::names::{Name, Named};
+use crate::theme::{Theme, radius};
+
+/// Whether it is open, and who had the keyboard before.
+pub(crate) struct Opening {
+    focus: FocusHandle,
+    before: Option<FocusHandle>,
+    is_open: bool,
+}
+
+impl Opening {
+    pub(crate) fn new(cx: &App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            before: None,
+            is_open: false,
+        }
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.is_open
+    }
+
+    /// What has the keyboard while nothing inside has it.
+    pub(crate) fn focus(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    /// False if it was open already.
+    pub(crate) fn open(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if self.is_open {
+            return false;
+        }
+        self.is_open = true;
+        self.before = window.focused(cx);
+        self.focus.focus(window, cx);
+        true
+    }
+
+    /// False if it was closed already.
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if !self.is_open {
+            return false;
+        }
+        self.is_open = false;
+        let before = self.before.take();
+        // Something else may have taken it by now.
+        if self.focus.contains_focused(window, cx)
+            && let Some(before) = before
+        {
+            before.focus(window, cx);
+        }
+        true
+    }
+}
+
+/// On which side of its button a picker opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opens {
+    /// Above it, and both begin at the left.
+    Above,
+    /// Below it, and both begin at the left.
+    Below,
+    /// Below it, and both end at the right.
+    BelowAtEnd,
+}
+
+/// Paseo's phone app places its pickers in another way than its web page and its desktop app.
+const IS_NATIVE: bool = cfg!(target_os = "ios");
+
+impl Opens {
+    pub(crate) fn spot(self) -> Spot {
+        let (side, align) = match self {
+            _ if IS_NATIVE => (Side::Bottom, Align::Start),
+            Self::Above => (Side::Top, Align::Start),
+            Self::Below => (Side::Bottom, Align::Start),
+            Self::BelowAtEnd => (Side::Bottom, Align::End),
+        };
+        Spot {
+            side,
+            align,
+            distance: if IS_NATIVE { px(4.) } else { px(5.) },
+            margin: px(16.),
+            turns: IS_NATIVE,
+        }
+    }
+}
+
+/// Covers the rest of the window. A press on it does nothing else than what `close` does.
+pub(crate) fn backdrop(
+    name: Name,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .named(name)
+        .size_full()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(move |_, window, cx| close(window, cx))
+}
+
+/// The box around it.
+pub(crate) fn frame(name: Name, background: Color, theme: &Theme) -> Stateful<Div> {
+    let shadow = theme.shadows.md;
+    div()
+        .named(name)
+        .occlude()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(theme.colors.border_accent)
+        .bg(background)
+        .shadow(vec![BoxShadow {
+            color: shadow.color.into(),
+            offset: point(px(0.), shadow.drop),
+            blur_radius: shadow.blur,
+            spread_radius: px(0.),
+            inset: false,
+        }])
+}
+
+/// The radius of what lies in a corner of the frame, inside its border.
+pub(crate) const INNER_RADIUS: Pixels = px(7.);

@@ -228,15 +228,13 @@ fn capabilities(can: Capabilities) -> AgentSnapshotPayloadCapabilities {
 }
 
 pub fn mode(mode: &Mode) -> AgentMode {
-    // Only for a mode that looks as if nobody is asked in it, Paseo also says when that is wrong.
-    let dangerous = mode.permission_tier.as_deref() == Some("dangerous");
     AgentMode {
         id: mode.id.clone(),
         label: mode.label.clone(),
         description: mode.description.clone(),
         icon: mode.icon.clone(),
         color_tier: mode.color_tier.clone(),
-        is_unattended: (mode.unattended || dangerous).then_some(mode.unattended),
+        is_unattended: mode.unattended,
         permission_tier: mode.permission_tier.clone().map(Value::String),
     }
 }

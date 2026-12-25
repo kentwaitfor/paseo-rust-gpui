@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use super::files::{private_folder, read_optional, write_private};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
