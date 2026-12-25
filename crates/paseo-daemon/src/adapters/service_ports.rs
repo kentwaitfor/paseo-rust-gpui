@@ -180,6 +180,8 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
+    use tokio::net::TcpSocket;
+
     use super::*;
     use crate::adapters::files::{TestFolder, real_path};
 
@@ -249,13 +251,32 @@ mod tests {
         );
     }
 
+    /// A port on both addresses of this computer, or only on the first where there is no IPv6.
+    fn held_port() -> (TcpSocket, Option<TcpSocket>) {
+        loop {
+            let first = TcpSocket::new_v4().unwrap();
+            first.bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+            let port = first.local_addr().unwrap().port();
+            let Ok(second) = TcpSocket::new_v6() else {
+                return (first, None);
+            };
+            match second.bind((Ipv6Addr::LOCALHOST, port).into()) {
+                Ok(()) => return (first, Some(second)),
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+                Err(_) => return (first, None),
+            }
+        }
+    }
+
     #[tokio::test]
     async fn sees_whether_a_service_listens() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = Port(port_of(&listener).into());
-        assert!(listens(port).await);
-        drop(listener);
+        // Both sockets keep the port, so that no other test can listen on it. Until it is told to
+        // listen, nobody gets through to the first.
+        let (service, _other) = held_port();
+        let port = Port(service.local_addr().unwrap().port().into());
         assert!(!listens(port).await);
+        let _listener = service.listen(1).unwrap();
+        assert!(listens(port).await);
         assert!(!listens(Port(70_000)).await);
     }
 }

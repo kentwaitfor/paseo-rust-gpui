@@ -1715,7 +1715,7 @@ test("exposes raw session events for reachable screens", async () => {
   rmSync(cwd, { recursive: true, force: true });
 }, 120000);
 
-test("supports git and file operations (phase 3)", async () => {
+test("supports git and file operations", async () => {
   const cwd = tmpCwd();
 
   execSync("git init -b main", { cwd, stdio: "pipe" });

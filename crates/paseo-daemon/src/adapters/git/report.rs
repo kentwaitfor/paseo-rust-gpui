@@ -1,8 +1,17 @@
 use std::path::Path;
 
-use paseo_core::git::{Base, Config, Distance, Push, Status, Upstream, pull_remote, push};
+use paseo_core::git::{
+    BaseBranch, Config, Distance, From, Head, NOTE, Push, Status, Upstream, head, is_apart,
+    pull_remote, push,
+};
+use paseo_core::pull_requests::Search;
+use serde_json::Value;
 
-use super::{Places, git, read_refs};
+use super::command::Failure;
+use super::diffs::named_commit;
+use super::making::is_made;
+use super::notes::UnreadNote;
+use super::{Places, git, refs_of_checkout};
 
 /// The state of a checkout, read once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,23 +26,44 @@ pub struct Report {
     /// The address of `origin`.
     pub remote: Option<String>,
     pub base: Option<Base>,
+    /// The repository's main branch.
+    pub main: Option<String>,
+    /// Paseo made this worktree.
+    pub is_ours: bool,
     /// How far the branch is from its base. `None` on the base branch.
     pub apart: Option<Distance>,
     pub upstream: Upstream,
     pub pull_remote: Option<String>,
     pub push_remote: Option<String>,
+    /// How a code host knows the pull request of this branch.
+    pub search: Option<Search>,
+    pub is_made_by_paseo: bool,
+}
+
+/// What a checkout is compared with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    /// The full name if Paseo wrote one down, and otherwise that of the main branch.
+    pub name: String,
+    pub branch: Option<BaseBranch>,
+    /// The full name of what is there. `None` if it is gone.
+    pub reference: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Git could not read the repository at {0}")]
-pub struct Unreadable(String);
+pub enum Unreadable {
+    #[error("Git could not read the repository at {0}")]
+    Git(String),
+    #[error(transparent)]
+    Note(UnreadNote),
+}
 
-/// Reads a checkout. `None` if the folder is not in a repository.
-pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
+/// Reads a checkout. `None` if the folder is not in a repository. `all` has the worktrees that Paseo made.
+pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadable> {
     let Some(places) = Places::of(folder).await else {
         return Ok(None);
     };
-    let unreadable = || Unreadable(folder.to_owned());
+    let unreadable = || Unreadable::Git(folder.to_owned());
     let status = [
         "status",
         "--porcelain=v2",
@@ -44,32 +74,50 @@ pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
     let (status, config, refs, main_root) = tokio::join!(
         git(folder, &status),
         git(folder, &["config", "--list", "-z"]),
-        read_refs(folder),
+        refs_of_checkout(folder, all),
         places.main_root(folder),
     );
     let status = status.as_deref().and_then(Status::read);
     let status = status.ok_or_else(unreadable)?;
     let config = Config::read(&config.unwrap_or_default());
-    let refs = refs.map_err(|_| unreadable())?;
+    let refs = refs.map_err(|error| match error {
+        Failure::Note(error) => Unreadable::Note(error),
+        _ => unreadable(),
+    })?;
 
     let branch = match &status.commit {
         Some(_) => status.branch.clone().or_else(|| moving(&places.own)),
         None => None,
     };
-    let base = refs.base(branch.as_deref());
+    let is_ours = is_made(folder, all);
+    let base = match refs.basis(branch.as_deref()) {
+        Some(basis) => Some(Base {
+            reference: match basis.from {
+                From::Branch(name) => Some(name),
+                From::Commit(name) => named_commit(folder, name).await.ok(),
+                From::Missing(_) => None,
+            },
+            name: basis.name,
+            branch: basis.branch,
+        }),
+        None => None,
+    };
     let apart = async {
         let (Some(base), Some(branch)) = (&base, &branch) else {
             return Ok(None);
         };
-        if !base.is_apart_from(branch) {
+        let Some(reference) = &base.reference else {
+            return Ok(None);
+        };
+        if !is_apart(&base.name, branch) {
             return Ok(None);
         }
-        let between = format!("{}...refs/heads/{branch}", base.reference);
+        let between = format!("{reference}...refs/heads/{branch}");
         let counts = git(folder, &["rev-list", "--left-right", "--count", &between]).await;
         Ok(distance(&counts.ok_or_else(unreadable)?))
     };
     let push_remote = async {
-        let to = push(&config, branch.as_deref()?);
+        let to = push(&config, branch.as_deref()?, is_ours);
         let agrees = match &to {
             Push::IfGitAgrees(place) => goes_up(folder, branch.as_deref()?, &place.remote).await,
             _ => false,
@@ -78,6 +126,17 @@ pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
     };
     let (apart, push_remote) = tokio::join!(apart, push_remote);
     let of_branch = branch.as_deref();
+    let note = note(&places.own);
+    let search = of_branch.map(|local| {
+        let base = base.as_ref().map(|base| base.name.as_str());
+        let Head { branch, owner } = head(&config, local, base, note.as_ref());
+        Search {
+            branch,
+            owner,
+            commit: status.commit.clone(),
+            local: local.to_owned(),
+        }
+    });
     Ok(Some(Report {
         below_root: below(&places.root, folder),
         dirty: status.dirty,
@@ -90,11 +149,22 @@ pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
             .and_then(|branch| pull_remote(&config, branch))
             .map(str::to_owned),
         push_remote,
+        search,
+        is_made_by_paseo: note.is_some(),
         root: places.root,
         main_root,
+        main: refs.base(of_branch).map(|main| main.reference),
+        // Without anything to compare it with, Paseo treats it like any other.
+        is_ours: is_ours && base.is_some(),
         branch,
         base,
     }))
+}
+
+/// What Paseo wrote down about a worktree whose Git folder is `own`.
+fn note(own: &str) -> Option<Value> {
+    let text = std::fs::read(Path::new(own).join(NOTE)).ok()?;
+    serde_json::from_slice(&text).ok()
 }
 
 /// The branch whose commits Git is moving in a rebase.
@@ -162,11 +232,17 @@ mod tests {
         let base = TestFolder::new();
         let repo = repository(&base).await;
         std::fs::write(format!("{repo}/new.txt"), "").unwrap();
-        let found = report(&format!("{repo}/deep")).await.unwrap().unwrap();
+        let found = report(&format!("{repo}/deep"), Path::new("/none"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(found.below_root.as_deref(), Some("deep"));
         assert_eq!(found.branch.as_deref(), Some("side"));
         assert!(found.dirty);
-        assert_eq!(found.base.unwrap().reference, "refs/remotes/origin/main");
+        assert_eq!(
+            found.base.unwrap().reference.unwrap(),
+            "refs/remotes/origin/main"
+        );
         let one = |ahead, behind| Some(Distance { ahead, behind });
         assert_eq!(found.apart, one(1, 0));
         assert_eq!(found.upstream, Upstream::None);
@@ -178,7 +254,7 @@ mod tests {
             &["switch -q main", "commit -q --allow-empty -m three"],
         )
         .await;
-        let found = report(&repo).await.unwrap().unwrap();
+        let found = report(&repo, Path::new("/none")).await.unwrap().unwrap();
         assert_eq!(found.apart, None);
         assert_eq!(found.pull_remote.as_deref(), Some("origin"));
         assert_eq!(
@@ -198,7 +274,13 @@ mod tests {
         let base = TestFolder::new();
         let repo = repository(&base).await;
         run(&repo, &["remote rename origin other", "switch -q main"]).await;
-        let to = async || report(&repo).await.unwrap().unwrap().push_remote;
+        let to = async || {
+            report(&repo, Path::new("/none"))
+                .await
+                .unwrap()
+                .unwrap()
+                .push_remote
+        };
         assert_eq!(to().await.as_deref(), Some("other"));
         run(&repo, &["config remote.pushDefault nowhere"]).await;
         assert_eq!(to().await, None);
@@ -208,9 +290,9 @@ mod tests {
     async fn a_new_repository_and_a_plain_folder_have_little_to_say() {
         let base = TestFolder::new();
         let path = base.0.to_str().unwrap();
-        assert_eq!(report(path).await.unwrap(), None);
+        assert_eq!(report(path, Path::new("/none")).await.unwrap(), None);
         run(path, &["init -q -b main"]).await;
-        let found = report(path).await.unwrap().unwrap();
+        let found = report(path, Path::new("/none")).await.unwrap().unwrap();
         assert_eq!((found.branch, found.base), (None, None));
         assert_eq!(found.below_root.as_deref(), Some(""));
     }

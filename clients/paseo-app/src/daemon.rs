@@ -1,48 +1,75 @@
 //! The daemon that the app connects to when it starts.
 
 use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::time::Duration;
 
-use gpui::{App, AsyncWindowContext, Entity, Task, WeakEntity, Window};
+use gpui::prelude::*;
+use gpui::{
+    App, AsyncWindowContext, BackgroundExecutor, Context, Entity, FutureExt, Task, WeakEntity,
+    Window,
+};
 use jiff::Zoned;
+use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
-use paseo_client::hello::{ClientId, Introduction};
+use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::terminals;
 use paseo_client::upload::File;
-use paseo_network::{Client, Delivered, News, Queue, Shows, Viewer};
+use paseo_hosts::{
+    Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
+};
+use paseo_hosts_view::names::ADD_HOST;
+use paseo_hosts_view::{AddHost, Connect};
+use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, SessionInboundMessage, UploadedFileAttachment, WSClientType,
+    ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Waited, Withdrawn,
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Waited, Withdrawn,
 };
-use paseo_ui::shell::Shell;
+use paseo_terminal::session::Abilities;
+use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
+use crate::hosts::Hosts;
 use crate::say;
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
-fn address() -> Option<Address> {
+fn nearest() -> Option<Direct> {
     let page = web_sys::window()?.location();
-    let scheme = match page.protocol().ok()?.as_str() {
-        "https:" => "wss",
-        _ => "ws",
-    };
-    format!("{scheme}://{}/ws", page.host().ok()?).parse().ok()
+    let use_tls = page.protocol().ok()? == "https:";
+    let port = page.port().ok().filter(|port| !port.is_empty());
+    let port = port.unwrap_or_else(|| if use_tls { "443" } else { "80" }.into());
+    let endpoint = Endpoint::read(&format!("{}:{port}", page.hostname().ok()?))?;
+    Some(Direct { endpoint, use_tls })
 }
 
 /// The port's own daemon on this machine, or what `PASEO_LOCAL_DAEMON` names, such as
 /// `127.0.0.1:6869`.
 #[cfg(not(target_family = "wasm"))]
-fn address() -> Option<Address> {
+fn nearest() -> Option<Direct> {
     let place = std::env::var("PASEO_LOCAL_DAEMON").unwrap_or_else(|_| "127.0.0.1:6869".into());
-    format!("ws://{place}/ws").parse().ok()
+    Some(Direct {
+        endpoint: Endpoint::read(&place)?,
+        use_tls: false,
+    })
+}
+
+fn address(connection: &Direct) -> Option<Address> {
+    let scheme = if connection.use_tls { "wss" } else { "ws" };
+    format!("{scheme}://{}/ws", connection.endpoint)
+        .parse()
+        .ok()
 }
 
 const CLIENT_ID: &str = "@paseo:client-id-v1";
@@ -57,7 +84,7 @@ fn client_id(storage: &dyn Storage) -> ClientId {
     })
 }
 
-fn introduction(storage: &dyn Storage) -> Introduction {
+fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduction {
     let id = client_id(storage);
     let kind = if cfg!(target_os = "ios") {
         WSClientType::Mobile
@@ -65,6 +92,8 @@ fn introduction(storage: &dyn Storage) -> Introduction {
         WSClientType::Browser
     };
     let mut introduction = Introduction::new(id, kind);
+    introduction.password =
+        password.and_then(|password| hello::Password::new(password.reveal().into()));
     introduction.app_version = Some(env!("CARGO_PKG_VERSION").into());
     introduction
 }
@@ -192,6 +221,40 @@ impl Daemon for Shared {
             .detach();
     }
 
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        mut hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut terminals = self.client.terminals(place);
+        cx.spawn(async move |cx| {
+            while let Some(list) = terminals.changed().await {
+                cx.update(|cx| hear(list, cx));
+            }
+        })
+    }
+
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        mut hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut subscription = self.client.subscribe(terminal);
+        cx.spawn(async move |cx| {
+            while let Some(event) = subscription.next().await {
+                if let Some(told) = from_terminal(event) {
+                    cx.update(|cx| hear(told, cx));
+                }
+            }
+        })
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        self.client.tell_now(message);
+    }
+
     fn send(
         &self,
         agent: &str,
@@ -317,6 +380,77 @@ impl Daemon for Shared {
             queue.retry();
         }
     }
+
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>> {
+        let client = self.client.clone();
+        let new = NewTerminal {
+            colors: Some(colors),
+            ..NewTerminal::default()
+        };
+        cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
+    }
+
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
+        let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
+        cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
+    }
+
+    fn close_terminal(&self, id: &str) {
+        let (client, id) = (self.client.clone(), id.to_owned());
+        self.do_and_say("A terminal was not closed", async move {
+            client.close_terminal(&id).await
+        });
+    }
+
+    fn close_terminals(&self, ids: Vec<String>) {
+        let client = self.client.clone();
+        self.do_and_say("Terminals were not closed", async move {
+            client.close_terminals(ids).await
+        });
+    }
+}
+
+impl Connected {
+    /// The user learns of it in another way, or not at all, as in Paseo.
+    fn do_and_say(
+        &self,
+        problem: &'static str,
+        work: impl Future<Output = Result<(), Failure>> + 'static,
+    ) {
+        let work = async move {
+            if let Err(why) = work.await {
+                say(&format!("{problem}: {why}"));
+            }
+        };
+        self.cx.spawn(async move |_| work.await).detach();
+    }
+}
+
+/// What the user reads. The daemon's own words are enough.
+fn why(failure: Failure) -> String {
+    match failure {
+        Failure::Refused { error, .. } => error,
+        failure => failure.to_string(),
+    }
+}
+
+fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Option<FromTerminal> {
+    Some(match event {
+        Ok(Event::Snapshot(answer)) => FromTerminal::Answer(answer.payload.clone()),
+        Ok(Event::Update(message)) => match &*message {
+            SessionOutboundMessage::TerminalStreamExit(exit) => {
+                FromTerminal::Ended(exit.payload.clone())
+            }
+            _ => return None,
+        },
+        Ok(Event::Bytes(frame)) => FromTerminal::Frame(frame),
+        Err(failure) => FromTerminal::Refused(why(failure)),
+    })
 }
 
 /// The time zone is asked for each time, because people travel.
@@ -336,12 +470,23 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         switches_providers: can("providerSwitching"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
+        terminals: Abilities {
+            restores: can("terminal-restore-modes"),
+            owns_sizes: can("terminal-size-ownership"),
+            owns_colors: can("terminal-palette-ownership"),
+        },
         directory,
     }
 }
 
-/// Puts the screens into the shell, and shows in them what comes from the daemon.
-fn show_screens(shell: &Entity<Shell>, client: &Client, window: &mut Window, cx: &mut App) {
+/// Puts the screens into the shell, and shows in them what comes from the daemon, as long as the
+/// tasks are kept.
+fn show_screens(
+    shell: &Entity<Shell>,
+    client: &Client,
+    window: &mut Window,
+    cx: &mut App,
+) -> [Task<()>; 3] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -359,91 +504,314 @@ fn show_screens(shell: &Entity<Shell>, client: &Client, window: &mut Window, cx:
 
     let (own, view) = (client.clone(), screens.clone());
     let mut directory = client.directory();
-    window
-        .spawn(cx, async move |cx| {
-            while let Some(shown) = directory.changed().await {
-                let told = told(&own, shown);
-                // There may be no window any more.
-                let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
-            }
-        })
-        .detach();
+    let directories = window.spawn(cx, async move |cx| {
+        while let Some(shown) = directory.changed().await {
+            let told = told(&own, shown);
+            // There may be no window any more.
+            let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+        }
+    });
 
     let (own, view) = (client.clone(), screens.clone());
     let (directory, mut news) = (client.directory(), client.follow());
-    window
-        .spawn(cx, async move |cx| {
-            while let Some(news) = news.recv().await {
-                if matches!(news, News::State(_)) {
-                    let told = told(&own, directory.shown());
-                    let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
-                }
+    let states = window.spawn(cx, async move |cx| {
+        // It may be connected already.
+        let mut has_changed = true;
+        loop {
+            if has_changed {
+                let told = told(&own, directory.shown());
+                let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
             }
-        })
-        .detach();
+            let Some(news) = news.recv().await else {
+                break;
+            };
+            has_changed = matches!(news, News::State(_));
+        }
+    });
 
     let mut chats = client.chats();
-    window
-        .spawn(cx, async move |cx| {
-            while let Some(shown) = chats.changed().await {
-                let _ =
-                    screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
-            }
-        })
-        .detach();
+    let chats = window.spawn(cx, async move |cx| {
+        while let Some(shown) = chats.changed().await {
+            let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
+        }
+    });
+    [directories, states, chats]
+}
+
+/// A daemon that the app is connected to, or tries to reach.
+struct Link {
+    client: Client,
+    connection: Direct,
+    password: Option<Password>,
+    _listen: Task<()>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.client.close();
+    }
+}
+
+/// Which [`Link`] it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct LinkId(usize);
+
+/// How long a daemon has to answer the form.
+const PATIENCE: Duration = Duration::from_secs(6);
+
+/// Reaches the daemons that the app knows. The screens show the first one that answers, and one that
+/// the user adds takes its place.
+pub(crate) struct Daemons {
+    shell: WeakEntity<Shell>,
+    storage: Rc<dyn Storage>,
+    hosts: Hosts,
+    links: BTreeMap<LinkId, Link>,
+    next: LinkId,
+    shown: Option<(LinkId, [Task<()>; 3])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
 pub(crate) fn connect(
     shell: &Entity<Shell>,
-    storage: &dyn Storage,
+    storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some(address) = address() else {
-        say("There is no daemon to connect to.");
-        return;
-    };
-    let client = Client::start(address, introduction(storage));
-    show_screens(shell, &client, window, cx);
-    let mut news = client.follow();
-    client.came_to_front();
-    // A connection may have died unnoticed while nobody looked.
-    let returning = client.clone();
-    shell.update(cx, |_, cx| {
-        cx.observe_window_activation(window, move |_, window, _| {
+    let daemons = cx.new(|cx| Daemons::new(shell, storage, window, cx));
+    // The shell keeps them.
+    window
+        .subscribe(shell, cx, move |_, asked, window, cx| match asked {
+            Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
+                daemons.ask_where(window, cx);
+            }),
+        })
+        .detach();
+}
+
+impl Daemons {
+    fn new(
+        shell: &Entity<Shell>,
+        storage: &Rc<dyn Storage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // A connection may have died unnoticed while nobody looked.
+        cx.observe_window_activation(window, |daemons, window, _| {
             if window.is_window_active() {
-                returning.came_to_front();
+                for link in daemons.links.values() {
+                    link.client.came_to_front();
+                }
             }
         })
         .detach();
-    });
-    let shell = shell.downgrade();
-    cx.spawn(async move |cx| {
-        while let Some(news) = news.recv().await {
-            match news {
-                News::State(state) => {
-                    if state == State::Connected {
-                        // There may be no window any more.
-                        let _ = shell.update(cx, |shell, cx| shell.start(cx));
-                    }
-                    // It goes on trying, and leaves the welcome behind when it connects.
-                    if matches!(state, State::Disconnected { .. }) {
-                        let _ = shell.update(cx, |shell, cx| shell.welcome(cx));
-                    }
-                    let server = client.status().server;
-                    let version = server.and_then(|server| server.version.clone());
-                    say(&format!(
-                        "Daemon {}: {state:?}",
-                        version.unwrap_or_default()
-                    ));
-                }
-                News::Unreadable(what) => say(&what),
-                News::Message(_) | News::Bytes(_) => {}
+        let mut daemons = Self {
+            shell: shell.downgrade(),
+            hosts: Hosts::open(storage.clone()),
+            storage: storage.clone(),
+            links: BTreeMap::new(),
+            next: LinkId(0),
+            shown: None,
+        };
+        let last = paseo_screens::last_host(&**storage);
+        let places = daemons.hosts.places(nearest(), last.as_deref());
+        if places.is_empty() {
+            say("There is no daemon to connect to.");
+        }
+        for (connection, password) in places {
+            if let Some(address) = address(&connection) {
+                let introduction = introduction(&**storage, password.as_ref());
+                let client = Client::start(address, introduction);
+                daemons.follow(client.clone(), connection, password, window, cx);
+                client.came_to_front();
             }
         }
-    })
-    .detach();
+        daemons
+    }
+
+    fn follow(
+        &mut self,
+        client: Client,
+        connection: Direct,
+        password: Option<Password>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> LinkId {
+        let id = self.next;
+        self.next = LinkId(id.0 + 1);
+        let mut news = client.follow();
+        let listen = cx.spawn_in(window, async move |daemons, cx| {
+            while let Some(news) = news.recv().await {
+                match news {
+                    // There may be no window any more.
+                    News::State(state) => {
+                        let _ = daemons.update_in(cx, |daemons, window, cx| {
+                            daemons.hear(id, &state, window, cx);
+                        });
+                    }
+                    News::Unreadable(what) => say(&what),
+                    News::Message(_) | News::Bytes(_) => {}
+                }
+            }
+        });
+        let link = Link {
+            client,
+            connection,
+            password,
+            _listen: listen,
+        };
+        self.links.insert(id, link);
+        id
+    }
+
+    fn hear(&mut self, id: LinkId, state: &State, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(link) = self.links.get(&id) else {
+            return;
+        };
+        let server = link.client.status().server;
+        let version = server.and_then(|server| server.version.clone());
+        say(&format!(
+            "Daemon {}: {state:?}",
+            version.unwrap_or_default()
+        ));
+        match state {
+            State::Connected => {
+                self.keep(id);
+                if self.shown.is_none() {
+                    self.show(id, window, cx);
+                }
+            }
+            // It goes on trying, and leaves the welcome behind when it connects.
+            State::Disconnected { .. } => {
+                let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+            }
+            State::Idle | State::Connecting { .. } | State::Closed => {}
+        }
+    }
+
+    /// Keeps where the daemon is for the next start.
+    fn keep(&mut self, id: LinkId) {
+        let Some(link) = self.links.get(&id) else {
+            return;
+        };
+        let Some(server) = link.client.status().server else {
+            return;
+        };
+        if let Some(server_id) = ServerId::new(&server.server_id) {
+            self.hosts.keep(Reached {
+                server_id,
+                label: server.hostname.clone(),
+                connection: link.connection.clone(),
+                password: link.password.clone(),
+            });
+        }
+    }
+
+    /// Shows this one in place of any other. The others are not needed any more.
+    fn show(&mut self, id: LinkId, window: &mut Window, cx: &mut Context<Self>) {
+        self.links.retain(|other, _| *other == id);
+        let (Some(link), Some(shell)) = (self.links.get(&id), self.shell.upgrade()) else {
+            return;
+        };
+        self.shown = Some((id, show_screens(&shell, &link.client, window, cx)));
+        shell.update(cx, |shell, cx| shell.start(cx));
+    }
+
+    /// Opens the form for a direct connection.
+    fn ask_where(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| AddHost::new(window, cx));
+        cx.subscribe_in(
+            &form,
+            window,
+            |daemons, form, Connect(target), window, cx| {
+                daemons.try_out(form, target.clone(), window, cx);
+            },
+        )
+        .detach();
+        let _ = self.shell.update(cx, |shell, cx| {
+            shell.open_sheet(ADD_HOST, form, window, cx);
+        });
+    }
+
+    /// Connects once. The form hears how that went.
+    fn try_out(
+        &self,
+        form: &Entity<AddHost>,
+        target: Target,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Target::Direct {
+            uri,
+            endpoint,
+            use_tls,
+            password,
+        } = target
+        else {
+            form.update(cx, |form, cx| {
+                form.fail("Pairing links don't work in this version yet.", cx);
+            });
+            return;
+        };
+        let password = password.and_then(|password| password.trimmed());
+        let connection = Direct { endpoint, use_tls };
+        let Some(address) = address(&connection) else {
+            form.update(cx, |form, cx| form.fail(describe_failure(&uri, &[]), cx));
+            return;
+        };
+        let introduction = introduction(&*self.storage, password.as_ref());
+        let client = Client::start(address, introduction);
+        client.set_reconnects(false);
+        let form = form.downgrade();
+        cx.spawn_in(window, async move |daemons, cx| {
+            let answer = reach(&client, cx.background_executor()).await;
+            let _ = daemons.update_in(cx, |daemons, window, cx| match answer {
+                Ok(()) => {
+                    client.set_reconnects(true);
+                    let id = daemons.follow(client, connection, password, window, cx);
+                    daemons.keep(id);
+                    let _ = form.update(cx, |form, cx| form.succeed(cx));
+                    daemons.show(id, window, cx);
+                }
+                Err(failure) => {
+                    client.close();
+                    let _ = form.update(cx, |form, cx| match failure {
+                        Unreached::Refused(why) => {
+                            let host = connection.endpoint.to_string();
+                            let message = why.message.as_deref();
+                            let refusal = Refusal::new(&why.reason, &why.accepts, message, &host);
+                            form.refuse(refusal, window, cx);
+                        }
+                        Unreached::Failed(reasons) => {
+                            let reasons: Vec<_> = reasons.iter().map(String::as_str).collect();
+                            form.fail(describe_failure(&uri, &reasons), cx);
+                        }
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+/// Why a daemon could not be added.
+enum Unreached {
+    Refused(Rejection),
+    /// With all that is known of it.
+    Failed(Vec<String>),
+}
+
+async fn reach(client: &Client, executor: &BackgroundExecutor) -> Result<(), Unreached> {
+    let reason = match client.connect().with_timeout(PATIENCE, executor).await {
+        Ok(Ok(())) if client.status().server.is_some() => return Ok(()),
+        Ok(Ok(())) => "Missing server info message".into(),
+        Ok(Err(Failure::Rejected(why))) => return Err(Unreached::Refused(why)),
+        Ok(Err(failure)) => failure.to_string(),
+        Err(_) => "Connection timed out".into(),
+    };
+    let more = client.status().last_error;
+    Err(Unreached::Failed(
+        [Some(reason), more].into_iter().flatten().collect(),
+    ))
 }
 
 #[cfg(test)]
