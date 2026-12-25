@@ -18,6 +18,8 @@ function findSources(checkout, packages) {
   };
   const find = (name, parent) => {
     if (name === "@/assistant-file-links") return file(path.join(app, "assistant-file-links/parse"));
+    // Only for a name that no step needs, and it needs most of the app.
+    if (name === "@/types/stream") return "data:text/javascript,export const generateMessageId = null;";
     if (name.startsWith("@/")) return file(path.join(app, name.slice(2)));
     if (name.startsWith("@getpaseo/protocol/")) return file(path.join(inPaseo, "protocol/src", name.slice(19)));
     if (name.startsWith(".")) return file(fileURLToPath(new URL(name.replace(/\.js$/, ""), parent)));
@@ -71,12 +73,14 @@ function forgeReferences(sigils) {
 export async function originalPreparation(checkout, packages = checkout) {
   const load = findSources(path.resolve(checkout), path.resolve(packages));
   const markdown = "app/src/components/markdown";
-  const [math, html, source, streaming, links, { recognizeTextLinks }] = await Promise.all([
+  const [math, html, source, streaming, links, preview, assistant, { recognizeTextLinks }] = await Promise.all([
     load(`${markdown}/math`),
     load(`${markdown}/html`),
     load(`${markdown}/source`),
     load(`${markdown}/streaming`),
     load("app/src/assistant-file-links/parse"),
+    load(`${markdown}/image-source`),
+    load("app/src/utils/assistant-image-source"),
     load("react-native-enriched-markdown/src/web/recognizeTextLinks"),
   ]);
   const [{ fromMarkdown }, { gfmTable }, { gfmTableFromMarkdown }] = await Promise.all([
@@ -129,6 +133,12 @@ export async function originalPreparation(checkout, packages = checkout) {
         !link ? null : kind === "external" ? kind : [kind, target(link.target)],
         links.isFileLookingAssistantToken(text),
       ];
+    },
+    picture(text, { workspace, folder }) {
+      const workspaceRoot = workspace ?? undefined;
+      const source = preview.resolveMarkdownPreviewImageSource({ source: text, markdownPath: folder ?? "", workspaceRoot });
+      const found = source && assistant.resolveAssistantImageSource({ source, workspaceRoot });
+      return !found ? null : found.kind === "direct" ? found.uri : [found.cwd, found.path];
     },
     source(text, options) {
       const prepared = prepare(text, options);

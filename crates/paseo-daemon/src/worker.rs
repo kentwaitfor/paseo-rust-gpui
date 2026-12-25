@@ -10,12 +10,13 @@ use axum::serve::{ListenerExt, TapIo};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
-use crate::adapters::{configured, identity, machine};
+use crate::adapters::{configured, identity, machine, opencode};
 use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::config::{Config, Settings, catalog_limit};
@@ -87,6 +88,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let known = make(&config.settings).context("config.json: agents.providers")?;
     let public_key = identity::key_pair(&config.home)?;
+    opencode::unpack_first(&config.home).context("cannot write the plugin for OpenCode")?;
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
     let catalogs = Catalogs::new(known, user_home, Arc::clone(&updates));
@@ -119,8 +121,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         reports,
         Arc::clone(&updates),
     );
+    let agent_hooks = AgentHooks::new(&config.user_home, |name| std::env::var(name).ok());
+    agent_hooks
+        .follow(|| config.settings.wants_agent_hooks())
+        .await;
     let daemon = Arc::new(Daemon {
         terminals: terminals.await,
+        agent_hooks,
         scripts: Scripts::new(Arc::clone(&updates)),
         agents,
         followers,
@@ -157,6 +164,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
+    let followed = Arc::clone(&daemon);
+    tokio::spawn(async move { followed.workspaces.follow_repositories().await });
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),

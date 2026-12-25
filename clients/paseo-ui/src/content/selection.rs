@@ -13,8 +13,8 @@ use gpui::{
 use paseo_content::markdown::copy::{self, Spot};
 use paseo_content::markdown::{Kind, Node};
 
-use super::page::Page;
-use super::sheet::Document;
+use super::document::Document;
+use super::page::{Closest, Page};
 use crate::shortcut::Keyboard;
 
 actions!(content, [Copy]);
@@ -143,6 +143,48 @@ impl Selection {
         within(&self.held.as_ref()?.range(), place)
     }
 
+    /// The leaves of a text that the selection starts or ends in.
+    pub(crate) fn leaves_at_edges(&self, place: Place) -> Vec<usize> {
+        let carets = self
+            .held
+            .iter()
+            .flat_map(|held| [&held.anchor, &held.head])
+            .flat_map(|range| [range.start, range.end]);
+        let mut leaves: Vec<_> = carets
+            .filter(|caret| caret.place == place)
+            .map(|caret| caret.spot.leaf)
+            .collect();
+        leaves.dedup();
+        leaves
+    }
+
+    /// Takes the selection out of leaves that say something else now. As in a browser, what started or ended in one of
+    /// them does so at its start then.
+    pub(crate) fn leave(&mut self, place: Place, changed: &[usize], cx: &mut Context<Self>) {
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        for range in [&mut held.anchor, &mut held.head] {
+            for caret in [&mut range.start, &mut range.end] {
+                if caret.place == place && changed.contains(&caret.spot.leaf) {
+                    caret.spot.at = 0;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn add(&mut self, place: Place, document: &Rc<RefCell<Document>>) {
+        let document = Rc::downgrade(document);
+        self.texts.insert(
+            place,
+            Shown {
+                document,
+                seen: None,
+            },
+        );
+    }
+
     pub(crate) fn show(&mut self, place: Place, document: &Rc<RefCell<Document>>, seen: Seen) {
         let document = Rc::downgrade(document);
         self.texts.insert(
@@ -175,9 +217,29 @@ impl Selection {
         };
         let (place, seen) = seen.min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
         let point = point - seen.bounds.origin;
-        let (text, letter, is_after) =
-            seen.page
-                .letter_at(point.x.into(), point.y.into(), &seen.scrolls)?;
+        let caret = |spot| Caret {
+            place: *place,
+            spot,
+        };
+        let closest = seen
+            .page
+            .closest(point.x.into(), point.y.into(), &seen.scrolls)?;
+        let (text, letter, is_after) = match closest {
+            Closest::Letter {
+                text,
+                letter,
+                is_after,
+            } => (text, letter, is_after),
+            Closest::Picture { origin, is_after } => {
+                let end = Spot { at: 1, ..origin };
+                let spots = match (unit, is_after) {
+                    (Unit::Letter, false) => origin..origin,
+                    (Unit::Letter, true) => end..end,
+                    (Unit::Word | Unit::Line, _) => origin..end,
+                };
+                return Some(caret(spots.start)..caret(spots.end));
+            }
+        };
         let passage = &seen.page.texts[text].item.passage;
         let spots = |range: Range<usize>| {
             let last = passage.text[range.clone()].char_indices().next_back();
@@ -192,10 +254,6 @@ impl Selection {
             }
             Unit::Word => spots(passage.word(letter)),
             Unit::Line => spots(passage.whole_line(letter)),
-        };
-        let caret = |spot| Caret {
-            place: *place,
-            spot,
         };
         Some(caret(spots.start)..caret(spots.end))
     }

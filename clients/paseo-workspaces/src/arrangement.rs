@@ -1,0 +1,151 @@
+//! What the user chose for the list.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::key::{ProjectKey, WorkspaceKey};
+use crate::list::GroupKey;
+use crate::project::Project;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Grouping {
+    #[default]
+    Project,
+    State,
+    None,
+}
+
+/// Not every grouping has every order. Without it, a grouping takes [`Sort::Created`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sort {
+    /// As the user dragged them. Only inside projects.
+    Manual,
+    #[default]
+    Created,
+    LastPrompt,
+    /// By how they are, and then by when that changed. Only without groups, as the next one.
+    State,
+    StateChange,
+}
+
+/// A part of the list that opens and closes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Fold {
+    Pinned,
+    Workspaces,
+    Group(GroupKey),
+}
+
+/// What the user put where.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Order {
+    pub projects: Vec<ProjectKey>,
+    pub pinned: Vec<WorkspaceKey>,
+    pub workspaces: BTreeMap<ProjectKey, Vec<WorkspaceKey>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Arrangement {
+    grouping: Grouping,
+    pub sort: Sort,
+    /// Whether workspaces that work in the background are in the list.
+    pub shows_background: bool,
+    pub order: Order,
+    pub folded: BTreeSet<Fold>,
+    /// Where all rows are to see, and not only the first. Nobody stores this.
+    whole: BTreeSet<Fold>,
+}
+
+impl Arrangement {
+    pub fn grouping(&self) -> Grouping {
+        self.grouping
+    }
+
+    pub fn group_by(&mut self, grouping: Grouping) {
+        let has_projects = |grouping| grouping == Grouping::Project;
+        if has_projects(self.grouping) != has_projects(grouping) {
+            self.whole.clear();
+        }
+        self.grouping = grouping;
+    }
+
+    /// Opens what is closed, and closes what is open.
+    pub fn toggle(&mut self, fold: Fold) {
+        toggle(&mut self.folded, fold);
+    }
+
+    /// "Show more" and "Show less".
+    pub fn toggle_whole(&mut self, fold: Fold) {
+        toggle(&mut self.whole, fold);
+    }
+
+    pub(crate) fn is_folded(&self, fold: &Fold) -> bool {
+        self.folded.contains(fold)
+    }
+
+    pub(crate) fn is_whole(&self, fold: &Fold) -> bool {
+        self.whole.contains(fold)
+    }
+
+    /// The order inside projects, as far as the daemons can tell the times for it.
+    pub(crate) fn project_sort(&self, has_times: bool) -> Option<Sort> {
+        let sort = match self.sort {
+            Sort::Manual | Sort::LastPrompt => self.sort,
+            Sort::Created | Sort::State | Sort::StateChange => Sort::Created,
+        };
+        let fits = self.grouping == Grouping::Project && (has_times || sort == Sort::Manual);
+        fits.then_some(sort)
+    }
+
+    /// The order without groups, in the same way.
+    pub(crate) fn flat_sort(&self, has_times: bool) -> Option<Sort> {
+        match self.sort {
+            Sort::State | Sort::StateChange => Some(self.sort),
+            Sort::LastPrompt => has_times.then_some(Sort::LastPrompt),
+            Sort::Manual | Sort::Created => has_times.then_some(Sort::Created),
+        }
+    }
+
+    /// New projects go to the end, and stay there. New workspaces go to the start of a project.
+    pub(crate) fn take_in(&mut self, projects: &[Project], sort: Option<Sort>) {
+        let known: BTreeSet<_> = self.order.projects.iter().cloned().collect();
+        let new = projects.iter().map(|project| &project.key);
+        let new = new.filter(|key| !known.contains(key)).cloned();
+        self.order.projects.extend(new);
+        if sort != Some(Sort::Manual) {
+            return;
+        }
+        for project in projects {
+            let own = self.order.workspaces.entry(project.key.clone());
+            let own = own.or_default();
+            let known: BTreeSet<_> = own.iter().cloned().collect();
+            let all = project.workspaces.iter().map(|workspace| &workspace.key);
+            let new: Vec<_> = all.filter(|key| !known.contains(key)).cloned().collect();
+            own.splice(..0, new);
+        }
+    }
+}
+
+fn toggle(folds: &mut BTreeSet<Fold>, fold: Fold) {
+    if !folds.remove(&fold) {
+        folds.insert(fold);
+    }
+}
+
+/// Puts the items into this order. Those that it does not name keep their places.
+pub(crate) fn reorder<T: Clone, K: Ord>(items: &mut [T], order: &[K], key: impl Fn(&T) -> &K) {
+    let ranks: BTreeMap<&K, usize> = {
+        let places = order.iter().enumerate().rev();
+        places.map(|(place, key)| (key, place)).collect()
+    };
+    let rank = |item: &T| ranks.get(key(item)).copied();
+    let mut named: Vec<T> = items
+        .iter()
+        .filter(|item| rank(item).is_some())
+        .cloned()
+        .collect();
+    named.sort_by_key(|item| rank(item));
+    let places = items.iter_mut().filter(|item| rank(item).is_some());
+    for (place, item) in places.zip(named) {
+        *place = item;
+    }
+}

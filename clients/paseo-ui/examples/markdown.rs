@@ -3,15 +3,16 @@
 //!
 //!   cargo run -p paseo-ui --features driver --example markdown -- <folder> [sample]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::{env, fs};
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window, div, px, size};
-use paseo_content::markdown::prepare::Options;
-use paseo_ui::content::{Choices, Density, Markdown};
+use paseo_ui::content::{Density, Markdown};
 use paseo_ui::driver::picture;
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+
+mod samples;
 
 struct Sheet {
     markdown: Entity<Markdown>,
@@ -30,9 +31,8 @@ fn main() {
     let mut arguments = env::args().skip(1);
     let folder: PathBuf = arguments.next().expect("a folder").into();
     let only = arguments.next();
-    let samples = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/markdown");
     fs::create_dir_all(&folder).expect("a folder to write to");
-    for sample in fs::read_dir(samples).expect("the samples") {
+    for sample in fs::read_dir(samples::folder()).expect("the samples") {
         let sample = sample.expect("a sample").path();
         let name = sample
             .file_stem()
@@ -56,29 +56,18 @@ fn main() {
                     is_narrow: wide == "phone",
                     ..Density::default()
                 };
-                let choices = Choices {
-                    ui: "Liberation Sans".into(),
-                    mono: "Liberation Mono".into(),
-                    syntax: paseo_highlight::Theme::One,
-                };
                 let png = PathBuf::from(format!("{}-port.png", file.display()));
                 picture(&png, area, Preference::Always(theme), |window, cx| {
-                    let markdown = Markdown::new(
-                        &source,
-                        Options {
-                            workspace: Some("/w"),
-                            ..Options::default()
-                        },
-                        choices,
-                        density,
-                    );
-                    let (height, places) = markdown.places(width, window, cx);
+                    let markdown = cx.new(|cx| {
+                        let mut markdown = samples::markdown(&source, density);
+                        samples::show_pictures(&mut markdown, cx);
+                        markdown
+                    });
+                    let (height, places) = markdown.read(cx).places(width, window, cx);
                     let places = serde_json::json!({ "height": height, "lines": places });
                     let json = PathBuf::from(format!("{}-port.json", file.display()));
                     fs::write(json, places.to_string()).expect("a place for the positions");
-                    Sheet {
-                        markdown: cx.new(|_| markdown),
-                    }
+                    Sheet { markdown }
                 });
             }
         }

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
+import { withoutProviders } from "../../src/programs.ts";
 import { daemonUnderTest, type TestDaemon } from "./daemon-program.ts";
 
 const CLI = path.join(import.meta.dirname, "../../node_modules/@getpaseo/cli/bin/paseo");
@@ -40,7 +41,7 @@ function local(env: Record<string, string>): NodeJS.ProcessEnv {
   return {
     ...withoutPaseo(process.env),
     // No provider program is in these folders, so the daemon finds none.
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    PATH: withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin"),
     ...env,
     HOME: userHome(),
   };

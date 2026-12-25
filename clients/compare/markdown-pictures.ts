@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { withChats } from "./original-chat.ts";
 
 const SAMPLES = path.join(import.meta.dirname, "../paseo-ui/tests/markdown");
-const SIZES = { wide: { width: 1440, height: 2400 }, phone: { width: 390, height: 3600 } };
+const SIZES = { wide: { width: 1440, height: 4800 }, phone: { width: 390, height: 4800 } };
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -33,6 +33,8 @@ await withChats(texts, async (open) => {
       // At once, because each takes a moment to come to rest.
       await Promise.all(names.map(async (name) => {
         const page = await open(name, { theme, size: SIZES[size] });
+        // The app tries four times to get a picture that is missing.
+        if (name.startsWith("pictures")) await page.waitForTimeout(9000);
         const text = page.getByTestId("assistant-message").filter({ visible: true }).first().locator(".enrm-text").first();
         const { x, y, width, height } = (await text.boundingBox())!;
         const file = path.join(folder, `${name}-${size}-${theme}`);
