@@ -199,6 +199,11 @@ impl Node {
         )
     }
 
+    /// Whether what is below this node has leaves too. That of a picture or a formula belongs to its own leaf.
+    pub fn has_more_leaves(&self) -> bool {
+        !self.is_leaf() || matches!(self.kind, Kind::Admonition(_))
+    }
+
     /// One of the leaves in and below this node.
     pub fn leaf(&self, number: usize) -> Option<&Self> {
         fn find<'n>(node: &'n Node, left: &mut usize) -> Option<&'n Node> {
@@ -207,6 +212,9 @@ impl Node {
                     return Some(node);
                 }
                 *left -= 1;
+            }
+            if !node.has_more_leaves() {
+                return None;
             }
             node.children.iter().find_map(|child| find(child, left))
         }

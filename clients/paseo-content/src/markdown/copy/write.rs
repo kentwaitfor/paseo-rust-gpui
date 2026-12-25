@@ -122,7 +122,7 @@ impl Spaces<'_> {
         if tag.is_block() || *tag == Tag::Break {
             self.end_text();
             self.keeps_first = false;
-        } else if tag.is_void() {
+        } else if tag.is_void() || matches!(tag, Tag::Math { .. }) {
             self.last = None;
             self.keeps_first = true;
         } else if self.last.is_some() {

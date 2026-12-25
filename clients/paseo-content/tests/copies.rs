@@ -21,6 +21,9 @@ fn leaves(node: &Node, into: &mut Vec<String>) {
             _ => String::new(),
         });
     }
+    if !node.has_more_leaves() {
+        return;
+    }
     let first = into.len();
     node.children.iter().for_each(|child| leaves(child, into));
     if matches!(node.kind, Kind::Code { .. })

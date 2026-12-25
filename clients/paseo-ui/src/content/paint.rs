@@ -4,15 +4,17 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui::{
-    App, BorderStyle, Bounds, ContentMask, DevicePixels, Hsla, PathBuilder, Pixels, Point,
-    TransformationMatrix, Window, fill, outline, point, px, quad, size, white,
+    App, BorderStyle, Bounds, ContentMask, DevicePixels, FillOptions, FillRule, Hsla, PathBuilder,
+    PathStyle, Pixels, Point, TransformationMatrix, Window, fill, outline, point, px, quad, size,
+    white,
 };
 use paseo_content::markdown::Admonition;
 use paseo_content::markdown::copy::Spot;
 
 use super::blocks::Bullet;
 use super::blocks::Figure;
-use super::page::{Area, Corners, Page, Placed, PlacedPicture, SetText, Shape};
+use super::formula::{self, Mark, Step};
+use super::page::{Area, Corners, Page, Placed, PlacedFormula, PlacedPicture, SetText, Shape};
 use super::passage::{Line, Stretch};
 use super::picture::{Picture, Pictures};
 use super::style::{Marking, PICTURE_RADIUS, Style};
@@ -76,11 +78,25 @@ impl Painter<'_> {
                 }
             });
         }
+        let formulas: Vec<_> = items(&self.page.formulas, part).collect();
+        window.paint_layer(|window| {
+            for formula in &formulas {
+                if self.is_selected(formula.origin) {
+                    self.fill(
+                        formula.area,
+                        self.marking.ground,
+                        Corners::default(),
+                        window,
+                    );
+                }
+            }
+        });
         window.paint_layer(|window| {
             for text in &texts {
                 self.text(text, window);
             }
         });
+        self.formulas(&formulas, window);
         window.paint_layer(|window| {
             for text in &texts {
                 self.strikes(text, window);
@@ -99,7 +115,7 @@ impl Painter<'_> {
         });
         window.paint_layer(|window| {
             for picture in items(&self.page.pictures, part) {
-                if self.is_selected(picture) {
+                if self.is_selected(picture.origin) {
                     self.fill(
                         picture.area,
                         self.marking.ground,
@@ -132,11 +148,113 @@ impl Painter<'_> {
         }
     }
 
-    fn is_selected(&self, picture: &PlacedPicture) -> bool {
-        let start = picture.origin;
+    /// Whether a picture or a formula is, which is only a whole one.
+    fn is_selected(&self, start: Spot) -> bool {
         let end = Spot { at: 1, ..start };
         let selected = self.selected.as_ref();
         selected.is_some_and(|selected| selected.start <= start && selected.end >= end)
+    }
+
+    fn formulas(&self, formulas: &[&PlacedFormula], window: &mut Window) {
+        let mask = window.content_mask().bounds;
+        let seen = formulas.iter().filter(|formula| {
+            // Letters may reach out of it.
+            let area = formula.area.bounds() + self.origin;
+            area.dilate(area.size.height).intersects(&mask)
+        });
+        let seen: Vec<_> = seen.collect();
+        // What is behind letters comes first.
+        for is_ground in [true, false] {
+            window.paint_layer(|window| {
+                for formula in &seen {
+                    let marks = formula.piece.marks.iter();
+                    for mark in marks.filter(|mark| {
+                        matches!(mark.shape, formula::Shape::Fill { .. }) == is_ground
+                    }) {
+                        self.mark(formula, mark, window);
+                    }
+                }
+            });
+        }
+    }
+
+    fn mark(&self, formula: &PlacedFormula, mark: &Mark, window: &mut Window) {
+        let scale = window.scale_factor();
+        let snap = |place: f32| (place * scale).round() / scale;
+        let left = f32::from(self.origin.x) + formula.area.x + mark.x;
+        let baseline = f32::from(self.origin.y) + formula.area.y + formula.piece.reach.above;
+        let marked = self.marking.letters;
+        let marked = marked.filter(|_| self.is_selected(formula.origin));
+        let color = mark.color.or(marked).unwrap_or(formula.color);
+        match &mark.shape {
+            formula::Shape::Letter { font, letter, size } => {
+                let place = point(px(left), px(snap(baseline + mark.y)));
+                // A letter that can't be drawn is left out.
+                let _ = window.paint_glyph(place, *font, *letter, *size, color);
+            }
+            formula::Shape::Line {
+                width,
+                thickness,
+                is_dashed,
+            } => {
+                let thickness = (thickness * scale).floor().max(1.) / scale;
+                let top = snap(baseline + mark.y - thickness / 2.);
+                let line = |from: f32, to: f32| {
+                    Bounds::from_corners(
+                        point(px(snap(from)), px(top)),
+                        point(px(snap(to)), px(top + thickness)),
+                    )
+                };
+                let (mut from, end) = (left, left + width);
+                let dash = if *is_dashed { 3. * thickness } else { *width };
+                while from < end {
+                    let to = (from + dash).min(end);
+                    window.paint_quad(fill(line(from, to), color));
+                    from = to + dash.max(thickness);
+                }
+            }
+            formula::Shape::Fill { width, height } => {
+                // Browsers make borders thinner, down to whole pixels of the screen.
+                let length = |length: f32| {
+                    let pixels = length * scale;
+                    if pixels < 4. {
+                        pixels.floor().max(1.) / scale
+                    } else {
+                        length
+                    }
+                };
+                let (right, bottom) = (left + width, baseline + mark.y + height);
+                let area = size(length(*width), length(*height));
+                let bounds = Bounds::from_corners(
+                    point(px(snap(right - area.width)), px(snap(bottom - area.height))),
+                    point(px(snap(right)), px(snap(bottom))),
+                );
+                window.paint_quad(fill(bounds, color));
+            }
+            formula::Shape::Path(steps) => {
+                let style = PathStyle::Fill(FillOptions {
+                    fill_rule: FillRule::NonZero,
+                });
+                let from = [left, snap(baseline + mark.y)];
+                path(
+                    PathBuilder::fill().with_style(style),
+                    from,
+                    steps,
+                    color,
+                    window,
+                );
+            }
+            formula::Shape::Strokes(steps, thickness) => {
+                let from = [left, snap(baseline + mark.y)];
+                path(
+                    PathBuilder::stroke(px(*thickness)),
+                    from,
+                    steps,
+                    color,
+                    window,
+                );
+            }
+        }
     }
 
     fn picture(&self, picture: &PlacedPicture, window: &mut Window, cx: &App) {
@@ -568,4 +686,23 @@ fn ink_below(
     }
     found.sort_by(|a, b| a.start.partial_cmp(&b.start).expect("places are numbers"));
     found
+}
+
+fn path(mut path: PathBuilder, [x, y]: [f32; 2], steps: &[Step], color: Hsla, window: &mut Window) {
+    let to = |place: [f32; 2]| point(px(x + place[0]), px(y + place[1]));
+    for step in steps {
+        match *step {
+            Step::Move(end) => path.move_to(to(end)),
+            Step::Line(end) => path.line_to(to(end)),
+            Step::Curve([bend, end]) => path.curve_to(to(end), to(bend)),
+            Step::Cubic([first, second, end]) => {
+                path.cubic_bezier_to(to(end), to(first), to(second))
+            }
+            Step::Close => path.close(),
+        }
+    }
+    // One that can't be drawn is left out.
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
 }

@@ -5,6 +5,7 @@ mod code;
 mod diffs;
 mod document;
 mod face;
+pub(crate) mod formula;
 mod glyphs;
 mod listing;
 mod markdown;

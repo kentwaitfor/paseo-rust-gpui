@@ -425,6 +425,38 @@ for code. Its license:
 > FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 > OTHER DEALINGS IN THE FONT SOFTWARE.
 
+## KaTeX and RaTeX
+
+The app lays formulas out with the crates of RaTeX, <https://github.com/erweixin/RaTeX>, version 0.1.14, licensed under
+the MIT License. `clients/paseo-ui/src/content/formula.rs` divides formulas into lines after RaTeX and KaTeX,
+<https://github.com/KaTeX/KaTeX>, which are both licensed under the MIT License:
+
+> The MIT License (MIT)
+>
+> Copyright (c) 2013-2020 Khan Academy and other contributors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+The fonts in `clients/paseo-ui/assets/fonts/katex` are those of KaTeX, copied without changes. When the app starts, it
+gives each of them its own family name in memory. Copyright (c) 2009-2010 Design Science, Inc. and (c) 2014-2018 Khan
+Academy. They are licensed under the SIL Open Font License, Version 1.1, whose text is next to them in `OFL.txt`.
+
 ## Lezer
 
 <https://lezer.codemirror.net>\

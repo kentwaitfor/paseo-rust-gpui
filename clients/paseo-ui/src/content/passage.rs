@@ -38,13 +38,22 @@ pub(crate) struct Frame {
     pub above: f32,
 }
 
-/// Something that stands in a line as if it were a letter. Its middle is where the middle of a small letter is.
+/// Something that stands in a line as if it were a letter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Object {
     pub kind: ObjectKind,
     pub width: f32,
     pub height: f32,
     pub margin: Margin,
+    pub stands: Stands,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Stands {
+    /// Its middle is where the middle of a small letter is.
+    InTheMiddle,
+    /// So much of it is above the line that the letters stand on.
+    OnTheLine { above: f32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -54,6 +63,8 @@ pub(crate) enum ObjectKind {
     },
     /// Which figure of the document it is.
     Picture(usize),
+    /// Which part of a formula of the document it is.
+    Formula(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -697,6 +708,9 @@ impl Passage {
 impl Object {
     /// How much of it is above the line that the letters stand on.
     pub fn above(&self, face: Face, fonts: &Fonts) -> f32 {
+        if let Stands::OnTheLine { above } = self.stands {
+            return above;
+        }
         let outer = self.margin.above + self.height + self.margin.below;
         (fonts.x_height(face) + outer) / 2. - self.margin.above
     }
