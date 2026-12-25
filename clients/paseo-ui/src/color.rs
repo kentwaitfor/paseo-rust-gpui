@@ -1,0 +1,154 @@
+//! Colors as Paseo's themes give them, and the arithmetic with which they derive some from others.
+
+use std::fmt;
+
+use gpui::{Hsla, Rgba};
+
+/// A color in sRGB. Its channels have the 8 bits that a theme gives them, so that a derived color
+/// is exactly Paseo's.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Color {
+    channels: [u8; 3],
+    alpha: f32,
+}
+
+impl Color {
+    pub const TRANSPARENT: Self = Self::hex(0).alpha(0.);
+    pub const WHITE: Self = Self::hex(0xffffff);
+    pub const BLACK: Self = Self::hex(0);
+
+    /// An opaque color, written as in `0x20744A`.
+    pub const fn hex(rgb: u32) -> Self {
+        assert!(rgb <= 0xffffff, "a color has three channels");
+        let [_, red, green, blue] = rgb.to_be_bytes();
+        Self {
+            channels: [red, green, blue],
+            alpha: 1.,
+        }
+    }
+
+    pub const fn alpha(self, alpha: f32) -> Self {
+        assert!(alpha >= 0. && alpha <= 1.);
+        Self { alpha, ..self }
+    }
+
+    /// Moves towards `goal` until it has this contrast with where it started, or is there.
+    pub(crate) fn step(self, goal: Self, contrast: f64) -> Self {
+        let (start, end) = (self.luminance(), goal.luminance());
+        if start == end {
+            return self;
+        }
+        let wanted = if end > start {
+            contrast * (start + 0.05) - 0.05
+        } else {
+            (start + 0.05) / contrast - 0.05
+        };
+        let amount = ((wanted - start) / (end - start)).clamp(0., 1.);
+        self.blend(goal, |from, to| {
+            let (from, to) = (linear(from), linear(to));
+            gamma(from + (to - from) * amount)
+        })
+    }
+
+    /// This color, just opaque enough to have this contrast when it is painted on `surface`.
+    pub(crate) fn veil(self, surface: Self, contrast: f64) -> Self {
+        let (mut low, mut high) = (0., 1.);
+        for _ in 0..8 {
+            let middle = (low + high) / 2.;
+            let painted = surface.blend(self, |from, to| from + (to - from) * middle);
+            if surface.contrast(painted) < contrast {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        // Paseo writes three digits.
+        self.alpha(((high * 1000.).round() / 1000.) as f32)
+    }
+
+    /// The contrast of the WCAG, from 1 to 21. It takes both as opaque.
+    pub fn contrast(self, other: Self) -> f64 {
+        let (one, two) = (self.luminance(), other.luminance());
+        (one.max(two) + 0.05) / (one.min(two) + 0.05)
+    }
+
+    fn luminance(self) -> f64 {
+        let [red, green, blue] = self.channels.map(|channel| linear(unit(channel)));
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
+    fn blend(self, other: Self, mix: impl Fn(f64, f64) -> f64) -> Self {
+        let mixed = |at: usize| {
+            let channel = mix(unit(self.channels[at]), unit(other.channels[at]));
+            (channel * 255.).round().clamp(0., 255.) as u8
+        };
+        Self {
+            channels: [mixed(0), mixed(1), mixed(2)],
+            alpha: 1.,
+        }
+    }
+}
+
+fn unit(channel: u8) -> f64 {
+    f64::from(channel) / 255.
+}
+
+fn linear(channel: f64) -> f64 {
+    if channel <= 0.04045 {
+        channel / 12.92
+    } else {
+        ((channel + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn gamma(channel: f64) -> f64 {
+    if channel <= 0.0031308 {
+        channel * 12.92
+    } else {
+        1.055 * channel.powf(1. / 2.4) - 0.055
+    }
+}
+
+impl From<Color> for Rgba {
+    fn from(color: Color) -> Self {
+        let [r, g, b] = color.channels.map(|channel| f32::from(channel) / 255.);
+        let a = color.alpha;
+        Self { r, g, b, a }
+    }
+}
+
+impl From<Color> for Hsla {
+    fn from(color: Color) -> Self {
+        Rgba::from(color).into()
+    }
+}
+
+impl From<Color> for gpui::Background {
+    fn from(color: Color) -> Self {
+        Hsla::from(color).into()
+    }
+}
+
+impl From<Color> for gpui::Fill {
+    fn from(color: Color) -> Self {
+        Hsla::from(color).into()
+    }
+}
+
+/// As in a theme: `#20744a`, or `rgba(0, 0, 0, 0.06)` if it is translucent.
+impl fmt::Display for Color {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [red, green, blue] = self.channels;
+        if self.alpha == 1. {
+            write!(f, "#{red:02x}{green:02x}{blue:02x}")
+        } else {
+            write!(f, "rgba({red}, {green}, {blue}, {})", self.alpha)
+        }
+    }
+}
+
+impl fmt::Debug for Color {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}

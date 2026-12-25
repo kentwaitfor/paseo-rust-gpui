@@ -8,7 +8,7 @@
 import { writeFileSync } from "node:fs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 
-import { buildApp } from "./app.mjs";
+import { buildApp } from "./original-app.mjs";
 import { randomFrom } from "./played.mjs";
 
 const { positionals, values } = parseArgs({

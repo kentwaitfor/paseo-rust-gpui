@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use rustix::process::{Pid, Signal, kill_process, kill_process_group, test_kill_process_group};
+use rustix::process::{
+    Pid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, test_kill_process_group,
+    waitid,
+};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -39,6 +42,14 @@ impl ProcessGroup {
 
     pub fn leader(&self) -> Pid {
         self.leader
+    }
+
+    /// Whether the program itself has ended, even if nobody was told yet. What it started may go
+    /// on. This leaves its result for whoever waits for it.
+    pub fn leader_has_ended(&self) -> bool {
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        // Without a result to wait for, somebody has taken it already.
+        !matches!(waitid(WaitId::Pid(self.leader), look), Ok(None))
     }
 
     /// Notes whether anything is left in the group.
@@ -251,6 +262,30 @@ mod tests {
         let reused = parse_process("11 1 Thu Dec 24 07:30:00 2026").unwrap();
         assert_eq!(before, orphaned);
         assert_ne!(before, reused);
+    }
+
+    #[tokio::test]
+    async fn an_end_is_seen_before_anybody_waits_for_the_program() {
+        let mut child = tokio::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let id = Pid::from_raw(child.id().unwrap().cast_signed()).unwrap();
+        let group = ProcessGroup::new(id);
+        assert!(!group.leader_has_ended());
+        kill_process(id, Signal::KILL).unwrap();
+        let seen = async {
+            while !group.leader_has_ended() {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), seen)
+            .await
+            .unwrap();
+        // The result is still there.
+        assert!(!child.wait().await.unwrap().success());
+        assert!(group.leader_has_ended());
     }
 
     #[tokio::test]

@@ -1,0 +1,10 @@
+[package]
+name = "paseo-highlight"
+version.workspace = true
+description = "Colors code as Paseo does, for the daemon and the clients."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+serde_json = "1.0.157"

@@ -603,7 +603,7 @@ impl Handle for Talk {
 
     fn is_over(&self) -> bool {
         // Without a way back, the user keeps reading why nothing works any more.
-        self.can.reopen() && lock(&self.over).is_some()
+        self.can.reopen() && (lock(&self.over).is_some() || self.server.has_ended())
     }
 
     fn close(&self) -> BoxFuture<'_, ()> {

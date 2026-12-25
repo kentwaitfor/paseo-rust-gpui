@@ -13,7 +13,7 @@ use paseo_core::access::Refusal;
 use serde_json::json;
 use url::Url;
 
-use super::{Daemon, agent_door};
+use super::{Daemon, agent_door, web_app};
 
 /// The pages of Paseo's desktop app.
 const DESKTOP_APP: &str = "paseo://app";
@@ -55,7 +55,10 @@ pub async fn check(
     }
     // The browser keeps answers without these headers from pages of others.
     let allowed = headers.get(header::ORIGIN).filter(|_| known).cloned();
-    let open = peer == Peer::Owner || OPEN_ROUTES.contains(&path) || !daemon.passwords.is_set();
+    let open = peer == Peer::Owner
+        || OPEN_ROUTES.contains(&path)
+        || web_app::is_for(request.method(), path)
+        || !daemon.passwords.is_set();
     let mut response = if request.method() == Method::OPTIONS {
         StatusCode::NO_CONTENT.into_response()
     } else if open {

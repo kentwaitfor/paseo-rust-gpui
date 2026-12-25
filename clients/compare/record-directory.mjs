@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { buildApp } from "./app.mjs";
+import { buildApp } from "./original-app.mjs";
 import { clock, playTheClock, randomFrom, settle } from "./played.mjs";
 
 const { positionals, values } = parseArgs({
