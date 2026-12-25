@@ -21,7 +21,7 @@ mod style;
 
 pub use diffs::{Diffs, DiffsEvent};
 pub use listing::Listing;
-pub use markdown::{Enlarged, Followed, KnownPlace, Markdown, Press};
+pub use markdown::{Enlarged, Followed, Hovered, KnownPlace, Markdown, Press};
 pub use picture::{Bitmap, Picture, thumbnail};
 pub use plain::{Lettering, Plain};
 pub use rows::{Rows, Tone, Wrapped};

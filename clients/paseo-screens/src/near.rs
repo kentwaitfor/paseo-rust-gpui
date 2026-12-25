@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{AppContext, Context};
+use gpui::{App, AppContext, Context};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::WorkspaceKey;
 
@@ -21,6 +21,27 @@ impl Screens {
     /// The system does not tell whether it could, so this looks first. A file would start the
     /// program for it.
     pub(crate) fn open_folder(folder: &str, cx: &Context<Self>) {
+        let fail = |cx: &mut App| {
+            toast::show_in_sidebar(Toast::error(FAILED), cx);
+        };
+        Self::open_with_system(folder, fail, cx);
+    }
+
+    /// Opens a folder outside of the open workspace, which nothing here can show.
+    pub(crate) fn open_outer_folder(&self, folder: &str, cx: &mut Context<Self>) {
+        let text = format!("{folder} is outside this workspace");
+        let fail = move |cx: &mut App| {
+            toast::show(Toast::new(text), cx);
+        };
+        let own = (self.selected.as_ref()).and_then(|key| self.list.read(cx).workspace(key));
+        if own.is_some_and(|own| own.near_folder.is_some()) {
+            Self::open_with_system(folder, fail, cx);
+        } else {
+            fail(cx);
+        }
+    }
+
+    fn open_with_system(folder: &str, fail: impl FnOnce(&mut App) + 'static, cx: &Context<Self>) {
         let folder = PathBuf::from(folder);
         cx.spawn(async move |_, cx| {
             let looked = folder.clone();
@@ -28,9 +49,7 @@ impl Screens {
             let is_there = cx.background_spawn(look).await;
             cx.update(|cx| match is_there {
                 true => cx.open_with_system(&folder),
-                false => {
-                    toast::show_in_sidebar(Toast::error(FAILED), cx);
-                }
+                false => fail(cx),
             });
         })
         .detach();

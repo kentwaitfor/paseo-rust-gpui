@@ -23,6 +23,7 @@ mod kept_tabs;
 mod key_bar;
 mod labels;
 mod last;
+mod links;
 mod live_choices;
 mod managing;
 pub mod names;
