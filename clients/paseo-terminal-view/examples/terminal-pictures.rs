@@ -2,6 +2,7 @@
 //!
 //!   cargo run -p paseo-terminal-view --example terminal-pictures -- <folder>
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -135,21 +136,27 @@ fn screen(page: &Value) -> Screen {
     terminal.screen()
 }
 
+/// The columns in each row that belong to a part of the text.
+fn part(page: &Value, name: &str) -> Vec<Range<usize>> {
+    let Some(part) = page[name].as_array() else {
+        return vec![];
+    };
+    let [columns, rows] = ["cols", "rows"].map(|side| page[side].as_u64().unwrap() as usize);
+    let [column, row, length] = [0, 1, 2].map(|at| part[at].as_u64().unwrap() as usize);
+    let (start, end) = (row * columns + column, row * columns + column + length);
+    let of_row = |row| {
+        let first = row * columns;
+        let from = start.clamp(first, first + columns) - first;
+        from..(end.clamp(first, first + columns) - first).max(from)
+    };
+    (0..rows).map(of_row).collect()
+}
+
 fn situation(page: &Value) -> Situation {
-    let columns = page["cols"].as_u64().unwrap() as usize;
-    let mut selected = vec![];
-    if let Some(selection) = page["selection"].as_array() {
-        let [column, row, length] = [0, 1, 2].map(|at| selection[at].as_u64().unwrap() as usize);
-        let (start, end) = (row * columns + column, row * columns + column + length);
-        for row in 0..page["rows"].as_u64().unwrap() as usize {
-            let first = row * columns;
-            let from = start.clamp(first, first + columns) - first;
-            selected.push(from..(end.clamp(first, first + columns) - first).max(from));
-        }
-    }
     Situation {
         focused: page["focused"].as_bool().unwrap(),
         cursor_out: false,
-        selected,
+        selected: part(page, "selection"),
+        link: part(page, "link"),
     }
 }
