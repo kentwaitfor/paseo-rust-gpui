@@ -22,10 +22,10 @@ impl Parsed {
             if token.start >= range.end {
                 break;
             }
-            put(
-                token.start.max(range.start)..token.end.min(range.end),
-                &kind.style().into(),
-            );
+            if let Some(style) = kind.style() {
+                let part = token.start.max(range.start)..token.end.min(range.end);
+                put(part, &style.into());
+            }
         }
     }
 }

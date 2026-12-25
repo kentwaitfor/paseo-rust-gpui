@@ -21,8 +21,7 @@ pub(crate) use words;
 
 use crate::Style;
 
-/// What these languages call the parts of code. The original also has names for errors and a few other parts, but
-/// gives them no color.
+/// What these languages call the parts of code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Atom,
@@ -35,12 +34,15 @@ pub enum Kind {
     Deleted,
     Header,
     Inserted,
+    Invalid,
     Keyword,
+    MacroName,
     Meta,
     Number,
     Operator,
     Property,
     Punctuation,
+    Quote,
     SpecialString,
     SpecialVariable,
     String,
@@ -50,8 +52,9 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub fn style(self) -> Style {
-        match self {
+    /// Some parts have a name, but no color.
+    pub fn style(self) -> Option<Style> {
+        Some(match self {
             Kind::Atom | Kind::Keyword => Style::Keyword,
             Kind::Attribute => Style::Attribute,
             Kind::Bracket | Kind::Punctuation => Style::Punctuation,
@@ -68,7 +71,8 @@ impl Kind {
             Kind::Property => Style::Property,
             Kind::Tag => Style::Tag,
             Kind::Type => Style::Type,
-        }
+            Kind::Invalid | Kind::MacroName | Kind::Quote => return None,
+        })
     }
 }
 

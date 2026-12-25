@@ -51,7 +51,7 @@ impl Mode for Properties {
         }
         match self.position {
             Position::Name => Some(Kind::Definition),
-            Position::Value => None,
+            Position::Value => Some(Kind::Quote),
             Position::Comment => Some(Kind::Comment),
         }
     }

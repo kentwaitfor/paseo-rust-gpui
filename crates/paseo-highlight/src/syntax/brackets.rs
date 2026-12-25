@@ -22,12 +22,18 @@ pub struct Brackets {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Direction {
+pub(super) enum Direction {
     Back,
     Ahead,
 }
 
 use Direction::{Ahead, Back};
+
+impl From<bool> for Direction {
+    fn from(is_ahead: bool) -> Self {
+        if is_ahead { Ahead } else { Back }
+    }
+}
 
 impl Direction {
     const fn side(self) -> Side {
@@ -109,12 +115,13 @@ impl Syntax {
 
     /// What the bracket before or after a place goes with, or what is there instead.
     pub fn beyond_bracket(&self, place: usize, is_ahead: bool) -> Option<Range<usize>> {
-        let direction = if is_ahead { Ahead } else { Back };
-        let other = self.bracket(self.code.unit(place), direction)?.other?;
+        let other = self
+            .bracket(self.code.unit(place), is_ahead.into())?
+            .other?;
         Some(self.code.places(other))
     }
 
-    fn bracket(&self, at: usize, direction: Direction) -> Option<Brackets> {
+    pub(super) fn bracket(&self, at: usize, direction: Direction) -> Option<Brackets> {
         if let Structure::Tree(nodes) = &self.structure {
             let inner = nodes.innermost(at, direction.side());
             for part in std::iter::once(inner).chain(nodes.parents(inner)) {

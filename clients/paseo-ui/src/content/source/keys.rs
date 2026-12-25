@@ -12,6 +12,8 @@ use Direction::{Ahead, Back};
 pub(super) enum Goal {
     Letter(Direction),
     Word(Direction),
+    /// Over the next part of the code, or out of the one around the caret.
+    Part(Direction),
     /// The start or the end of what is in one row on the screen.
     RowEdge(Direction),
     LineEdge(Direction),
@@ -26,6 +28,7 @@ impl Goal {
         match self {
             Self::Letter(to)
             | Self::Word(to)
+            | Self::Part(to)
             | Self::RowEdge(to)
             | Self::LineEdge(to)
             | Self::Row(to)
@@ -49,12 +52,18 @@ pub(super) enum Erased {
 pub(super) enum Command {
     Go(Goal),
     Extend(Goal),
+    /// To the other side of the bracket beside the caret.
+    CrossBrackets,
+    /// To the nearest row of another line.
+    GoToOtherLine(Direction),
     Delete(Erased),
     BreakLine,
     AddLine,
     SplitLine,
     SwapLetters,
     Indent(Direction),
+    /// Indents the selected lines as the language wants it.
+    IndentAnew,
     MoveLines(Direction),
     CopyLines(Direction),
     DeleteLines,
@@ -63,6 +72,10 @@ pub(super) enum Command {
     /// Does so with just what is selected.
     CommentBlock,
     SelectLine,
+    /// Selects the part of the code around what is selected.
+    SelectAround,
+    /// Selects the word at the caret, or shows where the selected text is next.
+    SelectWord,
     SelectAll,
     /// Selects nothing any more.
     Collapse,
@@ -76,6 +89,8 @@ pub(super) enum Command {
     Find(Direction),
     /// Asks for a line to go to.
     GoToLine,
+    /// From now on Tab leaves the editor, or indents again.
+    SwitchTab,
 }
 
 /// `None` for a key that writes something or that the editor has no use for.
@@ -169,8 +184,9 @@ fn goal(key: &str, held: Held, keyboard: Keyboard) -> Option<Goal> {
             "n" => Some(Goal::Row(Ahead)),
             "a" => Some(Goal::LineEdge(Back)),
             "e" => Some(Goal::LineEdge(Ahead)),
-            _ => vertical.map(Goal::Page),
+            _ => vertical.map(Goal::Page).or(sideways.map(Goal::Part)),
         },
+        Held::Alt if !is_mac => sideways.map(Goal::Part),
         _ => None,
     }
 }
@@ -187,6 +203,13 @@ fn anywhere(key: &str, held: Held, shift: bool) -> Option<Command> {
         (Held::Alt, "up", true) => Command::CopyLines(Back),
         (Held::Alt, "down", true) => Command::CopyLines(Ahead),
         (Held::Main, "enter", false) => Command::AddLine,
+        (Held::MainAlt, "up", false) => Command::GoToOtherLine(Back),
+        (Held::MainAlt, "down", false) => Command::GoToOtherLine(Ahead),
+        // Some systems tell which sign it is with Shift.
+        (Held::Main, "\\", true) | (Held::Main, "|", _) => Command::CrossBrackets,
+        (Held::MainAlt, "\\", false) => Command::IndentAnew,
+        (Held::Main, "i", false) => Command::SelectAround,
+        (Held::Main, "d", false) => Command::SelectWord,
         (Held::Main, "[", false) => Command::Indent(Back),
         (Held::Main, "]", false) => Command::Indent(Ahead),
         (Held::Main, "k", true) => Command::DeleteLines,
@@ -207,6 +230,9 @@ fn anywhere(key: &str, held: Held, shift: bool) -> Option<Command> {
 }
 
 fn mac(key: &str, held: Held, shift: bool) -> Option<Command> {
+    if (held, key, shift) == (Held::Alt, "m", true) {
+        return Some(Command::SwitchTab);
+    }
     if shift {
         return None;
     }
@@ -238,6 +264,7 @@ fn other(key: &str, held: Held, shift: bool) -> Option<Command> {
         (Held::Main, "delete", false) => Command::Delete(Erased::Word(Ahead)),
         (Held::Main, "y", false) => Command::Redo,
         (Held::Alt, "l", false) => Command::SelectLine,
+        (Held::Main, "m", false) => Command::SwitchTab,
         // The browser does these.
         (Held::Nothing, "delete", true) => Command::Cut,
         (Held::Nothing, "insert", true) => Command::Paste,
@@ -255,8 +282,30 @@ mod tests {
         let go = |goal| Some(Command::Go(goal));
         for (keys, mac, other) in [
             ("left", go(Goal::Letter(Back)), go(Goal::Letter(Back))),
-            ("alt-left", go(Goal::Word(Back)), None),
-            ("ctrl-left", None, go(Goal::Word(Back))),
+            ("alt-left", go(Goal::Word(Back)), go(Goal::Part(Back))),
+            ("ctrl-left", go(Goal::Part(Back)), go(Goal::Word(Back))),
+            (
+                "alt-shift-right",
+                Some(Command::Extend(Goal::Word(Ahead))),
+                Some(Command::Extend(Goal::Part(Ahead))),
+            ),
+            ("cmd-alt-up", Some(Command::GoToOtherLine(Back)), None),
+            ("ctrl-alt-down", None, Some(Command::GoToOtherLine(Ahead))),
+            ("cmd-shift-\\", Some(Command::CrossBrackets), None),
+            ("ctrl-shift-\\", None, Some(Command::CrossBrackets)),
+            ("ctrl-|", None, Some(Command::CrossBrackets)),
+            ("ctrl-\\", None, None),
+            ("ctrl-alt-\\", None, Some(Command::IndentAnew)),
+            ("cmd-i", Some(Command::SelectAround), None),
+            ("ctrl-i", None, Some(Command::SelectAround)),
+            (
+                "ctrl-d",
+                Some(Command::Delete(Erased::Letter(Ahead))),
+                Some(Command::SelectWord),
+            ),
+            ("cmd-d", Some(Command::SelectWord), None),
+            ("alt-shift-m", Some(Command::SwitchTab), None),
+            ("ctrl-m", None, Some(Command::SwitchTab)),
             ("cmd-left", go(Goal::RowEdge(Back)), None),
             ("home", go(Goal::RowEdge(Back)), go(Goal::RowEdge(Back))),
             ("ctrl-home", None, go(Goal::All(Back))),

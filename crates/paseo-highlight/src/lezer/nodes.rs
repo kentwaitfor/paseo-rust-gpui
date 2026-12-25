@@ -163,14 +163,14 @@ impl Nodes {
     }
 
     /// All parts around a place, from the innermost on. It goes on in the code around code in another language.
-    pub fn stack(&self, at: usize) -> Vec<Index> {
-        let inner = self.innermost(at, Side::Around);
+    pub fn stack(&self, at: usize, side: Side) -> Vec<Index> {
+        let inner = self.innermost(at, side);
         let mut heads = vec![inner];
         let mut next = Some(inner);
         while let Some(part) = next {
             let parent = self.parent(part);
             if let Some(host) = parent.filter(|_| self.is_layer(part)) {
-                heads.push(self.resolve(host, at, Side::Around));
+                heads.push(self.resolve(host, at, side));
                 next = self.parent(host);
                 continue;
             }
@@ -179,7 +179,7 @@ impl Nodes {
                 if first.is_some_and(|first| first.start <= at)
                     && last.is_some_and(|last| at <= last.end)
                 {
-                    heads.push(self.resolve(layer.top, at, Side::Around));
+                    heads.push(self.resolve(layer.top, at, side));
                 }
             }
             next = parent;
