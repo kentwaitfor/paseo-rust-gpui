@@ -13,9 +13,11 @@ pub mod names;
 mod row;
 mod section;
 mod sizes;
+mod switcher;
 mod tabs;
 mod view;
 
 pub use header::HeaderView;
+pub use switcher::SwitcherView;
 pub use tabs::{NewTab, TabsEvent, TabsView};
 pub use view::{ListEvent, ListView};

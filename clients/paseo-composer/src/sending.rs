@@ -24,6 +24,8 @@ pub struct Situation {
     pub waits_for_permission: bool,
     /// The daemon can keep messages.
     pub has_queue: bool,
+    /// The agent goes on with another provider from the message on. It only does so after its turn.
+    pub switches: bool,
 }
 
 /// The button at the end of the box.
@@ -57,7 +59,8 @@ impl Situation {
     }
 
     fn waits(self) -> bool {
-        self.active() == SendBehavior::Queue && self.is_working && self.has_queue
+        let waits = self.switches || self.active() == SendBehavior::Queue;
+        waits && self.is_working && self.has_queue
     }
 
     /// For Return and for a press on the button.
@@ -72,7 +75,7 @@ impl Situation {
     /// For Return with Control or Command, and for a long press. While the agent works it is the
     /// other way round.
     pub fn send_otherwise(self) -> When {
-        if self.is_working && self.has_queue && !self.waits() {
+        if self.is_working && self.has_queue && (self.switches || !self.waits()) {
             When::Later
         } else {
             self.now()
@@ -122,6 +125,7 @@ mod tests {
             is_working: true,
             waits_for_permission: false,
             has_queue: true,
+            switches: false,
         }
     }
 
@@ -154,6 +158,18 @@ mod tests {
             assert_ne!(idle.send(), When::Later);
             assert_eq!(idle.send(), idle.send_otherwise());
             assert_eq!(idle.label(), "Send message");
+        }
+    }
+
+    #[test]
+    fn another_provider_always_waits_for_the_end_of_the_turn() {
+        for behavior in [SendBehavior::Interrupt, SendBehavior::Queue] {
+            let switches = Situation {
+                switches: true,
+                ..working(behavior)
+            };
+            assert_eq!(switches.send(), When::Later);
+            assert_eq!(switches.send_otherwise(), When::Later);
         }
     }
 

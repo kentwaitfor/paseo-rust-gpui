@@ -3986,6 +3986,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3996,6 +3997,7 @@ dependencies = [
  "jiff",
  "paseo-chat",
  "paseo-client",
+ "paseo-content",
  "paseo-protocol",
  "paseo-ui",
  "serde_json",
@@ -4019,6 +4021,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-client",
  "paseo-protocol",
+ "paseo-search",
  "serde_json",
 ]
 
@@ -4138,6 +4141,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-search"
+version = "0.22.4-alpha.1"
+
+[[package]]
 name = "paseo-settings"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4175,6 +4182,7 @@ dependencies = [
  "image",
  "paseo-content",
  "paseo-highlight",
+ "paseo-search",
  "paseo-ui",
  "serde",
  "serde_json",
