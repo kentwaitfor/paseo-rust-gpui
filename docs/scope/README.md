@@ -38,6 +38,9 @@ Some files have single tests which need more than the phase of the file builds.
 [`later-tests.tsv`](later-tests.tsv) moves these tests to the phase that builds what they need. The other tests of those
 files still decide the phase of the file. No test was dropped.
 
+OpenCode 1 is left out for now, by the maintainer's decision of 25 December 2026. The port runs OpenCode 2 only, so tests
+that Paseo runs with both versions count with OpenCode 2.
+
 | From | To Phase 2 | To Phase 3 | To Phase 7 |
 | --- | --- | --- | --- |
 | Phase 1 | 12 | 39 | 15 |

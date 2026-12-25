@@ -1,6 +1,6 @@
 //! The providers as the user's settings make them.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -9,26 +9,29 @@ use paseo_core::agents::{About, Catalog, Config, Earlier, OwnModel, Session, Set
 use serde_json::{Map, Value};
 
 use super::program::Launch;
-use super::{acp, antigravity, claude, codex, mock};
+use super::{acp, antigravity, claude, codex, mock, opencode};
 use crate::config::{ModelSettings, ProviderSettings};
 use crate::providers::{
     Installation, Levels, Opened, Opening, Pages, Past, Provider, ProviderError, Search,
 };
 
 /// Every provider that this daemon can run: its own ones first, then the user's. Their agents get
-/// `instructions` besides the provider's own.
+/// `instructions` besides the provider's own. `home` is the daemon's folder.
 pub fn providers(
     mut settings: IndexMap<String, ProviderSettings>,
     development: bool,
     instructions: &str,
+    home: &Path,
 ) -> IndexMap<String, Arc<dyn Provider>> {
     let mut providers = IndexMap::new();
     let mut changes = IndexMap::new();
     let test = development.then_some(mock::ID);
-    let own = [claude::ID, codex::ID].into_iter().chain(test);
+    let own = [claude::ID, codex::ID, opencode::ID]
+        .into_iter()
+        .chain(test);
     for id in own.chain([antigravity::ID]) {
         let change = settings.shift_remove(id).unwrap_or_default();
-        let made = Configured::make(id, id, change.clone(), instructions);
+        let made = Configured::make(id, id, change.clone(), instructions, home);
         providers.extend(made.map(|new| (id.into(), new)));
         changes.insert(id, change);
     }
@@ -42,7 +45,7 @@ pub fn providers(
             Some(change) => over(change, own),
             None => own,
         };
-        let made = Configured::make(&id, &base, own, instructions);
+        let made = Configured::make(&id, &base, own, instructions, home);
         let Some(made) = made else {
             tracing::warn!(id, base, "this daemon cannot run such a provider yet");
             continue;
@@ -85,6 +88,7 @@ impl Configured {
         base: &str,
         mut settings: ProviderSettings,
         instructions: &str,
+        home: &Path,
     ) -> Option<Arc<dyn Provider>> {
         let command = settings.command.take();
         let environment = settings.env.take().unwrap_or_default();
@@ -116,6 +120,12 @@ impl Configured {
                     .collect(),
             }),
             mock::ID => Box::new(mock::Mock::default()),
+            opencode::ID => Box::new(opencode::OpenCode {
+                launch,
+                instructions: instructions.into(),
+                home: home.into(),
+                server: Default::default(),
+            }),
             _ => return None,
         };
         Some(Arc::new(Self {
@@ -240,6 +250,10 @@ impl Provider for Configured {
         self.provider.silencer()
     }
 
+    fn modernize(&self, mode: &mut Option<String>, options: &mut Map<String, Value>) {
+        self.provider.modernize(mode, options);
+    }
+
     fn takes_tool_servers(&self) -> bool {
         self.provider.takes_tool_servers()
     }
@@ -360,7 +374,12 @@ mod tests {
     }
 
     fn configured(settings: Value) -> IndexMap<String, Arc<dyn Provider>> {
-        providers(serde_json::from_value(settings).unwrap(), false, "")
+        providers(
+            serde_json::from_value(settings).unwrap(),
+            false,
+            "",
+            Path::new("/top/home"),
+        )
     }
 
     #[test]
@@ -368,12 +387,12 @@ mod tests {
         let providers = configured(json!({
             "work": { "extends": "claude", "label": "Work", "enabled": false },
             "codex": { "label": "Mine", "shownModels": ["a", "b", "a"] },
-            "other": { "extends": "opencode", "label": "Other" },
+            "other": { "extends": "copilot", "label": "Other" },
             "plugin": { "label": "Plugin" },
         }));
         assert_eq!(
             providers.keys().collect::<Vec<_>>(),
-            ["claude", "codex", "antigravity", "work"]
+            ["claude", "codex", "opencode", "antigravity", "work"]
         );
         let about = |id: &str| providers[id].about();
         assert_eq!((about("work").custom, about("work").disabled), (true, true));
@@ -396,6 +415,7 @@ mod tests {
                 serde_json::from_value(settings.clone()).unwrap(),
                 development,
                 "",
+                Path::new("/top/home"),
             )
         };
         assert!(!made(false).contains_key("mock"));

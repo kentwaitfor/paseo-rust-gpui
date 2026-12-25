@@ -203,7 +203,7 @@ impl Tools {
                 return Err(format!("Provider '{id}' is not available"));
             }
         };
-        let settings = asked.settings;
+        let mut settings = asked.settings;
         // The same provider goes on with the caller's options.
         let options = caller.filter(|caller| caller.provider == *id);
         let options = options.and_then(|caller| caller.config.provider_options.clone());
@@ -211,6 +211,9 @@ impl Tools {
         options.extend(settings.features.unwrap_or_default());
         let of_caller = caller.and_then(|caller| catalogs.provider(&caller.provider));
         let provider = catalogs.provider(id);
+        if let Some(provider) = &provider {
+            provider.modernize(&mut settings.mode_id, &mut options);
+        }
         let known = match caller {
             Some(caller) => self.daemon.agents.modes_of(caller).await,
             None => vec![],
