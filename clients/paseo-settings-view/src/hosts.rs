@@ -85,7 +85,7 @@ impl Known {
         self.appearance.machine_or(self.detected.as_deref())
     }
 
-    fn active(&self) -> Option<&Way> {
+    pub(crate) fn active(&self) -> Option<&Way> {
         self.ways.iter().find(|way| way.is_active)
     }
 
@@ -99,14 +99,16 @@ impl Known {
         Some(hint.into())
     }
 
+    pub(crate) fn short_version(&self) -> Option<SharedString> {
+        let version = self.version.as_deref()?.trim();
+        let short = version.strip_prefix('v').unwrap_or(version);
+        (!short.is_empty()).then(|| format!("v{short}").into())
+    }
+
     /// Its version, or why there is none.
     fn summary(&self) -> Option<SharedString> {
         match (self.reach, &self.problem) {
-            (Reach::Online, _) => {
-                let version = self.version.as_deref()?.trim();
-                let short = version.strip_prefix('v').unwrap_or(version);
-                (!short.is_empty()).then(|| format!("v{short}").into())
-            }
+            (Reach::Online, _) => self.short_version(),
             (Reach::Connecting, _) => None,
             (Reach::Offline, Some(Problem::Refused(refusal))) => Some(refusal.in_short.into()),
             (Reach::Offline, _) => Some("Offline".into()),
@@ -623,7 +625,11 @@ fn badges(chosen: Badge) -> Vec<Entry<Look>> {
     all.into()
 }
 
-fn draw_problem(problem: &Problem, window: &Window, theme: &Theme) -> impl IntoElement + use<> {
+pub(crate) fn draw_problem(
+    problem: &Problem,
+    window: &Window,
+    theme: &Theme,
+) -> impl IntoElement + use<> {
     let color = theme.colors.destructive;
     let (title, more) = match problem {
         Problem::Failed(why) => (why.clone(), vec![]),

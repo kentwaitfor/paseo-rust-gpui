@@ -41,6 +41,19 @@ const looks = [
     { name, size: WIDE, page: "/hosts/tools" },
     { name: `${name}-phone`, size: PHONE, page: "/hosts/tools" },
   ]),
+  // They are more than fit into another window.
+  ...["shortcuts", "shortcut-menu", "shortcut-recording"].flatMap((name) => [
+    { name, size: { ...WIDE, height: 4600 }, page: "/shortcuts" },
+    { name: `${name}-phone`, size: { ...PHONE, height: 6000 }, page: "/shortcuts" },
+  ]),
+  { name: "terminals", size: WIDE, page: "/hosts/terminals" },
+  { name: "terminals-phone", size: PHONE, page: "/hosts/terminals" },
+  // On a phone, the browser scrolls this one to its field in the middle of a movement.
+  { name: "profile", size: WIDE, page: "/hosts/terminals" },
+  ...["daemon", "resume"].flatMap((name) => [
+    { name, size: WIDE, page: "/hosts/daemon" },
+    { name: `${name}-phone`, size: PHONE, page: "/hosts/daemon" },
+  ]),
 ];
 /** What each project says about itself. The first one is a repository in which this is new. */
 const files = {
@@ -138,6 +151,23 @@ async function measure({ name, size, page: route }) {
     await opens?.click();
     if (opened) await page.getByTestId(opened).waitFor();
   }
+  if (hostPage === "terminals") {
+    await page.getByTestId("terminal-profile-row-claude").waitFor();
+    if (name.startsWith("profile")) {
+      await page.getByTestId("terminal-profile-edit-claude").click();
+      await page.getByTestId("terminal-profile-save-button").waitFor();
+    }
+  }
+  if (hostPage === "daemon") {
+    const resumes = page.getByTestId("host-page-restart-recovery-switch");
+    await resumes.waitFor();
+    if (name.startsWith("resume")) {
+      if ((await resumes.getAttribute("aria-checked")) !== "true") await resumes.click();
+      await page.waitForTimeout(500);
+      await page.getByTestId("host-page-restart-recovery-edit").click();
+      await page.getByTestId("host-page-restart-recovery-save").waitFor();
+    }
+  }
   if (hostPage === "projects") {
     const wanted = { project: "shop", script: "shop", "blank-project": "blank", "broken-project": "broken" }[name.replace("-phone", "")];
     const row = (project) => page.locator(`[data-testid^="project-row-"][data-testid$="/${project}"]`);
@@ -151,11 +181,21 @@ async function measure({ name, size, page: route }) {
       await page.getByTestId("script-edit-save").waitFor();
     }
   }
-  const first = { general: "Language", appearance: "Theme", sidebar: "Sidebar view", chat: "Sending", notifications: "Enable notifications", about: "App version" };
+  const first = { general: "Language", appearance: "Theme", sidebar: "Sidebar view", chat: "Sending", notifications: "Enable notifications", about: "App version", shortcuts: "Toggle command center" };
   if (!route.startsWith("/hosts")) {
-    const isAlonePage = size === PHONE && route !== "";
+    const isAlonePage = size.width === PHONE.width && route !== "";
     const text = isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general");
     await text.first().waitFor();
+  }
+  if (name.startsWith("shortcut-")) {
+    const id = "paseo/settings.toggle";
+    await page.getByTestId(`shortcut-actions-${id}`).click();
+    await page.getByTestId(`shortcut-bind-${id}`).waitFor();
+    if (name.startsWith("shortcut-recording")) {
+      await page.getByTestId(`shortcut-bind-${id}`).click();
+      await page.keyboard.press("Control+KeyK");
+      await page.keyboard.press("Meta+KeyB");
+    }
   }
   await page.mouse.move(size.width - 1, size.height - 1);
   await page.waitForTimeout(1500);
