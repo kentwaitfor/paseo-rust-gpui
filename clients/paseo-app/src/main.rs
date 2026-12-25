@@ -70,27 +70,37 @@ fn main() {
             open(kept, cx);
         }
     });
+    #[cfg(not(target_family = "wasm"))]
+    app.run(|cx| start(storage::storage(), cx));
+    #[cfg(target_family = "wasm")]
     app.run(|cx| {
-        let storage = storage::storage();
-        let device = Device {
-            keyboard: keyboard(),
-            pointer: pointer(),
-            storage: storage.clone(),
-        };
-        let choices = settings::load(&storage, cx);
-        shell::init(choices.read(cx).preference(), device, cx);
-        choices.update(cx, |choices, cx| choices.set_fonts(cx));
-        paseo_screens::init(cx);
-        settings::tell_screens(&choices, cx);
-        #[cfg(target_os = "macos")]
-        menus::init(cx);
-        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
-        signals::follow(cx);
-        let kept = Kept::new(storage, choices, cx);
-        cx.set_global(kept.clone());
-        open(kept, cx);
-        cx.activate(true);
+        cx.spawn(async |cx| {
+            let storage = storage::storage().await;
+            cx.update(|cx| start(storage, cx));
+        })
+        .detach();
     });
+}
+
+fn start(storage: Rc<dyn Storage>, cx: &mut App) {
+    let device = Device {
+        keyboard: keyboard(),
+        pointer: pointer(),
+        storage: storage.clone(),
+    };
+    let choices = settings::load(&storage, cx);
+    shell::init(choices.read(cx).preference(), device, cx);
+    choices.update(cx, |choices, cx| choices.set_fonts(cx));
+    paseo_screens::init(cx);
+    settings::tell_screens(&choices, cx);
+    #[cfg(target_os = "macos")]
+    menus::init(cx);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    signals::follow(cx);
+    let kept = Kept::new(storage, choices, cx);
+    cx.set_global(kept.clone());
+    open(kept, cx);
+    cx.activate(true);
 }
 
 /// What outlives a window.

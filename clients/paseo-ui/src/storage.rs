@@ -1,7 +1,7 @@
 //! What the app keeps for its next start.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use gpui::{App, Global};
@@ -9,24 +9,47 @@ use serde_json::{Map, Value, json};
 
 use crate::layout::SIDEBAR_WIDTH;
 
-/// Keeps texts under names. Files do it on the desktop and on iOS, and the browser on the web.
+/// Keeps texts and bytes under names. Files do it on the desktop and on iOS, and the browser on the
+/// web.
 pub trait Storage {
     fn read(&self, name: &str) -> Option<String>;
     /// The app goes on if this fails, so whoever implements it reports that.
     fn write(&self, name: &str, text: &str);
+
+    /// What is too large for the texts, such as a picture.
+    fn read_bytes(&self, id: &str) -> Option<Vec<u8>>;
+    /// As with a text, whoever implements it reports a failure.
+    fn write_bytes(&self, id: &str, bytes: &[u8]);
+    /// Forgets the bytes under all other IDs.
+    fn keep_bytes(&self, ids: &BTreeSet<&str>);
 }
 
 /// Forgets everything when it goes away, for tests.
 #[derive(Debug, Default)]
-pub struct Memory(RefCell<HashMap<String, String>>);
+pub struct Memory {
+    texts: RefCell<HashMap<String, String>>,
+    bytes: RefCell<HashMap<String, Vec<u8>>>,
+}
 
 impl Storage for Memory {
     fn read(&self, name: &str) -> Option<String> {
-        self.0.borrow().get(name).cloned()
+        self.texts.borrow().get(name).cloned()
     }
 
     fn write(&self, name: &str, text: &str) {
-        self.0.borrow_mut().insert(name.into(), text.into());
+        self.texts.borrow_mut().insert(name.into(), text.into());
+    }
+
+    fn read_bytes(&self, id: &str) -> Option<Vec<u8>> {
+        self.bytes.borrow().get(id).cloned()
+    }
+
+    fn write_bytes(&self, id: &str, bytes: &[u8]) {
+        self.bytes.borrow_mut().insert(id.into(), bytes.into());
+    }
+
+    fn keep_bytes(&self, ids: &BTreeSet<&str>) {
+        self.bytes.borrow_mut().retain(|id, _| ids.contains(&**id));
     }
 }
 
