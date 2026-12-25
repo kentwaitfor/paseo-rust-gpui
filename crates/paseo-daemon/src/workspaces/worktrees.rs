@@ -12,6 +12,7 @@ use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::managed::is_used;
 use super::{Directory, Entry, OpenError, real_path};
+use crate::adapters::files::certain_path;
 use crate::adapters::git::{self, Again, Made, NotMade, NotRemoved, Place, Tip};
 use crate::updates::Update;
 
@@ -27,7 +28,7 @@ pub struct Source {
 
 /// Who works on a folder now, so that nobody makes a worktree while somebody else deletes it.
 #[derive(Default)]
-pub(super) struct Turns(StdMutex<HashMap<String, Arc<Mutex<()>>>>);
+pub(super) struct Turns(StdMutex<HashMap<PathBuf, Arc<Mutex<()>>>>);
 
 /// A worktree that goes with its workspaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,12 +104,15 @@ impl Directory {
     }
 
     pub async fn turn_at(&self, root: &str) -> OwnedMutexGuard<()> {
+        // Workspaces can know the same folder by different paths, and it can be gone meanwhile.
+        let root = Path::new(root);
+        let root = certain_path(root).unwrap_or_else(|| root.to_owned());
         let turn = {
             // Every change is a single step, so the map is whole after a panic.
             let turns = self.turns.0.lock();
             let mut turns = turns.unwrap_or_else(PoisonError::into_inner);
             turns.retain(|_, turn| Arc::strong_count(turn) > 1);
-            Arc::clone(turns.entry(root.to_owned()).or_default())
+            Arc::clone(turns.entry(root).or_default())
         };
         turn.lock_owned().await
     }
