@@ -158,8 +158,14 @@ impl Element for Surface {
 
         let placeholder = field.shown.is_empty().then(|| {
             let text = field.placeholder.clone();
+            let colors = &cx.theme().colors;
+            let color = if field.has_pale_placeholder {
+                colors.foreground_extra_muted
+            } else {
+                colors.foreground_muted
+            };
             let run = TextRun {
-                color: cx.theme().colors.foreground_extra_muted.into(),
+                color: color.into(),
                 ..look.run(text.len())
             };
             look.shape(text, &[run], wrap(field.kind, place.size.width), window)

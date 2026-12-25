@@ -6,10 +6,14 @@ use axum::Json;
 use axum::extract::State;
 use paseo_protocol::{
     DaemonFrame, DaemonGetStatusResponse, DaemonGetStatusResponsePayload,
-    DaemonGetStatusResponsePayloadProvidersItem, PingMessage, PongMessage, PongMessagePayload,
-    SessionOutboundMessage, StatusMessage, StatusMessagePayload, WSSessionOutbound,
+    DaemonGetStatusResponsePayloadProvidersItem,
+    DaemonGetStatusResponsePayloadTerminalCleanupUnconfirmedItem, PingMessage, PongMessage,
+    PongMessagePayload, SessionOutboundMessage, StatusMessage, StatusMessagePayload,
+    WSSessionOutbound,
 };
 use serde_json::{Map, Value, json};
+
+use crate::terminal_worker::{ReapError, unconfirmed};
 
 use super::Daemon;
 use super::sessions::Session;
@@ -125,7 +129,20 @@ pub async fn http_status(State(daemon): State<Arc<Daemon>>) -> Json<Value> {
 }
 
 /// What `paseo daemon status` shows.
-pub fn details(daemon: &Daemon, request_id: String, providers: bool) -> DaemonGetStatusResponse {
+/// It fails if nobody can say whether all terminals that had to end are gone.
+pub fn details(
+    daemon: &Daemon,
+    request_id: String,
+    providers: bool,
+) -> Result<DaemonGetStatusResponse, ReapError> {
+    let left = unconfirmed(&daemon.home)?.into_iter().map(|one| {
+        DaemonGetStatusResponsePayloadTerminalCleanupUnconfirmedItem {
+            pid: f64::from(i32::from(one.pid)).into(),
+            role: one.role.as_str().into(),
+            reason: one.reason.as_str().into(),
+            detail: one.detail,
+        }
+    });
     let program = std::env::current_exe().unwrap_or_default();
     let available = |provider: &str| DaemonGetStatusResponsePayloadProvidersItem {
         provider: provider.into(),
@@ -138,7 +155,7 @@ pub fn details(daemon: &Daemon, request_id: String, providers: bool) -> DaemonGe
     } else {
         vec![]
     };
-    DaemonGetStatusResponse {
+    Ok(DaemonGetStatusResponse {
         r#type: Default::default(),
         payload: DaemonGetStatusResponsePayload {
             request_id,
@@ -153,13 +170,13 @@ pub fn details(daemon: &Daemon, request_id: String, providers: bool) -> DaemonGe
             // There is no relay connection yet.
             relay: Some(None),
             providers,
-            terminal_cleanup_unconfirmed: Some(vec![]),
-            terminals_unavailable: None,
+            terminal_cleanup_unconfirmed: Some(left.collect()),
+            terminals_unavailable: daemon.terminals.newer().map(ToString::to_string),
             password_configured: Some(daemon.passwords.is_set()),
             password_managed_by_env: Some(daemon.passwords.set_by_environment()),
             extra: Map::new(),
         },
-    }
+    })
 }
 
 pub async fn health(State(_): State<Arc<Daemon>>) -> Json<Value> {

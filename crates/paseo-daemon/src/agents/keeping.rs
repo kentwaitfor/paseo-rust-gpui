@@ -168,15 +168,16 @@ impl Agents {
         live.unarchive().await
     }
 
-    /// Brings back the agents that were archived with their workspace.
-    pub async fn unarchive_all(&self, workspace: &str, since: &str) {
+    /// Brings back the agents that were archived with their workspace. `by_older` is for a workspace
+    /// that an older version may have archived.
+    pub async fn unarchive_all(&self, workspace: &str, since: &str, by_older: bool) {
         let agents = self.also_internal().await.into_iter();
         let here: Vec<_> = agents
             .filter(|agent| agent.workspace_id.as_deref() == Some(workspace))
             .filter_map(|agent| Some((agent.id, agent.archived_at?)))
             .collect();
         let mut chosen: Vec<_> = here.iter().filter(|(_, at)| at == since).collect();
-        if chosen.is_empty() {
+        if chosen.is_empty() && by_older {
             // Older versions archived the agents first, each at its own time.
             let time = |text: &str| text.parse::<jiff::Timestamp>().ok();
             let shortly_before = |at: &str| {
