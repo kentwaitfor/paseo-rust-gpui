@@ -1,9 +1,10 @@
-//! The sidebar around its list of workspaces. The list itself is still missing, and most of the
+//! The sidebar around its list of workspaces. The list itself comes from outside, and most of the
 //! buttons wait for what they open.
 
 use gpui::prelude::*;
 use gpui::{
-    Background, Div, MouseButton, Role, Stateful, div, linear_color_stop, linear_gradient, px, svg,
+    AnyView, Background, Div, MouseButton, Role, Stateful, div, linear_color_stop, linear_gradient,
+    px, svg,
 };
 
 use crate::button::{Place, header_button, icon_button};
@@ -17,8 +18,11 @@ use crate::theme::{Theme, icon, radius};
 
 const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
 
+/// Of the bar over the end of a phone's list, without what the system covers.
+pub(crate) const FLOATING_BAR_HEIGHT: f32 = 108.;
+
 /// Beside the main area, or over it in a wide window.
-pub(crate) fn wide(layout: &Layout, toggle: Press, theme: &Theme) -> Div {
+pub(crate) fn wide(layout: &Layout, list: Option<AnyView>, toggle: Press, theme: &Theme) -> Div {
     let insets = layout.sidebar.region.insets;
     div()
         .size_full()
@@ -39,7 +43,10 @@ pub(crate) fn wide(layout: &Layout, toggle: Press, theme: &Theme) -> Div {
                 .min_h_0()
                 .overflow_hidden()
                 .pt(px(10.))
-                .child(workspaces_header(Sizing::Pointer, theme)),
+                .flex()
+                .flex_col()
+                .child(workspaces_header(Sizing::Pointer, theme))
+                .child(rest(list)),
         )
         .child(footer(layout, theme))
 }
@@ -48,6 +55,7 @@ pub(crate) fn wide(layout: &Layout, toggle: Press, theme: &Theme) -> Div {
 /// `above`.
 pub(crate) fn compact(
     layout: &Layout,
+    list: Option<AnyView>,
     above: f32,
     has_mouse: bool,
     close: Press,
@@ -57,6 +65,8 @@ pub(crate) fn compact(
     div()
         .size_full()
         .relative()
+        .flex()
+        .flex_col()
         .pt(px(insets.top + above))
         .bg(theme.colors.surface_sidebar)
         .child(
@@ -73,7 +83,13 @@ pub(crate) fn compact(
                 .child(usage(Sizing::Touch, theme)),
         )
         .child(workspaces_header(Sizing::Touch, theme))
+        .child(rest(list))
         .child(floating_bar(insets.bottom, theme))
+}
+
+/// The place below the title, down to the end.
+fn rest(list: Option<AnyView>) -> Div {
+    div().flex_1().min_h_0().overflow_hidden().children(list)
 }
 
 /// Opens or closes the sidebar, in a wide window.
@@ -383,7 +399,7 @@ fn floating_bar(inset: f32, theme: &Theme) -> Stateful<Div> {
         .left_0()
         .right_0()
         .bottom_0()
-        .h(px(108. + inset))
+        .h(px(FLOATING_BAR_HEIGHT + inset))
         .child(div().absolute().size_full().opacity(0.7).bg(fade_up(theme)))
         .child(
             div()

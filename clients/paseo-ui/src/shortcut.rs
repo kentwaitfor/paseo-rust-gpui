@@ -28,13 +28,13 @@ impl Keyboard {
 
 /// A key that is pressed with Command, or with Control where there is no such key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Shortcut {
-    pub(crate) mac: &'static str,
-    pub(crate) other: &'static str,
+pub struct Shortcut {
+    pub mac: &'static str,
+    pub other: &'static str,
 }
 
 impl Shortcut {
-    pub(crate) const fn same(key: &'static str) -> Self {
+    pub const fn same(key: &'static str) -> Self {
         Self {
             mac: key,
             other: key,

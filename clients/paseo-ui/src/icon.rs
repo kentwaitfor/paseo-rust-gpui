@@ -44,7 +44,7 @@ impl Icon {
     }
 
     /// Paseo's lines are thinner than Lucide's own, and a little less so for a finger.
-    pub(crate) fn draw(self, size: Pixels, sizing: Sizing) -> Svg {
+    pub fn draw(self, size: Pixels, sizing: Sizing) -> Svg {
         let stroke = match sizing {
             Sizing::Touch => r#"stroke-width="1.75""#,
             Sizing::Pointer => r#"stroke-width="1.5""#,
