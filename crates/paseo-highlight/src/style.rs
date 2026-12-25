@@ -53,6 +53,10 @@ impl Style {
         Self::DiffDeletion,
     ];
 
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|style| style.name() == name)
+    }
+
     /// The name that Paseo's messages use.
     pub fn name(self) -> &'static str {
         match self {

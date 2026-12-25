@@ -144,6 +144,9 @@ pub enum Failure {
     /// The daemon's answer breaks the protocol.
     #[error("Response validation failed for {0}")]
     Broken(String),
+    /// The daemon said that it sent all of a file, but some is missing.
+    #[error("File transfer incomplete: expected {expected} bytes, received {received}.")]
+    Incomplete { expected: u64, received: u64 },
     #[error("Timeline page for {0} hasNewer without an end cursor")]
     NoEnd(String),
     /// Each page of this chat was from before a rewind.
