@@ -78,7 +78,7 @@ async fn create(
     );
     let done = act(daemon, &request.cwd, work).await;
     if done.is_ok() {
-        ask_again(daemon, &request.cwd);
+        ask_again(daemon, &request.cwd).await;
     }
     let (opened, error) = match done {
         Ok(opened) => (Some(opened), None),
@@ -203,7 +203,7 @@ async fn change(
     let work = act_on_request(Arc::clone(daemon), cwd.to_owned(), purpose, action);
     let done = finish(daemon, cwd, work).await;
     if done.is_ok() {
-        ask_again(daemon, cwd);
+        ask_again(daemon, cwd).await;
     }
     done.err()
 }
