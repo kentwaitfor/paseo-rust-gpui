@@ -1,8 +1,11 @@
 //! What was written but not sent yet, for the next start of the app. In Paseo's shape.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_attachments::Item;
+use paseo_client::chat::Picture;
 use paseo_client::references::Kind;
 use serde_json::{Map, Value, json};
 
@@ -10,7 +13,11 @@ const VERSION: u32 = 5;
 
 /// The unsent messages to all agents.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Drafts(Map<String, Value>);
+pub struct Drafts {
+    all: Map<String, Value>,
+    /// Their pictures by ID. The bytes have a place of their own.
+    pictures: BTreeMap<String, Picture>,
+}
 
 /// For whom something was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,27 +72,47 @@ impl Drafts {
     /// The name to keep them under.
     pub const NAME: &str = "paseo-drafts";
 
-    pub fn read(kept: Option<&str>) -> Self {
+    /// `bytes` finds those of a picture by its ID.
+    pub fn read(kept: Option<&str>, bytes: impl Fn(&str) -> Option<Vec<u8>>) -> Self {
         let kept = kept.and_then(|kept| serde_json::from_str::<Value>(kept).ok());
         let mut kept = kept.unwrap_or_default();
         // An older or newer Paseo may mean something else by the same names.
         if kept["version"] != VERSION {
             return Self::default();
         }
-        match kept.pointer_mut("/state/drafts").map(Value::take) {
-            Some(Value::Object(drafts)) => Self(drafts),
-            _ => Self::default(),
-        }
+        let Some(Value::Object(all)) = kept.pointer_mut("/state/drafts").map(Value::take) else {
+            return Self::default();
+        };
+        let pictures = all.values().flat_map(pictures_of);
+        let pictures = pictures.filter_map(|kept| {
+            let text = |name| kept[name].as_str().map(str::to_owned);
+            let id = text("id")?;
+            let picture = Picture {
+                name: text("fileName"),
+                mime: text("mimeType")?,
+                bytes: bytes(&id)?.into(),
+                id: id.clone(),
+            };
+            Some((id, picture))
+        });
+        let pictures = pictures.collect();
+        Self { all, pictures }
     }
 
     pub fn write(&self) -> String {
-        let state = json!({ "drafts": self.0, "createModalDraft": null });
+        let state = json!({ "drafts": self.all, "createModalDraft": null });
         json!({ "state": state, "version": VERSION }).to_string()
+    }
+
+    /// The bytes of each picture that goes with a message, by its ID.
+    pub fn pictures(&self) -> impl Iterator<Item = (&str, &Arc<[u8]>)> {
+        let pictures = self.pictures.iter();
+        pictures.map(|(id, picture)| (&**id, &picture.bytes))
     }
 
     /// What was written, and what was added to it. Empty if there is nothing.
     pub fn of(&self, host: &str, whom: For<'_>) -> (&str, Vec<Item>) {
-        let draft = self.0.get(&key(host, whom));
+        let draft = self.all.get(&key(host, whom));
         let draft = draft.filter(|draft| draft["lifecycle"] == "active");
         let Some(input) = draft.map(|draft| &draft["input"]) else {
             return ("", vec![]);
@@ -93,36 +120,70 @@ impl Drafts {
         let items = input["attachments"].as_array().into_iter().flatten();
         (
             input["text"].as_str().unwrap_or_default(),
-            items.filter_map(read).collect(),
+            items.filter_map(|kept| self.item(kept)).collect(),
         )
     }
 
     /// Takes over what there is now. `now` is the time since 1970.
     pub fn edit(&mut self, host: &str, whom: For<'_>, text: &str, items: &[Item], now: Duration) {
         let key = key(host, whom);
-        let items: Vec<_> = items.iter().filter_map(write).collect();
-        if text.is_empty() && items.is_empty() {
-            self.0.remove(&key);
+        let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
+        let kept: Vec<_> = items.iter().filter_map(|item| write(item, now)).collect();
+        if text.is_empty() && kept.is_empty() {
+            self.all.remove(&key);
+            self.forget_pictures();
             return;
         }
+        for item in items {
+            if let Item::Picture(picture) = item {
+                self.pictures.insert(picture.id.clone(), picture.clone());
+            }
+        }
         let version = self
-            .0
+            .all
             .get(&key)
             .and_then(|draft| draft["version"].as_u64())
             .unwrap_or(0);
-        let now = u64::try_from(now.as_millis()).unwrap_or(u64::MAX);
         let draft = json!({
-            "input": { "text": text, "attachments": items },
+            "input": { "text": text, "attachments": kept },
             "lifecycle": "active", "updatedAt": now, "version": version + 1,
         });
-        self.0.insert(key, draft);
+        self.all.insert(key, draft);
+        self.forget_pictures();
+    }
+
+    /// Those that no message has any more.
+    fn forget_pictures(&mut self) {
+        let kept = self.all.values().flat_map(pictures_of);
+        let kept: BTreeSet<_> = kept.filter_map(|picture| picture["id"].as_str()).collect();
+        self.pictures.retain(|id, _| kept.contains(&**id));
+    }
+
+    /// `None` for what only Paseo itself can add, and for a picture whose bytes are gone.
+    fn item(&self, kept: &Value) -> Option<Item> {
+        if kept["kind"] == "image" {
+            let picture = self.pictures.get(kept["metadata"]["id"].as_str()?);
+            return picture.cloned().map(Item::Picture);
+        }
+        read(kept)
     }
 }
 
-fn write(item: &Item) -> Option<Value> {
+/// What a message says about its pictures.
+fn pictures_of(draft: &Value) -> impl Iterator<Item = &Value> {
+    let items = draft["input"]["attachments"].as_array();
+    let pictures = items.into_iter().flatten();
+    let pictures = pictures.filter(|item| item["kind"] == "image");
+    pictures.map(|item| &item["metadata"])
+}
+
+/// `now` is in milliseconds since 1970.
+fn write(item: &Item, now: u64) -> Option<Value> {
     match item {
-        // Only its bytes would help, and there is no place for them yet.
-        Item::Picture(_) => None,
+        Item::Picture(picture) => Some(json!({ "kind": "image", "metadata": {
+            "id": picture.id, "storageKey": picture.id, "mimeType": picture.mime,
+            "fileName": picture.name, "byteSize": picture.bytes.len(), "createdAt": now,
+        } })),
         // As in Paseo, it is gone after a restart.
         Item::Chat(_) => None,
         Item::File(file) => Some(json!({ "kind": "file", "attachment": file })),
@@ -139,7 +200,7 @@ fn write(item: &Item) -> Option<Value> {
     }
 }
 
-/// `None` for what only Paseo itself can add.
+/// All but the pictures, which need their bytes.
 fn read(kept: &Value) -> Option<Item> {
     let attachment = kept["attachment"].clone();
     match kept["kind"].as_str()? {
@@ -168,7 +229,7 @@ mod tests {
         drafts.edit("host", For::Agent("a"), "hello", &[], now);
         drafts.edit("host", For::Agent("b"), "gone", &[], now);
         drafts.edit("host", For::Agent("b"), "", &[], now);
-        let drafts = Drafts::read(Some(&drafts.write()));
+        let drafts = Drafts::read(Some(&drafts.write()), |_| None);
         assert_eq!(drafts.of("host", For::Agent("a")).0, "hello");
         assert_eq!(drafts.of("host", For::Agent("b")).0, "");
         assert_eq!(drafts.of("other", For::Agent("a")).0, "");
@@ -204,8 +265,41 @@ mod tests {
         ];
         let mut drafts = Drafts::default();
         drafts.edit("host", For::Agent("a"), "", &items, Duration::ZERO);
-        let drafts = Drafts::read(Some(&drafts.write()));
+        let drafts = Drafts::read(Some(&drafts.write()), |_| None);
         assert_eq!(drafts.of("host", For::Agent("a")), ("", items.into()));
+    }
+
+    #[test]
+    fn pictures_stay_with_their_message() {
+        let picture = |id: &str| {
+            Item::Picture(Picture {
+                id: id.into(),
+                name: Some("a.png".into()),
+                mime: "image/png".into(),
+                bytes: Arc::from(id.as_bytes()),
+            })
+        };
+        let ids = |drafts: &Drafts| {
+            let ids = drafts.pictures().map(|(id, _)| id.to_owned());
+            ids.collect::<Vec<_>>()
+        };
+        let mut drafts = Drafts::default();
+        let both = [picture("one"), picture("two")];
+        drafts.edit("host", For::Agent("a"), "", &both, Duration::ZERO);
+        drafts.edit("host", For::Agent("b"), "", &both[1..], Duration::ZERO);
+        assert_eq!(drafts.of("host", For::Agent("a")).1, both);
+
+        let text = drafts.write();
+        let found = Drafts::read(Some(&text), |id| Some(id.into()));
+        assert_eq!(found, drafts);
+        // Without its bytes, there is no picture.
+        let found = Drafts::read(Some(&text), |id| (id == "two").then(|| id.into()));
+        assert_eq!(found.of("host", For::Agent("a")).1, both[1..]);
+
+        drafts.edit("host", For::Agent("a"), "sent", &[], Duration::ZERO);
+        assert_eq!(ids(&drafts), ["two"]);
+        drafts.edit("host", For::Agent("b"), "", &[], Duration::ZERO);
+        assert_eq!(ids(&drafts), [""; 0]);
     }
 
     #[test]
@@ -216,7 +310,7 @@ mod tests {
             Some("7"),
             Some(r#"{"version":4,"state":{}}"#),
         ] {
-            assert_eq!(Drafts::read(kept), Drafts::default());
+            assert_eq!(Drafts::read(kept, |_| None), Drafts::default());
         }
         let sent = json!({
             "version": 5,
@@ -225,7 +319,7 @@ mod tests {
             } } },
         });
         assert_eq!(
-            Drafts::read(Some(&sent.to_string()))
+            Drafts::read(Some(&sent.to_string()), |_| None)
                 .of("host", For::Agent("a"))
                 .0,
             ""

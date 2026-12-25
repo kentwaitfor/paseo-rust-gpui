@@ -69,6 +69,8 @@ mod find;
 mod forks;
 #[path = "screens/issues.rs"]
 mod issues;
+#[path = "screens/kept_pictures.rs"]
+mod kept_pictures;
 #[path = "screens/large_box.rs"]
 mod large_box;
 #[path = "screens/new_agent_box.rs"]
@@ -83,14 +85,14 @@ mod outline;
 mod own_commands;
 #[path = "screens/pictures.rs"]
 mod pictures;
-#[path = "screens/settings.rs"]
-mod settings;
 #[path = "screens/profiles.rs"]
 mod profiles;
 #[path = "screens/rewind.rs"]
 mod rewind;
 #[path = "screens/sending.rs"]
 mod sending;
+#[path = "screens/settings.rs"]
+mod settings;
 #[path = "screens/subagents.rs"]
 mod subagents;
 #[path = "screens/tasks.rs"]

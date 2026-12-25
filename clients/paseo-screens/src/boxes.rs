@@ -51,6 +51,8 @@ pub(crate) struct Boxes {
     /// By the agents. What is written stays while the user is elsewhere.
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
+    /// The pictures of the drafts whose bytes are kept, by ID.
+    pictures: BTreeSet<String>,
     /// The commands that they offer.
     pub(crate) commands: BTreeMap<Whose, Known>,
     /// The repository of the agent whose chat is to see.
@@ -72,9 +74,14 @@ pub(crate) struct Boxes {
 
 impl Boxes {
     pub(crate) fn new(storage: &dyn Storage) -> Self {
+        let drafts = storage.read(Drafts::NAME);
+        let drafts = Drafts::read(drafts.as_deref(), |id| storage.read_bytes(id));
+        // Some may be left from the last time.
+        storage.keep_bytes(&drafts.pictures().map(|(id, _)| id).collect());
         Self {
             all: BTreeMap::new(),
-            drafts: Drafts::read(storage.read(Drafts::NAME).as_deref()),
+            pictures: drafts.pictures().map(|(id, _)| id.into()).collect(),
+            drafts,
             commands: BTreeMap::new(),
             repository: None,
             _save: None,
@@ -85,6 +92,22 @@ impl Boxes {
             hides_header: false,
             covered: None,
         }
+    }
+
+    /// A picture is there before a message names it, and goes after the last one.
+    fn save(&mut self, storage: &dyn Storage) {
+        let now: BTreeMap<_, _> = self.drafts.pictures().collect();
+        for (id, bytes) in &now {
+            if !self.pictures.contains(*id) {
+                storage.write_bytes(id, bytes);
+            }
+        }
+        storage.write(Drafts::NAME, &self.drafts.write());
+        let now: BTreeSet<_> = now.into_keys().collect();
+        if self.pictures.iter().any(|id| !now.contains(&**id)) {
+            storage.keep_bytes(&now);
+        }
+        self.pictures = now.into_iter().map(Into::into).collect();
     }
 
     pub(crate) fn of(&self, agent: &str) -> Option<&Entity<MessageBox>> {
@@ -749,7 +772,8 @@ impl Screens {
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {
-                storage(cx).write(Drafts::NAME, &screens.boxes.drafts.write());
+                let storage = storage(cx);
+                screens.boxes.save(&*storage);
             });
         }));
     }

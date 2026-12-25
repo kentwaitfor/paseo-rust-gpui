@@ -22,9 +22,9 @@ pub use diffs::{Diffs, DiffsEvent};
 pub use listing::Listing;
 pub use markdown::{Enlarged, Followed, KnownPlace, Markdown, Press};
 pub use picture::{Bitmap, Picture, thumbnail};
+pub use plain::{Lettering, Plain};
 pub use rows::{Rows, Tone, Wrapped};
 pub use selection::{Match, Place, Selection, selectable};
-pub use plain::{Lettering, Plain};
 pub use style::{Choices, Density};
 
 pub(crate) fn init(keyboard: crate::shortcut::Keyboard, cx: &mut gpui::App) {
