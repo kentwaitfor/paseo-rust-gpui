@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use paseo_core::git::{Commit, Compared, History, Named, OF_BASE, Refs, Update, is_apart};
 
 use super::command::{Failure, run};
@@ -6,11 +8,12 @@ use super::report::{distance, moving};
 use super::{git, refs_of_checkout};
 
 /// The commits of a checkout. There are none without a branch.
-pub async fn commits(folder: &str) -> Result<History, Unread> {
+/// `all` has the worktrees that Paseo made.
+pub async fn commits(folder: &str, all: &Path) -> Result<History, Unread> {
     let Some(branch) = branch(folder).await else {
         return Ok(History::default());
     };
-    let refs = refs_of_checkout(folder).await?;
+    let refs = refs_of_checkout(folder, all).await?;
     let base = compared(folder, &refs, &branch).await?;
     let mut history = History::default();
     let mut shared = Some("HEAD".to_owned());
@@ -104,13 +107,13 @@ async fn log(folder: &str, from: &str, most: Option<usize>) -> Result<Vec<Commit
 mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
-    use crate::adapters::git::tests::commands;
+    use crate::adapters::git::tests::{commands, none};
 
     #[tokio::test]
     async fn lists_what_a_branch_added_and_then_its_base() {
         let base = TestFolder::new();
         let path = base.0.to_str().unwrap();
-        assert_eq!(commits(path).await.unwrap(), History::default());
+        assert_eq!(commits(path, none()).await.unwrap(), History::default());
         commands(
             path,
             &[
@@ -126,7 +129,7 @@ mod tests {
                 .map(|commit| commit.subject.clone())
                 .collect()
         };
-        let found = commits(path).await.unwrap();
+        let found = commits(path, none()).await.unwrap();
         assert_eq!((found.base, found.own.len()), (None, 0));
         assert_eq!(subjects(&found.of_base), ["two", "one"]);
 
@@ -135,7 +138,7 @@ mod tests {
             &["switch -q -c side", "commit -q --allow-empty -m three"],
         )
         .await;
-        let found = commits(path).await.unwrap();
+        let found = commits(path, none()).await.unwrap();
         assert_eq!(found.base.as_deref(), Some("main"));
         assert_eq!(subjects(&found.own), ["three"]);
         assert_eq!(subjects(&found.of_base), ["two", "one"]);
