@@ -5,12 +5,16 @@ use std::path::Path;
 use paseo_core::git::Refs;
 use paseo_core::workspaces::Checkout;
 
+mod branches;
 mod command;
 mod commits;
 pub mod diffs;
 mod report;
 mod worktrees;
 
+pub use branches::{
+    Found, NotDone, Source, find, rename, save, stashes, suggest, switch, take_back,
+};
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
@@ -31,20 +35,24 @@ async fn read_refs(folder: &str) -> Result<Refs, Failure> {
     Ok(Refs::read(&refs.text(), &remotes.text()))
 }
 
+/// The branch of a checkout, whose Git folder is `own`. Without a commit there is none.
+async fn branch(folder: &str, own: &str) -> Option<String> {
+    let head = git(folder, &["rev-parse", "--symbolic-full-name", "HEAD"]).await?;
+    match head.strip_prefix("refs/heads/") {
+        Some(name) => Some(name.to_owned()),
+        None => report::moving(own),
+    }
+}
+
 pub async fn checkout(folder: &str) -> Checkout {
     let Some(places) = Places::of(folder).await else {
         return Checkout::None;
     };
     let (branch, remote, main_root) = tokio::join!(
-        git(folder, &["rev-parse", "--symbolic-full-name", "HEAD"]),
+        branch(folder, &places.own),
         git(folder, &["config", "--get", "remote.origin.url"]),
         places.main_root(folder),
     );
-    // Without a commit, Git knows no `HEAD`, so there is no branch either.
-    let branch = branch.and_then(|name| match name.strip_prefix("refs/heads/") {
-        Some(name) => Some(name.to_owned()),
-        None => report::moving(&places.own),
-    });
     Checkout::Git {
         root: places.root,
         branch,

@@ -1,21 +1,25 @@
 //! What a repository says about a checkout: its branch, the branch it is compared with, and where
 //! pull and push go. The rules read what Git printed, and never run it.
 
+mod branches;
 mod changes;
 mod commits;
 mod config;
 mod patch;
 mod push;
 mod refs;
+mod stashes;
 mod status;
 mod worktrees;
 
+pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
 pub use changes::{Entry, NotCounted};
 pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
 pub use refs::{Base, BaseBranch, Compared, From, Named, Refs};
+pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
 pub use worktrees::Worktree;
 

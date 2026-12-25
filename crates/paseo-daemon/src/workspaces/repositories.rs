@@ -74,6 +74,19 @@ impl Directory {
         }
     }
 
+    /// Reads the repository of a folder again, after something was done to it. Clients hear of what is new.
+    pub async fn read_again(&self, path: &str) {
+        let path = self.absolute(path);
+        let known = self.known.lock().await;
+        let there = known.listed(true).into_iter();
+        let there: Vec<Workspace> = there
+            .filter(|workspace| workspace.cwd == path)
+            .cloned()
+            .collect();
+        drop(known);
+        self.repositories.read_all(&there).await;
+    }
+
     /// The state of the repository around a folder. `None` if there is none.
     pub async fn repository(&self, path: &str) -> Result<Option<git::Report>, git::Unreadable> {
         match self.has_repository(path) {
