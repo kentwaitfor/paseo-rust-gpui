@@ -21,10 +21,10 @@ for (const file of readdirSync(folder).filter((file) => file.endsWith("-port.jso
   );
   const one = read(`${base}-original.png`);
   const two = read(`${base}-port.png`);
-  const share = comparePictures(one, two, `${base}-both.png`);
+  const { share, height } = comparePictures(one, two, `${base}-both.png`);
   console.log(
     `${path.basename(base)}: ${original.height.toFixed(2)} and ${port.height.toFixed(2)} high, ` +
-      `${differ.length} of ${count} places differ, ${(share * 100).toFixed(2)}% of the pixels are far off`,
+      `${differ.length} of ${count} places differ, ${(share * 100).toFixed(2)}% of the pixels are far off in the first ${height} rows, which both have`,
   );
   for (const line of all ? differ : differ.slice(0, 5)) console.log(`    ${line}`);
 }
@@ -56,7 +56,7 @@ function comparePlaces(original, port) {
   return [differ, original.length];
 }
 
-/** Returns the share of the pixels that anybody would see as different. */
+/** Finds the share of the pixels that anybody would see as different, in the part that both pictures have. */
 function comparePictures(one, two, file) {
   const width = Math.max(one.width, two.width);
   const height = Math.max(one.height, two.height);
@@ -74,12 +74,13 @@ function comparePictures(one, two, file) {
         both.pixels[(row + width + gap + x) * 3 + channel] = b;
         most = Math.max(most, Math.abs(a - b));
       }
-      if (most > 80) far++;
+      if (most > 80 && x < Math.min(one.width, two.width) && y < Math.min(one.height, two.height)) far++;
       both.pixels.fill(255 - most, (row + (width + gap) * 2 + x) * 3, (row + (width + gap) * 2 + x) * 3 + 3);
     }
   }
   writeFileSync(file, write(both));
-  return far / (width * height);
+  const shared = { width: Math.min(one.width, two.width), height: Math.min(one.height, two.height) };
+  return { share: far / (shared.width * shared.height), height: shared.height };
 }
 
 /** Reads a PNG with 8 bits per channel. */

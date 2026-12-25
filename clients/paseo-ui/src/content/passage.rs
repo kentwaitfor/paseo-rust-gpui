@@ -284,13 +284,14 @@ impl Passage {
         );
         cuts.extend(
             self.text
-                .match_indices('\n')
+                .match_indices(['\n', '\t'])
                 .flat_map(|(at, _)| [at, at + 1]),
         );
         cuts.push(self.text.len());
         cuts.sort_unstable();
         cuts.dedup();
         let (mut x, mut start) = (0., 0);
+        let mut line_x = 0.;
         let mut cuts = cuts.into_iter().peekable();
         while let Some(end) = cuts.next() {
             if end == start {
@@ -302,12 +303,26 @@ impl Passage {
                 x += lead + object.margin.left + object.width + object.margin.right;
             } else if self.text.as_bytes()[start] == b'\n' {
                 self.stops.push(Stop { at: start, x, lead });
+                line_x = x;
+            } else if self.text.as_bytes()[start] == b'\t' {
+                self.stops.push(Stop { at: start, x, lead });
+                let face = self.look(start).face;
+                let glyphs = fonts.tab(x + lead - line_x, face);
+                let width = f32::from(glyphs.width);
+                self.stretches.push(Stretch {
+                    range: start..end,
+                    face,
+                    reach: fonts.reach(face),
+                    glyphs,
+                    x: x + lead,
+                });
+                x += lead + width;
             } else {
                 let face = self.look(start).face;
                 let is_joined = |at: usize| {
                     at < self.text.len()
                         && self.look(at).face == face
-                        && self.text.as_bytes()[at] != b'\n'
+                        && !matches!(self.text.as_bytes()[at], b'\n' | b'\t')
                         && !self.objects.iter().any(|(object, _)| *object == at)
                         && !self
                             .frames
@@ -409,7 +424,8 @@ impl Passage {
         self.look(at).breaks_anywhere
     }
 
-    /// The places in a word where it may break if it is alone on its line and still too long.
+    /// The places in a word where it may break if it is alone on its line and still too long. What a letter allows counts
+    /// for the place after it.
     fn cuts(&self, word: Range<usize>) -> impl Iterator<Item = usize> {
         let first = self.stops.partition_point(|stop| stop.at <= word.start);
         self.stops[first..]
@@ -419,7 +435,7 @@ impl Passage {
             .filter(|at| {
                 let before = self.text[..*at].chars().next_back();
                 let before = before.map_or(0, char::len_utf8);
-                self.breaks_anywhere(*at) && self.breaks_anywhere(at - before)
+                self.breaks_anywhere(at - before)
             })
     }
 
@@ -518,6 +534,12 @@ impl Passage {
         let mut reach = in_line(fonts.reach(setting.face));
         for stretch in self.stretches_in(range.clone()) {
             reach = reach.max(in_line(stretch.reach));
+            // Letters that the font doesn't have come from others, which may be higher.
+            if setting.line_height.is_none() {
+                for run in &stretch.glyphs.runs {
+                    reach = reach.max(fonts.reach_of(run.font_id, stretch.face.size));
+                }
+            }
         }
         let objects = self.objects.iter().filter(|(at, _)| range.contains(at));
         for (_, object) in objects {

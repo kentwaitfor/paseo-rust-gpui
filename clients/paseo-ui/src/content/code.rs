@@ -3,10 +3,10 @@
 use paseo_highlight::{Styles, highlight};
 
 /// Above this, coloring could make people wait.
-const MAX_COLORED: usize = 100_000;
+pub(crate) const MAX_COLORED: usize = 100_000;
 
 /// How long each piece of a line is, and what it is.
-type Pieces = Vec<(usize, Option<Styles>)>;
+pub(crate) type Pieces = Vec<(usize, Option<Styles>)>;
 
 /// The pieces of each line, if the code has colors.
 pub(crate) fn colored(code: &str, language: Option<&str>) -> Option<Vec<Pieces>> {
@@ -14,12 +14,17 @@ pub(crate) fn colored(code: &str, language: Option<&str>) -> Option<Vec<Pieces>>
     if code.encode_utf16().count() > MAX_COLORED {
         return None;
     }
-    let lines = highlight(code, &file).into_iter();
+    Some(pieces(code, &file))
+}
+
+/// The pieces of each line of a file.
+pub(crate) fn pieces(code: &str, path: &str) -> Vec<Pieces> {
+    let lines = highlight(code, path).into_iter();
     let pieces = lines.map(|line| {
         line.into_iter()
             .map(|token| (token.text.len(), token.styles))
     });
-    Some(pieces.map(Iterator::collect).collect())
+    pieces.map(Iterator::collect).collect()
 }
 
 /// The extension that files in the language of a code block have.

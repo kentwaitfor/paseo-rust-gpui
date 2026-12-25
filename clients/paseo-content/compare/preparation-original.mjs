@@ -62,6 +62,13 @@ function outline(node) {
   return value;
 }
 
+/** A line of a change, and which parts of it are marked. */
+function changedLine({ type, content, segments }) {
+  let at = 1;
+  const parts = (segments ?? []).map(({ text, changed }) => [changed, at, (at += text.length)]);
+  return [type, content, parts.filter(([changed]) => changed).map(([, ...range]) => range)];
+}
+
 /** What Paseo's `forgeReferencePattern` is for a host with these signs, such as `#12` or `team/project!3`. */
 function forgeReferences(sigils) {
   if (!sigils) return undefined;
@@ -73,7 +80,7 @@ function forgeReferences(sigils) {
 export async function originalPreparation(checkout, packages = checkout) {
   const load = findSources(path.resolve(checkout), path.resolve(packages));
   const markdown = "app/src/components/markdown";
-  const [math, html, source, streaming, reveal, links, preview, assistant, { recognizeTextLinks }] = await Promise.all([
+  const [math, html, source, streaming, reveal, links, preview, assistant, { recognizeTextLinks }, changes] = await Promise.all([
     load(`${markdown}/math`),
     load(`${markdown}/html`),
     load(`${markdown}/source`),
@@ -83,6 +90,7 @@ export async function originalPreparation(checkout, packages = checkout) {
     load(`${markdown}/image-source`),
     load("app/src/utils/assistant-image-source"),
     load("react-native-enriched-markdown/src/web/recognizeTextLinks"),
+    load("app/src/utils/tool-call-parsers"),
   ]);
   const [{ fromMarkdown }, { gfmTable }, { gfmTableFromMarkdown }] = await Promise.all([
     import("package:mdast-util-from-markdown"),
@@ -177,6 +185,8 @@ export async function originalPreparation(checkout, packages = checkout) {
       }
       return [...shown, text];
     },
+    unified: (text) => changes.parseUnifiedDiff(text).map(changedLine),
+    compared: (text) => changes.buildLineDiff(...text.split("\0")).map(changedLine),
     stream(text) {
       const split = streaming.createStreamingMarkdownSplitter();
       const [whole, tail] = [streaming.createStreamingMarkdownStabilizer(), streaming.createStreamingMarkdownStabilizer()];
