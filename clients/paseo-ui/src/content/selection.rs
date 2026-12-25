@@ -140,6 +140,8 @@ pub struct Selection {
     focus: FocusHandle,
     held: Option<Held>,
     is_dragging: bool,
+    /// The press that is on its way here is for a text, though it is also for a button.
+    is_wanted: bool,
     texts: BTreeMap<Place, Shown>,
     /// The match that is marked.
     found: Option<Match>,
@@ -151,6 +153,7 @@ impl Selection {
             focus: cx.focus_handle(),
             held: None,
             is_dragging: false,
+            is_wanted: false,
             texts: BTreeMap::new(),
             found: None,
         }
@@ -189,6 +192,11 @@ impl Selection {
     pub(crate) fn found_in(&self, place: Place) -> Option<Range<Spot>> {
         let found = self.found.as_ref().filter(|found| found.place == place);
         found.map(|found| found.range.clone())
+    }
+
+    /// Call this when the mouse goes down on a text inside a button, which would get the press alone otherwise.
+    pub fn want_press(&mut self) {
+        self.is_wanted = true;
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -502,7 +510,9 @@ pub fn selectable(
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             // A button or a field among the texts has taken the focus.
             let is_taken = window.default_prevented() && !own.is_focused(window);
-            if is_taken {
+            let is_wanted =
+                pressed.update(cx, |selection, _| std::mem::take(&mut selection.is_wanted));
+            if is_taken && !is_wanted {
                 return pressed.update(cx, Selection::clear);
             }
             pressed.update(cx, |selection, cx| selection.press(event, window, cx));
