@@ -27,6 +27,16 @@ impl Overlay {
     }
 }
 
+/// Something else fills the window now, such as the settings.
+pub(crate) struct Covered;
+
+impl Global for Covered {}
+
+/// Closes the menus and the pickers that are open, so that they are not there again afterwards.
+pub(crate) fn cover(cx: &mut App) {
+    cx.set_global(Covered);
+}
+
 /// Ask it before a key that works everywhere does something below, such as the one for searching.
 pub fn is_open(cx: &App) -> bool {
     cx.try_global::<Shares>()
