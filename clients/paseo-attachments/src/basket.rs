@@ -1,9 +1,7 @@
 //! What goes with a message that is not sent yet.
 
 use paseo_client::chat::Picture;
-use paseo_protocol::{
-    AgentAttachment, AgentAttachmentText, UploadedFileAttachment, UploadedFileAttachmentRole,
-};
+use paseo_protocol::{AgentAttachment, UploadedFileAttachment, UploadedFileAttachmentRole};
 
 use crate::entry::{Entry, Glyph, Kind, Lead, Source, There};
 use crate::sent::other;
@@ -17,8 +15,6 @@ pub enum Item {
     File(UploadedFileAttachment),
     /// It came back with a message that waited. The daemon has it, too.
     Returned(AgentAttachment),
-    /// What was said in the chat that this one forks.
-    Chat(AgentAttachmentText),
 }
 
 /// A file on its way to the daemon.
@@ -56,7 +52,6 @@ impl Item {
             Self::File(file) => format!("file:{}", file.id),
             // The daemon does not give all of them an ID.
             Self::Returned(_) => format!("restored:{at}"),
-            Self::Chat(_) => "chat_history".into(),
         }
     }
 
@@ -80,10 +75,6 @@ impl Item {
                 (entry, "Remove file attachment")
             }
             Self::Returned(attachment) => (other(attachment, at), "Remove attachment"),
-            Self::Chat(chat) => {
-                let entry = other(&AgentAttachment::Text(Box::new(chat.clone())), at);
-                (entry, "Remove chat history attachment")
-            }
         };
         Entry {
             key: self.key(at),
@@ -124,10 +115,8 @@ impl Basket {
         !self.pending.is_empty()
     }
 
-    /// What was said in another chat stays behind all others.
     pub fn add(&mut self, items: impl IntoIterator<Item = Item>) {
         self.items.extend(items);
-        self.items.sort_by_key(|item| matches!(item, Item::Chat(_)));
     }
 
     /// Takes away the one with this key.
@@ -181,7 +170,6 @@ pub fn split(items: Vec<Item>) -> (Vec<Picture>, Vec<AgentAttachment>) {
             Item::Picture(picture) => pictures.push(picture),
             Item::File(file) => others.push(AgentAttachment::UploadedFile(Box::new(file))),
             Item::Returned(attachment) => others.push(attachment),
-            Item::Chat(chat) => others.push(AgentAttachment::Text(Box::new(chat))),
         }
     }
     (pictures, others)
@@ -245,25 +233,6 @@ mod tests {
         assert!(basket.is_uploading());
         basket.uploaded(&later);
         assert!(!basket.is_uploading());
-    }
-
-    #[test]
-    fn what_was_said_in_another_chat_comes_last() {
-        let chat = json!({
-            "type": "text", "mimeType": "text/plain", "text": "hi", "title": "Fix it",
-            "contextKind": "chat_history",
-        });
-        let mut basket = Basket::new(vec![Item::Chat(serde_json::from_value(chat).unwrap())]);
-        basket.add([file("a.csv")]);
-        let entry = basket.entries().remove(1);
-        assert_eq!(
-            (&*entry.title, &*entry.label),
-            ("Fix it", "Previous conversation")
-        );
-        let label = entry.remove_label.as_deref();
-        assert_eq!(label, Some("Remove chat history attachment"));
-        basket.remove(&entry.key);
-        assert_eq!(titles(&basket), ["a.csv"]);
     }
 
     #[test]

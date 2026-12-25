@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, ClipboardEntry, ClipboardItem, Context,
     Entity, EventEmitter, FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString,
-    Subscription, Window, div, ease_in_out, point, px,
+    Subscription, Window, canvas, div, ease_in_out, point, px,
 };
 use paseo_attachments::{Basket, Item, Upload, picture_type};
 use paseo_attachments_view::{Album, Line, LineEvent, Room};
@@ -35,7 +35,7 @@ use paseo_ui::toast::{self, Toast};
 
 use crate::attach::{self, Wanted};
 use crate::controls::{Row, RowEvent, is_toggle};
-use crate::sizes::{Sizes, is_compact};
+use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
 use crate::{disc, meter, names, quiet};
 
@@ -60,13 +60,10 @@ pub struct Feed {
     /// `None` as long as the agent is not known.
     pub controls: Option<Controls>,
     pub is_connected: bool,
-    /// Nothing can be written, added or chosen now, because an agent is starting.
-    pub is_locked: bool,
     /// The user has stopped the agent, but it still works.
     pub is_stopping: bool,
     pub situation: Situation,
-    /// `None` as long as there is no agent.
-    pub context: Option<Held>,
+    pub context: Held,
     /// What the provider tells about the whole session.
     pub session: Rc<[Metric]>,
     pub queue: Queue,
@@ -74,13 +71,6 @@ pub struct Feed {
     pub switch: Option<String>,
     /// What the user has sent before, with the newest first.
     pub sent: Rc<[String]>,
-}
-
-impl Feed {
-    /// Whether the user can add and choose something.
-    fn is_open(&self) -> bool {
-        self.is_connected && !self.is_locked
-    }
 }
 
 /// What the user wants.
@@ -144,6 +134,8 @@ pub struct MessageBox {
     /// How often it got or lost the focus, so that only a change of it fades.
     fades: usize,
     row: Entity<Row>,
+    /// How wide it was drawn.
+    width: Option<Pixels>,
     _heard: [Subscription; 4],
 }
 
@@ -183,7 +175,7 @@ impl MessageBox {
             field.set_text(text, window, cx);
             field
         });
-        let row = cx.new(|cx| Row::new(feed.controls.clone(), feed.is_open(), cx));
+        let row = cx.new(|cx| Row::new(feed.controls.clone(), feed.is_connected, cx));
         let line = format!("composer-{agent}");
         let line = cx.new(|cx| Line::new(line, Room::Whole, Opens::Above, album, cx));
         let attach = cx.new(attach::menu);
@@ -206,16 +198,15 @@ impl MessageBox {
             is_focused: false,
             fades: 0,
             row,
+            width: None,
         }
     }
 
     /// Shows what is new.
     pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
         self.row.update(cx, |row, cx| {
-            row.show(feed.controls.clone(), feed.is_open(), cx);
+            row.show(feed.controls.clone(), feed.is_connected, cx);
         });
-        self.field
-            .update(cx, |field, cx| field.set_disabled(feed.is_locked, cx));
         self.feed = feed;
         cx.notify();
     }
@@ -462,6 +453,10 @@ impl MessageBox {
     /// True keeps the key from the text.
     fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if is_toggle(key, cx) {
+            if self.row.read(cx).is_folded() {
+                self.row.update(cx, |row, cx| row.toggle_sheet(window, cx));
+                return true;
+            }
             let models = self.row.read(cx).list_of_models();
             let is_there = models.is_some();
             if let Some(models) = models {
@@ -510,7 +505,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) -> bool {
         let controls = self.feed.controls.as_ref();
-        let controls = controls.filter(|_| self.feed.is_open());
+        let controls = controls.filter(|_| self.feed.is_connected);
         let Some(choice) = controls.and_then(next) else {
             return false;
         };
@@ -634,7 +629,7 @@ impl MessageBox {
                     .flex()
                     .items_center()
                     .gap(sizes.gap)
-                    .child(attach::button(&self.attach, feed.is_open(), sizes, cx))
+                    .child(attach::button(&self.attach, feed.is_connected, sizes, cx))
                     .child(self.row.clone()),
             )
             .child(
@@ -643,10 +638,7 @@ impl MessageBox {
                     .flex()
                     .items_center()
                     .gap(sizes.gap)
-                    .children(
-                        feed.context
-                            .map(|context| meter::draw(context, &feed.session, sizes, window, cx)),
-                    )
+                    .child(meter::draw(feed.context, &feed.session, sizes, window, cx))
                     .child(button),
             )
     }
@@ -745,10 +737,35 @@ fn kind(window: &Window) -> Kind {
     Kind::Lines { least: LEAST, most }
 }
 
+impl MessageBox {
+    /// Hears how wide the box is.
+    fn measure(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let own = cx.weak_entity();
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let width = bounds.size.width;
+                // It counts from the next frame on, because this one is being drawn.
+                window.defer(cx, move |_, cx| {
+                    let _ = own.update(cx, |own, cx| {
+                        if own.width != Some(width) && width > px(0.) {
+                            own.width = Some(width);
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        );
+        measure.absolute().size_full()
+    }
+}
+
 impl Render for MessageBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_compact = is_compact(window);
-        let placeholder = if is_compact {
+        let is_narrow = is_narrow(self.width, window);
+        self.row.update(cx, |row, cx| row.set_narrow(is_narrow, cx));
+        let placeholder = if is_narrow {
             "Message, @files, /commands"
         } else {
             "Message the agent, tag @files, or use /commands and /skills"
@@ -770,11 +787,13 @@ impl Render for MessageBox {
         let switch = switch.map(|what| quiet::switch(what.into(), sizes.sizing, &tell, window, cx));
         let error = self.error.clone();
         div()
+            .relative()
             .w_full()
             .min_h_0()
             .flex()
             .flex_col()
             .gap_3()
+            .child(Self::measure(cx))
             .children(queue)
             .children(switch)
             .children(error.map(|error| alert::error(names::ERROR, error, window, cx)))

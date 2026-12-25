@@ -13,4 +13,3 @@ paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-search = { path = "../paseo-search" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-uuid = { version = "1", features = ["v4"] }

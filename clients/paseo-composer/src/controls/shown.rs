@@ -1,7 +1,9 @@
 //! All that there is to choose for one agent.
 
 use paseo_client::directory::Choice;
-use paseo_protocol::{AgentSnapshotPayload, ProviderSnapshotEntry, ProviderSnapshotEntryStatus};
+use paseo_protocol::{
+    AgentMode, AgentSnapshotPayload, ProviderSnapshotEntry, ProviderSnapshotEntryStatus,
+};
 
 use crate::models::Offer;
 use crate::own_options::Available;
@@ -17,6 +19,8 @@ pub struct Mode {
     pub label: String,
     pub description: Option<String>,
     pub sign: ModeSign,
+    /// The agent does everything without asking.
+    pub is_unattended: bool,
 }
 
 /// The icon of a mode.
@@ -34,7 +38,7 @@ pub enum ModeSign {
 
 impl ModeSign {
     /// `mode` is what the provider says of it, if it lists it.
-    fn of(mode: Option<&paseo_protocol::AgentMode>) -> Self {
+    fn of(mode: Option<&AgentMode>) -> Self {
         let Some(mode) = mode else { return Self::Robot };
         match mode.icon.as_deref() {
             Some("Shield") => Self::Shield,
@@ -47,6 +51,18 @@ impl ModeSign {
             Some(_) => Self::Robot,
         }
     }
+}
+
+/// `listed` is what the provider says of the mode, if it lists it.
+fn is_unattended(mode: &AgentMode, listed: Option<&AgentMode>) -> bool {
+    let said = mode.is_unattended;
+    said.or(listed.and_then(|mode| mode.is_unattended))
+        .unwrap_or_else(|| {
+            // Older daemons only say how the mode looks.
+            let look = listed.and_then(|mode| mode.color_tier.as_ref());
+            look.or(mode.color_tier.as_ref())
+                .is_some_and(|look| look == "dangerous")
+        })
 }
 
 fn name(
@@ -68,6 +84,7 @@ fn modes_of(provider: Option<&ProviderSnapshotEntry>) -> Vec<Mode> {
         label: mode_label(&mode.id, Some(&mode.label)),
         description: mode.description.clone(),
         sign: ModeSign::of(Some(mode)),
+        is_unattended: is_unattended(mode, None),
     });
     modes.collect()
 }
@@ -86,8 +103,6 @@ pub(crate) struct Drafted<'a> {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Controls {
-    /// Only a new agent can be without one, until the user picks a model.
-    pub has_provider: bool,
     /// The name of the model.
     pub model: String,
     /// All that it could have instead.
@@ -112,14 +127,17 @@ impl Controls {
         let chosen = Chosen::of(provider, Runs::of(agent));
         let offer = if can_switch { Offer::all } else { Offer::own };
         let listed = provider.and_then(|provider| provider.modes.as_ref());
-        let modes = agent.available_modes.iter().map(|mode| Mode {
-            id: mode.id.clone(),
-            label: mode_label(&mode.id, Some(&mode.label)),
-            description: mode.description.clone(),
-            sign: ModeSign::of(listed.into_iter().flatten().find(|one| one.id == mode.id)),
+        let modes = agent.available_modes.iter().map(|mode| {
+            let listed = listed.into_iter().flatten().find(|one| one.id == mode.id);
+            Mode {
+                id: mode.id.clone(),
+                label: mode_label(&mode.id, Some(&mode.label)),
+                description: mode.description.clone(),
+                sign: ModeSign::of(listed),
+                is_unattended: is_unattended(mode, listed),
+            }
         });
         Self {
-            has_provider: true,
             models: offer(providers, &agent.provider, chosen.model.as_deref()),
             model: name(providers, provider, &chosen),
             chosen,
@@ -136,7 +154,6 @@ impl Controls {
         let mode = staged.mode.as_deref();
         let options = staged.options();
         Self {
-            has_provider: true,
             models: Offer::all(providers, &staged.provider, chosen.model.as_deref()),
             model: name(providers, provider, &chosen),
             chosen,
@@ -152,7 +169,6 @@ impl Controls {
         let provider = find(draft.providers, draft.provider);
         let chosen = Chosen::exactly(provider, draft.model, draft.thinking);
         Self {
-            has_provider: !draft.provider.is_empty(),
             models: Offer::all(draft.providers, draft.provider, chosen.model.as_deref()),
             model: model_name(provider, chosen.model.as_deref(), draft.is_loading),
             chosen,
@@ -248,6 +264,25 @@ mod tests {
         assert_eq!(signs, [ModeSign::Off, ModeSign::Check, ModeSign::Robot]);
         assert_eq!(shown.next_mode(), Some(Choice::Mode("own".into())));
         assert_eq!(shown.next_level(), Some(Choice::Thinking("high".into())));
+    }
+
+    #[test]
+    fn a_mode_can_be_unattended() {
+        let mode = |more: serde_json::Value| {
+            let mut mode = json!({ "id": "own", "label": "Own" });
+            let more = more.as_object().unwrap().clone();
+            mode.as_object_mut().unwrap().extend(more);
+            serde_json::from_value::<AgentMode>(mode).unwrap()
+        };
+        let (usual, says_no) = (mode(json!({})), mode(json!({ "isUnattended": false })));
+        let says_yes = mode(json!({ "isUnattended": true }));
+        let looks_so = mode(json!({ "colorTier": "dangerous" }));
+        assert!(!is_unattended(&usual, None));
+        assert!(is_unattended(&says_yes, Some(&says_no)));
+        assert!(!is_unattended(&says_no, Some(&says_yes)));
+        assert!(is_unattended(&usual, Some(&says_yes)));
+        assert!(is_unattended(&looks_so, Some(&usual)));
+        assert!(!is_unattended(&looks_so, Some(&says_no)));
     }
 
     #[test]

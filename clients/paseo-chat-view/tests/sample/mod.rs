@@ -239,7 +239,6 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         approvals: vec![],
         known: Arc::default(),
         rewinds: Rc::default(),
-        forks_by_row: true,
         has_outline: false,
     }
 }

@@ -21,7 +21,7 @@ use crate::shortcut::Keyboard;
 
 actions!(content, [Copy]);
 
-const CONTEXT: &str = "Content";
+pub(super) const CONTEXT: &str = "Content";
 
 pub(crate) fn init(keyboard: Keyboard, cx: &mut App) {
     let copy = match keyboard {
@@ -247,17 +247,40 @@ impl Selection {
     /// Takes the selection out of leaves that say something else now. As in a browser, what started or ended in one of
     /// them does so at its start then.
     pub(crate) fn leave(&mut self, place: Place, changed: &[usize], cx: &mut Context<Self>) {
+        let moved = |edge: Spot| {
+            let at = if changed.contains(&edge.leaf) {
+                0
+            } else {
+                edge.at
+            };
+            Spot { at, ..edge }
+        };
+        self.move_edges(place, moved, cx);
+    }
+
+    /// Tells where what started or ended in a text does so now.
+    pub(crate) fn move_edges(
+        &mut self,
+        place: Place,
+        moved: impl Fn(Spot) -> Spot,
+        cx: &mut Context<Self>,
+    ) {
         let Some(held) = &mut self.held else {
             return;
         };
+        let mut is_changed = false;
         for range in [&mut held.anchor, &mut held.head] {
             for caret in [&mut range.start, &mut range.end] {
-                if caret.place == place && changed.contains(&caret.spot.leaf) {
-                    caret.spot.at = 0;
+                if caret.place == place {
+                    let spot = moved(caret.spot);
+                    is_changed |= spot != caret.spot;
+                    caret.spot = spot;
                 }
             }
         }
-        cx.notify();
+        if is_changed {
+            cx.notify();
+        }
     }
 
     pub(crate) fn add(&mut self, place: Place, content: Content) {

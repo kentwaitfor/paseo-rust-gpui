@@ -45,22 +45,18 @@ pub fn tab(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-tab", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab", format_args!("terminal_{id}")),
-        Subject::Draft(id) => Name::of("workspace-tab", id),
     }
 }
 
 pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
-pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
-pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
 
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-agent-close", id),
         Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
-        Subject::Draft(id) => Name::of("workspace-draft-close", id),
     }
 }
 
@@ -69,7 +65,6 @@ pub fn tab_menu(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-tab-context", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
-        Subject::Draft(id) => Name::of("workspace-tab-context", id),
     }
 }
 

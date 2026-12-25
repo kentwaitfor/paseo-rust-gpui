@@ -9,6 +9,7 @@ use anyhow::ensure;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use crypto_box::SecretKey;
+use paseo_relay::DaemonKeys;
 use serde::{Deserialize, Serialize};
 
 use super::files;
@@ -47,15 +48,21 @@ impl fmt::Debug for PublicKey {
     }
 }
 
+pub struct KeyPair {
+    pub public: PublicKey,
+    /// For connections that come through the relay.
+    pub keys: DaemonKeys,
+}
+
 /// Makes the keys if there are none. Like Paseo, it also replaces keys that cannot be read, and
 /// then clients have to pair again.
-pub fn key_pair(home: &Path) -> io::Result<PublicKey> {
+pub fn key_pair(home: &Path) -> anyhow::Result<KeyPair> {
     let path = home.join("daemon-keypair.json");
     if let Some(text) = files::read_optional(&path)? {
         match check_keys(&text) {
-            Ok(public) => {
+            Ok(pair) => {
                 files::private_file(&path)?;
-                return Ok(public);
+                return Ok(pair);
             }
             Err(error) => tracing::warn!(%error, "the daemon's keys are broken and are replaced"),
         }
@@ -68,10 +75,10 @@ pub fn key_pair(home: &Path) -> io::Result<PublicKey> {
     };
     let text = format!("{}\n", serde_json::to_string_pretty(&keys)?);
     files::write_private(&path, &text)?;
-    Ok(PublicKey(keys.public_key_b64))
+    keys.pair()
 }
 
-fn check_keys(text: &str) -> anyhow::Result<PublicKey> {
+fn check_keys(text: &str) -> anyhow::Result<KeyPair> {
     let saved: SavedKeys = serde_json::from_str(text)?;
     for key in [&saved.public_key_b64, &saved.secret_key_b64] {
         ensure!(
@@ -80,7 +87,7 @@ fn check_keys(text: &str) -> anyhow::Result<PublicKey> {
         );
     }
     ensure!(saved.v == 2, "the version is unknown");
-    Ok(PublicKey(saved.public_key_b64))
+    saved.pair()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -90,6 +97,15 @@ struct SavedKeys {
     public_key_b64: String,
     #[serde(rename = "secretKeyB64")]
     secret_key_b64: String,
+}
+
+impl SavedKeys {
+    fn pair(self) -> anyhow::Result<KeyPair> {
+        Ok(KeyPair {
+            keys: DaemonKeys::read(&self.secret_key_b64)?,
+            public: PublicKey(self.public_key_b64),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -111,7 +127,8 @@ mod tests {
     fn keys_stay_the_same_and_only_broken_ones_are_replaced() {
         let folder = files::TestFolder::new();
         let path = folder.0.join("daemon-keypair.json");
-        let public = key_pair(&folder.0).unwrap();
+        let KeyPair { public, keys } = key_pair(&folder.0).unwrap();
+        assert_eq!(keys.public().write(), public.0);
         assert_eq!(format!("{public:?}"), "PublicKey { .. }");
         let first = std::fs::read_to_string(&path).unwrap();
         key_pair(&folder.0).unwrap();

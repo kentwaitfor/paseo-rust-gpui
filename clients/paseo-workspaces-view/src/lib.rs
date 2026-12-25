@@ -19,5 +19,5 @@ mod view;
 
 pub use header::HeaderView;
 pub use switcher::SwitcherView;
-pub use tabs::{NewTab, REOPEN_CLOSED, TabsEvent, TabsView};
+pub use tabs::{NewTab, TabsEvent, TabsView};
 pub use view::{ListEvent, ListView};

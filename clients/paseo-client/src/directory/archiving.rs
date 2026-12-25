@@ -228,10 +228,6 @@ impl Archiving {
         }
     }
 
-    pub fn wake_at(&self) -> Option<Duration> {
-        self.timers.next()
-    }
-
     pub fn wanted(&self) -> BTreeMap<String, Wanted> {
         let all = self.entries.iter();
         all.map(|(id, entry)| (id.clone(), entry.wanted)).collect()
@@ -363,7 +359,12 @@ impl Directory {
         std::mem::take(&mut self.archiving.news)
     }
 
-    pub(super) fn tick_archiving(&mut self, now: Moment, connection: &mut Connection) {
+    /// When [`Self::archiving_tick`] is due, on the steady clock.
+    pub(super) fn archiving_wake_at(&self) -> Option<Duration> {
+        self.archiving.timers.next()
+    }
+
+    pub(super) fn archiving_tick(&mut self, now: Moment, connection: &mut Connection) {
         while let Some(agent) = self.archiving.timers.take_due(now) {
             if !self.came_true(&agent)
                 && let Some(place) = self.archiving.place(&agent)

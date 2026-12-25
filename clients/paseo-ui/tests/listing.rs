@@ -45,6 +45,7 @@ impl Render for Chat {
 
 struct Person {
     driver: Driver,
+    selection: Entity<Selection>,
     listing: Entity<Listing>,
 }
 
@@ -67,15 +68,30 @@ impl Person {
             };
             let listing = cx
                 .new(|cx| Listing::new(rows.clone(), choices()).selected_in(&selection, place, cx));
-            *view.borrow_mut() = Some(listing.clone());
+            *view.borrow_mut() = Some((selection.clone(), listing.clone()));
             Chat {
                 selection,
                 message,
                 listing,
             }
         });
-        let listing = shown.take().expect("the driver drew it");
-        Self { driver, listing }
+        let (selection, listing) = shown.take().expect("the driver drew it");
+        Self {
+            driver,
+            selection,
+            listing,
+        }
+    }
+
+    fn shows(&mut self, rows: Rows) {
+        let listing = self.listing.clone();
+        self.driver
+            .update(|_, cx| listing.update(cx, |listing, cx| listing.set_rows(rows, cx)));
+    }
+
+    fn selected(&mut self) -> Option<String> {
+        let selection = self.selection.clone();
+        self.driver.update(|_, cx| selection.read(cx).copied())
     }
 
     /// A place in a line, as far from the start of a text in it as so many letters are wide.
@@ -239,21 +255,28 @@ fn a_selection_goes_from_a_message_into_a_change() {
 }
 
 #[test]
-fn a_selection_stays_while_output_grows() {
-    let mut person = Person::reads(Rows::text(&[("one two\nthree", Tone::Plain)]));
-    assert_eq!(person.selects("two", "ree"), "two\nth");
-    let listing = person.listing.clone();
-    let mut shows = |text: &str| {
-        person.driver.update(|_, cx| {
-            listing.update(cx, |listing, cx| {
-                listing.set_rows(Rows::text(&[(text, Tone::Plain)]), cx);
-            });
-        });
-        person.copies()
+fn a_selection_in_output_goes_to_its_start_when_it_grows() {
+    let output = |text: &'static str| {
+        Rows::text(&[
+            ("$ ", Tone::Muted),
+            ("ls -a", Tone::Plain),
+            (text, Tone::Plain),
+        ])
     };
-    assert_eq!(shows("one two\nthree\nfour"), "two\nth");
-    // As in a browser, a line that is another one now is not selected.
-    assert_eq!(shows("one two\nfour"), "two\n");
+    let mut person = Person::reads(output("\n\none two\nthree"));
+    assert_eq!(person.selects("ls", "ree"), "ls -a\n\none two\nth");
+    person.shows(output("\n\none two\nthree\nfour"));
+    assert_eq!(person.copies(), "ls -a");
+
+    // What is selected in the command stays.
+    assert_eq!(person.selects("s -a", "a"), "s -");
+    person.shows(output("\n\none two\nthree\nfour\nfive"));
+    assert_eq!(person.copies(), "s -");
+
+    // Nothing is left of what is in the output alone.
+    assert_eq!(person.selects("two", "ree"), "two\nth");
+    person.shows(output("\n\none two\nthree\nfour\nfive\nsix"));
+    assert_eq!(person.selected(), None);
 }
 
 #[test]

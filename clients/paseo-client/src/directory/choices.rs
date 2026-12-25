@@ -282,7 +282,7 @@ fn living<'a>(agents: &'a Agents, id: &str) -> Option<&'a AgentSnapshotPayload> 
 }
 
 impl Choices {
-    pub(super) fn chosen(&self) -> Chosen {
+    pub(super) fn wanted(&self) -> Chosen {
         let lines = self.lines.iter().filter(|(_, line)| !line.shows.is_empty());
         let all = lines.map(|(agent, line)| {
             let choices = line.shows.iter().map(|shows| shows.choice.clone());
