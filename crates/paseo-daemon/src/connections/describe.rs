@@ -4,16 +4,17 @@ use paseo_core::agents::{Agent, Standing, Visibility};
 use paseo_core::git::Upstream;
 use paseo_core::workspaces::{Project, ProjectKind, Workspace, WorkspaceKind};
 use paseo_protocol::{
-    CreationSnapshotWorkspace, CreationSnapshotWorkspaceGitRuntime,
-    CreationSnapshotWorkspaceGitRuntimeAheadBehind, CreationSnapshotWorkspaceGithubRuntime,
-    CreationSnapshotWorkspaceProjectKind, CreationSnapshotWorkspaceStatus,
-    CreationSnapshotWorkspaceWorkspaceKind, ProjectCheckoutLitePayload,
-    ProjectCheckoutLitePayloadOption, ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
+    CreationSnapshotWorkspace, CreationSnapshotWorkspaceDiffStat,
+    CreationSnapshotWorkspaceGitRuntime, CreationSnapshotWorkspaceGitRuntimeAheadBehind,
+    CreationSnapshotWorkspaceGithubRuntime, CreationSnapshotWorkspaceProjectKind,
+    CreationSnapshotWorkspaceStatus, CreationSnapshotWorkspaceWorkspaceKind,
+    ProjectCheckoutLitePayload, ProjectCheckoutLitePayloadOption,
+    ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
 };
 
 use crate::adapters::git;
 use crate::terminals::Shown;
-use crate::workspaces::Entry;
+use crate::workspaces::{Entry, folder_name};
 
 mod standings;
 
@@ -90,6 +91,37 @@ pub fn workspace(entry: Entry) -> CreationSnapshotWorkspace {
         project: placement,
         sync_seq: None,
     }
+}
+
+/// A workspace in a worktree that was just made for it.
+pub fn new_worktree(entry: Entry) -> CreationSnapshotWorkspace {
+    let root = entry.workspace.worktree_root.clone().unwrap_or_default();
+    let branch = entry.workspace.branch.clone();
+    let mut described = workspace(entry);
+    let nothing = || f64::from(0).into();
+    described.worktree_slug = folder_name(&root);
+    // Paseo leaves these out here, and only here.
+    described.branch = None;
+    described.base_branch = None;
+    described.updated_at = None;
+    described.project = None;
+    described.last_user_message_at = Some(None);
+    described.status_entered_at = Some(described.created_at.clone());
+    described.diff_stat = Some(Some(CreationSnapshotWorkspaceDiffStat {
+        additions: nothing(),
+        deletions: nothing(),
+    }));
+    described.git_runtime = Some(Some(CreationSnapshotWorkspaceGitRuntime {
+        ahead_behind: Some(None),
+        current_branch: Some(branch),
+        remote_url: Some(None),
+        is_paseo_owned_worktree: Some(true),
+        is_dirty: Some(Some(false)),
+        ahead_of_origin: Some(None),
+        behind_of_origin: Some(None),
+    }));
+    described.github_runtime = Some(None);
+    described
 }
 
 /// Where a workspace belongs, as shown beside its agents.

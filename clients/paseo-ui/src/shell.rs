@@ -22,6 +22,7 @@ use crate::layout::{
 };
 use crate::names::{self, Named};
 use crate::pointer::Pointer;
+use crate::scroller;
 use crate::shortcut::Keyboard;
 use crate::sidebar;
 use crate::slide::Slide;
@@ -79,6 +80,7 @@ pub struct Shell {
     workspaces: Option<AnyView>,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
+    scrollers_keep_fingers: bool,
     intent: Intent,
     /// As they were last kept.
     panels: Panels,
@@ -131,6 +133,7 @@ impl Shell {
             screen: None,
             workspaces: None,
             window_buttons: None,
+            scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
                 sidebar_open: panels.sidebar_open,
                 sidebar_width: panels.sidebar_width,
@@ -169,6 +172,11 @@ impl Shell {
     pub fn set_window_buttons(&mut self, buttons: WindowButtons, cx: &mut Context<Self>) {
         self.window_buttons = Some(buttons);
         cx.notify();
+    }
+
+    /// Whether what scrolls sideways keeps the fingers that start on it, as in the app for phones.
+    pub fn let_scrollers_keep_fingers(&mut self, keep: bool) {
+        self.scrollers_keep_fingers = keep;
     }
 
     /// Replaces the logo with the screens.
@@ -255,15 +263,27 @@ impl Shell {
                 && system > 0.
                 && f32::from(event.position.y) >= viewport.height - system;
             self.swipe = (!opening || in_reach && !at_bottom).then(|| Swipe::new(opening));
+            scroller::forget(cx);
+        } else if self.scrollers_keep_fingers && scroller::is_kept(cx) {
+            self.swipe = None;
         }
         let Some(mut swipe) = self.swipe.take() else {
             return false;
         };
-        let was_followed = swipe.is_followed();
         let by = event.delta.pixel_delta(px(1.)).x.into();
         let width = arrange(&viewport, &self.intent).sidebar.region.width;
+        if event.touch_phase != TouchPhase::Started {
+            swipe.catch_up(self.slide.place(), width);
+        }
+        let was_followed = swipe.is_followed();
         match event.touch_phase {
-            TouchPhase::Started | TouchPhase::Moved => {
+            // What scrolls below the finger hears of it only after this.
+            TouchPhase::Started => {
+                swipe.start(by, now);
+                self.swipe = Some(swipe);
+                false
+            }
+            TouchPhase::Moved => {
                 match swipe.step(by, now, self.slide.place(), width) {
                     Step::GiveUp => return false,
                     Step::Wait => {}
@@ -525,7 +545,7 @@ impl Shell {
         .size_0()
     }
 
-    /// Sees a finger before the lists below it do.
+    /// Sees a finger before anything else does, as long as it is the first child.
     fn follow_finger(cx: &Context<Self>) -> impl IntoElement {
         let shell = cx.entity();
         canvas(
@@ -798,6 +818,9 @@ impl Render for Shell {
         }))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+        .when(layout.sidebar.region.placement == Placement::Over, |root| {
+            root.child(Self::follow_finger(cx))
+        })
         .child(
             div()
                 .named(if layout.compact {
@@ -830,9 +853,6 @@ impl Render for Shell {
         )
         .when(covering, |root| {
             root.child(self.covering_sidebar(&layout, buttons, cx))
-        })
-        .when(layout.sidebar.region.placement == Placement::Over, |root| {
-            root.child(Self::follow_finger(cx))
         })
         .when(layout.toggle_owner == ToggleOwner::Window, |root| {
             root.child(self.window_toggle(&layout, cx))

@@ -102,7 +102,7 @@ impl Store for Sqlite {
         Ok(rows)
     }
 
-    async fn write(&mut self, write: &Write) -> Result<(), StoreError> {
+    async fn write(&mut self, write: &mut Write) -> Result<(), StoreError> {
         // Without a commit it all goes back.
         let change = self.file()?.transaction()?;
         {
