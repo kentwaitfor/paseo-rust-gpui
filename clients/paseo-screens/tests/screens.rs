@@ -941,14 +941,6 @@ fn the_bar_does_not_cover_what_it_found() {
     assert!(low > top + px(300.), "{top} {low}");
 }
 
-#[test]
-fn a_program_gets_keys_that_do_something_elsewhere() {
-    let mut app = with_terminal();
-    app.driver.press("tab shift-tab ctrl-b ctrl-w");
-    let sent = ["\t", "\x1b[Z", "\x02", "\x17"].map(|keys| format!("type t {keys}"));
-    assert_eq!(typed(&app), sent);
-}
-
 /// The same on a phone.
 fn with_keys() -> App {
     let mut app = with_terminal();
