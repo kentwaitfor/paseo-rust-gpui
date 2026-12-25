@@ -1,7 +1,9 @@
 // Records what Paseo's own package does, for the tests of this crate. It uses the copy that parity installs:
 //
 //   npm ci --prefix parity
-//   node crates/paseo-highlight/compare/record.mjs
+//   node --stack-size=4000 crates/paseo-highlight/compare/record.mjs
+//
+// The larger stack is for the deeply nested code, which the package reads with recursion.
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,6 +11,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { codeBreaker } from "./break-code.mjs";
+import { compact, mayFreeze } from "./tokens.mjs";
 
 const TESTS = path.resolve(import.meta.dirname, "../tests");
 const PACKAGE = createRequire(path.resolve(import.meta.dirname, "../../../parity/package.json"))
@@ -54,7 +57,6 @@ write("original-plain.json", plain.map((code) => [code, original.highlightCode(c
 // Files in many languages, and what becomes of them with some mistakes. A hash is enough for those, because
 // `differences.mjs` can show where they differ.
 const SAMPLES = path.join(TESTS, "samples");
-const compact = (lines) => lines.map((line) => line.map((token) => [token.text, token.style]));
 function hash(text) {
   let value = 0xcbf29ce484222325n;
   for (const byte of Buffer.from(text)) value = BigInt.asUintN(64, (value ^ BigInt(byte)) * 0x100000001b3n);
@@ -67,7 +69,7 @@ const colors = readdirSync(SAMPLES).map((file) => {
   const steps = original.highlightCodeInSteps(code, file, { firstLines: 3 });
   let firstLines = steps.next();
   while (!firstLines.value) firstLines = steps.next();
-  const broken = Array.from({ length: 12 }, () => breakCode(code));
+  const broken = Array.from({ length: 12 }, () => breakCode(code)).filter((text) => !mayFreeze(text, file));
   return {
     file,
     lines: compact(original.highlightCode(code, file)),
@@ -94,6 +96,10 @@ const long = [
   ["a.json", "", '{"a": [', 3000, "1"],
   ["a.py", "", "{\n ", 3000, "1"],
   ["a.php", "<?php ", "x?:", 3000, "1"],
+  ["a.sh", "", '"$(', 5000, "a"],
+  ["a.rb", "", '"#{', 5000, "a"],
+  ["a.kt", "", "/* ", 5000, "a"],
+  ["a.sql", "", "a ", 5010, "b"],
 ];
 write("original-long.json", long.map(([file, start, piece, count, end]) =>
   [file, start, piece, count, end, hashOf(start + piece.repeat(count) + end, file)]));

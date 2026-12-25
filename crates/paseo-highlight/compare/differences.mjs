@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { codeBreaker } from "./break-code.mjs";
+import { compact, mayFreeze } from "./tokens.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const parity = createRequire(path.join(ROOT, "parity/package.json"));
@@ -36,7 +37,7 @@ function colorWithOriginal(code, name) {
   const steps = highlightCodeInSteps(code, name, { firstLines: Number(values["first-lines"]) });
   for (;;) {
     const { value, done } = steps.next();
-    if (value) results.push(value.map((line) => line.map((token) => [token.text, token.style])));
+    if (value) results.push(compact(value));
     if (done) return results;
   }
 }
@@ -65,16 +66,23 @@ if (status !== 0) console.log("The port stopped early:", stderr);
 const answers = stdout.split("\n");
 let different = 0;
 let failed = 0;
+let frozen = 0;
 let originalTime = 0;
 cases.forEach(({ file, variant, name, text }, index) => {
+  if (mayFreeze(text, name)) {
+    frozen++;
+    return;
+  }
   const before = performance.now();
   let results;
   try {
     results = colorWithOriginal(text, name);
-  } catch {
-    // The original can fail on code that is nested thousands of levels deep.
+  } catch (error) {
     failed++;
-    return;
+    // It can fail on code that is nested thousands of levels deep.
+    if (!error.message.includes("failed to advance")) return;
+    // Some languages give up on some mistakes. Then the code has no colors here.
+    results = [text.split("\n").map((line) => [[line, null]])];
   }
   originalTime += performance.now() - before;
   if (JSON.stringify(results) === answers[index]) return;
@@ -93,6 +101,7 @@ cases.forEach(({ file, variant, name, text }, index) => {
 });
 if (!values.keep) rmSync(folder, { recursive: true });
 const seconds = (time) => (time / 1000).toFixed(1);
+if (frozen) console.log(`${frozen} were left out, because the original may freeze.`);
 if (failed) console.log(`The original failed on ${failed}.`);
 console.log(`${different} of ${cases.length} differ. Original ${seconds(originalTime)} s, port ${seconds(portTime)} s.`);
 process.exitCode = different || status ? 1 : 0;

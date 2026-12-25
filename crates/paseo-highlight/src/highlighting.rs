@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::languages::{self, Reading};
-use crate::lezer::{Tree, paint};
+use crate::parsed::Parsed;
 use crate::{Language, Styles};
 
 /// Paseo leaves the code of larger files without colors in diffs.
@@ -77,7 +77,7 @@ enum State<'code> {
         wanted: Wanted,
     },
     Painting {
-        tree: Tree,
+        parsed: Parsed,
         writer: Writer<'code>,
         code: Rc<[u16]>,
         wanted: Wanted,
@@ -127,10 +127,10 @@ impl<'code> Highlighting<'code> {
                 wanted,
             } => {
                 match (0..READS_PER_STEP).find_map(|_| reading.advance()) {
-                    Some(tree) => {
+                    Some(parsed) => {
                         let writer = Writer::new(self.count(wanted));
                         self.state = State::Painting {
-                            tree,
+                            parsed,
                             writer,
                             code,
                             wanted,
@@ -147,15 +147,15 @@ impl<'code> Highlighting<'code> {
                 Step::Working
             }
             State::Painting {
-                tree,
+                parsed,
                 mut writer,
                 code,
                 wanted,
             } => {
-                writer.paint(&tree, &self.lines, code.len(), self.count(wanted));
+                writer.paint(&parsed, &self.lines, code.len(), self.count(wanted));
                 if writer.next_line < self.count(wanted) {
                     self.state = State::Painting {
-                        tree,
+                        parsed,
                         writer,
                         code,
                         wanted,
@@ -241,14 +241,14 @@ impl<'code> Writer<'code> {
     }
 
     /// Paints some more lines.
-    fn paint(&mut self, tree: &Tree, lines: &[&'code str], end: usize, count: usize) {
+    fn paint(&mut self, parsed: &Parsed, lines: &[&'code str], end: usize, count: usize) {
         let last = count.min(self.next_line + LINES_PER_STEP);
         let length: usize = lines[self.next_line..last]
             .iter()
             .map(|line| line.encode_utf16().count() + 1)
             .sum();
         let to = end.min(self.from + length);
-        paint(tree, self.from..to, &mut |range, styles| {
+        parsed.paint(self.from..to, &mut |range, styles| {
             self.write(lines, range.start, None);
             self.write(lines, range.end, Some(styles));
         });

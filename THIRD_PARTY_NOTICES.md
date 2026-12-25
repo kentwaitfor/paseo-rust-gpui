@@ -84,6 +84,15 @@ Rust after it. The `grammar.rs` files there have the tables of its packages, wri
 `@lezer/json` 1.0.3, `@lezer/php` 1.0.5, `@lezer/python` 1.1.18, `@lezer/rust` 1.0.2, `@lezer/xml` 1.0.6 and
 `@lezer/yaml` 1.0.4. All are available under the MIT License, with the same text as above.
 
+## CodeMirror
+
+<https://codemirror.net>\
+Copyright (C) 2018-2021 by Marijn Haverbeke and others
+
+`crates/paseo-highlight/src/stream` was written in Rust after `@codemirror/language` 6.12.4, and the languages that use it
+in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
+License, with the same text as above.
+
 ## Packages in the plugin for OpenCode
 
 Paseo's plugin for OpenCode, `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, contains these npm packages.
