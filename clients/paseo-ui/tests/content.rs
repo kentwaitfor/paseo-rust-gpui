@@ -384,6 +384,45 @@ fn code_and_quotes_have_a_button_that_copies() {
     );
 }
 
+/// From a browser test of the original, `assistant-selection-copy.spec.ts`.
+#[test]
+fn a_quote_is_copied_without_what_is_around_it() {
+    let body = "Draft for the team: **ship it** with [the notes](https://example.com/notes).\n\n\
+        > Nested reply.\n\n```ts\nconst quoted = 1;\n```\n\n\
+        ```mermaid\nflowchart LR\n  Start --> Done\n```\n\nThanks!";
+    let quoted = |line: &str| match line {
+        "" => ">\n".to_owned(),
+        line => format!("> {line}\n"),
+    };
+    let quote: String = body.split('\n').map(quoted).collect();
+    let text = format!(
+        "Text before the quote.\n\n{quote}\n> [!NOTE]\n> Heads up before you paste.\n\nText after the quote."
+    );
+    let mut person = Person::reads(&[&text]);
+    let mut copied = Vec::new();
+    for number in 0.. {
+        let button = Name::of("block-copy", format!("0-0-{number}"));
+        let Some(heard) = person.driver.heard(&button) else {
+            break;
+        };
+        person.driver.click(&button);
+        copied.push((heard.label.unwrap(), person.clipboard().unwrap()));
+    }
+    let copied: Vec<_> = copied
+        .iter()
+        .map(|(label, text)| (label.as_str(), text.as_str()))
+        .collect();
+    assert_eq!(
+        copied,
+        [
+            ("Copy quote", "Nested reply."),
+            ("Copy code", "const quoted = 1;"),
+            ("Copy code", "flowchart LR\n  Start --> Done"),
+            ("Copy quote", body),
+        ]
+    );
+}
+
 #[test]
 fn a_wide_table_moves_sideways_only() {
     let cells = |text: &str| format!("|{}\n", format!(" {text} |").repeat(12));
