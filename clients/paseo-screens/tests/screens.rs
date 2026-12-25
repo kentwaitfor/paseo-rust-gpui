@@ -87,6 +87,8 @@ mod pictures;
 mod profiles;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/senders.rs"]
+mod senders;
 #[path = "screens/sending.rs"]
 mod sending;
 #[path = "screens/subagents.rs"]
