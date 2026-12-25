@@ -14,6 +14,7 @@ use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent, made_at_once};
+use paseo_client::daemon_config::Shown as DaemonSettings;
 use paseo_client::directory::{self, ArchiveWish, Intent, Placement, Progress, Wanted, WishNews};
 use paseo_client::files::folders::{Change, EntryKind, Listed, NotChanged};
 use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
@@ -25,13 +26,14 @@ use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, FileNews, Followed, FollowedChats, NewTerminal, Queue, Shelf, Shows,
-    Subscription, Synced, Watched, WorkspaceTerminals,
+    Client, Event, FileNews, Followed, FollowedChats, FollowedConfig, NewTerminal, Queue, Shelf,
+    Shows, Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateAgentRequestMessage,
     FetchWorkspacesRequestMessage, OpenProjectRequest, SendAgentMessageRequest,
-    SessionOutboundMessage, SubscribeTerminalRequest, WSClientType, WorkspaceUpdateMessagePayload,
+    SessionOutboundMessage, SetDaemonConfigRequestMessage, SubscribeTerminalRequest, WSClientType,
+    WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
@@ -1387,6 +1389,47 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     drop((terminals, client, writer));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn the_settings_of_the_daemon_follow_each_change() {
+    let mut daemon = Daemon::start(None).await;
+    let client = daemon.client("reader", None);
+    let writer = daemon.client("writer", None);
+    client.connect().await.unwrap();
+    writer.connect().await.unwrap();
+    let mut settings = client.daemon_config();
+    let archives = |shown: &DaemonSettings| shown.config.as_ref()?.auto_archive_after_merge;
+    until(&mut settings, |shown| archives(shown) == Some(false)).await;
+
+    let change = |archives: bool| SetDaemonConfigRequestMessage {
+        r#type: Default::default(),
+        request_id: String::new(),
+        config: serde_json::from_value(json!({ "autoArchiveAfterMerge": archives })).unwrap(),
+    };
+    writer.ask(change(true)).await.unwrap();
+    until(&mut settings, |shown| archives(shown) == Some(true)).await;
+
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    assert_eq!(archives(&settings.shown()), Some(true), "it stays to see");
+    writer.connect().await.unwrap();
+    writer.ask(change(false)).await.unwrap();
+    until(&mut settings, |shown| archives(shown) == Some(false)).await;
+
+    drop((settings, client, writer));
+    daemon.end().await;
+}
+
+async fn until(settings: &mut FollowedConfig, looks: impl Fn(&DaemonSettings) -> bool) {
+    let done = async {
+        while !looks(&settings.shown()) {
+            settings.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", settings.shown()));
 }
 
 /// A connection to the daemon that breaks when the test wants it.

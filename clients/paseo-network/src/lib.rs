@@ -26,8 +26,8 @@ mod native;
 pub use archiving::Archiving;
 pub use checkouts::{Checkout, Progresses, Watched};
 pub use client::{
-    Client, Early, Event, Followed, FollowedChats, Intended, News, Reply, Status, Subscription,
-    Synced, Viewer,
+    Client, Early, Event, Followed, FollowedChats, FollowedConfig, Intended, News, Reply, Status,
+    Subscription, Synced, Viewer,
 };
 pub use files::{FileNews, OpenFile, WritesHeld};
 pub use folders::WorkspaceFolders;
