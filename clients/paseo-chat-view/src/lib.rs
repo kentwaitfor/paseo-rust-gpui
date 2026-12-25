@@ -3,15 +3,25 @@
 //! `paseo-chat` decides what there is to see. This draws it, and says with a [`ChatEvent`] what the
 //! user wants. It does not know the connection to the daemon.
 
+mod badge;
 mod copy;
+mod details;
 mod edits;
 mod footer;
+mod known;
 mod message;
 pub mod names;
+mod notes;
+mod opened;
 mod row;
+mod scroll;
 mod scrollbar;
+mod shimmer;
+mod tasks;
 mod text;
 mod view;
 mod when;
+mod work;
 
+pub use known::{Known, Provider};
 pub use view::{ChatEvent, ChatView, Feed};
