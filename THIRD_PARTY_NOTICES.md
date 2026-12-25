@@ -53,7 +53,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
-| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes in Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes and the Git button in Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-git-actions/src` | Written in Rust after the part of Paseo's app that decides which Git actions it offers, with its texts |
+| `clients/paseo-git-actions/tests/original-offers.jsonl` | Which Git actions Paseo's app offered in 250 random repositories, recorded from its source |
 | `clients/paseo-changes/tests/original-changes.jsonl` | What Paseo's client made of 30 random stories of changed files, recorded from its source |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it and tells what changed in a file |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |

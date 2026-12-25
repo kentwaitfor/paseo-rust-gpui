@@ -11,11 +11,17 @@ use std::{env, fs};
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Point, Window, div, point, px, size};
 use paseo_changes::{Checkout, Diff, Git, Tree, file};
-use paseo_changes_view::{Layout, Panel, Preferences, Shows, Status, Told};
+use paseo_changes_view::{
+    GitButton, GitButtonStyle, Layout, Panel, Preferences, Shows, Status, Told,
+};
+use paseo_git_actions::{
+    Actions, Archiving, Base, Hosting, Progress, Repository, Ship, Situation, Upstream,
+};
 use paseo_protocol::CheckoutDiffGetResponsePayloadFilesItem;
 use paseo_ui::content::Choices;
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::file_menu::{FileAction, Offers};
+use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 
 const UI: &str = "Liberation Sans";
@@ -34,6 +40,53 @@ impl Render for Page {
             .font_family(UI)
             .child(panel)
     }
+}
+
+/// The button where the original has it in the header.
+struct Header(Entity<GitButton>);
+
+impl Render for Header {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let place = div().absolute().right(px(358.)).top(px(4.5));
+        div()
+            .size_full()
+            .bg(cx.theme().colors.surface0)
+            .font_family(UI)
+            .child(place.child(self.0.clone()))
+    }
+}
+
+/// What can be done in the repository that `compare/changed-repo.ts` makes.
+fn actions() -> Actions {
+    let repository = Repository {
+        is_broken: false,
+        is_dirty: true,
+        is_own_worktree: false,
+        base: Base {
+            name: Some("refs/heads/main".into()),
+            is_current: false,
+            takes_merges: true,
+            ahead: 1,
+            behind: 0,
+        },
+        upstream: Upstream::None,
+        ahead: None,
+        behind: None,
+        can_pull: false,
+        can_push: false,
+    };
+    let situation = Situation {
+        repository: &repository,
+        hosting: &Hosting {
+            is_connected: false,
+            ..Hosting::default()
+        },
+        sets_auto_merge: true,
+        ship: Ship::Request,
+        has_shipped: false,
+        archiving: Archiving::Possible,
+    };
+    situation.actions(|_| Progress::Idle)
 }
 
 struct Case {
@@ -74,6 +127,9 @@ fn cases() -> Vec<Case> {
         case("inline", Shows::Both, vec![]),
         case("inline-options", Shows::Both, click(options)),
         case("text-menu", Shows::Both, menu(at(980., 168.))),
+        case("git", Shows::Tree, vec![]),
+        case("git-hover", Shows::Tree, vec![Step::MoveTo(at(772., 17.5))]),
+        case("git-open", Shows::Tree, click(at(828., 17.5))),
         both,
     ]
 }
@@ -135,6 +191,24 @@ fn main() {
             steps.extend(&case.steps);
             steps.push(Step::Wait(Duration::from_secs(1)));
             let area = size(px(1200.), px(800.));
+            if case.name.starts_with("git") {
+                picture_after(
+                    &steps,
+                    &folder.join(name),
+                    area,
+                    Preference::Always(theme),
+                    |_, cx| {
+                        let keys = Shortcut::same("Shift+⌫");
+                        Header(cx.new(|cx| {
+                            let mut button = GitButton::new(GitButtonStyle::Split, cx);
+                            button.set_archives(Some(keys), cx);
+                            button.show(actions(), cx);
+                            button
+                        }))
+                    },
+                );
+                continue;
+            }
             picture_after(
                 &steps,
                 &folder.join(name),

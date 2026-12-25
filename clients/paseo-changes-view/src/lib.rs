@@ -6,8 +6,10 @@
 mod body;
 mod counts;
 mod files;
+mod git_button;
 pub mod names;
 mod panel;
 mod toolbar;
 
+pub use git_button::{GitButton, GitButtonStyle, GitEvent};
 pub use panel::{Layout, Panel, PanelEvent, Preferences, Shows, Status, Told};

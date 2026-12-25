@@ -38,6 +38,9 @@ const cases: Record<string, (page: any) => Promise<void>> = {
     const { x, y } = await seen(page, "git-diff-scroll").boundingBox();
     await page.mouse.click(x + 100, y + 60, { button: "right" });
   },
+  git: async () => {},
+  "git-hover": (page) => seen(page, "changes-primary-cta").hover(),
+  "git-open": click("changes-primary-cta-caret"),
   both: async (page) => {
     await inline(page);
     await click("changes-toggle-tree")(page);
@@ -57,6 +60,13 @@ async function take(open: any) {
       await act(page);
       await page.waitForTimeout(900);
       await page.screenshot({ path: path.join(folder!, `${name}-${theme}-original.png`) });
+      const boxes = await page.evaluate(() =>
+        [...document.querySelectorAll('[data-testid^="changes-"], [data-testid^="workspace-archive"], [data-testid^="commits-"]')]
+          .map((element) => [element, element.getBoundingClientRect()] as const)
+          .filter(([, box]) => box.width > 0)
+          .map(([element, box]) => `${element.getAttribute("data-testid")} ${box.x},${box.y} ${box.width}x${box.height}`),
+      );
+      writeFileSync(path.join(folder!, `${name}-${theme}.txt`), `${boxes.join("\n")}\n`);
       // What was opened and closed is kept there.
       await page.evaluate(() => localStorage.clear());
       await page.close();

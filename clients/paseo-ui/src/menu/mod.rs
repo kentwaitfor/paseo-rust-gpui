@@ -38,6 +38,7 @@ use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
 
 pub const BACK: Name = Name::new("menu-sheet-back");
 
@@ -462,11 +463,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .min_w_0()
             .child(
                 div()
-                    .truncate()
+                    .flex()
                     .text_size(theme.font_sizes.base)
                     .line_height(LINE)
                     .text_color(color)
-                    .child(label.clone()),
+                    .child(tight(label.clone()).shortens()),
             )
             .children(description.map(|description| {
                 div()

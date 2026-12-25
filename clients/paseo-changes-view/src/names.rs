@@ -1,5 +1,6 @@
 //! The names of the parts, which are Paseo's test IDs.
 
+use paseo_git_actions::Action;
 use paseo_ui::names::Name;
 
 pub const TREE: Name = Name::new("changes-file-tree");
@@ -47,4 +48,18 @@ pub fn file(index: usize) -> Name {
 /// The header of a file in the page of changes.
 pub fn header(index: usize) -> Name {
     Name::of("diff-file", index)
+}
+
+pub const GIT_FIRST: Name = Name::new("changes-primary-cta");
+pub const GIT_ARROW: Name = Name::new("changes-primary-cta-caret");
+pub const GIT_MENU: Name = Name::new("changes-primary-cta-menu");
+pub const GIT_OPENS_MENU: Name = Name::new("changes-actions-menu-trigger");
+/// Not in Paseo, where it has only a label.
+pub const GIT_RUNNING: Name = Name::new("changes-primary-cta-spinner");
+
+pub fn git_item(action: Action) -> Name {
+    match action {
+        Action::Archive => Name::new("workspace-archive-action"),
+        other => Name::of("changes-menu", other.id()),
+    }
 }
