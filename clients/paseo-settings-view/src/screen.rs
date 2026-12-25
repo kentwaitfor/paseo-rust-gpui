@@ -28,6 +28,7 @@ use crate::chat::Chat;
 use crate::choices::Choices;
 use crate::confirm::Confirm;
 use crate::daemon::DaemonPage;
+use crate::general::{General, SetupAgain};
 use crate::host::{Host, Reach};
 use crate::hosts::{Hosts, Known, Wish};
 use crate::list::{back, groups};
@@ -74,6 +75,7 @@ pub struct Leave;
 /// Fills the window, by [`Shell::show_in_front`].
 pub struct SettingsScreen {
     shell: WeakEntity<Shell>,
+    general: Entity<General>,
     appearance: Entity<Appearance>,
     sidebar: Entity<Sidebar>,
     chat: Entity<Chat>,
@@ -95,6 +97,7 @@ pub struct SettingsScreen {
 
 impl EventEmitter<Leave> for SettingsScreen {}
 impl EventEmitter<HostChange> for SettingsScreen {}
+impl EventEmitter<SetupAgain> for SettingsScreen {}
 
 impl SettingsScreen {
     pub fn new(
@@ -103,6 +106,9 @@ impl SettingsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let general = cx.new(|_| General::new());
+        cx.subscribe(&general, |_, _, again: &SetupAgain, cx| cx.emit(*again))
+            .detach();
         let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));
         let sidebar = cx.new(|cx| Sidebar::new(choices.clone(), cx));
         let chat = cx.new(|cx| Chat::new(choices.clone(), window, cx));
@@ -117,6 +123,7 @@ impl SettingsScreen {
         cx.observe_keystrokes(Self::hear_key).detach();
         Self {
             shell: shell.downgrade(),
+            general,
             appearance,
             sidebar,
             chat,
@@ -552,6 +559,7 @@ impl SettingsScreen {
     /// Most pages are still missing.
     fn content(&self, page: Page) -> Option<Div> {
         match page {
+            Page::App(AppPage::General) => Some(div().child(self.general.clone())),
             Page::App(AppPage::Appearance) => Some(div().child(self.appearance.clone())),
             Page::App(AppPage::Sidebar) => Some(div().child(self.sidebar.clone())),
             Page::App(AppPage::Chat) => Some(div().child(self.chat.clone())),
@@ -564,7 +572,7 @@ impl SettingsScreen {
             Page::Host(HostPage::Providers) => Some(div().child(self.providers.clone())),
             Page::Host(HostPage::Terminals) => Some(div().child(self.terminals.clone())),
             Page::Host(HostPage::Daemon) => Some(div().child(self.daemon.clone())),
-            Page::App(_) | Page::Host(_) => None,
+            Page::Host(_) => None,
         }
     }
 }
@@ -586,6 +594,9 @@ impl Render for SettingsScreen {
             return div().into_any_element();
         };
         let room = shell.read(cx).room(window);
+        let has_hosts = !self.hosts.read(cx).known().is_empty();
+        self.general
+            .update(cx, |page, _| page.fit(has_hosts, room.sizing));
         self.appearance.update(cx, |appearance, _| {
             appearance.fit(room.is_compact, room.sizing);
         });

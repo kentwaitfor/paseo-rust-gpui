@@ -16,7 +16,7 @@ use gpui::{px, size};
 use paseo_settings::{
     ContentWidth, Device, Happening, SendBehavior, SyntaxTheme, ThemeChoice, Width,
 };
-use paseo_settings_view::{AppPage, Choices, HostPage, names};
+use paseo_settings_view::{AppPage, Choices, HostPage, Page, SetupAgain, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_SETTINGS};
 use paseo_ui::shell::{Asked, Shell};
@@ -40,7 +40,6 @@ const MISSING: &[&str] = &[
     "host-page-restart-recovery-sheet-layer",
     // The part of the page with the row that has this name and "toggle".
     "host-page-tools-row",
-    "settings-plugin-execution-bypass-row",
     // Around a field that is compared.
     "terminal-profile-name-field",
     "terminal-profile-command-field",
@@ -236,6 +235,8 @@ fn beside(text: &str) -> Vec<Name> {
         "Refresh" => vec![names::LOOK_AGAIN],
         "Default view" => vec![names::select("sidebar-view")],
         "v0.22.4" => vec![names::APP_VERSION],
+        "System" => vec![names::select("language")],
+        "Show" => vec![names::SETUP_AGAIN],
         "Run" => vec![names::RUN_DIAGNOSTIC],
         "Play test" => vec![names::TEST_AUDIO],
         "Star" => vec![names::STAR],
@@ -261,6 +262,7 @@ fn has_own_width(look: &Look) -> bool {
                 | "hosts/daemon"
                 | "hosts/providers"
                 | "about"
+                | "general"
                 | "shortcuts"
         )
     )
@@ -281,6 +283,7 @@ fn too_long(look: &Look) -> Option<Range<f32>> {
         "When the agent",
         "When a terminal command is waiting",
         "Collect connection",
+        "Any connected host can run plugin code",
         "Free up memory",
         "Switch recent workspace (reverse)",
         // The texts below these are long.
@@ -363,7 +366,8 @@ fn wrong(look: &Look) -> Vec<String> {
     let is_done = matches!(
         look.page.as_deref(),
         Some(
-            "appearance"
+            "general"
+                | "appearance"
                 | "sidebar"
                 | "chat"
                 | "shortcuts"
@@ -642,4 +646,29 @@ fn the_shell_says_when_the_settings_are_wanted() {
     assert_eq!(asked.take(), [Asked::ToggleSettings]);
     driver.update(|window, cx| shell.update(cx, |shell, cx| shell.leave_front(window, cx)));
     assert!(driver.find(&SIDEBAR_SETTINGS).is_some());
+}
+
+#[test]
+fn the_first_setup_can_be_seen_again_once_there_is_a_host() {
+    let (mut driver, app) = started([1200., 900.]);
+    let asked = Rc::new(RefCell::new(0));
+    let heard = asked.clone();
+    driver.update(|_, cx| {
+        cx.subscribe(&app.screen, move |_, _: &SetupAgain, _| {
+            *heard.borrow_mut() += 1;
+        })
+        .detach();
+        app.screen.update(cx, |screen, cx| {
+            screen.open(Page::App(AppPage::General), cx);
+            screen.set_known(vec![], cx);
+        });
+    });
+    driver.click(&names::SETUP_AGAIN);
+    assert_eq!(asked.take(), 0);
+    driver.update(|_, cx| {
+        app.screen
+            .update(cx, |screen, cx| screen.set_known(vec![measured()], cx));
+    });
+    driver.click(&names::SETUP_AGAIN);
+    assert_eq!(asked.take(), 1);
 }
