@@ -51,6 +51,8 @@ export interface TestDaemonOptions {
   config?: { daemon?: object; [key: string]: unknown };
   /** Install the real `codex` in PARITY_CODEX, with this as its config.toml. It has to name a scripted model. */
   codexSettings?: string;
+  /** Install a stand-in for `opencode`. */
+  opencode?: boolean;
   /** Install a stand-in for GitHub's `gh`. Without it there is none, not even the user's own. */
   gh?: boolean;
   /** The same for GitLab's `glab`. */
@@ -272,7 +274,9 @@ async function installStandIns(
     const note = `echo "$$ ${args}" >> "${path.join(userHome, CLAUDE_STARTS)}"`;
     await script("claude", `${note}\nexec "${claudeProgram()}" "$@"`);
   }
-  for (const name of claude ? NOT_INSTALLED : ["claude", ...NOT_INSTALLED]) {
+  if (options.opencode) await script("opencode", `exec "${process.execPath}" "${path.join(STAND_INS, "opencode.ts")}" "$@"`);
+  const installed = [claude && "claude", options.opencode && "opencode"];
+  for (const name of ["claude", ...NOT_INSTALLED].filter((name) => !installed.includes(name))) {
     await script(name, `echo "The tests have no stand-in for ${name}" >&2; exit 127`);
   }
   return folder;
