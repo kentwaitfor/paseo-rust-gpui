@@ -45,19 +45,22 @@ async fn compared(folder: &str, refs: &Refs, branch: &str) -> Option<Named> {
     if !base.is_apart_from(branch) {
         return None;
     }
-    match refs.compared(&base.branch)? {
-        Compared::With(base) => Some(base),
-        Compared::Newest { local, origin } => {
-            let both = format!("{}...{}", local.reference, origin.reference);
-            let counts = git(folder, &["rev-list", "--left-right", "--count", &both]).await?;
-            let counts = distance(&counts)?;
-            Some(if counts.ahead > counts.behind {
-                origin
-            } else {
-                local
-            })
-        }
-    }
+    newest(folder, refs.compared(&base.branch)?).await.ok()
+}
+
+/// The local branch, unless the one of `origin` has more commits of its own.
+pub(super) async fn newest(folder: &str, compared: Compared) -> Result<Named, Failure> {
+    let (local, origin) = match compared {
+        Compared::With(only) => return Ok(only),
+        Compared::Newest { local, origin } => (local, origin),
+    };
+    let both = format!("{}...{}", local.reference, origin.reference);
+    let counts = run(folder, &["rev-list", "--left-right", "--count", &both]).await?;
+    let counts = distance(&counts.text()).unwrap_or_default();
+    Ok(match counts.ahead > counts.behind {
+        true => origin,
+        false => local,
+    })
 }
 
 async fn log(folder: &str, from: &str, most: Option<usize>) -> Result<Vec<Commit>, Failure> {

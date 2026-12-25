@@ -18,7 +18,8 @@ pub async fn base(folder: &str, named: Option<&str>) -> Result<Option<String>, U
     }))
 }
 
-async fn commit(folder: &str, name: String) -> Result<String, Unread> {
+/// The tag or the commit that has this name.
+pub async fn commit(folder: &str, name: String) -> Result<String, Unread> {
     let is_hex = name.bytes().all(|byte| byte.is_ascii_hexdigit());
     if name.starts_with("refs/tags/") || (is_hex && name.len() >= 40) {
         let find = ["rev-parse", "--verify", &format!("{name}^{{commit}}")];

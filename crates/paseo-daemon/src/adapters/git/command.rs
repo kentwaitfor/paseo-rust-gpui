@@ -35,6 +35,8 @@ pub enum Failure {
         code: String,
         signal: String,
         said: String,
+        /// What it printed besides its errors.
+        printed: String,
     },
     #[error("Git command timed out after {}ms: git {command}", limit.as_millis())]
     TookTooLong { command: String, limit: Duration },
@@ -188,7 +190,7 @@ impl<'a> Call<'a> {
         };
         let (printed, said, ()) = tokio::try_join!(
             up_to(self.longest, child.stdout.take()),
-            up_to(LONGEST_ERROR, child.stderr.take()),
+            start_of(LONGEST_ERROR, child.stderr.take()),
             write,
         )?;
         if printed.is_cut {
@@ -205,12 +207,25 @@ impl<'a> Call<'a> {
             command: self.args.join(" "),
             code: or(status.code(), "null"),
             signal: or(status.signal(), "none"),
+            printed: printed.text(),
             said: match said.trim() {
                 "" => "(no stderr)".into(),
                 said => said.into(),
             },
         })
     }
+}
+
+/// Reads everything but only keeps the start. A hook can print a lot, and it fails if nobody reads that.
+async fn start_of(
+    limit: usize,
+    mut from: Option<impl AsyncRead + Unpin>,
+) -> std::io::Result<Printed> {
+    let start = up_to(limit, from.as_mut()).await?;
+    if let Some(mut rest) = from {
+        tokio::io::copy(&mut rest, &mut tokio::io::sink()).await?;
+    }
+    Ok(start)
 }
 
 async fn up_to(limit: usize, from: Option<impl AsyncRead + Unpin>) -> std::io::Result<Printed> {
@@ -260,6 +275,13 @@ mod tests {
             let read = up_to(limit, Some(&b"1234"[..])).await.unwrap();
             assert_eq!((read.text().as_str(), read.is_cut), (expected, is_cut));
         }
+    }
+
+    #[tokio::test]
+    async fn many_words_beside_the_answer_do_no_harm() {
+        let loud = "alias.loud=!seq 100000 >&2 && echo done";
+        let printed = run("/", &["-c", loud, "loud"]).await.unwrap();
+        assert_eq!(printed.text(), "done\n");
     }
 
     #[tokio::test]
