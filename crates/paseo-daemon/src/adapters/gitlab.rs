@@ -13,7 +13,7 @@ use paseo_core::remotes::{HostKind, ProjectPath, Repository};
 use paseo_core::tickets::{Kind, Ticket};
 use serde::de::DeserializeOwned;
 
-use super::host_program::HostProgram;
+use super::host_program::{HostProgram, opened, says_any};
 use super::program::Launch;
 use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool};
 
@@ -42,6 +42,7 @@ impl Default for GitLab {
                 launch: Launch::new("glab", None, Default::default()),
                 env: &[("GIT_TERMINAL_PROMPT", "0"), ("GLAB_CHECK_UPDATE", "0")],
                 is_about_the_sign_in,
+                secrets: &[],
             },
         }
     }
@@ -71,7 +72,7 @@ impl GitLab {
             "--yes",
         ];
         let printed = self.run(place, &args).await?;
-        opened(&printed).ok_or_else(|| {
+        opened(&printed, "/merge_requests/").ok_or_else(|| {
             let nothing = "GitLab merge request was created but no URL was returned by glab";
             Failure::Useless(nothing.into())
         })
@@ -103,20 +104,12 @@ impl GitLab {
 
     async fn offered(&self, place: &Place, number: u64) -> Result<Offered, Failure> {
         let found = self.merge_request(place, number).await?;
-        let fork = match found.is_from_a_fork()? {
-            true => Some(Fork {
-                owner: None,
-                address: None,
-                keeps_name: true,
-                source: Source::of_pull_request(
-                    HostKind::GitLab.id(),
-                    found.iid,
-                    "unknown repository",
-                )
-                .ok_or_else(|| Failure::Useless("Merge request not found".into()))?,
-            }),
-            false => None,
-        };
+        let fork = found.is_from_a_fork()?.then_some(());
+        let untrusted = fork.map(|()| {
+            let shown = Fork::shown(None, None);
+            let source = Source::of_pull_request(HostKind::GitLab.id(), found.iid, &shown);
+            source.ok_or_else(|| Failure::Useless("Merge request not found".into()))
+        });
         let references = [
             format!("refs/merge-requests/{}/head", found.iid),
             format!("refs/heads/{}", found.source_branch),
@@ -130,16 +123,23 @@ impl GitLab {
             head: found.source_branch,
             base: found.target_branch,
             at: at.into(),
-            fork,
+            untrusted: untrusted.transpose()?,
+            fork: fork.map(|()| Fork {
+                owner: None,
+                address: None,
+                keeps_name: true,
+            }),
+            has_branch: true,
         })
     }
 }
 
 impl CodeHost for GitLab {
-    fn is_on<'a>(&'a self, host: &'a str) -> BoxFuture<'a, bool> {
+    fn recognize<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Option<HostKind>> {
         async move {
             let call = self.program.call(&sign_in_on(host));
-            call.quietly().limit(SHORT).run().await.is_ok()
+            let ran = call.quietly().limit(SHORT).run().await;
+            ran.ok().map(|_| HostKind::GitLab)
         }
         .boxed()
     }
@@ -246,62 +246,23 @@ fn sign_in_on(host: &str) -> [&str; 4] {
     ["auth", "status", "--hostname", host]
 }
 
-/// The address of a merge request in what `glab` printed. Some GitLabs leave out the `/-/` in it.
-fn opened(printed: &str) -> Option<Opened> {
-    let starts = printed.match_indices("http").map(|(at, _)| &printed[at..]);
-    starts.into_iter().find_map(|text| {
-        let word = text.split_whitespace().next()?;
-        let rest = word.strip_prefix("https://");
-        let rest = rest.or_else(|| word.strip_prefix("http://"))?;
-        let scheme = word.len() - rest.len();
-        let parts = rest.match_indices("/merge_requests/");
-        parts.filter(|(at, _)| *at > 0).find_map(|(at, part)| {
-            let number = &rest[at + part.len()..];
-            let digits = number.bytes().take_while(u8::is_ascii_digit).count();
-            Some(Opened {
-                number: number[..digits].parse().ok()?,
-                url: word[..scheme + at + part.len() + digits].to_owned(),
-            })
-        })
-    })
-}
-
 fn is_about_the_sign_in(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    [
-        "401",
-        "unauthorized",
-        "not logged in",
-        "authentication failed",
-        "no token",
-        "invalid token",
-    ]
-    .iter()
-    .any(|words| {
-        text.match_indices(words).any(|(at, _)| {
-            let in_word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
-            let (before, after) = (&text[..at], &text[at + words.len()..]);
-            !before.as_bytes().last().is_some_and(in_word)
-                && !after.as_bytes().first().is_some_and(in_word)
-        })
-    })
+    says_any(
+        text,
+        &[
+            "401",
+            "unauthorized",
+            "not logged in",
+            "authentication failed",
+            "no token",
+            "invalid token",
+        ],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_address_of_a_new_merge_request_is_found() {
-        let found = |printed: &str| opened(printed).map(|opened| (opened.url, opened.number));
-        let new = "Creating https://git.example.com/a\n!7 Work\n https://git.example.com/a/b/-/merge_requests/7?x\n";
-        let address = "https://git.example.com/a/b/-/merge_requests/7";
-        assert_eq!(found(new), Some((address.into(), 7)));
-        let old = "see http://git.example.com/a/merge_requests/12.";
-        let address = "http://git.example.com/a/merge_requests/12";
-        assert_eq!(found(old), Some((address.into(), 12)));
-        assert_eq!(found("https://git.example.com/a/merge_requests/new"), None);
-    }
 
     #[test]
     fn only_whole_words_are_about_the_sign_in() {

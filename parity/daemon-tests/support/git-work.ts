@@ -31,7 +31,10 @@ export async function gitIsQuiet(daemon: TestDaemon, quietMs = 1_500, timeoutMs 
   }
 }
 
-/** The Git commands that the daemon runs because of `operation`. */
+/**
+ * The Git commands that the daemon runs because of `operation`. Not the question for Git's version, which each daemon
+ * asks once, when it first needs to know.
+ */
 export async function gitCallsDuring(
   daemon: TestDaemon,
   operation: () => unknown,
@@ -41,7 +44,7 @@ export async function gitCallsDuring(
   const before = daemon.gitCalls().length;
   await operation();
   await gitIsQuiet(daemon, quietMs, timeoutMs);
-  return daemon.gitCalls().slice(before);
+  return daemon.gitCalls().slice(before).filter((call) => gitOperation(call) !== "--version");
 }
 
 /** The folders of these commands, each one once. */
