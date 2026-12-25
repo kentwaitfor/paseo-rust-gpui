@@ -25,7 +25,7 @@ const fn scheme(theme: &Theme) -> Scheme {
 }
 
 /// The color of a label in a text or a dot. It is as easy to read as the colors of states.
-pub(crate) fn ink(color: LabelColor, theme: &Theme) -> Color {
+pub fn ink(color: LabelColor, theme: &Theme) -> Color {
     Color::hex(match scheme(theme) {
         Scheme::Light => match color {
             LabelColor::Violet => 0x6d49b5,

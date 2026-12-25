@@ -10,6 +10,7 @@ use paseo_workspaces::{RECENT, Recent, Subject, Tabs, WorkspaceKey};
 use paseo_workspaces_view::{Held, RecentEvent, RecentView};
 
 use crate::screens::{Clock, Screens};
+use crate::themes::Themes;
 
 /// Switching between the workspaces that were open last.
 pub(crate) struct Switching {
@@ -63,6 +64,14 @@ impl Answers for Screens {
             | Action::SwitchWorkspace
             | Action::SwitchWorkspaceBack => true,
             Action::NewWorkspace => self.host().is_some(),
+            // Wherever the user gets to the settings.
+            Action::NextTheme => {
+                let shell = self.shell.upgrade();
+                Themes::of(cx).is_some()
+                    && shell.is_some_and(|shell| {
+                        shell.read(cx).can_run(Action::ToggleSettings, window, cx)
+                    })
+            }
             Action::ToggleCommandCenter | Action::ShowArchived => self.host().is_some(),
             Action::SearchFiles => {
                 self.is_in_front(cx) && (self.page.is_some() || self.selected.is_some())
@@ -101,6 +110,12 @@ impl Answers for Screens {
         match action {
             Action::ToggleCommandCenter => self.toggle_center(window, cx),
             Action::ShowArchived => self.show_archive(window, cx),
+            Action::NextTheme => {
+                let next = Themes::of(cx).map(|own| own.chosen().next());
+                if let Some(next) = next {
+                    Themes::choose(next, window, cx);
+                }
+            }
             Action::JumpToWorkspace => {
                 let list = self.list.read(cx).list();
                 let key = digit.and_then(|digit| list.numbered(digit.get()));

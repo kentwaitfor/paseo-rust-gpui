@@ -46,6 +46,16 @@ choice! {
     }
 }
 
+impl ThemeChoice {
+    /// The one that the shortcut brings. After the last one comes the first, and so it does after one
+    /// of a plugin.
+    pub fn next(self) -> Self {
+        let own = Self::ALL.iter().filter(|theme| **theme != Self::Plugin);
+        let mut after = own.clone().skip_while(|theme| **theme != self).skip(1);
+        after.next().or(own.clone().next()).copied().unwrap_or(self)
+    }
+}
+
 choice! {
     /// What sending does while the agent works.
     SendBehavior {

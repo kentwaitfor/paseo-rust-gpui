@@ -87,4 +87,18 @@ impl SearchesArchive for Shared {
         let (client, workspace) = (self.client.clone(), workspace.to_owned());
         Box::pin(async move { client.restore_workspace(&workspace).await })
     }
+
+    fn follow_plainness(&self, folder: &str, mut hear: Hear<bool>, cx: &mut App) -> Task<()> {
+        let mut status = self.client.checkout(folder).status();
+        cx.spawn(async move |cx| {
+            let mut next = Some(status.shown());
+            while let Some(shown) = next {
+                if let Some(status) = shown.value {
+                    let is_plain = status.git.is_none() && status.error.is_none();
+                    cx.update(|cx| hear(is_plain, cx));
+                }
+                next = status.changed().await;
+            }
+        })
+    }
 }

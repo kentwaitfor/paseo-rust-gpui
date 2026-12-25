@@ -98,6 +98,11 @@ impl SearchesArchive for Asked {
         Task::ready(())
     }
 
+    fn follow_plainness(&self, folder: &str, mut hear: Hear<bool>, cx: &mut Gpui) -> Task<()> {
+        let is_plain = folder == "/plain";
+        cx.spawn(async move |cx| cx.update(|cx| hear(is_plain, cx)))
+    }
+
     fn restore_workspace(&self, workspace: &str) -> Answer<()> {
         self.note(format!("restore {workspace}"));
         self.answer(())
@@ -105,7 +110,7 @@ impl SearchesArchive for Asked {
 }
 
 /// With the key that most shortcuts have.
-fn with(driver: &mut Driver, key: &str) {
+pub(super) fn with(driver: &mut Driver, key: &str) {
     let held = match Keyboard::NATIVE {
         Keyboard::Mac => "cmd",
         Keyboard::Other => "ctrl",
@@ -113,7 +118,7 @@ fn with(driver: &mut Driver, key: &str) {
     driver.press(&format!("{held}-{key}"));
 }
 
-fn entry(id: &str) -> Name {
+pub(super) fn entry(id: &str) -> Name {
     Name::of("command-center-entry", id)
 }
 
@@ -138,7 +143,7 @@ impl App {
         app
     }
 
-    fn is_open(&mut self) -> bool {
+    pub(super) fn is_open(&mut self) -> bool {
         self.is_there(&center::PANEL)
     }
 }
@@ -221,9 +226,9 @@ fn an_action_does_the_same_as_its_keys() {
 
     // What the app can't do yet is not listed.
     app.driver.click(&shell::SIDEBAR_SEARCH);
-    app.driver.type_text("import");
+    app.driver.type_text("schedules");
     app.settle();
-    assert!(!app.is_there(&entry("root:import-session")));
+    assert!(!app.is_there(&entry("root:schedules")));
 }
 
 #[test]

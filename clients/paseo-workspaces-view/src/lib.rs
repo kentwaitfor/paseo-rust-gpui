@@ -38,7 +38,7 @@ pub use callout::{Callout, callout, subtitle};
 pub use display::Display;
 pub use header::HeaderView;
 pub use importing::{ImportSession, ImportSessionEvent};
-pub use labels::{ManageLabels, ManageLabelsEvent};
+pub use labels::{ManageLabels, ManageLabelsEvent, ink as label_ink};
 pub use picture::Picture;
 pub use recent::{Held, RecentEvent, RecentView};
 pub use setup_panel::{Observed, SetupEvent, SetupPanel};
