@@ -1,11 +1,9 @@
-//! The bar that shows where in the chat one is.
+//! The bar that shows where one is in something that scrolls.
 
+use crate::names::{self, Named};
+use crate::theme::{Theme, radius};
 use gpui::prelude::*;
 use gpui::{Div, Pixels, Stateful, div, px};
-use paseo_ui::names::Named;
-use paseo_ui::theme::{Theme, radius};
-
-use crate::names;
 
 const SHORTEST: Pixels = px(36.);
 const WIDTH: Pixels = px(8.);
@@ -13,19 +11,19 @@ const THUMB: Pixels = px(4.);
 /// How wide it is for the mouse.
 const GRAB: Pixels = px(12.);
 
-/// All lengths of a list that is longer than its view.
+/// All lengths of something that is longer than its view.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Bar {
-    pub(crate) thumb: Pixels,
-    pub(crate) top: Pixels,
-    /// How far the list and the thumb can go.
+pub struct Bar {
+    pub thumb: Pixels,
+    pub top: Pixels,
+    /// How far the content and the thumb can go.
     most: Pixels,
     room: Pixels,
 }
 
 impl Bar {
-    /// `None` if there is nothing to scroll. `most` is how far the list can go.
-    pub(crate) fn new(view: Pixels, most: Pixels, offset: Pixels) -> Option<Self> {
+    /// `None` if there is nothing to scroll. `most` is how far the content can go.
+    pub fn new(view: Pixels, most: Pixels, offset: Pixels) -> Option<Self> {
         if view <= px(0.) || most <= px(0.) {
             return None;
         }
@@ -40,8 +38,8 @@ impl Bar {
         })
     }
 
-    /// Where the list is after the thumb was dragged so far.
-    pub(crate) fn offset_after(self, start: Pixels, dragged: Pixels) -> Pixels {
+    /// Where the content is after the thumb was dragged so far.
+    pub fn offset_after(self, start: Pixels, dragged: Pixels) -> Pixels {
         let moved = if self.room > px(0.) {
             dragged * (self.most / self.room)
         } else {
@@ -51,7 +49,7 @@ impl Bar {
     }
 
     /// The thumb, to be put into [`track`].
-    pub(crate) fn draw(self, is_held: bool, theme: &Theme) -> Stateful<Div> {
+    pub fn draw(self, is_held: bool, theme: &Theme) -> Stateful<Div> {
         let name = names::SCROLLBAR_GRAB;
         let resting = gpui::Hsla::from(theme.colors.foreground_extra_muted).opacity(0.4);
         let active = theme.colors.foreground_muted;
@@ -83,7 +81,7 @@ impl Bar {
     }
 }
 
-pub(crate) fn track() -> Stateful<Div> {
+pub fn track() -> Stateful<Div> {
     div()
         .absolute()
         .top_0()

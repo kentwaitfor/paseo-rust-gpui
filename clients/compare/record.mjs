@@ -1,9 +1,10 @@
 // Plays random stories to the original client, and writes down what it did. The Rust client then
 // has to do the same: see paseo-client/tests/original.rs.
 //
-//   node record.mjs <file> [--stories 100] [--seed 1] [--lists]
+//   node record.mjs <file> [--stories 100] [--seed 1] [--lists | --files]
 //
-// With --lists, the stories are about the lists that the daemon keeps in sync.
+// With --lists, the stories are about the lists that the daemon keeps in sync, and with --files about
+// reading files.
 //
 // The daemon, the network and the clock are all played, so nothing here takes real time.
 
@@ -16,7 +17,7 @@ import { clock, playTheClock, randomFrom, settle } from "./played.mjs";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { stories: { type: "string", default: "100" }, seed: { type: "string", default: "1" }, lists: { type: "boolean" } },
+  options: { stories: { type: "string", default: "100" }, seed: { type: "string", default: "1" }, lists: { type: "boolean" }, files: { type: "boolean" } },
 });
 
 playTheClock();
@@ -143,10 +144,12 @@ async function play(seed) {
       send(json) {
         const message = JSON.parse(json);
         if (message.type !== "session") return say(`${number} send ${message.type}`);
-        const { type, requestId, subscriptionId, args, subscribe, sync } = message.message;
+        const { type, requestId, subscriptionId, args, subscribe, sync, ...rest } = message.message;
         if (!numbers.has(requestId)) numbers.set(requestId, numbers.size);
         requests.push({ socket: number, id: requestId, type, name: subscriptionId, open: true, args, subscribe, sync });
-        const about = [subscriptionId, args?.agentId, subscribe && "subscribes", sync && `${sync.epoch}/${sync.afterSeq}`];
+        if (rest.path) Object.assign(requests.at(-1), rest);
+        const wants = [rest.path, rest.mode, rest.acceptBinary && "bytes", rest.maxBytes, rest.ifRevision];
+        const about = [...wants, subscriptionId, args?.agentId, subscribe && "subscribes", sync && `${sync.epoch}/${sync.afterSeq}`];
         say([number, "send", type, numbers.get(requestId), ...about.filter(Boolean)].join(" "));
       },
     };
@@ -277,9 +280,70 @@ async function play(seed) {
     [0.6, () => true, () => (pick(queues).change(random), nothing())],
     [0.4, isOpen, () => ({ act: "closed", socket: last(), code: 1006, reason: "" })],
   ];
+  const explore = "file_explorer_request";
+  const isText = () => random() < 0.6;
+  /** What the daemon sends of each file: its pieces, and what it says before them. */
+  const sending = [];
+  const FILE_ACTS = [
+    [1.5, () => true, () => ({ act: "wait", time: pick([200, 1000, 9900, 31_000, 61_000]) })],
+    [3, () => !client.isConnected, () => ({ act: "connect" })],
+    [8, connecting, () => ({ act: "opened", socket: last() })],
+    [12, () => greeted() && !client.isConnected, () => speak("welcome")],
+    [3, greeted, () => speak("pong")],
+    [4, () => true, () => ({
+      act: "read_file", number: reads++, path: pick(["a.txt", "b.png"]),
+      ...(random() < 0.3 ? { at_most: pick([0, 3, 8]) } : {}),
+      ...(random() < 0.3 ? { patience: pick([0, 5000]) } : {}),
+      ...(random() < 0.3 ? { unless: "r1" } : {}),
+    })],
+    [1, () => true, () => ({ act: "list_folder", number: reads++, path: pick(["src", "gone"]) })],
+    [6, () => greeted() && waiting(explore).length > 0, () => {
+      const request = pick(waiting(explore));
+      const pieces = Array.from({ length: Math.floor(random() * 4) }, () => "x".repeat(Math.floor(random() * 5)));
+      const size = pieces.join("").length + (random() < 0.15 ? 1 : 0);
+      const about = {
+        mime: pick(["text/plain", "image/png", "application/json", "application/zip"]), size,
+        encoding: isText() ? "utf-8" : "binary", modifiedAt: "2026-01-01T00:00:00.000Z",
+        ...(random() < 0.7 ? { revision: pick(["r1", "r2"]) } : {}),
+      };
+      sending.push({ request, socket: last(), pieces });
+      return { act: "bytes", socket: last(), kind: 0x10, request: request.id, content: JSON.stringify(about) };
+    }],
+    [14, () => greeted() && sending.some(({ socket }) => socket === last()), () => {
+      const one = pick(sending.filter(({ socket }) => socket === last()));
+      const piece = one.pieces.shift();
+      if (piece !== undefined) return { act: "bytes", socket: last(), kind: 0x11, request: one.request.id, content: piece };
+      sending.splice(sending.indexOf(one), 1);
+      one.request.open = false;
+      return { act: "bytes", socket: last(), kind: 0x12, request: one.request.id, content: "" };
+    }],
+    [0.3, greeted, () => ({ act: "bytes", socket: last(), kind: pick([0x10, 0x11, 0x12]), request: "stranger", content: "" })],
+    [3, () => greeted() && waiting(explore).length > 0, () => answerTo(explore, (request) => {
+      const isList = request.mode === "list";
+      const about = { modifiedAt: "2026-01-01T00:00:00.000Z", size: 3 };
+      const file = pick([
+        { kind: "text", encoding: "utf-8", content: "aé" }, { kind: "image", encoding: "base64", content: "AP8Q" },
+        { kind: "binary", encoding: "none" }, { kind: "text", encoding: "utf-8", content: "", mimeType: "text/plain", revision: "r1" },
+      ]);
+      const entries = [{ name: "a", path: "src/a", kind: "file", ...about }, { name: "b", path: "src/b", kind: "directory", ...about }];
+      const payload = {
+        requestId: request.id, cwd: "/repo", path: request.path, mode: isList ? "list" : "file", directory: null, file: null, error: null,
+        ...pick([
+          { error: "ENOENT" }, {}, { error: "" },
+          isList ? { directory: { path: "src", entries } } : { file: { path: "/repo/a", ...about, ...file } },
+          isList ? { directory: { path: "src", entries: [] } } : { notModified: true, ...pick([{}, { ...about, revision: "r1", mimeType: "text/plain", kind: "text" }]) },
+        ]),
+      };
+      return speakSync("file_explorer_response", payload);
+    })],
+    [0.4, () => greeted() && waiting(explore).length > 0, () => answerTo(explore, ({ id }) => speak("refuse", { request: id }))],
+    [0.2, () => greeted() && waiting(explore).length > 0, () => answerTo(explore, ({ id }) =>
+      speakSync("file_explorer_response", { requestId: id, cwd: 7 }))],
+    [0.4, isOpen, () => ({ act: "closed", socket: last(), code: 1006, reason: "" })],
+  ];
   const queueOf = (agent) => client.sync(AgentQueueCollection, { agentId: agent });
   const describe = ({ items, meta }) => `${items.map(({ id, seq }) => `${id}:${seq}`).join(",")};${meta.held}`;
-  const ACTS = values.lists ? LIST_ACTS : [
+  const ACTS = values.lists ? LIST_ACTS : values.files ? FILE_ACTS : [
     [4, () => true, () => ({ act: "wait", time: pick([200, 700, 2300, 4900, 5100, 9900, 14_900, 15_100, 31_000]) })],
     [1, () => true, () => ({ act: "sleep", time: pick([1500, 4000, 60_000]) })],
     [sockets.length ? 0.5 : 3, () => !client.isConnected, () => ({ act: "connect" })],
@@ -387,6 +451,21 @@ async function play(seed) {
       }
       case "agree": return overlays[step.number].commit();
       case "undo": return overlays[step.number].rollback();
+      case "read_file":
+        return report(`file ${step.number}`, client.readFileConditional("/repo", step.path, {
+          maxBytes: step.at_most, timeout: step.patience, ifRevision: step.unless,
+        }), ({ status, bytes, kind, mime, size, path, modifiedAt, revision }) => [
+          status, kind, mime, size, path, modifiedAt || "-", revision || "-", bytes ? [...bytes].join(",") : "nothing",
+        ].join(" "));
+      case "list_folder":
+        return report(`folder ${step.number}`, client.listDirectory("/repo", step.path), ({ path, entries }) =>
+          [path, ...entries.map((entry) => `${entry.path}:${entry.kind}:${entry.size}`)].join(" "));
+      case "bytes": {
+        const encoder = new TextEncoder();
+        const [id, content] = [encoder.encode(step.request), encoder.encode(step.content)];
+        const length = step.kind === 0x10 ? [content.length >> 8, content.length & 255] : [];
+        return socket.emit("message", { data: new Uint8Array([step.kind, id.length, ...id, ...length, ...content]) });
+      }
       case "opened":
         socket.readyState = 1;
         return socket.emit("open");
@@ -412,6 +491,7 @@ async function play(seed) {
     await settle();
     const { shown, ...kept } = step;
     if (shown) kept.text = shown;
+    if (numbers.has(kept.request)) kept.request = `request-${numbers.get(kept.request)}`;
     steps.push({ ...kept, did, error: client.lastError, rtt: client.getLastLivenessRttMs() });
     // Closing can wait for a daemon that is no longer there, so what comes later says little.
     if (step.act === "end") break;
