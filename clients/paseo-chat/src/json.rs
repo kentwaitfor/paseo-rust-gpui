@@ -1,4 +1,4 @@
-//! Values of tools, written as JavaScript writes them.
+//! Values and texts, handled as JavaScript does it.
 
 use paseo_protocol::Number;
 use serde_json::Value;
@@ -43,4 +43,9 @@ fn plain(value: &Value) -> Value {
         }
         other => other.clone(),
     }
+}
+
+/// Without the spaces at both ends.
+pub(crate) fn trim(text: &str) -> &str {
+    text.trim_matches(|char: char| char == '\u{feff}' || (char.is_whitespace() && char != '\u{85}'))
 }
