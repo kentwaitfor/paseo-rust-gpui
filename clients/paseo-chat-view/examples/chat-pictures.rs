@@ -11,9 +11,11 @@ use std::time::Duration;
 
 use gpui::{px, size};
 use paseo_chat_view::{ChatView, Feed};
+use paseo_client::chat::ToolStatus;
 use paseo_ui::driver::picture;
 use paseo_ui::theme::{Preference, ThemeName};
-use sample::{at, feed, prompt, reply, turns, working};
+use sample::{at, call, feed, notes, prompt, read, reply, shell, thought, turns, working};
+use serde_json::json;
 
 fn main() {
     let folder: PathBuf = std::env::args().nth(1).expect("a folder").into();
@@ -24,7 +26,39 @@ fn main() {
         prompt(6, 3, &long),
         reply(7, 3, "Nothing is wrong with it."),
     ]);
-    let chats: [(&str, Feed); 3] = [
+    let code = "fn main() {\n\tprintln!(\"Hello\");\n}";
+    let mut calls = turns(1..2);
+    calls.extend([
+        prompt(4, 2, "Look around."),
+        thought(5, 2, "Where do I start? With the folder, of course."),
+        reply(6, 2, "I look at the folder first."),
+        shell(7, 2, "ls -l", "Cargo.toml\nsrc"),
+        reply(8, 2, "And then at a file."),
+        read(9, 2, "/work/src/main.rs", code),
+        reply(10, 2, "Now I change it, and look at the result."),
+        call(
+            11,
+            2,
+            "Edit",
+            ToolStatus::Completed,
+            json!({ "type": "edit", "filePath": "/work/src/main.rs", "oldString": "Hello", "newString": "Hello you" }),
+        ),
+        shell(12, 2, "cargo run", "Hello you"),
+        reply(13, 2, "It works, and I test it."),
+        call(
+            14,
+            2,
+            "Bash",
+            ToolStatus::Running,
+            json!({ "type": "shell", "command": "cargo test --workspace --all-targets" }),
+        ),
+    ]);
+    let all_notes = [turns(1..2), notes(4, 2)].concat();
+    let calls = working(feed(calls), 2, Duration::from_secs(5));
+    let chats: [(&str, Feed); 6] = [
+        ("calls", calls.clone()),
+        ("open", calls),
+        ("notes", feed(all_notes)),
         ("empty", feed(vec![])),
         ("messages", feed(rows)),
         (
@@ -38,9 +72,22 @@ fn main() {
                 let file = folder.join(format!("{wide}-{theme:?}-{name}.png").to_lowercase());
                 let area = size(px(area.0), px(area.1));
                 picture(&file, area, Preference::Always(theme), |_, cx| {
-                    ChatView::new(feed.clone(), |_| at(137_000), cx)
+                    let mut chat = ChatView::new(feed.clone(), |_| at(137_000), cx);
+                    for id in opened(name) {
+                        chat.open(id, cx);
+                    }
+                    chat
                 });
             }
         }
+    }
+}
+
+/// The rows that are open in a picture.
+fn opened(chat: &str) -> &'static [&'static str] {
+    match chat {
+        "open" => &["row-5", "row-7", "row-9", "row-11"],
+        "notes" => &["row-4", "row-10"],
+        _ => &[],
     }
 }

@@ -65,6 +65,8 @@ pub(crate) struct Panel {
     /// The time since it was made.
     clock: Box<dyn Fn(&App) -> Duration>,
     shown: bool,
+    /// It has come to a stop since it was opened.
+    has_arrived: bool,
     /// The heights of the last picture.
     heights: Heights,
     drag: Option<Drag>,
@@ -112,6 +114,7 @@ impl Panel {
             looked_at: Duration::ZERO,
             clock: Box::new(move |cx| cx.background_executor().now() - made),
             shown: false,
+            has_arrived: false,
             heights: Heights::default(),
             drag: None,
             before_keyboard: None,
@@ -132,13 +135,19 @@ impl Panel {
         self.scroll = scroll;
         self.goal = Goal::Lowest;
         self.shown = true;
+        self.has_arrived = false;
         self.drag = None;
         self.before_keyboard = None;
         self.looked_at = self.now(cx);
         cx.notify();
     }
 
+    /// Before it has arrived, it does not go back but is gone in the next picture, as in the
+    /// original. One that was dragged away leaves as it was thrown.
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
+        if self.goal != Goal::Away && !self.has_arrived {
+            self.motion = Motion::at(0.);
+        }
         self.goal = Goal::Away;
         self.drag = None;
         cx.notify();
@@ -188,7 +197,9 @@ impl Panel {
         }
         if self.motion.is_moving() {
             window.request_animation_frame();
-        } else if self.goal == Goal::Away && self.shown {
+        } else if self.goal != Goal::Away {
+            self.has_arrived = true;
+        } else if self.shown {
             self.shown = false;
             self.heights = Heights::default();
             // While the window is drawn, nobody would notice.

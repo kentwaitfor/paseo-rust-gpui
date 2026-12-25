@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::edited::utf16;
-use super::{Kind, TextField, TextFieldEvent};
+use super::{DOT, Kind, TextField, TextFieldEvent};
 
 impl EntityInputHandler for TextField {
     fn text_for_range(
@@ -20,8 +20,14 @@ impl EntityInputHandler for TextField {
     ) -> Option<String> {
         let text = self.edited.text();
         let range = utf16::range_to(text, &range);
-        adjusted.replace(utf16::range_from(text, &range));
-        Some(text[range].to_owned())
+        let given = utf16::range_from(text, &range);
+        adjusted.replace(given.clone());
+        // On the web, others can read this in the page. Dots keep every place where it is.
+        Some(if self.kind.is_hidden() {
+            DOT.repeat(given.len())
+        } else {
+            text[range].to_owned()
+        })
     }
 
     fn selected_text_range(

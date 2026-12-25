@@ -268,6 +268,50 @@ fn a_phone_has_a_sheet_that_comes_from_below() {
     assert!(!open.is_open());
 }
 
+/// Measured in the original at four places on the way up.
+#[test]
+fn a_sheet_closed_on_its_way_up_is_gone_at_once() {
+    let mut open = Try::open(PHONE, 215.);
+    for pictures in [2, 4, 8, 16] {
+        for _ in 0..pictures {
+            open.driver.wait(millis(16));
+        }
+        let top = open.top();
+        assert!(top > 169.5, "{top}");
+        open.driver.press("escape");
+        open.driver.wait(millis(16));
+        open.driver.wait(Duration::ZERO);
+        assert!(!open.is_open(), "{pictures}");
+        open.show();
+    }
+    // Once it has arrived, it goes down.
+    open.settle();
+    open.driver.press("escape");
+    for _ in 0..5 {
+        open.driver.wait(millis(16));
+    }
+    let top = open.top();
+    assert!((200. ..800.).contains(&top), "{top}");
+    open.settle();
+    assert!(!open.is_open());
+}
+
+#[test]
+fn a_finger_throws_the_sheet_away_on_its_way_up() {
+    let mut open = Try::open(PHONE, 215.);
+    for _ in 0..12 {
+        open.driver.wait(millis(16));
+    }
+    open.driver
+        .touch(point(px(200.), px(700.)), &[(0., 60.); 6], millis(16));
+    open.driver.lift(false);
+    open.driver.wait(millis(16));
+    open.driver.wait(millis(16));
+    assert!(open.is_open());
+    open.settle();
+    assert!(!open.is_open());
+}
+
 #[test]
 fn a_finger_moves_the_sheet_between_its_stops() {
     let mut open = Try::open(PHONE, 215.);

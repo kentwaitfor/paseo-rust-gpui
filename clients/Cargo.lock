@@ -3965,6 +3965,7 @@ dependencies = [
  "paseo-chat",
  "paseo-client",
  "paseo-ui",
+ "serde_json",
 ]
 
 [[package]]
