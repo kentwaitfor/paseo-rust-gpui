@@ -7,13 +7,19 @@ use std::time::Duration;
 use paseo_core::git::{
     BadName, BadStart, NOTE, NewName, Refs, Start, Wanted, folder_name, free_name, note,
 };
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::branches::{NotDone, check_name};
 use super::command::{Call, Failure, run};
+use super::removing;
 use super::worktrees::{Place, real, worktrees};
 use super::{Places, git, read_refs};
 use crate::adapters::files;
+
+mod again;
+
+pub use again::{Again, Tip, make_again};
 
 /// The newest commits of a base are nice to have, and nobody should wait long for them.
 const SHORT_LIMIT: Duration = Duration::from_secs(15);
@@ -37,6 +43,16 @@ pub enum NotMade {
     BadBranch(String),
     #[error("Unknown branch: {0}")]
     UnknownBranch(String),
+    #[error("Branch already checked out: {0}")]
+    InUse(String),
+    #[error(
+        "The saved base is unavailable and the repository has no default branch to unarchive from."
+    )]
+    NoBaseLeft,
+    #[error("Recreated worktree diverged from {wanted}: {got}")]
+    Elsewhere { wanted: String, got: String },
+    #[error("Selected project directory is missing from the recreated worktree: {0}")]
+    FolderGone(String),
     #[error("Workspace cwd is outside its source worktree: {0}")]
     Outside(String),
     #[error("Selected project directory is missing from the worktree: {0}")]
@@ -139,32 +155,9 @@ pub async fn make(
 
 /// Deletes a worktree that was just made, because nobody will know of it. Its branch stays.
 pub async fn undo(made: &Made) -> io::Result<()> {
-    let Made {
-        repository, root, ..
-    } = made;
     // Its last commit can be found again, like that of every worktree that Paseo removes.
-    if let Ok(head) = Call::new(root, &["rev-parse", "HEAD"]).run().await {
-        let commit = head.text();
-        let commit = commit.trim();
-        let keep = [
-            "update-ref",
-            &format!("refs/paseo/kept-commits/{commit}"),
-            commit,
-        ];
-        let _ = Call::new(root, &keep).changes().run().await;
-    }
-    let remove = ["worktree", "remove", root, "--force"];
-    // It can fail after it deleted a part, so the folder counts and not the answer.
-    let _ = Call::new(repository, &remove).changes().run().await;
-    match tokio::fs::remove_dir_all(root).await {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let _ = Call::new(repository, &["worktree", "prune"])
-        .changes()
-        .run()
-        .await;
-    Ok(())
+    let _ = removing::keep_commit(&made.root).await;
+    removing::erase(&made.repository, &made.root).await
 }
 
 /// The worktrees of a repository that Paseo made.
@@ -197,7 +190,18 @@ async fn is_made(folder: &str, places: &Places, all: &Path) -> bool {
     known.iter().any(|place| place.is_here)
 }
 
-async fn has_note(root: &str) -> bool {
+/// The checkout from which Git can delete the worktree at `root`. `None` if Git cannot read that folder.
+pub async fn main_checkout(root: &str) -> Option<String> {
+    let places = Places::of(root).await?;
+    if real(&places.root) != real(root) {
+        return None;
+    }
+    let main = places.main_root(root).await;
+    Some(main.unwrap_or(places.root))
+}
+
+/// Whether Paseo wrote down that it made this worktree.
+pub async fn has_note(root: &str) -> bool {
     let own = git(root, &["rev-parse", "--absolute-git-dir"]).await;
     own.is_some_and(|own| Path::new(&own).join(NOTE).is_file())
 }
@@ -252,14 +256,7 @@ async fn new_branch(
         }
     };
     check(repository, branch).await?;
-    if let Some((remote, there)) = refs.on_remote(&base) {
-        let what = format!("+refs/heads/{there}:{base}");
-        // Without a connection, the commits that are here have to do.
-        let _ = Call::new(repository, &["fetch", remote, &what])
-            .alone(SHORT_LIMIT)
-            .run()
-            .await;
-    }
+    refresh(repository, &refs, &base).await;
     // A branch that is there already stays as it is, and the new one starts from it.
     let (wanted, from) = match refs.has_local(branch) {
         true => (name.as_str(), branch),
@@ -272,6 +269,15 @@ async fn new_branch(
         base,
         fetched: None,
     })
+}
+
+/// Gets the newest commits of a base. Without a connection, those that are here have to do.
+async fn refresh(repository: &str, refs: &Refs, base: &str) {
+    if let Some((remote, there)) = refs.on_remote(base) {
+        let what = format!("+refs/heads/{there}:{base}");
+        let fetch = Call::new(repository, &["fetch", remote, &what]);
+        let _ = fetch.alone(SHORT_LIMIT).run().await;
+    }
 }
 
 async fn known_branch(repository: &str, branch: &str) -> Result<Plan, NotMade> {
@@ -401,18 +407,23 @@ async fn add(repository: &str, name: &NewName, plan: &Plan, all: &Path) -> Resul
 
 /// Writes down what Paseo knows about a new worktree, and brings the settings of the project along.
 async fn finish(made: &Made, source: &str, can_be_named: bool) -> Result<(), NotMade> {
-    let own = run(&made.root, &["rev-parse", "--absolute-git-dir"]).await?;
-    let path = Path::new(own.text().trim_end_matches('\n')).join(NOTE);
     let text = note(&made.branch, &made.base, can_be_named);
-    if let Some(folder) = path.parent() {
-        tokio::fs::create_dir_all(folder).await?;
-    }
-    files::write_private(&path, format!("{text:#}\n"))?;
+    write_note(&made.root, &text).await?;
     copy_settings(&made.repository, &made.root).await?;
     if !Path::new(&made.cwd).is_dir() {
         return Err(NotMade::FolderMissing(made.cwd.clone()));
     }
     copy_settings(source, &made.cwd).await
+}
+
+async fn write_note(root: &str, note: &Value) -> Result<(), NotMade> {
+    let own = run(root, &["rev-parse", "--absolute-git-dir"]).await?;
+    let path = Path::new(own.text().trim_end_matches('\n')).join(NOTE);
+    if let Some(folder) = path.parent() {
+        tokio::fs::create_dir_all(folder).await?;
+    }
+    files::write_private(&path, format!("{note:#}\n"))?;
+    Ok(())
 }
 
 /// A file that is there stays as it is.
