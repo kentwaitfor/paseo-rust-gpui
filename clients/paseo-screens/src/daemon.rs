@@ -11,9 +11,10 @@ use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, QueuedProviderSwitch,
-    SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
-    TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
+    QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
+    SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
+    UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
 use paseo_workspaces::adding;
@@ -108,6 +109,8 @@ pub trait Daemon: AddsProjects {
     fn stop(&self, agent: &str) -> Answer<()>;
     /// Answers what the agent asked the user.
     fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
+    /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;

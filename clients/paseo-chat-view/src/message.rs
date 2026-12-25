@@ -32,17 +32,22 @@ pub(crate) struct Prompt<'a> {
     pub(crate) when: String,
     /// The daemon does not have it yet.
     pub(crate) is_sending: bool,
+    /// The button that goes back to before it.
+    pub(crate) rewind: Option<Control>,
+    /// Its menu is open.
+    pub(crate) is_rewinding: bool,
     pub(crate) is_open: bool,
     /// Opens or closes it.
     pub(crate) toggle: Press,
 }
 
 impl Prompt<'_> {
-    pub(crate) fn draw(self, width: Pixels, window: &Window, cx: &App) -> Stateful<Div> {
+    pub(crate) fn draw(mut self, width: Pixels, window: &Window, cx: &App) -> Stateful<Div> {
         let has_text = !self.text.trim().is_empty();
         let name = names::prompt(self.id);
         let has_any = has_text || self.attached.is_some();
-        let below = self.below(has_text, has_any, is_compact(window), cx);
+        let rewind = self.rewind.take();
+        let below = self.below(rewind, has_text, has_any, is_compact(window), cx);
         let bubble = self.bubble(has_text, width, window, cx);
         // The mouse can be anywhere over the message, but not beside it.
         let content = div()
@@ -125,7 +130,14 @@ impl Prompt<'_> {
     }
 
     /// Its place stays free while there is nothing to see.
-    fn below(&self, has_text: bool, has_any: bool, is_compact: bool, cx: &App) -> Div {
+    fn below(
+        &self,
+        rewind: Option<Control>,
+        has_text: bool,
+        has_any: bool,
+        is_compact: bool,
+        cx: &App,
+    ) -> Div {
         let copy = has_text.then(|| {
             let text = self.text.to_owned();
             let name = names::copy_prompt(self.id);
@@ -144,7 +156,8 @@ impl Prompt<'_> {
                 .child(self.when.clone())
                 .named(names::prompt_time(self.id)),
         );
-        if is_compact || Pointer::of(cx).is_finger() {
+        let row = row.children(rewind);
+        if is_compact || self.is_rewinding || Pointer::of(cx).is_finger() {
             return row.children(copy);
         }
         let group = names::prompt(self.id).as_str().to_owned();

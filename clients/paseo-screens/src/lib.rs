@@ -12,6 +12,7 @@ mod daemon;
 mod files;
 mod last;
 pub mod names;
+mod rewind;
 mod screens;
 mod terminal;
 mod terminals;

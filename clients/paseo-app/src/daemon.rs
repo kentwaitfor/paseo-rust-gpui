@@ -28,7 +28,7 @@ use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
 use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
@@ -304,6 +304,12 @@ impl Daemon for Shared {
         let client = self.client.clone();
         let (agent, request) = (agent.to_owned(), request.to_owned());
         Box::pin(async move { client.answer_request(&agent, &request, response).await })
+    }
+
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+        let client = self.client.clone();
+        let (agent, message) = (agent.to_owned(), message.to_owned());
+        Box::pin(async move { client.rewind(&agent, &message, mode).await })
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
