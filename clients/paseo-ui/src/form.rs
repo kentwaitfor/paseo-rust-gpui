@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{App, Entity, Focusable, MouseButton, Pixels, Stateful, Window, div, px};
 
+use crate::color::Color;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::text_field::TextField;
@@ -12,7 +13,29 @@ use crate::theme::{ActiveTheme, radius};
 pub const RING_EXTENT: Pixels = px(3.);
 const RING: Pixels = px(2.);
 
-fn height(sizing: Sizing) -> Pixels {
+/// In every theme.
+pub const WRONG: Color = Color::hex(0xfc_a5_a5);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Usual,
+    /// What is in it can't be taken.
+    Wrong,
+    Disabled,
+}
+
+impl State {
+    pub const fn disabled(is_disabled: bool) -> Self {
+        if is_disabled {
+            Self::Disabled
+        } else {
+            Self::Usual
+        }
+    }
+}
+
+/// Of a field and of everything that stands beside one.
+pub(crate) fn height(sizing: Sizing) -> Pixels {
     match sizing {
         Sizing::Pointer => px(32.),
         Sizing::Touch => px(44.),
@@ -24,13 +47,15 @@ fn height(sizing: Sizing) -> Pixels {
 pub fn field(
     frame: Name,
     field: &Entity<TextField>,
-    is_disabled: bool,
+    state: State,
     sizing: Sizing,
     window: &Window,
     cx: &App,
 ) -> Stateful<gpui::Div> {
     let theme = cx.theme();
     let size = theme.font_sizes.base;
+    let is_disabled = state == State::Disabled;
+    let wrong = (state == State::Wrong).then_some(WRONG);
     let is_focused = field.focus_handle(cx).is_focused(window) && !is_disabled;
     let ring = is_focused.then(|| {
         // It starts at the inside of the frame's own line.
@@ -43,9 +68,9 @@ pub fn field(
             .left(beyond)
             .rounded(radius::LG + RING_EXTENT)
             .border(RING)
-            .border_color(theme.colors.accent)
+            .border_color(wrong.unwrap_or(theme.colors.accent))
     });
-    let border = theme.colors.border_accent;
+    let border = wrong.unwrap_or(theme.colors.border_accent);
     let own = field.clone();
     div()
         .named(frame)
@@ -56,11 +81,11 @@ pub fn field(
         .items_center()
         .rounded(radius::LG)
         .border_1()
-        .border_color(if is_focused {
+        .border_color(wrong.unwrap_or(if is_focused {
             theme.colors.border_focus
         } else {
-            crate::color::Color::TRANSPARENT
-        })
+            Color::TRANSPARENT
+        }))
         .bg(theme.colors.surface2)
         .text_size(size)
         .line_height((size * 1.4).round())

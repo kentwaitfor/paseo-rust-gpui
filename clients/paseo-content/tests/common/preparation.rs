@@ -21,6 +21,9 @@ use serde_json::{Value, json};
 
 use super::common;
 
+#[path = "page.rs"]
+mod page;
+
 /// `case` holds the step, its options and the text.
 pub fn run(case: &Value) -> Value {
     let [step, options, text] = case.as_array().expect("a list").as_slice() else {
@@ -68,6 +71,7 @@ pub fn run(case: &Value) -> Value {
             changed(&changes::compare(before, after))
         }
         "reveal" => revealed(text, options),
+        "page" => page::run(options),
         step => panic!("no such step: {step}"),
     }
 }

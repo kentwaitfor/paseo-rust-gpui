@@ -8,6 +8,7 @@ mod disc;
 mod message_box;
 mod meter;
 pub mod names;
+mod quiet;
 mod sizes;
 mod waiting;
 
