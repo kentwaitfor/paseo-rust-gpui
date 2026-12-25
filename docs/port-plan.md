@@ -8,7 +8,7 @@ Items marked **(guess)** are judgement, not something read or tested.
 
 ## Decisions
 
-The maintainer has made decisions 1, 2, 3, 4, 5 and 7. Decisions 6 and 8 are needed before Phases 3 and 5.
+The maintainer has made decisions 1 to 7. Decision 8 is needed before Phase 5.
 
 | # | Decision | Recommendation | Main alternative | Needed before |
 | --- | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ The maintainer has made decisions 1, 2, 3, 4, 5 and 7. Decisions 6 and 8 are nee
 | 3 | What is in the first usable version? | Decided for providers: Claude, Codex, OpenCode and Antigravity, connected the way Paseo connects them, with nothing that breaks a vendor’s terms. Still a recommendation: agents that start other agents, workspaces, Git, terminals, files, permissions, relay and the permitted built-in plugins. Defer voice, Hub, schedules, the in-app browser, third-party plugins and other ACP agents. | Full parity before first use. | Providers decided |
 | 4 | How should Rust drive Claude? | Decided: as Paseo does, through Anthropic’s official Agent SDK. The SDK has no Rust version, so a small Node helper runs it behind the provider port. | Left for after the port: run the claude program directly from Rust with its documented options ([issue 1](https://github.com/kentwaitfor/paseo-rust-gpui/issues/1)). | Decided |
 | 5 | Which clients are built in GPUI first? | Decided: GPUI on every target now. The known cost is that the web client is unusable with a screen reader until the accessibility bridge in Phase 6 is built. | Not chosen: desktop first, with the TypeScript clients kept on iOS and web. | Decided |
-| 6 | What does plugin compatibility cover? | Run server plugins in a Node host: the built-in ones that pass the provider rules in Phase 3, third-party ones in Phase 7. Plugin screens would not appear in any GPUI client. | Also embed a JavaScript engine and React Native in the GPUI client, because plugin screens are React Native components. | Phase 3 |
+| 6 | What does plugin compatibility cover? | Decided: [plugin screens in the GPUI apps](adr/2026-12-25-show-plugin-screens-in-the-gpui-apps.md), drawn by GPUI from unchanged TypeScript plugins, in Phase 7. Server plugins run in a Node host: the built-in ones that pass the provider rules in Phase 3, third-party ones in Phase 7. Plugin screens on the iPhone are decided before Phase 5. | Not chosen: no plugin screens, or all of React Native inside the GPUI app. | Decided |
 | 7 | Where does the Rust daemon keep its data? | Decided: a separate folder, started fresh at \~/.paseo-rust. A Paseo installed on the same machine may be in live use, so its folder is never written to. | Not chosen: share \~/.paseo from the start. | Decided |
 | 8 | How do phone notifications reach a GPUI iOS app? | Send them through Apple’s push service with the project’s own key **(guess)**. Paseo’s daemon sends through Expo’s service, which is tied to the Expo app. | Ship without push at first. | Phase 5 |
 
@@ -111,6 +111,7 @@ A port is worth having only where two or more real implementations exist, or whe
 | Daemon, as the client sees it | Rust daemon, TypeScript daemon, recorded session | Phase 4 |
 | Device services: files, clipboard, notifications, secure storage | macOS, Linux, iOS, browser | Phase 4 |
 | Plugin host | Node process | Phase 3 |
+| JavaScript engine for plugin screens | QuickJS-ng in the native apps, the browser’s own engine on the web | Phase 7 |
 
 These stay plain Rust with no port, because each has one correct behavior: agent state rules, timeline ordering, permission decisions, option merging, diff layout and workspace ownership.
 
@@ -212,7 +213,7 @@ Shaded: first versions for daily use.
 | 4. GPUI client on all targets, desktop release | Shared screens running on macOS arm64, Linux arm64 and x86-64, iOS and web: first hosts, workspace list, chat, composer and approvals, then diffs, terminals and settings. The desktop app also starts its own daemon and is released first. | Checks: desktop-ui, speed-budget, and the chat flows of ios-ui and web-ui. Every shared screen builds for all three targets on each change. The same scripted actions run in the original and the port, comparing results, protocol traffic and layout. Keyboard, input methods and screen readers are checked by hand. | The maintainer approves the chat screens before the rest are built, can then do a full day’s work without the Electron app, and can start, follow and approve a task from the iOS and web builds |
 | 5. iOS release | VoiceOver, hardware keyboard shortcuts, file pickers, push notifications, QR pairing, and any patches needed to GPUI’s iOS backend | Check: ios-ui. Release criteria on a real iPhone: VoiceOver, hardware keyboard shortcuts, Japanese input, smooth 120 Hz scrolling of a long chat, a working terminal, waking from background, push notifications. | It meets the criteria over the relay, installs through TestFlight, and replaces the Expo app in the maintainer’s daily use |
 | 6. Web release | GPUI web build served by the daemon; a bridge from GPUI’s accessibility tree to the browser; a single-threaded WebGL2 build, for daemons opened over plain HTTP | Check: web-ui. Release criteria in current Chrome, Safari and Firefox: accessibility first, since a trial build exposed only one unnamed text field to screen readers; then text input, copy and paste, file choice, start time and download size. | It meets the criteria over both HTTPS and plain HTTP, and the daemon serves it in place of the current web app |
-| 7. Breadth | Third-party server plugins; schedules, voice, Hub, outside MCP access, remaining providers | Check: plugin-host. Upstream’s example plugins and a sample of community plugins run unmodified on both daemons. | The chosen plugins behave the same, and unsupported ones fail with a clear message |
+| 7. Breadth | Third-party plugins, with their screens on macOS, Linux and the web; schedules, voice, Hub, outside MCP access, remaining providers | Check: plugin-host. Upstream’s example plugins and a sample of community plugins run unmodified on both daemons. | The chosen plugins behave the same, and unsupported ones fail with a clear message |
 
 iOS and web builds run from the first screen in Phase 4; Phases 5 and 6 are the work to release them. iOS is released before web because its GPUI backend is further along (guess). Phase 4 can begin right after Phase 0, because it can be developed against the existing daemon. With one person directing the work, Phases 1 and 2 should still come first **(guess)**, since provider orchestration is the stated priority.
 

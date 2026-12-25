@@ -12,28 +12,41 @@ use crate::adapters::git::NotDone;
 use crate::connections::Daemon;
 
 /// Does something to the repository of a folder, and then reads its state again.
-pub async fn act<T: Send + 'static>(
+pub async fn act<T: Send + 'static, E: Into<WireError> + Send + 'static>(
     daemon: &Arc<Daemon>,
     folder: &str,
-    action: impl Future<Output = Result<T, NotDone>> + Send + 'static,
+    action: impl Future<Output = Result<T, E>> + Send + 'static,
+) -> Result<T, WireError> {
+    // A folder that Paseo made is not part of a repository around it.
+    let there = daemon.workspaces.absolute(folder);
+    if daemon.workspaces.is_apart(&there) {
+        return Err(NotDone::NoRepository(folder.to_owned()).into());
+    }
+    finish(daemon, folder, action).await
+}
+
+/// Does something that changes what is known about a folder, and then reads its state again.
+pub async fn finish<T: Send + 'static, E: Into<WireError> + Send + 'static>(
+    daemon: &Arc<Daemon>,
+    folder: &str,
+    action: impl Future<Output = Result<T, E>> + Send + 'static,
 ) -> Result<T, WireError> {
     let (daemon, folder) = (Arc::clone(daemon), folder.to_owned());
     // A client that leaves must not stop Git in the middle of its work.
     let work = tokio::spawn(async move {
-        // A folder that Paseo made is not part of a repository around it.
-        if daemon
-            .workspaces
-            .is_apart(&daemon.workspaces.absolute(&folder))
-        {
-            return Err(NotDone::NoRepository(folder));
-        }
-        let done = action.await?;
+        let done = action.await.map_err(Into::into)?;
         daemon.workspaces.read_again(&folder).await;
-        Ok(done)
+        Ok::<_, WireError>(done)
     });
     match work.await {
-        Ok(done) => done.map_err(|error| describe(&error)),
+        Ok(done) => done,
         Err(error) => Err(unknown(&error)),
+    }
+}
+
+impl From<NotDone> for WireError {
+    fn from(error: NotDone) -> Self {
+        describe(&error)
     }
 }
 

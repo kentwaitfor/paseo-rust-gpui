@@ -1,5 +1,7 @@
 //! The branches and the stashes of a repository.
 
+use std::path::Path;
+
 use futures_util::future::join_all;
 use paseo_core::git::{NewName, Refusal, Search, Stash, Suggestion, plain_name};
 
@@ -34,6 +36,12 @@ pub enum NotDone {
     NoBase,
     #[error("No local merge target is recorded for base ref {0}")]
     NoTarget(String),
+    #[error("Unable to determine base branch for PR")]
+    NoRequestBase,
+    #[error("No target branch is recorded for base ref {0}")]
+    NoRequestTarget(String),
+    #[error("Unable to determine head branch for PR")]
+    NoHead,
     #[error("Cannot merge a branch into itself")]
     IntoItself,
     #[error("Merge conflict while merging {0} into {1}")]
@@ -97,7 +105,7 @@ pub(super) async fn check_name(folder: &str, name: &str) -> Result<(), NotDone> 
     }
 }
 
-pub(super) async fn need_repository(folder: &str) -> Result<(), NotDone> {
+pub async fn need_repository(folder: &str) -> Result<(), NotDone> {
     let there = git(folder, &["rev-parse", "--git-dir"]).await;
     let missing = || NotDone::NoRepository(folder.to_owned());
     there.map(drop).ok_or_else(missing)
@@ -139,14 +147,17 @@ async fn apart(folder: &str, branch: &Suggestion) -> Option<(i64, i64)> {
     Some((apart.ahead.into(), apart.behind.into()))
 }
 
-/// Goes to a branch, and says where it was. There must be no unsaved changes.
-pub async fn switch(folder: &str, name: &str) -> Result<Source, NotDone> {
+/// Goes to a branch, and says where it was. There must be no unsaved changes. `all` has the worktrees
+/// that Paseo made.
+pub async fn switch(folder: &str, name: &str, all: &Path) -> Result<Source, NotDone> {
     let found = find(folder, name).await?;
     let found = found.ok_or_else(|| NotDone::NoBranch(name.to_owned()))?;
-    let state = report(folder).await.map_err(|error| NotDone::Unreadable {
-        folder: folder.to_owned(),
-        reason: error.to_string(),
-    })?;
+    let state = report(folder, all)
+        .await
+        .map_err(|error| NotDone::Unreadable {
+            folder: folder.to_owned(),
+            reason: error.to_string(),
+        })?;
     let state = state.ok_or_else(|| NotDone::NoRepository(folder.to_owned()))?;
     if state.dirty {
         return Err(NotDone::NotSaved);
@@ -227,18 +238,29 @@ mod tests {
         let (_base, here) = repository().await;
         let side = Some(Found::OnOrigin("side".into()));
         assert_eq!(find(&here, "origin/side").await.unwrap(), side);
-        assert_eq!(switch(&here, "side").await.unwrap(), Source::Remote);
+        assert_eq!(
+            switch(&here, "side", Path::new("/none")).await.unwrap(),
+            Source::Remote
+        );
         let side = Some(Found::Here("side".into()));
         assert_eq!(find(&here, "side").await.unwrap(), side);
-        assert_eq!(switch(&here, "main").await.unwrap(), Source::Local);
-        let error = async |name| switch(&here, name).await.unwrap_err().to_string();
+        assert_eq!(
+            switch(&here, "main", Path::new("/none")).await.unwrap(),
+            Source::Local
+        );
+        let error = async |name| {
+            switch(&here, name, Path::new("/none"))
+                .await
+                .unwrap_err()
+                .to_string()
+        };
         assert_eq!(error("gone").await, "Branch not found: gone");
         for name in ["@{-1}", "@", "a b", "-b"] {
             assert_eq!(error(name).await, format!("Invalid branch: {name}"));
         }
         std::fs::write(format!("{here}/a"), "b").unwrap();
         assert!(matches!(
-            switch(&here, "side").await,
+            switch(&here, "side", Path::new("/none")).await,
             Err(NotDone::NotSaved)
         ));
     }

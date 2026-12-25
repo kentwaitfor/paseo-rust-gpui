@@ -1,6 +1,7 @@
 //! What the daemon needs from the machine it runs on.
 
 pub mod acp;
+pub mod agent_hooks;
 pub mod antigravity;
 pub mod catalog_file;
 mod child;
@@ -11,6 +12,7 @@ pub mod equipped;
 pub mod files;
 pub mod folder;
 pub mod git;
+pub mod github;
 pub mod icons;
 pub mod identity;
 mod installed;
@@ -21,11 +23,13 @@ pub mod mock;
 pub mod opencode;
 pub mod owner_socket;
 pub mod program;
+pub mod project_command;
 pub mod project_files;
 pub mod registry;
 pub mod service_ports;
 mod shapes;
 mod shrink;
+pub mod ssh;
 pub mod storage;
 pub mod suggest;
 pub mod uploads;

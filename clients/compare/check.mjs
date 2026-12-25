@@ -21,7 +21,7 @@ const run = (command, ...args) => {
   if (status !== 0) throw error ?? new Error(`${command} ended with ${status}`);
 };
 try {
-  for (const about of [[], ["--lists"]]) {
+  for (const about of [[], ["--lists"], ["--files"]]) {
     run("node", "compare/record.mjs", stories, "--stories", "2000", "--seed", values.seed, ...about);
     run("cargo", "test", "--locked", "-p", "paseo-client", "--test", "connection", "new_stories", "--", "--ignored");
   }
