@@ -15,6 +15,7 @@ pub enum Icon {
     ArrowDown,
     ArrowDownUp,
     ArrowLeft,
+    ArrowLeftRight,
     ArrowLeftToLine,
     ArrowRight,
     ArrowRightLeft,
@@ -105,6 +106,7 @@ pub enum Icon {
     Heart,
     HeartPulse,
     Hourglass,
+    House,
     Image,
     Import,
     Inbox,
@@ -219,6 +221,7 @@ impl Icon {
             Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
             Self::ArrowDownUp => include_str!("../assets/icons/arrow-down-up.svg"),
             Self::ArrowLeft => include_str!("../assets/icons/arrow-left.svg"),
+            Self::ArrowLeftRight => include_str!("../assets/icons/arrow-left-right.svg"),
             Self::ArrowRight => include_str!("../assets/icons/arrow-right.svg"),
             Self::ArrowRightLeft => include_str!("../assets/icons/arrow-right-left.svg"),
             Self::ArrowLeftToLine => include_str!("../assets/icons/arrow-left-to-line.svg"),
@@ -311,6 +314,7 @@ impl Icon {
             Self::Heart => include_str!("../assets/icons/heart.svg"),
             Self::HeartPulse => include_str!("../assets/icons/heart-pulse.svg"),
             Self::Hourglass => include_str!("../assets/icons/hourglass.svg"),
+            Self::House => include_str!("../assets/icons/house.svg"),
             Self::Image => include_str!("../assets/icons/image.svg"),
             Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Inbox => include_str!("../assets/icons/inbox.svg"),
@@ -400,20 +404,24 @@ impl Icon {
 
     /// Paseo's lines are thinner than Lucide's own, and a little less so for a finger.
     pub fn draw(self, size: Pixels, sizing: Sizing) -> Svg {
-        let stroke = match sizing {
-            Sizing::Touch => r#"stroke-width="1.75""#,
-            Sizing::Pointer => r#"stroke-width="1.5""#,
-        };
-        self.draw_lines(stroke, size)
+        self.draw_with(
+            match sizing {
+                Sizing::Touch => 1.75,
+                Sizing::Pointer => 1.5,
+            },
+            size,
+        )
     }
 
     /// With the thickest lines that Paseo has, for a small mark on a color.
     pub fn draw_thick(self, size: Pixels) -> Svg {
-        self.draw_lines(r#"stroke-width="3""#, size)
+        self.draw_with(3., size)
     }
 
-    fn draw_lines(self, stroke: &str, size: Pixels) -> Svg {
-        let file = self.file().replace(r#"stroke-width="2""#, stroke);
+    /// With lines as thick as this. An icon of Lucide is 24 wide.
+    pub fn draw_with(self, stroke: f32, size: Pixels) -> Svg {
+        let stroke = format!(r#"stroke-width="{stroke}""#);
+        let file = self.file().replace(r#"stroke-width="2""#, &stroke);
         svg().data(file.as_bytes()).size(size).flex_none()
     }
 }

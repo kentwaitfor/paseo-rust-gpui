@@ -123,7 +123,7 @@ impl Shortcut {
 }
 
 /// Keys that are written already.
-pub(crate) fn badge(keys: impl Into<SharedString>, line: Pixels, theme: &Theme) -> Div {
+pub fn badge(keys: impl Into<SharedString>, line: Pixels, theme: &Theme) -> Div {
     div()
         .px_1()
         .py(px(2.))

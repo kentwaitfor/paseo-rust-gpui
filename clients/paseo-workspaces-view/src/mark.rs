@@ -463,9 +463,11 @@ pub(crate) fn small_badge(
         backdrop.behind(ring.aria_label(label), |mark, color| mark.bg(color), theme)
     };
     let dot = |color: Color| {
-        let dot = corner(px(2.)).size(DOT + px(2.)).rounded_full();
-        let dot = dot.bg(color).border_1().named(names::TAB_BADGE);
-        backdrop.behind(dot, |mark, color| mark.border_color(color), theme)
+        let dot = div().size(DOT).rounded_full().bg(color);
+        // The color would show around a border.
+        let ring = corner(px(2.)).p_px().rounded_full().child(dot);
+        let ring = ring.named(names::TAB_BADGE);
+        backdrop.behind(ring, |mark, color| mark.bg(color), theme)
     };
     Some(match state {
         State::Running => ring(RunningRing::new(color).into_any_element(), "Agent running"),

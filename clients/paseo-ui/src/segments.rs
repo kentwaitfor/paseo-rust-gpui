@@ -10,6 +10,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
 
 const INSET: Pixels = px(2.);
 
@@ -43,6 +44,63 @@ impl Size {
             (Self::Small, Sizing::Touch) => px(32.),
         }
     }
+}
+
+/// A choice with only a label.
+pub struct Pill {
+    pub name: Name,
+    pub label: &'static str,
+    pub is_selected: bool,
+    pub on_choose: Press,
+}
+
+/// Choices without a track around them, each as wide as its label.
+pub fn pills(
+    choices: impl IntoIterator<Item = Pill>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let height = match sizing {
+        Sizing::Pointer => px(28.),
+        Sizing::Touch => px(32.),
+    };
+    let choices = choices.into_iter();
+    div()
+        .h(height)
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(choices.map(|choice| pill(choice, height - INSET * 2., window, cx)))
+}
+
+fn pill(choice: Pill, height: Pixels, window: &Window, cx: &App) -> Control {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    let (hovered, pressed) = (colors.interaction_highlight, colors.surface3);
+    let button = div()
+        .named(choice.name.clone())
+        .role(Role::Button)
+        .aria_label(choice.label)
+        .aria_selected(choice.is_selected)
+        .h(height)
+        .flex_none()
+        // With the border, which nobody sees.
+        .px(px(9.))
+        .flex()
+        .items_center()
+        .rounded(radius::FULL)
+        .text_size(theme.font_sizes.sm)
+        .line_height(lines(window).1)
+        .map(|button| match choice.is_selected {
+            true => button.bg(pressed).text_color(colors.foreground),
+            false => button
+                .text_color(colors.foreground_muted)
+                .hover(move |style| style.bg(hovered))
+                .active(move |style| style.bg(pressed)),
+        })
+        .child(tight(choice.label));
+    Control::new(choice.name, button, Ring::Around(radius::FULL)).on_click(choice.on_choose)
 }
 
 /// They share the width equally.
