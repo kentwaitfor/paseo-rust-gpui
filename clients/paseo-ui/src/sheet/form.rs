@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, KeyBinding,
-    KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
-    Window, actions, canvas, div, px, relative,
+    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyBinding, KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Window, actions, canvas, div, px, relative,
 };
 
-use super::{Gone, Leave, Panel, Stops, header, panel};
+use super::header::{header, search_row};
+use super::{Gone, Leave, Panel, Stops, panel};
 use crate::control::Press;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
@@ -20,6 +21,7 @@ use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
 use crate::slide::{ease, ease_out};
+use crate::text_field::TextField;
 use crate::theme::{ActiveTheme, radius};
 
 actions!(sheet, [CloseSheet]);
@@ -43,6 +45,11 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     const HEIGHT: Option<Pixels> = None;
 
     fn title(&self) -> SharedString;
+
+    /// A field to search in, below the title. It has the keyboard from the start.
+    fn search(&self) -> Option<Entity<TextField>> {
+        None
+    }
 
     /// What scrolls between the title and the footer.
     fn body(
@@ -122,6 +129,9 @@ impl<F: Filling> Form<F> {
         let focus_before = window.focused(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        if let Some(search) = filling.read(cx).search() {
+            window.focus(&search.focus_handle(cx), cx);
+        }
         let [low, high] = F::COVERS;
         let panel = cx.new(|cx| Panel::new(Stops::Two(low, high), cx).comes_back());
         Self {
@@ -250,7 +260,9 @@ impl<F: Filling> Form<F> {
         let sizing = sizing(window, cx);
         let filling = self.filling.read(cx);
         let (title, has_footer) = (filling.title(), filling.has_footer());
-        let header = header(title, Self::press_close(cx), sizing, window, cx);
+        let search = filling.search();
+        let header = header(title, Self::press_close(cx), sizing, window, cx)
+            .children(search.map(|field| search_row(field, window, cx)));
         let (body, footer) = self.filling.update(cx, |filling, cx| {
             let body = filling.body(sizing, window, cx).into_any_element();
             let footer = has_footer.then(|| filling.footer(sizing, window, cx).into_any_element());
