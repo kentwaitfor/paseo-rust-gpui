@@ -32,7 +32,7 @@ impl Screens {
         })
     }
 
-    fn shown_subagent(&self) -> Option<SubagentKey> {
+    pub(crate) fn shown_subagent(&self) -> Option<SubagentKey> {
         match self.shown_tab()? {
             Subject::Subagent(key) => Some(key.clone()),
             Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
@@ -79,7 +79,7 @@ impl Screens {
         cx.subscribe_in(
             &view,
             window,
-            move |screens, _, event, window, cx| match event {
+            move |screens, view, event, window, cx| match event {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 // There is no view of a file yet. The rest is only for the chats of agents.
@@ -89,9 +89,12 @@ impl Screens {
                 | ChatEvent::LoadEnd
                 | ChatEvent::Rewind { .. }
                 | ChatEvent::Fork { .. }
-                | ChatEvent::Search { .. }
                 | ChatEvent::ListPrompts(_)
                 | ChatEvent::Jump(_) => {}
+                // The original asks for a chat that the daemon does not have.
+                ChatEvent::Search { run, .. } => {
+                    view.update(cx, |view, cx| view.found(*run, None, cx));
+                }
                 ChatEvent::OpenPage(url) => cx.open_url(url),
                 ChatEvent::OpenAgent(sender) => screens.open_sender(sender, window, cx),
             },
