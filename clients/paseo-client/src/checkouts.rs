@@ -5,6 +5,7 @@
 //! client may have missed something: after each connection, and after each action.
 
 mod actions;
+pub mod branches;
 mod fetched;
 mod folder;
 mod status;
@@ -111,6 +112,7 @@ type Done = Box<dyn FnOnce(Result<(), Failure>) + Send>;
 pub struct Checkouts {
     known: BTreeMap<Folder, Known>,
     runs: BTreeMap<(Folder, ActionKind), Run>,
+    renewals: Vec<Renewal>,
     questions: HashMap<QuestionId, For>,
     /// What the daemon said of itself, also after the connection is gone.
     server: Option<ServerInfo>,
@@ -167,13 +169,22 @@ struct Run {
     waiting: Vec<Done>,
 }
 
+/// Somebody waits until these parts came again.
+struct Renewal {
+    folder: Folder,
+    parts: Settling,
+    over: Box<dyn FnOnce() + Send>,
+}
+
 enum Step {
     Asked {
         then: Option<Question>,
     },
     /// It went well, and now these parts are asked for again.
-    Settling(BTreeMap<Piece, Patience>),
+    Settling(Settling),
 }
+
+type Settling = BTreeMap<Piece, Patience>;
 
 /// Whether an action goes on waiting for a part if the client starts to ask for it anew. The
 /// original's library lets that happen once, or not at all if the client was asking already.
@@ -323,11 +334,27 @@ impl Checkouts {
     }
 
     /// Asks again for all that somebody watches of a folder, for example after something other
-    /// than an [`Action`] changed it.
-    pub fn renew(&mut self, now: Moment, connection: &mut Connection, path: &str) {
+    /// than an [`Action`] changed it. `over` is called when all of it came, or is dropped when the
+    /// client is closed.
+    pub fn renew(
+        &mut self,
+        now: Moment,
+        connection: &mut Connection,
+        path: &str,
+        over: impl FnOnce() + Send + 'static,
+    ) {
         let folder = Folder::new(path);
         let pieces = self.pieces(&folder);
-        self.renew_parts(now, connection, &folder, &pieces);
+        let parts = self.renew_parts(now, connection, &folder, &pieces);
+        if parts.is_empty() {
+            return over();
+        }
+        let over = Box::new(over);
+        self.renewals.push(Renewal {
+            folder,
+            parts,
+            over,
+        });
     }
 
     /// Does something with a checkout. If the same action runs there already, this waits for that
@@ -547,7 +574,7 @@ impl Checkouts {
         connection: &mut Connection,
         folder: &Folder,
         parts: &[Piece],
-    ) -> BTreeMap<Piece, Patience> {
+    ) -> Settling {
         let mut asked = BTreeMap::new();
         for part in parts.iter().copied() {
             let Some(known) = self.known.get_mut(folder) else {
@@ -843,34 +870,30 @@ impl Checkouts {
             self.timers
                 .set(now, KEPT, Due::Forget(folder.clone(), part));
         }
-        let mut over = vec![];
-        for ((of, kind), run) in &mut self.runs {
-            if let Step::Settling(parts) = &mut run.step
-                && of == folder
-                && parts.remove(&part).is_some()
-                && parts.is_empty()
-            {
-                over.push(*kind);
-            }
-        }
-        for kind in over {
-            self.finish(now, folder.clone(), kind, Ok(()));
-        }
+        self.end_waits(now, folder, |parts| {
+            parts.remove(&part);
+        });
     }
 
     /// The client gives up on a question of this part and asks from the beginning.
     fn started_anew(&mut self, now: Moment, folder: &Folder, part: Piece) {
+        self.end_waits(now, folder, |parts| match parts.get_mut(&part) {
+            Some(patience @ Patience::OnceMore) => *patience = Patience::Gone,
+            Some(Patience::Gone) => {
+                parts.remove(&part);
+            }
+            None => {}
+        });
+    }
+
+    /// Changes what others wait for in a folder. Those with nothing left to wait for go on.
+    fn end_waits(&mut self, now: Moment, folder: &Folder, change: impl Fn(&mut Settling)) {
         let mut over = vec![];
         for ((of, kind), run) in &mut self.runs {
             if let Step::Settling(parts) = &mut run.step
                 && of == folder
-                && let Some(patience) = parts.get_mut(&part)
             {
-                if *patience == Patience::Gone {
-                    parts.remove(&part);
-                } else {
-                    *patience = Patience::Gone;
-                }
+                change(parts);
                 if parts.is_empty() {
                     over.push(*kind);
                 }
@@ -878,6 +901,16 @@ impl Checkouts {
         }
         for kind in over {
             self.finish(now, folder.clone(), kind, Ok(()));
+        }
+        let ended = self.renewals.extract_if(.., |renewal| {
+            if renewal.folder != *folder {
+                return false;
+            }
+            change(&mut renewal.parts);
+            renewal.parts.is_empty()
+        });
+        for renewal in ended {
+            (renewal.over)();
         }
     }
 

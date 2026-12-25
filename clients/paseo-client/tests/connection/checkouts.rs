@@ -143,6 +143,7 @@ struct App {
     requests: Requests,
     views: Vec<(String, Part)>,
     runs: usize,
+    renewals: usize,
     settled: Arc<Mutex<Vec<String>>>,
 }
 
@@ -158,6 +159,7 @@ impl App {
             requests: Requests::default(),
             views: vec![],
             runs: 0,
+            renewals: 0,
             settled: Arc::default(),
         }
     }
@@ -183,9 +185,15 @@ impl App {
                 let (folder, part) = self.views.remove(view);
                 rig.does_with_checkouts(|checkouts, _, now| checkouts.unwatch(now, &folder, part));
             }
-            Act::Renew { folder } => rig.does_with_checkouts(|checkouts, connection, now| {
-                checkouts.renew(now, connection, &folder);
-            }),
+            Act::Renew { folder } => {
+                let (number, settled) = (self.renewals, Arc::clone(&self.settled));
+                self.renewals += 1;
+                rig.does_with_checkouts(|checkouts, connection, now| {
+                    checkouts.renew(now, connection, &folder, move || {
+                        settled.lock().unwrap().push(format!("renewal {number}"));
+                    });
+                });
+            }
             Act::Run { folder, action } => {
                 let (number, settled) = (self.runs, Arc::clone(&self.settled));
                 self.runs += 1;

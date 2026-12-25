@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
+use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Intent, Placement, Progress};
@@ -301,6 +302,74 @@ async fn a_checkout_follows_the_daemon() {
     assert_eq!(checkout.progress().of(ActionKind::Discard), Done::Done);
     let failure = checkout.run(Action::Pull).await.unwrap_err();
     assert_ne!(failure.to_string(), "");
+
+    drop((client, status));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn changes_are_put_aside_for_another_branch() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-branches-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let on_disk = folder.join("a.txt");
+    git(&folder, &["init", "-q", "-b", "main"]);
+    std::fs::write(&on_disk, "one\n").unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "first"]);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(&on_disk, "two\n").unwrap();
+    git(&folder, &["commit", "-q", "-a", "-m", "second"]);
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    let workspace = open_project(&client, &folder).await;
+    let checkout = client.checkout(folder.to_str().unwrap());
+    let mut status = checkout.status();
+    let is_on = |branch: &'static str| {
+        move |status: &CheckoutStatus| {
+            let git = status.git.as_ref();
+            git.is_some_and(|git| git.branch.as_deref() == Some(branch))
+        }
+    };
+    knows(&mut status, is_on("other")).await;
+    let mut branches = checkout.branches().await.unwrap();
+    branches.sort_unstable();
+    assert_eq!(branches, ["main", "other"]);
+    let bases = checkout.bases("mai").await.unwrap();
+    assert_eq!(bases, ["refs/heads/main"]);
+
+    std::fs::write(&on_disk, "three\n").unwrap();
+    // The daemon goes by what it knew of the folder last.
+    let is_dirty = |status: &CheckoutStatus| status.git.as_ref().is_some_and(|git| git.is_dirty);
+    knows(&mut status, is_dirty).await;
+    let refused = checkout.switch("main").await;
+    assert!(
+        matches!(refused, Err(NotSwitched::Uncommitted(_))),
+        "{refused:?}"
+    );
+    checkout.put_aside(Some("other")).await.unwrap();
+    checkout.switch("main").await.unwrap();
+    knows(&mut status, is_on("main")).await;
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "one\n");
+    assert_eq!(checkout.stash_of("main").await.unwrap(), None);
+
+    checkout.switch("other").await.unwrap();
+    let stash = checkout.stash_of("other").await.unwrap();
+    checkout.bring_back(stash.unwrap()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "three\n");
+    let missing = checkout.switch("missing").await;
+    assert!(
+        matches!(missing, Err(NotSwitched::Failed(_))),
+        "{missing:?}"
+    );
+
+    // Only worktrees that Paseo made can have another base.
+    let refused = checkout.set_base(&workspace, "refs/heads/main").await;
+    assert_ne!(refused.unwrap_err().to_string(), "");
 
     drop((client, status));
     std::fs::remove_dir_all(folder).unwrap();
