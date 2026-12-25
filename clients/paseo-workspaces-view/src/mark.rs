@@ -406,8 +406,10 @@ pub(crate) fn tab(
     });
     let icon = icon.draw(size, Sizing::Pointer).text_color(color_of_icon);
     let icon = match backdrop.of {
-        Painter::Switcher | Painter::Panel => icon,
-        _ => icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered)),
+        Painter::Tabs => {
+            icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
+        }
+        Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,
     };
     let place = div().relative().size(size).flex_none();
     place.child(icon).children(badge)

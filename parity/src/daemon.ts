@@ -53,6 +53,8 @@ export interface DaemonOptions {
   env?: Record<string, string>;
   /** Fixed only where the port is visible, as in screenshots. */
   port?: number;
+  /** Listen on all interfaces, not only for this machine. */
+  everywhere?: boolean;
   /** How long a start may take. */
   startLimitMs?: number;
 }
@@ -106,7 +108,7 @@ export class Daemon {
       NODE_ENV: "development",
       PASEO_NODE_ENV: "development",
       PASEO_HOME: path.join(userHome, ".paseo"),
-      PASEO_LISTEN: `127.0.0.1:${this.port}`,
+      PASEO_LISTEN: `${this.#options.everywhere ? "0.0.0.0" : "127.0.0.1"}:${this.port}`,
       PASEO_SERVER_ID: "srv_parity",
       PASEO_RELAY_ENABLED: "0",
       ...SPEECH_OFF,

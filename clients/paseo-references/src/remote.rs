@@ -8,6 +8,16 @@ pub(crate) struct Remote {
     pub(crate) host: String,
     /// Such as "group/project".
     pub(crate) path: String,
+    /// `None` for SSH.
+    pub(crate) web: Option<Web>,
+}
+
+/// How Git gets it over the web.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Web {
+    pub(crate) scheme: &'static str,
+    /// `None` for the usual one.
+    pub(crate) port: Option<u16>,
 }
 
 impl Remote {
@@ -20,15 +30,26 @@ impl Remote {
             let host = plain_host(host);
             let is_whole = !user.is_empty() && !path.contains('\n') && is_host(&host);
             let path = plain_path(path).filter(|_| is_whole)?;
-            return Some(Self { host, path });
+            let web = None;
+            return Some(Self { host, path, web });
         }
         let address = Url::parse(remote).ok()?;
-        if !matches!(address.scheme(), "http" | "https" | "ssh") {
-            return None;
-        }
+        let port = address.port();
+        let web = match address.scheme() {
+            "http" => Some(Web {
+                scheme: "http",
+                port,
+            }),
+            "https" => Some(Web {
+                scheme: "https",
+                port,
+            }),
+            "ssh" => None,
+            _ => return None,
+        };
         let host = plain_host(address.host_str()?);
         let path = plain_path(&unescape(address.path())?)?;
-        (host.starts_with('[') || is_host(&host)).then_some(Self { host, path })
+        (host.starts_with('[') || is_host(&host)).then_some(Self { host, path, web })
     }
 }
 

@@ -33,7 +33,7 @@ fn picture(image: &Image) -> Entry {
 }
 
 /// "MR !3" on GitLab, and "PR #3" everywhere else.
-fn change_request(forge: Option<&str>, number: i64) -> String {
+pub(crate) fn change_request(forge: Option<&str>, number: i64) -> String {
     match forge {
         Some("gitlab") => format!("MR !{number}"),
         _ => format!("PR #{number}"),

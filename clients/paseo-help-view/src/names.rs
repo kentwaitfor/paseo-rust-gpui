@@ -10,6 +10,9 @@ pub const DISCORD: Name = Name::new("sidebar-help-discord");
 pub const ISSUE: Name = Name::new("sidebar-help-github");
 pub const APP_VERSION: Name = Name::new("sidebar-help-version");
 
+/// With what finds no room in the footer.
+pub const REST_MENU: Name = Name::new("sidebar-footer-overflow-menu");
+
 pub const MORE_MENU: Name = Name::new("sidebar-more-sheet");
 pub const ARCHIVED: Name = Name::new("sidebar-more-archived");
 

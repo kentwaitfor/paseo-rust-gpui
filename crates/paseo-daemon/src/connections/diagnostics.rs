@@ -15,6 +15,7 @@ use paseo_protocol::{
 use super::Daemon;
 use super::outbox::Outbox;
 use super::server_info::PASEO_VERSION;
+use super::watching;
 use crate::adapters::machine;
 
 const LOG_LINES: usize = 80;
@@ -40,14 +41,14 @@ pub async fn answer(daemon: &Daemon, request: DiagnosticsRequest, outbox: &Outbo
                 ("Daemon version", PASEO_VERSION.into()),
             ],
         ),
-        section("Session observations", observations(outbox)),
+        section("Session observations", observations(daemon, outbox).await),
         section("Daemon process", process),
         section("Runtime config", runtime(daemon)),
         section("System", system),
         section("Disk", disk),
         section("Agents", agents(daemon).await),
         section("Workspaces", workspaces(daemon).await),
-        section("Providers", providers(daemon)),
+        section("Providers", providers(daemon).await),
         section("Connections", connections(daemon)),
         section("Tools", tools.into()),
     ];
@@ -100,16 +101,17 @@ fn section(title: &str, entries: Entries) -> String {
     title.to_owned() + &lines.collect::<String>()
 }
 
-/// Of the connection that asks. The daemon does not watch repositories or forges yet.
-fn observations(outbox: &Outbox) -> Entries {
+/// Of the connection that asks.
+async fn observations(daemon: &Daemon, outbox: &Outbox) -> Entries {
     let (subscriptions, kinds) = outbox.followed();
     let (lists, shown) = outbox.followed_terminals();
+    let (folders, forges) = watching::observed(daemon, outbox).await;
     vec![
         ("Registrations", subscriptions.to_string()),
         ("Source registrations", subscriptions.to_string()),
         ("Producer listeners", kinds.to_string()),
-        ("Git observations", "0".into()),
-        ("Forge observations", "0".into()),
+        ("Git observations", folders.to_string()),
+        ("Forge observations", forges.to_string()),
         ("Terminal directories", lists.to_string()),
         ("Terminal output", shown.to_string()),
     ]
@@ -189,15 +191,19 @@ async fn workspaces(daemon: &Daemon) -> Entries {
     ]
 }
 
-fn providers(daemon: &Daemon) -> Entries {
-    let providers = daemon.agents.providers();
-    let off = providers.iter().filter(|(_, one)| one.about().disabled);
-    let off: Vec<_> = off.map(|(id, _)| id.as_str()).collect();
-    let names: Vec<_> = providers.keys().map(String::as_str).collect();
+async fn providers(daemon: &Daemon) -> Entries {
+    let catalogs = daemon.agents.catalogs();
+    let all = daemon.installations.present(catalogs, false).await;
+    let missing = all.iter().filter_map(|found| match &found.is_there {
+        Ok(true) => None,
+        Ok(false) => Some(found.provider.clone()),
+        Err(error) => Some(format!("{} ({error})", found.provider)),
+    });
+    let missing: Vec<_> = missing.collect();
     vec![
-        ("Total", providers.len().to_string()),
-        ("Names", listed(&names)),
-        ("Turned off", listed(&off)),
+        ("Total", all.len().to_string()),
+        ("Available", (all.len() - missing.len()).to_string()),
+        ("Unavailable", listed(&missing)),
     ]
 }
 

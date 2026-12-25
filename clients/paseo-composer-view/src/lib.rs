@@ -4,6 +4,7 @@
 //! came of that. What happens with a message is decided in `paseo-composer`.
 
 mod attach;
+mod completion;
 mod controls;
 mod disc;
 mod message_box;
@@ -15,6 +16,8 @@ mod sizes;
 mod waiting;
 
 pub use attach::Wanted;
+pub use completion::{Commands, Offers};
+pub use controls::ProfileAct;
 pub use message_box::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 pub use references::{ReferenceEvent, References, Repository};
 pub use sizes::BESIDE_BOX;

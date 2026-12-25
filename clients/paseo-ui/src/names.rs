@@ -79,6 +79,7 @@ pub const SIDEBAR_HOSTS: Name = Name::new("sidebar-hosts-trigger");
 pub const SIDEBAR_SCHEDULES: Name = Name::new("sidebar-schedules");
 pub const SIDEBAR_ARCHIVED: Name = Name::new("sidebar-archived");
 pub const SIDEBAR_HELP: Name = Name::new("sidebar-help");
+pub const SIDEBAR_FOOTER_OVERFLOW: Name = Name::new("sidebar-footer-overflow");
 pub const SIDEBAR_SETTINGS: Name = Name::new("sidebar-settings");
 pub const SIDEBAR_MORE: Name = Name::new("sidebar-more");
 pub const SIDEBAR_FLOATING_BAR: Name = Name::new("sidebar-floating-bar");

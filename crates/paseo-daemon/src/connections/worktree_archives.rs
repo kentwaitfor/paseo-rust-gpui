@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use paseo_protocol::{
     CheckoutDiffGetResponsePayloadError as CheckoutError,
     CheckoutDiffGetResponsePayloadErrorCode as ErrorCode, PaseoWorktreeArchiveRequest,
@@ -152,6 +153,8 @@ async fn all_there(
             return Err(NotAway::Blocked(warnings));
         }
     }
+    // Their commands must not write to a folder that is being deleted.
+    join_all(ids.iter().map(|id| workspaces.setups.stop(id))).await;
     let at = now();
     workspaces.show_archiving(&ids, Some(&at));
     let archived = async {

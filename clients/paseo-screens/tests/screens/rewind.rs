@@ -13,7 +13,8 @@ use serde_json::json;
 
 use super::{App, WIDE, agent, from, kept, row};
 
-const ROW: &str = "row";
+pub(crate) const ROW: &str = "row";
+pub(crate) const FRAME: Duration = Duration::from_millis(16);
 
 /// A chat with a message that came with a picture and a file, and an agent that can go back.
 fn open_rewindable() -> App {
@@ -39,9 +40,9 @@ fn open_rewindable() -> App {
     app
 }
 
-/// Fills the chat with `a` with this alone.
-pub(crate) fn show_row(app: &mut App, content: Content) {
-    let said = Row {
+/// The first row of a chat.
+pub(crate) fn said(content: Content) -> Row {
+    Row {
         id: ROW.into(),
         position: Some(Position {
             epoch: "epoch".into(),
@@ -52,18 +53,22 @@ pub(crate) fn show_row(app: &mut App, content: Content) {
         time: Time(0),
         metrics: vec![],
         content,
-    };
+    }
+}
+
+/// Fills the chat with `a` with this alone.
+pub(crate) fn show_row(app: &mut App, content: Content) {
     let mut open = OpenChat::default();
     open.is_synced = true;
-    open.chat.rows.settled = [Arc::new(said)].into_iter().collect();
+    open.chat.rows.settled = [Arc::new(said(content))].into_iter().collect();
     app.follow_open("a", Status::Ready, open);
-    app.driver.wait(Duration::from_millis(16));
+    app.driver.wait(FRAME);
 }
 
 fn rewind(app: &mut App, with: &Name) {
     app.driver.click(&chat::rewind(ROW));
     app.driver.click(with);
-    app.driver.wait(Duration::from_millis(16));
+    app.driver.wait(FRAME);
 }
 
 #[test]

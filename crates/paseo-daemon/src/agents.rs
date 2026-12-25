@@ -132,6 +132,8 @@ pub enum AgentError {
         "Cannot {action} agent {agent} because its active run cancellation was not acknowledged"
     )]
     StillRunning { agent: String, action: &'static str },
+    #[error("Agent {0} run was canceled before its turn started; its prompt was not delivered")]
+    NotDelivered(String),
     #[error(
         "toolPolicy preapproval '{server}.{tool}' requires MCP server '{server}' in the same agent request"
     )]
@@ -550,8 +552,10 @@ impl Agents {
             workspace: plan.workspace_id.clone(),
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
+            variables: plan.variables.clone(),
             title: plan.title.clone(),
             resume,
+            waiting: vec![],
             passing: false,
         };
         let Opened {
@@ -804,7 +808,7 @@ impl Agents {
 
     /// Stops the running turn, if there is one.
     pub async fn cancel(&self, id: &str) -> Result<(), AgentError> {
-        self.find(id).await?.cancel("stop").await
+        self.find(id).await?.cancel().await
     }
 
     /// Goes back to before a message. `by` is the client that asked for it.
@@ -1415,7 +1419,7 @@ mod tests {
             &'a self,
             request: &'a str,
             answer: &'a Answer,
-        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
             Box::pin(async move {
                 if request != "fine" {
                     return Err(ProviderError("refused".into()));
@@ -1427,7 +1431,7 @@ mod tests {
                 };
                 let turn = String::new();
                 sender.send(Event { turn, what }).await.unwrap();
-                Ok(())
+                Ok(None)
             })
         }
 

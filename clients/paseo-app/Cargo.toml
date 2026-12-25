@@ -12,6 +12,7 @@ gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 jiff = { version = "0.2.46", features = ["js"] }
 paseo-client = { path = "../paseo-client" }
+paseo-composer = { path = "../paseo-composer" }
 paseo-diagnostics = { path = "../paseo-diagnostics" }
 paseo-help-view = { path = "../paseo-help-view" }
 paseo-hosts = { path = "../paseo-hosts" }
@@ -38,3 +39,16 @@ web-sys = { version = "0.3", features = ["Location", "MediaQueryList", "Navigato
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform_ios = "=0.3.0"
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["UIAccessibility"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", default-features = false }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibility", "NSApplication", "NSResponder", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSDictionary", "NSString", "NSUserDefaults", "NSValue"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }

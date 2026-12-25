@@ -147,3 +147,22 @@ fn a_host_or_a_way_is_added() {
     person.click(&names::ADD_ROUTE);
     assert_eq!(person.take(), [HostChange::Add, HostChange::Add]);
 }
+
+#[test]
+fn a_new_host_shows_its_page() {
+    let id = &known()[0].id;
+    for (window, back) in [(WIDE, names::HOST_BACK), (PHONE, names::BACK)] {
+        let mut person = Person::at_hosts(window);
+        let screen = person.app.screen.clone();
+        // It can also be added from the list beside another page.
+        person.driver.update(|_, cx| {
+            screen.update(cx, |screen, cx| {
+                screen.open(Page::App(AppPage::Appearance), cx);
+                screen.show_host(id.clone(), cx);
+            });
+        });
+        assert!(person.has(&names::HOST_PAGE));
+        person.click(&back);
+        assert!(person.has(&names::HOSTS_CARD));
+    }
+}
