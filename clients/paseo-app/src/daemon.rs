@@ -36,10 +36,13 @@ use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
     Waited, Withdrawn,
 };
-use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Way};
+use paseo_settings_view::{
+    Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Updates, Way,
+};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
+use paseo_workspaces::adding;
 
 use crate::host_config::settings as host_settings;
 use crate::hosts::Hosts;
@@ -102,8 +105,8 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 }
 
 /// The daemon as the screens see it.
-struct Connected {
-    client: Client,
+pub(crate) struct Connected {
+    pub(crate) client: Client,
     viewer: Viewer,
     cx: AsyncWindowContext,
     /// They come right after this.
@@ -176,7 +179,7 @@ impl Connected {
 }
 
 /// The screens and the task that follows the queue both need the same one.
-struct Shared(Rc<Connected>);
+pub(crate) struct Shared(Rc<Connected>);
 
 impl std::ops::Deref for Shared {
     type Target = Connected;
@@ -464,18 +467,26 @@ fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Opt
     })
 }
 
+/// Whether the app can look at the daemon's folders by itself.
+fn is_near(connection: &Direct) -> bool {
+    let is_desktop = cfg!(not(any(target_family = "wasm", target_os = "ios")));
+    is_desktop && connection.endpoint.is_loopback()
+}
+
 /// The time zone is asked for each time, because people travel.
 fn now(_: &App) -> Zoned {
     Zoned::now()
 }
 
-fn told(client: &Client, directory: directory::Shown) -> Told {
+/// `is_near` if the daemon is on this machine.
+fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
     let status = client.status();
     let server = status.server.as_ref();
     let can = |feature| server.is_some_and(|server| server.can(feature));
     Told {
         host: server.map(|server| server.server_id.clone()),
         is_connected: status.state == State::Connected,
+        name: server.and_then(|server| server.hostname.clone()),
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
@@ -486,6 +497,13 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
             owns_sizes: can("terminal-size-ownership"),
             owns_colors: can("terminal-palette-ownership"),
         },
+        projects: adding::Abilities {
+            adds: can("projectAdd") && can("stableProjectIdentity"),
+            browses: is_near,
+            clones: can("projectGithubClone"),
+            searches_repositories: can("workspaceGithubRepositorySearch"),
+            creates_folders: can("projectCreateDirectory"),
+        },
         directory,
     }
 }
@@ -495,6 +513,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
 fn show_screens(
     shell: &Entity<Shell>,
     client: &Client,
+    is_near: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> [Task<()>; 3] {
@@ -517,7 +536,7 @@ fn show_screens(
     let mut directory = client.directory();
     let directories = window.spawn(cx, async move |cx| {
         while let Some(shown) = directory.changed().await {
-            let told = told(&own, shown);
+            let told = told(&own, is_near, shown);
             // There may be no window any more.
             let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
         }
@@ -530,7 +549,7 @@ fn show_screens(
         let mut has_changed = true;
         loop {
             if has_changed {
-                let told = told(&own, directory.shown());
+                let told = told(&own, is_near, directory.shown());
                 let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
             }
             let Some(news) = news.recv().await else {
@@ -607,7 +626,8 @@ pub(crate) fn connect(
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
-            Asked::OpenSettings | Asked::ToggleSettings => {}
+            // The screens or the settings hear it.
+            Asked::AddProject | Asked::OpenSettings | Asked::ToggleSettings => {}
         })
         .detach();
 }
@@ -951,7 +971,10 @@ impl Daemons {
         let (Some(link), Some(shell)) = (self.links.get(&id), self.shell.upgrade()) else {
             return;
         };
-        self.shown = Some((id, show_screens(&shell, &link.client, window, cx)));
+        self.shown = Some((
+            id,
+            show_screens(&shell, &link.client, is_near(&link.connection), window, cx),
+        ));
         shell.update(cx, |shell, cx| shell.start(cx));
         self.tell_settings(cx);
     }
@@ -1106,13 +1129,37 @@ fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
 fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
     let status = client.status();
     let server = status.server.as_ref();
+    let has = |feature| server.is_some_and(|server| server.can(feature));
+    let managed = server.and_then(|server| server.all.get("desktopManaged"));
+    let is_managed = managed.and_then(serde_json::Value::as_bool) == Some(true);
+    let version = server.and_then(|server| server.version.as_deref());
+    let updates = match version {
+        Some(version) if is_other_version(version) && is_managed => Updates::ByDesktopApp,
+        Some(version) if is_other_version(version) && has("daemonSelfUpdate") => Updates::ByItself,
+        _ => Updates::No,
+    };
     Host {
+        id: known.server_id().clone(),
         label: known.label().to_owned().into(),
         machine: known.appearance().machine_or(machine(&status)),
         reach: reach_of(&status.state),
-        has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
-        has_skills: server.is_some_and(|server| server.can("skillManagement")),
+        has_mcp_server: has("mcpServer"),
+        has_skills: has("skillManagement"),
+        keeps_terminals: has("terminalsSurviveRestart"),
+        updates,
     }
+}
+
+/// Whether a daemon is of another version of Paseo than the one this app follows. What stands
+/// after it, as in `0.22.4-alpha.1`, only counts the steps of the port.
+fn is_other_version(daemon: &str) -> bool {
+    fn followed(version: &str) -> &str {
+        let version = version.trim();
+        let version = version.strip_prefix(['v', 'V']).unwrap_or(version);
+        version.split('-').next().unwrap_or(version)
+    }
+    let daemon = followed(daemon);
+    !daemon.is_empty() && daemon != followed(env!("CARGO_PKG_VERSION"))
 }
 
 /// Why a daemon could not be added.

@@ -216,6 +216,7 @@ impl AddHost {
             icon: Some(Icon::Form),
             is_selected: mode == Mode::Form,
             why_not,
+            tooltip: None,
             is_disabled: false,
             on_choose: choose(Mode::Form),
         };
@@ -225,6 +226,7 @@ impl AddHost {
             icon: Some(Icon::Chain),
             is_selected: mode == Mode::Uri,
             why_not: None,
+            tooltip: None,
             is_disabled: false,
             on_choose: choose(Mode::Uri),
         };

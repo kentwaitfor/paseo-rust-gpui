@@ -14,6 +14,7 @@ const AMBER: Color = Color::hex(0xf59e0b);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    Success,
     Warning,
     Error,
 }
@@ -62,6 +63,7 @@ impl Alert {
     pub fn draw(self, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = cx.theme();
         let (color, glyph) = match self.kind {
+            Kind::Success => (theme.colors.signals.status_success, Icon::CircleCheck),
             Kind::Warning => (AMBER, Icon::TriangleAlert),
             Kind::Error => (theme.colors.destructive, Icon::CircleX),
         };
@@ -101,7 +103,10 @@ impl Alert {
             })
             .rounded(radius::XL2)
             .border_1()
-            .border_color(color.alpha(0.5))
+            .border_color(match self.kind {
+                Kind::Success => theme.colors.border,
+                Kind::Warning | Kind::Error => color.alpha(0.5),
+            })
             .flex()
             .flex_col()
             .gap(px(2.))

@@ -3,6 +3,7 @@
 
 mod branches;
 mod changes;
+mod commands;
 mod commits;
 mod config;
 mod fetching;
@@ -19,11 +20,13 @@ mod push;
 mod refs;
 mod stashes;
 mod status;
+mod turns;
 pub mod wording;
 mod worktrees;
 
 pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
 pub use changes::{Entry, NotCounted};
+pub use commands::reaches_out;
 pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
 pub use fetching::{Fetched, Fetching, Next};
@@ -42,6 +45,7 @@ pub use refs::{
 };
 pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
+pub use turns::{Limits, Turn, Turns, Urgency};
 pub use worktrees::Worktree;
 
 const HEADS: &str = "refs/heads/";

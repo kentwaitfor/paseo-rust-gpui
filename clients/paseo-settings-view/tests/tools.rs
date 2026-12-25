@@ -48,6 +48,7 @@ impl Person {
         let settings = HostSettings {
             tools: Tools::new(true, has_groups, |_| None),
             system_prompt: "Be brief.".into(),
+            ..HostSettings::default()
         };
         let screen = self.app.screen.clone();
         self.driver.update(|_, cx| {

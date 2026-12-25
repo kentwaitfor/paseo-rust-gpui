@@ -275,6 +275,31 @@ fn the_mouse_shows_when_a_turn_ended() {
 }
 
 #[test]
+fn a_turn_tells_what_the_provider_counted() {
+    let stats = |turn| names::turn_stats(turn);
+    let mut rows = turns(1..3);
+    rows[1].metrics = serde_json::from_value(json!([
+        { "label": "Tokens", "value": "1,234" },
+        { "label": "Cache", "value": "91%", "tone": "ok" },
+    ]))
+    .expect("metrics");
+    let mut chat = Chat::open(DESKTOP, feed(rows));
+    let heard = chat.driver.heard(&stats("row-3")).expect("a button");
+    assert_eq!(heard.label.as_deref(), Some("Turn stats"));
+    assert!(!chat.has(&stats("row-5")));
+
+    let button = chat.place(&stats("row-3"));
+    let copy = chat.place(&names::copy_turn("row-3"));
+    assert_eq!(button.size, copy.size);
+    assert_eq!(button.left() - copy.right(), px(8.));
+    chat.driver.hover(&stats("row-3"));
+    let details = chat.place(&names::TURN_STATS);
+    assert_eq!(details.left(), button.left());
+    assert_eq!(button.top() - details.bottom(), px(8.));
+    assert_eq!(details.size.width, px(220.));
+}
+
+#[test]
 fn copying_puts_the_text_on_the_clipboard() {
     let mut chat = Chat::open(DESKTOP, feed(turns(1..2)));
     let question = chat.place(&question(1)).center();
@@ -673,6 +698,24 @@ fn attachments_count_for_a_long_prompt() {
     assert!(after > before);
     // The button is there as well.
     assert!(after > chat.place(&plain).size.height + px(36.));
+}
+
+#[test]
+fn a_picture_in_a_reply_can_be_written_out() {
+    // One of a single pixel, which is shown as it is, and one that is broken.
+    let pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    for (code, expected) in [(pixel, vec!["a picture"]), ("iVBORw0", vec![])] {
+        let text = format!("Look:\n\n![A pixel](data:image/png;base64,{code})");
+        let mut chat = Chat::open(
+            DESKTOP,
+            feed(vec![prompt(1, 1, "Draw"), reply(2, 1, &text)]),
+        );
+        chat.settle();
+        let place = chat.place(&names::reply("row-2"));
+        let on_it = point(px(0.5), place.size.height - px(10.));
+        chat.driver.click_at(place.origin + on_it);
+        assert_eq!(*chat.files.borrow(), expected);
+    }
 }
 
 #[test]

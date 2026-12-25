@@ -74,6 +74,24 @@ pub fn field(
     frame(name, field, state, sizing, window, cx).child(text)
 }
 
+/// Like [`field`], with a small picture before the text.
+pub fn field_with_icon(
+    name: Name,
+    drawing: Icon,
+    field: &Entity<TextField>,
+    state: State,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let drawing = drawing.draw(icon::MD, sizing).flex_none();
+    let text = div().flex_1().min_w_0().child(field.clone());
+    frame(name, field, state, sizing, window, cx)
+        .gap_2()
+        .child(drawing.text_color(cx.theme().colors.foreground_muted))
+        .child(text)
+}
+
 /// Like [`field`], for several lines.
 pub fn area(
     name: Name,
@@ -130,6 +148,19 @@ pub fn area_in_card(
             }
         })
         .child(field.clone())
+}
+
+/// More about a field, below it, while nothing is wrong with it.
+pub fn hint(name: Name, text: &'static str, cx: &App) -> gpui::Div {
+    let theme = cx.theme();
+    let size = theme.font_sizes.sm;
+    let text = div()
+        .named(name)
+        .text_size(size)
+        .line_height((size * 1.4).round())
+        .text_color(theme.colors.foreground_muted)
+        .child(text);
+    div().child(text)
 }
 
 /// A field under what it is for, and what is wrong with it.

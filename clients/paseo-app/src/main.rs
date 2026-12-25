@@ -1,7 +1,9 @@
 //! The app for macOS, Linux, iOS and browsers.
 
+mod adding;
 mod daemon;
 mod host_config;
+mod host_lifecycle;
 mod hosts;
 mod project_config;
 mod settings;
