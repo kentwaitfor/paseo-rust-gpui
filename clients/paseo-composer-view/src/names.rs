@@ -24,6 +24,12 @@ pub const MODEL_LIST: Name = Name::new("model-picker");
 pub const MODEL_SEARCH: Name = Name::new("model-search-input");
 pub const MODEL_RAIL: Name = Name::new("model-picker-rail");
 pub const MODEL_ROWS: Name = Name::new("model-picker-model-list");
+pub const RAIL_PROFILES: Name = Name::new("model-picker-rail-profiles");
+pub const EDIT_PROFILES: Name = Name::new("model-profiles-edit");
+pub const CREATE_PROFILE: Name = Name::new("model-profiles-empty");
+pub const PROFILES_CARD: Name = Name::new("agent-controls-profiles-card");
+pub const PROFILES_HEADER: Name = Name::new("agent-controls-profiles");
+pub const PROFILES_LIST: Name = Name::new("agent-controls-profiles-list");
 pub const NO_MODELS_FOUND: Name = Name::new("model-search-empty");
 pub const SHEET: Name = Name::new("agent-controls-model-sheet");
 pub const GATHERED: Name = Name::new("agent-features-sheet");
@@ -56,6 +62,19 @@ pub const OPTION_CHOICES: Name = Name::new("agent-feature-list");
 pub const QUEUE: Name = Name::new("composer-queue");
 pub const QUEUE_RETRY: Name = Name::new("composer-queue-retry");
 
+/// The list of commands or files.
+pub const COMPLETION: Name = Name::new("composer-autocomplete-popover");
+pub const COMPLETION_LOADING: Name = Name::new("composer-autocomplete-loading");
+pub const COMPLETION_ERROR: Name = Name::new("composer-autocomplete-error");
+// Not in Paseo, where they have no names.
+pub const COMPLETION_SPINNER: Name = Name::new("composer-autocomplete-spinner");
+pub const COMPLETION_RETRY: Name = Name::new("composer-autocomplete-retry");
+
+/// An entry of that list, by what it says. It has no name in Paseo.
+pub fn completion(label: &str) -> Name {
+    Name::of("composer-autocomplete-row", label)
+}
+
 pub fn option(key: &str) -> Name {
     Name::of("agent-feature", key)
 }
@@ -80,6 +99,15 @@ pub fn model(provider: &str, id: &str) -> Name {
 
 pub fn model_fold(provider: &str) -> Name {
     Name::of("model-fold", provider)
+}
+
+pub fn profile(id: &str) -> Name {
+    Name::of("model-profile-row", id)
+}
+
+/// A button of a model for its profiles.
+pub fn model_profile(kind: &str, provider: &str, id: &str) -> Name {
+    Name::of(kind, format!("{provider}-{id}"))
 }
 
 pub fn waiting(id: &str) -> Name {

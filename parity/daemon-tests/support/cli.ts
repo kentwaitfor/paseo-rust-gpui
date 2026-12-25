@@ -33,14 +33,14 @@ export function runPaseoCli({ daemon, args, cwd }: CliOptions): Promise<CliResul
 /** For commands that start and stop the daemon of a folder themselves, with `PASEO_HOME` in `env`. */
 export async function runLocalPaseo(
   args: string[],
-  env: Record<string, string>,
-  cwd?: string,
+  env: NodeJS.ProcessEnv = {},
+  cwd = userHome(),
 ): Promise<CliResult> {
   if (process.env.PARITY_DAEMON && args[0] === "daemon" && args[1] === "start") return startLocalDaemon(env);
   return run(args, local(env), cwd, 60_000);
 }
 
-function local(env: Record<string, string>): NodeJS.ProcessEnv {
+function local(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {
     ...withoutPaseo(process.env),
     // No provider program is in these folders, so the daemon finds none.
@@ -63,10 +63,11 @@ function userHome(): string {
 
 /** What `paseo daemon start` does, with the daemon under test. */
 export async function startLocalDaemon(
-  env: Record<string, string>,
+  env: NodeJS.ProcessEnv,
   { command, args } = daemonUnderTest(),
 ): Promise<CliResult> {
   const home = env.PASEO_HOME;
+  if (!home) throw new Error("The daemon needs a folder of its own");
   const all = local(env);
   refuseRealOnes(all);
   refuseWithoutAddress(all);
@@ -80,7 +81,7 @@ export async function startLocalDaemon(
   return { exitCode: child.exitCode ?? 1, stdout: "", stderr: "the daemon did not get ready" };
 }
 
-function withoutPaseo(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function withoutPaseo(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("PASEO_")));
 }
 

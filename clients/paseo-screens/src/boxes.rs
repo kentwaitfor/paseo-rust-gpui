@@ -31,6 +31,7 @@ use paseo_ui::toast::{self, Toast};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
+use crate::offers::Known;
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
@@ -45,6 +46,8 @@ pub(crate) struct Boxes {
     /// By the agents. What is written stays while the user is elsewhere.
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
+    /// The commands that they offer, by the agents too.
+    pub(crate) commands: BTreeMap<String, Known>,
     _save: Option<Task<()>>,
     /// The other providers that agents go on with. They stay for as long as the app runs.
     switching: BTreeMap<String, Switching>,
@@ -61,6 +64,7 @@ impl Boxes {
         Self {
             all: BTreeMap::new(),
             drafts: Drafts::read(storage.read(Drafts::NAME).as_deref()),
+            commands: BTreeMap::new(),
             _save: None,
             switching: BTreeMap::new(),
             queue: None,
@@ -75,6 +79,11 @@ impl Boxes {
 
     pub(crate) fn keep(&mut self, agents: &BTreeSet<String>) {
         self.all.retain(|agent, _| agents.contains(agent));
+        self.commands.retain(|agent, _| agents.contains(agent));
+    }
+
+    pub(crate) fn switching(&mut self, agent: &str) -> &mut Switching {
+        self.switching.entry(agent.to_owned()).or_default()
     }
 }
 
@@ -86,7 +95,7 @@ struct Titles<'a> {
 
 /// What is to do once the box heard what the daemon said.
 #[derive(Default)]
-struct After {
+pub(crate) struct After {
     /// The chat goes to its end, where a message has come.
     came: bool,
     /// The next message goes on with this provider.
@@ -122,7 +131,7 @@ impl Screens {
     }
 
     /// Shows what is new in the box, if it is to see.
-    fn refresh_box(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_box(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_agent().filter(|shown| shown == agent);
         let loaded = shown.and_then(|agent| self.loaded.get(&agent)?.open.clone());
         if let Some(chat) = loaded {
@@ -149,7 +158,7 @@ impl Screens {
     }
 
     /// The providers for this agent. `None` until they came.
-    fn providers_of(&self, agent: &str) -> Option<&[ProviderSnapshotEntry]> {
+    pub(crate) fn providers_of(&self, agent: &str) -> Option<&[ProviderSnapshotEntry]> {
         let folder = &self.agent(agent)?.said.cwd;
         self.providers.get(folder).map(|all| &**all)
     }
@@ -205,11 +214,11 @@ impl Screens {
         let agent = &self.agent(id)?.said;
         let providers = self.providers_of(id);
         if let Some(staged) = self.switching(id).and_then(|own| own.staged(agent)) {
-            return Some(Controls::staged(staged, providers));
+            return Some(self.with_profiles(Controls::staged(staged, providers)));
         }
         let agent = self.told.directory.wanted.of(agent);
         let can_switch = self.told.switches_providers;
-        Some(Controls::of(&agent, providers, can_switch))
+        Some(self.with_profiles(Controls::of(&agent, providers, can_switch)))
     }
 
     fn box_feed(&self, id: &str, chat: &OpenChat) -> Feed {
@@ -247,6 +256,7 @@ impl Screens {
             queue: queue.unwrap_or_default(),
             switch,
             sent: Rc::from(sent(rows)),
+            offers: self.offers(id),
         }
     }
 
@@ -260,6 +270,8 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.follow_switching(agent, window, cx);
+        let has_come = self.boxes.greeted.as_deref() != Some(agent);
+        self.follow_commands(agent, has_come, window, cx);
         let feed = self.box_feed(agent, chat);
         let own = if let Some(own) = self.boxes.all.get(agent) {
             own.update(cx, |own, cx| own.show(feed, cx));
@@ -281,7 +293,7 @@ impl Screens {
             self.boxes.all.insert(agent.to_owned(), own.clone());
             own
         };
-        if self.boxes.greeted.as_deref() != Some(agent) {
+        if has_come {
             self.boxes.greeted = Some(agent.to_owned());
             if !is_compact(window) && !Pointer::of(cx).is_finger() {
                 own.update(cx, |own, cx| own.focus(window, cx));
@@ -440,6 +452,11 @@ impl Screens {
                 );
             }
             BoxEvent::RetryQueue => self.daemon.retry_queue(agent),
+            BoxEvent::SearchFiles(query) => self.search_files(agent, query, window, cx),
+            BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
+            // The boxes do not offer these yet.
+            BoxEvent::Run(_) => {}
+            BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
     }
 
@@ -469,7 +486,7 @@ impl Screens {
         self.refresh_box(agent, window, cx);
     }
 
-    fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
+    pub(crate) fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
         let answer = self.daemon.choose(agent, choice);
         self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
             let toast = match result {
@@ -535,7 +552,7 @@ impl Screens {
     }
 
     /// Lets `take` tell the box what the daemon said.
-    fn answer<T: 'static>(
+    pub(crate) fn answer<T: 'static>(
         &self,
         agent: &str,
         answer: Answer<T>,

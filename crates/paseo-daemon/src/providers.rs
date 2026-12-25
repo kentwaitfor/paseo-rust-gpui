@@ -500,6 +500,11 @@ pub trait Handle: Send + Sync {
         Box::pin(async { Err(ProviderError("Background work cannot be stopped".into())) })
     }
 
+    /// The requests that wait for the user although no turn runs, as after a restart.
+    fn waiting(&self) -> Vec<Request> {
+        vec![]
+    }
+
     /// Whether nothing goes on in the provider's program that ends with it. An error if nobody
     /// knows.
     fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {

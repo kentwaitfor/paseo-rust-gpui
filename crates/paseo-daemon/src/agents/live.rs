@@ -359,6 +359,9 @@ impl Live {
         } else {
             state.agent.reopen(session, &now());
             state.publish_agent();
+            for request in handle.waiting() {
+                state.agent.ask(request, &now());
+            }
             state.agent.ready(&now());
             state.publish_agent();
         }
@@ -1592,7 +1595,7 @@ impl Live {
         answer: &Answer,
     ) -> Result<(), AgentError> {
         let mut changed = self.changed.subscribe();
-        self.open_for_plan(request).await?;
+        self.open_for_answer(request).await?;
         {
             let mut state = self.state.lock().await;
             if state.answering.contains_key(request) {
@@ -1607,7 +1610,8 @@ impl Live {
             state.answering.insert(request.into(), asked);
         }
         // Clients hear about the answer with the provider's own event.
-        let passed = match self.handle() {
+        let handle = self.handle();
+        let passed = match &handle {
             Some(handle) => handle.answer(request, answer).await,
             None => Err(ProviderError("The provider is not running".into())),
         };
@@ -1621,7 +1625,10 @@ impl Live {
         }
         let mut state = self.state.lock().await;
         let asked = state.answering.remove(request);
-        if let (Err(_), Some(asked), Some(_)) = (&passed, asked, state.agent.turn()) {
+        let waits = |request: &Request| request.id == asked.as_ref().map_or("", |asked| &asked.id);
+        let waits = handle.is_some_and(|handle| handle.waiting().iter().any(waits));
+        if let (Err(_), Some(asked), true) = (&passed, asked, waits || state.agent.turn().is_some())
+        {
             // The user can try again.
             state.agent.ask(asked, &now());
             state.publish_agent();
@@ -1630,17 +1637,16 @@ impl Live {
         Ok(())
     }
 
-    /// A plan can wait longer than the program that made it. The answer needs a new one.
-    async fn open_for_plan(self: &Arc<Self>, request: &str) -> Result<(), AgentError> {
+    /// Some requests wait longer than the program that made them. The answer needs a new one.
+    async fn open_for_answer(self: &Arc<Self>, request: &str) -> Result<(), AgentError> {
         if self.handle().is_some_and(|handle| !handle.is_over()) {
             return Ok(());
         }
         let _lane = self.lane.lock().await;
         let waiting = self.state.lock().await.agent.requests().to_vec();
         let asked = waiting.iter().find(|asked| asked.id == request);
-        if asked.is_some_and(|asked| asked.kind == RequestKind::Plan)
-            && self.reopens_in_turn().await
-        {
+        let kinds = [RequestKind::Plan, RequestKind::Question];
+        if asked.is_some_and(|asked| kinds.contains(&asked.kind)) && self.reopens_in_turn().await {
             self.connect_again(true).await?;
         }
         Ok(())

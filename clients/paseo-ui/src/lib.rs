@@ -20,6 +20,7 @@ pub mod file_menu;
 pub mod find_bar;
 pub mod floating;
 pub mod font;
+pub mod footer;
 pub mod form;
 pub mod grab;
 pub mod hover_card;

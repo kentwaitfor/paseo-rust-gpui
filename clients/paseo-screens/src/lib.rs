@@ -12,6 +12,8 @@ mod daemon;
 mod files;
 mod last;
 pub mod names;
+mod offers;
+mod profiles;
 mod provider_subagent;
 mod rewind;
 mod screens;

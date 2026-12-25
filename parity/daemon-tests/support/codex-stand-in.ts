@@ -66,6 +66,11 @@ export class CodexStandIn {
     writeFileSync(path.join(this.#folder, "stand-in-modes.json"), JSON.stringify(modes));
   }
 
+  /** From now on, a message can join a turn that runs. */
+  takeSteers(): void {
+    writeFileSync(path.join(this.#folder, "stand-in-steers"), "");
+  }
+
   /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */
   say(text: string): void {
     this.#append("stand-in-say", text);
