@@ -13,7 +13,7 @@ use paseo_ui::theme::{Theme, icon, radius};
 use crate::host::{Host, status_icon};
 use crate::names;
 use crate::page::{AppPage, HostPage, Page};
-use crate::parts::line;
+use paseo_ui::card::line;
 
 /// The groups of the list. A press on a row gives its page to `open`.
 pub(crate) fn groups(

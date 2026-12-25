@@ -50,6 +50,23 @@ pub fn own(workspace: &Workspace) -> Option<Own> {
     })
 }
 
+/// Writes the branches of these workspaces into notes that do not have one yet, because older versions of Paseo
+/// left it out. It is the branch that clients saw last, and not what Git says now.
+pub(super) fn note_branches<'a>(workspaces: impl IntoIterator<Item = &'a Workspace>) {
+    for workspace in workspaces {
+        let (Some(root), Some(branch)) = (&workspace.worktree_root, &workspace.branch) else {
+            continue;
+        };
+        if !workspace.is_paseo_owned_worktree {
+            continue;
+        }
+        if let Err(error) = git::change_note(root, |note| note.with_branch(branch)) {
+            let id = &workspace.workspace_id;
+            tracing::warn!(id, %error, "cannot note the branch of a worktree");
+        }
+    }
+}
+
 /// Why a workspace is not compared with something else.
 #[derive(Debug, thiserror::Error)]
 pub enum NotChanged {
@@ -292,7 +309,8 @@ impl Directory {
             changed.push((workspace.workspace_id.clone(), workspace.cwd.clone()));
         }
         if let Err(error) = self.save(&mut known, next) {
-            before.keep(&before.note)?;
+            git::change_note(&root, |note| Some(note.with_base(&before)))
+                .map_err(io::Error::other)?;
             return Err(error.into());
         }
         drop(known);

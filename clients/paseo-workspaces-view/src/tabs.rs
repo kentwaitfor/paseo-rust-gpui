@@ -19,11 +19,12 @@ use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
-use paseo_ui::layout::Sizing;
+use paseo_ui::layout::{Header, Sizing};
 use paseo_ui::loader::spinner_of;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
+use paseo_ui::shell::header_in;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
@@ -31,7 +32,6 @@ use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
 use crate::names;
-use crate::sizes::Sizes;
 
 /// With the line below it.
 const HEIGHT: Pixels = px(36.);
@@ -461,7 +461,7 @@ impl TabsView {
 
 impl Render for TabsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if Sizes::new(window, cx).is_touch() {
+        if header_in(window, cx) == Header::Compact {
             return div().into_any_element();
         }
         let theme = cx.theme();

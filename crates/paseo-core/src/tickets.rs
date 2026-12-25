@@ -51,6 +51,13 @@ pub fn sorted(issues: Vec<Ticket>, pull_requests: Vec<Ticket>, first: Option<u64
     all
 }
 
+/// The number that somebody searches for, if it is one.
+pub fn number(asked: &str) -> Option<u64> {
+    let asked = asked.trim();
+    let is_number = asked.bytes().all(|byte| byte.is_ascii_digit());
+    is_number.then(|| asked.parse().ok()).flatten()
+}
+
 /// What to search for. Whoever pastes the address of a ticket means its number, whatever repository it is in.
 /// `host` is the company's own GitHub, if there is one.
 pub fn query<'a>(asked: &'a str, host: Option<&str>) -> &'a str {
