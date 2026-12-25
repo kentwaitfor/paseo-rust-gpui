@@ -531,7 +531,10 @@ impl Screens {
             activity: Activity::of(agent, Some(&open)).in_chat(Some(&open)),
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
-            known: self.known(agent.map(|agent| agent.said.cwd.clone())),
+            known: self.known(
+                agent.map(|agent| agent.said.cwd.clone()),
+                self.names_of_commands(id),
+            ),
             has_outline: self.has_outline(),
             forks: if self.told.forks_by_row {
                 Forks::AfterRows
@@ -544,7 +547,7 @@ impl Screens {
         }
     }
 
-    pub(crate) fn known(&self, folder: Option<String>) -> Arc<Known> {
+    pub(crate) fn known(&self, folder: Option<String>, commands: Vec<String>) -> Arc<Known> {
         let agents = self.told.directory.agents.iter().map(|agent| {
             let own = Colleague {
                 title: agent.said.title.clone(),
@@ -556,6 +559,7 @@ impl Screens {
         Arc::new(Known {
             providers: labels.cloned().unwrap_or_default(),
             folder,
+            commands,
             agents: agents.collect(),
         })
     }
@@ -676,6 +680,11 @@ impl Screens {
                 self.enlarge(picture, window, cx);
             }
             ChatEvent::OpenPage(url) => cx.open_url(url),
+            ChatEvent::WriteCommand(command) => {
+                if let Some(own) = self.boxes.of(agent).cloned() {
+                    own.update(cx, |own, cx| own.write_command(command, window, cx));
+                }
+            }
             ChatEvent::OpenAgent(sender) => self.open_sender(sender, window, cx),
             ChatEvent::Rewind {
                 message,

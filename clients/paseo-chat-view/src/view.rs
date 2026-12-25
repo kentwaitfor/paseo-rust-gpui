@@ -107,6 +107,8 @@ pub enum ChatEvent {
     OpenFile(String),
     /// A page on the web.
     OpenPage(String),
+    /// A command such as `/review` goes into the message box.
+    WriteCommand(String),
     /// The agent that wrote a message to this one.
     OpenAgent(AgentMessageSender),
     /// A picture, larger than it is in the chat.
@@ -389,9 +391,10 @@ impl ChatView {
             .chain(approvals)
             .filter(|(id, _)| seen.insert(*id))
             .collect();
-        let folder = self.feed.known.folder.as_deref();
+        let known = &self.feed.known;
         self.texts.update(cx, |texts, _| {
-            texts.set_folder(folder);
+            texts.set_folder(known.folder.as_deref());
+            texts.set_commands(&known.commands);
             texts.arrange(&ids);
         });
     }
@@ -409,6 +412,7 @@ impl ChatView {
                 }
             }
             TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
+            TextsEvent::Command(command) => cx.emit(ChatEvent::WriteCommand(command.clone())),
             // There is no menu yet.
             TextsEvent::Followed(_, Press::Menu(_)) => {}
             TextsEvent::Enlarge(picture) => cx.emit(ChatEvent::Enlarge(picture.clone())),

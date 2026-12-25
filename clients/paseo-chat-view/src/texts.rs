@@ -34,6 +34,8 @@ pub(crate) enum TextsEvent {
     /// This row has another height now.
     Resized(SharedString),
     Followed(Followed, Press),
+    /// A command in a reply was pressed.
+    Command(String),
     Enlarge(Arc<Bitmap>),
 }
 
@@ -44,6 +46,8 @@ pub(crate) struct Texts {
     times: HashMap<String, Time>,
     /// Where the agent works.
     folder: Option<String>,
+    /// What the agent can be told to do.
+    commands: Vec<String>,
     written: HashMap<Key, Written>,
     listed: HashMap<Key, Listed>,
     plain: HashMap<Key, Entity<Plain>>,
@@ -162,6 +166,7 @@ impl Texts {
             order: Order::default(),
             times: HashMap::new(),
             folder: None,
+            commands: Vec::new(),
             written: HashMap::new(),
             listed: HashMap::new(),
             plain: HashMap::new(),
@@ -192,6 +197,27 @@ impl Texts {
     /// Where a match starts in the window, if it was drawn last.
     pub(crate) fn top_of(&self, found: &Match, cx: &App) -> Option<Pixels> {
         self.selection.read(cx).top_of(found)
+    }
+
+    pub(crate) fn set_commands(&mut self, commands: &[String]) {
+        if self.commands != commands {
+            self.commands = commands.to_vec();
+        }
+    }
+
+    fn options(&self, has_commands: bool) -> Options<'_> {
+        Options {
+            workspace: self.folder.as_deref(),
+            commands: if has_commands { &self.commands } else { &[] },
+            ..Options::default()
+        }
+    }
+
+    /// Whether a link is one of the commands, and not only a text that looks like it.
+    fn is_command(&self, link: &Followed) -> bool {
+        let name = link.url.strip_prefix('/');
+        let name = name.filter(|_| link.is_code || !link.is_found);
+        name.is_some_and(|name| self.commands.iter().any(|command| command == name))
     }
 
     pub(crate) fn set_folder(&mut self, folder: Option<&str>) {
@@ -240,10 +266,7 @@ impl Texts {
             Some(written) => written.view.clone(),
             None => self.start(&what, choices.clone(), density, cx),
         };
-        let options = Options {
-            workspace: self.folder.as_deref(),
-            ..Options::default()
-        };
+        let options = self.options(what.has_commands);
         let (shown, missing) = view.update(cx, |view, cx| {
             view.set_look(choices, density, cx);
             view.grow(&what.text, what.growth, options, window, cx);
@@ -267,10 +290,7 @@ impl Texts {
         cx: &mut Context<Self>,
     ) -> Entity<Markdown> {
         let place = self.place(&what.key).filter(|_| what.is_selectable);
-        let options = Options {
-            workspace: self.folder.as_deref(),
-            ..Options::default()
-        };
+        let options = self.options(what.has_commands);
         let view = cx.new(|cx| {
             let view = Markdown::new(&what.text, options, choices, density);
             match place {
@@ -278,12 +298,19 @@ impl Texts {
                 None => view,
             }
         });
-        let key = what.key.clone();
+        let (key, has_commands) = (what.key.clone(), what.has_commands);
         let heard = [
             cx.observe(&view, move |texts, view, cx| texts.look(&key, &view, cx)),
-            cx.subscribe(&view, |_, _, (followed, press): &(Followed, Press), cx| {
-                cx.emit(TextsEvent::Followed(followed.clone(), *press));
-            }),
+            cx.subscribe(
+                &view,
+                move |texts, _, (followed, press): &(Followed, Press), cx| {
+                    if !has_commands || !texts.is_command(followed) {
+                        cx.emit(TextsEvent::Followed(followed.clone(), *press));
+                    } else if matches!(press, Press::Click { .. }) {
+                        cx.emit(TextsEvent::Command(followed.url.clone()));
+                    }
+                },
+            ),
             cx.subscribe(&view, |_, _, Enlarged(picture), cx| {
                 cx.emit(TextsEvent::Enlarge(picture.clone()));
             }),
@@ -462,6 +489,7 @@ impl Shelf {
             growth: Growth::Complete,
             density: Density::default(),
             is_selectable: true,
+            has_commands: false,
         }
     }
 
@@ -494,11 +522,18 @@ pub(crate) struct Prose {
     pub(crate) growth: Growth,
     pub(crate) density: Density,
     pub(crate) is_selectable: bool,
+    /// The commands of the agent are links in it.
+    has_commands: bool,
 }
 
 impl Prose {
     pub(crate) fn growing(mut self, growth: Growth) -> Self {
         self.growth = growth;
+        self
+    }
+
+    pub(crate) fn with_commands(mut self) -> Self {
+        self.has_commands = true;
         self
     }
 

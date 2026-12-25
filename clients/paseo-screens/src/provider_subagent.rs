@@ -84,6 +84,7 @@ impl Screens {
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 // There is no view of a file yet. The rest is only for the chats of agents.
                 ChatEvent::OpenFile(_)
+                | ChatEvent::WriteCommand(_)
                 | ChatEvent::Answer { .. }
                 | ChatEvent::LoadEnd
                 | ChatEvent::Rewind { .. }
@@ -117,7 +118,7 @@ impl Screens {
             },
             waits_for_permission: false,
             approvals: Vec::new(),
-            known: self.known(folder.or_else(starter)),
+            known: self.known(folder.or_else(starter), Vec::new()),
             has_outline: false,
             forks: Forks::Nowhere,
             rewinds: Rc::default(),
