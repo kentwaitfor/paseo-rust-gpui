@@ -63,7 +63,7 @@ pub fn modes() -> Vec<Mode> {
         icon: Some(icon.into()),
         color_tier: Some(tier.into()),
         permission_tier: Some(tier.into()),
-        unattended: false,
+        unattended: None,
     };
     vec![
         mode(

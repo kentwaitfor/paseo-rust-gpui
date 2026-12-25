@@ -78,13 +78,21 @@ pub struct Rows {
     /// The number of the first line, if they have numbers.
     first: Option<i64>,
     rows: Vec<Row>,
+    /// Where each part of a text starts.
+    parts: Vec<Spot>,
 }
 
 impl Rows {
-    /// Text that somebody wrote or a program printed.
+    /// Text that somebody wrote or a program printed. A selection stays in a part as long as the part says the same, so
+    /// what grows is to be a part of its own.
     pub fn text(pieces: &[(&str, Tone)]) -> Self {
         let mut rows = vec![Row::new(String::new(), Vec::new())];
+        let mut parts = Vec::with_capacity(pieces.len());
         for (text, tone) in pieces {
+            parts.push(Spot {
+                leaf: rows.len() - 1,
+                at: rows.last().map_or(0, |row| row.text.len()),
+            });
             for (at, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
                 if at > 0 {
                     rows.push(Row::new(String::new(), Vec::new()));
@@ -102,6 +110,7 @@ impl Rows {
             form: Form::Text,
             first: None,
             rows,
+            parts,
         }
     }
 
@@ -121,6 +130,7 @@ impl Rows {
             form: Form::Lines,
             first: first_line,
             rows: rows.collect(),
+            parts: Vec::new(),
         }
     }
 
@@ -169,6 +179,7 @@ impl Rows {
             form: Form::Change,
             first: None,
             rows: rows.collect(),
+            parts: Vec::new(),
         }
     }
 
@@ -238,10 +249,50 @@ impl Rows {
         copied
     }
 
-    /// Whether a line says the same in another listing.
-    pub(crate) fn is_same_line(&self, other: &Self, row: usize) -> bool {
-        let line = other.rows.get(row);
-        self.rows.get(row).map(|row| &row.text) == line.map(|row| &row.text)
+    /// Where the edge of a selection is when `later` is shown instead. As in a browser, it goes to the start of its part
+    /// or line if that says something else then.
+    pub(crate) fn edge_in(&self, later: &Self, edge: Spot) -> Spot {
+        let Some(part) = self.parts.iter().rposition(|start| *start <= edge) else {
+            let is_same = self.line(edge.leaf) == later.line(edge.leaf);
+            return Spot {
+                at: if is_same { edge.at } else { 0 },
+                ..edge
+            };
+        };
+        let before = self.parts[part];
+        let Some(&after) = later.parts.get(part) else {
+            return Spot::default();
+        };
+        if !self.part(part).eq(later.part(part)) {
+            return after;
+        }
+        let is_first_line = edge.leaf == before.leaf;
+        Spot {
+            leaf: edge.leaf - before.leaf + after.leaf,
+            at: if is_first_line {
+                edge.at - before.at + after.at
+            } else {
+                edge.at
+            },
+        }
+    }
+
+    fn line(&self, row: usize) -> Option<&str> {
+        self.rows.get(row).map(|row| row.text.as_str())
+    }
+
+    /// The lines of a part of a text.
+    fn part(&self, part: usize) -> impl Iterator<Item = &str> {
+        let start = self.parts[part];
+        let end = self.parts.get(part + 1).copied();
+        let last = end.map_or(usize::MAX, |end| end.leaf);
+        let rows = self.rows.iter().enumerate();
+        let rows = rows.skip(start.leaf).take_while(move |(at, _)| *at <= last);
+        rows.map(move |(at, row)| {
+            let from = if at == start.leaf { start.at } else { 0 };
+            let to = end.filter(|end| end.leaf == at);
+            &row.text[from..to.map_or(row.text.len(), |end| end.at)]
+        })
     }
 }
 

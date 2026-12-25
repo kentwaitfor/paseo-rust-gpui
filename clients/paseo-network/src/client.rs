@@ -10,17 +10,23 @@ use std::time::Duration;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
+use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
-use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
+use paseo_client::daemon_config::{self, DaemonConfig};
+use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
+use paseo_client::files::open::OpenFiles;
+use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
+use paseo_client::subagents::{self, Subagents};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
+use paseo_client::terminals::{self, Terminals};
 use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
     AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
-    SessionOutboundMessage, UploadedFileAttachment,
+    SessionOutboundMessage, SubscribeTerminalResponsePayload, UploadedFileAttachment,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -28,6 +34,7 @@ use tokio::sync::mpsc::{
 use tokio::sync::{oneshot, watch};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::archiving::Wishes;
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
 use crate::providers::Held;
@@ -41,11 +48,15 @@ const ROOM_AGAIN: Duration = Duration::from_millis(10);
 /// A connection to one daemon. Copies share it, and it closes when the last one is gone.
 #[derive(Clone)]
 pub struct Client {
-    orders: UnboundedSender<Order>,
+    pub(crate) orders: UnboundedSender<Order>,
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
     chats: watch::Receiver<chats::Shown>,
     pub(crate) held: Arc<Held>,
+    pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
+    pub(crate) terminals: watch::Receiver<terminals::Shown>,
+    pub(crate) subagents: watch::Receiver<subagents::Shown>,
+    config: watch::Receiver<daemon_config::Shown>,
 }
 
 /// How the connection is right now.
@@ -72,15 +83,20 @@ pub enum News {
 type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
 type DirectoryWork = Box<dyn FnOnce(&mut Directory, &mut Connection, Moment) + Send>;
 type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
+type FileWork = Box<dyn FnOnce(&mut OpenFiles, &mut Connection, Moment) + Send>;
+type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
+type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
+type SubagentWork = Box<dyn FnOnce(&mut Subagents, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
-enum Order {
+pub(crate) enum Order {
     Connect(oneshot::Sender<Result<(), Failure>>),
     CameToFront,
     SetReconnects(bool),
     Close,
     Ask(Question, Answered),
     Upload(File, Answered),
+    ReadFile(ReadFile, oneshot::Sender<Result<Read, Failure>>),
     Tell(
         Box<SessionInboundMessage>,
         oneshot::Sender<Result<(), Failure>>,
@@ -94,15 +110,23 @@ enum Order {
     /// Somebody wants the directory, or does not any more.
     WantDirectory(bool),
     WithDirectory(DirectoryWork),
+    Archive(Wishes),
+    HurryArchiving,
     WithChats(ChatWork),
+    WithCheckouts(CheckoutWork),
+    WithFiles(FileWork),
+    WithTerminals(TerminalWork),
+    WithSubagents(SubagentWork),
+    FollowConfig,
 }
 
 /// Names a subscription before the connection knows of it.
 type Ticket = uuid::Uuid;
 
-enum Heard {
+pub(crate) enum Heard {
     Snapshot(Arc<SessionOutboundMessage>),
     Update(Arc<SessionOutboundMessage>),
+    Bytes(Arc<[u8]>),
     Refused(Failure),
 }
 
@@ -177,15 +201,28 @@ impl Client {
     }
 
     pub async fn ask<A: Ask>(&self, asked: A) -> Result<Reply<A>, Failure> {
-        let question = asked.into();
-        let answer = self.order(|answered| Order::Ask(question, answered)).await;
-        answer.map(Reply::new)
+        self.ask_any(asked.into()).await.map(Reply::new)
+    }
+
+    /// For questions whose kind is only known when the program runs.
+    pub(crate) async fn ask_any(
+        &self,
+        question: Question,
+    ) -> Result<Arc<SessionOutboundMessage>, Failure> {
+        self.order(|answered| Order::Ask(question, answered)).await
     }
 
     /// Tells the daemon something that has no answer.
     pub async fn tell(&self, message: SessionInboundMessage) -> Result<(), Failure> {
         let message = Box::new(message);
         self.order(|done| Order::Tell(message, done)).await
+    }
+
+    /// As [`Self::tell`], for messages that are of no use later. It goes out before all that
+    /// follows, and nobody hears whether it did.
+    pub fn tell_now(&self, message: SessionInboundMessage) {
+        let (done, _) = oneshot::channel();
+        let _ = self.orders.send(Order::Tell(Box::new(message), done));
     }
 
     pub async fn send_bytes(&self, bytes: Vec<u8>) -> Result<(), Failure> {
@@ -284,6 +321,15 @@ impl Client {
         }
     }
 
+    /// The settings of the daemon. The first call makes the client keep them up to date, over all
+    /// connections to come.
+    pub fn daemon_config(&self) -> FollowedConfig {
+        let _ = self.orders.send(Order::FollowConfig);
+        FollowedConfig {
+            shown: self.config.clone(),
+        }
+    }
+
     /// For a part of the interface that shows chats.
     pub fn viewer(&self) -> Viewer {
         Viewer {
@@ -301,6 +347,9 @@ impl Client {
     /// Whether the user can see the app. Until this is called, it counts as seen.
     pub fn set_in_front(&self, is_in_front: bool) {
         self.with_chats(move |chats, around| chats.set_in_front(around, is_in_front));
+        if !is_in_front {
+            self.hurry_archiving();
+        }
     }
 
     /// Tries again to bring a chat up to date, after it failed.
@@ -369,6 +418,17 @@ impl Client {
         }
     }
 
+    /// Reads a file of a workspace.
+    pub async fn read_file(&self, wanted: ReadFile) -> Result<Read, Failure> {
+        self.order(|read| Order::ReadFile(wanted, read)).await
+    }
+
+    /// What is in a folder of a workspace.
+    pub async fn list_folder(&self, workspace: &str, path: &str) -> Result<Folder, Failure> {
+        let answer = self.ask(files::list(workspace, path)).await?;
+        files::listed(&answer.payload)
+    }
+
     fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
         self.with_directory_connected(move |directory, _, _| act(directory));
     }
@@ -380,8 +440,31 @@ impl Client {
         let _ = self.orders.send(Order::WithDirectory(Box::new(act)));
     }
 
+    /// Waits until everything asked for so far shows.
+    pub(crate) async fn settled(&self) -> Result<(), Failure> {
+        let (tell, told) = oneshot::channel();
+        self.with_chats(move |_, _| {
+            let _ = tell.send(());
+        });
+        told.await.map_err(|_| Failure::Closed)
+    }
+
     fn with_chats(&self, act: impl FnOnce(&mut Chats, &mut Around<'_>) + Send + 'static) {
         let _ = self.orders.send(Order::WithChats(Box::new(act)));
+    }
+
+    pub(crate) fn with_terminals(
+        &self,
+        act: impl FnOnce(&mut Terminals, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithTerminals(Box::new(act)));
+    }
+
+    pub(crate) fn with_subagents(
+        &self,
+        act: impl FnOnce(&mut Subagents, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithSubagents(Box::new(act)));
     }
 
     fn with_lists(&self, act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static) {
@@ -411,7 +494,7 @@ pub struct Reply<A> {
 }
 
 impl<A: Ask> Reply<A> {
-    fn new(message: Arc<SessionOutboundMessage>) -> Self {
+    pub(crate) fn new(message: Arc<SessionOutboundMessage>) -> Self {
         debug_assert!(A::answer(&message).is_some());
         Self {
             message,
@@ -447,6 +530,8 @@ pub enum Event<A> {
     /// The state from which the updates go on. It comes again after each lost connection.
     Snapshot(Reply<A>),
     Update(Arc<SessionOutboundMessage>),
+    /// Bytes for a terminal, in their place among the messages.
+    Bytes(Arc<[u8]>),
 }
 
 impl<A: Ask> Subscription<A> {
@@ -456,6 +541,7 @@ impl<A: Ask> Subscription<A> {
         Some(match self.heard.recv().await? {
             Heard::Snapshot(message) => Ok(Event::Snapshot(Reply::new(message))),
             Heard::Update(message) => Ok(Event::Update(message)),
+            Heard::Bytes(bytes) => Ok(Event::Bytes(bytes)),
             Heard::Refused(failure) => Err(failure),
         })
     }
@@ -601,6 +687,23 @@ impl FollowedChats {
     }
 }
 
+/// The settings of a daemon.
+pub struct FollowedConfig {
+    shown: watch::Receiver<daemon_config::Shown>,
+}
+
+impl FollowedConfig {
+    pub fn shown(&self) -> daemon_config::Shown {
+        self.shown.borrow().clone()
+    }
+
+    /// Waits until there is something else to see. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<daemon_config::Shown> {
+        self.shown.changed().await.ok()?;
+        Some(self.shown.borrow_and_update().clone())
+    }
+}
+
 /// A part of the interface that shows chats. Dropping it hides them. They stay up to date until
 /// [`Client::keep_open`] closes them.
 pub struct Viewer {
@@ -704,10 +807,21 @@ struct Driver<N: Network> {
     lists: Lists,
     directory: Directory,
     chats: Chats,
+    checkouts: Checkouts,
+    files: OpenFiles,
+    terminals: Terminals,
+    subagents: Subagents,
+    config: DaemonConfig,
     /// How many want the directory.
     wanting: usize,
+    /// Who hears what becomes of agents to archive.
+    wishing: HashMap<WishId, UnboundedSender<WishNews>>,
     shown: watch::Sender<directory::Shown>,
     shown_chats: watch::Sender<chats::Shown>,
+    shown_checkouts: watch::Sender<checkouts::Shown>,
+    shown_terminals: watch::Sender<terminals::Shown>,
+    shown_subagents: watch::Sender<subagents::Shown>,
+    shown_config: watch::Sender<daemon_config::Shown>,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -717,9 +831,12 @@ struct Driver<N: Network> {
     status: watch::Sender<Status>,
     connecting: Vec<oneshot::Sender<Result<(), Failure>>>,
     asked: HashMap<QuestionId, Answered>,
+    reading: HashMap<QuestionId, oneshot::Sender<Result<Read, Failure>>>,
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
+    /// The numbers under which the daemon sends terminals over this connection.
+    slots: HashMap<i64, SubscriptionId>,
     followers: Vec<UnboundedSender<News>>,
     /// Where the directory and the chats are kept, if they are.
     kept: Option<Kept>,
@@ -739,15 +856,29 @@ impl<N: Network> Driver<N> {
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
+        let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
+        let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
+        let (shown_subagents, subagents) = watch::channel(subagents::Shown::default());
+        let (shown_config, config) = watch::channel(daemon_config::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
             connection: Connection::new(settings),
             lists: Lists::default(),
             directory: Directory::default(),
             chats: Chats::default(),
+            checkouts: Checkouts::default(),
+            files: OpenFiles::default(),
             wanting: 0,
+            wishing: HashMap::new(),
             shown,
             shown_chats,
+            shown_checkouts,
+            terminals: Terminals::default(),
+            shown_terminals,
+            subagents: Subagents::default(),
+            shown_subagents,
+            config: DaemonConfig::default(),
+            shown_config,
             network,
             started: Instant::now(),
             socket: None,
@@ -757,9 +888,11 @@ impl<N: Network> Driver<N> {
             status,
             connecting: vec![],
             asked: HashMap::new(),
+            reading: HashMap::new(),
             measuring: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
+            slots: HashMap::new(),
             followers: vec![],
             kept,
             answers,
@@ -776,6 +909,10 @@ impl<N: Network> Driver<N> {
             directory,
             chats,
             held: Arc::default(),
+            checkouts,
+            terminals,
+            subagents,
+            config,
         };
         (client, driver)
     }
@@ -790,8 +927,9 @@ impl<N: Network> Driver<N> {
     async fn run(mut self) {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
-            let directory = self.directory.wake_at();
-            let wake = [own, lists, directory, self.chats.wake_at()]
+            let checkouts = self.checkouts.wake_at();
+            let (directory, chats) = (self.directory.wake_at(), self.chats.wake_at());
+            let wake = [own, lists, checkouts, directory, chats]
                 .into_iter()
                 .flatten()
                 .min();
@@ -831,8 +969,10 @@ impl<N: Network> Driver<N> {
                         self.connection.tick(now);
                     } else if wake == lists {
                         self.lists.tick(now, &mut self.connection);
+                    } else if wake == checkouts {
+                        self.checkouts.tick(now, &mut self.connection);
                     } else if wake == directory {
-                        self.directory.tick(now);
+                        self.directory.tick(now, &mut self.connection);
                     } else {
                         self.chats.tick(now);
                     }
@@ -860,6 +1000,10 @@ impl<N: Network> Driver<N> {
             Order::Ask(question, answered) => {
                 let id = self.connection.ask(now, question);
                 self.asked.insert(id, answered);
+            }
+            Order::ReadFile(wanted, read) => {
+                let id = self.connection.read_file(now, wanted);
+                self.reading.insert(id, read);
             }
             Order::Upload(file, answered) => {
                 let id = self.connection.upload(now, &file);
@@ -901,7 +1045,29 @@ impl<N: Network> Driver<N> {
                 let wanted = self.wanting > 0;
                 self.directory.set_wanted(now, &mut self.connection, wanted);
             }
+            Order::WithCheckouts(act) => act(&mut self.checkouts, &mut self.connection, now),
+            Order::WithFiles(act) => act(&mut self.files, &mut self.connection, now),
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
+            Order::Archive(wishes) => {
+                let (directory, connection) = (&mut self.directory, &mut self.connection);
+                match wishes {
+                    Wishes::One(wish, tell) => {
+                        let id = directory.archive(now, connection, wish);
+                        self.wishing.insert(id, tell);
+                    }
+                    Wishes::Several(all) => {
+                        let (wishes, tell): (_, Vec<_>) = all.into_iter().unzip();
+                        let ids = directory.archive_all(now, connection, wishes);
+                        self.wishing.extend(ids.into_iter().zip(tell));
+                    }
+                }
+            }
+            Order::HurryArchiving => {
+                self.directory.hurry_archiving(now, &mut self.connection);
+            }
+            Order::FollowConfig => self.config.follow(now, &mut self.connection),
+            Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
+            Order::WithSubagents(act) => act(&mut self.subagents, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -930,6 +1096,11 @@ impl<N: Network> Driver<N> {
             let effect = self
                 .lists
                 .hear(now, connection, effect)
+                .and_then(|effect| self.checkouts.hear(now, connection, effect))
+                .and_then(|effect| self.files.hear(now, connection, effect))
+                .and_then(|effect| self.terminals.hear(now, connection, effect))
+                .and_then(|effect| self.subagents.hear(now, connection, effect))
+                .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
                 now,
@@ -977,10 +1148,19 @@ impl<N: Network> Driver<N> {
                     }
                 }
                 Effect::Message(message) => self.spread(&News::Message(message)),
-                Effect::Bytes(bytes) => self.spread(&News::Bytes(bytes.into())),
+                Effect::Bytes(bytes) => {
+                    let bytes: Arc<[u8]> = bytes.into();
+                    self.tell_terminal(&bytes);
+                    self.spread(&News::Bytes(bytes));
+                }
                 Effect::Answer(id, answer) => {
                     if let Some(answered) = self.asked.remove(&id) {
                         let _ = answered.send(answer);
+                    }
+                }
+                Effect::File(id, file) => {
+                    if let Some(read) = self.reading.remove(&id) {
+                        let _ = read.send(file);
                     }
                 }
                 Effect::Measured(id, took) => {
@@ -988,15 +1168,20 @@ impl<N: Network> Driver<N> {
                         let _ = done.send(took);
                     }
                 }
-                Effect::Snapshot(id, message) => self.tell_subscriber(id, Heard::Snapshot(message)),
+                Effect::Snapshot(id, message) => {
+                    if let Some(slot) = slot(&message) {
+                        self.slots.insert(slot, id);
+                    }
+                    self.tell_subscriber(id, Heard::Snapshot(message));
+                }
                 Effect::Update(id, message) => self.tell_subscriber(id, Heard::Update(message)),
                 Effect::Refused(id, failure) => {
                     self.tell_subscriber(id, Heard::Refused(failure));
                     self.subscribed.remove(&id);
                     self.tickets.retain(|_, one| *one != id);
                 }
-                // Only the lists, the directory and the chats care, and they heard it above.
-                Effect::Interrupted => {}
+                // The lists, the directory and the chats heard it above.
+                Effect::Interrupted => self.slots.clear(),
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
         }
@@ -1005,9 +1190,34 @@ impl<N: Network> Driver<N> {
         if self.directory.take_changed() {
             self.shown.send_replace(self.directory.shown().clone());
         }
+        // The directory shows it before anybody hears of it.
+        for (wish, news) in self.directory.take_wish_news() {
+            let is_over = news == WishNews::Over;
+            if let Some(tell) = self.wishing.get(&wish) {
+                let _ = tell.send(news);
+            }
+            if is_over {
+                self.wishing.remove(&wish);
+            }
+        }
         if self.chats.take_changed() {
             self.shown_chats
                 .send_replace(self.chats.shown(&self.connection));
+        }
+        if self.checkouts.take_changed() {
+            self.shown_checkouts
+                .send_replace(self.checkouts.shown().clone());
+        }
+        if self.terminals.take_changed() {
+            self.shown_terminals
+                .send_replace(self.terminals.shown().clone());
+        }
+        if self.subagents.take_changed() {
+            self.shown_subagents
+                .send_replace(self.subagents.shown().clone());
+        }
+        if self.config.take_changed() {
+            self.shown_config.send_replace(self.config.shown().clone());
         }
     }
 
@@ -1065,9 +1275,30 @@ impl<N: Network> Driver<N> {
             .retain(|follower| follower.send(news.clone()).is_ok());
     }
 
+    /// A frame begins with its kind and the number of the terminal. One about something else says
+    /// nothing to who follows the terminal.
+    fn tell_terminal(&self, frame: &Arc<[u8]>) {
+        if let Some(slot) = frame.get(1)
+            && let Some(id) = self.slots.get(&i64::from(*slot))
+        {
+            self.tell_subscriber(*id, Heard::Bytes(frame.clone()));
+        }
+    }
+
     fn tell_subscriber(&self, id: SubscriptionId, heard: Heard) {
         if let Some(subscriber) = self.subscribed.get(&id) {
             let _ = subscriber.send(heard);
         }
+    }
+}
+
+/// The number that the daemon gave a terminal, if this is about one.
+fn slot(message: &SessionOutboundMessage) -> Option<i64> {
+    match message {
+        SessionOutboundMessage::SubscribeTerminalResponse(answer) => match &answer.payload {
+            SubscribeTerminalResponsePayload::Option(granted) => Some(granted.slot),
+            SubscribeTerminalResponsePayload::Option_(_) => None,
+        },
+        _ => None,
     }
 }
