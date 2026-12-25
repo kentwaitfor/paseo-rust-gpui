@@ -174,9 +174,10 @@ impl Helper {
         self.ask(ANSWER_LIMIT, "commands", json!({})).await
     }
 
-    /// Stops the turn. `false` if Claude may still begin a message that was sent before.
-    pub async fn interrupt(&self) -> bool {
-        match self.ask(INTERRUPT_LIMIT, "interrupt", json!({})).await {
+    /// Stops the turn, and takes back the messages that Claude has not read. `false` if Claude may still begin a message that was sent before.
+    pub async fn interrupt(&self, unread: &[String]) -> bool {
+        let unread = json!({ "unread": unread });
+        match self.ask(INTERRUPT_LIMIT, "interrupt", unread).await {
             Ok(receipt) => receipt["still_queued"]
                 .as_array()
                 .is_none_or(|queued| queued.is_empty()),
