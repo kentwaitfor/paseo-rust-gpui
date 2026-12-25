@@ -10,6 +10,7 @@ use paseo_client::checkouts::Checkouts;
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
 use paseo_client::daemon_config::{Change, DaemonConfig, Written};
 use paseo_client::directory::Directory;
+use paseo_client::files::open::OpenFiles;
 use paseo_client::frames::Frame;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::questions::Failure;
@@ -46,6 +47,7 @@ pub struct Rig {
     pub lists: Lists,
     pub directory: Directory,
     pub chats: Chats,
+    pub files: OpenFiles,
     pub checkouts: Checkouts,
     pub config: DaemonConfig,
     /// Where those who watch lists write what they are told.
@@ -115,6 +117,7 @@ impl Rig {
             lists: Lists::default(),
             directory: Directory::default(),
             chats: Chats::default(),
+            files: OpenFiles::default(),
             checkouts: Checkouts::default(),
             config: DaemonConfig::default(),
             told: Arc::default(),
@@ -227,6 +230,11 @@ impl Rig {
         self.run();
     }
 
+    pub fn does_with_files(&mut self, act: impl FnOnce(&mut OpenFiles, &mut Connection, Moment)) {
+        act(&mut self.files, &mut self.connection, self.now);
+        self.run();
+    }
+
     pub fn does_with_checkouts(
         &mut self,
         act: impl FnOnce(&mut Checkouts, &mut Connection, Moment),
@@ -271,6 +279,7 @@ impl Rig {
             let effect = self
                 .lists
                 .hear(now, connection, effect)
+                .and_then(|effect| self.files.hear(now, connection, effect))
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
                 .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));

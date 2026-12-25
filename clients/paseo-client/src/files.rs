@@ -1,6 +1,10 @@
 //! Files and folders of a workspace, on their way from the daemon.
 //!
-//! A file comes in pieces, before or instead of an answer in text.
+//! A file comes in pieces, before or instead of an answer in text. [`open`] follows files that
+//! somebody looks at.
+
+pub mod folders;
+pub mod open;
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;

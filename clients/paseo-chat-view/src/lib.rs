@@ -4,10 +4,12 @@
 //! user wants. It does not know the connection to the daemon.
 
 mod approval;
+mod attached;
 mod badge;
 mod copy;
 mod details;
 mod edits;
+mod find;
 mod footer;
 mod known;
 mod message;
@@ -15,10 +17,14 @@ pub mod names;
 mod notes;
 mod opened;
 mod order;
+mod outline;
 mod question_form;
+mod reveal;
+mod rewind;
 mod row;
 mod scroll;
 mod shimmer;
+mod stats;
 mod tasks;
 mod text;
 mod texts;
@@ -27,4 +33,7 @@ mod when;
 mod work;
 
 pub use known::{Known, Provider};
+pub use rewind::rewinds;
+pub use row::Sides;
+pub use stats::reported;
 pub use view::{ChatEvent, ChatView, Feed};

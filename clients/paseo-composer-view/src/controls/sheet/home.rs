@@ -102,7 +102,11 @@ impl Sheet {
 
     /// The profiles in a card that opens and closes.
     fn draw_profiles(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let profiles = self.controls.models.profiles.as_ref()?;
+        let models = &self.controls.models;
+        let profiles = models.profiles.as_ref()?;
+        if profiles.is_empty() && !models.can_edit_profiles {
+            return None;
+        }
         let theme = cx.theme();
         let is_open = self.shows_profiles;
         let act = Self::acts(cx);
@@ -110,7 +114,7 @@ impl Sheet {
         let header = draw_header(div().child("Profiles"), mark, window, cx)
             .named(names::PROFILES_HEADER)
             .aria_label("Profiles")
-            .children(is_open.then(|| draw_pencil(&act, window, cx)));
+            .children((is_open && models.can_edit_profiles).then(|| draw_pencil(&act, window, cx)));
         let toggle = cx.listener(|own, _, _, cx| {
             own.shows_profiles = !own.shows_profiles;
             own.profiles = Rows::default();
@@ -120,7 +124,7 @@ impl Sheet {
         let list = is_open.then(|| {
             let end = px(4.);
             let height = ROW * profiles.len().max(1) as f32 + end;
-            let pane = Pane::Profiles(self.controls.models.profile_items());
+            let pane = Pane::Profiles(models.profile_items());
             let row = |at| self.draw_item(&pane, at, &act, window, cx);
             let list = self.profiles.draw(
                 names::PROFILES_LIST,

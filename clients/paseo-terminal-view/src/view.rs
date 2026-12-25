@@ -33,7 +33,9 @@ pub enum TerminalEvent {
     Input(String),
     /// The held modifiers of [`TerminalView::hold`] were used and do not hold any more.
     HeldUsed,
-    /// To be told to the daemon.
+    /// So many cells are drawn from now on. It comes at once, and again after each change.
+    Measured(Size),
+    /// The size settled, and is to be told to the daemon.
     Resize(Resize),
     /// The person pressed a button of the mouse, and so wants to use this terminal.
     Pressed,
@@ -495,6 +497,9 @@ impl<E: Engine + 'static> TerminalView<E> {
         let now = self.now(cx);
         self.terminal.resize(size, now);
         let claims = std::mem::take(&mut self.claims);
+        if self.told != Some(size) {
+            cx.emit(TerminalEvent::Measured(size));
+        }
         if claims || self.told != Some(size) {
             self.told = Some(size);
             let resize = Resize {

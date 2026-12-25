@@ -1,14 +1,26 @@
 //! What the screens need of a daemon.
 
 use std::pin::Pin;
+use std::sync::Arc;
 
+use gpui::{App, Task};
+use paseo_chat::find::Page;
+use paseo_chat::outline::Prompts;
+use paseo_client::chat::Place;
 use paseo_client::directory::{Choice, Notice};
-use paseo_client::prompts::{Switch, When};
-use paseo_client::{Failure, directory};
+use paseo_client::files::folders::Found;
+use paseo_client::files::{Read, ReadFile};
+use paseo_client::prompts::{Draft, When};
+use paseo_client::upload::File;
+use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, AgentProfile, QueuedProviderSwitch,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentProfile, AgentRewindMode,
+    ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch, SessionInboundMessage,
+    SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
+    TerminalStreamExitPayload, UploadedFileAttachment,
 };
+use paseo_terminal::session::Abilities;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -30,14 +42,19 @@ pub enum Switched {
     To(String),
 }
 
+/// A message that waited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waited {
+    pub text: String,
+    pub attachments: Vec<AgentAttachment>,
+    pub switch: Option<QueuedProviderSwitch>,
+}
+
 /// What came of taking back a message that waits.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Withdrawn {
     /// It does not wait any more. This is what it said.
-    Message {
-        text: String,
-        switch: Option<QueuedProviderSwitch>,
-    },
+    Message(Box<Waited>),
     /// The agent gets it already.
     TooLate,
     /// Something else is done with it right now.
@@ -54,18 +71,55 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
-    /// With `switch`, the agent goes on with another provider from the message on.
+    /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
+    fn list_terminals(
+        &self,
+        place: terminals::Place,
+        hear: Hear<terminals::List>,
+        cx: &mut App,
+    ) -> Task<()>;
+    /// Starts the user's shell in a new terminal. `None` if the daemon made none and does not say
+    /// why. An error is for the user to read, here and below.
+    fn create_terminal(
+        &self,
+        place: terminals::Place,
+        colors: TerminalDefaultColors,
+        cx: &mut App,
+    ) -> Task<Result<Option<terminals::Terminal>, String>>;
+    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>>;
+    /// Ends the program in it. The terminal comes back if that fails.
+    fn close_terminal(&self, id: &str);
+    /// As above, but if it fails they come back only with the next change.
+    fn close_terminals(&self, ids: Vec<String>);
+    /// Follows what a terminal shows, until the task is dropped.
+    fn attach(
+        &self,
+        terminal: SubscribeTerminalRequest,
+        hear: Hear<FromTerminal>,
+        cx: &mut App,
+    ) -> Task<()>;
+    /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
+    fn tell_terminal(&self, message: SessionInboundMessage);
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>>;
     /// Stops the agent's turn.
     fn stop(&self, agent: &str) -> Answer<()>;
     /// Answers what the agent asked the user.
     fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
+    /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    /// Looks for a text in all of an agent's chat. The next page starts at the cursor.
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page>;
+    /// All prompts of an agent's chat, also those that are not loaded.
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts>;
+    /// Gets the end of a chat whose newer pages are not loaded. The chat itself tells when that is over.
+    fn return_to_end(&self, agent: &str);
+    /// Gets the part of a chat around this place. The chat itself tells when that is over.
+    fn jump(&self, agent: &str, to: Place);
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
@@ -81,6 +135,14 @@ pub trait Daemon {
     fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
+    /// The commands that the provider of an agent knows.
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
+    /// Files and folders in a folder that fit a text, best first.
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
+    /// Keeps files on its machine, so that they can go with a message.
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
+    /// Gets a file from its machine.
+    fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
     /// One that no profile has yet.
@@ -91,7 +153,20 @@ pub trait Daemon {
     fn remove_profile(&self, id: &str) -> Answer<bool>;
 }
 
-/// All that is known of a daemon, but for the chats.
+/// Gets what comes later.
+pub type Hear<T> = Box<dyn FnMut(T, &mut App)>;
+
+#[derive(Debug, Clone)]
+pub enum FromTerminal {
+    Answer(SubscribeTerminalResponsePayload),
+    /// It can't be followed, for this reason. Nothing more comes.
+    Refused(String),
+    Ended(TerminalStreamExitPayload),
+    /// What the program wrote, as `paseo-terminal` reads it.
+    Frame(Arc<[u8]>),
+}
+
+/// All that is known of a daemon, but for the chats and the terminals.
 #[derive(Debug, Clone, Default)]
 pub struct Told {
     /// The id that it gives itself. `None` as long as it is away. What it said about itself before
@@ -104,10 +179,14 @@ pub struct Told {
     pub has_queue: bool,
     /// Whether an agent can go on with another provider.
     pub switches_providers: bool,
+    /// Whether it lists the prompts of a chat, for the outline beside it.
+    pub lists_prompts: bool,
     /// Whether it keeps agent profiles, and an agent can go on with one.
     pub keeps_profiles: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,
+    /// What it can do with terminals.
+    pub terminals: Abilities,
     pub directory: directory::Shown,
 }

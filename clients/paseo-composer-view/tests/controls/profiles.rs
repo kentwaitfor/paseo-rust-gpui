@@ -227,3 +227,31 @@ fn a_finger_makes_a_profile_in_the_sheet() {
     on.click(&names::profile("c"));
     assert_eq!(on.heard(), [act(ProfileAct::Apply("c".into()))]);
 }
+
+/// The app has no place yet where profiles are edited. They can be picked and made all the same.
+#[test]
+fn nothing_leads_to_an_editor_that_is_not_there() {
+    let without = |controls, profiles| {
+        let mut controls = with(controls, profiles);
+        controls.models.can_edit_profiles = false;
+        controls
+    };
+    let mut on = at_desk(without(controls(), profiles()));
+    assert!(on.is_there(&button("model-create-profile", "one-1")));
+    assert!(!on.is_there(&button("model-edit-profiles", "one-2")));
+    assert!(!on.is_there(&button("model-edit-profile", "one-3")));
+    on.click(&names::RAIL_PROFILES);
+    assert!(on.is_there(&names::profile("a")));
+    assert!(!on.is_there(&names::EDIT_PROFILES));
+
+    let mut on = at_desk(without(controls(), Vec::new()));
+    assert!(!on.is_there(&names::RAIL_PROFILES));
+    assert!(on.is_there(&button("model-create-profile", "one-1")));
+
+    let mut on = Try::on_phone(without(controls(), profiles()));
+    on.click(&names::PROFILES_HEADER);
+    assert!(on.is_there(&names::profile("a")));
+    assert!(!on.is_there(&names::EDIT_PROFILES));
+    let mut on = Try::on_phone(without(controls(), Vec::new()));
+    assert!(!on.is_there(&names::PROFILES_HEADER));
+}

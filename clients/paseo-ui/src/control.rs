@@ -25,7 +25,7 @@ pub(crate) const FADE: Duration = Duration::from_millis(80);
 /// How opaque a disabled button is.
 pub(crate) const PALE: f32 = 0.5;
 /// How wide most tooltips can get.
-const MOST: Pixels = px(280.);
+pub const MOST: Pixels = px(280.);
 
 /// What a tooltip says and where.
 #[derive(Debug, Clone)]
@@ -76,6 +76,8 @@ impl Tooltip {
 pub struct Details {
     pub side: Side,
     pub delay: Duration,
+    /// How wide it can get.
+    pub most: Pixels,
     pub content: AnyElement,
 }
 
@@ -102,7 +104,9 @@ impl Hint {
     fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
         match self {
             Self::Tooltip(tooltip) => tooltip.draw(name, window, cx),
-            Self::Details(details) => tooltip(name, MOST, cx.theme()).child(details.content),
+            Self::Details(details) => {
+                tooltip(name, details.most, cx.theme()).child(details.content)
+            }
         }
     }
 }
@@ -122,7 +126,7 @@ impl Ring {
     const WIDTH: Pixels = px(2.);
     const DISTANCE: Pixels = px(2.);
 
-    fn draw(self, theme: &Theme) -> Option<Div> {
+    pub(crate) fn draw(self, theme: &Theme) -> Option<Div> {
         let beyond = Self::WIDTH + Self::DISTANCE;
         let (inset, radius) = match self {
             Self::Missing => return None,
@@ -212,8 +216,14 @@ struct State {
 }
 
 impl State {
-    fn new(has_tooltip: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle().tab_index(0).tab_stop(true);
+    fn new(
+        focus: Option<FocusHandle>,
+        has_tooltip: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = focus.unwrap_or_else(|| cx.focus_handle());
+        let focus = focus.tab_index(0).tab_stop(true);
         let stage = cx.new(|_| Stage::Hidden);
         Self {
             // They run while the window draws, when a change would not be noticed.
@@ -272,6 +282,7 @@ pub struct Control {
     ring: Ring,
     hint: Option<Hint>,
     is_disabled: bool,
+    focus: Option<FocusHandle>,
 }
 
 impl Control {
@@ -282,7 +293,14 @@ impl Control {
             ring,
             hint: None,
             is_disabled: false,
+            focus: None,
         }
+    }
+
+    /// For an owner that has to know when the keyboard is on it. It has to be the same one each time.
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     /// It is pale, and a press does nothing. Set this before what a press does.
@@ -310,6 +328,15 @@ impl Control {
         self
     }
 
+    /// As under a mouse, for what is on or open.
+    #[must_use]
+    pub fn highlighted(mut self, is_highlighted: bool, theme: &Theme) -> Self {
+        if is_highlighted {
+            self.button = self.button.bg(theme.colors.interaction_highlight);
+        }
+        self
+    }
+
     /// Can't be seen, except while it has the focus.
     pub(crate) fn hidden(mut self) -> Self {
         self.button = self.button.opacity(0.).focus(|style| style.opacity(1.));
@@ -321,6 +348,12 @@ impl Control {
             self.button = self.button.on_click(press);
         }
         self
+    }
+}
+
+impl ParentElement for Control {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.button.extend(elements);
     }
 }
 
@@ -338,12 +371,14 @@ impl RenderOnce for Control {
             ring,
             hint,
             is_disabled,
+            focus,
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
         let id = Name::of(name.as_str(), "control").shared();
-        let state =
-            window.use_keyed_state(id, cx, |window, cx| State::new(hint.is_some(), window, cx));
+        let state = window.use_keyed_state(id, cx, |window, cx| {
+            State::new(focus, hint.is_some(), window, cx)
+        });
         let State {
             focus,
             has_keyboard,
@@ -408,13 +443,18 @@ impl Tooltip {
 
 /// The box of a tooltip.
 pub(crate) fn tooltip(name: Name, most: Pixels, theme: &Theme) -> Stateful<Div> {
-    let shadow = theme.shadows.md;
-    div()
-        .named(name)
+    card(name, theme)
         .role(Role::Tooltip)
         .max_w(most)
         .px_2()
         .py_1()
+}
+
+/// What floats beside something while the mouse is on that.
+pub(crate) fn card(name: Name, theme: &Theme) -> Stateful<Div> {
+    let shadow = theme.shadows.md;
+    div()
+        .named(name)
         .rounded(radius::XL)
         .border_1()
         .border_color(theme.colors.border_accent)

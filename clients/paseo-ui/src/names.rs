@@ -38,6 +38,16 @@ pub const WELCOME_SETTINGS: Name = Name::new("welcome-open-settings");
 /// Not in Paseo, where it has no name.
 pub const WELCOME_SITE: Name = Name::new("welcome-site");
 
+/// A picture that covers the window.
+pub const LIGHTBOX: Name = Name::new("attachment-lightbox-backdrop");
+pub const LIGHTBOX_PICTURE: Name = Name::new("attachment-lightbox");
+pub const LIGHTBOX_CLOSE: Name = Name::new("attachment-lightbox-close");
+pub const LIGHTBOX_TOOLBAR: Name = Name::new("zoomable-viewport-toolbar");
+// Not in Paseo, where they have no names.
+pub const LIGHTBOX_LARGER: Name = Name::new("lightbox-larger");
+pub const LIGHTBOX_SMALLER: Name = Name::new("lightbox-smaller");
+pub const LIGHTBOX_RESET: Name = Name::new("lightbox-reset");
+
 pub const COMPACT_SHELL: Name = Name::new("compact-shell");
 pub const WIDE_SHELL: Name = Name::new("wide-shell");
 pub const MENU_BUTTON: Name = Name::new("menu-button");
@@ -45,6 +55,12 @@ pub const MENU_BUTTON: Name = Name::new("menu-button");
 pub const HEADER: Name = Name::new("screen-header");
 
 pub const SIDEBAR: Name = Name::new("agent-list-panel");
+pub const EXPLORER: Name = Name::new("workspace-explorer-sidebar");
+pub const EXPLORER_BACKDROP: Name = Name::new("file-explorer-backdrop");
+pub const EXPLORER_RESIZE_HANDLE: Name = Name::new("workspace-explorer-sidebar-resize-handle");
+pub const EXPLORER_TOGGLE: Name = Name::new("workspace-explorer-toggle");
+/// Paseo has the same name for it as for the button in the header below it.
+pub const EXPLORER_CLOSE: Name = Name::new("workspace-explorer-close");
 pub const SIDEBAR_BACKDROP: Name = Name::new("agent-list-backdrop");
 pub const SIDEBAR_RESIZE_HANDLE: Name = Name::new("left-sidebar-resize-handle");
 pub const SIDEBAR_LOGO: Name = Name::new("sidebar-phone-logo");
@@ -81,6 +97,7 @@ pub const DIFFS: Name = Name::new("git-diff-scroll");
 pub fn diff_header(file: usize) -> Name {
     Name(format!("diff-file-{file}-toggle").into())
 }
+pub const DROP_BACKDROP: Name = Name::new("file-drop-backdrop");
 
 /// Not in Paseo, where it has only a label.
 pub const SHEET_BACK: Name = Name::new("sheet-header-back");

@@ -5,23 +5,19 @@
 //! its debug text.
 
 mod address;
-mod appearance;
 mod direct;
 mod javascript;
 mod offer;
 mod refusal;
 mod registry;
-mod route;
 
 pub use address::{Endpoint, NotATcpUri};
-pub use appearance::{Appearance, Badge, Color, Look, Machine};
 pub use direct::{DirectConnection, DirectForm, DirectUri, Edit, Mode, Prompt, Target};
 pub use offer::{NotAnOffer, Offer, is_pairing_link};
 pub use refusal::{Refusal, describe_failure};
 pub use registry::{
     Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
 };
-pub use route::{Route, address, latency};
 
 /// A password for a daemon.
 #[derive(Clone, PartialEq, Eq)]

@@ -6,33 +6,39 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
+use gpui::{Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
 use jiff::Timestamp;
-use paseo_chat_view::Provider;
+use paseo_attachments::{Item, split};
+use paseo_chat_view::{Provider, Sides, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
-use paseo_client::directory::{Agents, Choice, Tone};
-use paseo_client::prompts::When;
+use paseo_client::directory::{Agents, Choice, Notice, Tone};
+use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
 use paseo_composer::controls::Controls;
 use paseo_composer::{
-    Context as Held, Drafts, Names, SendBehavior, Situation, Switching, describe, in_chat, present,
-    provider_label, sent,
+    Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
+    present, provider_label, sent,
 };
-use paseo_composer_view::{BESIDE_BOX, BoxEvent, FOCUS_KEY, Feed, MessageBox};
+use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
+use paseo_ui::toast::{self, Toast};
 
-use crate::daemon::{Answer, Delivery, Switched, Withdrawn};
+use crate::attach::FAILED_TO_PASTE;
+use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
+use crate::offers::Known;
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
 const WIDEST: Pixels = px(820.);
 const SPACE: Pixels = px(16.);
+/// A warning of a provider is to be read before it goes.
+const WARNING: Duration = Duration::from_secs(5);
 /// So long after the last key, what is written is kept.
 const REST: Duration = Duration::from_millis(200);
 
@@ -40,6 +46,8 @@ pub(crate) struct Boxes {
     /// By the agents. What is written stays while the user is elsewhere.
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
+    /// The commands that they offer, by the agents too.
+    pub(crate) commands: BTreeMap<String, Known>,
     _save: Option<Task<()>>,
     /// The other providers that agents go on with. They stay for as long as the app runs.
     switching: BTreeMap<String, Switching>,
@@ -47,6 +55,8 @@ pub(crate) struct Boxes {
     queue: Option<(String, Shown<AgentQueue>)>,
     /// The agent whose box got the caret when its chat came.
     greeted: Option<String>,
+    /// Beside the box below a chat, where it was last drawn.
+    sides: Sides,
 }
 
 impl Boxes {
@@ -54,15 +64,22 @@ impl Boxes {
         Self {
             all: BTreeMap::new(),
             drafts: Drafts::read(storage.read(Drafts::NAME).as_deref()),
+            commands: BTreeMap::new(),
             _save: None,
             switching: BTreeMap::new(),
             queue: None,
             greeted: None,
+            sides: Sides::PLAIN,
         }
+    }
+
+    pub(crate) fn of(&self, agent: &str) -> Option<&Entity<MessageBox>> {
+        self.all.get(agent)
     }
 
     pub(crate) fn keep(&mut self, agents: &BTreeSet<String>) {
         self.all.retain(|agent, _| agents.contains(agent));
+        self.commands.retain(|agent, _| agents.contains(agent));
     }
 
     pub(crate) fn switching(&mut self, agent: &str) -> &mut Switching {
@@ -78,7 +95,7 @@ struct Titles<'a> {
 
 /// What is to do once the box heard what the daemon said.
 #[derive(Default)]
-struct After {
+pub(crate) struct After {
     /// The chat goes to its end, where a message has come.
     came: bool,
     /// The next message goes on with this provider.
@@ -140,7 +157,7 @@ impl Screens {
     }
 
     /// The providers for this agent. `None` until they came.
-    fn providers_of(&self, agent: &str) -> Option<&[ProviderSnapshotEntry]> {
+    pub(crate) fn providers_of(&self, agent: &str) -> Option<&[ProviderSnapshotEntry]> {
         let folder = &self.agent(agent)?.said.cwd;
         self.providers.get(folder).map(|all| &**all)
     }
@@ -232,9 +249,13 @@ impl Screens {
                 switches: self.has_staged(id),
             },
             context: Held::of(usage),
+            session: agent
+                .and_then(|agent| agent.said.session_metrics.as_deref())
+                .map_or_else(Rc::default, reported),
             queue: queue.unwrap_or_default(),
             switch,
             sent: Rc::from(sent(rows)),
+            offers: self.offers(id),
         }
     }
 
@@ -248,23 +269,30 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.follow_switching(agent, window, cx);
+        let has_come = self.boxes.greeted.as_deref() != Some(agent);
+        self.follow_commands(agent, has_come, window, cx);
         let feed = self.box_feed(agent, chat);
         let own = if let Some(own) = self.boxes.all.get(agent) {
             own.update(cx, |own, cx| own.show(feed, cx));
             own.clone()
         } else {
             let host = self.told.host.as_deref().unwrap_or_default();
-            let text = self.boxes.drafts.text(host, agent);
-            let own = cx.new(|cx| MessageBox::new(feed, text, window, cx));
+            let draft = self.boxes.drafts.of(host, For::Agent(agent));
+            let album = self.album.clone();
+            let own = cx.new(|cx| MessageBox::new(agent, feed, draft, album, window, cx));
             let id = agent.to_owned();
             cx.subscribe_in(&own, window, move |screens, _, event, window, cx| {
                 screens.hear_box(&id, event, window, cx);
             })
             .detach();
+            cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
+                screens.enlarge(picture.clone(), window, cx);
+            })
+            .detach();
             self.boxes.all.insert(agent.to_owned(), own.clone());
             own
         };
-        if self.boxes.greeted.as_deref() != Some(agent) {
+        if has_come {
             self.boxes.greeted = Some(agent.to_owned());
             if !is_compact(window) && !Pointer::of(cx).is_finger() {
                 own.update(cx, |own, cx| own.focus(window, cx));
@@ -314,17 +342,34 @@ impl Screens {
     ) {
         match event {
             BoxEvent::Changed => self.keep_draft(agent, cx),
-            BoxEvent::Send { text, when } => {
+            BoxEvent::Attach(wanted) => {
+                if let Some(own) = self.boxes.all.get(agent).cloned() {
+                    Self::choose_attachments(own, *wanted, window, cx);
+                }
+            }
+            BoxEvent::AttachPictures(paths) => {
+                if let Some(own) = self.boxes.all.get(agent).cloned() {
+                    Self::attach_pictures(own, paths.clone(), FAILED_TO_PASTE, window, cx);
+                }
+            }
+            BoxEvent::Send { text, items, when } => {
                 if *when != When::Later {
                     self.go_to_end(agent, cx);
                 }
-                self.send(agent, text.clone(), *when, window, cx);
+                let (pictures, attachments) = split(items.clone());
+                let draft = Draft {
+                    text: text.clone(),
+                    pictures,
+                    attachments,
+                    switch: None,
+                };
+                self.send(agent, draft, *when, window, cx);
             }
             BoxEvent::Stop => {
                 let answer = self.daemon.stop(agent);
-                self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
+                self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
                     if let Err(why) = result {
-                        own.fail(why.to_string(), cx);
+                        toast::show(Toast::error(why.to_string()), cx);
                     }
                 });
             }
@@ -369,11 +414,12 @@ impl Screens {
                     window,
                     cx,
                     |own, result, after, window, cx| {
-                        let Some((text, switch)) = taken_back(own, result, cx) else {
+                        let Some(back) = taken_back(own, result, cx) else {
                             return;
                         };
-                        after.switch = switch;
-                        own.replace(&text, window, cx);
+                        after.switch = back.switch;
+                        let items = back.attachments.into_iter().map(Item::Returned);
+                        own.put_back(&back.text, items.collect(), window, cx);
                         own.focus(window, cx);
                     },
                 );
@@ -400,6 +446,10 @@ impl Screens {
                 );
             }
             BoxEvent::RetryQueue => self.daemon.retry_queue(agent),
+            BoxEvent::SearchFiles(query) => self.search_files(agent, query, window, cx),
+            BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
+            // The boxes do not offer these yet.
+            BoxEvent::Run(_) => {}
             BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
     }
@@ -432,13 +482,13 @@ impl Screens {
 
     pub(crate) fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
         let answer = self.daemon.choose(agent, choice);
-        self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
-            match result {
-                // There is no place yet for what is only good to know.
-                Ok(Some(notice)) if notice.tone != Tone::Info => own.fail(notice.text, cx),
-                Ok(_) => {}
-                Err(why) => own.fail(why.to_string(), cx),
-            }
+        self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
+            let toast = match result {
+                Ok(Some(notice)) => toast_of(notice),
+                Ok(None) => return,
+                Err(why) => Toast::error(why.to_string()),
+            };
+            toast::show(toast, cx);
         });
     }
 
@@ -446,7 +496,7 @@ impl Screens {
     fn send(
         &mut self,
         agent: &str,
-        text: String,
+        mut draft: Draft,
         when: When,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -462,8 +512,8 @@ impl Screens {
                 .leaves();
             self.refresh_box(agent, window, cx);
         }
-        let switch = staged.as_ref().map(|staged| staged.switch.clone());
-        let answer = self.daemon.send(agent, text, switch, when);
+        draft.switch = staged.as_ref().map(|staged| staged.switch.clone());
+        let answer = self.daemon.send(agent, draft, when);
         let agent = agent.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
             let Delivery { result, switched } = answer.await;
@@ -496,7 +546,7 @@ impl Screens {
     }
 
     /// Lets `take` tell the box what the daemon said.
-    fn answer<T: 'static>(
+    pub(crate) fn answer<T: 'static>(
         &self,
         agent: &str,
         answer: Answer<T>,
@@ -533,7 +583,7 @@ impl Screens {
         .detach();
     }
 
-    fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.get(agent) {
             chat.update(cx, |chat, cx| chat.go_to_end(cx));
         }
@@ -544,8 +594,10 @@ impl Screens {
             return;
         };
         let now = Timestamp::now().as_duration().unsigned_abs();
-        let text = own.read(cx).text(cx);
-        self.boxes.drafts.edit(host, agent, text, now);
+        let own = own.read(cx);
+        self.boxes
+            .drafts
+            .edit(host, For::Agent(agent), own.text(cx), own.items(), now);
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {
@@ -555,23 +607,59 @@ impl Screens {
     }
 
     /// The box, at its place below the chat.
-    pub(crate) fn draw_box(&self, agent: &str, window: &Window) -> Option<impl IntoElement> {
-        let own = self.boxes.all.get(agent)?.clone();
-        let insets = window.insets();
-        let below = if insets.ime.bottom > px(0.) {
-            insets.ime.bottom + SPACE
-        } else {
-            insets.safe_area.bottom.max(SPACE)
-        };
-        let dock = div()
-            .w_full()
-            .min_h_0()
-            .px(BESIDE_BOX)
-            .pb(below)
-            .flex()
-            .justify_center()
-            .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own));
-        Some(dock)
+    pub(crate) fn draw_box(
+        &self,
+        agent: &str,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let own = self.boxes.all.get(agent)?;
+        let has_outline = self.has_outline();
+        let screens = cx.weak_entity();
+        // The next frame uses the width. This one is drawn already.
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let sides = Sides::beside_outline(bounds.size.width, has_outline);
+                cx.defer(move |cx| {
+                    let _ = screens.update(cx, |screens, cx| {
+                        if screens.boxes.sides != sides {
+                            screens.boxes.sides = sides;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        );
+        let dock = dock(own.clone(), self.boxes.sides, window);
+        Some(dock.relative().child(measure.absolute().size_full()))
+    }
+}
+
+/// The box at the bottom, with its space around it.
+fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
+    let insets = window.insets();
+    let below = if insets.ime.bottom > px(0.) {
+        insets.ime.bottom + SPACE
+    } else {
+        insets.safe_area.bottom.max(SPACE)
+    };
+    div()
+        .w_full()
+        .min_h_0()
+        .pl(sides.left)
+        .pr(sides.right)
+        .pb(below)
+        .flex()
+        .justify_center()
+        .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own))
+}
+
+fn toast_of(notice: Notice) -> Toast {
+    match notice.tone {
+        Tone::Info => Toast::info(notice.text),
+        Tone::Warning => Toast::warning(notice.text).stays(WARNING),
+        Tone::Error => Toast::error(notice.text),
     }
 }
 
@@ -580,11 +668,13 @@ fn taken_back(
     own: &mut MessageBox,
     result: Result<Withdrawn, Failure>,
     cx: &mut Context<MessageBox>,
-) -> Option<(String, Option<QueuedProviderSwitch>)> {
+) -> Option<Box<Waited>> {
     match result {
-        Ok(Withdrawn::Message { text, switch }) => return Some((text, switch)),
+        Ok(Withdrawn::Message(waited)) => return Some(waited),
         Ok(Withdrawn::Busy) => {}
-        Ok(Withdrawn::TooLate) => own.fail("Message is already sending".into(), cx),
+        Ok(Withdrawn::TooLate) => {
+            toast::show(Toast::error("Message is already sending"), cx);
+        }
         Err(why) => own.fail(describe(&why), cx),
     }
     None

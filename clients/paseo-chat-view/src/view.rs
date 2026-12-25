@@ -14,18 +14,21 @@ use gpui::{
     point, px,
 };
 use jiff::Zoned;
+use paseo_attachments::Entry;
+use paseo_attachments_view::Album;
+use paseo_chat::find::Run;
 use paseo_chat::{
     Approval, Around, Asks, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status,
     show,
 };
-use paseo_client::chat::{Content, Place, Time};
+use paseo_client::chat::{Content, Place, Prompt as Written, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
 use paseo_content::markdown::prepare::Growth;
-use paseo_protocol::AgentPermissionResponse;
-use paseo_ui::content::{Followed, Press, selectable};
+use paseo_protocol::{AgentPermissionResponse, AgentRewindMode};
+use paseo_ui::content::{Bitmap, Followed, Press, selectable};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
@@ -33,18 +36,25 @@ use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
+use paseo_ui::toast::{self, Toast};
 
 use crate::approval::{Card, Move, Progress};
+use crate::attached::{self, Attached};
 use crate::edits::edits;
+use crate::find::Search;
 use crate::footer::{self, Clock};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
+use crate::outline::Outline;
 use crate::question_form::QuestionForm;
+use crate::reveal::Reveal;
+use crate::rewind::Rewind;
+use crate::row::Sides;
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
-use crate::{names, notes, row, tasks};
+use crate::{names, notes, row, tasks, text};
 
 /// So close to the end, the button that goes there is not needed.
 const NEAR_END: Pixels = px(64.);
@@ -68,37 +78,67 @@ pub struct Feed {
     /// What the agent asks the user.
     pub approvals: Vec<Approval>,
     pub known: Arc<Known>,
+    /// How the agent can go back to an earlier message, see [`rewinds`](crate::rewinds).
+    pub rewinds: Rc<[AgentRewindMode]>,
+    /// Whether there is an outline beside the chat. The daemon has to know all prompts for it.
+    pub has_outline: bool,
 }
 
 /// What the user wants.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum ChatEvent {
     /// The rows before the first one are needed.
     LoadOlder,
+    /// The newest rows are needed, and not all pages before them.
+    LoadEnd,
     /// A file beside the chat. Its path is as the agent wrote it.
     OpenFile(String),
     /// A page on the web.
     OpenPage(String),
+    /// A picture, larger than it is in the chat.
+    Enlarge(Arc<Bitmap>),
     /// The user answered an approval. Tell the result with [`ChatView::answered`].
     Answer {
         request: String,
         response: AgentPermissionResponse,
     },
+    /// The agent goes back to before a message. Tell that it is over with [`ChatView::rewound`].
+    Rewind {
+        message: String,
+        mode: AgentRewindMode,
+        /// What the user wrote there.
+        prompt: Box<Written>,
+    },
+    /// The daemon has to look for a text in all of the chat. Tell the answer with [`ChatView::found`].
+    Search {
+        run: Run,
+        query: String,
+        /// Where the page starts, if it is not the first one.
+        cursor: Option<i64>,
+    },
+    /// All prompts of the chat are needed, also those that are not loaded. Tell them with [`ChatView::listed`].
+    ListPrompts(u64),
+    /// The rows around this place are needed.
+    Jump(Place),
 }
 
 pub struct ChatView {
-    feed: Feed,
+    pub(crate) feed: Feed,
+    pub(crate) rewind: Rewind,
+    pub(crate) search: Search,
+    pub(crate) reveal: Option<Reveal>,
+    pub(crate) outline: Outline,
     display: Display,
-    opened: Opened,
+    pub(crate) opened: Opened,
     /// Long prompts that show all of their text.
     long: HashSet<String>,
-    shown: Shown,
+    pub(crate) shown: Shown,
     /// The turn that ran at the last look.
     live: Option<LiveTurn>,
-    window: paseo_chat::Window,
+    pub(crate) window: paseo_chat::Window,
     /// The first of the shown items that is in the list.
     first: usize,
-    list: ListState,
+    pub(crate) list: ListState,
     older: Older,
     asked: Asked,
     _patience: Option<Task<()>>,
@@ -108,15 +148,20 @@ pub struct ChatView {
     /// Rows came in above the first one, which has to stay where it is.
     kept_down: Option<KeptDown>,
     to_end: ToEnd,
+    /// How many returns to the end were over when the user wanted this one.
+    returns: Option<u64>,
     /// How wide the rows were when they were last drawn.
     width: Pixels,
+    /// What was beside them.
+    sides: Sides,
     /// By the approvals.
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
-    texts: Entity<Texts>,
+    pub(crate) texts: Entity<Texts>,
+    album: Entity<Album>,
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
 }
 
 /// Older rows that the client was asked for.
@@ -173,22 +218,27 @@ impl Focusable for ChatView {
 }
 
 impl ChatView {
-    /// `clock` tells the time where the user is.
+    /// `album` has the pictures of the user, and `clock` tells the time where they are.
     pub fn new(
         feed: Feed,
+        album: Entity<Album>,
         clock: impl Fn(&App) -> Zoned + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         let list = ListState::new(2, ListAlignment::Top, OVERDRAW).measure_all();
         list.set_follow_mode(FollowMode::Tail);
         let opened = cx.background_executor().now();
-        let texts = cx.new(Texts::new);
+        let texts = cx.new(|cx| Texts::new(album.clone(), cx));
         cx.subscribe(&texts, Self::hear_texts).detach();
         let rows = &feed.open.chat.rows;
         let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
         let mut view = Self {
             older: Older::new(feed.open.is_synced || has_rows),
             feed,
+            rewind: Rewind::new(cx),
+            search: Search::new(),
+            reveal: None,
+            outline: Outline::new(cx),
             display: Display::default(),
             opened: Opened::default(),
             long: HashSet::new(),
@@ -203,10 +253,13 @@ impl ChatView {
             held: None,
             kept_down: None,
             to_end: ToEnd::Hidden,
+            returns: None,
             width: px(0.),
+            sides: Sides::of(px(0.), false, false),
             progress: HashMap::new(),
             forms: HashMap::new(),
             texts,
+            album,
             clock: Rc::new(clock),
             steady: Box::new(move |cx| cx.background_executor().now() - opened),
             focus: cx.focus_handle(),
@@ -238,6 +291,10 @@ impl ChatView {
             let asks = self.older.loaded(came, self.seen().as_ref(), self.now(cx));
             self.follow_older(asks, cx);
         }
+        self.find_in_new(cx);
+        self.outline.is_stale = true;
+        self.go_on_with_jump(cx);
+        self.go_on_to_end(cx);
         cx.notify();
     }
 
@@ -287,6 +344,7 @@ impl ChatView {
             TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
             // There is no menu yet.
             TextsEvent::Followed(_, Press::Menu(_)) => {}
+            TextsEvent::Enlarge(picture) => cx.emit(ChatEvent::Enlarge(picture.clone())),
         }
     }
 
@@ -385,6 +443,26 @@ impl ChatView {
         cx.notify();
     }
 
+    /// The user wants to see the end. If newer pages follow, it has to be loaded first.
+    fn return_to_end(&mut self, cx: &mut Context<Self>) {
+        if !self.feed.open.has_newer {
+            return self.go_to_end(cx);
+        }
+        self.returns = Some(self.feed.open.ended_returns);
+        cx.emit(ChatEvent::LoadEnd);
+    }
+
+    fn go_on_to_end(&mut self, cx: &mut Context<Self>) {
+        let ended = self.feed.open.ended_returns;
+        if self.returns.take_if(|before| ended > *before).is_none() {
+            return;
+        }
+        match self.feed.open.newest {
+            Load::Failed(_) => tell_of_failure(cx),
+            Load::Idle | Load::Loading => self.go_to_end(cx),
+        }
+    }
+
     /// Opens the row with this ID, if it is closed.
     pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
         let own = |fold: &Fold| self.rows().iter().any(|row| holds(&row.item, fold));
@@ -404,12 +482,12 @@ impl ChatView {
         }
     }
 
-    fn rows(&self) -> &[Placed] {
+    pub(crate) fn rows(&self) -> &[Placed] {
         &self.shown.placed[self.first..]
     }
 
     /// Decides anew what there is to see. What stays keeps its place on the screen.
-    fn look_again(&mut self) {
+    pub(crate) fn look_again(&mut self) {
         let activity = &self.feed.activity;
         let turn = activity
             .is_working
@@ -502,7 +580,7 @@ impl ChatView {
         }
     }
 
-    fn now(&self, cx: &App) -> Moment {
+    pub(crate) fn now(&self, cx: &App) -> Moment {
         let steady = (self.steady)(cx);
         Moment {
             steady,
@@ -511,7 +589,7 @@ impl ChatView {
     }
 
     /// How far the list is from its start, and how far it can go.
-    fn offset(&self) -> (Pixels, Pixels) {
+    pub(crate) fn offset(&self) -> (Pixels, Pixels) {
         let most = self.list.max_offset_for_scrollbar().y;
         let offset = -self.list.scroll_px_offset_for_scrollbar().y;
         (offset.clamp(px(0.), most), most)
@@ -555,6 +633,8 @@ impl ChatView {
             cx.notify();
         }
         self.look_for_end(cx);
+        self.follow_reveal(cx);
+        self.follow_outline(cx);
     }
 
     fn look_for_end(&mut self, cx: &mut Context<Self>) {
@@ -607,6 +687,7 @@ impl ChatView {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.stop_settling();
         if event.delta.pixel_delta(px(20.)).y > px(0.) {
             self.scrolled_up = true;
             cx.notify();
@@ -643,6 +724,7 @@ impl ChatView {
             "end" => most - offset,
             _ => return,
         };
+        self.stop_settling();
         self.scrolled_up |= by < px(0.) || &*event.keystroke.key == "up";
         self.list
             .scroll_by(by.clamp(-offset, (most - offset).max(px(0.))));
@@ -652,6 +734,7 @@ impl ChatView {
 
     fn hold(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (offset, _) = self.offset();
+        self.stop_settling();
         self.held = Some(Held {
             from: event.position.y,
             offset,
@@ -688,7 +771,12 @@ impl ChatView {
         let Some(text) = prompt_text(&self.rows()[at].item) else {
             return;
         };
-        let grows = message::hidden_height(text, self.width, window, cx);
+        let above = attached::height(
+            attached_to(&self.rows()[at].item).is_some(),
+            !text.trim().is_empty(),
+        );
+        let letters = self.shelf(id).letters(0, text, text::of_message(cx));
+        let grows = message::hidden_height(&letters, above, self.width, window, cx);
         let grows = if self.long.remove(id) {
             -grows
         } else {
@@ -776,7 +864,7 @@ impl ChatView {
         let footer = placed.footer.as_ref();
         let footer = footer
             .map(|footer| footer::completed(footer, &(self.clock)(cx), cx).into_any_element());
-        row::place(content, placed, footer, is_compact, cx)
+        row::place(content, placed, footer, self.sides, cx)
     }
 
     fn draw_item(
@@ -789,18 +877,31 @@ impl ChatView {
     ) -> AnyElement {
         let id = placed.item.id();
         if let Some(text) = prompt_text(&placed.item) {
+            let width = row::width_in(self.width, placed.indent);
+            let attached = attached_to(&placed.item).map(|entries| Attached {
+                message: id.to_owned(),
+                entries,
+                has_text: !text.trim().is_empty(),
+                room: message::room(width),
+                album: self.album.clone(),
+                view: view.clone(),
+            });
+            let rewind = self.rewind_button(&placed.item, view, cx);
             let (view, own) = (view.clone(), id.to_owned());
             let prompt = Prompt {
                 id,
                 text,
+                letters: self.shelf(id).letters(0, text, text::of_message(cx)),
+                attached,
                 when: when(time_of(&placed.item), &(self.clock)(cx)),
                 is_sending: self.feed.open.sending.iter().any(|sent| sent == id),
+                rewind,
+                is_rewinding: self.offers_rewind(id, cx),
                 is_open: self.long.contains(id),
                 toggle: Box::new(move |_, window, cx| {
                     view.update(cx, |view, cx| view.toggle_prompt(&own, window, cx));
                 }),
             };
-            let width = row::width_in(self.width, placed.indent);
             return prompt.draw(width, window, cx).into_any_element();
         }
         let view = view.clone();
@@ -821,14 +922,15 @@ impl ChatView {
         match &row.content {
             Content::Reply(reply) => {
                 let shelf = self.shelf(id);
-                message::reply(id, &reply.text, growth, placed, &shelf, window, cx)
+                let is_whole = self.search.has_selected(id);
+                message::reply(&reply.text, is_whole, growth, placed, &shelf, window, cx)
                     .into_any_element()
             }
             Content::ToolCall(_) | Content::Thought(_) => work
                 .call(row, true, window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
             Content::Tasks(list) => tasks::tasks(id, list, is_open, work.toggle(fold), window, cx),
-            Content::Notice(notice) => notes::notice(id, notice, cx),
+            Content::Notice(notice) => notes::notice(id, notice, &self.shelf(id), cx),
             Content::Compaction(compaction) => notes::compaction(id, compaction, window, cx),
             Content::ProviderSwitch(switch) => {
                 let toggle = work.toggle(fold);
@@ -932,7 +1034,7 @@ impl ChatView {
             let footer = self.shown.footer.as_ref();
             footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
         };
-        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), is_compact));
+        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides));
         // The footer has some of the space below it already.
         let below = if footer.is_some() && self.feed.approvals.is_empty() {
             footer::SPACE_BELOW
@@ -941,7 +1043,7 @@ impl ChatView {
         };
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
-            approvals.map(|cards| row::place_plain(cards.into_any_element(), is_compact));
+            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides));
         div()
             .w_full()
             .pb(PADDING + space_for_pills(is_compact) - below)
@@ -954,9 +1056,9 @@ impl ChatView {
 
     fn draw_list(view: Entity<Self>, is_compact: bool, state: ListState) -> impl IntoElement {
         container_query(move |size, window, cx| {
-            let width = row::content_width(size.width, is_compact);
             let kept_down = view.update(cx, |view, _| {
-                view.width = width;
+                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact);
+                view.width = view.sides.content_width(size.width);
                 view.kept_down.take()
             });
             if let Some(kept_down) = kept_down {
@@ -1058,7 +1160,7 @@ impl ChatView {
         let view = view.clone();
         let button = Control::new(names::TO_END, button, Ring::Around(TO_END_SIZE / 2.)).on_click(
             Box::new(move |_, _, cx| {
-                view.update(cx, Self::go_to_end);
+                view.update(cx, Self::return_to_end);
             }),
         );
         let fade = if leaving { "leaving" } else { "coming" };
@@ -1134,6 +1236,15 @@ fn holds(item: &Item, fold: &Fold) -> bool {
     }
 }
 
+/// What went with a prompt, if there is anything.
+fn attached_to(item: &Item) -> Option<Vec<Entry>> {
+    let Item::Row(row) = item else { return None };
+    let Content::Prompt(prompt) = &row.content else {
+        return None;
+    };
+    Some(attached::entries(prompt)).filter(|entries| !entries.is_empty())
+}
+
 /// The text of a prompt, or of what looks like one.
 fn prompt_text(item: &Item) -> Option<&str> {
     match item {
@@ -1181,7 +1292,7 @@ impl Render for ChatView {
             .size_full()
             .when(!is_visible, |list| list.opacity(0.))
             .child(selectable(self.texts.read(cx).selection(), rows, cx));
-        div()
+        let chat = div()
             .relative()
             .size_full()
             .overflow_hidden()
@@ -1193,6 +1304,18 @@ impl Render for ChatView {
             .children(self.draw_empty(cx).filter(|_| is_visible))
             .child(Self::draw_over(cx.entity(), is_compact))
             .children(waiting)
-            .named(names::CHAT)
+            .named(names::CHAT);
+        // The keys for the bar are not for the chat.
+        div()
+            .relative()
+            .size_full()
+            .child(chat)
+            .children(is_visible.then(|| self.outline.rail.clone()))
+            .children(self.draw_find_bar(window, cx))
     }
+}
+
+/// Rows that the user asked for did not come.
+pub(crate) fn tell_of_failure(cx: &mut App) {
+    toast::show(Toast::error("Couldn't load agent history"), cx);
 }

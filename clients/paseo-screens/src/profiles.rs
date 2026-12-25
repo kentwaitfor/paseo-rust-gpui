@@ -10,7 +10,6 @@ use paseo_composer::controls::Controls;
 use paseo_composer::profiles::Seed;
 use paseo_composer_view::ProfileAct;
 use paseo_protocol::AgentProfile;
-use paseo_ui::shell::Asked;
 use paseo_ui::toast::{self, Button, Toast};
 
 use crate::daemon::Answer;
@@ -79,8 +78,8 @@ impl Screens {
         match act {
             ProfileAct::Apply(id) => self.apply_profile(agent, id, window, cx),
             ProfileAct::Create(seed) => self.create_profile(seed, window, cx),
-            // There is no form for one profile yet.
-            ProfileAct::Edit(_) | ProfileAct::EditAll => self.open_settings(cx),
+            // Nothing asks for these until there are settings for profiles.
+            ProfileAct::Edit(_) | ProfileAct::EditAll => {}
         }
     }
 
@@ -142,30 +141,20 @@ impl Screens {
         })
         .detach();
     }
-
-    fn open_settings(&self, cx: &mut Context<Self>) {
-        // The window may be closing.
-        let _ = self.shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
-    }
 }
 
-/// It takes the place of the message about an earlier profile.
+/// It takes the place of the message about an earlier profile. Paseo has a button here that opens the
+/// settings with all profiles, which are still to come.
 fn show_saved(id: String, name: &str, cx: &mut Context<Screens>) {
-    let screens = cx.weak_entity();
-    let edit = Button::new(names::PROFILE_EDIT, "Edit", move |shown, _, cx| {
-        toast::dismiss(shown, cx);
-        // The app may be closing.
-        let _ = screens.update(cx, |screens, cx| screens.open_settings(cx));
-    });
     let screens = cx.weak_entity();
     let undo = Button::new(names::PROFILE_UNDO, "Undo", move |shown, window, cx| {
         toast::dismiss(shown, cx);
+        // The app may be closing.
         let _ = screens.update(cx, |screens, cx| screens.remove_profile(&id, window, cx));
     });
     let saved = Toast::success(format!("Saved \"{name}\""))
         .named(names::PROFILE_SAVED)
         .stays(SAVED_STAYS)
-        .button(edit)
         .button(undo.outlined());
     toast::show(saved, cx);
 }

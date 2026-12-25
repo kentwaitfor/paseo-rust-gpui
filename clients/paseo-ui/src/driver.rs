@@ -1,15 +1,15 @@
 //! Uses the interface as a person would, for tests. It opens no window, so tests can run while
 //! somebody works on the same machine.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, Window, px,
+    App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent,
+    TouchId, TouchPhase, VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
@@ -77,6 +77,20 @@ impl Driver {
         };
         self.window
             .simulate_click(place.center(), Modifiers::default());
+    }
+
+    /// Clicks with another button than the left one.
+    pub fn click_with(&mut self, button: MouseButton, name: &Name) {
+        self.hover(name);
+        let place = self.find(name).expect("the mouse is on it").center();
+        let none = Modifiers::default();
+        self.window.simulate_mouse_down(place, button, none);
+        self.window.simulate_mouse_up(place, button, none);
+    }
+
+    /// Clicks with the right button in the middle of an element.
+    pub fn right_click(&mut self, name: &Name) {
+        self.click_with(MouseButton::Right, name);
     }
 
     pub fn click_at(&mut self, place: Point<Pixels>) {
@@ -207,6 +221,7 @@ impl Driver {
             role: text("role")?,
             label: text("label"),
             value: text("value"),
+            is_selected: node["aria"]["selected"] == true,
         })
     }
 
@@ -222,6 +237,39 @@ impl Driver {
         focused.is_some_and(|node| tree["nodes"][node]["element_id"] == id)
     }
 
+    /// Chooses files in the system's dialog that is open, or closes it with `None`.
+    pub fn choose_files(&mut self, paths: Option<Vec<PathBuf>>) {
+        self.window.simulate_path_prompt_response(|_| paths);
+        self.window.run_until_parked();
+    }
+
+    /// Drags files from another program over the window.
+    pub fn drag_files(&mut self, paths: Vec<PathBuf>, to: Point<Pixels>) {
+        let paths = ExternalPaths(paths.into_iter().collect());
+        let entered = FileDropEvent::Entered {
+            position: to,
+            paths,
+        };
+        self.window.simulate_event(entered);
+    }
+
+    /// Moves the files of [`Self::drag_files`] on.
+    pub fn move_files(&mut self, to: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Pending { position: to });
+    }
+
+    /// Lets go of them.
+    pub fn drop_files(&mut self, at: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Submit { position: at });
+    }
+
+    /// Takes them out of the window again.
+    pub fn take_files_away(&mut self) {
+        self.window.simulate_event(FileDropEvent::Exited);
+    }
+
     /// For what the other methods can't do.
     pub fn update<R>(&mut self, change: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         let result = self.window.update(change);
@@ -235,6 +283,7 @@ pub struct Heard {
     pub role: String,
     pub label: Option<String>,
     pub value: Option<String>,
+    pub is_selected: bool,
 }
 
 /// Something done with the mouse before a picture is taken.
@@ -245,6 +294,8 @@ pub enum Step {
     Drag(Point<Pixels>, Point<Pixels>),
     /// The left button is pressed quickly so many times.
     Click(Point<Pixels>, usize),
+    /// The right button is pressed once.
+    RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
     Wait(Duration),
@@ -281,6 +332,21 @@ impl Step {
                 });
                 [moved(position, None)].into_iter().chain(clicks).collect()
             }
+            Self::RightClick(position) => vec![
+                moved(position, None),
+                PlatformInput::MouseDown(MouseDownEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                }),
+                PlatformInput::MouseUp(MouseUpEvent {
+                    button: MouseButton::Right,
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                }),
+            ],
             Self::Scroll(position, by) => vec![
                 moved(position, None),
                 PlatformInput::Scroll(ScrollEvent {

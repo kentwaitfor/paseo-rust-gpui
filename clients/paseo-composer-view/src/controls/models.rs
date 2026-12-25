@@ -374,7 +374,8 @@ impl ModelList {
             Some(state) if pane.items().is_empty() => state,
             state => {
                 // A search has only what it found.
-                let edits = (!matches!(pane, Pane::Found(_))).then_some(&act);
+                let has_pencil = self.offer.can_edit_profiles && !matches!(pane, Pane::Found(_));
+                let edits = has_pencil.then_some(&act);
                 let rows = self.rows.draw(
                     names::MODEL_ROWS,
                     pane,
@@ -388,7 +389,7 @@ impl ModelList {
         };
         let size = theme.font_sizes.sm;
         let title = pane.title().map(|title| {
-            let has_pencil = matches!(pane, Pane::Profiles(_));
+            let has_pencil = self.offer.can_edit_profiles && matches!(pane, Pane::Profiles(_));
             let pencil = has_pencil.then(|| draw_pencil(&act, window, cx));
             let title = div().flex_1().min_w_0().truncate().child(title.to_owned());
             div()

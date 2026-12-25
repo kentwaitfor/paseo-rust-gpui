@@ -44,6 +44,21 @@ pub(crate) fn height(sizing: Sizing) -> Pixels {
     }
 }
 
+/// Around a frame with this radius whose field has the focus.
+pub(crate) fn ring(radius: Pixels, color: Color) -> gpui::Div {
+    // It starts at the inside of the frame's own line.
+    let beyond = -(RING_EXTENT + px(1.));
+    div()
+        .absolute()
+        .top(beyond)
+        .right(beyond)
+        .bottom(beyond)
+        .left(beyond)
+        .rounded(radius + RING_EXTENT)
+        .border(RING)
+        .border_color(color)
+}
+
 /// A field for one line, in a frame. Whoever draws it has to do so again when it gets or loses the
 /// focus.
 pub fn field(
@@ -121,19 +136,7 @@ fn frame(
     let is_disabled = state == State::Disabled;
     let wrong = (state == State::Wrong).then_some(WRONG);
     let is_focused = field.focus_handle(cx).is_focused(window) && !is_disabled;
-    let ring = is_focused.then(|| {
-        // It starts at the inside of the frame's own line.
-        let beyond = -(RING_EXTENT + px(1.));
-        div()
-            .absolute()
-            .top(beyond)
-            .right(beyond)
-            .bottom(beyond)
-            .left(beyond)
-            .rounded(radius::LG + RING_EXTENT)
-            .border(RING)
-            .border_color(wrong.unwrap_or(theme.colors.accent))
-    });
+    let ring = is_focused.then(|| ring(radius::LG, wrong.unwrap_or(theme.colors.accent)));
     let border = wrong.unwrap_or(theme.colors.border_accent);
     let own = field.clone();
     div()

@@ -223,7 +223,7 @@ pub(crate) fn staged(kept: &AgentProfile, provider: Option<&ProviderSnapshotEntr
         id(kept.model.as_ref()),
         own.or_else(|| usual_mode(provider?)).map(Into::into),
         id(kept.thinking_option_id.as_ref()),
-        options(kept),
+        options(kept).into_iter().collect(),
     )
 }
 

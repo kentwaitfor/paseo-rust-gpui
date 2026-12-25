@@ -3,6 +3,13 @@
 use paseo_ui::names::Name;
 
 pub const BOX: Name = Name::new("message-input-root");
+/// The attachments, above the text.
+pub const TRAY: Name = Name::new("composer-attachment-tray");
+pub const ATTACH: Name = Name::new("message-input-attach-button");
+pub const ATTACH_MENU: Name = Name::new("message-input-attachment-menu");
+pub const ADD_PICTURE: Name = Name::new("message-input-attachment-menu-item-image");
+pub const PASTE_PICTURE: Name = Name::new("message-input-attachment-menu-item-paste-image");
+pub const ADD_FILE: Name = Name::new("message-input-attachment-menu-item-file");
 pub const METER: Name = Name::new("context-window-meter");
 pub const METER_DETAILS: Name = Name::new("context-window-details");
 pub const ERROR: Name = Name::new("composer-error");
@@ -52,6 +59,19 @@ pub const MODES: Name = Name::new("mode-list");
 pub const OPTION_CHOICES: Name = Name::new("agent-feature-list");
 pub const QUEUE: Name = Name::new("composer-queue");
 pub const QUEUE_RETRY: Name = Name::new("composer-queue-retry");
+
+/// The list of commands or files.
+pub const COMPLETION: Name = Name::new("composer-autocomplete-popover");
+pub const COMPLETION_LOADING: Name = Name::new("composer-autocomplete-loading");
+pub const COMPLETION_ERROR: Name = Name::new("composer-autocomplete-error");
+// Not in Paseo, where they have no names.
+pub const COMPLETION_SPINNER: Name = Name::new("composer-autocomplete-spinner");
+pub const COMPLETION_RETRY: Name = Name::new("composer-autocomplete-retry");
+
+/// An entry of that list, by what it says. It has no name in Paseo.
+pub fn completion(label: &str) -> Name {
+    Name::of("composer-autocomplete-row", label)
+}
 
 pub fn option(key: &str) -> Name {
     Name::of("agent-feature", key)

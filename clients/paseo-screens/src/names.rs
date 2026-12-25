@@ -8,6 +8,14 @@ pub const CHAT_LOADING: Name = Name::new("agent-history-overlay");
 pub const SPINNER: Name = Name::new("loading-spinner");
 pub const CHAT_FAILED: Name = Name::new("agent-load-error");
 pub const CHAT_RETRY: Name = Name::new("agent-load-error-retry");
+/// Not in Paseo, where it has none.
+pub const TERMINAL_DISCONNECTED: Name = Name::new("terminal-disconnected");
+pub const TERMINAL_LOADING: Name = Name::new("terminal-attach-loading");
+/// Not in Paseo either.
+pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
+
+pub fn rename_terminal(id: &str) -> Name {
+    Name::of("workspace-tab-rename-modal-terminal", id)
+}
 pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
-pub const PROFILE_EDIT: Name = Name::new("model-profile-created-edit");
 pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");

@@ -64,6 +64,8 @@ pub struct Offer {
     pub model: String,
     /// `None` if the daemon keeps none for this, or if its settings are not known yet.
     pub profiles: Option<Vec<Profile>>,
+    /// Whether the app has a place to edit them. Without it, nothing leads there.
+    pub can_edit_profiles: bool,
 }
 
 impl Provider {
@@ -174,6 +176,7 @@ impl Offer {
             provider: provider.into(),
             model: model.unwrap_or_default().into(),
             profiles: None,
+            can_edit_profiles: false,
         }
     }
 
@@ -219,6 +222,7 @@ impl Offer {
             provider: provider.into(),
             model: model.unwrap_or_default().into(),
             profiles: None,
+            can_edit_profiles: false,
         }
     }
 }

@@ -71,6 +71,7 @@ fn offer(providers: Vec<Provider>, provider: &str, model: &str) -> Offer {
         provider: provider.into(),
         model: model.into(),
         profiles: None,
+        can_edit_profiles: true,
     }
 }
 

@@ -1,51 +1,131 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, px, size};
+use gpui::{Entity, Pixels, Point, Size, Task, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
+use paseo_chat::find::{Hit, Role};
+use paseo_chat::outline::Prompt as Listed;
 use paseo_chat_view::names as chat;
-use paseo_client::chats::{self, OpenChat, ShownChat, Status};
+use paseo_client::chat::{Content, Coverage, Image, Position, Prompt, Reply, Row, Time};
+use paseo_client::chats::{self, Load, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
-    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn, Workspaces,
 };
-use paseo_client::prompts::{Switch, When};
+use paseo_client::files::folders::Found;
+use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
+use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
+use paseo_client::terminals::{List, Place, Terminal};
+use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
-use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse, AgentProfile};
-use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn, names,
+use paseo_protocol::{
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentProfile, AgentRewindMode,
+    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SubscribeTerminalRequest,
+    TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Page, Prompts, Screens,
+    Setup, Switched, Told, Waited, Web, Withdrawn, names,
+};
+use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
+use paseo_ui::find_bar;
 use paseo_ui::names::{self as shell, Name};
+use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
+
+use paseo_ui::toast::{self, TOAST};
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{HostId, WorkspaceKey};
+use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
+const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#;
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
-#[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
+    lists: Heard<List>,
+    terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
+    /// What a provider says about the next choice.
+    notice: Cell<Option<Notice>>,
     /// What the last new profile is made of.
     profile: RefCell<Option<AgentProfile>>,
+    /// The commands of all agents, or why there are none.
+    commands: RefCell<Result<Vec<String>, String>>,
+    /// Who asked for them.
+    asked_commands: RefCell<Vec<String>>,
+    /// Its answers do not come.
+    is_slow: Cell<bool>,
+    /// It makes no terminals and gives none a name, for this reason.
+    refuses: RefCell<Option<String>>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            notes: RefCell::default(),
+            folders: RefCell::default(),
+            lists: Heard::default(),
+            terminals: Heard::default(),
+            is_broken: Cell::default(),
+            notice: Cell::default(),
+            profile: RefCell::default(),
+            commands: RefCell::new(Ok(vec![])),
+            asked_commands: RefCell::default(),
+            is_slow: Cell::default(),
+            refuses: RefCell::default(),
+        }
+    }
+}
+
+/// How long the daemon takes to answer.
+const WHILE: Duration = Duration::from_millis(100);
+
+/// Who wants to hear what, by the workspace or the terminal.
+type Heard<T> = Rc<RefCell<BTreeMap<String, Hear<T>>>>;
+
+/// Listens until the task is dropped.
+fn listen<T: 'static>(all: &Heard<T>, id: String, hear: Hear<T>, cx: &mut gpui::App) -> Task<()> {
+    struct Listening<T>(Heard<T>, String);
+    impl<T> Drop for Listening<T> {
+        fn drop(&mut self) {
+            self.0.borrow_mut().remove(&self.1);
+        }
+    }
+    all.borrow_mut().insert(id.clone(), hear);
+    let listening = Listening(all.clone(), id);
+    cx.spawn(async move |_| {
+        let _listening = listening;
+        std::future::pending().await
+    })
+}
+
+fn named(id: &str) -> Terminal {
+    Terminal {
+        id: id.into(),
+        name: id.into(),
+        title: None,
+        mark: None,
+    }
 }
 
 impl Asked {
@@ -62,7 +142,25 @@ impl Asked {
             true => Err(Failure::TimedOut("It took too long".into())),
             false => Ok(what),
         };
-        Box::pin(async move { answer })
+        let is_slow = self.is_slow.get();
+        Box::pin(async move {
+            if is_slow {
+                std::future::pending::<()>().await;
+            }
+            answer
+        })
+    }
+
+    fn answer_later<T: 'static>(&self, answer: T, cx: &gpui::App) -> Task<Result<T, String>> {
+        let answer = match &*self.refuses.borrow() {
+            Some(why) => Err(why.clone()),
+            None => Ok(answer),
+        };
+        let wait = cx.background_executor().timer(WHILE);
+        cx.spawn(async move |_| {
+            wait.await;
+            answer
+        })
     }
 }
 
@@ -87,19 +185,89 @@ impl Daemon for Asked {
         self.note(format!("seen {agent}"));
     }
 
+    fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
+        listen(&self.lists, place.workspace, hear, cx)
+    }
+
+    fn create_terminal(
+        &self,
+        place: Place,
+        _: TerminalDefaultColors,
+        cx: &mut gpui::App,
+    ) -> Task<Result<Option<Terminal>, String>> {
+        self.note(format!("create in {}", place.workspace));
+        self.answer_later(Some(named("new")), cx)
+    }
+
+    fn rename_terminal(
+        &self,
+        id: &str,
+        title: &str,
+        cx: &mut gpui::App,
+    ) -> Task<Result<(), String>> {
+        self.note(format!("rename {id} {title}"));
+        self.answer_later((), cx)
+    }
+
+    fn close_terminal(&self, id: &str) {
+        self.note(format!("close {id}"));
+    }
+
+    fn close_terminals(&self, ids: Vec<String>) {
+        self.note(format!("close all {}", ids.join(" ")));
+    }
+
+    fn attach(
+        &self,
+        asked: SubscribeTerminalRequest,
+        hear: Hear<FromTerminal>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        self.note(format!("attach {}", asked.terminal_id));
+        listen(&self.terminals, asked.terminal_id, hear, cx)
+    }
+
+    fn tell_terminal(&self, message: SessionInboundMessage) {
+        let SessionInboundMessage::TerminalInput(told) = message else {
+            panic!("{message:?} is not for a terminal");
+        };
+        let id = &told.terminal_id;
+        self.note(match &told.message {
+            TerminalInputMessage::Input(input) => format!("type {id} {}", input.data),
+            TerminalInputMessage::Resize(size) => {
+                format!("resize {id} {:?}", size.intent.expect("an intent"))
+            }
+            TerminalInputMessage::Palette(_) => format!("colors {id}"),
+            other => panic!("{other:?}"),
+        });
+    }
+
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let how = if when == When::Later { "queue" } else { "send" };
+        let Draft { text, switch, .. } = draft;
         let with = switch.as_ref().map(|switch| {
             let model = switch.model.as_deref().unwrap_or_default();
             format!(" with {} {model}", switch.provider)
         });
-        self.note(format!("{how} {agent}: {text}{}", with.unwrap_or_default()));
+        let names = draft
+            .pictures
+            .iter()
+            .filter_map(|picture| picture.name.clone());
+        let others = draft.attachments.iter().map(|attachment| match attachment {
+            AgentAttachment::UploadedFile(file) => file.file_name.clone(),
+            _ => "something".into(),
+        });
+        let names: String = names
+            .chain(others)
+            .map(|name| format!(" + {name}"))
+            .collect();
+        let with = with.unwrap_or_default();
+        self.note(format!("{how} {agent}: {text}{names}{with}"));
         let answer = self.answer(());
         Box::pin(async move {
             let result = answer.await;
@@ -121,6 +289,48 @@ impl Daemon for Asked {
         })
     }
 
+    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        self.asked_commands.borrow_mut().push(agent.into());
+        let answer = match &*self.commands.borrow() {
+            Ok(names) => Ok(names
+                .iter()
+                .map(|name| json!({ "name": name, "description": "", "argumentHint": "" }))
+                .map(from)
+                .collect()),
+            Err(why) => Err(Failure::TimedOut(why.clone())),
+        };
+        Box::pin(async { answer })
+    }
+
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        self.note(format!("search {folder} for {text}"));
+        self.answer(from(json!([
+            { "path": "docs/best.md", "kind": "file" },
+            { "path": "docs", "kind": "directory" },
+        ])))
+    }
+
+    fn read_file(&self, file: ReadFile) -> Answer<Read> {
+        let path = file.path;
+        self.note(format!("read {path}"));
+        let about = AboutFile {
+            path,
+            kind: FileKind::Image,
+            mime: "image/svg+xml".into(),
+            size: PICTURE.len() as u64,
+            modified_at: String::new(),
+            revision: None,
+        };
+        let bytes = Arc::from(PICTURE);
+        self.answer(Read::File(FileRead { about, bytes }))
+    }
+
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
+        let names: Vec<_> = files.iter().map(|file| &*file.name).collect();
+        self.note(format!("keep {}", names.join(" ")));
+        self.answer(names.into_iter().map(kept).collect())
+    }
+
     fn stop(&self, agent: &str) -> Answer<()> {
         self.note(format!("stop {agent}"));
         self.answer(())
@@ -135,15 +345,58 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+        self.note(format!("search {agent} from {cursor:?}: {query}"));
+        let hit = |seq| Hit {
+            seq,
+            role: Role::Assistant,
+            count: 1,
+        };
+        self.answer(Page {
+            epoch: "epoch".into(),
+            hits: vec![hit(1), hit(9)],
+            next: None,
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
+        self.note(format!("prompts of {agent}"));
+        let prompt = |seq| Listed {
+            seq,
+            preview: format!("Prompt {seq}").into(),
+        };
+        self.answer(Prompts {
+            epoch: "epoch".into(),
+            prompts: [prompt(1), prompt(9)].into(),
+        })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.note(format!("end of {agent}"));
+    }
+
+    fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
+        self.note(format!("jump {agent} to {}", to.seq));
+    }
+
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+        self.note(format!("rewind {agent} to {message} with {mode:?}"));
+        self.answer(())
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
         self.answer(match message {
             "late" => Withdrawn::TooLate,
-            _ => Withdrawn::Message {
+            _ => Withdrawn::Message(Box::new(Waited {
                 text: "waited".into(),
+                attachments: match message {
+                    "file" => vec![AgentAttachment::UploadedFile(Box::new(kept("old.csv")))],
+                    _ => vec![],
+                },
                 switch: (message == "switches").then(|| from(json!({ "provider": "other" }))),
-            },
+            })),
         })
     }
 
@@ -154,7 +407,7 @@ impl Daemon for Asked {
 
     fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
         self.note(format!("choose {choice:?} for {agent}"));
-        self.answer(None)
+        self.answer(self.notice.take())
     }
 
     fn follow_providers(&self, folder: Option<&str>) {
@@ -186,6 +439,13 @@ impl Daemon for Asked {
     }
 }
 
+impl Web for Asked {
+    fn load(&self, address: &str) -> Fetched {
+        self.note(format!("load {address}"));
+        Box::pin(async { Some(Arc::from(PICTURE)) })
+    }
+}
+
 struct App {
     driver: Driver,
     screens: Entity<Screens>,
@@ -198,10 +458,11 @@ impl App {
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());
         let driver = Driver::open(size, Preference::Auto, move |window, cx| {
+            paseo_screens::init(cx);
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
-            let screens = Screens::open(&mut shell, daemon, clock, window, cx);
+            let screens = Screens::open(&mut shell, daemon.clone(), daemon, clock, window, cx);
             out.replace(Some(screens));
             shell.start(cx);
             shell
@@ -215,10 +476,19 @@ impl App {
     }
 
     fn tell(&mut self, agents: Vec<Agent>) {
+        self.tell_while(agents, true);
+    }
+
+    fn tell_while(&mut self, agents: Vec<Agent>, is_connected: bool) {
         self.follow(Told {
             host: Some("host".into()),
-            is_connected: true,
+            is_connected,
             has_times: true,
+            terminals: Abilities {
+                restores: true,
+                owns_sizes: true,
+                owns_colors: true,
+            },
             has_queue: true,
             switches_providers: true,
             keeps_profiles: true,
@@ -237,6 +507,10 @@ impl App {
     fn load(&mut self, agent: &str, status: Status, is_synced: bool) {
         let mut open = OpenChat::default();
         open.is_synced = is_synced;
+        self.follow_open(agent, status, open);
+    }
+
+    fn follow_open(&mut self, agent: &str, status: Status, open: OpenChat) {
         let chat = ShownChat {
             status,
             open: Some(Arc::new(open)),
@@ -246,6 +520,28 @@ impl App {
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow_chats(chats, window, cx));
         });
+    }
+
+    /// The daemon names the terminals of a workspace.
+    fn list(&mut self, workspace: &str, terminals: &[&str]) {
+        let list = List {
+            progress: Progress::Ready,
+            terminals: terminals.iter().map(|id| named(id)).collect(),
+        };
+        let (lists, workspace) = (self.asked.lists.clone(), workspace.to_owned());
+        // Nobody holds the window when a daemon tells something.
+        self.driver
+            .update(|_, cx| cx.defer(move |cx| tell(&lists, &workspace, list, cx)));
+    }
+
+    fn show(&mut self, terminal: &str, what: FromTerminal) {
+        let terminals = self.asked.terminals.clone();
+        self.driver
+            .update(|_, cx| tell(&terminals, terminal, what, cx));
+    }
+
+    fn attached(&self) -> Vec<String> {
+        self.asked.terminals.borrow().keys().cloned().collect()
     }
 
     fn open_chat(turn: Turn) -> Self {
@@ -288,8 +584,24 @@ impl App {
         heard.value.unwrap_or_default()
     }
 
+    /// The short message over the app.
+    fn said(&mut self) -> String {
+        let heard = self.driver.heard(&toast::TOAST);
+        heard.and_then(|heard| heard.label).expect("a message")
+    }
+
     fn is_there(&mut self, name: &Name) -> bool {
         self.driver.find(name).is_some()
+    }
+}
+
+fn tell<T>(all: &Heard<T>, id: &str, what: T, cx: &mut gpui::App) {
+    // Who hears it may stop or begin to listen.
+    let mut hear = all.borrow_mut().remove(id).expect("somebody listens");
+    all.borrow_mut().insert(id.into(), Box::new(|_, _| {}));
+    hear(what, cx);
+    if let Some(own) = all.borrow_mut().get_mut(id) {
+        *own = hear;
     }
 }
 
@@ -321,6 +633,14 @@ fn directory(agents: Vec<Agent>) -> Shown {
         workspaces_progress: Progress::Ready,
         ..Shown::default()
     }
+}
+
+/// A file that the daemon has.
+fn kept(name: &str) -> UploadedFileAttachment {
+    from(json!({
+        "type": "uploaded_file", "id": name, "fileName": name, "mimeType": "text/csv", "size": 1,
+        "path": format!("/there/{name}"),
+    }))
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -371,13 +691,13 @@ fn a_press_on_a_workspace_opens_the_chat_of_its_first_agent() {
     app.driver.click(&row("one"));
     assert_eq!(app.asked.take(), ["view a", "keep a b"]);
     assert!(app.is_there(&list::HEADER_TITLE));
-    assert!(app.is_there(&list::tab("b")));
+    assert!(app.is_there(&agent_tab("b")));
     assert!(app.is_there(&names::CHAT_LOADING));
 
     app.load("a", Status::Ready, true);
     assert!(!app.is_there(&names::CHAT_LOADING));
 
-    app.driver.click(&list::tab("b"));
+    app.driver.click(&agent_tab("b"));
     assert_eq!(app.asked.take(), ["view b"]);
     app.driver.click(&row("two"));
     assert_eq!(app.asked.take(), ["view c", "keep a b c"]);
@@ -471,6 +791,275 @@ fn a_workspace_that_is_gone_closes() {
     assert!(!app.is_there(&list::HEADER_LOADING));
 }
 
+fn terminal(id: &str) -> Name {
+    list::tab(&Subject::Terminal(id.into()))
+}
+
+fn granted(id: &str) -> FromTerminal {
+    FromTerminal::Answer(from(
+        json!({ "terminalId": id, "slot": 7, "error": null, "requestId": "1" }),
+    ))
+}
+
+#[test]
+fn a_terminal_is_followed_while_its_workspace_is_open() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    assert_eq!(app.asked.take(), ["view a", "keep a b"]);
+
+    app.driver.click(&terminal("t"));
+    app.driver.wait(Duration::from_millis(150));
+    let told = app.asked.take();
+    assert!(told.contains(&"view nothing".into()), "{told:?}");
+    assert!(told.contains(&"attach t".into()), "{told:?}");
+    assert!(told.contains(&"resize t Claim".into()), "{told:?}");
+    assert!(told.contains(&"colors t".into()), "{told:?}");
+    assert!(app.is_there(&names::TERMINAL_LOADING));
+    app.show("t", granted("t"));
+    assert!(!app.is_there(&names::TERMINAL_LOADING));
+
+    // It has the keyboard without a press.
+    app.driver.type_text("ls");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["type t l", "type t s", "type t \r"]);
+
+    // Behind another tab it goes on.
+    app.driver.click(&terminal("u"));
+    assert_eq!(app.attached(), ["t", "u"]);
+    app.driver.click(&row("two"));
+    app.driver.wait(Duration::from_millis(150));
+    assert_eq!(app.attached(), [""; 0]);
+    app.asked.take();
+    app.driver.click(&row("one"));
+    assert_eq!(app.attached(), ["t", "u"]);
+}
+
+#[test]
+fn a_terminal_says_what_is_wrong() {
+    let mut app = App::open(WIDE);
+    app.tell(vec![]);
+    app.driver.click(&row("one"));
+    assert!(app.is_there(&names::WORKSPACE_LOADING));
+    app.list("one", &["t"]);
+    app.driver.wait(Duration::from_millis(150));
+    app.show("t", granted("t"));
+    app.tell_while(vec![], false);
+    assert!(app.is_there(&names::TERMINAL_DISCONNECTED));
+    assert_eq!(app.attached(), [""; 0]);
+    app.tell(vec![]);
+    app.driver.wait(Duration::from_millis(150));
+    assert_eq!(app.attached(), ["t"]);
+    assert!(app.is_there(&names::TERMINAL_LOADING));
+    let end = json!({ "terminalId": "t" });
+    app.show("t", granted("t"));
+    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
+    app.show("t", FromTerminal::Ended(from(end)));
+    assert!(app.is_there(&names::TERMINAL_PROBLEM));
+    // The daemon does not have it any more.
+    app.list("one", &[]);
+    assert!(!app.is_there(&terminal("t")));
+    assert!(!app.is_there(&names::TERMINAL_PROBLEM));
+}
+
+fn agent_tab(id: &str) -> Name {
+    list::tab(&Subject::Agent(id.into()))
+}
+
+/// Workspace "one" with these terminals and no agents.
+fn with_terminals(terminals: &[&str]) -> App {
+    let mut app = App::open(WIDE);
+    app.tell(vec![]);
+    app.driver.click(&row("one"));
+    app.list("one", terminals);
+    app.driver.wait(Duration::from_millis(150));
+    app.asked.take();
+    app
+}
+
+/// Without what the terminal on the screen is told.
+fn wanted(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| {
+        ["create", "rename", "close"]
+            .iter()
+            .any(|start| told.starts_with(start))
+    });
+    told
+}
+
+#[test]
+fn a_new_terminal_is_to_see_at_once() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t"]);
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::NEW_TERMINAL);
+    // A second press before it is there does nothing.
+    app.driver.press("ctrl-shift-`");
+    // Nor does its tab come before it is to see.
+    app.list("one", &["t", "new"]);
+    assert!(!app.is_there(&terminal("new")));
+    assert_eq!(wanted(&app), ["create in one"]);
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::from_millis(150));
+    assert!(app.is_there(&terminal("new")));
+    assert_eq!(app.attached(), ["new"]);
+    app.show("new", granted("new"));
+    app.asked.take();
+    app.driver.type_text("l");
+    assert_eq!(app.asked.take(), ["type new l"]);
+}
+
+#[test]
+fn a_terminal_that_can_t_be_made_says_why() {
+    let mut app = with_terminals(&[]);
+    app.asked.refuses.replace(Some("no such program".into()));
+    app.driver.press("ctrl-shift-`");
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::ZERO);
+    assert!(app.is_there(&TOAST));
+    // It can be tried again.
+    app.asked.refuses.take();
+    app.driver.press("ctrl-shift-`");
+    app.driver.wait(WHILE);
+    assert!(app.is_there(&terminal("new")));
+}
+
+#[test]
+fn a_new_terminal_waits_for_the_daemon() {
+    let mut app = with_terminals(&["t"]);
+    app.tell_while(vec![], false);
+    app.driver.press("ctrl-shift-`");
+    app.driver.wait(Duration::ZERO);
+    assert!(app.is_there(&TOAST));
+    assert!(wanted(&app).is_empty());
+    app.tell(vec![]);
+    assert_eq!(wanted(&app), ["create in one"]);
+}
+
+#[test]
+fn a_terminal_closes_after_a_question() {
+    let mut app = with_terminals(&["t", "u", "v"]);
+    let cross = list::close_tab(&Subject::Terminal("u".into()));
+    app.driver.hover(&terminal("u"));
+    app.driver.click(&cross);
+    assert_eq!(app.attached(), ["t"], "the press was not for the tab");
+    app.driver.click(&NO);
+    assert!(wanted(&app).is_empty());
+    assert!(app.is_there(&terminal("u")));
+
+    app.driver.click(&terminal("u"));
+    app.driver.click(&cross);
+    app.driver.press("enter");
+    assert_eq!(wanted(&app), ["close u"]);
+    assert!(!app.is_there(&terminal("u")));
+    assert_eq!(app.attached(), ["t", "v"], "the one to the right is next");
+    // The daemon could not close it.
+    app.list("one", &["t", "u", "v"]);
+    assert!(app.is_there(&terminal("u")));
+}
+
+#[test]
+fn a_program_gets_keys_that_do_something_elsewhere() {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.driver.press("tab shift-tab ctrl-b ctrl-w");
+    let sent = ["\t", "\x1b[Z", "\x02", "\x17"].map(|keys| format!("type t {keys}"));
+    assert_eq!(app.asked.take(), sent);
+}
+
+#[test]
+fn the_keys_close_a_tab_but_not_while_a_terminal_has_the_keyboard() {
+    if cfg!(target_os = "macos") {
+        // Command is never for a terminal.
+        return;
+    }
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.driver.press("ctrl-w");
+    assert!(!app.is_there(&YES));
+    assert_eq!(app.asked.take(), ["type t \u{17}"]);
+    app.driver.update(|window, cx| window.blur(cx));
+    app.driver.press("ctrl-w");
+    app.driver.click(&YES);
+    assert_eq!(wanted(&app), ["close t"]);
+}
+
+#[test]
+fn several_terminals_close_together() {
+    let mut app = with_terminals(&["t", "u", "v"]);
+    let own = Subject::Terminal("u".into());
+    app.driver.right_click(&terminal("u"));
+    app.driver.click(&list::tab_menu_item(&own, "close-others"));
+    app.driver.click(&YES);
+    assert_eq!(wanted(&app), ["close all t v"]);
+    assert!(!app.is_there(&terminal("t")));
+    assert!(app.is_there(&terminal("u")));
+}
+
+#[test]
+fn an_agent_can_t_be_closed_yet() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    app.asked.take();
+    let own = Subject::Terminal("t".into());
+    for item in ["close-left", "close-others"] {
+        app.driver.right_click(&terminal("t"));
+        app.driver.click(&list::tab_menu_item(&own, item));
+        assert!(!app.is_there(&YES), "{item}");
+        app.driver.press("escape");
+    }
+    assert!(!app.is_there(&list::close_tab(&Subject::Agent("a".into()))));
+    app.driver.right_click(&agent_tab("b"));
+    let own = Subject::Agent("b".into());
+    app.driver.click(&list::tab_menu_item(&own, "close-right"));
+    app.driver.click(&YES);
+    assert_eq!(wanted(&app), ["close all t u"]);
+}
+
+#[test]
+fn a_terminal_gets_another_name() {
+    let mut app = with_terminals(&["t"]);
+    let own = Subject::Terminal("t".into());
+    let dialog = names::rename_terminal("t");
+    let part = |part: &str| Name::of(dialog.as_str(), part);
+    app.driver.right_click(&terminal("t"));
+    app.driver.click(&list::tab_menu_item(&own, "rename"));
+    app.driver.wait(Duration::from_millis(50));
+    app.driver.wait(Duration::ZERO);
+    // The old name is selected, so that this replaces it.
+    app.asked.refuses.replace(Some("not now".into()));
+    app.driver.type_text(" Tests ");
+    app.driver.press("enter");
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::ZERO);
+    assert_eq!(wanted(&app), ["rename t Tests"]);
+    assert!(app.is_there(&part("error")));
+    app.asked.refuses.take();
+    app.driver.click(&part("submit"));
+    app.driver.wait(WHILE);
+    app.driver.wait(Duration::from_secs(1));
+    assert_eq!(wanted(&app), ["rename t Tests"]);
+    assert!(!app.is_there(&dialog));
+}
+
+#[test]
+fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.asked.take();
+    app.driver.right_click(&terminal("t"));
+    app.driver.press("escape");
+    app.driver.type_text("x");
+    assert!(app.asked.take().is_empty());
+    assert!(!app.driver.has_focus(&terminal("t")));
+}
+
 #[test]
 fn a_message_goes_to_the_agent_whose_chat_is_open() {
     let mut app = App::open_chat(Turn::default());
@@ -492,12 +1081,12 @@ fn a_message_goes_to_the_agent_whose_chat_is_open() {
 fn each_agent_has_a_box_of_its_own() {
     let mut app = App::open_chat(Turn::default());
     app.driver.type_text("To a");
-    app.driver.click(&list::tab("b"));
+    app.driver.click(&agent_tab("b"));
     app.load("b", Status::Ready, true);
     assert_eq!(app.written(), "");
     app.driver.type_text("To b");
     app.load("a", Status::Ready, true);
-    app.driver.click(&list::tab("a"));
+    app.driver.click(&agent_tab("a"));
     assert_eq!(app.written(), "To a");
 }
 
@@ -523,8 +1112,11 @@ fn escape_stops_the_agent_from_anywhere() {
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
     app.driver.click(&shell::SIDEBAR_USAGE);
+    app.asked.is_broken.set(true);
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
+    assert_eq!(app.said(), "It took too long");
+    assert!(!app.is_there(&composer::ERROR), "every message was sent");
 
     let mut app = App::open_chat(Turn::default());
     app.driver.press("escape");
@@ -556,9 +1148,97 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     let asked = ["now a one", "cancel a one", "edit a late"];
     assert_eq!(app.asked.take(), asked);
     assert_eq!(app.written(), "");
-    assert!(app.is_there(&composer::ERROR), "the agent gets it already");
+    assert_eq!(app.said(), "Message is already sending");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
+}
+
+/// Files of their own for a test, which are gone after it.
+struct Files(PathBuf);
+
+impl Files {
+    fn new(test: &str, names: &[&str]) -> Self {
+        let own = format!("paseo-screens-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(own);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        for name in names {
+            std::fs::write(folder.join(name), PICTURE).expect("a file");
+        }
+        Self(folder)
+    }
+
+    fn paths(&self, names: &[&str]) -> Option<Vec<PathBuf>> {
+        Some(names.iter().map(|name| self.0.join(name)).collect())
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        // The system clears this folder too.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn files_go_to_the_daemon_at_once_and_pictures_with_the_message() {
+    let files = Files::new("attach", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_FILE);
+    app.driver.choose_files(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(files.paths(&["b.png"]));
+    assert!(app.asked.take().is_empty());
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&composer::SEND);
+    assert_eq!(app.asked.take(), ["send a:  + b.png + a.csv"]);
+    assert!(app.is_there(&composer::ERROR));
+    app.asked.is_broken.set(false);
+    app.driver.click(&composer::SEND);
+    assert_eq!(
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "all is back"
+    );
+    assert!(!app.is_there(&composer::TRAY));
+}
+
+#[test]
+fn what_can_not_be_added_is_not() {
+    let files = Files::new("refuse", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(None);
+    assert!(
+        !app.is_there(&toast::TOAST),
+        "the user thought better of it"
+    );
+
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(files.paths(&["a.csv"]));
+    assert_eq!(app.said(), "Failed to select image");
+    assert!(!app.is_there(&composer::TRAY));
+
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_FILE);
+    app.driver.choose_files(files.paths(&["gone.csv"]));
+    assert!(app.asked.take().is_empty());
+    assert!(!app.is_there(&composer::TRAY));
+}
+
+#[test]
+fn a_message_from_the_queue_brings_its_files_back() {
+    let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    app.queue("a", &["file"]);
+    app.driver.click(&composer::edit("file"));
+    app.asked.take();
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: waited + old.csv"]);
 }
 
 #[test]
@@ -620,8 +1300,14 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
 
     app.asked.take();
     app.driver.click(&composer::TEXT);
+    app.asked.notice.set(Some(Notice {
+        tone: Tone::Warning,
+        text: "From the next turn on".into(),
+    }));
     app.driver.press("shift-tab");
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
+    app.driver.wait(Duration::from_secs(4));
+    assert_eq!(app.said(), "From the next turn on");
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
 }
@@ -701,6 +1387,353 @@ fn a_message_from_the_queue_brings_its_provider_back() {
     app.driver.wait(Duration::from_millis(16));
     assert_eq!(app.written(), "waited");
     assert!(app.is_there(&composer::SWITCH));
+}
+
+const OVER_THE_CHAT: Point<Pixels> = point(px(900.), px(300.));
+
+impl App {
+    fn drag(&mut self, files: Option<Vec<PathBuf>>) {
+        self.driver.drag_files(files.expect("files"), OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+
+    fn drop(&mut self, files: Option<Vec<PathBuf>>) {
+        self.drag(files);
+        self.driver.drop_files(OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn files_dropped_on_a_chat_go_into_its_box() {
+    let files = Files::new("drop", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.drag(files.paths(&["a.csv", "b.png"]));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.driver.press("enter");
+    assert_eq!(
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "the box has the caret"
+    );
+}
+
+#[test]
+fn the_backdrop_goes_with_the_files() {
+    let files = Files::new("leave", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.drag(files.paths(&["a.csv"]));
+    app.driver.move_files(point(px(20.), px(300.)));
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP), "over the sidebar");
+    app.driver.move_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.take_files_away();
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert!(app.asked.take().is_empty());
+}
+
+#[test]
+fn a_box_that_sends_takes_no_files() {
+    let files = Files::new("busy", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.asked.is_slow.set(true);
+    app.drop(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.drag(files.paths(&["a.csv"]));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    assert!(app.asked.take().is_empty());
+}
+
+#[test]
+fn a_large_picture_goes_with_its_chat() {
+    let files = Files::new("large", &["b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    app.drop(files.paths(&["b.png"]));
+    let tray = app.driver.find(&composer::TRAY).expect("the picture");
+    let picture = tray.origin + point(px(16.), tray.size.height / 2.);
+    app.driver.click_at(picture);
+    assert!(app.is_there(&shell::LIGHTBOX));
+    app.tell(vec![
+        agent("a", "one", &json!({ "title": "Other" })),
+        agent("b", "one", &json!({})),
+    ]);
+    assert!(app.is_there(&shell::LIGHTBOX), "the chat is still there");
+    app.tell(vec![agent("b", "one", &json!({}))]);
+    assert!(!app.is_there(&shell::LIGHTBOX));
+}
+
+const ROW: &str = "row";
+const FRAME: Duration = Duration::from_millis(16);
+
+/// A chat with a message that came with a picture and a file, and an agent that can go back.
+fn open_rewindable() -> App {
+    let mut app = App::open(WIDE);
+    let mut own = agent("a", "one", &json!({}));
+    own.said.capabilities.supports_rewind_conversation = Some(true);
+    own.said.capabilities.supports_rewind_files = Some(true);
+    app.tell(vec![own]);
+    app.driver.click(&row("one"));
+    let picture = json!({
+        "id": "p", "fileName": "shot.svg", "mimeType": "image/svg+xml", "size": 1,
+        "path": "/there/shot.svg",
+    });
+    let prompt = Prompt {
+        text: "Before".into(),
+        message_id: Some("m".into()),
+        images: vec![Image::Uploaded(from(picture))],
+        attachments: vec![AgentAttachment::UploadedFile(Box::new(kept("a.csv")))],
+        ..Prompt::default()
+    };
+    show_row(&mut app, Content::Prompt(prompt));
+    app.asked.take();
+    app
+}
+
+/// The first row of a chat.
+fn said(content: Content) -> Row {
+    Row {
+        id: ROW.into(),
+        position: Some(Position {
+            epoch: "epoch".into(),
+            start: 1,
+            seq: 1,
+        }),
+        turn: None,
+        time: Time(0),
+        metrics: vec![],
+        content,
+    }
+}
+
+/// Fills the chat with `a` with this alone.
+fn show_row(app: &mut App, content: Content) {
+    let mut open = OpenChat::default();
+    open.is_synced = true;
+    open.chat.rows.settled = [Arc::new(said(content))].into_iter().collect();
+    app.follow_open("a", Status::Ready, open);
+    app.driver.wait(Duration::from_millis(16));
+}
+
+#[test]
+fn a_picture_of_the_web_is_loaded_once_it_is_to_see() {
+    let mut app = App::open_chat(Turn::default());
+    let text = "![A sun](https://example.com/sun.svg)";
+    let reply = Reply {
+        text: text.into(),
+        message_id: None,
+    };
+    show_row(&mut app, Content::Reply(reply));
+    assert_eq!(app.asked.take(), ["load https://example.com/sun.svg"]);
+}
+
+/// The key that looks for a text.
+fn find(app: &mut App) {
+    app.driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-f",
+        Keyboard::Other => "ctrl-f",
+    });
+    app.driver.wait(FRAME);
+}
+
+/// A chat with the letters "Hello there" from the agent.
+fn open_searchable() -> App {
+    let mut app = App::open_chat(Turn::default());
+    let reply = Reply {
+        text: "Hello there".into(),
+        message_id: None,
+    };
+    show_row(&mut app, Content::Reply(reply));
+    app.asked.take();
+    app
+}
+
+#[test]
+fn the_daemon_looks_for_what_is_written_in_the_bar() {
+    let mut app = open_searchable();
+    app.driver.click(&composer::TEXT);
+    find(&mut app);
+    app.driver.type_text("hello");
+    app.driver.wait(Duration::from_millis(130));
+    assert_eq!(app.asked.take(), ["search a from None: hello"]);
+    assert_eq!(app.written(), "", "the bar has the keyboard");
+    app.driver.wait(WHILE);
+    app.driver.wait(FRAME);
+    let bar = app.driver.heard(&find_bar::Names::found(&chat::FIND));
+    assert_eq!(bar.and_then(|bar| bar.value).as_deref(), Some("1 of 2"));
+
+    app.driver.press("enter");
+    app.driver.wait(FRAME);
+    assert_eq!(app.asked.take(), ["jump a to 9"], "that part is not here");
+}
+
+#[test]
+fn the_bar_stays_away_while_something_is_open_over_the_window() {
+    let mut app = open_searchable();
+    app.driver.right_click(&agent_tab("a"));
+    find(&mut app);
+    assert!(!app.is_there(&chat::FIND));
+    app.driver.press("escape");
+    find(&mut app);
+    assert!(app.is_there(&chat::FIND));
+}
+
+#[test]
+fn looking_for_a_text_ends_with_another_tab() {
+    let mut app = open_searchable();
+    let placed = |id: &str| agent(id, "one", &json!({}));
+    app.tell(vec![placed("a"), placed("b")]);
+    find(&mut app);
+    assert!(app.is_there(&chat::FIND));
+    app.driver.click(&agent_tab("b"));
+    app.driver.click(&agent_tab("a"));
+    assert!(!app.is_there(&chat::FIND));
+}
+
+#[test]
+fn an_old_prompt_is_loaded_from_the_outline() {
+    let mut app = App::open(size(px(1500.), px(800.)));
+    app.follow(Told {
+        host: Some("host".into()),
+        is_connected: true,
+        lists_prompts: true,
+        directory: directory(vec![agent("a", "one", &json!({}))]),
+        ..Told::default()
+    });
+    app.driver.click(&row("one"));
+    let open = |jumps: u64, jump: Load| {
+        let mut open = OpenChat::default();
+        let prompt = Prompt {
+            text: "Before".into(),
+            ..Prompt::default()
+        };
+        open.is_synced = true;
+        open.chat.coverage = Some(Coverage {
+            epoch: "epoch".into(),
+            start: 1,
+            end: 1,
+            segment: None,
+            islands: vec![],
+        });
+        open.chat.rows.settled = [Arc::new(said(Content::Prompt(prompt)))]
+            .into_iter()
+            .collect();
+        (open.ended_jumps, open.jump) = (jumps, jump);
+        open
+    };
+    app.follow_open("a", Status::Ready, open(0, Load::Idle));
+    app.driver.wait(FRAME);
+    app.driver.wait(FRAME);
+    assert!(app.asked.take().contains(&"prompts of a".into()));
+    app.driver.wait(WHILE);
+    app.driver.wait(FRAME);
+    app.driver.click(&chat::outline_tick(9));
+    assert_eq!(app.asked.take(), ["jump a to 9"]);
+    let failure = Load::Failed(Failure::TimedOut("Too late".into()));
+    app.follow_open("a", Status::Ready, open(1, failure));
+    assert_eq!(app.said(), "Couldn't load agent history");
+}
+
+fn rewind(app: &mut App, with: &Name) {
+    app.driver.click(&chat::rewind(ROW));
+    app.driver.click(with);
+    app.driver.wait(Duration::from_millis(16));
+}
+
+#[test]
+fn a_message_that_the_agent_goes_back_to_comes_into_the_box() {
+    let mut app = open_rewindable();
+    rewind(&mut app, &chat::REWIND_CONVERSATION);
+    let asked = app.asked.take();
+    assert_eq!(
+        asked,
+        ["read /there/shot.svg", "rewind a to m with Conversation"],
+    );
+    assert!(!app.is_there(&chat::REWIND_MENU));
+    assert_eq!(app.written(), "Before");
+    assert!(app.driver.has_focus(&composer::TEXT));
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Before + shot.svg + a.csv"]);
+}
+
+#[test]
+fn what_is_written_stays_when_the_agent_goes_back() {
+    let mut app = open_rewindable();
+    app.driver.type_text("Mine");
+    rewind(&mut app, &chat::REWIND_CONVERSATION);
+    assert_eq!(app.written(), "Mine");
+}
+
+#[test]
+fn the_message_stays_in_the_chat_when_only_files_go_back() {
+    let mut app = open_rewindable();
+    rewind(&mut app, &chat::REWIND_FILES);
+    assert_eq!(app.asked.take(), ["rewind a to m with Files"]);
+    assert_eq!(app.written(), "");
+}
+
+#[test]
+fn it_says_why_the_agent_could_not_go_back() {
+    let mut app = open_rewindable();
+    app.asked.is_broken.set(true);
+    rewind(&mut app, &chat::REWIND_CONVERSATION);
+    assert_eq!(app.said(), "It took too long");
+    assert_eq!(app.written(), "");
+    assert!(!app.is_there(&chat::REWIND_MENU));
+}
+
+#[test]
+fn a_command_is_offered_as_soon_as_the_chat_is_open() {
+    let mut app = App::open(WIDE);
+    *app.asked.commands.borrow_mut() = Ok(vec!["fast".into(), "fast".into()]);
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    assert_eq!(app.asked.asked_commands.take(), ["a"]);
+    app.driver.type_text("/fa");
+    assert!(app.is_there(&composer::completion("/fast")));
+    app.driver.press("enter");
+    assert_eq!(app.written(), "/fast ");
+    // News of the chat are no reason to ask again.
+    app.load("a", Status::Ready, true);
+    assert!(app.asked.asked_commands.take().is_empty());
+}
+
+#[test]
+fn commands_that_do_not_come_are_asked_for_again() {
+    let mut app = App::open(WIDE);
+    *app.asked.commands.borrow_mut() = Err("It took too long".into());
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    app.driver.type_text("/");
+    app.driver.wait(Duration::from_millis(300));
+    assert!(app.is_there(&composer::COMPLETION_LOADING));
+    app.driver.wait(Duration::from_secs(7));
+    assert_eq!(app.asked.asked_commands.take().len(), 4);
+    assert!(app.is_there(&composer::COMPLETION_ERROR));
+    *app.asked.commands.borrow_mut() = Ok(vec!["fast".into()]);
+    app.driver.click(&composer::COMPLETION_RETRY);
+    assert!(app.is_there(&composer::completion("/fast")));
+    assert!(app.driver.has_focus(&composer::TEXT));
+}
+
+#[test]
+fn a_file_of_the_workspace_can_be_named() {
+    let mut app = App::open_chat(Turn::default());
+    app.driver.type_text("See @be");
+    app.driver.wait(Duration::from_millis(200));
+    assert_eq!(app.asked.take(), ["search / for ", "search / for be"]);
+    app.driver.press("up enter");
+    assert_eq!(app.written(), "See \"docs\"");
 }
 
 impl App {

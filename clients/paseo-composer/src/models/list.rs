@@ -312,7 +312,7 @@ impl Offer {
     pub fn profile_items(&self) -> Vec<Item> {
         match self.profiles.as_deref() {
             None => Vec::new(),
-            Some([]) => vec![Item::CreateProfile],
+            Some([]) if self.can_edit_profiles => vec![Item::CreateProfile],
             Some(profiles) => profiles.iter().cloned().map(Item::Profile).collect(),
         }
     }
@@ -321,7 +321,9 @@ impl Offer {
         if !self.has_rail() {
             return Vec::new();
         }
-        let profiles = self.profiles.as_ref().map(|_| Entry::Profiles);
+        let has_items = self.has_profiles() || self.can_edit_profiles;
+        let profiles = self.profiles.as_ref().filter(|_| has_items);
+        let profiles = profiles.map(|_| Entry::Profiles);
         let providers = self.ordered().into_iter().map(Entry::Provider);
         profiles.into_iter().chain(providers).collect()
     }

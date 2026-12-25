@@ -23,7 +23,7 @@ use gpui::{
     SharedString, Stateful, Subscription, Task, Toggled, Window, div, px,
 };
 
-use self::entries::{Does, Front, Mark, Path, Status};
+use self::entries::{Does, Mark, Path, Status};
 pub use self::entries::{Entry, Item};
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot, beside_at, over};
@@ -32,12 +32,13 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
-use crate::pointer::Pointer;
+use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
-use crate::theme::{ActiveTheme, Theme, icon, radius};
+use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
 
 pub const BACK: Name = Name::new("menu-sheet-back");
 
@@ -56,17 +57,6 @@ const OPEN_AFTER: Duration = Duration::from_millis(90);
 const CLOSE_AFTER: Duration = Duration::from_millis(260);
 /// iOS may still take the sheet away, and something else could not come up before that is over.
 const ACT_AFTER: Duration = Duration::from_millis(250);
-
-/// A disc in a color that can be chosen, or an empty one.
-pub fn swatch(color: Option<Color>, theme: &Theme) -> Div {
-    div()
-        .flex_none()
-        .size(icon::MD)
-        .rounded_full()
-        .border_1()
-        .border_color(theme.colors.border)
-        .when_some(color, |disc, color| disc.bg(color))
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEvent<A> {
@@ -99,6 +89,7 @@ pub struct Menu<A> {
     /// Where it was opened, if not by its button.
     at: Option<Point<Pixels>>,
     opening: Opening,
+    is_held: bool,
     sheet: Entity<Panel>,
     opens_soon: Option<Task<()>>,
     closes_soon: Option<Task<()>>,
@@ -127,6 +118,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             active: None,
             at: None,
             opening: Opening::new(cx),
+            is_held: false,
             opens_soon: None,
             closes_soon: None,
         }
@@ -159,6 +151,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self
     }
 
+    /// For a menu that is about another row each time it opens.
+    pub fn rename(&mut self, name: Name) {
+        self.name = name;
+    }
+
     /// What is in it. It can be called while it is open.
     pub fn show(&mut self, entries: Vec<Entry<A>>, cx: &mut Context<Self>) {
         if self.entries != entries {
@@ -181,7 +178,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self.open_from(None, window, cx);
     }
 
-    /// Opens it at a point of the window, as after a right click.
+    /// Opens it at a point of the window, as after a right click. As in the original, nothing has the
+    /// keyboard once it has closed.
     pub fn open_at(&mut self, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_from(Some(place), window, cx);
     }
@@ -194,6 +192,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     ) {
         if !self.opening.open(window, cx) {
             return;
+        }
+        if place.is_some() {
+            self.opening.give_back_to_nobody();
         }
         self.at = place;
         self.path = Path::default();
@@ -208,8 +209,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         cx.notify();
     }
 
+    /// Nothing closes it while something that it started is going on.
+    pub fn hold(&mut self, is_held: bool) {
+        self.is_held = is_held;
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opening.close(window, cx) {
+        if self.is_held || !self.opening.close(window, cx) {
             return;
         }
         self.opens_soon = None;
@@ -327,7 +333,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .menu(depth, &self.entries)
             .is_some_and(|(_, entries)| {
                 entries.iter().any(|entry| {
-                    matches!(entry, Entry::Item(Item { name: other, does: Does::Open { on_hover: true, .. }, .. }) if other == name)
+                    matches!(entry, Entry::Item(item) if item.name == *name && matches!(item.does, Does::Open { on_hover: true, .. }))
                 })
             });
         if !opens_on_hover {
@@ -446,12 +452,15 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => item.front.map(|front| match front {
-                Front::Icon(drawing, size, color) => drawing
-                    .draw(size, sizing)
-                    .text_color(color.unwrap_or(colors.foreground_muted))
-                    .into_any_element(),
-                Front::Swatch(color) => swatch(color, theme).into_any_element(),
+            Status::Idle => item.icon.map(|(drawing, size)| {
+                let drawing = drawing.draw(size, sizing);
+                let usual = if item.has_bright_icon {
+                    colors.foreground
+                } else {
+                    colors.foreground_muted
+                };
+                let color = item.icon_color.unwrap_or(usual);
+                drawing.text_color(color).into_any_element()
             }),
         };
         let (label, is_idle) = match &item.status {
@@ -469,11 +478,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .min_w_0()
             .child(
                 div()
-                    .truncate()
+                    .flex()
                     .text_size(theme.font_sizes.base)
                     .line_height(LINE)
                     .text_color(color)
-                    .child(label.clone()),
+                    .child(tight(label.clone()).shortens()),
             )
             .children(description.map(|description| {
                 div()
@@ -511,6 +520,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 let small = lines(window).1;
                 shortcut.map(|keys| div().child(keys.badge(Keyboard::of(cx), small, theme)))
             }
+            (Does::Act { .. }, _) if item.hint.is_some() => item.hint.clone().map(|hint| {
+                div()
+                    .text_size(theme.font_sizes.sm)
+                    .line_height(lines(window).1)
+                    .text_color(colors.foreground_muted)
+                    .child(hint)
+            }),
             (Does::Act { .. }, Mark::AtEnd(true)) => {
                 Some(div().child(check(colors.foreground_muted)))
             }
@@ -810,14 +826,6 @@ impl Step {
     }
 }
 
-fn sizing(window: &Window, cx: &App) -> Sizing {
-    if is_compact(window) || Pointer::of(cx).is_finger() {
-        Sizing::Touch
-    } else {
-        Sizing::Pointer
-    }
-}
-
 impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_sheet = self.is_sheet(window);
@@ -827,8 +835,10 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         let own = cx.entity();
         let closing = own.clone();
         let close: Leave = Rc::new(move |window, cx| {
-            closing.update(cx, |menu, cx| menu.close(window, cx));
-            true
+            closing.update(cx, |menu, cx| {
+                menu.close(window, cx);
+                !menu.is_open()
+            })
         });
         if is_sheet {
             let name = Name::of(self.name.as_str(), "sheet");

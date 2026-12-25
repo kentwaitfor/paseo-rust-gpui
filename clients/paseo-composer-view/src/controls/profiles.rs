@@ -149,7 +149,8 @@ struct Button {
 }
 
 impl Button {
-    /// `None` if a profile cannot have the model, or if the daemon keeps none.
+    /// `None` if a profile cannot have the model, if the daemon keeps none, or if there is one
+    /// already and the app has no place to edit it.
     fn of(model: &Model, offer: &Offer, theme: &Theme) -> Option<Self> {
         if model.model.is_empty() || offer.profiles.is_none() {
             return None;
@@ -168,6 +169,9 @@ impl Button {
                 }),
             });
         };
+        if !offer.can_edit_profiles {
+            return None;
+        }
         let (name, label, act) = match profiles.len() {
             1 => {
                 let label = format!("Edit {}", last.name);
