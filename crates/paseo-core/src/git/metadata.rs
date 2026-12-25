@@ -5,12 +5,22 @@ use super::{HEADS, REMOTES, Upstream};
 /// The parts of a Git folder that say nothing about a checkout, and that change a lot.
 pub const SILENT: [&str; 4] = ["hooks", "logs", "objects", "rr-cache"];
 
-/// The branches that a checkout depends on, by their full names.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Followed(Vec<String>);
+/// The branches that somebody wants to hear about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Followed {
+    All,
+    /// By their full names.
+    Only(Vec<String>),
+}
+
+impl Default for Followed {
+    fn default() -> Self {
+        Self::Only(Vec::new())
+    }
+}
 
 impl Followed {
-    /// `base` and `upstream` are what the checkout is compared with.
+    /// The branches that a checkout depends on. `base` and `upstream` are what the checkout is compared with.
     pub fn new(branch: Option<&str>, base: Option<&str>, upstream: &Upstream) -> Self {
         let branch = branch.map(|branch| format!("{HEADS}{branch}"));
         let upstream = match upstream {
@@ -18,7 +28,7 @@ impl Followed {
             _ => None,
         };
         let base = base.map(str::to_owned);
-        Self([branch, base, upstream].into_iter().flatten().collect())
+        Self::Only([branch, base, upstream].into_iter().flatten().collect())
     }
 
     /// Whether a change of this file can mean something new. The path starts in the folder that all
@@ -32,7 +42,10 @@ impl Followed {
             "packed-refs" | "config" | "info/attributes" => true,
             // Another branch can become the base only through the remote, or together with a
             // change of the settings.
-            _ if path.starts_with(HEADS) => self.0.iter().any(|name| name == path),
+            _ if path.starts_with(HEADS) => match self {
+                Self::All => true,
+                Self::Only(names) => names.iter().any(|name| name == path),
+            },
             _ => ["refs/tags/", "reftable/", REMOTES]
                 .iter()
                 .any(|above| path.starts_with(above)),
@@ -81,6 +94,7 @@ mod tests {
             assert_eq!(followed.is_told_by_shared(path, true), first, "{path}");
             assert_eq!(followed.is_told_by_shared(path, false), other, "{path}");
         }
+        assert!(Followed::All.is_told_by_shared("refs/heads/a", false));
         assert!(Followed::is_told_by_own("HEAD") && !Followed::is_told_by_own("ORIG_HEAD"));
     }
 }

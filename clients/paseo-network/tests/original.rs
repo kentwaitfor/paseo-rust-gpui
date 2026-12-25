@@ -7,7 +7,6 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use paseo_client::Failure;
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::connection::State;
@@ -16,11 +15,12 @@ use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
 use paseo_client::upload::File;
+use paseo_client::{Failure, Settings};
 use paseo_network::{
-    Client, Event, Followed, FollowedChats, News, Queue, Shows, Subscription, Synced,
+    Client, Event, Followed, FollowedChats, News, Queue, Shelf, Shows, Subscription, Synced,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, ArchiveWorkspaceRequest, CreateTerminalRequest,
+    ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateTerminalRequest,
     FetchWorkspacesRequestMessage, OpenProjectRequest, SendAgentMessageRequest,
     SessionOutboundMessage, SubscribeTerminalRequest, WSClientType, WorkspaceUpdateMessagePayload,
 };
@@ -79,10 +79,19 @@ impl Daemon {
     }
 
     fn client(&self, name: &str, password: Option<&str>) -> Client {
+        Client::start_with(self.settings(name, password))
+    }
+
+    fn settings(&self, name: &str, password: Option<&str>) -> Settings {
         let client = ClientId::new(name).unwrap();
         let mut introduction = Introduction::new(client, WSClientType::Cli);
         introduction.password = password.and_then(|password| Password::new(password.into()));
-        Client::start(self.address.parse().unwrap(), introduction)
+        let mut ids = 0;
+        let new_id = move || {
+            ids += 1;
+            format!("{ids}")
+        };
+        Settings::new(self.address.parse().unwrap(), introduction, new_id)
     }
 }
 
@@ -396,6 +405,67 @@ async fn a_chat_stays_up_to_date() {
 }
 
 /// Waits until the queue has these prompts, and says whether they are held back.
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn what_was_kept_shows_before_the_daemon_answers() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-kept-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let hosts = || ["srv_parity".to_owned()];
+    let file = folder.join("kept.db");
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    let workspace = open_project(&writer, &folder).await;
+    create_agent(&writer, &workspace, "echo", &folder).await;
+
+    let shelf = Shelf::in_file(&file, hosts()).unwrap();
+    let client = Client::start_kept(daemon.settings("reader", None), shelf.of("srv_parity"));
+    let mut directory = client.directory();
+    let mut chats = client.chats();
+    client.connect().await.unwrap();
+    looks(&mut directory, |shown| shown.agents.iter().count() == 1).await;
+    let shown = directory.shown();
+    let agent = shown.agents.iter().next().unwrap().said.id.clone();
+    prompt(&writer, &agent, "one").await;
+    let viewer = client.viewer();
+    viewer.show([agent.clone()]);
+    tells(&mut chats, &agent, &["one"]).await;
+    // The end of the turn comes a moment later.
+    let is_idle = |shown: &directory::Shown| {
+        let agent = shown.agents.iter().next();
+        agent.is_some_and(|agent| agent.said.status == AgentStatus::Idle)
+    };
+    looks(&mut directory, is_idle).await;
+    shelf.flush().await.unwrap();
+    drop((viewer, directory, chats, client, shelf));
+
+    // The app starts again. At first it is not connected.
+    prompt(&writer, &agent, "two").await;
+    let shelf = Shelf::in_file(&file, hosts()).unwrap();
+    let client = Client::start_kept(daemon.settings("reader", None), shelf.of("srv_parity"));
+    let mut directory = client.directory();
+    let mut chats = client.chats();
+    let viewer = client.viewer();
+    viewer.show([agent.clone()]);
+    let is_kept = |shown: &chats::Shown| {
+        let open = shown.get(&agent).and_then(|chat| chat.open.as_deref());
+        open.is_some_and(|open| said(open).len() == 2)
+    };
+    chats_look(&mut chats, is_kept).await;
+    let shown = directory.shown();
+    assert_eq!(shown.agents.iter().count(), 1);
+    assert!(shown.workspaces.get(&workspace).is_some());
+
+    client.connect().await.unwrap();
+    tells(&mut chats, &agent, &["one", "two"]).await;
+    looks(&mut directory, is_idle).await;
+
+    drop((viewer, directory, chats, client, writer, shelf));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
 async fn waits(queue: &mut Queue, prompts: &[&str]) -> bool {
     let done = async {
         loop {

@@ -15,6 +15,7 @@ const NOT_INSTALLED = ["opencode", "copilot", "cursor-agent", "pi", "omp", "agy"
 
 /** Each start of `claude`, with its process id and arguments. */
 const CLAUDE_STARTS = "claude-starts.log";
+const GIT_COMMANDS = "git-commands.log";
 
 /** The daemon under test: the program in PARITY_DAEMON, or the original. */
 export function daemonUnderTest(): DaemonProgram {
@@ -41,6 +42,8 @@ export interface TestDaemonOptions {
   config?: { daemon?: object; [key: string]: unknown };
   /** Install the real `codex` in PARITY_CODEX, with this as its config.toml. It has to name a scripted model. */
   codexSettings?: string;
+  /** Keep a list of the Git commands that the daemon runs. */
+  logsGit?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
   env?: Record<string, string | undefined>;
 }
@@ -129,6 +132,12 @@ export class TestDaemon {
       .map((line) => ({ pid: Number.parseInt(line, 10), resumed: line.includes("--resume=") }));
   }
 
+  /** The arguments of each Git command so far, with `logsGit`. */
+  gitCommands(): string[] {
+    const log = path.join(this.#root, GIT_COMMANDS);
+    return existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1) : [];
+  }
+
   get paseoHome(): string {
     return path.join(this.userHome, ".paseo");
   }
@@ -177,7 +186,7 @@ function claudeProgram(): string {
 async function installStandIns(
   root: string,
   userHome: string,
-  { claude = false, codexSettings }: TestDaemonOptions,
+  { claude = false, codexSettings, logsGit }: TestDaemonOptions,
 ): Promise<string> {
   const folder = path.join(root, "bin");
   await mkdir(folder);
@@ -191,6 +200,7 @@ async function installStandIns(
   // The settings folder is given to `codex` itself, so that it can never use another one.
   const realCodex = `CODEX_HOME="${path.join(userHome, ".codex")}" exec "${process.env.PARITY_CODEX}" "$@"`;
   await script("codex", codexSettings === undefined ? codex : realCodex);
+  if (logsGit) await script("git", `echo "$*" >> "${path.join(root, GIT_COMMANDS)}"\nexec /usr/bin/git "$@"`);
   if (claude) {
     const args = `$(printf '%s ' "$@" | tr '\\n' ' ')`;
     const note = `echo "$$ ${args}" >> "${path.join(userHome, CLAUDE_STARTS)}"`;

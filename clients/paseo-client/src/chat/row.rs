@@ -9,12 +9,13 @@ use paseo_protocol::{
     AgentPermissionRequestPayloadMcp, AgentTimelineItemPayloadOptionFailedError,
     AgentTimelineItemPayloadProviderSwitch, Number, UploadedImage,
 };
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
 use crate::prompts::Draft;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Row {
     /// Stays the same for as long as the row is there.
     pub id: String,
@@ -28,8 +29,10 @@ pub struct Row {
 }
 
 /// Where a row is in the history of the chat.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Position {
+    #[serde(with = "shared_text")]
     pub epoch: Arc<str>,
     /// Where it started. Rows are in this order.
     pub start: i64,
@@ -38,10 +41,12 @@ pub struct Position {
 }
 
 /// Milliseconds since 1970.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct Time(pub i64);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Content {
     Prompt(Prompt),
     Reply(Reply),
@@ -54,15 +59,19 @@ pub enum Content {
     Plugin(Box<Plugin>),
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Prompt {
     pub text: String,
     /// The ID that the client which sent it gave to it.
     pub client_id: Option<String>,
     /// The ID that the daemon or the provider gave to it.
     pub message_id: Option<String>,
+    /// Not kept with the chat on the disk.
+    #[serde(skip)]
     pub images: Vec<Image>,
     /// Only known for prompts that this client sent.
+    #[serde(skip)]
     pub attachments: Vec<AgentAttachment>,
 }
 
@@ -93,19 +102,22 @@ impl fmt::Debug for Picture {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Reply {
     pub text: String,
     pub message_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Thought {
     pub text: String,
     pub is_streaming: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolCall {
     pub provider: String,
     pub call_id: String,
@@ -118,7 +130,7 @@ pub struct ToolCall {
     pub agent_message: Option<AgentMessage>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ToolStatus {
     Running,
     Completed,
@@ -127,14 +139,16 @@ pub enum ToolStatus {
 }
 
 /// The task list of an agent, and what is new in it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskList {
     pub provider: String,
     pub tasks: Vec<Task>,
     pub news: TaskNews,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Task {
     pub text: String,
     pub completed: bool,
@@ -146,7 +160,7 @@ pub struct Task {
     pub active_form: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
     Pending,
@@ -154,7 +168,7 @@ pub enum TaskStatus {
     Completed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TaskNews {
     Created { count: usize },
@@ -163,7 +177,8 @@ pub enum TaskNews {
     Completed { task: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Notice {
     pub level: Level,
     /// The chat has an error of its own, which is not the same as a notice of that level.
@@ -171,28 +186,30 @@ pub struct Notice {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Level {
     Info,
     Warning,
     Error,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Compaction {
     pub is_done: bool,
     pub is_automatic: Option<bool>,
     pub tokens_before: Option<Number>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProviderSwitch {
     /// The prompt that it was asked with, until the daemon confirms it.
     pub pending: Option<String>,
     pub switched: Switched,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Switched {
     /// Shown before the daemon has done it.
     Asked {
@@ -204,7 +221,8 @@ pub enum Switched {
     Done(AgentTimelineItemPayloadProviderSwitch),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plugin {
     pub plugin_id: String,
     pub item_id: String,
@@ -351,6 +369,19 @@ pub(super) fn advanced(from: Option<&Position>, to: Option<&Position>) -> Option
             ..to.clone()
         }),
         (from, to) => to.or(from).cloned(),
+    }
+}
+
+/// Reads and writes text that is shared.
+pub(crate) mod shared_text {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(text: &Arc<str>, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Arc<str>, D::Error> {
+        String::deserialize(from).map(Into::into)
     }
 }
 

@@ -41,6 +41,12 @@ impl PrivateIndex {
         Ok(index)
     }
 
+    /// The hash of everything that the index has.
+    pub async fn tree(&self, root: &str) -> std::result::Result<String, Unread> {
+        let write = Call::new(root, &["write-tree"]).index(Some(&self.file));
+        Ok(write.run().await?.text().trim().to_owned())
+    }
+
     /// Git only compares files that the index knows. A file that was removed from the index but is still in
     /// the folder would seem deleted, so a copy gets such files back from `base`. `None` if there is none.
     pub async fn with_forgotten(
@@ -75,7 +81,8 @@ impl Drop for PrivateIndex {
 /// its source, or a change in the same moment would be missed.
 fn copy_file(source: &Path, copy: &Path) -> Result<()> {
     let modified = fs::metadata(source)?.modified()?;
-    fs::copy(source, copy)?;
+    // `fs::copy` clones the file, and macOS tells that as a change of the source.
+    fs::write(copy, fs::read(source)?)?;
     let since = modified.duration_since(SystemTime::UNIX_EPOCH);
     let whole = Duration::from_secs(since.unwrap_or_default().as_secs());
     let times = FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + whole);
