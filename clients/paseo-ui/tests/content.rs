@@ -626,3 +626,74 @@ fn a_line_can_end_between_a_long_link_and_what_follows() {
     }
     assert!(breaks > 0, "no commas came to another line");
 }
+
+/// From a browser test of the original, `inline-code-wrap.spec.ts`.
+#[test]
+fn inline_code_goes_to_the_next_line_after_chinese_marks() {
+    let settings = [
+        "config.json",
+        "WORKER_NODES=3",
+        "NUM_GPUS=16",
+        "BATCH_SIZE=960",
+        "NUM_STEPS=70",
+        "PRECISION_BF16=1",
+        "CACHE_RECOMPUTE=0",
+        "MAX_OFFLOAD_LAYERS=40",
+    ];
+    let [first, rest @ ..] = settings.map(|setting| format!("`{setting}`"));
+    let text = format!("- **Check A**：{first} 已落盘，{}", rest.join("、"));
+    let mut person = Person::reads(&[&text]);
+    let mut lines = Vec::new();
+    for setting in settings {
+        let whole = person.find(setting).y;
+        for end in setting.char_indices().map(|(at, _)| &setting[at..]).skip(1) {
+            // Its end can also be in an earlier one.
+            if settings
+                .iter()
+                .all(|own| *own == setting || !own.contains(end))
+            {
+                assert_eq!(person.find(end).y, whole, "{setting} is in two lines");
+            }
+        }
+        lines.push(whole);
+    }
+    lines.dedup();
+    assert!(lines.len() > 1, "all fits in one line");
+}
+
+/// From a browser test of the original, `plan-card-markdown.spec.ts`.
+#[test]
+fn paths_in_inline_code_lead_to_files() {
+    let paths = [
+        "src/app/[id].tsx",
+        "src/app/(tabs)/index.tsx",
+        "src/a$b.ts",
+        ".gitignore",
+        "src/index.ts#L10-L20",
+    ];
+    let own = paths.map(|path| format!("Open `{path}`."));
+    let text = format!(
+        "{}\n\nCompare 1before/after and `2before/after`. Keep `word.word` plain.",
+        own.join("\n\n")
+    );
+    let mut person = Person::reads(&[""]);
+    let view = person.texts[0].clone();
+    person.driver.update(|_, cx| {
+        let options = Options {
+            workspace: Some("/project"),
+            ..Options::default()
+        };
+        view.update(cx, |view, cx| {
+            view.set_source(&text, Growth::Complete, options, cx);
+        });
+    });
+    for path in paths {
+        person.clicks(path, 1);
+    }
+    for plain in ["1before/after", "2before/after", "word.word"] {
+        person.clicks(plain, 1);
+    }
+    let followed = person.followed.take().into_iter();
+    let urls: Vec<_> = followed.map(|(link, _)| link.url).collect();
+    assert_eq!(urls, paths);
+}
