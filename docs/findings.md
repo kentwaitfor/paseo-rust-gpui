@@ -58,7 +58,12 @@ Not tried with any of them: subagent timelines, tool servers, images, model choi
 
 Paseo's Rust crate `paseo-ghostty-vt` draws a terminal and can be reused for the client. It answers no queries and
 cannot save a terminal, so the daemon needs a second piece on the same library, libghostty-vt 1.1.0. A trial of that
-piece was compared with Paseo's own engine in 71 scenarios.
+piece was compared in 71 scenarios with the engine of Paseo's newer main (`ed8ff29cf`), which is libghostty-vt too.
+
+**Paseo 0.22.4, the version that the port matches, does not use Ghostty.** Its daemon runs xterm.js (`@xterm/headless`
+6.1.0-beta.334 with `@xterm/addon-serialize` 0.14.0), and its app draws with xterm.js.
+
+Against Paseo's newer main:
 
 | Platform | Result |
 | --- | --- |
@@ -66,17 +71,32 @@ piece was compared with Paseo's own engine in 71 scenarios.
 | Linux arm64, emulated | 71 of 71 match. Not run on real hardware |
 | macOS arm64 | 70 match. One keeps 133 fewer lines of old history |
 
+Against 0.22.4, 52 of the 71 scenarios are the same on macOS arm64. This does not count colors 0 to 15 that are only
+written in another code, and the raw text that the daemon reports for an empty screen. Another 6 differ only in blanks at
+the end of the last lines that are kept when a terminal exits. The other 13 differ in these ways:
+
+- **Answers to queries.** 0.22.4 does not answer queries about modes, settings and secondary device attributes, and
+  writes the extended cursor position in another form. The port sends the answers itself, so it can match this.
+- **Emoji with a skin tone in vim.** Vim sends the two parts separately. xterm.js joins them. Ghostty leaves two more
+  blanks, which moves the rest of the line.
+- **Resizing** wraps long lines differently, and keeps 56 lines of history instead of 53 in the scenario.
+- **The control character U+0085** starts a new line in xterm.js only.
+- **Long history.** xterm.js keeps exactly 10,000 lines, Ghostty 9,833 on a Mac.
+- 0.22.4 loses some bold text when a client reconnects. Ghostty keeps it.
+
+What the trial found about the library:
+
 - **History length differs on a Mac.** The library drops old lines a block at a time, and rounds blocks up to memory
   pages, which are 16 KB there and 4 KB on x86-64 Linux.
 - **A crash is not contained.** A fault in the native library ends its process, so terminals must stay in worker
   processes.
-- **Paseo loses input modes when a chunk of output ends in a lone ESC.** A client that reconnects may then be told that
-  application cursor keys are still on.
-- Paseo drops the library's answers to OSC 4, OSC 21 and XTVERSION, and always ends color replies with ST.
+- **Paseo's newer main loses input modes when a chunk of output ends in a lone ESC.** A client that
+  reconnects may then be told that application cursor keys are still on.
+- Paseo's newer main drops the library's answers to OSC 4, OSC 21 and XTVERSION, and always ends color replies with ST.
 - libghostty-vt is MIT and bundles highway, simdutf, uucode, wuffs and translate-c. All of them need a notice when
   the port ships them.
-- If the native library fails somewhere, its WebAssembly build is what Paseo's daemon runs today. Hosting that from Rust
-  was not tried.
+- If the native library fails somewhere, its WebAssembly build is what the daemon of Paseo's newer main runs.
+  Hosting that from Rust was not tried.
 
 ## GPUI 0.3.0
 
