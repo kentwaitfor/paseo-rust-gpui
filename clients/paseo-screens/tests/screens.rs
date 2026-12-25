@@ -20,20 +20,22 @@ use paseo_client::directory::{
 use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
+use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentProfile,
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SubscribeTerminalRequest,
     TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
-    Waited, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, SendBehavior, SendKey,
+    Sending, Setup, Switched, Told, Waited, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
@@ -56,12 +58,18 @@ mod adding;
 mod commands;
 #[path = "screens/find.rs"]
 mod find;
+#[path = "screens/issues.rs"]
+mod issues;
 #[path = "screens/outline.rs"]
 mod outline;
 #[path = "screens/pictures.rs"]
 mod pictures;
+#[path = "screens/profiles.rs"]
+mod profiles;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/sending.rs"]
+mod sending;
 #[path = "screens/settings.rs"]
 mod settings;
 #[path = "screens/subagents.rs"]
@@ -80,9 +88,14 @@ struct Asked {
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
+    /// By the folders, who wants to know about their repositories.
+    remotes: Heard<Option<String>>,
+    forges: Heard<Option<String>>,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
+    /// What the last new profile is made of.
+    profile: RefCell<Option<AgentProfile>>,
     /// The commands of all agents, or why there are none.
     commands: RefCell<Result<Vec<String>, String>>,
     /// Who asked for them.
@@ -100,8 +113,11 @@ impl Default for Asked {
             folders: RefCell::default(),
             lists: Heard::default(),
             terminals: Heard::default(),
+            remotes: Heard::default(),
+            forges: Heard::default(),
             is_broken: Cell::default(),
             notice: Cell::default(),
+            profile: RefCell::default(),
             commands: RefCell::new(Ok(vec![])),
             asked_commands: RefCell::default(),
             is_slow: Cell::default(),
@@ -337,6 +353,32 @@ impl Daemon for Asked {
         ])))
     }
 
+    fn follow_remote(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.remotes, folder.into(), hear, cx)
+    }
+
+    fn follow_forge(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.forges, folder.into(), hear, cx)
+    }
+
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>> {
+        self.note(format!("references in {folder} for {text:?}"));
+        self.answer(from(json!([{
+            "kind": "issue", "number": 7, "title": "Fix it", "body": null,
+            "url": "https://example.com/a/b/issues/7",
+        }])))
+    }
+
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let path = file.path;
         self.note(format!("read {path}"));
@@ -465,8 +507,12 @@ impl Daemon for Asked {
         })
     }
 
-    fn send_now(&self, agent: &str, message: &str, _: ActiveTurnBehavior) -> Answer<bool> {
-        self.note(format!("now {agent} {message}"));
+    fn send_now(&self, agent: &str, message: &str, behavior: ActiveTurnBehavior) -> Answer<bool> {
+        let how = match behavior {
+            ActiveTurnBehavior::Interrupt => "interrupt",
+            ActiveTurnBehavior::Steer => "now",
+        };
+        self.note(format!("{how} {agent} {message}"));
         self.answer(true)
     }
 
@@ -486,6 +532,21 @@ impl Daemon for Asked {
 
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
+    }
+
+    fn new_profile_id(&self) -> String {
+        "new".into()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        self.note(format!("add profile {}", profile.id));
+        self.profile.replace(Some(profile));
+        self.answer(true)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        self.note(format!("remove profile {id}"));
+        self.answer(true)
     }
 }
 
@@ -552,6 +613,7 @@ impl App {
                 creates_folders: true,
             },
             switches_providers: true,
+            keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
         });

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use paseo_attachments::Item;
+use paseo_client::references::Kind;
 use serde_json::{Map, Value, json};
 
 const VERSION: u32 = 5;
@@ -92,6 +93,13 @@ fn write(item: &Item) -> Option<Value> {
         Item::Returned(attachment) => {
             Some(json!({ "kind": "agent_attachment", "attachment": attachment }))
         }
+        Item::Reference(found) => {
+            let kind = match found.kind {
+                Kind::Issue => "forge_issue",
+                Kind::ChangeRequest => "forge_change_request",
+            };
+            Some(json!({ "kind": kind, "item": found }))
+        }
     }
 }
 
@@ -103,6 +111,11 @@ fn read(kept: &Value) -> Option<Item> {
         "agent_attachment" => {
             let attachment = serde_json::from_value(attachment);
             attachment.ok().map(Item::Returned)
+        }
+        // The last two are the names of older versions.
+        "forge_issue" | "forge_change_request" | "github_issue" | "github_pr" => {
+            let found = serde_json::from_value(kept["item"].clone());
+            found.ok().map(Item::Reference)
         }
         _ => None,
     }
@@ -132,9 +145,14 @@ mod tests {
             "type": "uploaded_file", "id": "f", "fileName": "a.csv", "mimeType": "text/csv",
             "size": 1, "path": "/there/a.csv",
         });
+        let issue = json!({
+            "kind": "issue", "forge": "github", "number": 7, "title": "Fix it", "body": null,
+            "url": "https://github.com/a/b/issues/7",
+        });
         let items = [
             Item::File(serde_json::from_value(file.clone()).unwrap()),
             Item::Returned(serde_json::from_value(file).unwrap()),
+            Item::Reference(serde_json::from_value(issue).unwrap()),
         ];
         let mut drafts = Drafts::default();
         drafts.edit("host", For::Agent("a"), "", &items, Duration::ZERO);

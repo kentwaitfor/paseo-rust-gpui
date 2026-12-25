@@ -13,11 +13,14 @@ use paseo_attachments::Item;
 use paseo_attachments_view::{Album, names as attached};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
+use paseo_client::references::Found;
 use paseo_completion::{File, Own, Provided};
 use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
 use paseo_composer::models::{Models, Offer, Provider, Row as Model};
-use paseo_composer::{Context as Held, Queue, Situation, Waiting};
-use paseo_composer_view::{BoxEvent, Commands, Feed, MessageBox, Offers, Wanted, names};
+use paseo_composer::{Context as Held, Queue, SendKey, Situation, Waiting};
+use paseo_composer_view::{
+    BoxEvent, Commands, Feed, MessageBox, Offers, Repository, Wanted, names,
+};
 use paseo_protocol::ActiveTurnBehavior;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
@@ -71,7 +74,8 @@ impl Writer {
             });
             let own = cx.new(|cx| MessageBox::new("a", feed, ("", vec![]), album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
-                if *event != BoxEvent::Changed {
+                // These only say that something may be another one.
+                if !matches!(event, BoxEvent::Changed | BoxEvent::ListedReferences) {
                     events.borrow_mut().push(event.clone());
                 }
             })
@@ -380,6 +384,8 @@ fn offer(models: Models) -> Offer {
         }],
         provider: "somebody".into(),
         model: "fast".into(),
+        profiles: None,
+        can_edit_profiles: true,
     }
 }
 
@@ -727,8 +733,7 @@ fn a_menu_adds_pictures_and_files() {
     let mut writer = Writer::open(WIDE, Pointer::Mouse, feed());
     writer.driver.click(&names::ATTACH);
     let [left, top, width, height] = writer.at(&names::ATTACH_MENU);
-    // Paseo has a third row for issues, of 28 points.
-    assert_eq!([left, top, width, height], [481., 769., 220., 66.]);
+    assert_eq!([left, top, width, height], [481., 741., 220., 94.]);
     writer.driver.click(&names::ADD_PICTURE);
     writer.driver.click(&names::ATTACH);
     writer.driver.click(&names::ADD_FILE);
@@ -953,4 +958,120 @@ fn commands_that_failed_can_be_asked_for_again() {
     // There is nothing to choose, so the key does what it always does.
     writer.driver.press("enter");
     assert_eq!(writer.heard(), [send("/", NOW)]);
+}
+
+/// In a repository on GitLab.
+fn in_repository() -> Feed {
+    Feed {
+        repository: Repository {
+            host: "host".into(),
+            folder: "/work".into(),
+            remote: Some("git@gitlab.com:some/thing.git".into()),
+            forge: Some("gitlab".into()),
+            is_connected: true,
+        },
+        ..feed()
+    }
+}
+
+fn merge_request() -> Found {
+    let found = json!({
+        "kind": "change_request", "forge": "gitlab", "number": 7, "title": "Fix it",
+        "body": null, "url": "https://gitlab.com/some/thing/-/merge_requests/7",
+    });
+    serde_json::from_value(found).expect("a merge request")
+}
+
+impl Writer {
+    fn found_references(&mut self, text: &str, found: Vec<Found>) {
+        let own = self.own.clone();
+        self.driver.update(|_, cx| {
+            own.update(cx, |own, cx| own.found_references(text, Some(found), cx));
+        });
+    }
+
+    fn items(&mut self) -> Vec<Item> {
+        let own = self.own.clone();
+        self.driver.update(|_, cx| own.read(cx).items().to_vec())
+    }
+
+    fn wants_forge(&mut self) -> bool {
+        let own = self.own.clone();
+        self.driver.update(|_, cx| own.read(cx).wants_forge(cx))
+    }
+
+    fn list_references(&mut self) {
+        self.driver.click(&names::ATTACH);
+        self.driver.click(&names::ADD_REFERENCE);
+    }
+}
+
+#[test]
+fn an_issue_is_picked_from_a_list_and_picked_again_to_take_it_away() {
+    let option = Name::of(names::REFERENCES.as_str(), "option-0");
+    let search = |text: &str| BoxEvent::SearchReferences(text.into());
+    let mut writer = Writer::open(WIDE, Pointer::Mouse, in_repository());
+    writer.driver.click(&names::ATTACH);
+    let label = writer.label(&names::ADD_REFERENCE);
+    assert_eq!(label.as_deref(), Some("Add issue or MR"));
+    assert!(!writer.wants_forge());
+    writer.driver.click(&names::ADD_REFERENCE);
+    assert_eq!(writer.heard(), [search("")]);
+    assert!(writer.wants_forge());
+    writer.found_references("", vec![merge_request()]);
+    let label = writer.label(&option);
+    assert_eq!(label.as_deref(), Some("!7 Fix it"));
+    writer.driver.click(&option);
+    assert!(!writer.is_there(&names::REFERENCES), "it closes");
+    assert_eq!(writer.items(), [Item::Reference(merge_request())]);
+    assert!(writer.wants_forge(), "its name depends on it");
+
+    let key = "change_request:7";
+    let label = writer.label(&attached::remove("composer-a", key));
+    assert_eq!(label.as_deref(), Some("Remove MR !7"));
+    let label = writer.label(&attached::open("composer-a", key));
+    assert_eq!(label.as_deref(), Some("Open MR !7"));
+
+    writer.list_references();
+    writer.driver.click(&option);
+    assert!(writer.items().is_empty());
+    assert!(!writer.wants_forge());
+}
+
+#[test]
+fn a_link_brings_what_it_leads_to_until_that_is_taken_away() {
+    let mut writer = Writer::at_desk(in_repository());
+    writer
+        .driver
+        .type_text("See https://gitlab.com/some/thing/-/merge_requests/7");
+    assert!(writer.heard().is_empty(), "not while somebody writes");
+    writer.driver.wait(Duration::from_millis(310));
+    let search = BoxEvent::SearchReferences("7".into());
+    assert_eq!(writer.heard(), [search]);
+    writer.found_references("7", vec![merge_request()]);
+    assert_eq!(writer.items(), [Item::Reference(merge_request())]);
+
+    let remove = attached::remove("composer-a", "change_request:7");
+    writer.driver.click(&remove);
+    writer.driver.click(&names::TEXT);
+    writer.driver.type_text(" now");
+    writer.driver.wait(Duration::from_millis(310));
+    assert!(writer.heard().is_empty());
+    assert!(writer.items().is_empty(), "the user did not want it");
+}
+
+#[test]
+fn return_can_be_for_new_lines_only() {
+    let mut feed = feed();
+    feed.situation.key = SendKey::WithCommand;
+    let mut writer = Writer::at_desk(feed);
+    writer.driver.type_text("Hello");
+    writer.driver.press("enter");
+    assert_eq!(writer.text(), "Hello\n");
+    assert!(writer.heard().is_empty());
+    writer.driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-enter",
+        Keyboard::Other => "ctrl-enter",
+    });
+    assert_eq!(writer.heard(), [send("Hello", NOW)]);
 }

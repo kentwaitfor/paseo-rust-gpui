@@ -11,12 +11,13 @@ use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentRewindMode,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentProfile, AgentRewindMode,
     ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch, SessionInboundMessage,
     SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
     TerminalStreamExitPayload, UploadedFileAttachment,
@@ -169,6 +170,13 @@ pub trait Daemon: AddsProjects {
     fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
     /// Files and folders in a folder that fit a text, best first.
     fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
+    /// Tells the address that the repository of a folder comes from, now and after each change, until
+    /// the task is dropped. `None` if there is none.
+    fn follow_remote(&self, folder: &str, hear: Hear<Option<String>>, cx: &mut App) -> Task<()>;
+    /// As above, where it is hosted, such as "gitlab". `None` if the daemon does not say it.
+    fn follow_forge(&self, folder: &str, hear: Hear<Option<String>>, cx: &mut App) -> Task<()>;
+    /// Issues and change requests in the repository of a folder that fit a text.
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>>;
     /// Keeps files on its machine, so that they can go with a message.
     fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
     /// Gets a file from its machine.
@@ -177,6 +185,12 @@ pub trait Daemon: AddsProjects {
     fn retry_queue(&self, agent: &str);
     /// Gives a file to the daemon, which tells where it keeps it.
     fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
+    /// One that no profile has yet.
+    fn new_profile_id(&self) -> String;
+    /// Keeps one more agent profile. False if the daemon has not told its settings yet.
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool>;
+    /// Forgets an agent profile. False if there is none with this ID.
+    fn remove_profile(&self, id: &str) -> Answer<bool>;
 }
 
 /// Gets what comes later.
@@ -209,6 +223,8 @@ pub struct Told {
     pub switches_providers: bool,
     /// Whether it lists the prompts of a chat, for the outline beside it.
     pub lists_prompts: bool,
+    /// Whether it keeps agent profiles, and an agent can go on with one.
+    pub keeps_profiles: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

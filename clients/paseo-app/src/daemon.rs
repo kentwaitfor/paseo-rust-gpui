@@ -24,6 +24,7 @@ use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::references::{Found as Reference, readable};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
@@ -35,10 +36,10 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, ListCommandsResponsePayloadCommandsItem,
-    SessionInboundMessage, SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
-    UploadedFileAttachment, WSClientType,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentProfile, AgentRewindMode,
+    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
+    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
@@ -54,6 +55,7 @@ use paseo_workspaces::adding;
 
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
+use crate::profiles;
 use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
@@ -311,10 +313,14 @@ impl Daemon for Shared {
     fn send(
         &self,
         agent: &str,
-        draft: Draft,
+        mut draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
+        let server = client.status().server;
+        let attachments = draft.attachments.into_iter();
+        let attachments = attachments.map(|one| readable(one, server.as_deref()));
+        draft.attachments = attachments.collect();
         let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
@@ -491,6 +497,45 @@ impl Daemon for Shared {
         Box::pin(async move { folders.search(&text, MOST).await })
     }
 
+    fn follow_remote(
+        &self,
+        folder: &str,
+        mut hear: Hear<Option<String>>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut status = self.client.checkout(folder).status();
+        cx.spawn(async move |cx| {
+            let mut next = Some(status.shown());
+            while let Some(shown) = next {
+                if let Some(status) = shown.value {
+                    let git = status.git.as_ref();
+                    let remote = git.and_then(|git| git.remote_url.clone());
+                    cx.update(|cx| hear(remote, cx));
+                }
+                next = status.changed().await;
+            }
+        })
+    }
+
+    fn follow_forge(&self, folder: &str, mut hear: Hear<Option<String>>, cx: &mut App) -> Task<()> {
+        let mut pull = self.client.checkout(folder).pull_request();
+        cx.spawn(async move |cx| {
+            let mut next = Some(pull.shown());
+            while let Some(shown) = next {
+                if let Some(pull) = shown.value {
+                    cx.update(|cx| hear(pull.forge.clone(), cx));
+                }
+                next = pull.changed().await;
+            }
+        })
+    }
+
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>> {
+        let client = self.client.clone();
+        let (folder, text) = (folder.to_owned(), text.to_owned());
+        Box::pin(async move { client.search_references(&folder, &text).await })
+    }
+
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let client = self.client.clone();
         Box::pin(async move { client.read_file(file).await })
@@ -500,6 +545,18 @@ impl Daemon for Shared {
         if let Some(queue) = self.queue(agent) {
             queue.retry();
         }
+    }
+
+    fn new_profile_id(&self) -> String {
+        profiles::new_id()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        profiles::add(&self.client, profile)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        profiles::remove(&self.client, id)
     }
 
     fn create_terminal(
@@ -616,6 +673,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
         lists_prompts: can("agentTimelinePromptIndex"),
+        keeps_profiles: can("agentProfiles") && can("agentConfigApply"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         detaches: can("agentDetach"),
@@ -644,7 +702,7 @@ fn show_screens(
     is_near: bool,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 4] {
+) -> [Task<()>; 6] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -688,6 +746,8 @@ fn show_screens(
         }
     });
 
+    let kept = profiles::follow(client, &screens, window, cx);
+    let providers = profiles::follow_providers(client, &screens, window, cx);
     let (mut subagents, view) = (client.subagents(), screens.clone());
     let subagents = window.spawn(cx, async move |cx| {
         while let Some(shown) = subagents.changed().await {
@@ -703,7 +763,7 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, subagents, chats]
+    [directories, states, kept, providers, subagents, chats]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -743,7 +803,7 @@ pub(crate) struct Daemons {
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 4])>,
+    shown: Option<(LinkId, [Task<()>; 6])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 3])>,
 }
@@ -1172,6 +1232,18 @@ impl Daemons {
         self.tell_settings(cx);
     }
 
+    /// Whoever added a host in the settings goes on with its page.
+    fn show_in_settings(&self, id: LinkId, cx: &mut Context<Self>) {
+        let shell = self.shell.upgrade();
+        let is_open = shell.is_some_and(|shell| shell.read(cx).has_front());
+        let link = self.links.get(&id).filter(|_| is_open);
+        if let Some(host) = link.and_then(|link| self.hosts.at(&link.connection)) {
+            let host = host.server_id().clone();
+            self.settings
+                .update(cx, |settings, cx| settings.show_host(host, cx));
+        }
+    }
+
     /// The setup is for the first known host.
     fn set_up(&mut self, id: LinkId, cx: &mut Context<Self>) {
         let Some(link) = self.links.get(&id) else {
@@ -1237,6 +1309,7 @@ impl Daemons {
                     daemons.set_up(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
                     daemons.show(id, window, cx);
+                    daemons.show_in_settings(id, cx);
                 }
                 Err(failure) => {
                     client.close();

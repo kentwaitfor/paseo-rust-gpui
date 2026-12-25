@@ -9,6 +9,7 @@ mod hosts;
 #[cfg(target_os = "macos")]
 mod menus;
 mod motion;
+mod profiles;
 mod project_config;
 mod settings;
 mod setup;
@@ -66,6 +67,7 @@ fn main() {
         shell::init(choices.read(cx).preference(), device, cx);
         choices.update(cx, |choices, cx| choices.set_fonts(cx));
         paseo_screens::init(cx);
+        settings::tell_screens(&choices, cx);
         #[cfg(target_os = "macos")]
         menus::init(cx);
         let kept = Kept { storage, choices };
