@@ -35,10 +35,15 @@ pub async fn checkout(folder: &str) -> Checkout {
         return Checkout::None;
     };
     let (branch, remote, main_root) = tokio::join!(
-        git(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"]),
+        git(folder, &["rev-parse", "--symbolic-full-name", "HEAD"]),
         git(folder, &["config", "--get", "remote.origin.url"]),
         places.main_root(folder),
     );
+    // Without a commit, Git knows no `HEAD`, so there is no branch either.
+    let branch = branch.and_then(|name| match name.strip_prefix("refs/heads/") {
+        Some(name) => Some(name.to_owned()),
+        None => report::moving(&places.own),
+    });
     Checkout::Git {
         root: places.root,
         branch,
@@ -190,5 +195,30 @@ mod tests {
             expected("extra", "side", Some(path("repo")))
         );
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_branch_needs_a_commit_and_stays_during_a_rebase() {
+        let folder = crate::adapters::files::TestFolder::new();
+        let path = folder.0.to_str().unwrap();
+        let branch = || async {
+            match checkout(path).await {
+                Checkout::Git { branch, .. } => branch,
+                Checkout::None => panic!("no repository"),
+            }
+        };
+        commands(path, &["init -q -b main"]).await;
+        assert_eq!(branch().await, None);
+        commands(path, &["commit -q --allow-empty -m one"]).await;
+        assert_eq!(branch().await.as_deref(), Some("main"));
+        // Now `main` alone could also mean the tag.
+        commands(path, &["tag main"]).await;
+        assert_eq!(branch().await.as_deref(), Some("main"));
+        commands(path, &["checkout -q --detach"]).await;
+        assert_eq!(branch().await, None);
+        let rebase = folder.0.join(".git/rebase-merge");
+        std::fs::create_dir(&rebase).unwrap();
+        std::fs::write(rebase.join("head-name"), "refs/heads/side\n").unwrap();
+        assert_eq!(branch().await.as_deref(), Some("side"));
     }
 }
