@@ -10,7 +10,6 @@ use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, radius};
 use paseo_ui::toast::Toast;
 
-use crate::boxes::WIDEST;
 use crate::screens::Screens;
 use crate::{names, waiting};
 
@@ -94,7 +93,7 @@ impl Screens {
         let card = div()
             .named(names::NOT_UPDATED)
             .w_full()
-            .max_w(WIDEST)
+            .max_w(cx.theme().content_width)
             .flex()
             .items_center()
             .justify_center()
