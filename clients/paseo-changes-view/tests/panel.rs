@@ -246,20 +246,6 @@ fn a_header_has_the_menu_of_its_file() {
 }
 
 #[test]
-fn a_finger_that_rests_opens_the_same_menus() {
-    let mut person = Person::reads(Shows::Tree);
-    let part = |row: &Name| Name::of(row.as_str(), "copy-path");
-    person.driver.rest(&pressed(&names::file(2)));
-    person.driver.wait(Duration::from_millis(400));
-    assert!(person.sees(&part(&names::file(2))));
-    let mut person = Person::reads(Shows::Changes);
-    person.driver.rest(&diff_header(0));
-    person.driver.wait(Duration::from_millis(400));
-    assert!(person.sees(&part(&header(0))));
-    assert_eq!(person.heard(), []);
-}
-
-#[test]
 fn another_comparison_is_chosen_from_the_menu() {
     let mut person = Person::reads(Shows::Both);
     person.choose(&names::MODE, &names::MODE_COMMITTED);

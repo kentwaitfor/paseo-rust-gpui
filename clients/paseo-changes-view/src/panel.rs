@@ -11,7 +11,7 @@ use paseo_changes::{Checkout, Commits, Comparison, Diff, Git};
 use paseo_content::diff::Arrangement;
 use paseo_git_actions::Hosting;
 use paseo_ui::content::{Choices, Diffs, DiffsEvent};
-use paseo_ui::file_menu::{FileAction, Offers, file_menu};
+use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
@@ -23,7 +23,7 @@ use paseo_ui::theme::{ActiveTheme, radius};
 use crate::body::{Body, Says, Switched};
 use crate::branches::{BranchEvent, Branches, Repository};
 use crate::commit_list::{CommitList, CommitsEvent};
-use crate::files::{Files, FilesEvent, kind};
+use crate::files::{Files, FilesEvent, file_menu, kind, open_file_menu};
 use crate::git_button::GitButton;
 use crate::jump::{self, Jump, JumpEvent};
 use crate::names;
@@ -523,7 +523,7 @@ impl Panel {
                 };
                 let row = (&names::header(index), kind(&files[index]));
                 self.header_path.clone_from(path);
-                self.offers.open(&self.header_menu, row, *at, window, cx);
+                open_file_menu(&self.header_menu, &self.offers, row, *at, window, cx);
             }
             DiffsEvent::TextMenu { at } => {
                 let shown = diffs.read(cx);

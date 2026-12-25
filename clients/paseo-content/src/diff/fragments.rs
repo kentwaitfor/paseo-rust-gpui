@@ -45,38 +45,17 @@ impl Fragment {
             .filter(|(letter, _)| within(letter))
             .fold(0., |width, (_, letter)| width + letter)
     }
-
-    /// The place between letters that is closest to `x`, and where the letter starts that is there.
-    pub fn closest(&self, x: f64) -> (usize, usize) {
-        let mut end = 0.;
-        let letters = self.letters.iter().map(|letter| {
-            end += letter.width;
-            (letter, end - letter.width)
-        });
-        let letters: Vec<_> = letters.collect();
-        let closest = letters
-            .iter()
-            .find(|(letter, start)| x <= start + letter.width / 2.);
-        let on = letters
-            .iter()
-            .find(|(letter, start)| x < start + letter.width)
-            .or(letters.last());
-        (
-            closest.map_or(self.range.end, |(letter, _)| letter.start),
-            on.map_or(self.range.start, |(letter, _)| letter.start),
-        )
-    }
 }
 
 /// The letters of a line as they are shown, and where each starts.
-pub(crate) struct Shown<'a> {
-    pub(crate) starts: Vec<usize>,
-    pub(crate) letters: Vec<&'a str>,
+struct Shown<'a> {
+    starts: Vec<usize>,
+    letters: Vec<&'a str>,
     end: usize,
 }
 
 impl<'a> Shown<'a> {
-    pub(crate) fn new(line: &'a str) -> Self {
+    fn new(line: &'a str) -> Self {
         let mut shown = Self {
             starts: Vec::new(),
             letters: Vec::new(),
@@ -101,7 +80,7 @@ impl<'a> Shown<'a> {
         shown
     }
 
-    pub(crate) fn fragment(&self, part: Range<usize>, ruler: &impl Ruler) -> Fragment {
+    fn fragment(&self, part: Range<usize>, ruler: &impl Ruler) -> Fragment {
         let letters = &self.letters[part.clone()];
         let starts = &self.starts[part.clone()];
         let ends = shaping::ends(ruler, letters);

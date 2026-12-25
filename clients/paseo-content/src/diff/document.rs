@@ -172,7 +172,7 @@ impl Cell {
     }
 }
 
-pub(crate) fn guessed_letters(text: &str) -> usize {
+fn guessed_letters(text: &str) -> usize {
     text.chars().map(guessed_width).sum()
 }
 

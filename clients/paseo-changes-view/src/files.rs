@@ -5,15 +5,15 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Pixels, Point, ScrollHandle, Subscription,
-    UniformListScrollHandle, Window, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollHandle, Subscription, UniformListScrollHandle, Window, uniform_list,
 };
 use paseo_changes::{Row, Tree};
 use paseo_content::diff::{Change, File};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::file_icon::FileIcon;
-use paseo_ui::file_menu::{FileAction, Kind, Offers, file_menu};
-use paseo_ui::menu::{AsksForMenu, Menu, MenuEvent};
+use paseo_ui::file_menu::{FileAction, Kind, Offers};
+use paseo_ui::menu::{Menu, MenuEvent, Opens};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::sizing;
 use paseo_ui::theme::ActiveTheme;
@@ -141,7 +141,7 @@ impl Files {
         if kind == Kind::Folder && !self.closed.contains(path) {
             offers.actions.push(FileAction::Collapse);
         }
-        offers.open(&self.menu, (row, kind), at, window, cx);
+        open_file_menu(&self.menu, &offers, (row, kind), at, window, cx);
     }
 
     fn row(&self, at: usize, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -199,11 +199,11 @@ impl Files {
         };
         let menu = {
             let (row, path) = (row.clone(), path.clone());
-            cx.processor(move |files, at, window, cx| {
-                files.open_menu((&row, &path, kind), at, window, cx);
+            cx.listener(move |files, event: &MouseDownEvent, window, cx| {
+                files.open_menu((&row, &path, kind), event.position, window, cx);
             })
         };
-        let element = element.on_menu(menu);
+        let element = element.on_mouse_down(MouseButton::Right, menu);
         // Paseo has a tooltip with the path there, but it never comes.
         let control = Control::new(tree::pressed(&row), element, Ring::Missing);
         let path = path.clone();
@@ -217,6 +217,32 @@ impl Files {
         });
         Some(control.on_click(Box::new(press)).into_any_element())
     }
+}
+
+/// A menu for whatever row is clicked with the right button.
+pub fn file_menu(name: Name, cx: &mut Context<Menu<FileAction>>) -> Menu<FileAction> {
+    Menu::new(name, Opens::Below, cx)
+        .width(gpui::px(220.))
+        .sheet_on_phones(None)
+}
+
+pub fn open_file_menu(
+    menu: &Entity<Menu<FileAction>>,
+    offers: &Offers,
+    (row, kind): (&Name, Kind),
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let entries = offers.entries(row, kind);
+    if entries.is_empty() {
+        return;
+    }
+    menu.update(cx, |menu, cx| {
+        menu.rename(Name::of(row.as_str(), "context-menu"));
+        menu.show(entries, cx);
+        menu.open_at(at, window, cx);
+    });
 }
 
 pub fn kind(file: &File) -> Kind {

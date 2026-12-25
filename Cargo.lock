@@ -1259,10 +1259,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paseo-collation"
-version = "0.22.4-alpha.1"
-
-[[package]]
 name = "paseo-core"
 version = "0.22.4-alpha.1"
 dependencies = [

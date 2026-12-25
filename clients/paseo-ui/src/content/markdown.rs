@@ -56,7 +56,7 @@ pub enum Press {
         button: MouseButton,
         modifiers: Modifiers,
     },
-    /// The right button or a finger that rests there, for a menu at this place in the window.
+    /// The right button, for a menu at this place in the window.
     Menu(Point<Pixels>),
 }
 

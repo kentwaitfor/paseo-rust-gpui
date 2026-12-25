@@ -12,7 +12,6 @@ use paseo_content::diff::{
 use paseo_highlight::Style as CodeStyle;
 
 use super::super::face::{Face, FaceKind, Fonts};
-use super::super::glyphs;
 use super::super::style::Style;
 use super::header::{self, Header};
 use crate::color::Color;
@@ -304,8 +303,22 @@ impl Painter<'_> {
         color: impl Fn(usize) -> Hsla,
         window: &mut Window,
     ) {
-        let start: Point<Pixels> = point(self.bounds.left() + px(x), px(baseline));
-        glyphs::paint(&self.fonts.shape(text, face), start, color, window);
+        let scale = window.scale_factor();
+        let baseline = px((baseline * scale).round() / scale);
+        let start: Point<Pixels> = point(self.bounds.left() + px(x), baseline);
+        let line = self.fonts.shape(text, face);
+        for run in &line.runs {
+            for glyph in &run.glyphs {
+                let place = start + glyph.position;
+                // A letter that can't be drawn is left out.
+                let _ = if glyph.is_emoji {
+                    window.paint_emoji(place, run.font_id, glyph.id, line.font_size)
+                } else {
+                    let color = color(glyph.index);
+                    window.paint_glyph(place, run.font_id, glyph.id, line.font_size, color)
+                };
+            }
+        }
     }
 
     fn marks(&self, selection: &Selection, view: Stretch, window: &mut Window) {

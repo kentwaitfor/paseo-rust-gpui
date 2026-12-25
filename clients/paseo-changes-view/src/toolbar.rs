@@ -4,14 +4,15 @@ use gpui::prelude::*;
 use gpui::{Context, Div, SharedString, Stateful, Window, px};
 use paseo_changes::Comparison;
 use paseo_content::diff::Arrangement;
-use paseo_ui::button::Place;
+use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
+use paseo_ui::loader::spinner_of;
 use paseo_ui::menu::{Entry, Item, Menu, Opens};
 use paseo_ui::names::Name;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::theme::icon::SM;
-use paseo_ui::toolbar::{End, busy, controls, label_button, lead, toolbar, toolbar_button};
+use paseo_ui::toolbar::{End, controls, label_button, lead, toolbar, toolbar_button};
 
 use crate::counts::counts;
 use crate::names;
@@ -241,7 +242,7 @@ impl Bar {
         }
         if let Some(is_refreshing) = self.refreshes {
             end = if is_refreshing {
-                end.child(busy(names::REFRESH, Place::Block, sizing, theme))
+                end.child(refreshing(sizing, theme.colors.foreground_extra_muted))
             } else {
                 let refresh = parts.refresh;
                 let named = (names::REFRESH, "Refresh");
@@ -277,4 +278,21 @@ impl Bar {
         }
         bar.child(start).child(end)
     }
+}
+
+/// In place of the button, which does nothing meanwhile.
+fn refreshing(sizing: Sizing, color: Color) -> Div {
+    use paseo_ui::button::Place;
+    gpui::div()
+        .size(Place::Block.size(sizing))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .opacity(0.5)
+        .child(spinner_of(
+            names::REFRESH,
+            Place::Block.glyph(sizing),
+            color,
+        ))
 }

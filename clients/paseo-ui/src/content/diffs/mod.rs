@@ -536,20 +536,6 @@ impl Diffs {
         cx.emit(event);
     }
 
-    /// Only headers have a menu for a finger. Tells whether there is one.
-    fn rest_finger(
-        &mut self,
-        at: Point<Pixels>,
-        window: Point<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let is_header = self.folds && matches!(self.hit(at), Some(Hit::Header(_)));
-        if is_header {
-            self.open_menu(at, window, cx);
-        }
-        is_header
-    }
-
     /// What copying gives now.
     pub fn copied(&self) -> Option<String> {
         let copied = self.document()?.copied(self.selection.as_ref()?);

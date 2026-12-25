@@ -9,7 +9,6 @@ use crate::floating::Side;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
-use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::theme::{Theme, icon, radius};
 use crate::tight::tight;
@@ -42,8 +41,7 @@ pub fn toolbar(name: Name, end: End, sizing: Sizing, theme: &Theme) -> Stateful<
         .items_center()
         .gap_2()
         .pl_2()
-        // A large button would reach over the edge.
-        .pr((RAIL - hidden).max(px(0.)))
+        .pr(RAIL - hidden)
         .bg(theme.colors.surface0)
         .border_b_1()
         .border_color(theme.colors.border)
@@ -65,34 +63,17 @@ pub fn toolbar_button(
     sizing: Sizing,
     theme: &Theme,
 ) -> Control {
-    toolbar_button_in(Place::Block, (name, label), icon, sizing, theme)
-}
-
-/// Like [`toolbar_button`], where the icon has another size.
-pub fn toolbar_button_in(
-    place: Place,
-    (name, label): (Name, impl Into<SharedString>),
-    icon: Icon,
-    sizing: Sizing,
-    theme: &Theme,
-) -> Control {
     let label = label.into();
     let color = theme.colors.foreground_extra_muted;
-    icon_button((name, label.clone()), icon, color, place, sizing, theme)
-        .tooltip(Tooltip::new(label, Side::Bottom).small())
-}
-
-/// In place of a button that is at work, and does nothing else meanwhile.
-pub fn busy(name: Name, place: Place, sizing: Sizing, theme: &Theme) -> Div {
-    let color = theme.colors.foreground_extra_muted;
-    div()
-        .size(place.size(sizing))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .opacity(0.5)
-        .child(spinner_of(name, place.glyph(sizing), color))
+    icon_button(
+        (name, label.clone()),
+        icon,
+        color,
+        Place::Block,
+        sizing,
+        theme,
+    )
+    .tooltip(Tooltip::new(label, Side::Bottom).small())
 }
 
 /// A text that opens a menu, such as the name of what is chosen.

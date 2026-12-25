@@ -1,7 +1,0 @@
-[package]
-name = "paseo-collation"
-version.workspace = true
-description = "The order of names as JavaScript has it, for the daemon and the clients."
-edition.workspace = true
-license.workspace = true
-publish.workspace = true

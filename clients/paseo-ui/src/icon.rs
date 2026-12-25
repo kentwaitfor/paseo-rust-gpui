@@ -38,7 +38,6 @@ pub enum Icon {
     Ellipsis,
     ExternalLink,
     Eye,
-    EyeOff,
     FilePlus,
     FileSymlink,
     FileText,
@@ -83,7 +82,6 @@ pub enum Icon {
     RefreshCcw,
     RotateCcw,
     RotateCw,
-    Scan,
     Scissors,
     Search,
     Server,
@@ -104,8 +102,6 @@ pub enum Icon {
     Upload,
     Wrench,
     X,
-    ZoomIn,
-    ZoomOut,
 }
 
 impl Icon {
@@ -141,7 +137,6 @@ impl Icon {
             Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
             Self::ExternalLink => include_str!("../assets/icons/external-link.svg"),
             Self::Eye => include_str!("../assets/icons/eye.svg"),
-            Self::EyeOff => include_str!("../assets/icons/eye-off.svg"),
             Self::FilePlus => include_str!("../assets/icons/file-plus.svg"),
             Self::FileSymlink => include_str!("../assets/icons/file-symlink.svg"),
             Self::FileText => include_str!("../assets/icons/file-text.svg"),
@@ -186,7 +181,6 @@ impl Icon {
             Self::RefreshCcw => include_str!("../assets/icons/refresh-ccw.svg"),
             Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::RotateCw => include_str!("../assets/icons/rotate-cw.svg"),
-            Self::Scan => include_str!("../assets/icons/scan.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),
@@ -207,8 +201,6 @@ impl Icon {
             Self::Upload => include_str!("../assets/icons/upload.svg"),
             Self::Wrench => include_str!("../assets/icons/wrench.svg"),
             Self::X => include_str!("../assets/icons/x.svg"),
-            Self::ZoomIn => include_str!("../assets/icons/zoom-in.svg"),
-            Self::ZoomOut => include_str!("../assets/icons/zoom-out.svg"),
         }
     }
 

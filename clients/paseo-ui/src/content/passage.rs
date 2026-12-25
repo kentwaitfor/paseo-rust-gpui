@@ -10,8 +10,8 @@ use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
 use paseo_content::markdown::copy::Spot;
 
+use super::breaks::{breaks, is_space};
 use super::face::{Face, Fonts, Reach};
-use paseo_content::breaks::{breaks, is_space};
 
 /// Stands in the text for something that is not text.
 const OBJECT: char = '\u{fffc}';

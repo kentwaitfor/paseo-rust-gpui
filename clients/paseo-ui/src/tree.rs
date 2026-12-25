@@ -10,8 +10,6 @@ use crate::names::{Name, Named};
 use crate::theme::Theme;
 
 pub const ICON: Pixels = px(16.);
-/// Above and below what is in a row.
-pub const ABOVE: Pixels = px(6.);
 /// Below the last row.
 pub const END: Pixels = px(32.);
 const INDENT: f32 = 16.;
@@ -28,29 +26,19 @@ pub fn start(depth: usize) -> Pixels {
     px(12. + INDENT * depth as f32)
 }
 
-/// The lines of the folders above a row that is so many folders deep.
-pub fn guides(depth: usize, theme: &Theme) -> impl Iterator<Item = Div> {
-    let color = theme.colors.tree_guide;
-    (0..depth).map(move |level| {
+/// A row, without what is in it. The part of it that is pressed has a name of its own.
+pub fn row(row: &Name, depth: usize, is_selected: bool, theme: &Theme) -> Stateful<Div> {
+    let active = theme.colors.surface_sidebar_hover;
+    let guides = (0..depth).map(|level| {
         div()
             .absolute()
             .top_0()
             .bottom_0()
             .left(start(level) + (ICON - GUIDE) / 2.)
             .w(GUIDE)
-            .bg(color)
+            .bg(theme.colors.tree_guide)
             .debug_selector(|| GUIDES.as_str().to_owned())
-    })
-}
-
-/// How high a row is.
-pub fn height(window: &Window, theme: &Theme) -> Pixels {
-    ABOVE + line_height(theme.font_sizes.base, window).max(ICON) + ABOVE
-}
-
-/// A row, without what is in it. The part of it that is pressed has a name of its own.
-pub fn row(row: &Name, depth: usize, is_selected: bool, theme: &Theme) -> Stateful<Div> {
-    let active = theme.colors.surface_sidebar_hover;
+    });
     div()
         .group(row.as_str().to_owned())
         .named(pressed(row))
@@ -60,13 +48,13 @@ pub fn row(row: &Name, depth: usize, is_selected: bool, theme: &Theme) -> Statef
         .w_full()
         .flex()
         .items_center()
-        .py(ABOVE)
+        .py(px(6.))
         .pl(start(depth))
         .pr_2()
         .hover(move |row| row.bg(active))
         .active(move |row| row.bg(active))
         .when(is_selected, |row| row.bg(active))
-        .children(guides(depth, theme))
+        .children(guides)
 }
 
 /// The icon and the name at the start of the row that is called `row`.

@@ -1,13 +1,9 @@
 //! The bar that shows where one is in something that scrolls.
 
-use gpui::prelude::*;
-use gpui::{
-    App, DispatchPhase, Div, ElementId, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    ScrollHandle, Stateful, Window, canvas, div, point, px,
-};
-
 use crate::names::{self, Named};
-use crate::theme::{ActiveTheme, Theme, radius};
+use crate::theme::{Theme, radius};
+use gpui::prelude::*;
+use gpui::{Div, Pixels, Stateful, div, px};
 
 const SHORTEST: Pixels = px(36.);
 const WIDTH: Pixels = px(8.);
@@ -93,90 +89,6 @@ pub fn track() -> Stateful<Div> {
         .bottom_0()
         .w(WIDTH)
         .named(names::SCROLLBAR)
-}
-
-/// The bar over something that GPUI scrolls. It has to be drawn after it, in the same place.
-#[derive(IntoElement)]
-pub struct Over {
-    id: ElementId,
-    content: ScrollHandle,
-}
-
-impl Over {
-    pub fn new(id: impl Into<ElementId>, content: ScrollHandle) -> Self {
-        Self {
-            id: id.into(),
-            content,
-        }
-    }
-}
-
-/// Where the thumb was taken, and how far the content was scrolled then.
-type Held = Option<(Pixels, Pixels)>;
-
-impl RenderOnce for Over {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let held = window.use_keyed_state(self.id, cx, |_, _| Held::None);
-        let content = self.content;
-        let bar = |content: &ScrollHandle| {
-            let (view, most) = (content.bounds().size.height, content.max_offset().y);
-            Bar::new(view, most, -content.offset().y)
-        };
-        let shown = (held.clone(), content.clone());
-        canvas(
-            // Only now it is known how long the content is.
-            move |place, window, cx| {
-                let (held, content) = shown;
-                let bar = bar(&content)?;
-                let is_held = held.read(cx).is_some();
-                let thumb = bar.draw(is_held, cx.theme()).on_mouse_down(
-                    MouseButton::Left,
-                    move |event, _, cx| {
-                        cx.stop_propagation();
-                        let from = (event.position.y, -content.offset().y);
-                        held.update(cx, |held, cx| {
-                            *held = Some(from);
-                            cx.notify();
-                        });
-                    },
-                );
-                let track = div().size_full().relative().child(track().child(thumb));
-                let mut track = track.into_any_element();
-                track.prepaint_as_root(place.origin, place.size.into(), window, cx);
-                Some(track)
-            },
-            move |_, track, window, cx| {
-                if let Some(mut track) = track {
-                    track.paint(window, cx);
-                }
-                let (moved, dragged) = (held.clone(), content);
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    let Some((from, start)) = *moved.read(cx) else {
-                        return;
-                    };
-                    if phase == DispatchPhase::Capture
-                        && let Some(bar) = bar(&dragged)
-                    {
-                        let to = bar.offset_after(start, event.position.y - from);
-                        dragged.set_offset(point(dragged.offset().x, -to));
-                        window.refresh();
-                    }
-                });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && held.read(cx).is_some() {
-                        held.update(cx, |held, cx| {
-                            *held = None;
-                            cx.notify();
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full()
-        .top_0()
-        .left_0()
-    }
 }
 
 #[cfg(test)]
