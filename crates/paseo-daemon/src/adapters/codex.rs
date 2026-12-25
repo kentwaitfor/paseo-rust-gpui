@@ -458,6 +458,8 @@ impl Codex {
             instructions,
             turn: Mutex::new(turn),
             events: sender.downgrade(),
+            starting: AsyncMutex::default(),
+            unwanted: Mutex::default(),
             ending: AsyncMutex::default(),
             unread: AsyncMutex::new(is_resumed),
             order: Mutex::default(),
@@ -563,6 +565,10 @@ struct Talk {
     turn: Mutex<TurnSettings>,
     /// Weak, so that the events end when the server does.
     events: mpsc::WeakSender<Event>,
+    /// Held while Codex begins a turn. Only then the turn has a name with which it can be stopped.
+    starting: AsyncMutex<()>,
+    /// The turn that was stopped before Codex heard of it.
+    unwanted: Mutex<Option<String>>,
     /// Held while a stopped turn's commands end. The next turn waits for it.
     ending: AsyncMutex<()>,
     /// The conversation is from before, and nobody looked yet at what is in it.
@@ -674,6 +680,7 @@ impl Talk {
     }
 
     async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
+        let _starting = self.starting.lock().await;
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
         let dismissed = lock(&self.conversation).dismiss_plan("Dismissed by a new prompt");
@@ -723,6 +730,12 @@ impl Talk {
         if let Some(form) = &prompt.form {
             params["outputSchema"] = form::strict(form)?;
         }
+        if lock(&self.unwanted)
+            .take()
+            .is_some_and(|unwanted| unwanted == turn)
+        {
+            return Err(ProviderError("The turn was stopped before it began".into()));
+        }
         lock(&self.conversation).begin(turn, prompt);
         let started = self.server.ask_within(TURN_LIMIT, "turn/start", params);
         let started = match started.await {
@@ -733,14 +746,7 @@ impl Talk {
             }
         };
         let native = started["turn"]["id"].as_str().unwrap_or_default();
-        let stop = {
-            let mut conversation = lock(&self.conversation);
-            conversation.identify(turn, native);
-            conversation.is_stopping(turn)
-        };
-        if stop {
-            self.halt(turn, native).await?;
-        }
+        lock(&self.conversation).identify(turn, native);
         Ok(())
     }
 
@@ -873,6 +879,8 @@ impl Talk {
         match stopped {
             Ok(_) => {}
             Err(Refusal::Refused { message, .. }) if message == "no active turn to interrupt" => {}
+            // The turn ended with the program.
+            Err(Refusal::Ended) => return Ok(()),
             Err(error) => return Err(error.into()),
         }
         self.end_processes(processes).await;
@@ -1092,11 +1100,17 @@ impl Handle for Talk {
 
     fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async move {
-            let native = {
+            let named = || {
                 let mut conversation = lock(&self.conversation);
                 conversation.stopping(turn, true);
                 conversation.native_turn(turn)
             };
+            let mut native = named();
+            if native.is_none() {
+                *lock(&self.unwanted) = Some(turn.into());
+                drop(self.starting.lock().await);
+                native = named();
+            }
             match native {
                 Some(native) => {
                     let halted = self.halt(turn, &native).await;
@@ -1105,10 +1119,18 @@ impl Handle for Talk {
                     }
                     halted
                 }
-                // It is over, or it only starts and stops as soon as it has a name.
+                // It is over, or it never began.
                 None => Ok(()),
             }
         })
+    }
+
+    fn end_program<'a>(&'a self, turn: &'a str) -> Option<BoxFuture<'a, ()>> {
+        Some(Box::pin(async move {
+            tracing::warn!(turn, "the user stops a Codex that does not react");
+            lock(&self.conversation).stopping(turn, true);
+            self.server.close().await;
+        }))
     }
 
     fn answer<'a>(

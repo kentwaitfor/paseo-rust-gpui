@@ -231,11 +231,6 @@ impl Conversation {
         }
     }
 
-    pub fn is_stopping(&self, turn: &str) -> bool {
-        let current = self.turn.as_ref().filter(|current| current.id == turn);
-        current.is_some_and(|current| current.stopping)
-    }
-
     /// The commands that started after their turn was told to stop, since the last call.
     pub fn late_processes(&mut self) -> Vec<String> {
         let turns = self.turn.iter_mut().chain(&mut self.over);
@@ -526,10 +521,15 @@ impl Conversation {
         let has_turn = self.has_turn();
         let plan = self.plan.take_if(|_| has_turn);
         let plan = plan.map(|plan| plan.given_up(&turn));
-        let ended = self.end(Outcome::Failed {
-            error: why.into(),
-            code: None,
-            details: None,
+        let ended = self.end(match self.turn.as_ref().is_some_and(|turn| turn.stopping) {
+            true => Outcome::Canceled {
+                reason: "interrupted".into(),
+            },
+            false => Outcome::Failed {
+                error: why.into(),
+                code: None,
+                details: None,
+            },
         });
         plan.into_iter().flatten().chain(ended).collect()
     }
@@ -1093,7 +1093,6 @@ mod tests {
         say(&mut codex, "item/started", run());
         ask(&mut codex);
         codex.stopping("t1", true);
-        assert!(codex.is_stopping("t1"));
         assert_eq!(codex.processes("t1"), ["77"]);
         assert_eq!(
             say(
