@@ -814,6 +814,10 @@ impl Handle for Conversation {
         Box::pin(shells.stop(api, cwd, id))
     }
 
+    fn is_over(&self) -> bool {
+        lock(&self.talk.state).is_over()
+    }
+
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
             self.following.abort();
@@ -984,6 +988,7 @@ mod tests {
         let named = What::Named {
             messages: vec!["own 1".into()],
             name: "msg_1".into(),
+            text: "hello".into(),
         };
         assert!(events.iter().any(|event| event.what == named));
         let end = &events.last().unwrap().what;

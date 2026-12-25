@@ -126,6 +126,11 @@ impl State {
         }
     }
 
+    /// Nothing more is told.
+    pub fn is_over(&self) -> bool {
+        self.out.is_none()
+    }
+
     fn turn_id(&self) -> String {
         self.turn
             .as_ref()
@@ -150,12 +155,18 @@ impl State {
             Item::UserMessage {
                 message_id: Some(name),
                 client_message_id: Some(own),
+                text,
                 ..
             } => {
                 if let Some(messages) = self.sent.get(own) {
                     let messages = messages.clone();
-                    let name = name.clone();
-                    return self.tell(What::Named { messages, name });
+                    let (name, text) = (name.clone(), text.clone());
+                    let named = What::Named {
+                        messages,
+                        name,
+                        text,
+                    };
+                    return self.tell(named);
                 }
                 None
             }
