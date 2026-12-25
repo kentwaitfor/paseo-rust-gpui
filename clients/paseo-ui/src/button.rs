@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{Div, MouseButton, Pixels, Role, Stateful, div, px};
 
 use crate::color::Color;
+use crate::control::{Control, Ring};
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
@@ -53,7 +54,7 @@ pub(crate) fn icon_button(
     place: Place,
     sizing: Sizing,
     theme: &Theme,
-) -> Stateful<Div> {
+) -> Control {
     let (size, glyph) = place.sizes(sizing);
     // Its two boxes fill more of the square than the other icons.
     let glyph = match (drawing, place) {
@@ -66,7 +67,14 @@ pub(crate) fn icon_button(
         .group_hover(name.as_str().to_owned(), |style| {
             style.text_color(theme.colors.foreground)
         });
-    frame((name, label), place, size, theme).child(drawing)
+    let ring = match place {
+        Place::Header => Ring::Inside(radius::MD),
+        Place::Footer => Ring::Around(px(0.)),
+        Place::Section => Ring::Missing,
+        Place::Capsule => Ring::Inside(radius::FULL),
+    };
+    let button = frame((name.clone(), label), place, size, theme).child(drawing);
+    Control::new(name, button, ring)
 }
 
 /// A button in a header, for something that is not an icon of Lucide.

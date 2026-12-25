@@ -5,11 +5,14 @@
 
 mod button;
 pub mod color;
+mod control;
+mod floating;
 mod font;
 mod icon;
 pub mod layout;
 pub mod names;
 pub mod shell;
+pub mod shortcut;
 mod sidebar;
 mod slide;
 mod startup;

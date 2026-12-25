@@ -6,13 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, ElementId, HeadlessAppContext, Modifiers, MouseButton, Pixels, Render,
-    Size, TestAppContext, VisualTestContext, Window, px,
+    App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
+    MouseButton, Pixels, Point, Render, Size, TestAppContext, VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
 use crate::names::Name;
 use crate::shell;
+use crate::shortcut::Keyboard;
 use crate::theme::Preference;
 
 /// An open view and the hands to use it. Text has made-up widths, the same on every machine.
@@ -27,12 +28,16 @@ impl Driver {
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
         let mut app = TestAppContext::single();
-        app.update(|cx| shell::init(preference, cx));
+        app.update(|cx| shell::init(preference, Keyboard::NATIVE, cx));
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.
         window.simulate_accessibility_activation();
-        window.update(|window, _| window.refresh());
+        // Only a window in front is told about its focus.
+        window.update(|window, _| {
+            window.activate_window();
+            window.refresh();
+        });
         window.run_until_parked();
         Self { window }
     }
@@ -51,6 +56,20 @@ impl Driver {
         };
         self.window
             .simulate_click(place.center(), Modifiers::default());
+    }
+
+    /// Moves the mouse to the middle of an element.
+    pub fn hover(&mut self, name: &Name) {
+        let Some(place) = self.find(name) else {
+            panic!("there is no {} to hover over", name.as_str());
+        };
+        self.move_mouse(place.center());
+    }
+
+    pub fn move_mouse(&mut self, to: Point<Pixels>) {
+        self.window
+            .simulate_mouse_move(to, None, Modifiers::default());
+        self.window.run_until_parked();
     }
 
     /// Presses the mouse on an element, moves it sideways point by point, and lets go.
@@ -78,7 +97,14 @@ impl Driver {
 
     /// Presses keys, as in `cmd-k` or `up up enter`.
     pub fn press(&mut self, keys: &str) {
-        self.window.simulate_keystrokes(keys);
+        let os = self.window.update(|_, cx| cx.platform_info().os);
+        for key in keys.split(' ') {
+            self.window.simulate_keystrokes(key);
+            // Enter and space press a button when they come up again.
+            let keystroke = Keystroke::parse_with_os(key, os).expect("a key");
+            self.window.simulate_event(KeyUpEvent { keystroke });
+        }
+        self.window.run_until_parked();
     }
 
     /// Types text into whatever has the focus.
@@ -106,6 +132,18 @@ impl Driver {
             label: text("label"),
             value: text("value"),
         })
+    }
+
+    /// Whether keys go to an element.
+    pub fn has_focus(&mut self, name: &Name) -> bool {
+        let tree = self
+            .window
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("the driver turned it on");
+        let tree: Value = serde_json::from_str(&tree).expect("GPUI writes JSON");
+        let id = format!("{:?}", ElementId::from(name.shared()));
+        let focused = tree["gpui_focus"].as_str();
+        focused.is_some_and(|node| tree["nodes"][node]["element_id"] == id)
     }
 
     /// For what the other methods can't do.
@@ -137,7 +175,7 @@ pub fn picture<V: Render + 'static>(
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    app.update(|cx| shell::init(preference, cx));
+    app.update(|cx| shell::init(preference, Keyboard::NATIVE, cx));
     let window = app
         .open_window(size, |window, cx| {
             gpui::AppContext::new(cx, |cx| view(window, cx))
