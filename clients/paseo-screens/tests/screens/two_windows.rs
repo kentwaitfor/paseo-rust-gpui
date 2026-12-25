@@ -178,3 +178,18 @@ fn the_tabs_of_every_window_are_kept() {
     three.driver.click(&row("one"));
     assert_eq!(selected(&mut three, "one"), "agent_b");
 }
+
+#[test]
+fn the_workspace_that_was_opened_last_in_any_window_counts() {
+    let (mut one, mut two) = both();
+    two.driver.click(&row("two"));
+    // It is open there already.
+    one.driver.click(&row("one"));
+    let last = |app: &mut App| -> Value {
+        let kept = app.kept("paseo:last-workspace-route-selection");
+        serde_json::from_str::<Value>(&kept).expect("JSON")["workspaceId"].clone()
+    };
+    assert_eq!(last(&mut one), "two");
+    two.driver.click(&row("one"));
+    assert_eq!(last(&mut one), "one");
+}

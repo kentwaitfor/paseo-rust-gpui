@@ -924,7 +924,10 @@ impl Screens {
 
     /// Opens a workspace, and on a phone goes from the list to it.
     pub(crate) fn go_to(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
-        last::write(&*storage(cx), &key);
+        // In another window something else may have been opened since then.
+        if self.last.as_ref() != Some(&key) {
+            last::write(&*storage(cx), &key);
+        }
         self.open_workspace(key, cx);
         // Without the shell there is nothing left to show it in.
         let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
