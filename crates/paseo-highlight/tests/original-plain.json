@@ -1,0 +1,127 @@
+[
+ [
+  "",
+  [
+   [
+    {
+     "text": "",
+     "style": null
+    }
+   ]
+  ]
+ ],
+ [
+  "\n",
+  [
+   [
+    {
+     "text": "",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": "",
+     "style": null
+    }
+   ]
+  ]
+ ],
+ [
+  "a",
+  [
+   [
+    {
+     "text": "a",
+     "style": null
+    }
+   ]
+  ]
+ ],
+ [
+  "a\nb",
+  [
+   [
+    {
+     "text": "a",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": "b",
+     "style": null
+    }
+   ]
+  ]
+ ],
+ [
+  "a\r\nb\r\n",
+  [
+   [
+    {
+     "text": "a\r",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": "b\r",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": "",
+     "style": null
+    }
+   ]
+  ]
+ ],
+ [
+  "\n\n x\n",
+  [
+   [
+    {
+     "text": "",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": "",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": " x",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": "",
+     "style": null
+    }
+   ]
+  ]
+ ],
+ [
+  "ä b\n😀",
+  [
+   [
+    {
+     "text": "ä b",
+     "style": null
+    }
+   ],
+   [
+    {
+     "text": "😀",
+     "style": null
+    }
+   ]
+  ]
+ ]
+]
