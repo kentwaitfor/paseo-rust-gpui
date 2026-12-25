@@ -50,6 +50,16 @@ impl Directory {
         .await
     }
 
+    /// The same for a new agent, also if the folder is missing. The agent cannot start there then,
+    /// but its workspace stays, as in Paseo.
+    pub async fn create_for_agent(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
+        let path = self.absolute(asked);
+        self.change_at(path, |known, folder, around| {
+            Ok(known.create(folder, around, wishes)?)
+        })
+        .await
+    }
+
     /// Looks at a folder, changes what is known, and saves it.
     pub(super) async fn change(
         &self,
@@ -63,6 +73,15 @@ impl Directory {
         if !is_folder {
             return Err(OpenError::NotFound(path));
         }
+        self.change_at(path, change).await
+    }
+
+    /// The same for a folder that may be missing.
+    async fn change_at(
+        &self,
+        path: String,
+        change: impl FnOnce(&mut Workspaces, &Folder, &Surroundings) -> Result<String, OpenError>,
+    ) -> Result<Entry, OpenError> {
         let checkout = self.checkout(&path).await;
         let real = real_path(&path);
         let mut known = self.known.lock().await;
