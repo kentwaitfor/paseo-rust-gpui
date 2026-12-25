@@ -1,6 +1,6 @@
 //! Reads repositories with the `git` command.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use paseo_core::git::Refs;
 use paseo_core::workspaces::{Checkout, Ours};
@@ -14,6 +14,7 @@ mod committed;
 mod committing;
 pub mod diffs;
 mod discarding;
+mod fetching;
 mod files;
 mod lines;
 mod looks;
@@ -38,6 +39,7 @@ pub use commits::commits;
 pub use committed::committed;
 pub use committing::commit;
 pub use discarding::discard;
+pub use fetching::fetch;
 pub use files::rename_file;
 pub use lines::changed_lines;
 pub use making::{
@@ -79,6 +81,12 @@ async fn branch(folder: &str, own: &str) -> Option<String> {
         Some(name) => Some(name.to_owned()),
         None => report::moving(own),
     }
+}
+
+/// The Git folder that all worktrees of a repository share.
+pub async fn shared_folder(folder: &str) -> Option<PathBuf> {
+    let common = PathBuf::from(Places::of(folder).await?.common);
+    Some(std::fs::canonicalize(&common).unwrap_or(common))
 }
 
 /// What a folder is. `all` has the worktrees that Paseo made.
