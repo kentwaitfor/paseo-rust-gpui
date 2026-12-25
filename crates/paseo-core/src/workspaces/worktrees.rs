@@ -1,6 +1,6 @@
 //! Workspaces in worktrees that Paseo made for them.
 
-use super::{Checkout, CreateError, Folder, Managed, Surroundings, Wishes, Workspaces};
+use super::{Checkout, CreateError, Folder, Managed, Ours, Surroundings, Wishes, Workspaces};
 
 /// A worktree that was made for a new workspace.
 pub struct NewWorktree<'a> {
@@ -43,6 +43,9 @@ impl Workspaces {
             branch: Some(new.branch.into()),
             remote: None,
             main_root: Some(new.repository.path.into()),
+            ours: Some(Ours {
+                base: Some(new.base.into()),
+            }),
         };
         let folder = Folder {
             path: new.cwd,
@@ -53,7 +56,6 @@ impl Workspaces {
         let id = self.add(&folder, Some(project), around, wishes);
         if let Some(workspace) = self.workspaces.last_mut() {
             workspace.is_paseo_owned_worktree = true;
-            workspace.base_branch = Some(new.base.into());
         }
         Ok(id)
     }
@@ -89,6 +91,7 @@ mod tests {
         branch: None,
         remote: None,
         main_root: None,
+        ours: None,
     };
 
     fn create(known: &mut Workspaces, source: &str, wishes: Wishes) -> Result<String, CreateError> {
@@ -155,6 +158,8 @@ mod tests {
                 branch: None,
                 remote: None,
                 main_root: main.map(str::to_owned),
+                // A note alone is no reason to delete a worktree with its workspace.
+                ours: main.map(|_| Ours::default()),
             };
             let folder = Folder {
                 path,

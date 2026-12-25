@@ -18,9 +18,29 @@ pub struct Refs {
     /// The main branch of each remote that has said which one it is.
     main: BTreeMap<String, String>,
     remotes: Vec<String>,
+    /// What Paseo wrote down as the base of the worktree that is checked out here.
+    kept: Option<String>,
 }
 
-/// What a checkout is compared with.
+/// What a checkout is compared with, for those who show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Basis {
+    /// The full name that Paseo wrote down, or else the name of the main branch.
+    pub name: String,
+    /// `None` for a tag or a commit, and for a branch of a remote that is gone.
+    pub branch: Option<BaseBranch>,
+    pub from: From,
+}
+
+/// Somebody asked for another base than the one that Paseo wrote down. Either of them can be the wrong one.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("Base ref mismatch: stored {kept}, requested {asked}")]
+pub struct OtherBase {
+    kept: String,
+    asked: String,
+}
+
+/// The main branch of a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Base {
     /// The full name, such as `refs/remotes/origin/main`.
@@ -146,6 +166,66 @@ impl Refs {
         refs
     }
 
+    /// Counts everything in this checkout from `base`, which Paseo wrote down for it.
+    pub fn with_kept(mut self, base: Option<String>) -> Self {
+        self.kept = base;
+        self
+    }
+
+    pub fn kept(&self) -> Option<&str> {
+        self.kept.as_deref()
+    }
+
+    /// What `named` means here. A base that Paseo wrote down is the only one for its worktree.
+    pub fn asked<'a>(&'a self, named: Option<&'a str>) -> Result<Option<&'a str>, OtherBase> {
+        let Some(kept) = self.kept() else {
+            return Ok(named);
+        };
+        let other = named.filter(|named| !named.is_empty());
+        let other = other.filter(|named| kept != *named && branch_name(kept.trim()) != *named);
+        other.map_or(Ok(Some(kept)), |asked| {
+            Err(OtherBase {
+                kept: kept.to_owned(),
+                asked: asked.to_owned(),
+            })
+        })
+    }
+
+    /// What a checkout of `current` is compared with. `None` if there is nothing.
+    pub fn basis(&self, current: Option<&str>) -> Option<Basis> {
+        let Some(kept) = self.kept() else {
+            let main = self.base(current)?;
+            return Some(Basis {
+                branch: Some(main.branch(current)),
+                from: self.find(main.reference),
+                name: main.branch,
+            });
+        };
+        let (remote, branch) = match self.on_remote(kept) {
+            Some((remote, branch)) => (Some(remote.to_owned()), Some(branch)),
+            None => (
+                None,
+                kept.strip_prefix(HEADS)
+                    .or((!kept.starts_with("refs/")).then_some(kept)),
+            ),
+        };
+        let branch = branch
+            .filter(|_| !is_commit(kept))
+            .map(|branch| BaseBranch {
+                branch: branch.to_owned(),
+                is_current: match &remote {
+                    None => current == Some(branch),
+                    Some(_) => current.is_some_and(|current| self.twin(current) == Some(kept)),
+                },
+                remote,
+            });
+        Some(Basis {
+            name: kept.to_owned(),
+            branch,
+            from: self.find(kept.to_owned()),
+        })
+    }
+
     /// What Git says about the branch that a local one follows.
     pub fn tracking(&self, branch: &str) -> Tracking {
         let known = self.follows.get(&format!("{HEADS}{branch}"));
@@ -166,10 +246,18 @@ impl Refs {
         })
     }
 
-    /// What to bring into a checkout to have it up to date with `named`, or else with the main branch. `None`
+    /// What to bring into a checkout to have it up to date with `named`, or else with its base. `None`
     /// if there is none.
-    pub fn update_from(&self, named: Option<&str>) -> Option<Update> {
-        let main = self.base(None);
+    pub fn update_from(&self, named: Option<&str>) -> Result<Option<Update>, OtherBase> {
+        let named = self.asked(named)?;
+        if named == Some("") {
+            return Ok(None);
+        }
+        Ok(self.update(named))
+    }
+
+    fn update(&self, named: Option<&str>) -> Option<Update> {
+        let main = self.main_if_none_kept();
         let main = main.filter(|main| named.is_none_or(|named| named == main.branch));
         let name = match (main, named) {
             // The local branch can be newer than the one of `origin`, so the name alone counts there.
@@ -290,23 +378,39 @@ impl Refs {
         }
     }
 
-    /// What the changes of a checkout are counted from. Without a name it is the main branch. `None` if there
+    fn main_if_none_kept(&self) -> Option<Base> {
+        match self.kept {
+            Some(_) => None,
+            None => self.base(None),
+        }
+    }
+
+    /// What the changes of a checkout are counted from. Without a name it is its base. `None` if there
     /// is none.
-    pub fn compared_from(&self, named: Option<&str>) -> Option<From> {
-        let main = self.base(None);
+    pub fn compared_from(&self, named: Option<&str>) -> Result<Option<From>, OtherBase> {
+        let named = self.asked(named)?;
+        if named == Some("") {
+            return Ok(None);
+        }
+        let main = self.main_if_none_kept();
         let is_main = |main: &Base| named.is_none_or(|named| named == main.branch);
         let name = match (main.filter(is_main), named) {
             (Some(main), _) => main.reference,
-            (None, named) => named?.to_owned(),
+            (None, Some(named)) => named.to_owned(),
+            (None, None) => return Ok(None),
         };
+        Ok(Some(self.find(name)))
+    }
+
+    fn find(&self, name: String) -> From {
         if is_commit(&name) {
-            return Some(From::Commit(name));
+            return From::Commit(name);
         }
         let known = |name: String| self.known.contains(&name).then_some(name);
         if name.starts_with("refs/") {
             let is_branch = name.starts_with(HEADS) || name.starts_with(REMOTES);
             let found = known(name.clone()).filter(|_| is_branch);
-            return Some(found.map_or(From::Missing(name), From::Branch));
+            return found.map_or(From::Missing(name), From::Branch);
         }
         let trimmed = name.trim();
         let short = branch_name(trimmed);
@@ -320,7 +424,7 @@ impl Refs {
         let found = found.or_else(|| known(format!("{REMOTES}origin/{short}")));
         let found = found.or_else(|| known(format!("{HEADS}{short}")));
         let found = found.or_else(full).or_else(|| self.remote(trimmed));
-        Some(found.map_or(From::Commit(name), From::Branch))
+        found.map_or(From::Commit(name), From::Branch)
     }
 
     fn main_branch(&self, current: Option<&str>) -> Option<String> {
@@ -424,11 +528,16 @@ impl Base {
         }
     }
 
-    /// Whether to count how far `current` is from this. The base branch itself is not counted.
     pub fn is_apart_from(&self, current: &str) -> bool {
-        let name = branch_name(&self.branch);
-        !name.is_empty() && name != current
+        is_apart(&self.branch, current)
     }
+}
+
+/// Whether to count how far `current` is from a base. The branch with just that name is not counted.
+pub fn is_apart(base: &str, current: &str) -> bool {
+    let name = branch_name(base);
+    let is_full = base.starts_with(HEADS) || base.starts_with(REMOTES);
+    !name.is_empty() && (is_full || name != current)
 }
 
 #[cfg(test)]
@@ -567,7 +676,7 @@ mod tests {
             ("refs/remotes/up/only", "", ""),
         ];
         let refs = refs(&lines, "origin\nup");
-        let shown = |named| match refs.update_from(named) {
+        let shown = |named| match refs.update_from(named).unwrap() {
             Some(Update::Branch(Compared::With(one))) => one.name,
             Some(Update::Branch(Compared::Newest { local, origin })) => {
                 format!("{} or {}", local.name, origin.name)
@@ -584,9 +693,9 @@ mod tests {
         let gone = "refs/heads/gone";
         assert_eq!(
             refs.update_from(Some(gone)),
-            Some(Update::Missing(gone.into()))
+            Ok(Some(Update::Missing(gone.into())))
         );
-        assert_eq!(Refs::default().update_from(None), None);
+        assert_eq!(Refs::default().update_from(None), Ok(None));
     }
 
     #[test]
@@ -616,7 +725,7 @@ mod tests {
             ("refs/remotes/up/only", "", ""),
         ];
         let refs = refs(&lines, "origin\nup");
-        let branch = |named| match refs.compared_from(named) {
+        let branch = |named| match refs.compared_from(named).unwrap() {
             Some(From::Branch(name)) => name,
             other => format!("{other:?}"),
         };
@@ -629,14 +738,14 @@ mod tests {
         assert_eq!(branch(Some("up/only")), "refs/remotes/up/only");
         assert_eq!(branch(Some("only")), "refs/remotes/up/only");
         let commit = |name: &str| Some(From::Commit(name.into()));
-        assert_eq!(refs.compared_from(Some("v1")), commit("v1"));
+        assert_eq!(refs.compared_from(Some("v1")), Ok(commit("v1")));
         assert_eq!(
             refs.compared_from(Some("refs/tags/v1")),
-            commit("refs/tags/v1")
+            Ok(commit("refs/tags/v1"))
         );
         let missing = Some(From::Missing("refs/heads/gone".into()));
-        assert_eq!(refs.compared_from(Some("refs/heads/gone")), missing);
-        assert_eq!(Refs::default().compared_from(None), None);
+        assert_eq!(refs.compared_from(Some("refs/heads/gone")), Ok(missing));
+        assert_eq!(Refs::default().compared_from(None), Ok(None));
     }
 
     #[test]
@@ -683,5 +792,44 @@ mod tests {
             Some("refs/remotes/up/main")
         );
         assert_eq!(refs.on_remote("refs/remotes/up/both"), Some(("up", "both")));
+    }
+
+    #[test]
+    fn a_base_that_was_written_down_is_the_only_one() {
+        let known = [
+            ("refs/heads/main", "", "refs/remotes/up/main"),
+            ("refs/heads/side", "", ""),
+            ("refs/remotes/origin/main", "", ""),
+            ("refs/remotes/up/main", "", ""),
+        ];
+        let kept = |base: &str| refs(&known, "origin\nup").with_kept(Some(base.into()));
+        let up = kept("refs/remotes/up/main");
+        let there = || From::Branch("refs/remotes/up/main".into());
+        for asked in [None, Some(""), Some("main"), Some("refs/remotes/up/main")] {
+            assert_eq!(up.compared_from(asked), Ok(Some(there())));
+        }
+        let error = up.compared_from(Some("refs/remotes/origin/main"));
+        assert_eq!(
+            error.unwrap_err().to_string(),
+            "Base ref mismatch: stored refs/remotes/up/main, requested refs/remotes/origin/main"
+        );
+        let basis = up.basis(Some("main")).unwrap();
+        assert_eq!(
+            (basis.name.as_str(), basis.from),
+            ("refs/remotes/up/main", there())
+        );
+        let branch = basis.branch.unwrap();
+        assert_eq!(
+            (branch.remote.as_deref(), branch.is_current),
+            (Some("up"), true)
+        );
+        assert!(is_apart(&basis.name, "main"));
+
+        let local = kept("refs/heads/side").basis(Some("side")).unwrap();
+        assert!(local.branch.unwrap().is_current);
+        let gone = kept("refs/remotes/old/main").basis(None).unwrap();
+        assert_eq!(gone.branch, None);
+        assert_eq!(gone.from, From::Missing("refs/remotes/old/main".into()));
+        assert_eq!(kept("refs/tags/v1").basis(None).unwrap().branch, None);
     }
 }

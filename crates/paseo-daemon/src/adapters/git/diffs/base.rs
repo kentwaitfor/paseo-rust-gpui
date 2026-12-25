@@ -1,16 +1,13 @@
 use paseo_core::git;
 
 use super::Unread;
-use crate::adapters::git::{command::run, git, read_refs};
+use crate::adapters::git::{command::run, git, refs_of_checkout};
 
-/// What the changes of a checkout are counted from: the branch, tag or commit that is `named`, or else the
-/// main branch. `None` if there is none.
+/// What the changes of a checkout are counted from: the branch, tag or commit that is `named`, or else its
+/// base. `None` if there is none.
 pub async fn base(folder: &str, named: Option<&str>) -> Result<Option<String>, Unread> {
-    let refs = read_refs(folder).await?;
-    if named == Some("") {
-        return Ok(None);
-    }
-    Ok(Some(match refs.compared_from(named) {
+    let refs = refs_of_checkout(folder).await?;
+    Ok(Some(match refs.compared_from(named)? {
         None => return Ok(None),
         Some(git::From::Branch(name)) => name,
         Some(git::From::Commit(name)) => commit(folder, name).await?,

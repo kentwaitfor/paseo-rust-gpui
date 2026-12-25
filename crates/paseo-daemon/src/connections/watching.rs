@@ -313,7 +313,10 @@ async fn follow(
         read(daemon, folder, reads).await;
         let followed = match daemon.workspaces.state_of(folder) {
             Some(state) => {
-                let base = state.base.as_ref().map(|base| base.reference.as_str());
+                let base = state
+                    .base
+                    .as_ref()
+                    .and_then(|base| base.reference.as_deref());
                 Followed::new(state.branch.as_deref(), base, &state.upstream)
             }
             None => Followed::default(),
