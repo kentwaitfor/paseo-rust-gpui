@@ -30,6 +30,8 @@ pub(crate) struct Backdrop {
     pub(crate) item: SharedString,
     pub(crate) is_selected: bool,
     is_tab: bool,
+    /// Whether it looks as if the mouse were on it.
+    is_lit: bool,
 }
 
 impl Backdrop {
@@ -38,14 +40,16 @@ impl Backdrop {
             item,
             is_selected,
             is_tab: false,
+            is_lit: false,
         }
     }
 
-    pub(crate) fn of_tab(item: SharedString, is_selected: bool) -> Self {
+    pub(crate) fn of_tab(item: SharedString, is_selected: bool, is_lit: bool) -> Self {
         Self {
             item,
             is_selected,
             is_tab: true,
+            is_lit,
         }
     }
 
@@ -61,6 +65,7 @@ impl Backdrop {
             ],
         };
         match (self.is_selected, self.is_tab) {
+            (false, _) if self.is_lit => [hovered, hovered, pressed],
             (false, _) => [plain, hovered, pressed],
             (true, false) => [pressed; 3],
             (true, true) => [colors.surface_selected; 3],
@@ -312,8 +317,15 @@ fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Op
     )
 }
 
-/// The icon of an agent, with how it is in the corner.
-pub(crate) fn agent(state: Option<State>, icon: Color, backdrop: &Backdrop, theme: &Theme) -> Div {
+/// The icon of a tab, with how its agent or terminal is in the corner. The original calls both an
+/// agent.
+pub(crate) fn tab(
+    icon: Icon,
+    state: Option<State>,
+    color_of_icon: Color,
+    backdrop: &Backdrop,
+    theme: &Theme,
+) -> Div {
     const SIZE: Pixels = px(14.);
     let hovered = theme.colors.foreground;
     let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
@@ -343,7 +355,7 @@ pub(crate) fn agent(state: Option<State>, icon: Color, backdrop: &Backdrop, them
             State::Failed | State::Attention | State::Done => dot(color),
         })
     });
-    let icon = Icon::Bot.draw(SIZE, Sizing::Pointer).text_color(icon);
+    let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
     let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
     let place = div().relative().size(SIZE).flex_none();
     place.child(icon).children(badge)

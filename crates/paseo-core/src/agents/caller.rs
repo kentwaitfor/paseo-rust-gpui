@@ -98,7 +98,7 @@ pub fn with_facts(modes: &[Mode], catalog: &[Mode]) -> Vec<Mode> {
             icon: mode.icon.clone().or(facts.icon),
             color_tier: mode.color_tier.clone().or(facts.color_tier),
             permission_tier: mode.permission_tier.clone().or(facts.permission_tier),
-            unattended: mode.unattended || facts.unattended,
+            unattended: mode.unattended.or(facts.unattended),
             ..mode.clone()
         },
     };
@@ -126,7 +126,7 @@ impl<'a> InMode<'a> {
 
     pub(super) fn is_unattended(&self) -> bool {
         let mode = self.mode.and_then(|mode| self.find(mode));
-        self.asks_nobody || mode.is_some_and(|mode| mode.unattended)
+        self.asks_nobody || mode.is_some_and(|mode| mode.is_unattended())
     }
 
     /// How much a mode allows. `None` if the provider does not say.
@@ -161,7 +161,7 @@ pub fn check_own_change(
     }
     // An unset mode never counts as one in which nobody is asked.
     let usual = usual
-        .filter(|usual| now.find(usual).is_some_and(|mode| !mode.unattended))
+        .filter(|usual| now.find(usual).is_some_and(|mode| !mode.is_unattended()))
         .filter(|_| now.mode.is_none());
     let current = now.mode.or(usual);
     let provider = now.provider;
@@ -257,14 +257,14 @@ mod tests {
 
     #[test]
     fn the_catalog_knows_more_about_a_mode() {
-        let mode = |id: &str, tier: Option<&str>, unattended| Mode {
+        let mode = |id: &str, tier: Option<&str>, unattended: bool| Mode {
             id: id.into(),
             label: id.into(),
             description: None,
             icon: None,
             color_tier: None,
             permission_tier: tier.map(str::to_owned),
-            unattended,
+            unattended: unattended.then_some(true),
         };
         let open = [mode("all", None, false), mode("own", Some("safe"), false)];
         let catalog = [
@@ -278,18 +278,27 @@ mod tests {
             mode("new", None, false),
         ];
         assert_eq!(with_facts(&open, &catalog), wanted);
+
+        let says = |unattended| Mode {
+            unattended,
+            ..mode("m", None, false)
+        };
+        let both = |own, facts| with_facts(&[says(own)], &[says(facts)])[0].unattended;
+        assert_eq!(both(Some(false), Some(true)), Some(false));
+        assert_eq!(both(None, Some(false)), Some(false));
+        assert_eq!(both(None, None), None);
     }
 
     #[test]
     fn an_agent_cannot_allow_itself_more() {
-        let mode = |id: &str, tier: Option<&str>, color: Option<&str>, unattended| Mode {
+        let mode = |id: &str, tier: Option<&str>, color: Option<&str>, unattended: bool| Mode {
             id: id.into(),
             label: id.into(),
             description: None,
             icon: None,
             color_tier: color.map(str::to_owned),
             permission_tier: tier.map(str::to_owned),
-            unattended,
+            unattended: unattended.then_some(true),
         };
         let modes = [
             mode("plan", Some("planning"), Some("dangerous"), false),
