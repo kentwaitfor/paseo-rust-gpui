@@ -28,6 +28,12 @@ impl RelayPlace {
             },
             _ => Ok(saved["daemon"]["relay"][key].as_bool()),
         };
+        if saved["daemon"]["relay"]["requireProtectedSecurity"] == false {
+            tracing::warn!(
+                "daemon.relay.requireProtectedSecurity has no effect: this daemon does not have the \
+                 encryption for the relay from before Paseo 0.13.0"
+            );
+        }
         // The daemon itself may reach the relay in another way, and clients then do so too unless
         // the user says otherwise.
         let own = text("PASEO_RELAY_ENDPOINT", "endpoint");
