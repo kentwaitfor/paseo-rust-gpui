@@ -14,7 +14,10 @@ pub enum Failure {
     #[error("GitHub CLI (gh) is not installed or not in PATH")]
     NotInstalled,
     #[error("GitHub CLI authentication failed")]
-    SignedOut,
+    SignedOut {
+        /// What `gh` wrote about it.
+        said: String,
+    },
     #[error("GitHub CLI command failed: gh {command}")]
     Refused {
         command: String,
@@ -37,6 +40,16 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// What `gh` wrote about it, or else our own words.
+    pub fn explanation(&self) -> String {
+        match self {
+            Self::SignedOut { said } | Self::Refused { said, .. } if !said.is_empty() => {
+                said.clone()
+            }
+            other => other.to_string(),
+        }
+    }
+
     /// Whether `gh` was asked, but there is no such thing or it may not be seen.
     pub fn is_about_the_question(&self) -> bool {
         matches!(self, Self::Refused { .. } | Self::Unreadable(_))
@@ -129,7 +142,7 @@ impl<'a> Call<'a> {
             command.env("GH_HOST", host);
         }
         let refused = |said: String, printed: String| match is_about_the_sign_in(&said) {
-            true => Failure::SignedOut,
+            true => Failure::SignedOut { said },
             false => Failure::Refused {
                 command: self.args.join(" "),
                 said,

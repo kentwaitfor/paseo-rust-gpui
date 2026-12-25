@@ -10,10 +10,13 @@ use super::program::Launch;
 
 mod acting;
 mod batch;
+mod checks;
 mod command;
 mod finding;
+mod pictures;
 mod reading;
 mod repositories;
+mod writing;
 
 pub use acting::Opened;
 pub use batch::Wanted;
@@ -31,6 +34,7 @@ pub struct GitHub {
     /// When the sign-in on a host was last seen to work.
     signed_in: Mutex<HashMap<String, Instant>>,
     memory: batch::Memory,
+    logs: checks::Logs,
 }
 
 /// A repository on GitHub, and the user's copy of it.
@@ -55,6 +59,7 @@ impl GitHub {
             program,
             signed_in: Mutex::default(),
             memory: batch::Memory::default(),
+            logs: checks::Logs::default(),
         }
     }
 
@@ -114,7 +119,7 @@ impl GitHub {
         }
         match ask(&user(host)).await {
             Ok(_) => Ok(true),
-            Err(Failure::SignedOut) => Ok(false),
+            Err(Failure::SignedOut { .. }) => Ok(false),
             Err(Failure::NotInstalled) => Err(Failure::NotInstalled),
             Err(_) => Err(HostUnclear(host.to_owned())),
         }
