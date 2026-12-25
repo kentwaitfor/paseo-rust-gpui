@@ -58,13 +58,13 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-composer/src` | Written in Rust after the parts of Paseo's app that decide what its message box does, with their texts |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
-| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents, the menu of a workspace and the sheet for adding a project show, with their texts |
+| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents, the menu of a workspace, the card beside a row and the sheet for adding a project show, with their texts |
 | `clients/paseo-search/src` | Written in Rust after the ranked search in Paseo's protocol package |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads, adds a project, changes a workspace, archives it, removes a project and shows a subagent, with its texts, sizes and test IDs |
-| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its menu, its sheet for adding a project and its list of subagents, with their texts, sizes and test IDs |
+| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its menu, the card beside a row, its sheet for adding a project and its list of subagents, with their texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces/tests/original-adding.jsonl` | What Paseo's app showed and asked for in 40 random stories of adding a project, recorded from its source |
-| `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
+| `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 15 looks of its list, measured in its web app |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
 | `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
@@ -89,7 +89,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
-| `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, sheets and the way it shows markdown |
+| `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, cards, sheets and the way it shows markdown |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
 | `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |

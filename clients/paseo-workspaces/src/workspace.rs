@@ -23,6 +23,12 @@ pub struct Workspace {
     /// The one that the user gave it. Its name is the same then.
     pub title: Option<String>,
     pub folder: Option<String>,
+    /// Its folder in few words.
+    pub folder_label: Option<String>,
+    /// What its daemon is called.
+    pub host_name: String,
+    /// How many lines are new and gone since the last commit.
+    pub diff: Option<(u64, u64)>,
     pub kind: Kind,
     pub branch: Option<String>,
     pub state: State,
@@ -78,7 +84,10 @@ pub(crate) fn branch(said: &CreationSnapshotWorkspace) -> Option<String> {
 
 pub(crate) fn change(said: &CreationSnapshotWorkspace) -> Option<ChangeRequest> {
     let runtime = said.github_runtime.as_ref()?.as_ref()?;
-    ChangeRequest::read(runtime.pull_request.as_ref()?.as_ref()?)
+    ChangeRequest::read(
+        runtime.pull_request.as_ref()?.as_ref()?,
+        said.forge.as_deref(),
+    )
 }
 
 pub(crate) fn project_name(said: &CreationSnapshotWorkspace) -> Option<String> {
@@ -144,6 +153,20 @@ impl Workspace {
                 .workspace_directory
                 .clone()
                 .filter(|folder| !folder.trim().is_empty()),
+            folder_label: said
+                .worktree_slug
+                .clone()
+                .or_else(|| said.workspace_directory.as_deref().map(from_home))
+                .filter(|label| !label.is_empty()),
+            host_name: host.name.into(),
+            diff: said
+                .diff_stat
+                .as_ref()
+                .and_then(Option::as_ref)
+                .map(|diff| {
+                    let count = |number: &paseo_protocol::Number| number.0.max(0.) as u64;
+                    (count(&diff.additions), count(&diff.deletions))
+                }),
             kind: said.workspace_kind.into(),
             branch: branch(said),
             state,
@@ -190,6 +213,16 @@ impl Service {
     }
 }
 
+/// The folder of a person is `~`, whoever it is.
+fn from_home(path: &str) -> String {
+    let homes = ["/Users/", "/home/"];
+    let rest = homes.iter().find_map(|home| path.strip_prefix(home));
+    match rest.filter(|rest| !rest.is_empty() && !rest.starts_with('/')) {
+        Some(rest) => format!("~{}", rest.find('/').map_or("", |at| &rest[at..])),
+        None => path.into(),
+    }
+}
+
 /// What a project is called that has no name.
 fn name_from_id(id: &str) -> &str {
     let last = || id.split(['\\', '/']).rfind(|part| !part.is_empty());
@@ -203,6 +236,18 @@ fn name_from_id(id: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_of_a_person_is_short() {
+        for (path, label) in [
+            ("/home/user/a/b", "~/a/b"),
+            ("/Users/user", "~"),
+            ("/home/", "/home/"),
+            ("/src/home/user", "/src/home/user"),
+        ] {
+            assert_eq!(from_home(path), label);
+        }
+    }
 
     #[test]
     fn a_project_that_repeats_the_title_is_no_news() {

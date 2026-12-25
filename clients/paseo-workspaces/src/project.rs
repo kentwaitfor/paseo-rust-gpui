@@ -38,6 +38,8 @@ impl<'a> From<&'a Workspaces> for Told<'a> {
 #[derive(Debug, Clone)]
 pub struct Host<'a> {
     pub id: &'a HostId,
+    /// What people call it.
+    pub name: &'a str,
     /// `None` until it has told of them.
     pub told: Option<Told<'a>>,
     pub activities: &'a Activities,

@@ -267,8 +267,10 @@ impl Screens {
         let removing = self.removals.iter();
         let removing = removing.filter(|(home, is_working)| **is_working && home.host == id);
         let removing = removing.map(|(home, _)| home.id.clone()).collect();
+        let name = self.told.name.clone().unwrap_or_else(|| id.0.clone());
         let host = Host {
             id: &id,
+            name: &name,
             archiving: &archiving,
             removing: &removing,
             told: has_told.then(|| (&directory.workspaces).into()),
