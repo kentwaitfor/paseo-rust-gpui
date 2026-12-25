@@ -22,7 +22,7 @@ use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
     AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
-    SessionOutboundMessage, UploadedFileAttachment,
+    SessionOutboundMessage, SubscribeTerminalResponsePayload, UploadedFileAttachment,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -109,6 +109,7 @@ type Ticket = uuid::Uuid;
 pub(crate) enum Heard {
     Snapshot(Arc<SessionOutboundMessage>),
     Update(Arc<SessionOutboundMessage>),
+    Bytes(Arc<[u8]>),
     Refused(Failure),
 }
 
@@ -454,6 +455,8 @@ pub enum Event<A> {
     /// The state from which the updates go on. It comes again after each lost connection.
     Snapshot(Reply<A>),
     Update(Arc<SessionOutboundMessage>),
+    /// Bytes for a terminal, in their place among the messages.
+    Bytes(Arc<[u8]>),
 }
 
 impl<A: Ask> Subscription<A> {
@@ -463,6 +466,7 @@ impl<A: Ask> Subscription<A> {
         Some(match self.heard.recv().await? {
             Heard::Snapshot(message) => Ok(Event::Snapshot(Reply::new(message))),
             Heard::Update(message) => Ok(Event::Update(message)),
+            Heard::Bytes(bytes) => Ok(Event::Bytes(bytes)),
             Heard::Refused(failure) => Err(failure),
         })
     }
@@ -726,6 +730,8 @@ struct Driver<N: Network> {
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
+    /// The numbers under which the daemon sends terminals over this connection.
+    slots: HashMap<i64, SubscriptionId>,
     followers: Vec<UnboundedSender<News>>,
     /// Where the directory and the chats are kept, if they are.
     kept: Option<Kept>,
@@ -772,6 +778,7 @@ impl<N: Network> Driver<N> {
             measuring: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
+            slots: HashMap::new(),
             followers: vec![],
             kept,
             answers,
@@ -994,7 +1001,11 @@ impl<N: Network> Driver<N> {
                     }
                 }
                 Effect::Message(message) => self.spread(&News::Message(message)),
-                Effect::Bytes(bytes) => self.spread(&News::Bytes(bytes.into())),
+                Effect::Bytes(bytes) => {
+                    let bytes: Arc<[u8]> = bytes.into();
+                    self.tell_terminal(&bytes);
+                    self.spread(&News::Bytes(bytes));
+                }
                 Effect::Answer(id, answer) => {
                     if let Some(answered) = self.asked.remove(&id) {
                         let _ = answered.send(answer);
@@ -1005,15 +1016,20 @@ impl<N: Network> Driver<N> {
                         let _ = done.send(took);
                     }
                 }
-                Effect::Snapshot(id, message) => self.tell_subscriber(id, Heard::Snapshot(message)),
+                Effect::Snapshot(id, message) => {
+                    if let Some(slot) = slot(&message) {
+                        self.slots.insert(slot, id);
+                    }
+                    self.tell_subscriber(id, Heard::Snapshot(message));
+                }
                 Effect::Update(id, message) => self.tell_subscriber(id, Heard::Update(message)),
                 Effect::Refused(id, failure) => {
                     self.tell_subscriber(id, Heard::Refused(failure));
                     self.subscribed.remove(&id);
                     self.tickets.retain(|_, one| *one != id);
                 }
-                // Only the lists, the directory and the chats care, and they heard it above.
-                Effect::Interrupted => {}
+                // The lists, the directory and the chats heard it above.
+                Effect::Interrupted => self.slots.clear(),
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
         }
@@ -1090,9 +1106,30 @@ impl<N: Network> Driver<N> {
             .retain(|follower| follower.send(news.clone()).is_ok());
     }
 
+    /// A frame begins with its kind and the number of the terminal. One about something else says
+    /// nothing to who follows the terminal.
+    fn tell_terminal(&self, frame: &Arc<[u8]>) {
+        if let Some(slot) = frame.get(1)
+            && let Some(id) = self.slots.get(&i64::from(*slot))
+        {
+            self.tell_subscriber(*id, Heard::Bytes(frame.clone()));
+        }
+    }
+
     fn tell_subscriber(&self, id: SubscriptionId, heard: Heard) {
         if let Some(subscriber) = self.subscribed.get(&id) {
             let _ = subscriber.send(heard);
         }
+    }
+}
+
+/// The number that the daemon gave a terminal, if this is about one.
+fn slot(message: &SessionOutboundMessage) -> Option<i64> {
+    match message {
+        SessionOutboundMessage::SubscribeTerminalResponse(answer) => match &answer.payload {
+            SubscribeTerminalResponsePayload::Option(granted) => Some(granted.slot),
+            SubscribeTerminalResponsePayload::Option_(_) => None,
+        },
+        _ => None,
     }
 }
