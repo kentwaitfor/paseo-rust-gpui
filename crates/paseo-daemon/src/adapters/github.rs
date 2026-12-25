@@ -8,10 +8,12 @@ use paseo_core::remotes::Repository;
 
 use super::program::Launch;
 
+mod batch;
 mod command;
 mod finding;
 mod reading;
 
+pub use batch::Wanted;
 pub use command::Failure;
 use command::{Call, Failure::HostUnclear};
 
@@ -24,6 +26,7 @@ pub struct GitHub {
     program: Launch,
     /// When the sign-in on a host was last seen to work.
     signed_in: Mutex<HashMap<String, Instant>>,
+    memory: batch::Memory,
 }
 
 /// A repository on GitHub, and the user's copy of it.
@@ -47,6 +50,7 @@ impl GitHub {
         Self {
             program,
             signed_in: Mutex::default(),
+            memory: batch::Memory::default(),
         }
     }
 
@@ -106,6 +110,17 @@ impl GitHub {
             Err(Failure::NotInstalled) => Err(Failure::NotInstalled),
             Err(_) => Err(HostUnclear(host.to_owned())),
         }
+    }
+}
+
+impl GitHub {
+    /// The repository that this one was copied from, where its issues and pull requests are.
+    pub async fn parent(&self, place: &Place) -> Result<Option<Repository>, Failure> {
+        let Some(origin) = self.origin(place).await else {
+            return Ok(None);
+        };
+        let view = self.view_of(place, &origin).await?;
+        Ok(view.parent())
     }
 }
 
