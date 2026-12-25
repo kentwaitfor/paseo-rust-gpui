@@ -1,6 +1,6 @@
 //! The projects of a host: the list of them, and the page of one.
 //!
-//! Not there yet: a project's own icon, and changing its name.
+//! Not there yet: a project's own icon, and removing a project.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -27,6 +27,7 @@ use serde_json::Value;
 
 use crate::heading::{Parent, Subject, heading};
 use crate::names;
+use crate::project_edit::{ProjectEdit, Rename};
 use crate::project_form::{FormWish, ProjectForm};
 
 /// A project of the host that the settings are about.
@@ -36,7 +37,10 @@ pub struct Project {
     pub id: SharedString,
     /// Decides its color.
     pub key: SharedString,
+    /// What it is called now.
     pub name: SharedString,
+    /// The name that somebody gave it.
+    pub own_name: Option<SharedString>,
     /// The folder with its `paseo.json`.
     pub root: SharedString,
 }
@@ -63,6 +67,9 @@ pub trait ProjectStore {
         known: Option<Revision>,
         cx: &App,
     ) -> Task<Result<File, SaveProblem>>;
+
+    /// Without a name, the daemon goes back to its own. An error says why it was refused.
+    fn rename(&self, id: &str, name: Option<&str>, cx: &App) -> Task<Result<(), String>>;
 }
 
 /// What was read of a project. It stays while it is read again.
@@ -221,6 +228,30 @@ impl ProjectPages {
         .detach();
     }
 
+    fn edit(&self, project: &Project, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| ProjectEdit::new(project, window, cx));
+        let id = project.id.clone();
+        cx.subscribe(&sheet, move |this, sheet, Rename(name), cx| {
+            let Some(store) = &this.store else { return };
+            let renamed = store.rename(&id, name.as_deref(), cx);
+            let sheet = sheet.downgrade();
+            cx.spawn(async move |_, cx| {
+                let result = renamed.await;
+                cx.update(|cx| {
+                    if result.is_ok() {
+                        toast::show(Toast::success("Project updated"), cx);
+                    }
+                    let _ = sheet.update(cx, |sheet, cx| sheet.hear_saved(result, cx));
+                });
+            })
+            .detach();
+        })
+        .detach();
+        let _ = self.shell.update(cx, |shell, cx| {
+            shell.open_sheet(names::PROJECT_SHEET, sheet, window, cx);
+        });
+    }
+
     /// The form for this file. A file that changed on the disk gets a new one.
     fn form(
         &mut self,
@@ -318,7 +349,6 @@ impl ProjectPages {
                 .text_size(size)
                 .line_height(line(size, window))
                 .font_weight(FontWeight::MEDIUM);
-            // It can't be done yet.
             let edit = div()
                 .named(names::EDIT_PROJECT)
                 .role(Role::Button)
@@ -329,12 +359,15 @@ impl ProjectPages {
                         .draw(icon::SM, Sizing::Pointer)
                         .text_color(theme.colors.foreground_muted),
                 );
-            let edit = Control::new(names::EDIT_PROJECT, edit, Ring::Around(radius::MD));
+            let own = project.clone();
+            let edit = Control::new(names::EDIT_PROJECT, edit, Ring::Around(radius::MD)).on_click(
+                Box::new(cx.listener(move |this, _, window, cx| this.edit(&own, window, cx))),
+            );
             Subject {
                 name: names::PROJECT_TITLE,
                 label: project.name.clone(),
                 icon: Some(tile.into_any_element()),
-                end: Some(edit.disabled(true).into_any_element()),
+                end: Some(edit.into_any_element()),
             }
         });
         let parent = Parent {

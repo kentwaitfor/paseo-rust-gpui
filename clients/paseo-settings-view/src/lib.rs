@@ -18,6 +18,7 @@ pub mod names;
 mod notifications;
 mod page;
 mod preview;
+mod project_edit;
 mod project_form;
 mod projects;
 mod screen;

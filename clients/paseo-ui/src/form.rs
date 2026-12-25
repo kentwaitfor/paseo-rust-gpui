@@ -134,7 +134,7 @@ pub fn area_in_card(
 pub fn labeled(
     label: &'static str,
     field: impl IntoElement,
-    problem: Option<(Name, &'static str)>,
+    problem: Option<(Name, gpui::SharedString)>,
     window: &Window,
     cx: &App,
 ) -> gpui::Div {

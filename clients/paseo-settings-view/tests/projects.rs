@@ -256,3 +256,33 @@ fn a_phone_goes_back_to_the_list() {
     person.click(&Name::new("header-back-button"));
     assert!(person.has(&row));
 }
+
+#[test]
+fn a_project_gets_a_name_of_its_own() {
+    let mut person = Person::at("shop");
+    person.click(&names::EDIT_PROJECT);
+    // Nothing is new yet.
+    person.click(&names::SAVE_PROJECT_NAME);
+    assert!(person.app.files.renamed.borrow().is_empty());
+
+    let problem = names::field_problem(&names::PROJECT_NAME);
+    person.write(&names::PROJECT_NAME, "taken");
+    person.click(&names::SAVE_PROJECT_NAME);
+    assert!(person.has(&problem));
+    person.write(&names::PROJECT_NAME, " Store ");
+    assert!(!person.has(&problem));
+    person.click(&names::SAVE_PROJECT_NAME);
+    assert!(!person.has(&names::PROJECT_SHEET));
+    let renamed = person.app.files.renamed.borrow().clone();
+    assert_eq!(renamed, [("shop".into(), Some("Store".into()))]);
+}
+
+#[test]
+fn something_else_can_open_a_project() {
+    let mut person = Person::at_list(WIDE);
+    let screen = person.app.screen.clone();
+    person.driver.update(|_, cx| {
+        screen.update(cx, |screen, cx| screen.open_project("shop", cx));
+    });
+    assert!(person.has(&names::SAVE_PROJECT));
+}

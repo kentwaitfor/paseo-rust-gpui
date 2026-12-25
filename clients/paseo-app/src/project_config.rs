@@ -5,9 +5,9 @@ use paseo_client::Failure;
 use paseo_client::directory::{Progress, Shown};
 use paseo_network::Client;
 use paseo_protocol::{
-    Number, PaseoConfigRevision, ProjectConfigRpcError, ReadProjectConfigRequestMessage,
-    ReadProjectConfigResponseMessagePayload as WasRead, WriteProjectConfigRequestMessage,
-    WriteProjectConfigResponseMessagePayload as Written,
+    Number, PaseoConfigRevision, ProjectConfigRpcError, ProjectRenameRequest,
+    ReadProjectConfigRequestMessage, ReadProjectConfigResponseMessagePayload as WasRead,
+    WriteProjectConfigRequestMessage, WriteProjectConfigResponseMessagePayload as Written,
 };
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
 use paseo_settings_view::{Project, ProjectStore, Projects};
@@ -85,6 +85,25 @@ impl ProjectStore for Remote {
             }
         })
     }
+
+    fn rename(&self, id: &str, name: Option<&str>, cx: &App) -> Task<Result<(), String>> {
+        let client = self.0.clone();
+        let asked = ProjectRenameRequest {
+            r#type: Default::default(),
+            project_id: id.into(),
+            custom_name: name.map(str::to_owned),
+            request_id: String::new(),
+        };
+        cx.spawn(async move |_| {
+            let answer = client.ask(asked).await.map_err(crate::daemon::why)?;
+            if answer.payload.accepted {
+                Ok(())
+            } else {
+                let why = answer.payload.error.clone();
+                Err(why.unwrap_or_else(|| "renameProject rejected".into()))
+            }
+        })
+    }
 }
 
 const fn revision(told: &PaseoConfigRevision) -> Revision {
@@ -106,6 +125,7 @@ pub(crate) fn projects(id: &str, host: &str, shown: &Shown) -> Projects {
         id: project.id.into(),
         key: project.key.0.into(),
         name: project.name.into(),
+        own_name: project.own_name.map(Into::into),
         root: project.root.into(),
     });
     let problem: Option<SharedString> = match &shown.workspaces_progress {

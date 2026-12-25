@@ -61,6 +61,8 @@ pub struct Files {
     pub all: RefCell<BTreeMap<String, Result<File, ReadProblem>>>,
     /// The next one can't be written because of this.
     pub refusal: Cell<Option<SaveProblem>>,
+    /// The projects that got a name, or lost it.
+    pub renamed: RefCell<Vec<(String, Option<String>)>>,
 }
 
 impl Files {
@@ -116,6 +118,15 @@ impl ProjectStore for Files {
             Err(SaveProblem::Stale)
         })
     }
+
+    fn rename(&self, id: &str, name: Option<&str>, _: &gpui::App) -> Task<Result<(), String>> {
+        if name == Some("taken") {
+            return Task::ready(Err("There is one already".into()));
+        }
+        let renamed = (id.to_owned(), name.map(str::to_owned));
+        self.renamed.borrow_mut().push(renamed);
+        Task::ready(Ok(()))
+    }
 }
 
 /// What the original was measured with.
@@ -149,6 +160,7 @@ pub fn projects() -> Projects {
         id: name.to_owned().into(),
         key: project_key(name).into(),
         name: name.to_owned().into(),
+        own_name: None,
         root: format!("/{name}").into(),
     };
     Projects {

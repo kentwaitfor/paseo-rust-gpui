@@ -56,6 +56,8 @@ pub struct Placed {
     /// What the daemon calls it.
     pub id: String,
     pub name: String,
+    /// The name that somebody gave it.
+    pub own_name: Option<String>,
     /// The folder with its `paseo.json`.
     pub root: String,
 }
@@ -74,6 +76,7 @@ pub fn placed(host: &HostId, told: &Told<'_>) -> Vec<Placed> {
             key: keys[id].clone(),
             id: id.into(),
             name: project.project_display_name.clone(),
+            own_name: project.project_custom_name.clone().flatten(),
             root: root.unwrap_or_else(|| project.project_root_path.clone()),
         }
     });

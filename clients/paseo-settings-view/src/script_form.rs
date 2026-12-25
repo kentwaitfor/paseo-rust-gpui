@@ -208,8 +208,8 @@ impl Filling for ScriptForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let problem = |typed: &Typed, lacks: bool, name: Name, text| {
-            (typed.was_left && lacks).then(|| (names::field_problem(&name), text))
+        let problem = |typed: &Typed, lacks: bool, name: Name, text: &'static str| {
+            (typed.was_left && lacks).then(|| (names::field_problem(&name), text.into()))
         };
         let state = |problem: &Option<_>| match problem {
             Some(_) => State::Wrong,

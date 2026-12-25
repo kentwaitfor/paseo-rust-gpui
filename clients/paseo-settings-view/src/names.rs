@@ -69,6 +69,11 @@ pub const PROJECT_TITLE: Name = Name::new("page-title");
 /// What goes back when there is nothing to change.
 pub const PROJECT_LEAVE: Name = Name::new("project-settings-back-button");
 pub const EDIT_PROJECT: Name = Name::new("project-edit-button");
+pub const PROJECT_SHEET: Name = Name::new("project-edit-sheet");
+pub const PROJECT_NAME: Name = Name::new("project-edit-name");
+pub const SAVE_PROJECT_NAME: Name = Name::new("project-edit-save");
+/// Paseo has no name for it.
+pub const CANCEL_PROJECT: Name = Name::new("project-edit-cancel");
 pub const HOOKS: Name = Name::new("worktree-group");
 /// Not in Paseo.
 pub const UNCOMMITTED_SETUP: Name = Name::new("worktree-setup-uncommitted");

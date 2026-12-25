@@ -144,6 +144,13 @@ impl SettingsScreen {
             .update(cx, |projects, cx| projects.set_store(store, cx));
     }
 
+    /// Shows the settings of one project of the host.
+    pub fn open_project(&mut self, id: impl Into<gpui::SharedString>, cx: &mut Context<Self>) {
+        self.open(Page::Host(HostPage::Projects), cx);
+        self.projects
+            .update(cx, |projects, cx| projects.open(Some(id.into()), cx));
+    }
+
     pub fn set_projects(&mut self, projects: Projects, cx: &mut Context<Self>) {
         self.projects
             .update(cx, |pages, cx| pages.set_projects(projects, cx));
