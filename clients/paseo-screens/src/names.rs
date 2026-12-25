@@ -26,6 +26,10 @@ pub const TERMINAL_MENU: Name = Name::new("terminal-menu");
 pub const TERMINAL_COPY: Name = Name::new("terminal-menu-copy");
 pub const TERMINAL_PASTE: Name = Name::new("terminal-menu-paste");
 pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
+pub const TERMINAL_KEYS: Name = Name::new("terminal-virtual-keyboard");
+pub const TERMINAL_PASTE_KEY: Name = Name::new("terminal-paste");
+pub const TERMINAL_COPY_KEY: Name = Name::new("terminal-copy");
+pub const TERMINAL_KEYBOARD: Name = Name::new("terminal-keyboard-toggle");
 /// Not in Paseo, and neither are those of its parts.
 pub const TERMINAL_FIND: Name = Name::new("terminal-find");
 /// Not in Paseo either.
@@ -49,6 +53,11 @@ pub const UNARCHIVING: Name = Name::new("agent-unarchiving-callout");
 pub const UNARCHIVE: Name = Name::new("agent-unarchive-button");
 pub const UNARCHIVING_SPINNER: Name = Name::new("agent-unarchiving-spinner");
 pub const UNARCHIVE_ERROR: Name = Name::new("agent-unarchive-error");
+
+/// Of a key below a terminal, such as `esc`.
+pub fn terminal_key(id: &str) -> Name {
+    Name::of("terminal-key", id)
+}
 
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)

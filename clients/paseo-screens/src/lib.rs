@@ -19,6 +19,7 @@ mod files;
 mod fork;
 mod importing;
 mod kept_tabs;
+mod key_bar;
 mod labels;
 mod last;
 mod live_choices;

@@ -6,12 +6,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    ClipboardItem, Entity, Image, ImageFormat, Modifiers, MouseButton, MouseDownEvent, Pixels,
-    Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+    AppContext, ClipboardItem, Context, Entity, Image, ImageFormat, Modifiers, MouseButton,
+    MouseDownEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    Window, point, px, size,
 };
 use paseo_terminal::colors::{Palette, Selection};
 use paseo_terminal::engine::{Engine, Modes};
-use paseo_terminal::keyboard::Held;
+use paseo_terminal::keyboard::{Held, Key};
 use paseo_terminal::mouse::{Encoding, Tracking};
 use paseo_terminal::screen::{Cell, Cursor, Rgb, Row, Text};
 use paseo_terminal::size::{Resize, Size};
@@ -91,31 +92,48 @@ impl Engine for Lines {
     }
 }
 
+fn terminal(window: &mut Window, cx: &mut Context<TerminalView<Lines>>) -> TerminalView<Lines> {
+    let engine = Lines {
+        rows: vec![Row::default()],
+        size: Size::new(24, 80).unwrap(),
+        modes: Modes::default(),
+    };
+    let font = TerminalFont::new(None, None, cx);
+    TerminalView::new(engine, palette(), font, window, cx)
+}
+
+type Told = Rc<RefCell<Vec<TerminalEvent>>>;
+
+fn hear(view: &Entity<TerminalView<Lines>>, cx: &mut VisualTestContext) -> Told {
+    let told = Told::default();
+    let heard = told.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, event, _| {
+            heard.borrow_mut().push(event.clone())
+        })
+        .detach();
+    });
+    told
+}
+
+fn sent(told: Vec<TerminalEvent>) -> String {
+    let sent = told.into_iter().filter_map(|event| match event {
+        TerminalEvent::Input(text) => Some(text),
+        _ => None,
+    });
+    sent.collect()
+}
+
 struct Used<'a> {
     view: Entity<TerminalView<Lines>>,
-    told: Rc<RefCell<Vec<TerminalEvent>>>,
+    told: Told,
     cx: &'a mut VisualTestContext,
 }
 
 impl<'a> Used<'a> {
     fn open(cx: &'a mut TestAppContext, output: &str) -> Self {
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            let engine = Lines {
-                rows: vec![Row::default()],
-                size: Size::new(24, 80).unwrap(),
-                modes: Modes::default(),
-            };
-            let font = TerminalFont::new(None, None, cx);
-            TerminalView::new(engine, palette(), font, window, cx)
-        });
-        let told = Rc::new(RefCell::new(vec![]));
-        let heard = told.clone();
-        cx.update(|_, cx| {
-            cx.subscribe(&view, move |_, event, _| {
-                heard.borrow_mut().push(event.clone())
-            })
-            .detach();
-        });
+        let (view, cx) = cx.add_window_view(terminal);
+        let told = hear(&view, cx);
         cx.simulate_resize(size(px(200.), px(100.)));
         cx.update(|window, _| window.activate_window());
         view.update(cx, |view, cx| view.write(output.as_bytes(), cx));
@@ -132,11 +150,7 @@ impl<'a> Used<'a> {
     }
 
     fn sent(&mut self) -> String {
-        let sent = self.told().into_iter().filter_map(|event| match event {
-            TerminalEvent::Input(text) => Some(text),
-            _ => None,
-        });
-        sent.collect()
+        sent(self.told())
     }
 
     fn wait(&mut self, milliseconds: u64) {
@@ -255,6 +269,18 @@ fn held_modifiers_go_with_the_next_letter(cx: &mut TestAppContext) {
     ));
     used.cx.simulate_input("c");
     assert_eq!(used.sent(), "c");
+
+    // More text at once does not go with them, but uses them up.
+    used.view.update(used.cx, |view, _| view.hold(control));
+    used.cx.simulate_input("c");
+    used.view.update(used.cx, |view, cx| {
+        view.hold(control);
+        view.paste_text("ls", cx);
+        view.press_button(Key::Up, cx);
+        view.hold(control);
+        view.press_button(Key::Up, cx);
+    });
+    assert_eq!(used.sent(), "\x03ls\x1b[A\x1b[1;5A");
 }
 
 #[gpui::test]
@@ -274,6 +300,50 @@ fn an_input_method_sends_only_what_is_ready(cx: &mut TestAppContext) {
         view.unmark_text(window, cx);
     });
     assert_eq!(used.sent(), "日本");
+}
+
+/// GPUI asks for these before it lets iOS show its keyboard.
+#[gpui::test]
+fn the_keyboard_of_a_phone_finds_a_space_before_the_cursor(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let used = Used::open(cx, TEXT);
+    used.view.update_in(used.cx, |view, window, cx| {
+        assert_eq!(view.text_length_utf16(window, cx), None, "elsewhere");
+    });
+    let window = &mut *used.cx;
+    let view = window.update(|window, cx| cx.new(|cx| terminal(window, cx).with_text_for_phones()));
+    let told = hear(&view, window);
+    view.update_in(window, |view, window, cx| {
+        assert_eq!(view.text_length_utf16(window, cx), Some(1));
+        assert_eq!(
+            view.text_for_range(0..1, &mut None, window, cx).as_deref(),
+            Some(" ")
+        );
+        assert_eq!(
+            view.selected_text_range(false, window, cx).unwrap().range,
+            1..1
+        );
+
+        view.replace_and_mark_text_in_range(None, "にほ", None, window, cx);
+        assert_eq!(view.text_length_utf16(window, cx), Some(3));
+        assert_eq!(view.marked_text_range(window, cx), Some(1..3));
+        assert_eq!(
+            view.text_for_range(1..3, &mut None, window, cx).as_deref(),
+            Some("にほ")
+        );
+        assert_eq!(
+            view.selected_text_range(false, window, cx).unwrap().range,
+            3..3
+        );
+        view.replace_text_in_range(None, "日本", window, cx);
+
+        // Delete, and the key for a new line.
+        view.replace_text_in_range(Some(0..1), "", window, cx);
+        view.replace_text_in_range(None, "\n", window, cx);
+        assert_eq!(view.text_length_utf16(window, cx), Some(1));
+    });
+    window.run_until_parked();
+    assert_eq!(sent(told.take()), "日本\x7f\r");
 }
 
 #[gpui::test]

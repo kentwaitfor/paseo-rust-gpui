@@ -41,7 +41,7 @@ use paseo_screens::{
     SendKey, Sending, Setup, Switched, Told, Waited, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
-use paseo_ui::device::Device;
+use paseo_ui::device::{Device, PhoneApp};
 use paseo_ui::driver::Driver;
 use paseo_ui::find_bar::Names;
 use paseo_ui::names::{self as shell, Name};
@@ -1585,6 +1585,87 @@ fn the_bar_does_not_cover_what_it_found() {
     assert_eq!(found(&mut app), "1 of 1");
     let low = app.driver.find(&names::TERMINAL_FIND).unwrap().top();
     assert!(low > top + px(300.), "{top} {low}");
+}
+
+/// The same on a phone.
+fn with_keys() -> App {
+    let mut app = with_terminal();
+    app.driver.resize(PHONE);
+    app.driver.wait(Duration::from_secs(1));
+    app.asked.take();
+    app
+}
+
+fn typed(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| told.starts_with("type"));
+    told
+}
+
+#[test]
+fn a_phone_has_more_keys_below_a_terminal() {
+    let mut app = with_keys();
+    let key = names::terminal_key;
+    // A web page can't read the clipboard by itself.
+    assert!(!app.is_there(&names::TERMINAL_PASTE_KEY));
+    app.driver.click(&key("esc"));
+    app.driver.click(&key("up"));
+    assert_eq!(typed(&app), ["type t \x1b", "type t \x1b[A"]);
+    app.driver.click(&key("ctrl"));
+    app.driver.click(&key("left"));
+    // It went with the key.
+    app.driver.click(&key("left"));
+    assert_eq!(typed(&app), ["type t \x1b[1;5D", "type t \x1b[D"]);
+    app.driver.click(&key("ctrl"));
+    app.driver.type_text("cc");
+    assert_eq!(typed(&app), ["type t \x03", "type t c"]);
+    // A second press takes it back.
+    app.driver.click(&key("alt"));
+    app.driver.click(&key("alt"));
+    app.driver.type_text("x");
+    assert_eq!(typed(&app), ["type t x"]);
+}
+
+#[test]
+fn the_phone_app_copies_what_is_selected() {
+    let mut app = with_keys();
+    assert!(!app.is_there(&names::TERMINAL_PASTE_KEY));
+    app.driver.update(|_, cx| cx.set_global(PhoneApp(true)));
+    app.show("t", FromTerminal::Frame(b"\x01\x07word".as_slice().into()));
+    assert!(app.is_there(&names::TERMINAL_PASTE_KEY));
+    assert!(!app.is_there(&names::TERMINAL_COPY_KEY));
+    app.driver.right_click(&SURFACE);
+    app.driver.click(&names::TERMINAL_SELECT_ALL);
+    // The press must not reach the terminal, which would drop the selection.
+    app.driver.click(&names::TERMINAL_COPY_KEY);
+    let copied = app
+        .driver
+        .update(|_, cx| cx.read_from_clipboard())
+        .and_then(|item| item.text());
+    assert_eq!(copied.as_deref().map(str::trim_end), Some("word"));
+}
+
+#[test]
+fn a_button_gives_the_keyboard_to_the_terminal_and_takes_it() {
+    let mut app = with_keys();
+    let label = |app: &mut App| app.driver.heard(&names::TERMINAL_KEYBOARD).unwrap().label;
+    assert_eq!(label(&mut app).as_deref(), Some("Show keyboard"));
+    app.driver.click(&names::TERMINAL_KEYBOARD);
+    assert_eq!(label(&mut app).as_deref(), Some("Hide keyboard"));
+    app.driver.type_text("a");
+    app.driver.click(&names::TERMINAL_KEYBOARD);
+    assert_eq!(label(&mut app).as_deref(), Some("Show keyboard"));
+    app.driver.type_text("b");
+    assert_eq!(typed(&app), ["type t a"]);
+}
+
+#[test]
+fn a_wide_window_needs_no_more_keys() {
+    let mut app = with_terminal();
+    assert!(!app.is_there(&names::TERMINAL_KEYS));
+    app.driver.resize(PHONE);
+    app.driver.wait(Duration::ZERO);
+    assert!(app.is_there(&names::TERMINAL_KEYS));
 }
 
 #[test]

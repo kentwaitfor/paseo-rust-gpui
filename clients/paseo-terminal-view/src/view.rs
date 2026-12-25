@@ -62,6 +62,8 @@ pub struct TerminalView<E> {
     held: Held,
     /// Text that an input method is still working on.
     marked: Option<String>,
+    /// What an input method finds before it.
+    before: &'static str,
     /// The cells, and where the first one is in the window. `None` before it was drawn once.
     grid: Option<(CellSize, Point<Pixels>)>,
     /// The width of the whole terminal, in points.
@@ -113,6 +115,7 @@ impl<E: Engine + 'static> TerminalView<E> {
             focus,
             held: Held::default(),
             marked: None,
+            before: "",
             grid: None,
             width: 0.,
             mouse: None,
@@ -125,6 +128,13 @@ impl<E: Engine + 'static> TerminalView<E> {
             wake: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// iOS shows its keyboard only for something that has a text, and its Delete does nothing where
+    /// the text begins. So it always finds a space before the cursor.
+    pub fn with_text_for_phones(mut self) -> Self {
+        self.before = " ";
+        self
     }
 
     pub fn terminal(&self) -> &Terminal<E> {
@@ -186,6 +196,19 @@ impl<E: Engine + 'static> TerminalView<E> {
     /// These modifiers go with the next key.
     pub fn hold(&mut self, held: Held) {
         self.held = held;
+    }
+
+    /// A button over the keyboard of a phone. The view stays where it is.
+    pub fn press_button(&mut self, key: Key, cx: &mut Context<Self>) {
+        let held = self.use_held(cx);
+        cx.emit(TerminalEvent::Input(self.terminal.press_button(key, held)));
+    }
+
+    fn use_held(&mut self, cx: &mut Context<Self>) -> Held {
+        if self.held != Held::default() {
+            cx.emit(TerminalEvent::HeldUsed);
+        }
+        std::mem::take(&mut self.held)
     }
 
     /// For the menu, and for text that did not come from the clipboard.
@@ -316,9 +339,11 @@ impl<E: Engine + 'static> TerminalView<E> {
         self.changed(cx);
     }
 
+    /// Whatever it is, it uses up the held modifiers.
     fn send(&mut self, text: String, cx: &mut Context<Self>) {
         if !text.is_empty() {
-            cx.emit(TerminalEvent::Input(text));
+            let held = self.use_held(cx);
+            cx.emit(TerminalEvent::Input(self.terminal.with_held(text, held)));
         }
         self.changed(cx);
     }
@@ -352,8 +377,7 @@ impl<E: Engine + 'static> TerminalView<E> {
         match wish {
             Wish::Send(keys) => self.send(keys, cx),
             Wish::SendHeld(keys) => {
-                self.held = Held::default();
-                cx.emit(TerminalEvent::HeldUsed);
+                self.use_held(cx);
                 self.send(keys, cx);
             }
             Wish::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -505,8 +529,11 @@ impl<E: Engine + 'static> TerminalView<E> {
         if turn.up == 0. {
             return;
         }
-        let sent = self.terminal.turn_wheel(turn, mouse, now);
-        self.send(sent.unwrap_or_default(), cx);
+        // The held modifiers wait for something else.
+        if let Some(sent) = self.terminal.turn_wheel(turn, mouse, now) {
+            cx.emit(TerminalEvent::Input(sent));
+        }
+        self.changed(cx);
     }
 
     // The picture
@@ -808,12 +835,26 @@ impl<E: Engine + 'static> Render for TerminalView<E> {
 impl<E: Engine + 'static> EntityInputHandler for TerminalView<E> {
     fn text_for_range(
         &mut self,
-        _: Range<usize>,
+        range: Range<usize>,
         _: &mut Option<Range<usize>>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        None
+        if self.before.is_empty() {
+            return None;
+        }
+        let marked = self.marked.as_deref().unwrap_or_default();
+        let text: Vec<_> = self
+            .before
+            .encode_utf16()
+            .chain(marked.encode_utf16())
+            .collect();
+        String::from_utf16(text.get(range)?).ok()
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        let marked = self.marked.as_deref().unwrap_or_default();
+        (!self.before.is_empty()).then(|| self.before.len() + marked.encode_utf16().count())
     }
 
     fn selected_text_range(
@@ -822,15 +863,17 @@ impl<E: Engine + 'static> EntityInputHandler for TerminalView<E> {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        let marked = self.marked.as_deref().filter(|_| !self.before.is_empty());
+        let end = self.before.len() + marked.map_or(0, |marked| marked.encode_utf16().count());
         Some(UTF16Selection {
-            range: 0..0,
+            range: end..end,
             reversed: false,
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let marked = self.marked.as_ref()?;
-        Some(0..marked.encode_utf16().count())
+        Some(self.before.len()..self.before.len() + marked.encode_utf16().count())
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -845,13 +888,21 @@ impl<E: Engine + 'static> EntityInputHandler for TerminalView<E> {
 
     fn replace_text_in_range(
         &mut self,
-        _: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.marked = None;
-        self.type_text(text, cx);
+        let was_marked = self.marked.take().is_some();
+        let key = match text {
+            "" if !self.before.is_empty() && !was_marked && range.is_some() => Some(Key::Backspace),
+            "\n" if !self.before.is_empty() => Some(Key::Enter),
+            _ => None,
+        };
+        match key {
+            Some(key) => self.press_button(key, cx),
+            None => self.type_text(text, cx),
+        }
     }
 
     fn replace_and_mark_text_in_range(
