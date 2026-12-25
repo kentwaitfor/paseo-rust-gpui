@@ -92,7 +92,7 @@ fn not_found(failure: Failure, request_id: String) -> Payload {
             available: Default::default(),
             error: failure.to_string(),
         })),
-        Failure::SignedOut => Payload::Unauthenticated(Box::new(SignedOut {
+        Failure::SignedOut { .. } => Payload::Unauthenticated(Box::new(SignedOut {
             status: Default::default(),
             request_id,
             repositories: vec![],
