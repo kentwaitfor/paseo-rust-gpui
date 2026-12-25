@@ -1,6 +1,10 @@
 use std::path::Path;
 
-use paseo_core::git::{Base, Config, Distance, Push, Status, Upstream, pull_remote, push};
+use paseo_core::git::{
+    Base, Config, Distance, Head, NOTE, Push, Status, Upstream, head, pull_remote, push,
+};
+use paseo_core::pull_requests::Search;
+use serde_json::Value;
 
 use super::{Places, git, read_refs};
 
@@ -22,6 +26,9 @@ pub struct Report {
     pub upstream: Upstream,
     pub pull_remote: Option<String>,
     pub push_remote: Option<String>,
+    /// How a code host knows the pull request of this branch.
+    pub search: Option<Search>,
+    pub is_made_by_paseo: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +85,17 @@ pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
     };
     let (apart, push_remote) = tokio::join!(apart, push_remote);
     let of_branch = branch.as_deref();
+    let note = note(&places.own);
+    let search = of_branch.map(|local| {
+        let base = base.as_ref().map(|base| base.reference.as_str());
+        let Head { branch, owner } = head(&config, local, base, note.as_ref());
+        Search {
+            branch,
+            owner,
+            commit: status.commit.clone(),
+            local: local.to_owned(),
+        }
+    });
     Ok(Some(Report {
         below_root: below(&places.root, folder),
         dirty: status.dirty,
@@ -90,11 +108,19 @@ pub async fn report(folder: &str) -> Result<Option<Report>, Unreadable> {
             .and_then(|branch| pull_remote(&config, branch))
             .map(str::to_owned),
         push_remote,
+        search,
+        is_made_by_paseo: note.is_some(),
         root: places.root,
         main_root,
         branch,
         base,
     }))
+}
+
+/// What Paseo wrote down about a worktree whose Git folder is `own`.
+fn note(own: &str) -> Option<Value> {
+    let text = std::fs::read(Path::new(own).join(NOTE)).ok()?;
+    serde_json::from_slice(&text).ok()
 }
 
 /// The branch whose commits Git is moving in a rebase.

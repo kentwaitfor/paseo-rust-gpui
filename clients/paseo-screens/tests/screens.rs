@@ -249,6 +249,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
         }))
     };
     Shown {
+        archiving: Arc::default(),
         agents: agents.into_iter().collect::<Agents>(),
         workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
         agents_progress: Progress::Ready,

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use anyhow::Context;
 
 use super::uploads::Uploads;
-pub use conversations::Conversations;
+pub use conversations::{Conversation, Conversations};
 pub use database::Database;
 pub use moving::Moving;
 pub use receipts::{Receipts, State as ReceiptState, digest};

@@ -17,6 +17,7 @@ mod file_requests;
 mod frames;
 mod guard;
 mod handshake;
+pub mod host_looks;
 mod import_requests;
 mod keeping_requests;
 mod label_requests;
@@ -88,6 +89,7 @@ use crate::adapters::agent_hooks::AgentHooks;
 use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
+use crate::code_hosts::CodeHosts;
 use crate::config::Settings;
 use crate::followers::Followers;
 use crate::icons::Icons;
@@ -147,6 +149,7 @@ pub struct Daemon {
     pub followers: Followers,
     pub icons: Icons,
     pub installations: Installations,
+    pub code_hosts: CodeHosts,
     pub creations: Creations,
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
@@ -171,6 +174,7 @@ impl Daemon {
             agents: &self.agents,
             workspaces: &self.workspaces,
             scripts: &self.scripts,
+            hosts: &self.code_hosts,
         }
     }
 }
