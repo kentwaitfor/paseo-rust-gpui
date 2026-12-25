@@ -602,8 +602,13 @@ impl Screens {
     /// They forget what belongs to a chat that somebody sees.
     fn hide_others(&self, cx: &mut Context<Self>) {
         let shown = self.shown_agent();
-        let others = self.chats.iter();
-        for (_, chat) in others.filter(|(agent, _)| Some(*agent) != shown.as_ref()) {
+        let agents = self.chats.iter();
+        let agents = agents.filter(|(agent, _)| Some(*agent) != shown.as_ref());
+        let shown = self.shown_subagent();
+        let subagents = self.subagents.chats.iter();
+        let subagents = subagents.filter(|(key, _)| Some(*key) != shown.as_ref());
+        let subagents = subagents.map(|(_, chat)| chat);
+        for chat in agents.map(|(_, chat)| chat).chain(subagents) {
             chat.update(cx, ChatView::hide);
         }
     }
