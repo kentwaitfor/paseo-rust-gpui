@@ -13,7 +13,7 @@ use jiff::Zoned;
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Forks, Known, Provider, rewinds};
+use paseo_chat_view::{ChatEvent, ChatView, Colleague, Feed, Forks, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::{Read, ReadFile};
@@ -534,9 +534,12 @@ impl Screens {
     }
 
     pub(crate) fn known(&self, folder: Option<String>) -> Arc<Known> {
-        let agents = self.told.directory.agents.iter().filter_map(|agent| {
-            let title = agent.said.title.clone()?;
-            Some((agent.said.id.clone(), title))
+        let agents = self.told.directory.agents.iter().map(|agent| {
+            let own = Colleague {
+                title: agent.said.title.clone(),
+                provider: agent.said.provider.clone(),
+            };
+            (agent.said.id.clone(), own)
         });
         let labels = folder.as_ref().and_then(|folder| self.labels.get(folder));
         Arc::new(Known {
@@ -662,6 +665,7 @@ impl Screens {
                 self.enlarge(picture, window, cx);
             }
             ChatEvent::OpenPage(url) => cx.open_url(url),
+            ChatEvent::OpenAgent(sender) => self.open_sender(sender, window, cx),
             ChatEvent::Rewind {
                 message,
                 mode,
