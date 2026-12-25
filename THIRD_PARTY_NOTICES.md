@@ -76,7 +76,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, sheets and the way it shows markdown |
-| `clients/paseo-ui/assets`, except its `fonts`, `icons` and `file-icons` folders | Paseo's logo, copied from its app without changes to the shapes |
+| `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
+| `clients/paseo-ui/assets`, except its `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |
@@ -91,6 +92,25 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `parity/daemon-tests/tests`, `parity/daemon-tests/support`, `parity/daemon-tests/stand-ins/replies.ts` | Paseo's own tests of its daemon and their helpers, changed so that the daemon is a separate program |
 
 "Paseo" is used here only to say what this project is compatible with.
+
+## Icons of AI providers
+
+The files in `clients/paseo-ui/assets/providers` are drawings from Paseo's app, version 0.22.4. The shapes are not
+changed. Nine of them (`antigravity`, `claude`, `codex`, `copilot`, `kiro`, `minimax`, `omp`, `opencode` and `pi`) were
+parts of its code and are SVG files here.
+
+They show names and logos of other companies and projects. These marks belong to their owners. They are used here only
+to name the provider that a person can choose. No owner has been asked for permission yet, and none of them endorses or
+sponsors this project.
+
+Paseo names neither a source nor a license for these drawings. They were compared with public collections. A match shows
+where the same drawing is published, not where Paseo took it from, and the license there says nothing about the mark:
+
+| Icons | The same drawing |
+| --- | --- |
+| `amp-acp`, `auggie`, `autohand`, `cline`, `codebuddy-code`, `cortex-code`, `corust-agent`, `crow-cli`, `cursor`, `deepagents`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qwen-code`, `sigit`, `stakpak`, `vtcode` | <https://github.com/agentclientprotocol/registry>, Apache License, Version 2.0. It says that the agents have licenses of their own |
+| `agy`, `claude`, `devin`, `hermes`, `kiro`, `minimax`, `minimax-code`, `traecli` | <https://github.com/lobehub/lobe-icons>, Copyright (c) 2023 LobeHub, MIT License, whose text is under [xterm.js](#xtermjs). `kiro` is only nearly the same |
+| `antigravity`, `codewhale`, `codex`, `copilot`, `fx`, `gjc`, `grok`, `hoplite`, `omp`, `opencode`, `pi`, `qoder` | None was found |
 
 ## xterm.js
 

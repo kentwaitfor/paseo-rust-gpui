@@ -1,10 +1,11 @@
-//! Icons, drawn in one color. They are from Lucide, except for the marks of Paseo and of
-//! others.
+//! Icons, drawn in one color. They are from Lucide, except for the marks of Paseo, of AI providers
+//! and of others.
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
 
 use crate::layout::Sizing;
+use crate::provider_icon::ProviderIcon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
@@ -84,6 +85,7 @@ pub enum Icon {
     Pencil,
     Pilcrow,
     Plus,
+    Provider(ProviderIcon),
     QrCode,
     RefreshCcw,
     RotateCcw,
@@ -111,6 +113,11 @@ pub enum Icon {
 }
 
 impl Icon {
+    /// By the ID of the provider. A robot stands for those that Paseo does not know either.
+    pub fn of_provider(id: &str) -> Self {
+        ProviderIcon::named(id).map_or(Self::Bot, Self::Provider)
+    }
+
     const fn file(self) -> &'static str {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
@@ -189,6 +196,7 @@ impl Icon {
             Self::Pencil => include_str!("../assets/icons/pencil.svg"),
             Self::Pilcrow => include_str!("../assets/icons/pilcrow.svg"),
             Self::Plus => include_str!("../assets/icons/plus.svg"),
+            Self::Provider(icon) => icon.file(),
             Self::QrCode => include_str!("../assets/icons/qr-code.svg"),
             Self::RefreshCcw => include_str!("../assets/icons/refresh-ccw.svg"),
             Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
