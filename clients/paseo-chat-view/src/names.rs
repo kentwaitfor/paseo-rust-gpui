@@ -172,6 +172,29 @@ pub fn questions_row(request: &str) -> Name {
     of_questions("question-nav", request)
 }
 
+/// Not in Paseo, where the bar has only labels. The same for the next two.
+pub const FIND: Name = Name::new("chat-find");
+pub const FIND_FAILURE: Name = Name::new("chat-find-failure");
+pub const FIND_RETRY: Name = Name::new("chat-find-retry");
+
+pub const OUTLINE: Name = Name::new("chat-outline-rail");
+pub const OUTLINE_PREVIEW: Name = Name::new("chat-outline-preview");
+pub const OUTLINE_LIST: Name = Name::new("chat-outline-list");
+
+/// Of the tick for one prompt.
+pub fn outline_tick(seq: i64) -> Name {
+    Name::of("chat-outline-tick", seq.to_string())
+}
+
+/// Of a tick for several prompts, counted from the first one.
+pub fn outline_ticks(tick: usize) -> Name {
+    Name::of("chat-outline-range-tick", tick.to_string())
+}
+
+pub fn outline_row(seq: i64) -> Name {
+    Name::of("chat-outline-list-row", seq.to_string())
+}
+
 /// Of the button that goes to a question.
 pub fn go_to_question(request: &str, question: usize) -> Name {
     of_questions("question-nav", &format!("{request}-{}", question + 1))

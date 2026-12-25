@@ -71,12 +71,15 @@ impl Seeker {
     }
 
     fn found(&mut self, chosen: Option<usize>, total: usize, has_more: bool) -> String {
-        let bar = self.bar.clone();
-        let found = Found::Matches {
+        self.shown(Found::Matches {
             chosen,
             total,
             has_more,
-        };
+        })
+    }
+
+    fn shown(&mut self, found: Found) -> String {
+        let bar = self.bar.clone();
         self.driver
             .update(|_, cx| bar.update(cx, |bar, cx| bar.show(found, cx)));
         let heard = self.driver.heard(&Names::found(&BAR));
@@ -133,6 +136,10 @@ fn it_says_how_many_there_are() {
     assert_eq!(seeker.found(Some(1), 12, false), "2 of 12");
     assert_eq!(seeker.found(Some(1), 20_000, true), "2 of 20000+");
     assert_eq!(seeker.found(None, 20_000, true), "20000+ matches");
+    assert_eq!(seeker.shown(Found::Searching), "Searching…");
+    assert_eq!(seeker.shown(Found::Loading), "Loading…");
+    assert_eq!(seeker.shown(Found::Failed), "Failed");
+    assert_eq!(seeker.shown(Found::Unsaid), "");
 }
 
 #[test]

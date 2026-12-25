@@ -22,7 +22,8 @@ pub struct Spot {
 }
 
 pub fn count_leaves(node: &Node) -> usize {
-    usize::from(node.is_leaf()) + node.children.iter().map(count_leaves).sum::<usize>()
+    let below = node.holding_leaves().iter().map(count_leaves);
+    usize::from(node.is_leaf()) + below.sum::<usize>()
 }
 
 /// What to copy when this part of a document is selected. Nothing if there is nothing in it.

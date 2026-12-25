@@ -347,6 +347,10 @@ impl Markdown {
         self.selection.as_ref()?.0.read(cx).within(self.place)
     }
 
+    pub(crate) fn found(&self, cx: &App) -> Option<Range<Spot>> {
+        self.selection.as_ref()?.0.read(cx).found_in(self.place)
+    }
+
     pub(crate) fn hovered_link(&self) -> Option<usize> {
         self.hover.link
     }
