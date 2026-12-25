@@ -26,6 +26,7 @@ mod popup;
 pub mod rail;
 pub mod scrollbar;
 pub mod scroller;
+pub mod search_field;
 pub mod segments;
 pub mod sheet;
 pub mod shell;
@@ -36,6 +37,7 @@ mod speed;
 mod startup;
 pub mod storage;
 mod swipe;
+pub mod switch;
 pub mod text_button;
 pub mod text_field;
 pub mod theme;
@@ -45,6 +47,7 @@ pub mod toolbar;
 pub mod tree;
 mod welcome;
 pub mod window_buttons;
+pub mod zoom;
 
 #[cfg(feature = "driver")]
 pub mod driver;

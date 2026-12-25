@@ -6,11 +6,11 @@
 mod anchor;
 mod clusters;
 mod counts;
-mod document;
-mod fragments;
+pub(crate) mod document;
+pub(crate) mod fragments;
 mod lines;
 mod selection;
-mod shaping;
+pub(crate) mod shaping;
 
 pub use anchor::{Anchor, Held};
 pub use clusters::word_at;

@@ -1,10 +1,12 @@
 //! What a person can do with a file or a folder of a list, after a right click.
 
-use gpui::SharedString;
+use gpui::{App, Context, Entity, Pixels, Point, SharedString, Window, px};
 
+use crate::color::Color;
 use crate::icon::Icon;
-use crate::menu::{Entry, Item};
+use crate::menu::{Entry, Item, Menu, Opens};
 use crate::names::Name;
+use crate::theme::ActiveTheme;
 use crate::theme::icon::SM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -169,9 +171,37 @@ impl FileAction {
     }
 }
 
+/// A menu for whatever row is clicked with the right button.
+pub fn file_menu(name: Name, cx: &mut Context<Menu<FileAction>>) -> Menu<FileAction> {
+    Menu::new(name, Opens::Below, cx)
+        .width(px(220.))
+        .sheet_on_phones(None)
+}
+
 impl Offers {
-    /// The menu for the row that is called `row`. It is empty if nothing can be done.
-    pub fn entries(&self, row: &Name, kind: Kind) -> Vec<Entry<FileAction>> {
+    /// Opens the menu for a row, unless nothing can be done.
+    pub fn open(
+        &self,
+        menu: &Entity<Menu<FileAction>>,
+        (row, kind): (&Name, Kind),
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let entries = self.entries(row, kind, cx.theme().colors.destructive);
+        if entries.is_empty() {
+            return;
+        }
+        menu.update(cx, |menu, cx| {
+            menu.rename(Name::of(row.as_str(), "context-menu"));
+            menu.show(entries, cx);
+            menu.open_at(at, window, cx);
+        });
+    }
+
+    /// The menu for the row that is called `row`. It is empty if nothing can be done. `warning` is
+    /// the color of what takes something away.
+    fn entries(&self, row: &Name, kind: Kind, warning: Color) -> Vec<Entry<FileAction>> {
         let mut entries = vec![];
         let mut last = None;
         for (action, group, name, label, icon) in ALL {
@@ -195,7 +225,7 @@ impl Offers {
             let item = Item::new(Name::of(row.as_str(), name), label, action);
             let item = item.icon_of(icon, SM);
             entries.push(match group {
-                Group::Destructive => item.destructive().into(),
+                Group::Destructive => item.destructive().icon_color(warning).into(),
                 _ => item.into(),
             });
         }
@@ -208,7 +238,9 @@ mod tests {
     use super::*;
 
     fn shown(kind: Kind, offers: &Offers) -> Vec<Option<FileAction>> {
-        let entries = offers.entries(&Name::new("row"), kind).into_iter();
+        let entries = offers
+            .entries(&Name::new("row"), kind, Color::hex(0xff0000))
+            .into_iter();
         let actions = entries.map(|entry| match entry {
             Entry::Item(item) => item.action().copied(),
             _ => None,
