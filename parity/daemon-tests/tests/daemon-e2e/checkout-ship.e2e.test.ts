@@ -1,14 +1,17 @@
 // From Paseo 0.22.4, packages/server/src/server/daemon-e2e/checkout-ship.e2e.test.ts. Only the setup was changed: the
-// daemon is a program here, and the first test also pushes the new commit on main. Without that it fails with Paseo
-// 0.22.4 too, which writes down that the worktree comes from origin's main and then merges only that one. The test with
-// a real account on GitHub is still missing.
+// daemon is a program here, the repository on GitHub is a folder that a stand-in for `gh` knows of, and the first two
+// tests also push the new commit on main. Without that they fail with Paseo 0.22.4 too, which writes down that the
+// worktree comes from origin's main and then compares and merges only that one.
+// Paseo runs the first one only with an account on GitHub, and its last lines are older than Paseo 0.22.4, which also
+// deletes the worktree when it is archived. Issue 393 lists the changed lines.
 import { beforeEach, afterEach, describe, expect, test } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, realpathSync } from "fs";
+import { mkdtempSync, writeFileSync, rmSync, existsSync, realpathSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { execSync } from "child_process";
 
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
+import { createGitHubRepository, type GitHubRepository } from "../../support/github-repository.ts";
 import { createWorktree } from "../../support/original-worktrees.ts";
 
 const CODEX_TEST_MODEL = "gpt-5.4-mini";
@@ -40,12 +43,164 @@ describe("daemon checkout ship loop", () => {
   let ctx: DaemonTestContext;
 
   beforeEach(async () => {
-    ctx = await createDaemonTestContext();
+    ctx = await createDaemonTestContext({ gh: true });
   });
+
+  const timelineLength = async (agentId: string) =>
+    (await ctx.client.fetchAgentTimeline(agentId, { projection: "canonical" })).entries.length;
 
   afterEach(async () => {
     await ctx.cleanup();
   }, 60000);
+
+  test(
+    "runs the full checkout ship loop via checkout RPCs",
+    async () => {
+      const repoDir = tmpCwd("checkout-ship-");
+      let github: GitHubRepository | null = null;
+      let agentId: string | null = null;
+
+      try {
+        initGitRepo(repoDir);
+
+        const repoName = "checkout-ship";
+        github = createGitHubRepository(ctx.daemon.gh, repoDir, repoName, "ship-loop-ready");
+        execSync("git push -u origin main", { cwd: repoDir, stdio: "pipe" });
+
+        const worktree = await createWorktree({
+          source: { kind: "branch-off", baseBranch: "main", branchName: "ship-loop" },
+          cwd: repoDir,
+          worktreeSlug: "ship-loop",
+          paseoHome: ctx.daemon.paseoHome,
+        });
+
+        const agent = await ctx.client.createAgent({
+          provider: "codex",
+          model: CODEX_TEST_MODEL,
+          thinkingOptionId: CODEX_TEST_THINKING_OPTION_ID,
+          cwd: worktree.worktreePath,
+          title: "Checkout Ship Loop",
+        });
+        agentId = agent.id;
+
+        const status = await ctx.client.getCheckoutStatus(worktree.worktreePath);
+        expect(status.isGit).toBe(true);
+        expect(status.isPaseoOwnedWorktree).toBe(true);
+        expect(realpathSync(status.repoRoot ?? "")).toBe(realpathSync(worktree.worktreePath));
+        if (status.isGit) {
+          expect(status.baseRef).toBe("main");
+        }
+
+        execSync("git branch -m ship-loop-ready", {
+          cwd: worktree.worktreePath,
+          stdio: "pipe",
+        });
+
+        const updatedStatus = await ctx.client.getCheckoutStatus(worktree.worktreePath);
+        expect(updatedStatus.currentBranch).toBe("ship-loop-ready");
+
+        const readmePath = path.join(worktree.worktreePath, "README.md");
+        writeFileSync(readmePath, "init\nship loop update\n");
+
+        const diffUncommitted = await ctx.client.getCheckoutDiff(worktree.worktreePath, {
+          mode: "uncommitted",
+        });
+        expect(diffUncommitted.error).toBeNull();
+        expect(diffUncommitted.files.length).toBeGreaterThan(0);
+
+        const timelineBeforeCommit = await timelineLength(agent.id);
+        const commitResult = await ctx.client.checkoutCommit(worktree.worktreePath, {
+          addAll: true,
+        });
+        expect(commitResult.error).toBeNull();
+        expect(commitResult.success).toBe(true);
+        const timelineAfterCommit = await timelineLength(agent.id);
+        expect(timelineAfterCommit).toBe(timelineBeforeCommit);
+
+        const diffAfterCommit = await ctx.client.getCheckoutDiff(worktree.worktreePath, {
+          mode: "uncommitted",
+        });
+        expect(diffAfterCommit.files.length).toBe(0);
+
+        const baseDiff = await ctx.client.getCheckoutDiff(worktree.worktreePath, {
+          mode: "base",
+          baseRef: "main",
+        });
+        expect(baseDiff.files.length).toBeGreaterThan(0);
+
+        const timelineBeforePr = await timelineLength(agent.id);
+        const prCreate = await ctx.client.checkoutPrCreate(worktree.worktreePath, {
+          baseRef: "main",
+        });
+        expect(prCreate.error).toBeNull();
+        expect(prCreate.url).toContain(repoName);
+        const timelineAfterPr = await timelineLength(agent.id);
+        expect(timelineAfterPr).toBe(timelineBeforePr);
+
+        const prStatus = await ctx.client.checkoutPrStatus(worktree.worktreePath);
+        expect(prStatus.error).toBeNull();
+        expect(prStatus.githubFeaturesEnabled).toBe(true);
+
+        const mergeResult = await ctx.client.checkoutMerge(worktree.worktreePath, {
+          baseRef: "main",
+          strategy: "merge",
+          requireCleanTarget: true,
+        });
+        expect(mergeResult.error).toBeNull();
+        expect(mergeResult.success).toBe(true);
+
+        execSync("git push origin main", { cwd: repoDir, stdio: "pipe" });
+        const statusAfterMerge = await ctx.client.getCheckoutStatus(worktree.worktreePath);
+        expect(statusAfterMerge.isGit).toBe(true);
+        if (statusAfterMerge.isGit) {
+          expect(statusAfterMerge.baseRef).toBe("main");
+          expect(statusAfterMerge.aheadBehind?.ahead ?? 0).toBe(0);
+        }
+
+        const baseDiffAfterMerge = await ctx.client.getCheckoutDiff(worktree.worktreePath, {
+          mode: "base",
+          baseRef: "main",
+        });
+        expect(baseDiffAfterMerge.files.length).toBe(0);
+
+        const worktreeList = await ctx.client.getPaseoWorktreeList({
+          cwd: repoDir,
+        });
+        expect(worktreeList.error).toBeNull();
+        expect(
+          worktreeList.worktrees.some(
+            (entry) =>
+              entry.worktreePath === worktree.worktreePath &&
+              entry.branchName === "ship-loop-ready",
+          ),
+        ).toBe(true);
+
+        const archiveResult = await ctx.client.archivePaseoWorktree({
+          worktreePath: worktree.worktreePath,
+        });
+        expect(archiveResult.error).toBeNull();
+        expect(archiveResult.success).toBe(true);
+
+        const worktreeListAfter = await ctx.client.getPaseoWorktreeList({
+          cwd: repoDir,
+        });
+        expect(
+          worktreeListAfter.worktrees.some((entry) => entry.worktreePath === worktree.worktreePath),
+        ).toBe(false);
+        expect(existsSync(worktree.worktreePath)).toBe(false);
+
+        const remainingAgents = await ctx.client.fetchAgents();
+        expect(remainingAgents.entries.some((entry) => entry.agent.id === agent.id)).toBe(false);
+      } finally {
+        if (agentId) {
+          await ctx.client.deleteAgent(agentId).catch(() => undefined);
+        }
+        github?.remove();
+        rmSync(repoDir, { recursive: true, force: true });
+      }
+    },
+    180000,
+  );
 
   test("merge-from-base and push RPCs work with a local origin remote", async () => {
     const repoDir = tmpCwd("checkout-merge-from-base-");
