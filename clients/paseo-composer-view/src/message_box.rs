@@ -31,6 +31,7 @@ use paseo_ui::shell::FocusPrevious;
 use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast::{self, Toast};
 
 use crate::attach::{self, Wanted};
 use crate::controls::{Row, RowEvent, is_toggle};
@@ -284,7 +285,7 @@ impl MessageBox {
         let entries = copied.map(ClipboardItem::into_entries);
         if !self.take_in(entries.into_iter().flatten(), cx) {
             let why = "No image in the current clipboard. Try pasting from your keyboard.";
-            self.fail(why.into(), cx);
+            toast::show(Toast::error(why), cx);
         }
     }
 
@@ -351,7 +352,7 @@ impl MessageBox {
         self.row.update(cx, |row, cx| row.retried(cx));
     }
 
-    /// Says what went wrong, until the next message is sent.
+    /// Says above the text why a message was not sent, until the next one is.
     pub fn fail(&mut self, why: String, cx: &mut Context<Self>) {
         self.error = Some(why.into());
         cx.notify();

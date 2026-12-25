@@ -12,7 +12,7 @@ use paseo_attachments::{Item, split};
 use paseo_chat_view::{Provider, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
-use paseo_client::directory::{Agents, Choice, Tone};
+use paseo_client::directory::{Agents, Choice, Notice, Tone};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
@@ -27,13 +27,17 @@ use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
+use paseo_ui::toast::{self, Toast};
 
+use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
 const WIDEST: Pixels = px(820.);
 const SPACE: Pixels = px(16.);
+/// A warning of a provider is to be read before it goes.
+const WARNING: Duration = Duration::from_secs(5);
 /// So long after the last key, what is written is kept.
 const REST: Duration = Duration::from_millis(200);
 
@@ -330,7 +334,7 @@ impl Screens {
             }
             BoxEvent::AttachPictures(paths) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
-                    Self::attach_pictures(own, paths.clone(), window, cx);
+                    Self::attach_pictures(own, paths.clone(), FAILED_TO_PASTE, window, cx);
                 }
             }
             BoxEvent::Send { text, items, when } => {
@@ -348,9 +352,9 @@ impl Screens {
             }
             BoxEvent::Stop => {
                 let answer = self.daemon.stop(agent);
-                self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
+                self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
                     if let Err(why) = result {
-                        own.fail(why.to_string(), cx);
+                        toast::show(Toast::error(why.to_string()), cx);
                     }
                 });
             }
@@ -458,13 +462,13 @@ impl Screens {
 
     fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
         let answer = self.daemon.choose(agent, choice);
-        self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
-            match result {
-                // There is no place yet for what is only good to know.
-                Ok(Some(notice)) if notice.tone != Tone::Info => own.fail(notice.text, cx),
-                Ok(_) => {}
-                Err(why) => own.fail(why.to_string(), cx),
-            }
+        self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
+            let toast = match result {
+                Ok(Some(notice)) => toast_of(notice),
+                Ok(None) => return,
+                Err(why) => Toast::error(why.to_string()),
+            };
+            toast::show(toast, cx);
         });
     }
 
@@ -603,6 +607,14 @@ impl Screens {
     }
 }
 
+fn toast_of(notice: Notice) -> Toast {
+    match notice.tone {
+        Tone::Info => Toast::info(notice.text),
+        Tone::Warning => Toast::warning(notice.text).stays(WARNING),
+        Tone::Error => Toast::error(notice.text),
+    }
+}
+
 /// What a message said that does not wait any more. Otherwise the box says why it still does.
 fn taken_back(
     own: &mut MessageBox,
@@ -612,7 +624,9 @@ fn taken_back(
     match result {
         Ok(Withdrawn::Message(waited)) => return Some(waited),
         Ok(Withdrawn::Busy) => {}
-        Ok(Withdrawn::TooLate) => own.fail("Message is already sending".into(), cx),
+        Ok(Withdrawn::TooLate) => {
+            toast::show(Toast::error("Message is already sending"), cx);
+        }
         Err(why) => own.fail(describe(&why), cx),
     }
     None
