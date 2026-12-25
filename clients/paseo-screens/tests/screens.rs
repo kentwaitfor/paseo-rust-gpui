@@ -73,6 +73,8 @@ mod new_agent_box;
 mod new_agents;
 #[path = "screens/outline.rs"]
 mod outline;
+#[path = "screens/own_commands.rs"]
+mod own_commands;
 #[path = "screens/pictures.rs"]
 mod pictures;
 #[path = "screens/settings.rs"]
