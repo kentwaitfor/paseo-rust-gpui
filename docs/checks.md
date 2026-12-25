@@ -36,8 +36,8 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   made-up test value, change the value so that it is plainly fake.
 - The clients in `clients` have a lock file and checks of their own. A change to `crates/paseo-protocol` runs both
   theirs and the daemon's. `client-lint` also builds them for the browser if Rust's `wasm32-unknown-unknown` target is
-  installed. On GitHub's Linux machines it installs the two keyboard libraries that GPUI needs, `libxkbcommon-dev` and
-  `libxkbcommon-x11-dev`. `client-original` compares the clients with the original client and daemon.
+  installed. On GitHub's Linux machines it installs the libraries that GPUI needs, `libfontconfig-dev`,
+  `libxkbcommon-dev` and `libxkbcommon-x11-dev`. `client-original` compares the clients with the original client and daemon.
 - `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 

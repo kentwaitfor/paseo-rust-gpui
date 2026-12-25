@@ -120,11 +120,11 @@ export const CHECKS_IN_ORDER = [
     when: CLIENTS,
     folder: "clients",
     commands: ({ web }) => [
-      // GPUI's libraries for the keyboard, which GitHub's machines lack. The checks after this one need them too.
+      // GPUI's libraries for the keyboard and fonts, which GitHub's machines lack. The checks after this one need them too.
       ...(process.env.GITHUB_ACTIONS && process.platform === "linux"
         ? [
             ["sudo", "apt-get", "update", "-qq"],
-            ["sudo", "apt-get", "install", "-y", "-qq", "--no-install-recommends", "libxkbcommon-dev", "libxkbcommon-x11-dev"],
+            ["sudo", "apt-get", "install", "-y", "-qq", "--no-install-recommends", "libfontconfig-dev", "libxkbcommon-dev", "libxkbcommon-x11-dev"],
           ]
         : []),
       ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
