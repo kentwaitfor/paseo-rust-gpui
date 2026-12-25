@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, EventEmitter, Subscription, Window, div};
+use paseo_attachments::Part;
 use paseo_changes::Comparison;
 use paseo_changes_view::{GitButton, Layout};
 use paseo_client::files::ReadFile;
@@ -33,6 +34,8 @@ pub(crate) enum Wanted {
     Commit(String),
     /// In the explorer.
     Request,
+    /// These go with the next message of any chat.
+    Attach(Vec<Part>),
     /// On the own device.
     Download(ReadFile),
 }
@@ -260,7 +263,12 @@ impl ExplorerPane {
         let sees_request = shown == Some(ExplorerView::PullRequest);
         if sees_request && self.parts.request.is_none() {
             let (own, clock) = (repository.clone(), around.clock.clone());
-            self.parts.request = Some(cx.new(|cx| RequestPane::new(own, clock, window, cx)));
+            let pane = cx.new(|cx| RequestPane::new(own, clock, window, cx));
+            cx.subscribe(&pane, |_, _, wanted: &Wanted, cx| {
+                cx.emit(ExplorerEvent::Open(From::Explorer, wanted.clone()));
+            })
+            .detach();
+            self.parts.request = Some(pane);
             cx.notify();
         }
         if let Some(request) = &self.parts.request {

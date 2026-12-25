@@ -101,6 +101,7 @@ impl Screens {
                 }
                 self.show_soon(cx);
             }
+            (Wanted::Attach(parts), _) => self.attach_parts(key, parts, cx),
             (Wanted::Request, _) => self.show_request_soon(cx),
             (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
             // As in Paseo, on a phone the explorer still covers it.

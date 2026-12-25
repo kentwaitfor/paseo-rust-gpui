@@ -58,6 +58,7 @@ use crate::links::Links;
 use crate::managing;
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
+use crate::parts::Attached;
 use crate::profiles::Profiles;
 use crate::reading::Reading;
 use crate::removing::Removals;
@@ -146,6 +147,7 @@ pub struct Screens {
     pub(crate) runs: Runs,
     pub(crate) links: Links,
     pub(crate) boxes: Boxes,
+    pub(crate) attached: Attached,
     pub(crate) new_agents: NewAgents,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -292,6 +294,7 @@ impl Screens {
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
                 boxes: Boxes::new(unsent),
+                attached: Attached::default(),
                 new_agents: NewAgents::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 subagents,

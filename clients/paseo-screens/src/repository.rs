@@ -302,6 +302,10 @@ impl Repository {
         }
     }
 
+    pub(crate) fn is_on_github(&self) -> bool {
+        self.hosting().forge == Forge::GitHub
+    }
+
     fn is_refreshing(&self) -> bool {
         self.progress_of(ActionKind::Refresh) == checkouts::Progress::Running
     }

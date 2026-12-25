@@ -3,11 +3,13 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, Subscription, Task, Window};
+use gpui::{App, Context, Entity, EventEmitter, Subscription, Task, Window};
+use paseo_attachments::Part;
 use paseo_client::checkouts::checks::{About, Telling};
-use paseo_pull_request::Number;
+use paseo_pull_request::{Check, ForChat, ForChatKind, Number};
 use paseo_pull_request_view::{Jobs, Panel, PanelEvent, Shown, Told};
 
+use crate::explorer::Wanted;
 use crate::repository::{Repository, Watcher};
 use crate::screens::Clock;
 
@@ -79,8 +81,8 @@ impl RequestPane {
             PanelEvent::Refresh => self.repository.update(cx, |own, cx| own.refresh(cx)),
             PanelEvent::Open(url) => cx.open_url(url),
             PanelEvent::ShowsChecks(_) => self.ask(cx),
-            // Nothing offers these.
-            PanelEvent::Explain(_) | PanelEvent::Add(_) => {}
+            PanelEvent::Explain(check) => self.explain(check, cx),
+            PanelEvent::Add(parts) => cx.emit(Wanted::Attach(parts.iter().map(part).collect())),
         }
     }
 
@@ -111,12 +113,43 @@ impl RequestPane {
         // A daemon that only knows GitHub has no pipelines.
         let knows_pipelines = self.repository.read(cx).can().use_other_forges;
         told.jobs = knows_pipelines.then(|| self.jobs.1.clone());
+        told.takes_chat = true;
+        told.explains_checks = match self.repository.read(cx).can().tell_checks {
+            Telling::All => true,
+            Telling::OnGitHub => self.repository.read(cx).is_on_github(),
+            Telling::Nothing => false,
+        };
         told
     }
 
     fn show(&self, cx: &mut Context<Self>) {
         let told = self.told(cx);
         self.panel.update(cx, |panel, cx| panel.tell(told, cx));
+    }
+
+    /// What more there is goes into the text for the agent. Without it, the text still goes.
+    fn explain(&self, check: &Check, cx: &mut Context<Self>) {
+        let told = self.told(cx);
+        let Shown::Request { request, .. } = told.shown else {
+            return;
+        };
+        let about = About {
+            check: check.runs.check,
+            workflow: check.runs.workflow,
+            repository: request.owner.clone().zip(request.repository.clone()),
+            request: request.number.0,
+            asks_older: self.repository.read(cx).can().tell_checks == Telling::OnGitHub,
+        };
+        let answer = self
+            .repository
+            .update(cx, |own, cx| own.tell_check(about, cx));
+        let (panel, key) = (self.panel.downgrade(), check.key());
+        cx.spawn(async move |_, cx| {
+            let details = answer.await.ok().flatten();
+            // The user may be in another workspace by now.
+            let _ = panel.update(cx, |panel, cx| panel.explain(&key, details.as_ref(), cx));
+        })
+        .detach();
     }
 
     fn ask(&mut self, cx: &mut Context<Self>) {
@@ -207,6 +240,23 @@ impl RequestPane {
         self.show(cx);
     }
 }
+
+/// As the chats show it.
+fn part(of: &ForChat) -> Part {
+    let (kind, label) = match of.kind {
+        ForChatKind::Comment => ("comment", "Comment"),
+        ForChatKind::Review => ("review", "Review"),
+        ForChatKind::Check => ("check", "Check logs"),
+    };
+    Part {
+        key: format!("{kind}:{}", of.id),
+        title: of.title.clone(),
+        label: label.into(),
+        text: of.text.clone(),
+    }
+}
+
+impl EventEmitter<Wanted> for RequestPane {}
 
 impl Render for RequestPane {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
