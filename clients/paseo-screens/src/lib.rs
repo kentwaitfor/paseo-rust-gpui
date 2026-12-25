@@ -5,6 +5,7 @@
 
 mod adding;
 mod answers;
+mod archived;
 mod archiving;
 mod attach;
 mod attention;
