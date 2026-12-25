@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, KeyBinding,
-    KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
-    Window, actions, canvas, div, px, relative,
+    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyBinding, KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Window, actions, canvas, div, px, relative,
 };
 
 use super::header::{Heading, close_button, heading, search_row};
@@ -53,6 +53,8 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     const IS_BARE: bool = false;
     /// Whether it stays, behind another sheet that opens. Otherwise the other one takes its place.
     const STAYS_BEHIND: bool = false;
+    /// Whether the field to search in has the keyboard from the start.
+    const STARTS_IN_SEARCH: bool = false;
     /// Whether the body scrolls by itself, inside the usual room around it. The dialog is as high as
     /// the body wants, until the window has no more.
     const SCROLLS_INSIDE: bool = false;
@@ -185,6 +187,10 @@ impl<F: Filling> Form<F> {
         let focus_before = window.focused(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let search = filling.read(cx).search();
+        if let Some(search) = search.filter(|_| F::STARTS_IN_SEARCH) {
+            window.focus(&search.focus_handle(cx), cx);
+        }
         let [low, high] = F::COVERS;
         let panel = cx.new(|cx| Panel::new(Stops::Two(low, high), cx).comes_back());
         Self {
