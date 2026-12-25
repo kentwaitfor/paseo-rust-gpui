@@ -406,6 +406,8 @@ pairs! {
         => PushUnregisterResponse(PushUnregisterResponse) = "push.unregister.response" within 2,
     ListTerminalsRequest(ListTerminalsRequest) = "list_terminals_request"
         => ListTerminalsResponse(ListTerminalsResponse) = "list_terminals_response",
+    SubscribeTerminalsRequest(SubscribeTerminalsRequest) = "subscribe_terminals_request"
+        => TerminalsChanged(TerminalsChanged) = "terminals_changed",
     CreateTerminalRequest(CreateTerminalRequest) = "create_terminal_request"
         => CreateTerminalResponse(CreateTerminalResponse) = "create_terminal_response",
     TerminalRenameRequest(RenameTerminalRequest) = "terminal.rename.request"

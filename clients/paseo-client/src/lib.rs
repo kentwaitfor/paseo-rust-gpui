@@ -17,6 +17,7 @@ mod liveness;
 pub mod prompts;
 pub mod questions;
 pub mod synced;
+pub mod terminals;
 pub mod time;
 pub mod upload;
 
