@@ -107,6 +107,8 @@ pub enum Kind {
     Composing,
     /// It belongs to what was done just before.
     Along,
+    /// It belongs to the last change, whatever was done since.
+    Always,
     Other,
 }
 
@@ -152,10 +154,11 @@ impl Step {
 
 #[derive(Debug)]
 struct Done {
-    /// One after the other, each with what takes it back.
-    steps: Vec<(Vec<Change>, Vec<Change>)>,
+    /// What takes it back.
+    back: Vec<Change>,
     before: Selection,
-    after: Selection,
+    /// What was selected afterwards, once something else was selected.
+    after: Option<Selection>,
 }
 
 #[derive(Debug)]
@@ -208,9 +211,17 @@ impl Buffer {
         };
         self.composing = None;
         if self.selection != selection {
+            self.part();
             self.selection = selection;
-            self.last = None;
         }
+    }
+
+    /// What is typed next is undone on its own.
+    pub fn part(&mut self) {
+        if let Some(done) = self.done.last_mut() {
+            done.after.get_or_insert(self.selection);
+        }
+        self.last = None;
     }
 
     /// What changed since the last time.
@@ -236,21 +247,24 @@ impl Buffer {
                 self.last.is_some_and(|last| now - last < PAUSE) && self.is_next_to(&changes)
             }
             Kind::Composing | Kind::Along => self.last.is_some(),
+            Kind::Always => true,
             Kind::Other => false,
         };
-        let back = self.change(changes.clone());
+        let len = self.text.whole().len();
+        let back = self.change(changes);
         self.selection = selection;
         self.undone.clear();
         self.last = Some(now);
         match self.done.last_mut().filter(|_| joins) {
             Some(done) => {
-                done.steps.push((changes, back));
-                done.after = selection;
+                let after = self.text.whole().len();
+                done.back = composed(&back, &done.back, after, len);
+                done.after = None;
             }
             None => self.done.push(Done {
-                steps: vec![(changes, back)],
+                back,
                 before,
-                after: selection,
+                after: None,
             }),
         }
         if self.done.len() > MOST {
@@ -299,30 +313,32 @@ impl Buffer {
         let Some(done) = self.done.pop() else {
             return false;
         };
-        for (_, back) in done.steps.iter().rev() {
-            self.change(back.clone());
-        }
-        self.jump(done.before);
-        self.undone.push(done);
+        let undone = self.jump(done);
+        self.undone.push(undone);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(done) = self.undone.pop() else {
+        let Some(undone) = self.undone.pop() else {
             return false;
         };
-        for (changes, _) in &done.steps {
-            self.change(changes.clone());
-        }
-        self.jump(done.after);
+        let done = self.jump(undone);
         self.done.push(done);
         true
     }
 
-    fn jump(&mut self, selection: Selection) {
+    /// Takes something back. What it gives does it again.
+    fn jump(&mut self, done: Done) -> Done {
+        let back = self.change(done.back);
         self.composing = None;
-        self.selection = selection;
+        self.selection = done.before;
         self.last = None;
+        let after = done.after;
+        Done {
+            before: after.unwrap_or_else(|| done.before.moved(&back, Side::After)),
+            back,
+            after: None,
+        }
     }
 
     fn meant(&self, range: Option<Range<usize>>) -> Range<usize> {
@@ -335,8 +351,7 @@ impl Buffer {
     }
 
     fn is_next_to(&self, changes: &[Change]) -> bool {
-        let last = self.done.last().and_then(|done| done.steps.last());
-        last.is_some_and(|(_, back)| {
+        self.done.last().is_some_and(|Done { back, .. }| {
             // These are the places after the last changes.
             let touches = |change: &Change| {
                 let meets = |other: &Change| {
@@ -371,4 +386,115 @@ impl Buffer {
         });
         back
     }
+}
+
+/// A part of a text that stays, or that something else is put in the place of.
+#[derive(Debug, Clone)]
+struct Part {
+    len: usize,
+    added: Option<String>,
+}
+
+/// The parts of a text, the first one last.
+fn parts(changes: &[Change], len: usize) -> Vec<Part> {
+    let (mut parts, mut end) = (Vec::new(), 0);
+    let kept = |len| Part { len, added: None };
+    for Change { range, added } in changes {
+        if end < range.start {
+            parts.push(kept(range.start - end));
+        }
+        parts.push(Part {
+            len: range.len(),
+            added: Some(added.clone()),
+        });
+        end = range.end;
+    }
+    if end < len {
+        parts.push(kept(len - end));
+    }
+    parts.reverse();
+    parts
+}
+
+fn push(parts: &mut Vec<Part>, part: Part, joins: bool) {
+    let is_nothing = part.added.as_ref().is_none_or(String::is_empty);
+    if part.len == 0 && is_nothing {
+        return;
+    }
+    if let Some(last) = parts.last_mut() {
+        let last_adds = last.added.as_ref().is_some_and(|added| !added.is_empty());
+        let is_alike = is_nothing && !last_adds && last.added.is_some() == part.added.is_some();
+        if is_alike || part.len == 0 && last.len == 0 || joins {
+            last.len += part.len;
+            if let (Some(last), Some(added)) = (&mut last.added, part.added) {
+                last.push_str(&added);
+            }
+            return;
+        }
+    }
+    parts.push(part);
+}
+
+/// Two sets of changes as one, the way CodeMirror does it. The numbers are how long the text is before each of them.
+fn composed(first: &[Change], second: &[Change], before: usize, between: usize) -> Vec<Change> {
+    let (mut first, mut second) = (parts(first, before), parts(second, between));
+    let mut all = Vec::new();
+    let mut is_open = false;
+    loop {
+        // Something deleted before, and something added now, have nothing on the other side.
+        let gone = first.pop_if(|a| a.added.as_deref() == Some(""));
+        if let Some(part) = gone.or_else(|| second.pop_if(|b| b.len == 0)) {
+            push(&mut all, part, is_open);
+            continue;
+        }
+        let (Some(a), Some(b)) = (first.last_mut(), second.last_mut()) else {
+            break;
+        };
+        let a_len = a.added.as_ref().map_or(a.len, String::len);
+        let len = a_len.min(b.len);
+        let (a_goes_on, b_goes_on) = (a_len > len, b.len > len);
+        let known = all.len();
+        // What is left of them later has nothing of this any more.
+        let part = match (&mut a.added, &mut b.added) {
+            (None, None) => Part { len, added: None },
+            (None, Some(added)) => Part {
+                len,
+                added: Some(mem::take(added)),
+            },
+            (Some(text), None) => {
+                let rest = text.split_off(len);
+                Part {
+                    len: mem::take(&mut a.len),
+                    added: Some(mem::replace(text, rest)),
+                }
+            }
+            (Some(text), Some(added)) => {
+                text.drain(..len);
+                Part {
+                    len: mem::take(&mut a.len),
+                    added: Some(mem::take(added)),
+                }
+            }
+        };
+        let changes = a.added.is_some() && a_goes_on || b.added.is_some() && b_goes_on;
+        push(&mut all, part, is_open);
+        is_open = changes && (is_open || all.len() > known);
+        if a.added.is_none() {
+            a.len -= len;
+        }
+        b.len -= len;
+        if !a_goes_on {
+            first.pop();
+        }
+        if !b_goes_on {
+            second.pop();
+        }
+    }
+    let mut at = 0;
+    let change = |Part { len, added }| {
+        let start = at;
+        at += len;
+        added.map(|added| Change::new(start..at, added))
+    };
+    all.into_iter().filter_map(change).collect()
 }

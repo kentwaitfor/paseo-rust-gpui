@@ -1,0 +1,15 @@
+[package]
+name = "paseo-vim"
+description = "The Vim keys of Paseo's editor, for any editor that can be asked for its text and its layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regress = "0.12"
+
+[dev-dependencies]
+paseo-content = { path = "../paseo-content" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
