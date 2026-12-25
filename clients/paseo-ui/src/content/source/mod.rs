@@ -209,7 +209,8 @@ impl Source {
             colored_as: None,
             coloring: None,
             coding: Coding::default(),
-            focus: cx.focus_handle(),
+            // On a phone nobody goes there with the keyboard.
+            focus: cx.focus_handle().tab_stop(form != Form::Phone),
             scroll: 0.,
             sideways: 0.,
             wanted: None,
@@ -673,6 +674,9 @@ impl Source {
             return;
         }
         let keystroke = &event.keystroke;
+        if self.form == Form::Plain && self.look_with(keystroke, cx) {
+            return cx.stop_propagation();
+        }
         let command = keystroke.modifiers.platform || keystroke.modifiers.control;
         let page = self.view() * 0.875;
         let to = match keystroke.key.as_str() {

@@ -2,13 +2,15 @@
 
 use std::ops::Range;
 
-use gpui::{Bounds, Context, Pixels};
+use gpui::{Bounds, Context, Keystroke, Pixels};
 use paseo_content::source::Text;
 use paseo_content::source::buffer::Selection;
 use paseo_content::source::search::{self, Query};
 
+use super::keys::{Command, command};
 use super::{Follows, Source, SourceEvent};
 use crate::find_bar::Found;
+use crate::shortcut::Keyboard;
 
 /// More are not counted.
 const MOST: usize = 10_000;
@@ -141,6 +143,16 @@ impl Source {
 
     pub fn find_previous(&mut self, cx: &mut Context<Self>) {
         self.find(search::find_previous, cx);
+    }
+
+    /// The keys that look for something also work in a text that nobody can change. Tells whether it was one.
+    pub(super) fn look_with(&mut self, key: &Keystroke, cx: &mut Context<Self>) -> bool {
+        match command(key, Keyboard::of(cx)) {
+            Some(command @ (Command::Find(_) | Command::GoToLine)) => self.act(command, cx),
+            Some(Command::Collapse) if self.finding.is_open => cx.emit(SourceEvent::StopsFinding),
+            _ => return false,
+        }
+        true
     }
 
     fn find(
