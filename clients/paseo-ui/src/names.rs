@@ -30,6 +30,34 @@ impl Name {
 
 pub const STARTUP_SPLASH: Name = Name::new("startup-splash");
 
+pub const COMPACT_SHELL: Name = Name::new("compact-shell");
+pub const WIDE_SHELL: Name = Name::new("wide-shell");
+pub const MENU_BUTTON: Name = Name::new("menu-button");
+/// Not in Paseo, where each screen names its own.
+pub const HEADER: Name = Name::new("screen-header");
+
+pub const SIDEBAR: Name = Name::new("agent-list-panel");
+pub const SIDEBAR_BACKDROP: Name = Name::new("agent-list-backdrop");
+pub const SIDEBAR_RESIZE_HANDLE: Name = Name::new("left-sidebar-resize-handle");
+pub const SIDEBAR_LOGO: Name = Name::new("sidebar-phone-logo");
+pub const SIDEBAR_TOP_CAPSULE: Name = Name::new("sidebar-phone-top-capsule");
+pub const SIDEBAR_CLOSE: Name = Name::new("sidebar-close");
+pub const SIDEBAR_SEARCH: Name = Name::new("sidebar-search");
+pub const SIDEBAR_NEW_WORKSPACE: Name = Name::new("sidebar-global-new-workspace");
+pub const SIDEBAR_DISPLAY: Name = Name::new("sidebar-display-preferences-menu");
+pub const SIDEBAR_WORKSPACES: Name = Name::new("sidebar-workspaces-section-header");
+pub const SIDEBAR_FOOTER: Name = Name::new("sidebar-footer");
+pub const SIDEBAR_FOOTER_LINE: Name = Name::new("sidebar-footer-bottom-line");
+pub const SIDEBAR_USAGE: Name = Name::new("sidebar-usage");
+pub const SIDEBAR_ADD_PROJECT: Name = Name::new("sidebar-add-project");
+pub const SIDEBAR_HOSTS: Name = Name::new("sidebar-hosts-trigger");
+pub const SIDEBAR_SCHEDULES: Name = Name::new("sidebar-schedules");
+pub const SIDEBAR_ARCHIVED: Name = Name::new("sidebar-archived");
+pub const SIDEBAR_HELP: Name = Name::new("sidebar-help");
+pub const SIDEBAR_SETTINGS: Name = Name::new("sidebar-settings");
+pub const SIDEBAR_MORE: Name = Name::new("sidebar-more");
+pub const SIDEBAR_FLOATING_BAR: Name = Name::new("sidebar-floating-bar");
+
 /// Gives an element its name.
 pub trait Named: InteractiveElement {
     fn named(self, name: Name) -> Stateful<Self> {

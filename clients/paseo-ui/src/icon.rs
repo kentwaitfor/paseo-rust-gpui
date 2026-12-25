@@ -1,0 +1,55 @@
+//! Icons from Lucide, drawn in one color.
+
+use gpui::prelude::*;
+use gpui::{Pixels, Svg, svg};
+
+use crate::layout::Sizing;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    Archive,
+    CalendarClock,
+    CircleGauge,
+    CircleQuestionMark,
+    Ellipsis,
+    FolderPlus,
+    ListFilter,
+    PanelLeft,
+    Plus,
+    Search,
+    Server,
+    Settings,
+    Sliders,
+    X,
+}
+
+impl Icon {
+    const fn file(self) -> &'static str {
+        match self {
+            Self::Archive => include_str!("../assets/icons/archive.svg"),
+            Self::CalendarClock => include_str!("../assets/icons/calendar-clock.svg"),
+            Self::CircleGauge => include_str!("../assets/icons/circle-gauge.svg"),
+            Self::CircleQuestionMark => include_str!("../assets/icons/circle-question-mark.svg"),
+            Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
+            Self::FolderPlus => include_str!("../assets/icons/folder-plus.svg"),
+            Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
+            Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
+            Self::Plus => include_str!("../assets/icons/plus.svg"),
+            Self::Search => include_str!("../assets/icons/search.svg"),
+            Self::Server => include_str!("../assets/icons/server.svg"),
+            Self::Settings => include_str!("../assets/icons/settings.svg"),
+            Self::Sliders => include_str!("../assets/icons/settings-2.svg"),
+            Self::X => include_str!("../assets/icons/x.svg"),
+        }
+    }
+
+    /// Paseo's lines are thinner than Lucide's own, and a little less so for a finger.
+    pub(crate) fn draw(self, size: Pixels, sizing: Sizing) -> Svg {
+        let stroke = match sizing {
+            Sizing::Touch => r#"stroke-width="1.75""#,
+            Sizing::Pointer => r#"stroke-width="1.5""#,
+        };
+        let file = self.file().replace(r#"stroke-width="2""#, stroke);
+        svg().data(file.as_bytes()).size(size).flex_none()
+    }
+}

@@ -1,10 +1,12 @@
 //! The daemon that the app connects to when it starts.
 
-use gpui::App;
+use gpui::{App, WeakEntity};
 use paseo_client::address::Address;
+use paseo_client::connection::State;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_network::{Client, News};
 use paseo_protocol::WSClientType;
+use paseo_ui::shell::Shell;
 
 use crate::say;
 
@@ -41,8 +43,8 @@ fn introduction() -> Introduction {
     introduction
 }
 
-/// Connects, and stays connected while the app runs.
-pub(crate) fn connect(cx: &App) {
+/// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
+pub(crate) fn connect(shell: WeakEntity<Shell>, cx: &App) {
     let Some(address) = address() else {
         say("There is no daemon to connect to.");
         return;
@@ -50,10 +52,14 @@ pub(crate) fn connect(cx: &App) {
     let client = Client::start(address, introduction());
     let mut news = client.follow();
     client.came_to_front();
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         while let Some(news) = news.recv().await {
             match news {
                 News::State(state) => {
+                    if state == State::Connected {
+                        // There may be no window any more.
+                        let _ = shell.update(cx, |shell, cx| shell.start(cx));
+                    }
                     let server = client.status().server;
                     let version = server.and_then(|server| server.version.clone());
                     say(&format!(

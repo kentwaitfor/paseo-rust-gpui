@@ -3,15 +3,17 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
-    App, Bounds, Context, ElementId, HeadlessAppContext, Modifiers, Pixels, Render, Size,
-    TestAppContext, VisualTestContext, Window,
+    App, Bounds, Context, ElementId, HeadlessAppContext, Modifiers, MouseButton, Pixels, Render,
+    Size, TestAppContext, VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
 use crate::names::Name;
-use crate::theme::{self, Preference};
+use crate::shell;
+use crate::theme::Preference;
 
 /// An open view and the hands to use it. Text has made-up widths, the same on every machine.
 pub struct Driver {
@@ -25,7 +27,7 @@ impl Driver {
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
         let mut app = TestAppContext::single();
-        app.update(|cx| theme::init(preference, cx));
+        app.update(|cx| shell::init(preference, cx));
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.
@@ -49,6 +51,29 @@ impl Driver {
         };
         self.window
             .simulate_click(place.center(), Modifiers::default());
+    }
+
+    /// Presses the mouse on an element, moves it sideways point by point, and lets go.
+    pub fn drag(&mut self, name: &Name, points: i16) {
+        let Some(place) = self.find(name) else {
+            panic!("there is no {} to drag", name.as_str());
+        };
+        let (start, none) = (place.center(), Modifiers::default());
+        let button = MouseButton::Left;
+        self.window.simulate_mouse_down(start, button, none);
+        let mut end = start;
+        for _ in 0..points.abs() {
+            end.x += px(f32::from(points.signum()));
+            self.window.simulate_mouse_move(end, button, none);
+        }
+        self.window.simulate_mouse_up(end, button, none);
+    }
+
+    /// Lets time pass, so that whatever moves gets on.
+    pub fn wait(&mut self, time: Duration) {
+        self.window.executor().advance_clock(time);
+        self.window.update(|window, _| window.refresh());
+        self.window.run_until_parked();
     }
 
     /// Presses keys, as in `cmd-k` or `up up enter`.
@@ -112,12 +137,17 @@ pub fn picture<V: Render + 'static>(
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    app.update(|cx| theme::init(preference, cx));
+    app.update(|cx| shell::init(preference, cx));
     let window = app
         .open_window(size, |window, cx| {
             gpui::AppContext::new(cx, |cx| view(window, cx))
         })
         .expect("a window that is never shown");
+    app.run_until_parked();
+    // Whatever moves has arrived by then.
+    app.advance_clock(Duration::from_secs(1));
+    app.update_window(window.into(), |_, window, _| window.refresh())
+        .expect("the window is still there");
     app.run_until_parked();
     let image = app
         .capture_screenshot(window.into())

@@ -1,34 +1,489 @@
-//! What fills a window.
+//! What fills a window: the sidebar beside or over the main area.
+
+use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Context, IntoElement, Window, div};
+use gpui::{
+    AnyElement, App, Bounds, Context, CursorStyle, Div, FocusHandle, IntoElement, KeyBinding,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Task, Window, actions,
+    canvas, div, px,
+};
 
+use crate::font;
+use crate::layout::{
+    Header, Insets, Intent, Layout, Overlay, Placement, ToggleOwner, Viewport, arrange,
+    sidebar_width,
+};
+use crate::names::{self, Named};
+use crate::sidebar::{self, Press, moves_window};
+use crate::slide::Slide;
 use crate::startup::splash;
-use crate::theme::{self, ActiveTheme};
+use crate::theme::{self, ActiveTheme, Preference};
+
+actions!(shell, [ToggleSidebar]);
+
+/// Sets up what every window needs.
+pub fn init(preference: Preference, cx: &mut App) {
+    font::init(cx);
+    theme::init(preference, cx);
+    let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
+    if cfg!(any(target_os = "macos", target_family = "wasm")) {
+        cx.bind_keys([toggle("cmd-b")]);
+    }
+    if cfg!(not(target_os = "macos")) {
+        cx.bind_keys([toggle("ctrl-b")]);
+    }
+}
+
+/// The space that macOS needs for the window's buttons.
+const WINDOW_BUTTONS_WIDTH: f32 = 78.;
+const WINDOW_BUTTONS_HEIGHT: f32 = 45.;
+/// How far the pointer moves before the sidebar follows it.
+const DRAG_THRESHOLD: Pixels = px(6.);
+const HIGHLIGHT_DELAY: Duration = Duration::from_millis(100);
+/// A finger needs more than a mouse to grab the edge of the sidebar.
+const TOUCH: bool = cfg!(target_os = "ios");
 
 /// The root of every window. The screens come into it.
 pub struct Shell {
+    started: bool,
+    window_buttons_at_left: bool,
+    intent: Intent,
+    slide: Slide,
+    /// When `slide` was last looked at.
+    looked_at: Duration,
+    /// The time since the window opened.
+    clock: Box<dyn Fn(&App) -> Duration>,
+    resize: Option<Resize>,
+    edge: Edge,
+    focus: FocusHandle,
     _appearance: gpui::Subscription,
+}
+
+/// Somebody holds the edge of the sidebar.
+#[derive(Debug, Clone, Copy)]
+enum Resize {
+    Pressed { at: Pixels },
+    Moving { from: Pixels, width: f32 },
+}
+
+/// Whether the sidebar's edge shows that it can be moved.
+enum Edge {
+    Plain,
+    Waiting { _highlight: Task<()> },
+    Highlighted,
 }
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let opened = cx.background_executor().now();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         Self {
+            started: false,
+            window_buttons_at_left: cfg!(target_os = "macos"),
+            intent: Intent {
+                // Paseo's app for tablets starts without it.
+                sidebar_open: !TOUCH,
+                touch: TOUCH,
+                ..Intent::default()
+            },
+            slide: Slide::OUT,
+            looked_at: Duration::ZERO,
+            clock: Box::new(move |cx| cx.background_executor().now() - opened),
+            resize: None,
+            edge: Edge::Plain,
+            focus,
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 theme::follow_system(window, cx);
             }),
         }
     }
+
+    /// Whether to leave room for the window's buttons as on macOS, whatever this system does.
+    pub fn leave_room_for_window_buttons(&mut self, at_left: bool, cx: &mut Context<Self>) {
+        self.window_buttons_at_left = at_left;
+        cx.notify();
+    }
+
+    /// Replaces the logo with the screens.
+    pub fn start(&mut self, cx: &mut Context<Self>) {
+        self.started = true;
+        cx.notify();
+    }
+
+    pub fn toggle_sidebar(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if viewport(window).is_compact() {
+            let open = self.intent.overlay != Overlay::Sidebar;
+            self.cover(open, cx);
+        } else {
+            self.intent.sidebar_open = !self.intent.sidebar_open;
+            cx.notify();
+        }
+    }
+
+    /// Slides the sidebar over the main area, or away from it.
+    fn cover(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.intent.overlay = if open {
+            Overlay::Sidebar
+        } else {
+            Overlay::None
+        };
+        self.looked_at = (self.clock)(cx);
+        self.slide = self.slide.towards(open);
+        cx.notify();
+    }
+
+    fn arrange(&mut self, window: &Window, cx: &App) -> Layout {
+        self.intent.window_buttons_at_left = self.window_buttons_at_left && !window.is_fullscreen();
+        let layout = arrange(&viewport(window), &self.intent);
+        if layout.sidebar.region.placement == Placement::Over {
+            let now = (self.clock)(cx);
+            self.slide = self.slide.after(now.saturating_sub(self.looked_at));
+            self.looked_at = now;
+            if self.slide.is_moving() {
+                window.request_animation_frame();
+            }
+        } else {
+            // It does not come back when the window gets narrow again.
+            self.intent.overlay = Overlay::None;
+            self.slide = Slide::OUT;
+        }
+        if !layout.sidebar.resizable {
+            self.resize = None;
+            self.edge = Edge::Plain;
+        }
+        layout
+    }
+
+    fn press_edge(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.resize = Some(Resize::Pressed {
+            at: event.position.x,
+        });
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn move_edge(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let usable_width = viewport(window).usable_width();
+        match self.resize {
+            Some(Resize::Pressed { at }) if (x - at).abs() > DRAG_THRESHOLD => {
+                self.resize = Some(Resize::Moving {
+                    from: x,
+                    width: sidebar_width(self.intent.sidebar_width, usable_width),
+                });
+            }
+            Some(Resize::Moving { from, width }) => {
+                let asked = width + f32::from(x - from);
+                self.intent.sidebar_width = sidebar_width(asked, usable_width);
+            }
+            Some(Resize::Pressed { .. }) | None => return,
+        }
+        cx.notify();
+    }
+
+    fn release_edge(&mut self, cx: &mut Context<Self>) {
+        self.resize = None;
+        cx.notify();
+    }
+
+    fn hover_edge(&mut self, hovered: &bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.edge = if *hovered {
+            let wait = cx.background_executor().timer(HIGHLIGHT_DELAY);
+            Edge::Waiting {
+                _highlight: cx.spawn(async move |shell, cx| {
+                    wait.await;
+                    // The window may be gone by then.
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.edge = Edge::Highlighted;
+                        cx.notify();
+                    });
+                }),
+            }
+        } else {
+            Edge::Plain
+        };
+        cx.notify();
+    }
+
+    fn press_toggle(cx: &Context<Self>) -> Press {
+        Box::new(cx.listener(|shell, _, window, cx| shell.toggle_sidebar(window, cx)))
+    }
+
+    fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
+        let content = sidebar::wide(layout, Self::press_toggle(cx), cx.theme());
+        div()
+            .named(names::SIDEBAR)
+            .relative()
+            .flex_none()
+            .w(px(layout.sidebar.region.width))
+            .h_full()
+            .child(content)
+            .when(layout.sidebar.resizable, |sidebar| {
+                sidebar.child(self.resize_handle(cx))
+            })
+    }
+
+    fn resize_handle(&self, cx: &Context<Self>) -> AnyElement {
+        let color = cx.theme().colors.foreground;
+        let handle = div()
+            .named(names::SIDEBAR_RESIZE_HANDLE)
+            .absolute()
+            .occlude()
+            .cursor(CursorStyle::ResizeColumn)
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_edge));
+        if TOUCH {
+            // In the middle, so that the rows of the list behind it stay in reach.
+            return div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(24.))
+                .flex()
+                .items_center()
+                .child(
+                    handle
+                        .relative()
+                        .w_full()
+                        .h(px(88.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .pr(px(2.))
+                        .child(
+                            div()
+                                .w(px(4.))
+                                .h(px(36.))
+                                .rounded(px(2.))
+                                .bg(color)
+                                .opacity(if self.resize.is_some() { 0.3 } else { 0. }),
+                        ),
+                )
+                .into_any_element();
+        }
+        let highlighted = matches!(self.edge, Edge::Highlighted) || self.resize.is_some();
+        handle
+            .top_0()
+            .bottom_0()
+            // Inside the border.
+            .right(px(1.))
+            .w(px(5.))
+            .on_hover(cx.listener(Self::hover_edge))
+            .when(highlighted, |handle| {
+                handle.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(1.))
+                        .bg(color)
+                        .opacity(0.25),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// Follows the pointer wherever it goes while it holds the edge.
+    fn follow_pointer(cx: &Context<Self>) -> impl IntoElement {
+        let shell = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |_: Bounds<Pixels>, (), window, _| {
+                let moving = shell.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                    if phase.capture() {
+                        moving.update(cx, |shell, cx| {
+                            shell.move_edge(event.position.x, window, cx);
+                        });
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    if phase.capture() {
+                        shell.update(cx, |shell, cx| shell.release_edge(cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// The sidebar over the main area, or on its way.
+    fn covering_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
+        let place = self.slide.place();
+        let width = layout.sidebar.region.width;
+        let close = || -> Press { Box::new(cx.listener(|shell, _, _, cx| shell.cover(false, cx))) };
+        let theme = cx.theme();
+        let content = if layout.compact {
+            let above = if self.intent.window_buttons_at_left {
+                WINDOW_BUTTONS_HEIGHT
+            } else {
+                0.
+            };
+            sidebar::compact(layout, above, !TOUCH, close(), theme)
+        } else {
+            sidebar::wide(layout, Self::press_toggle(cx), theme)
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .child(
+                div()
+                    .named(names::SIDEBAR_BACKDROP)
+                    .absolute()
+                    .size_full()
+                    .bg(gpui::black().opacity(0.5 * place))
+                    .on_click(close()),
+            )
+            .child(
+                div()
+                    .named(names::SIDEBAR)
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px((place - 1.) * width))
+                    .w(px(width))
+                    .occlude()
+                    .child(content),
+            )
+    }
+
+    /// The top of the main area. The screens will put their titles and buttons into it.
+    fn header(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let insets = layout.center.region.insets;
+        let compact = layout.center.header == Header::Compact;
+        let docked = layout.sidebar.region.placement == Placement::Docked;
+        let buttons = if self.intent.window_buttons_at_left && layout.center_corners.left {
+            WINDOW_BUTTONS_WIDTH
+        } else {
+            0.
+        };
+        let toggle = if layout.compact {
+            let open = layout.overlay == Overlay::Sidebar;
+            Some(sidebar::compact_toggle(open, Self::press_toggle(cx), theme))
+        } else if layout.toggle_owner == ToggleOwner::Content && !docked {
+            let open = self.intent.sidebar_open;
+            Some(
+                sidebar::toggle(open, false, layout.sizing, Self::press_toggle(cx), theme)
+                    .ml(px(-8.)),
+            )
+        } else {
+            None
+        };
+        let line = div()
+            .h_full()
+            .flex()
+            .items_center()
+            .border_b_1()
+            .children(toggle);
+        div().child(
+            moves_window(div())
+                .named(names::HEADER)
+                .w_full()
+                .h(px(layout.center.header_height))
+                .pt(px(insets.top + if compact { 8. } else { 0. }))
+                .pl(px(insets.left + buttons + 12.))
+                .pr(px(insets.right + 12.))
+                .child(line),
+        )
+    }
+
+    /// Next to the window's own buttons, where it stays while the sidebar opens and closes.
+    fn window_toggle(&self, layout: &Layout, cx: &Context<Self>) -> Div {
+        let open = self.intent.sidebar_open;
+        div()
+            .absolute()
+            .top(px(1.))
+            .left(px(WINDOW_BUTTONS_WIDTH + 12.))
+            .h(px(36.))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .child(
+                sidebar::toggle(
+                    open,
+                    true,
+                    layout.sizing,
+                    Self::press_toggle(cx),
+                    cx.theme(),
+                )
+                .ml(px(-8.)),
+            )
+    }
+}
+
+fn viewport(window: &Window) -> Viewport {
+    let size = window.viewport_size();
+    let safe_area = window.insets().safe_area;
+    Viewport {
+        safe_area: Insets {
+            top: safe_area.top.into(),
+            right: safe_area.right.into(),
+            bottom: safe_area.bottom.into(),
+            left: safe_area.left.into(),
+        },
+        ..Viewport::new(size.width.into(), size.height.into())
+    }
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let layout = self.arrange(window, cx);
         let theme = cx.theme();
-        div()
+        let root = div()
+            .track_focus(&self.focus)
+            .relative()
             .size_full()
             .bg(theme.colors.surface0)
             .text_color(theme.colors.foreground)
-            .text_size(theme.font_sizes.base)
-            .child(splash(theme))
+            .font_family(font::family())
+            .text_size(theme.font_sizes.base);
+        if !self.started {
+            return root.child(splash(theme)).into_any_element();
+        }
+        let docked = layout.sidebar.region.placement == Placement::Docked;
+        let covering = !docked && self.slide != Slide::OUT && self.slide.place() > 0.
+            || self.slide.is_moving();
+        root.on_action(cx.listener(|shell, _: &ToggleSidebar, window, cx| {
+            shell.toggle_sidebar(window, cx);
+        }))
+        .child(
+            div()
+                .named(if layout.compact {
+                    names::COMPACT_SHELL
+                } else {
+                    names::WIDE_SHELL
+                })
+                .size_full()
+                .flex()
+                .when(docked, |row| row.child(self.docked_sidebar(&layout, cx)))
+                .when_some(layout.spine, |row, spine| {
+                    row.child(div().flex_none().w(px(spine.gap)))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .child(self.header(&layout, cx)),
+                ),
+        )
+        .when(covering, |root| {
+            root.child(self.covering_sidebar(&layout, cx))
+        })
+        .when(layout.toggle_owner == ToggleOwner::Window, |root| {
+            root.child(self.window_toggle(&layout, cx))
+        })
+        .when(self.resize.is_some(), |root| {
+            root.cursor(CursorStyle::ResizeColumn)
+                .child(Self::follow_pointer(cx))
+        })
+        .into_any_element()
     }
 }

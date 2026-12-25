@@ -4,8 +4,8 @@ mod daemon;
 
 use gpui::prelude::*;
 use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
-use paseo_ui::shell::Shell;
-use paseo_ui::theme::{self, Preference};
+use paseo_ui::shell::{self, Shell};
+use paseo_ui::theme::Preference;
 
 fn main() {
     #[cfg(target_family = "wasm")]
@@ -20,18 +20,38 @@ fn main() {
     #[cfg(not(target_family = "wasm"))]
     let _guard = runtime.enter();
 
-    gpui_platform::application().run(|cx| {
-        theme::init(Preference::default(), cx);
-        daemon::connect(cx);
+    application().run(|cx| {
+        shell::init(Preference::default(), cx);
         let options = window_options(cx);
         cx.open_window(options, |window, cx| {
             #[cfg(target_os = "ios")]
             status_bar(window);
-            cx.new(|cx| Shell::new(window, cx))
+            let shell = cx.new(|cx| Shell::new(window, cx));
+            daemon::connect(shell.downgrade(), cx);
+            shell
         })
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn application() -> gpui::Application {
+    gpui_platform::application()
+}
+
+/// The browser draws the characters that the app's font doesn't have, if GPUI lets it.
+#[cfg(target_family = "wasm")]
+fn application() -> gpui::Application {
+    use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
+
+    gpui::Application::with_platform(std::rc::Rc::new(
+        WebPlatform::new_with_backend_and_font_fallback(
+            true,
+            WebBackendPreference::Auto,
+            CanvasFontFallback::EmojiAndCjk,
+        ),
+    ))
 }
 
 /// As the original's desktop app opens a window. Phones and browsers choose the size themselves.
