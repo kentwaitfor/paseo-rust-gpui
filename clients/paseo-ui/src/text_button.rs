@@ -39,6 +39,7 @@ pub struct TextButton {
     color: Option<Color>,
     is_disabled: bool,
     is_running: bool,
+    shows_label: bool,
 }
 
 impl TextButton {
@@ -51,6 +52,15 @@ impl TextButton {
             color: None,
             is_disabled: false,
             is_running: false,
+            shows_label: true,
+        }
+    }
+
+    /// Only the icon is to see. A screen reader says the label.
+    pub fn of_icon(name: Name, label: impl Into<SharedString>, icon: Icon) -> Self {
+        Self {
+            shows_label: false,
+            ..Self::new(name, label, Look::Bare).icon(icon)
         }
     }
 
@@ -90,6 +100,7 @@ impl TextButton {
             color,
             is_disabled,
             is_running,
+            shows_label,
         } = self;
         let is_disabled = is_disabled || is_running;
         let theme = cx.theme();
@@ -119,9 +130,10 @@ impl TextButton {
             .role(Role::Button)
             .aria_label(label.clone())
             .h(form::height(sizing))
-            .px(match sizing {
-                Sizing::Pointer => px(16.),
-                Sizing::Touch => px(24.),
+            .map(|button| match sizing {
+                _ if !shows_label => button.w(form::height(sizing)),
+                Sizing::Pointer => button.px(px(16.)),
+                Sizing::Touch => button.px(px(24.)),
             })
             .flex()
             .items_center()
@@ -153,7 +165,7 @@ impl TextButton {
                 (false, Some(icon)) => button.child(icon.draw(glyph, sizing).text_color(front)),
                 (false, None) => button,
             })
-            .child(label);
+            .children(shows_label.then_some(label));
         Control::new(name, button, Ring::Around(radius::FULL)).inert(is_disabled)
     }
 }
