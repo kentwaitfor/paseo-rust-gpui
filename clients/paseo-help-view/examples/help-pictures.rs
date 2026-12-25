@@ -10,7 +10,9 @@ use gpui::prelude::*;
 use gpui::{Context, Task, Window, point, px, size};
 use paseo_help_view::{Diagnostics, HelpButton, HostVersion, Stage, Version, names};
 use paseo_ui::driver::{Step, picture_after};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{Menus, Shell};
+use paseo_ui::storage::storage;
 use paseo_ui::theme::{Preference, ThemeName};
 use paseo_ui::window_buttons::WindowButtons;
 
@@ -36,16 +38,32 @@ fn main() {
         ("collecting", Look::Collecting),
         ("report", Look::Report),
     ];
-    for (wide, area) in [("wide", (1200., 800.)), ("phone", (390., 844.))] {
+    for (wide, area) in [
+        ("wide", (1200., 800.)),
+        ("phone", (390., 844.)),
+        // For a finger, with a narrow sidebar.
+        ("tablet", (1280., 800.)),
+    ] {
         for theme in [ThemeName::Light, ThemeName::Dark] {
             for (state, look) in looks {
                 let file = folder.join(format!("{wide}-{theme:?}-{state}.png").to_lowercase());
                 let has_sheet = matches!(look, Look::Collecting | Look::Report);
                 let shell = move |window: &mut Window, cx: &mut Context<Shell>| {
+                    if wide == "tablet" {
+                        cx.set_global(Pointer::Finger);
+                        let kept = r#"{"version":17,"state":{"sidebarWidth":200}}"#;
+                        storage(cx).write("panel-state", kept);
+                    }
                     let mut shell = Shell::new(window, cx);
+                    shell.show_usage(wide != "tablet", cx);
                     shell.set_window_buttons(WindowButtons::Outside, cx);
                     shell.start(cx);
-                    let [help, more] = [HelpButton::in_footer, HelpButton::on_phone].map(|new| {
+                    let kinds = [
+                        HelpButton::in_footer,
+                        HelpButton::in_full_footer,
+                        HelpButton::on_phone,
+                    ];
+                    let [help, rest, more] = kinds.map(|new| {
                         cx.new(|cx| {
                             let mut button = new(cx);
                             let host = HostVersion {
@@ -59,6 +77,7 @@ fn main() {
                     });
                     let menus = Menus {
                         help: Some(help.into()),
+                        rest: Some(HelpButton::rest_of_footer(&rest)),
                         more: Some(more.into()),
                     };
                     shell.show_menus(menus, cx);
@@ -83,7 +102,12 @@ fn main() {
                     steps.extend(click(34., 36.));
                 }
                 match look {
+                    Look::More if wide == "tablet" => steps.extend(click(125., 772.)),
                     Look::More => steps.extend(click(120., 808.)),
+                    Look::Menu if wide == "tablet" => {
+                        steps.extend(click(125., 772.));
+                        steps.extend(click(128., 715.));
+                    }
                     Look::Menu if wide == "phone" => {
                         steps.extend(click(120., 808.));
                         steps.extend(click(195., 813.));

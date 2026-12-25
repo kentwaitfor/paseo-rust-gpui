@@ -125,7 +125,7 @@ impl Listing {
     }
 }
 
-fn with_fonts<T>(style: &Style, window: &Window, work: impl FnOnce(&Fonts) -> T) -> T {
+pub(super) fn with_fonts<T>(style: &Style, window: &Window, work: impl FnOnce(&Fonts) -> T) -> T {
     work(&Fonts {
         system: window.text_system(),
         ui: &style.choices.ui,
@@ -264,6 +264,7 @@ impl Element for Lines {
             scrolls: &[],
             selected: self.listing.read(cx).selected(cx),
             marking: self.style.selected_plainly,
+            found: None,
             hovered: None,
             figures: &[],
             pictures: &Pictures::new(),

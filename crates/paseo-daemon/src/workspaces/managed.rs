@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use paseo_core::workspaces::{Managed, Wishes, Workspace, Workspaces};
 
 use super::{Directory, Entry, OpenError, real_path};
+use crate::adapters::files::certain_path;
 
 /// What became of a folder that was made for a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,14 +124,19 @@ impl Directory {
 }
 
 /// Whether an active workspace works in a folder or has it as its worktree, apart from those that are
-/// `leaving`.
+/// `leaving`. Each of them can be known by another path, through a link. If it is not certain where one leads, the
+/// folder counts as used, because it may be deleted otherwise.
 pub(super) fn is_used(known: &Workspaces, folder: &Path, leaving: &[String]) -> bool {
-    let is_in = |path: &str| {
-        Path::new(path).starts_with(folder) || Path::new(&real_path(path)).starts_with(folder)
+    let mut others = known
+        .workspaces
+        .iter()
+        .filter(|one| one.archived_at.is_none() && !leaving.contains(&one.workspace_id));
+    let Some(real) = certain_path(folder) else {
+        return others.next().is_some();
     };
-    known.workspaces.iter().any(|one| {
-        one.archived_at.is_none()
-            && !leaving.contains(&one.workspace_id)
-            && (is_in(&one.cwd) || one.worktree_root.as_deref().is_some_and(is_in))
-    })
+    let is_in = |path: &str| {
+        let path = Path::new(path);
+        path.starts_with(folder) || certain_path(path).is_none_or(|path| path.starts_with(&real))
+    };
+    others.any(|one| is_in(&one.cwd) || one.worktree_root.as_deref().is_some_and(is_in))
 }

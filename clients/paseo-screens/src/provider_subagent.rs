@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Window, div};
-use paseo_chat_view::{ChatEvent, ChatView, Feed};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Forks};
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::subagents::SubagentKey;
 use paseo_protocol::{
@@ -28,14 +28,14 @@ impl Screens {
         let open = self.tabs.values().flat_map(|tabs| tabs.open());
         open.filter_map(|open| match open {
             Subject::Subagent(key) => Some(key),
-            Subject::Agent(_) | Subject::Terminal(_) => None,
+            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
         })
     }
 
     fn shown_subagent(&self) -> Option<SubagentKey> {
         match self.shown_tab()? {
             Subject::Subagent(key) => Some(key.clone()),
-            Subject::Agent(_) | Subject::Terminal(_) => None,
+            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
         }
     }
 
@@ -68,7 +68,8 @@ impl Screens {
             });
             return;
         }
-        let (clock, album) = (self.clock.clone(), self.album.clone());
+        let clock = self.clock.clone();
+        let album = self.album.clone();
         let view = cx.new(|cx| {
             let mut view = ChatView::new(feed, album, move |cx| clock(cx), cx);
             view.set_bar(has_children, cx);
@@ -82,7 +83,14 @@ impl Screens {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 // There is no view of a file yet. The rest is only for the chats of agents.
-                ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } | ChatEvent::Rewind { .. } => {}
+                ChatEvent::OpenFile(_)
+                | ChatEvent::Answer { .. }
+                | ChatEvent::LoadEnd
+                | ChatEvent::Rewind { .. }
+                | ChatEvent::Fork { .. }
+                | ChatEvent::Search { .. }
+                | ChatEvent::ListPrompts(_)
+                | ChatEvent::Jump(_) => {}
                 ChatEvent::OpenPage(url) => cx.open_url(url),
             },
         )
@@ -109,6 +117,8 @@ impl Screens {
             waits_for_permission: false,
             approvals: Vec::new(),
             known: self.known(folder.or_else(starter)),
+            has_outline: false,
+            forks: Forks::Nowhere,
             rewinds: Rc::default(),
         }
     }

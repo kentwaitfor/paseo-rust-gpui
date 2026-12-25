@@ -17,14 +17,16 @@ pub(crate) fn follow(
     cx: &mut App,
 ) {
     let footer = cx.new(HelpButton::in_footer);
+    let rest = cx.new(HelpButton::in_full_footer);
     let phone = cx.new(HelpButton::on_phone);
     let menus = Menus {
         help: Some(footer.clone().into()),
+        rest: Some(HelpButton::rest_of_footer(&rest)),
         more: Some(phone.clone().into()),
     };
     shell.update(cx, |shell, cx| shell.show_menus(menus, cx));
 
-    for button in [footer, phone] {
+    for button in [footer, rest, phone] {
         hear(shell.downgrade(), &button, daemons.clone(), window, cx);
         show_hosts(&button, daemons, cx);
         show_usage(&button, choices, cx);
@@ -75,8 +77,11 @@ fn hear(
             Wish::AddProject => {
                 let _ = shell.update(cx, |_, cx| cx.emit(Asked::AddProject));
             }
+            Wish::Settings => {
+                let _ = shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
+            }
             // There is nothing yet that could open.
-            Wish::Shortcuts | Wish::Usage | Wish::Archived | Wish::Schedules => {}
+            Wish::Shortcuts | Wish::Hosts | Wish::Usage | Wish::Archived | Wish::Schedules => {}
         })
         .detach();
 }

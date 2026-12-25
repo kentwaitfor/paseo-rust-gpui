@@ -47,7 +47,7 @@ async fn commit(
         };
         git::commit(&folder, &message, all).await
     };
-    let error = act(daemon, &request.cwd, work).await.err();
+    let error = act(daemon, &request.cwd, outbox.looker(), work).await.err();
     CheckoutCommitResponse {
         r#type: Default::default(),
         payload: CheckoutCommitResponsePayload {

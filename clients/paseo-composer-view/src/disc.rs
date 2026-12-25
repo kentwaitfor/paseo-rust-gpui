@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Role, Stateful, div, px};
-use paseo_composer::{Button, Situation};
+use paseo_composer::{Button, SendKey, Situation};
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
@@ -41,8 +41,8 @@ fn disc(
 }
 
 /// Its tooltip comes at once.
-fn control(name: Name, disc: Stateful<Div>, tip: &'static str, key: &'static str) -> Control {
-    let tooltip = Tooltip::new(tip, Side::Top).shortcut(Shortcut::alone(key));
+fn control(name: Name, disc: Stateful<Div>, tip: &'static str, keys: Shortcut) -> Control {
+    let tooltip = Tooltip::new(tip, Side::Top).shortcut(keys);
     Control::new(name, disc, Ring::Around(radius::FULL)).tooltip(tooltip.at_once())
 }
 
@@ -78,7 +78,11 @@ pub(crate) fn draw(
     };
     let disc = disc(names::SEND, label, shade(colors.accent), content, sizes)
         .when(!is_disabled, |disc| disc.active(|disc| disc.opacity(0.7)));
-    control(names::SEND, disc, situation.short_label(), "⏎")
+    let keys = match situation.key {
+        SendKey::Return => Shortcut::alone("⏎"),
+        SendKey::WithCommand => Shortcut::same("⏎"),
+    };
+    control(names::SEND, disc, situation.short_label(), keys)
         .inert(is_disabled)
         .on_click(press)
 }
@@ -120,7 +124,7 @@ fn stop(is_connected: bool, is_stopping: bool, press: Press, sizes: Sizes, cx: &
     )
     .when(is_connected, |disc| disc.active(|disc| disc.opacity(0.7)))
     .min_w(px(0.));
-    control(names::STOP, disc, "Interrupt", "Esc")
+    control(names::STOP, disc, "Interrupt", Shortcut::alone("Esc"))
         .inert(!is_connected)
         .on_click(press)
 }

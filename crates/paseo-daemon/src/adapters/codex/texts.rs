@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use paseo_core::timeline::{Item, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 
+use super::questions;
+
 #[derive(Default)]
 pub struct Texts {
     /// The text of each message and thought that arrived in pieces.
@@ -48,6 +50,9 @@ impl Texts {
         let id = item["id"].as_str()?;
         match item["type"].as_str()? {
             "agentMessage" => {
+                if let Some(asks) = questions::row(item) {
+                    return Some(Some(asks));
+                }
                 let whole = item["text"].as_str().unwrap_or_default();
                 let streamed = self.streamed.remove(id).unwrap_or_default();
                 let streamed = Some(&*streamed).filter(|text| !text.trim().is_empty());

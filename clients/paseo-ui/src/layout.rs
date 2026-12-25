@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use crate::footer::Footer;
+
 /// A narrower window has no room for sidebars, so they cover the main area.
 pub const COMPACT_BELOW: f32 = 600.;
 /// How wide the sidebar can be.
@@ -301,6 +303,13 @@ pub struct Layout {
     pub center_corners: Corners,
     pub explorer_corners: Corners,
     pub toggle_owner: ToggleOwner,
+}
+
+impl Layout {
+    pub(crate) fn footer(&self, has_usage_row: bool) -> Footer {
+        let sidebar = &self.sidebar;
+        Footer::new(sidebar.footer_width, sidebar.footer_control, has_usage_row)
+    }
 }
 
 /// How wide the sidebar gets when somebody asks for this width.

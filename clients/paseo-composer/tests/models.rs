@@ -1,9 +1,10 @@
 //! Paseo's own cases for the list of models.
 
 use paseo_composer::models::{
-    Active, Focus, Fold, Item, List, Models, Move, Offer, Outcome, Pane, Provider, Row, Stack,
-    StackState, State,
+    Active, Entry, Focus, Fold, Heading, Item, List, Models, Move, Offer, Outcome, Pane, Place,
+    Provider, Row, Stack, StackState, State,
 };
+use paseo_composer::profiles::{Look, Profile};
 
 fn provider(id: &str, label: &str, models: &[&str], older: &[&str]) -> Provider {
     let row = |model: &&str, is_older| Row {
@@ -69,6 +70,8 @@ fn offer(providers: Vec<Provider>, provider: &str, model: &str) -> Offer {
         providers,
         provider: provider.into(),
         model: model.into(),
+        profiles: None,
+        can_edit_profiles: true,
     }
 }
 
@@ -85,24 +88,42 @@ fn searched(offer: &Offer, text: &str) -> List {
 
 fn opened(offer: &Offer, provider: &str) -> List {
     let mut state = State::new(offer);
-    state.open(provider);
+    state.open(at(provider));
     state.list(offer)
 }
 
 fn models(list: &List) -> Vec<&str> {
     let models = list.pane.items().iter().filter_map(|item| match item {
         Item::Model { row, .. } => Some(&*row.model),
-        Item::Fold { .. } => None,
+        _ => None,
     });
     models.collect()
 }
 
-fn active(list: &List) -> Option<String> {
-    let item = &list.pane.items()[list.active?];
-    Some(match item.key() {
+fn at(provider: &str) -> Place {
+    Place::Provider(provider.into())
+}
+
+fn rail(list: &List) -> Vec<String> {
+    let entries = list.rail.iter().map(|entry| match entry {
+        Entry::Profiles => "profiles".into(),
+        Entry::Provider(one) if one.begins_failed => format!("- {}", one.id),
+        Entry::Provider(one) => one.id.clone(),
+    });
+    entries.collect()
+}
+
+fn key(item: &Item) -> String {
+    match item.key() {
         Active::Model { provider, model } => format!("{provider}:{model}"),
         Active::Fold(provider) => format!("fold:{provider}"),
-    })
+        Active::Profile(id) => format!("profile:{id}"),
+        Active::CreateProfile => "create".into(),
+    }
+}
+
+fn active(list: &List) -> Option<String> {
+    Some(key(&list.pane.items()[list.active?]))
 }
 
 #[track_caller]
@@ -122,19 +143,10 @@ fn it_is_as_high_as_all_rows_but_not_with_a_rail() {
 #[test]
 fn providers_that_failed_are_at_the_end_of_the_rail() {
     let list = State::new(&all()).list(&all());
-    let rail: Vec<_> = list
-        .rail
-        .iter()
-        .map(|railed| (&*railed.id, railed.begins_failed))
-        .collect();
-    let expected = [
-        ("claude", false),
-        ("codex", false),
-        ("opencode", false),
-        ("pi", false),
-        ("copilot", true),
-    ];
-    assert_eq!(rail, expected);
+    assert_eq!(
+        rail(&list),
+        ["claude", "codex", "opencode", "pi", "- copilot"]
+    );
     let one = offer(vec![claude()], "claude", "");
     assert!(State::new(&one).list(&one).rail.is_empty());
 }
@@ -147,7 +159,7 @@ fn it_opens_where_the_chosen_model_is() {
     // Without one it opens with the first provider that is ready.
     let none = offer(vec![copilot(), opencode(), codex()], "", "");
     let list = State::new(&none).list(&none);
-    assert_eq!(list.rail[list.open].id, "codex");
+    assert_eq!(rail(&list)[list.open], "codex");
 }
 
 #[test]
@@ -194,16 +206,21 @@ fn picked_models_are_before_all_others() {
     assert_eq!(list.pane.items().last(), Some(&fold));
 }
 
+fn loading() -> Pane {
+    Pane::Loading {
+        label: "OpenCode".into(),
+        profiles: Vec::new(),
+    }
+}
+
 #[test]
 fn a_provider_without_models_says_why() {
-    assert_eq!(
-        opened(&all(), "opencode").pane,
-        Pane::Loading("OpenCode".into())
-    );
+    assert_eq!(opened(&all(), "opencode").pane, loading());
     let failed = Pane::Failed {
         label: "Copilot".into(),
         provider: "copilot".into(),
         why: "Not signed in".into(),
+        profiles: Vec::new(),
     };
     assert_eq!(opened(&all(), "copilot").pane, failed);
 }
@@ -211,7 +228,7 @@ fn a_provider_without_models_says_why() {
 #[test]
 fn it_goes_to_the_first_provider_if_the_open_one_is_gone() {
     let mut state = State::new(&all());
-    state.open("pi");
+    state.open(at("pi"));
     let list = state.list(&offer(vec![claude(), codex()], "claude", ""));
     assert_eq!(list.open, 0);
     assert_eq!(models(&list), CURRENT);
@@ -225,7 +242,7 @@ fn a_search_goes_through_all_providers_and_folds() {
     assert_eq!(active(&list).as_deref(), Some("codex:gpt-5.4"));
     let fold = |search| match &searched(&all, search).pane.items()[0] {
         Item::Model { fold, .. } => *fold,
-        Item::Fold { .. } => panic!("a search has none"),
+        _ => panic!("a search has only models here"),
     };
     assert_eq!(fold("older-1"), Some(Fold::Older));
     assert_eq!(fold("gemini"), Some(Fold::All));
@@ -292,14 +309,14 @@ fn left_and_right_go_to_the_rail_and_back() {
     assert_eq!((list.focus, list.active), (Focus::Rail, None));
     moves(&mut state, &all, Move::Down);
     let list = state.list(&all);
-    assert_eq!(list.rail[list.open].id, "codex");
+    assert_eq!(rail(&list)[list.open], "codex");
     moves(&mut state, &all, Move::Right);
     assert_eq!(active(&state.list(&all)).as_deref(), Some("codex:gpt-5.4"));
     moves(&mut state, &all, Move::Left);
     moves(&mut state, &all, Move::Return);
     assert_eq!(state.list(&all).focus, Focus::List);
 
-    state.open("copilot");
+    state.open(at("copilot"));
     moves(&mut state, &all, Move::Left);
     assert_eq!(state.press(&all, Move::Right), Outcome::NotHeard);
 }
@@ -320,10 +337,6 @@ fn stacked(state: &StackState) -> Stack {
 }
 
 fn keys(stack: &Stack) -> Vec<String> {
-    let key = |item: &Item| match item.key() {
-        Active::Model { provider, model } => format!("{provider}:{model}"),
-        Active::Fold(provider) => format!("fold:{provider}"),
-    };
     stack.items().iter().map(key).collect()
 }
 
@@ -381,8 +394,7 @@ fn one_provider_of_a_stack_is_open_at_most() {
 fn a_stack_shows_why_a_provider_has_no_models() {
     let mut state = StackState::new(&all());
     state.toggle("opencode");
-    let loading = Pane::Loading("OpenCode".into());
-    assert_eq!(stacked(&state).pane, Some(loading));
+    assert_eq!(stacked(&state).pane, Some(loading()));
     state.toggle("copilot");
     let pane = stacked(&state).pane;
     assert!(matches!(pane, Some(Pane::Failed { why, .. }) if why == "Not signed in"));
@@ -458,4 +470,146 @@ fn the_keys_go_through_a_stack() {
         model: models_of(&stacked(&state))[0].clone(),
     };
     assert_eq!(state.press(&all, false, Move::Return), first);
+}
+
+fn with_profiles(offer: Offer) -> Offer {
+    let profile = |id: &str, provider: &str, model: &str, name: &str| Profile {
+        id: id.into(),
+        provider: provider.into(),
+        model: model.into(),
+        name: name.into(),
+        summary: format!("{provider} · {model}"),
+        look: Look::default(),
+    };
+    let profiles = vec![
+        profile("deep-review", "claude", "opus-5.5", "Deep review"),
+        profile("quick", "codex", "", "Quick fixes"),
+    ];
+    Offer {
+        profiles: Some(profiles),
+        ..offer
+    }
+}
+
+fn without_profiles(offer: Offer) -> Offer {
+    Offer {
+        profiles: Some(Vec::new()),
+        ..offer
+    }
+}
+
+fn shown(pane: &Pane) -> Vec<String> {
+    pane.items().iter().map(key).collect()
+}
+
+#[test]
+fn profiles_are_first_in_the_rail() {
+    let offer = with_profiles(all());
+    let mut state = State::new(&offer);
+    let list = state.list(&offer);
+    let expected = ["profiles", "claude", "codex", "opencode", "pi", "- copilot"];
+    assert_eq!(
+        (rail(&list), list.open),
+        (expected.map(Into::into).into(), 1)
+    );
+    state.open(Place::Profiles);
+    let pane = state.list(&offer).pane;
+    assert_eq!(shown(&pane), ["profile:deep-review", "profile:quick"]);
+    assert_eq!((pane.title(), pane.headings()), (Some("Profiles"), vec![]));
+    let applied = Outcome::Applied("deep-review".into());
+    assert_eq!(state.press(&offer, Move::Return), applied);
+
+    let offer = without_profiles(all());
+    assert_eq!(shown(&state.list(&offer).pane), ["create"]);
+    assert_eq!(state.press(&offer, Move::Return), Outcome::CreateProfile);
+}
+
+#[test]
+fn it_opens_with_the_profiles_if_nothing_is_chosen() {
+    let none = || offer(vec![copilot(), codex()], "", "");
+    let place = |offer: &Offer| {
+        let list = State::new(offer).list(offer);
+        rail(&list)[list.open].clone()
+    };
+    assert_eq!(place(&with_profiles(none())), "profiles");
+    assert_eq!(place(&without_profiles(none())), "codex");
+}
+
+#[test]
+fn profiles_are_above_the_models_of_the_only_provider() {
+    let one = |provider| with_profiles(offer(vec![provider], "codex", "gpt-5.4-mini"));
+    let pane = |provider| {
+        let offer = one(provider);
+        State::new(&offer).list(&offer)
+    };
+    let list = pane(codex());
+    let expected = [
+        "profile:deep-review",
+        "profile:quick",
+        "codex:gpt-5.4",
+        "codex:gpt-5.4-mini",
+    ];
+    assert_eq!(shown(&list.pane), expected);
+    assert_eq!(active(&list).as_deref(), Some("codex:gpt-5.4-mini"));
+    let headings = |label: &str| {
+        let models = Heading::Models(Some(label.into()));
+        vec![(0, Heading::Profiles), (2, models)]
+    };
+    assert_eq!(list.pane.headings(), headings("Codex"));
+    assert_eq!(list.pane.title(), None);
+    // They stay of use when the provider has no models.
+    for (provider, label) in [(opencode(), "OpenCode"), (copilot(), "Copilot")] {
+        let list = pane(provider);
+        assert_eq!(shown(&list.pane), expected[..2]);
+        assert_eq!(active(&list).as_deref(), Some("profile:deep-review"));
+        assert_eq!(list.pane.headings(), headings(label));
+    }
+    assert_eq!(one(codex()).height(), 96 + 6 * 36);
+}
+
+#[test]
+fn without_profiles_the_only_provider_offers_to_create_one() {
+    let one = without_profiles(offer(vec![codex()], "codex", ""));
+    let pane = State::new(&one).list(&one).pane;
+    let expected = ["codex:gpt-5.4", "codex:gpt-5.4-mini", "create"];
+    assert_eq!(shown(&pane), expected);
+    assert_eq!((pane.title(), pane.headings()), (Some("Codex"), vec![]));
+    let one = without_profiles(offer(vec![pi()], "pi", ""));
+    assert_eq!(one.height(), 96 + 6 * 36);
+}
+
+#[test]
+fn a_search_finds_profiles_first() {
+    let all = with_profiles(all());
+    let list = searched(&all, "opus-5.5");
+    let expected = ["profile:deep-review", "claude:opus-5.5"];
+    assert_eq!(shown(&list.pane)[..2], expected);
+    assert_eq!(active(&list).as_deref(), Some("profile:deep-review"));
+    let headings = [(0, Heading::Profiles), (1, Heading::Models(None))];
+    assert_eq!(
+        (list.pane.title(), list.pane.headings()),
+        (None, headings.clone().into())
+    );
+    let only = searched(&all, "quick fixes").pane;
+    assert_eq!(only.headings(), headings[..1]);
+    assert_eq!(searched(&all, "gemini").pane.headings(), []);
+    // The same in a narrow window.
+    let mut state = StackState::new(&all);
+    state.search("quick fixes");
+    let applied = Outcome::Applied("quick".into());
+    assert_eq!(state.press(&all, true, Move::Return), applied);
+}
+
+#[test]
+fn a_model_knows_its_profiles() {
+    let all = with_profiles(all());
+    let profiles = |provider: Provider| {
+        let Models::Ready(rows) = provider.models else {
+            panic!("they are there");
+        };
+        let of = all.profiles_of(&rows[0]);
+        of.into_iter().map(|one| one.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(profiles(claude()), ["deep-review"]);
+    assert!(profiles(codex()).is_empty());
 }
