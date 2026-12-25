@@ -17,7 +17,6 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 paseo-content = { path = "../paseo-content" }
 paseo-highlight = { path = "../../crates/paseo-highlight" }
 paseo-search = { path = "../paseo-search" }
-paseo-shortcuts = { path = "../paseo-shortcuts" }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The version that GPUI reads pictures with.
 image = { version = "0.25", default-features = false }
