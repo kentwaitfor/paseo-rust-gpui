@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, Stateful, Subscription, Task, Window, div, point, px,
+    Pixels, Role, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -411,14 +411,7 @@ pub(crate) fn tooltip(name: Name, most: Pixels, theme: &Theme) -> Stateful<Div> 
         .border_1()
         .border_color(theme.colors.border_accent)
         .bg(theme.colors.popover)
-        .shadow(vec![gpui::BoxShadow {
-            color: shadow.color.into(),
-            offset: point(px(0.), shadow.drop),
-            // GPUI's is how far half of it reaches, and that of a browser is twice as much.
-            blur_radius: shadow.blur / 2.,
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(vec![shadow.cast()])
 }
 
 pub(crate) fn faded(tooltip: Stateful<Div>, is_leaving: bool) -> impl IntoElement {
