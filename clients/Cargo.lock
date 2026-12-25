@@ -3985,6 +3985,7 @@ dependencies = [
  "gpui_platform_web",
  "jiff",
  "paseo-client",
+ "paseo-composer",
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",

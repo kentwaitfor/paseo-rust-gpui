@@ -5,6 +5,7 @@ mod daemon;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
+mod profiles;
 mod project_config;
 mod settings;
 mod setup;

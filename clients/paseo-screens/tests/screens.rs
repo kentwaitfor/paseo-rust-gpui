@@ -20,6 +20,7 @@ use paseo_client::directory::{
 use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
@@ -27,7 +28,7 @@ use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse,
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, AgentProfile,
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SubscribeTerminalRequest,
     TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
@@ -62,6 +63,8 @@ mod outline;
 mod pictures;
 #[path = "screens/settings.rs"]
 mod settings;
+#[path = "screens/profiles.rs"]
+mod profiles;
 #[path = "screens/rewind.rs"]
 mod rewind;
 #[path = "screens/subagents.rs"]
@@ -83,6 +86,8 @@ struct Asked {
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
+    /// What the last new profile is made of.
+    profile: RefCell<Option<AgentProfile>>,
     /// The commands of all agents, or why there are none.
     commands: RefCell<Result<Vec<String>, String>>,
     /// Who asked for them.
@@ -102,6 +107,7 @@ impl Default for Asked {
             terminals: Heard::default(),
             is_broken: Cell::default(),
             notice: Cell::default(),
+            profile: RefCell::default(),
             commands: RefCell::new(Ok(vec![])),
             asked_commands: RefCell::default(),
             is_slow: Cell::default(),
@@ -487,6 +493,21 @@ impl Daemon for Asked {
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
     }
+
+    fn new_profile_id(&self) -> String {
+        "new".into()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        self.note(format!("add profile {}", profile.id));
+        self.profile.replace(Some(profile));
+        self.answer(true)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        self.note(format!("remove profile {id}"));
+        self.answer(true)
+    }
 }
 
 struct App {
@@ -552,6 +573,7 @@ impl App {
                 creates_folders: true,
             },
             switches_providers: true,
+            keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
         });

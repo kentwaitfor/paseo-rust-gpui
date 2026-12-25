@@ -324,6 +324,11 @@ impl Form {
                 last.change(&provider).choose(&key, &value);
                 self.options.edit(key, value);
             }
+            Choice::Several(all) => {
+                for one in all {
+                    self.choose(known, last, one);
+                }
+            }
         }
     }
 
