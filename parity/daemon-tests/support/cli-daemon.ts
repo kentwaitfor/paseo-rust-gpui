@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
-import { withoutProviders } from "../../src/programs.ts";
+import { refuseRealOnes } from "../../src/programs.ts";
 import { claudeEnv, startModel } from "../stand-ins.mjs";
-import { CLI, withoutPaseo } from "./cli.ts";
+import { PASEO, withoutPaseo } from "./cli.ts";
 import { DaemonClient } from "./daemon-client.ts";
 import { claudeProgram, daemonUnderTest } from "./daemon-program.ts";
 
@@ -76,7 +76,7 @@ export async function startTestDaemon(options: StartOptions = {}): Promise<TestD
   const env = {
     ...withoutPaseo(options.baseEnv ?? process.env),
     ...agents?.env,
-    PATH: [...(agents?.programs ?? []), withoutProviders(process.env.PATH ?? "")].join(path.delimiter),
+    PATH: [...(agents?.programs ?? []), process.env.PATH].join(path.delimiter),
     ...SPEECH_AND_RELAY_OFF,
     PASEO_HOME: paseoHome,
     PASEO_LISTEN: `127.0.0.1:${options.port ?? 0}`,
@@ -84,6 +84,7 @@ export async function startTestDaemon(options: StartOptions = {}): Promise<TestD
     ...options.env,
     HOME: paseoHome,
   };
+  refuseRealOnes(env);
   const program = spawn(command, args.map((arg) => path.resolve(cwd, arg)), {
     cwd: options.cwd,
     env,
@@ -156,11 +157,11 @@ export function runPaseoCli(
 ): Promise<CliResult> {
   const timeout = options.timeout ?? 60_000;
   return new Promise((resolve, reject) => {
-    const program = spawn(process.execPath, [CLI, ...args], {
+    const program = spawn(process.execPath, [...PASEO, ...args], {
       cwd: options.cwd ?? daemon.workDir,
       env: {
         ...withoutPaseo(process.env),
-        PATH: withoutProviders(process.env.PATH ?? ""),
+        PATH: process.env.PATH,
         ...SPEECH_AND_RELAY_OFF,
         PASEO_HOME: daemon.paseoHome,
         ...options.env,

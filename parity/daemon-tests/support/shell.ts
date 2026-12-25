@@ -3,8 +3,7 @@ import { execFile } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { withoutProviders } from "../../src/programs.ts";
-import { CLI, withoutPaseo } from "./cli.ts";
+import { PASEO, withoutPaseo } from "./cli.ts";
 
 interface Output {
   exitCode: number;
@@ -19,7 +18,7 @@ export function $(pieces: TemplateStringsArray, ...values: unknown[]): { nothrow
   const env = {
     ...withoutPaseo(process.env),
     HOME: home,
-    PATH: [programs, withoutProviders(process.env.PATH ?? "")].join(path.delimiter),
+    PATH: [programs, process.env.PATH].join(path.delimiter),
   };
   const output = new Promise<Output>((resolve) => {
     execFile("/bin/sh", ["-c", command], { env, timeout: 60_000 }, (error, stdout, stderr) => {
@@ -41,7 +40,7 @@ function folders(): { home: string; programs: string } {
   const root = mkdtempSync(path.join(tmpdir(), "paseo-test-shell-"));
   process.once("exit", () => rmSync(root, { recursive: true, force: true }));
   const npx = path.join(root, "npx");
-  writeFileSync(npx, `#!/bin/sh\n[ "$1" = paseo ] || exit 127\nshift\nexec '${process.execPath}' '${CLI}' "$@"\n`);
+  writeFileSync(npx, `#!/bin/sh\n[ "$1" = paseo ] || exit 127\nshift\nexec '${process.execPath}' '${PASEO.join("' '")}' "$@"\n`);
   chmodSync(npx, 0o755);
   made = { home: root, programs: root };
   return made;
