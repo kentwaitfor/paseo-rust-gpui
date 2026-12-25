@@ -334,7 +334,7 @@ impl Selection {
                 letter,
                 is_after,
             } => (text, letter, is_after),
-            Closest::Picture { origin, is_after } => {
+            Closest::Object { origin, is_after } => {
                 let end = Spot { at: 1, ..origin };
                 let spots = match (unit, is_after) {
                     (Unit::Letter, false) => origin..origin,

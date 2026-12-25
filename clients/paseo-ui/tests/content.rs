@@ -482,6 +482,91 @@ fn a_wide_table_moves_sideways_only() {
 }
 
 #[test]
+fn a_formula_is_copied_as_it_was_written() {
+    let mut person = Person::reads(&["One $a^2 + b$ two\n\n$$\n\\frac{1}{2}\n$$\n\nThree"]);
+    person.selects("One", "two");
+    assert_eq!(person.copies().as_deref(), Some("One $a^2 + b$"));
+    person.selects("two", "Three");
+    assert_eq!(
+        person.copies().as_deref(),
+        Some("two\n\n$$\n\\frac{1}{2}\n$$")
+    );
+}
+
+#[test]
+fn a_formula_with_a_mistake_is_shown_as_it_was_written() {
+    let mut person = Person::reads(&["One $\\frac{1}{$ two\n\n$$\n\\left( x\n$$"]);
+    person.find("\\frac{1}{");
+    person.find("\\left( x");
+}
+
+#[test]
+fn a_formula_in_the_middle_of_a_text_has_its_own_line() {
+    let mut person = Person::reads(&["One $$x$$ two $y$ three"]);
+    let [one, two, three] = ["One", "two", "three"].map(|said| person.find(said));
+    assert!(two.y > one.y + px(40.), "{one:?} {two:?}");
+    assert_eq!((two.x, two.y), (one.x, three.y));
+}
+
+#[test]
+fn a_wide_formula_moves_sideways() {
+    let formula = format!("$$\n{}x\n$$", "abc + ".repeat(40));
+    let mut person = Person::reads(&[&formula]);
+    let place = point(px(20.), px(20.));
+    person.moves(place, None);
+    person.does(PlatformInput::Scroll(ScrollEvent {
+        position: place,
+        delta: ScrollDelta::Pixels(point(px(-50.), px(0.))),
+        ..ScrollEvent::default()
+    }));
+    let text = person.texts[0].clone();
+    let moved = person.driver.update(|_, cx| text.read(cx).scrolled(0));
+    assert_eq!(moved, 50.);
+}
+
+#[test]
+fn formulas_that_nobody_would_write_do_no_harm() {
+    let deep = format!("{}x{}", "{".repeat(3000), "}".repeat(3000));
+    let roots = format!("{}x{}", "\\sqrt{".repeat(300), "}".repeat(300));
+    let unknown = "\\what ".repeat(200);
+    let formulas = [
+        "",
+        " ",
+        "\\",
+        "\\\\",
+        "^",
+        "_^",
+        "{}",
+        "x^{}_{}",
+        "\\frac{}{}",
+        "\\sqrt[]{}",
+        "\\left. \\right.",
+        "\\def\\a{\\a\\a}\\a",
+        "\\rule{99999em}{99999em}",
+        "\\kern{-9999em}x",
+        "\\begin{matrix}\\end{matrix}",
+        "\\begin{array}{ccc}\\end{array}",
+        "\\color{nothing}x",
+        "\\tag{1}\\tag{2}",
+        "\\text{日本語 😀 é \\what}",
+        "日本語",
+        "\u{200b}",
+        "\\href{javascript:alert(1)}{x}",
+        "%",
+        "&",
+        "#1",
+        &deep,
+        &roots,
+        &unknown,
+    ];
+    for formula in formulas {
+        let text = format!("In ${formula}$ a line\n\n$$\n{formula}\n$$\n\nEnd");
+        let mut person = Person::reads(&[&text]);
+        person.find("End");
+    }
+}
+
+#[test]
 fn a_picture_is_waited_for_and_then_opens_when_it_is_pressed() {
     let mut person =
         Person::reads(&["One ![a](a.png) and ![b](<b c.png>) and [![a](a.png)](https://a.b) here"]);

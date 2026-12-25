@@ -10,11 +10,15 @@ use gpui::{Bounds, Hsla, Pixels, black, point, px, size};
 use paseo_content::markdown::Admonition;
 use paseo_content::markdown::copy::Spot;
 
-use super::blocks::{Block, Blocks, Bullet, Content, Copies, Figure, Group, Marker, Table, Text};
-use super::face::{Face, Fonts};
+use super::blocks::{
+    Block, Blocks, Bullet, Content, Copies, Equation, Figure, Group, InText, Marker, Table, Text,
+};
+use super::face::{Face, Fonts, Reach};
+use super::formula::Piece;
 use super::passage::{Line, ObjectKind, Passage};
 use super::style::{
-    CELL_PADDING, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER, TABLE_RADIUS, VIDEO_ASPECT,
+    CELL_PADDING, FORMULA_PADDING, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER, TABLE_RADIUS,
+    VIDEO_ASPECT,
 };
 
 /// In points, from the corner of the document.
@@ -48,7 +52,8 @@ pub(crate) struct Page {
     pub texts: Vec<Placed<SetText>>,
     pub checkboxes: Vec<Placed<Checkbox>>,
     pub pictures: Vec<Placed<PlacedPicture>>,
-    /// Tables that are wider than the page, by their number.
+    pub formulas: Vec<Placed<PlacedFormula>>,
+    /// Tables and formulas that are wider than the page, by their number.
     pub scrolled: Vec<Scrolled>,
     pub buttons: Vec<Button>,
 }
@@ -134,6 +139,16 @@ pub(crate) struct PlacedPicture {
     pub is_inline: bool,
 }
 
+/// A part of a formula.
+#[derive(Debug, Clone)]
+pub(crate) struct PlacedFormula {
+    pub piece: Rc<Piece>,
+    pub area: Area,
+    pub color: Hsla,
+    pub origin: Spot,
+    pub is_inline: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Scrolled {
     pub area: Area,
@@ -153,6 +168,7 @@ pub(crate) fn lay(blocks: &Blocks, width: f32, fonts: &Fonts) -> Page {
     let mut layer = Layer {
         fonts,
         figures: &blocks.figures,
+        formulas: &blocks.formulas,
         page: Page::default(),
         scrolled: None,
     };
@@ -177,10 +193,8 @@ pub(crate) enum Closest {
         letter: usize,
         is_after: bool,
     },
-    Picture {
-        origin: Spot,
-        is_after: bool,
-    },
+    /// A picture or a formula that is not in a text.
+    Object { origin: Spot, is_after: bool },
 }
 
 /// First how far up or down, and then how far to the side.
@@ -210,22 +224,30 @@ impl Page {
             .pictures
             .iter()
             .filter(|picture| !picture.item.is_inline);
-        let pictures = pictures.map(|Placed { item, scrolled }| {
-            let area = item.area;
-            let x = x + Self::scroll(scrolls, *scrolled);
+        let pictures =
+            pictures.map(|Placed { item, scrolled }| (item.area, item.origin, *scrolled));
+        let formulas = self
+            .formulas
+            .iter()
+            .filter(|formula| !formula.item.is_inline);
+        let formulas =
+            formulas.map(|Placed { item, scrolled }| (item.area, item.origin, *scrolled));
+        let objects = pictures.chain(formulas);
+        let objects = objects.map(|(area, origin, scrolled)| {
+            let x = x + Self::scroll(scrolls, scrolled);
             let bottom = area.y + area.height;
             let distance = (outside(y, area.y, bottom), outside(x, area.x, area.right()));
             let is_after = y >= bottom || y >= area.y && x > area.x + area.width / 2.;
-            (distance, item.origin, is_after)
+            (distance, origin, is_after)
         });
-        let picture = pictures.min_by(|a, b| compared(a.0, b.0));
-        match (letter, picture) {
+        let object = objects.min_by(|a, b| compared(a.0, b.0));
+        match (letter, object) {
             (Some((of_letter, _)), Some((distance, origin, is_after)))
                 if compared(distance, of_letter).is_lt() =>
             {
-                Some(Closest::Picture { origin, is_after })
+                Some(Closest::Object { origin, is_after })
             }
-            (None, Some((_, origin, is_after))) => Some(Closest::Picture { origin, is_after }),
+            (None, Some((_, origin, is_after))) => Some(Closest::Object { origin, is_after }),
             (letter, _) => letter.map(|(_, letter)| letter),
         }
     }
@@ -359,6 +381,7 @@ impl Flow {
 struct Layer<'f> {
     fonts: &'f Fonts<'f>,
     figures: &'f [Figure],
+    formulas: &'f [InText],
     page: Page,
     scrolled: Option<usize>,
 }
@@ -416,6 +439,10 @@ impl Layer<'_> {
                 self.picture(*figure, x, y, width);
                 flow.y += PICTURE_HEIGHT;
             }
+            Content::Formula(equation) => {
+                let y = flow.settle();
+                flow.y += self.equation(equation, x, y, width);
+            }
             // GPUI can't play it.
             Content::Video => {
                 let y = flow.settle();
@@ -465,6 +492,21 @@ impl Layer<'_> {
                     });
                     self.page.pictures.push(picture);
                 }
+                ObjectKind::Formula(at) => {
+                    let InText {
+                        piece,
+                        color,
+                        origin,
+                    } = self.formulas[at].clone();
+                    let formula = self.placed(PlacedFormula {
+                        piece,
+                        area,
+                        color,
+                        origin,
+                        is_inline: true,
+                    });
+                    self.page.formulas.push(formula);
+                }
             }
         }
         let space = f32::from(self.fonts.shape(" ", face).width);
@@ -477,6 +519,65 @@ impl Layer<'_> {
             is_marker: false,
         });
         self.page.texts.push(text);
+    }
+
+    /// Sets a formula in the middle, and tells how high it is. Whoever reads scrolls one that is too wide.
+    fn equation(&mut self, equation: &Equation, x: f32, y: f32, width: f32) -> f32 {
+        let width_of = |row: &[Rc<Piece>]| row.iter().map(|piece| piece.width).sum::<f32>();
+        let room = (width - 2. * FORMULA_PADDING).max(0.);
+        let widest = equation.rows.iter().map(|row| width_of(row));
+        let full = widest.fold(0., f32::max) + FORMULA_PADDING;
+        let outer_scrolled = self.scrolled;
+        if full > width + 0.01 && self.scrolled.is_none() {
+            self.scrolled = Some(self.page.scrolled.len());
+            let area = Area {
+                x,
+                y,
+                width,
+                height: 0.,
+            };
+            self.page.scrolled.push(Scrolled { area, width: full });
+        }
+        let mut top = y + FORMULA_PADDING;
+        for (at, row) in equation.rows.iter().enumerate() {
+            // The number is beside the first one.
+            let tag = equation.tag.as_slice();
+            let tag = if at == 0 { tag } else { &[] };
+            let reach = row.iter().chain(tag).map(|piece| piece.reach);
+            let Some(reach) = reach.reduce(Reach::max) else {
+                continue;
+            };
+            let used = width_of(row);
+            let start = x + FORMULA_PADDING + ((room - used) / 2.).max(0.);
+            let end = x + FORMULA_PADDING + room - width_of(tag);
+            for (mut left, pieces) in [(start, row.as_slice()), (end, tag)] {
+                for piece in pieces {
+                    let formula = self.placed(PlacedFormula {
+                        piece: piece.clone(),
+                        area: Area {
+                            x: left,
+                            y: top + reach.above - piece.reach.above,
+                            width: piece.width,
+                            height: piece.reach.above + piece.reach.below,
+                        },
+                        color: equation.color,
+                        origin: equation.origin,
+                        is_inline: false,
+                    });
+                    self.page.formulas.push(formula);
+                    left += piece.width;
+                }
+            }
+            top += reach.above + reach.below;
+        }
+        let height = top + FORMULA_PADDING - y;
+        if self.scrolled != outer_scrolled
+            && let Some(scrolled) = self.page.scrolled.last_mut()
+        {
+            scrolled.area.height = height;
+        }
+        self.scrolled = outer_scrolled;
+        height
     }
 
     fn group(&mut self, group: &Group, x: f32, width: f32, flow: &mut Flow) {
