@@ -39,6 +39,14 @@ impl From<Option<ProjectPlacementPayload>> for Placement {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Agents(Arc<BTreeMap<String, Arc<Agent>>>);
 
+impl FromIterator<Agent> for Agents {
+    fn from_iter<I: IntoIterator<Item = Agent>>(agents: I) -> Self {
+        let agents = agents.into_iter();
+        let own = agents.map(|agent| (agent.said.id.clone(), Arc::new(agent)));
+        Self(Arc::new(own.collect()))
+    }
+}
+
 impl Agents {
     pub fn get(&self, id: &str) -> Option<&Agent> {
         self.0.get(id).map(|agent| &**agent)
