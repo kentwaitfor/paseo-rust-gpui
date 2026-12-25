@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::{env, fs};
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, Subscription, Task, Window, div, point, px, size};
+use gpui::{App, Context, Entity, FocusHandle, Subscription, Task, Window, div, point, px, size};
 use paseo_content::links::{PicturePlace, picture_place};
 use paseo_files::draft::{Contents, NotRead, NotWritten, Version, Write};
 use paseo_files::{Content, Reader};
@@ -49,11 +49,13 @@ impl Disk for Stand {
 
 struct Page {
     file: Entity<FileView>,
+    /// Something else that takes the keys.
+    around: FocusHandle,
     _subscription: Subscription,
 }
 
 impl Page {
-    fn new(folder: PathBuf, name: &str, cx: &mut Context<Self>) -> Self {
+    fn new(folder: PathBuf, name: &str, has_vim_keys: bool, cx: &mut Context<Self>) -> Self {
         let bytes: Arc<[u8]> = fs::read(folder.join(name)).expect("the file").into();
         let content = match name.rsplit('.').next() {
             Some("jpg" | "png" | "svg") => Content::Image,
@@ -95,9 +97,13 @@ impl Page {
             },
             bytes: Bytes::Read(bytes),
         };
-        file.update(cx, |file, cx| file.tell(state, cx));
+        file.update(cx, |file, cx| {
+            file.set_vim_keys(has_vim_keys, cx);
+            file.tell(state, cx);
+        });
         Self {
             file,
+            around: cx.focus_handle(),
             _subscription: subscription,
         }
     }
@@ -126,13 +132,14 @@ impl Render for Page {
         };
         div()
             .size_full()
+            .track_focus(&self.around)
             .bg(cx.theme().colors.surface0)
             .font_family("Liberation Sans")
             .child(pane.child(self.file.clone()))
     }
 }
 
-/// The file, and what is done with it.
+/// The file, and what is done with it. Those that begin with `vim` have Vim's keys on.
 fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
     let at = |x, y| point(px(x), px(y));
     let pause = Step::Wait(Duration::from_millis(300));
@@ -149,6 +156,12 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
             Step::Write(text),
         ]
     };
+    let vim = |steps: &[Step]| {
+        let start = [Step::Click(at(450., 133.), 1)];
+        let steps = start.iter().chain(steps).copied();
+        steps.chain([blink; 4]).collect::<Vec<_>>()
+    };
+    let enter = Step::Press("enter");
     let write = |code| {
         let keys = [
             text,
@@ -249,6 +262,37 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
             ]
             .concat(),
         ),
+        ("vim", "long.rs", vim(&[Step::Write("jj3w")])),
+        ("vim-pending", "long.rs", vim(&[Step::Write("jj3w2d")])),
+        ("vim-replace", "long.rs", vim(&[Step::Write("jj3wRab")])),
+        ("vim-insert", "long.rs", vim(&[Step::Write("jj3wi")])),
+        ("vim-visual", "long.rs", vim(&[Step::Write("jj3wvje")])),
+        ("vim-lines", "long.rs", vim(&[Step::Write("jjVj")])),
+        ("vim-line-end", "long.rs", vim(&[Step::Write("4j")])),
+        ("vim-search", "long.rs", vim(&[Step::Write("/value_4")])),
+        (
+            "vim-searched",
+            "long.rs",
+            vim(&[Step::Write("/value_4"), enter]),
+        ),
+        ("vim-command", "long.rs", vim(&[Step::Write(":s/a/b/g")])),
+        ("vim-said", "long.rs", vim(&[Step::Write(":what"), enter])),
+        (
+            "vim-said-long",
+            "long.rs",
+            vim(&[Step::Write("yyjyy:reg"), enter]),
+        ),
+        ("vim-recording", "long.rs", vim(&[Step::Write("qa")])),
+        (
+            "vim-asked",
+            "long.rs",
+            vim(&[Step::Write(":%s/value/other/gc"), enter]),
+        ),
+        (
+            "vim-left",
+            "long.rs",
+            vim(&[Step::Write("jj3w"), Step::Click(at(100., 400.), 1)]),
+        ),
         ("phone-source", "long.rs", vec![]),
         ("phone-markdown", "notes.md", vec![]),
         ("phone-photo", "photo.jpg", vec![]),
@@ -283,7 +327,7 @@ fn main() {
                 &folder.join(picture),
                 area,
                 Preference::Always(theme),
-                |_, cx| Page::new(repo.clone(), name, cx),
+                |_, cx| Page::new(repo.clone(), name, case.starts_with("vim"), cx),
             );
         }
     }

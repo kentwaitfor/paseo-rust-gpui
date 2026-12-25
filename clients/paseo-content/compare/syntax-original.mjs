@@ -21,8 +21,8 @@ registerHooks({
 });
 const { getLanguageForFile } = await import("@getpaseo/highlight");
 const { EditorState } = await import("@codemirror/state");
-const { bracketMatching, ensureSyntaxTree, indentOnInput } = await import("@codemirror/language");
-const { insertNewlineAndIndent } = await import("@codemirror/commands");
+const { bracketMatching, ensureSyntaxTree, indentOnInput, matchBrackets } = await import("@codemirror/language");
+const { indentSelection, insertNewlineAndIndent } = await import("@codemirror/commands");
 
 /** These have rules of their own for how a line is indented, which are not here yet. */
 const ONLY_MARKS = ["dart", "groovy", "kt", "lua", "r", "rb", "scala", "sql", "swift"];
@@ -65,6 +65,26 @@ const change = (before, transaction) => {
   return [changes, transaction.newSelection.main.head];
 };
 
+/** What Vim's keys ask: what the place is part of, what the brackets beside it go with, and the element around it. */
+function asked(state, place) {
+  const tree = ensureSyntaxTree(state, place);
+  const part = /comment|string/i.exec(tree?.resolve(place).type.name ?? "")?.[0].toLowerCase() ?? null;
+  const other = (direction) => {
+    const end = matchBrackets(state, place, direction)?.end;
+    return end ? [end.from, end.to] : null;
+  };
+  let node = tree?.resolve(state.sliceDoc(place, place + 1) === "<" ? place + 1 : place);
+  while (node && !(node.firstChild?.type.name === "OpenTag" && node.lastChild.type.name === "CloseTag")) node = node.parent;
+  const tags = node && [node.firstChild, node.lastChild].map(({ from, to }) => [from, to]);
+  return [part, other(-1), other(1), tags ?? null];
+}
+
+/** Selects from a place on, over some lines. */
+function farther(text, place) {
+  const to = Math.min(place + 60, text.length);
+  return text.slice(0, to).isWellFormed() ? to : to - 1;
+}
+
 const [marks] = bracketMatching().flat(9).filter((extension) => extension.create);
 const files = readdirSync(SAMPLES).map((name) => [name, readFileSync(join(SAMPLES, name), "utf8")]);
 files.push(["sample.txt", files.find(([name]) => name.endsWith(".ts"))[1]]);
@@ -86,13 +106,18 @@ for (const [name, code] of files) {
       });
       let entered = null;
       let typed = null;
+      let indented = null;
       if (!ONLY_MARKS.some((extension) => name.endsWith(`.${extension}`))) {
         insertNewlineAndIndent({ state, dispatch: (transaction) => (entered = change(state, transaction)) });
+        const head = farther(text, place);
+        const selected = state.update({ selection: { anchor: place, head } }).state;
+        indented = [head, null];
+        indentSelection({ state: selected, dispatch: (transaction) => (indented[1] = change(selected, transaction)) });
         const letter = pick(["}", ")", "]", "n", "e", ":"]);
         const after = state.update({ ...state.replaceSelection(letter), userEvent: "input.type" });
         typed = [letter, after.newDoc.toString() === text.slice(0, place) + letter + text.slice(place) ? null : change(state, after)];
       }
-      process.stdout.write(`${JSON.stringify([name, text, place, marked, entered, typed])}\n`);
+      process.stdout.write(`${JSON.stringify([name, text, place, marked, entered, typed, asked(state, place), indented])}\n`);
     }
   }
 }

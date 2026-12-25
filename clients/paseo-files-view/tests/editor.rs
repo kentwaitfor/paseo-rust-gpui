@@ -813,3 +813,177 @@ fn the_preview_has_no_bar() {
     person.click(&names::FILE_SOURCE);
     assert!(!person.sees(&names::FILE_FIND));
 }
+
+fn vim_row(part: &str) -> Name {
+    Name::of(names::EDITOR.as_str(), part)
+}
+
+impl Person {
+    /// Has Vim's keys, and begins in the first line.
+    fn uses_vim(text: &str) -> Self {
+        let mut person = Self::opens(PATH, text);
+        person.file(|file, cx| file.set_vim_keys(true, cx));
+        person.click(&names::EDITOR);
+        person.types("gg0");
+        person
+    }
+
+    fn mode(&mut self) -> String {
+        let label = self.label(&names::FILE_VIM_MODE).unwrap_or_default();
+        label.replace("Vim mode ", "")
+    }
+
+    /// The text once it is saved.
+    fn saved(&mut self) -> String {
+        self.driver.wait(PAUSE);
+        self.disk()
+    }
+
+    fn said(&mut self) -> Option<String> {
+        self.label(&vim_row("vim-message"))
+    }
+}
+
+#[test]
+fn vim_has_modes() {
+    let mut person = Person::uses_vim("one two three\nfour\n");
+    assert_eq!(person.mode(), "NORMAL");
+    person.types("wdw");
+    assert_eq!(person.saved(), "one three\nfour\n");
+    person.types("cwtwo");
+    assert_eq!(person.mode(), "INSERT");
+    person.presses("escape");
+    assert_eq!(
+        (person.mode(), person.cursor()),
+        ("NORMAL".into(), "1:7".into())
+    );
+    person.types("j0.");
+    assert_eq!(person.saved(), "one two\ntwo\n");
+    // What was removed and what was written are two steps in the original too.
+    person.types("uu");
+    assert_eq!(person.saved(), "one \nfour\n");
+    // A Mac has the same key for it.
+    person.driver.press("ctrl-r");
+    assert_eq!(person.saved(), "one two\nfour\n");
+    person.types("Vj");
+    assert_eq!(person.mode(), "VISUAL");
+    person.types("d");
+    assert_eq!(
+        (person.mode(), person.saved()),
+        ("NORMAL".into(), String::new())
+    );
+    person.types("Rab");
+    assert_eq!(person.mode(), "REPLACE");
+}
+
+#[test]
+fn vim_goes_away_with_its_setting() {
+    let mut person = Person::uses_vim("one\n");
+    person.file(|file, cx| file.set_vim_keys(false, cx));
+    assert!(!person.sees(&names::FILE_VIM_MODE));
+    person.types("x");
+    assert_eq!(person.saved(), "xone\n");
+    // It begins anew.
+    person.file(|file, cx| file.set_vim_keys(true, cx));
+    person.types("i");
+    person.file(|file, cx| {
+        file.set_vim_keys(false, cx);
+        file.set_vim_keys(true, cx);
+    });
+    assert_eq!(person.mode(), "NORMAL");
+}
+
+#[test]
+fn vim_finds_and_runs_commands() {
+    let mut person = Person::uses_vim("one two\nOne\nthree one\n");
+    let field = vim_row("vim-field");
+    person.types("/");
+    assert!(person.driver.has_focus(&field));
+    person.types("one");
+    person.presses("enter");
+    assert!(!person.sees(&field) && person.driver.has_focus(&names::EDITOR));
+    assert_eq!(person.cursor(), "2:1");
+    person.types("n");
+    assert_eq!(person.cursor(), "3:7");
+    person.types("n");
+    assert_eq!(person.cursor(), "1:1", "it starts over");
+
+    person.types(":%s/one/1/g");
+    person.presses("enter");
+    assert_eq!(person.saved(), "1 two\n1\nthree 1\n");
+    // All of it is one step.
+    person.types("u");
+    assert_eq!(person.saved(), "one two\nOne\nthree one\n");
+
+    person.types(":");
+    person.presses("up");
+    let heard = person.driver.heard(&field).expect("the field");
+    assert_eq!(heard.value.as_deref(), Some("%s/one/1/g"));
+    person.presses("escape");
+    assert!(!person.sees(&field) && person.driver.has_focus(&names::EDITOR));
+}
+
+#[test]
+fn vim_says_what_is_wrong_for_a_while() {
+    let mut person = Person::uses_vim("one\n");
+    person.types(":what");
+    person.presses("enter");
+    assert_eq!(
+        person.said().as_deref(),
+        Some("Not an editor command \":what\"")
+    );
+    assert!(person.driver.has_focus(&names::EDITOR));
+    person.driver.wait(Duration::from_secs(20));
+    assert_eq!(person.said(), None);
+}
+
+#[test]
+fn vim_records_keys() {
+    let mut person = Person::uses_vim("a\nb\nc\nd\n");
+    person.types("qaA;");
+    assert_eq!(person.said().as_deref(), Some("recording @a"));
+    person.presses("escape");
+    person.types("jq");
+    assert_eq!(person.said(), None);
+    person.types("2@a");
+    assert_eq!(person.saved(), "a;\nb;\nc;\nd\n");
+}
+
+#[test]
+fn vim_asks_before_it_replaces() {
+    let mut person = Person::uses_vim("a a\na\n");
+    person.types(":%s/a/b/gc");
+    person.presses("enter");
+    let label = person.label(&vim_row("vim-prompt"));
+    assert_eq!(label.as_deref(), Some("replace with b (y/n/a/q/l)"));
+    person.types("yny");
+    assert!(!person.sees(&vim_row("vim-prompt")));
+    assert_eq!(person.saved(), "b a\nb\n");
+}
+
+#[test]
+fn another_editor_has_what_was_yanked() {
+    let mut person = Person::uses_vim("one\ntwo\n");
+    person.types("yy");
+    let file = person.tab.clone();
+    person.driver.update(|_, cx| {
+        file.update(cx, |tab, _| tab.file.clone())
+            .expect("it is open")
+            .update(cx, |file, cx| {
+                file.set_vim_keys(false, cx);
+                file.set_vim_keys(true, cx);
+            });
+    });
+    person.types("jp");
+    assert_eq!(person.saved(), "one\ntwo\none\n");
+}
+
+#[test]
+fn a_dialog_goes_when_another_place_is_clicked() {
+    let mut person = Person::uses_vim("one\ntwo\n");
+    person.types(":s");
+    person.click(&names::EDITOR);
+    assert!(!person.sees(&vim_row("vim-field")));
+    person.types("kx");
+    assert_eq!(person.saved(), "one\nwo\n");
+}

@@ -16,6 +16,8 @@ export interface Look {
   size: { width: number; height: number };
   /** Gets every request of the app, and can answer it in place of the daemon with the type and the payload. */
   answer?: (request: any) => [type: string, payload: object] | undefined;
+  /** The settings of the app that are not as usual. */
+  settings?: Record<string, unknown>;
 }
 
 /** What a tool call read, wrote or changed, as Paseo tells its clients. */
@@ -113,9 +115,13 @@ export async function withChats(
       await context.addInitScript(prepare, { endpoint: `127.0.0.1:${world.daemon.port}`, theme, fonts: FONTS });
       return context;
     };
-    await use(async (name, { theme, size, answer }) => {
+    await use(async (name, { theme, size, answer, settings = {} }) => {
       const context = await contextFor(theme);
       const page = await context.newPage();
+      await page.addInitScript((own: object) => {
+        const key = "@paseo:app-settings";
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), ...own }));
+      }, settings);
       const text = texts[name]!;
       if (typeof text !== "string" && text.type === "write") {
         await page.routeWebSocket(/./, (socket: any) => {

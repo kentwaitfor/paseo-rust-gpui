@@ -13,6 +13,7 @@ use paseo_content::diff::Stretch;
 use paseo_content::source::Spot;
 use paseo_content::source::search::Query;
 use paseo_highlight::Brackets;
+use paseo_vim::Pattern;
 
 use super::super::code::Pieces;
 use super::super::face::Fonts;
@@ -31,6 +32,20 @@ const CARET: f32 = 1.2;
 /// Behind brackets that belong together, and behind others.
 const PAIR: u32 = 0x328c_8252;
 const NO_PAIR: u32 = 0xbb55_5544;
+/// The caret of Vim's keys.
+const WIDE_CARET: u32 = 0xff96_96ff;
+/// How many letters a tab counts for in the original's editor.
+const TAB: f64 = 4.;
+
+/// A caret as wide as the letter that it is on.
+#[derive(Clone, Copy)]
+struct Wide {
+    place: usize,
+    /// How much of the letter it covers, from below.
+    part: f32,
+    /// The keys go elsewhere, so there is only a line around the letter.
+    is_frame: bool,
+}
 
 /// The rows that are selected. The editor of the original draws the first one from the top of its
 /// letters on, and the last one to the bottom of them.
@@ -251,8 +266,11 @@ struct Painter<'a> {
     marked: Option<&'a Query>,
     brackets: Option<&'a Brackets>,
     composing: Option<Range<usize>>,
+    /// What Vim looks for.
+    searched: Option<&'a Pattern>,
     /// Where the caret is, while it can be seen.
     caret: Option<Spot>,
+    wide: Option<Wide>,
     cursor: Hsla,
     /// How far the page is scrolled, in whole pixels.
     scroll: f64,
@@ -274,6 +292,8 @@ impl<'a> Painter<'a> {
         // Otherwise lines would be between pixels.
         let scale = f64::from(fonts.scale);
         let whole = |length: f64| (length * scale).round() / scale;
+        let is_lit = source.blink.is_some() && source.is_caret_lit;
+        let wide = source.wide_caret();
         Self {
             bounds,
             laid,
@@ -284,7 +304,15 @@ impl<'a> Painter<'a> {
             marked: source.finding.marked(),
             brackets: source.coding.marked(),
             composing: source.buffer.composing(),
-            caret: (source.blink.is_some() && source.is_caret_lit).then(|| source.spot()),
+            searched: source.keys.marked(),
+            caret: is_lit.then(|| source.spot()).filter(|_| wide.is_none()),
+            wide: wide
+                .map(|(place, part)| Wide {
+                    place,
+                    part,
+                    is_frame: !source.has_focus,
+                })
+                .filter(|wide| wide.is_frame || is_lit),
             cursor,
             scroll: whole(source.scroll),
             sideways: whole(source.sideways),
@@ -307,6 +335,7 @@ impl<'a> Painter<'a> {
             window.paint_layer(|window| {
                 self.marks(lines.clone(), window);
                 self.matches(lines.clone(), window);
+                self.searched(lines.clone(), window);
                 self.brackets(lines.clone(), window);
             });
             window.paint_layer(|window| {
@@ -317,6 +346,7 @@ impl<'a> Painter<'a> {
             window.paint_layer(|window| {
                 self.unfinished(lines.clone(), window);
                 self.caret(window);
+                self.wide_caret(window);
             });
         });
         window.paint_layer(|window| {
@@ -382,6 +412,62 @@ impl<'a> Painter<'a> {
         self.fill([left, top, width], top + height, self.cursor, window);
     }
 
+    /// It covers the letter, and draws it anew.
+    fn wide_caret(&self, window: &mut Window) {
+        let Some(Wide {
+            place,
+            part,
+            is_frame,
+        }) = self.wide
+        else {
+            return;
+        };
+        let document = &self.laid.document;
+        let text = document.text();
+        let face = self.style.code_face();
+        let letter = text.whole()[place..].chars().next();
+        let letter = letter.filter(|letter| *letter != '\n');
+        let (mut x, y) = document.position(Spot::at(place));
+        let shown = match letter {
+            Some(letter) if letter != '\t' => letter.to_string(),
+            _ => " ".to_owned(),
+        };
+        if letter == Some('\t') {
+            // Only the last of its columns.
+            let end = document.position(Spot {
+                place: place + 1,
+                ends_row: true,
+            });
+            x = end.0 - (end.0 - x) / TAB;
+        }
+        let shaped = self.fonts.shape(&shown, face);
+        let (above, high) = self.letters();
+        let left = self.left() + x as f32;
+        let bottom = self.y(y) + above + high;
+        let area = [left, bottom - high * part, f32::from(shaped.width)];
+        let color = rgba(WIDE_CARET).into();
+        if is_frame {
+            self.frame(area, bottom, color, window);
+            return;
+        }
+        self.fill(area, bottom, color, window);
+        if part < 1. {
+            return;
+        }
+        let line = text.line_at(place);
+        let at = place - text.range(line).start;
+        let pieces = self.colors(line);
+        let piece = pieces.partition_point(|(end, _)| *end <= at);
+        let color = pieces
+            .get(piece)
+            .map_or(self.style.foreground, |(_, color)| *color);
+        let height = document.setting().line_height;
+        let reach = self.fonts.reach(face);
+        let reach = reach.in_line(height as f32, self.fonts.scale);
+        let start = point(self.bounds.left() + px(left), px(self.y(y) + reach.above));
+        glyphs::paint(&shaped, start, |_| color, window);
+    }
+
     /// Where the letters of a row are, from its top, and how high they are.
     fn letters(&self) -> (f32, f32) {
         let row = self.laid.document.setting().line_height as f32;
@@ -427,6 +513,20 @@ impl<'a> Painter<'a> {
         }
     }
 
+    fn searched(&self, lines: Range<usize>, window: &mut Window) {
+        let Some(pattern) = self.searched.filter(|_| !lines.is_empty()) else {
+            return;
+        };
+        let Ok(search) = pattern.search() else {
+            return;
+        };
+        let text = self.laid.document.text();
+        let shown = text.range(lines.start).start..text.range(lines.end - 1).end;
+        for found in search.over(text.whole(), shown) {
+            self.mark(&found.range, self.style.selected.ground, false, window);
+        }
+    }
+
     fn brackets(&self, lines: Range<usize>, window: &mut Window) {
         let Some(Brackets {
             near,
@@ -457,13 +557,13 @@ impl<'a> Painter<'a> {
             let area = [from, top, to - from];
             self.fill(area, top + high, color, window);
             if is_framed {
-                self.frame(area, top + high, window);
+                self.frame(area, top + high, self.cursor, window);
             }
         }
     }
 
     /// A line around an area.
-    fn frame(&self, [x, top, width]: [f32; 3], bottom: f32, window: &mut Window) {
+    fn frame(&self, [x, top, width]: [f32; 3], bottom: f32, color: Hsla, window: &mut Window) {
         let (left, right) = (x - 1., x + width);
         for (area, bottom) in [
             ([left, top - 1., width + 2.], top),
@@ -471,7 +571,7 @@ impl<'a> Painter<'a> {
             ([left, top, 1.], bottom),
             ([right, top, 1.], bottom),
         ] {
-            self.fill(area, bottom, self.cursor, window);
+            self.fill(area, bottom, color, window);
         }
     }
 

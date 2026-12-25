@@ -4582,6 +4582,7 @@ dependencies = [
  "paseo-shortcuts",
  "paseo-text-match",
  "paseo-ui",
+ "paseo-vim",
  "ratex-font",
  "ratex-layout",
  "ratex-parser",

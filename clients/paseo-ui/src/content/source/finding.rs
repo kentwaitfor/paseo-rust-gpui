@@ -79,6 +79,7 @@ impl Source {
         {
             self.finding.query = Query::new(selected, "");
         }
+        self.keys.hide_matches();
         self.recount(cx);
     }
 
@@ -97,6 +98,7 @@ impl Source {
     /// Looks for something else, and goes to the first match from where the selection starts.
     pub fn look_for(&mut self, search: &str, cx: &mut Context<Self>) {
         self.finding.query = Query::new(search, self.finding.query.replacement());
+        self.keys.hide_matches();
         self.recount(cx);
         if !self.finding.matches.is_empty() {
             let start = self.buffer.selection().range().start;
@@ -106,6 +108,7 @@ impl Source {
     }
 
     pub fn replace_with(&mut self, replacement: &str) {
+        self.keys.hide_matches();
         self.finding.query = Query::new(self.finding.query.search(), replacement);
     }
 

@@ -1,6 +1,6 @@
 //! What an editor asks about code. `clients/paseo-content/tests/syntax.rs` compares much more of it with the original.
 
-use paseo_highlight::{Break, Indent, Language, Syntax};
+use paseo_highlight::{Break, Element, Indent, Language, Part, Syntax};
 
 fn syntax(code: &str, file: &str) -> Syntax {
     Syntax::read_unless(code, Language::of_file(file), || false).expect("nobody cancels it")
@@ -51,6 +51,47 @@ fn lines_are_indented_after_what_is_around_them() {
         steps: 1,
     };
     assert_eq!(block.indent(10, Break::Two), more);
+}
+
+#[test]
+fn a_place_is_in_a_comment_or_a_text() {
+    let parts = |code: &str, file: &str, places: &[usize]| {
+        let syntax = syntax(code, file);
+        let parts = places.iter().map(|place| syntax.part(*place));
+        parts.collect::<Vec<_>>()
+    };
+    let expected = [Part::Other, Part::Text, Part::Other, Part::Comment];
+    assert_eq!(parts("f(\"a\"); // b", "a.ts", &[2, 3, 5, 9]), expected);
+    assert_eq!(parts("x = 'ab' # c", "a.sh", &[4, 6, 8, 11]), expected);
+    assert_eq!(parts("\"a\"", "a.txt", &[1]), [Part::Other]);
+}
+
+#[test]
+fn an_element_is_what_is_between_two_tags() {
+    let code = "<p>é<b>x</b><br></p>";
+    let element = |place| syntax(code, "a.html").element(place);
+    let outer = Element {
+        open: 0..3,
+        close: 17..21,
+    };
+    let inner = Element {
+        open: 5..8,
+        close: 9..13,
+    };
+    assert_eq!(element(8), Some(inner.clone()));
+    // Before a tag, it is about that one.
+    assert_eq!(element(5), Some(inner));
+    assert_eq!(element(3), Some(outer.clone()));
+    assert_eq!(element(15), Some(outer));
+    assert_eq!(syntax(code, "a.ts").element(8), None);
+}
+
+#[test]
+fn the_other_bracket_is_known_from_both_sides() {
+    let ts = syntax("f(a[1])", "a.ts");
+    assert_eq!(ts.beyond_bracket(1, true), Some(6..7));
+    assert_eq!(ts.beyond_bracket(7, false), Some(1..2));
+    assert_eq!(ts.beyond_bracket(1, false), None);
 }
 
 #[test]

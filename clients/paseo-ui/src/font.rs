@@ -57,6 +57,19 @@ const OF_THE_INTERFACE: [&str; 5] = [
 ];
 const OF_CODE: [&str; 2] = ["ui-monospace", "monospace"];
 
+/// What a browser takes for `monospace`. It depends on the system, and GPUI can't ask for it.
+const PLAIN_CODE_FAMILIES: [&str; 6] = [
+    "Menlo",
+    "DejaVu Sans Mono",
+    "Noto Sans Mono",
+    "Courier New",
+    "Courier",
+    "JetBrains Mono NL",
+];
+
+/// What a browser writes with in a field that nobody gave a font.
+const FIELD_FAMILIES: [&str; 2] = ["Arial", "Liberation Sans"];
+
 struct Families {
     installed: Vec<String>,
     interface: SharedString,
@@ -65,12 +78,26 @@ struct Families {
 
 impl Global for Families {}
 
+/// What a page has where Paseo says nothing about the font.
+struct Plain {
+    code: SharedString,
+    field: SharedString,
+}
+
+impl Global for Plain {}
+
 pub(crate) fn init(cx: &mut App) {
     add_files(cx);
     let installed = cx.text_system().all_font_names();
+    let plain = |families| first_of(families, &installed).map(SharedString::from);
+    let code = own_code(&installed);
+    cx.set_global(Plain {
+        code: plain(&PLAIN_CODE_FAMILIES).unwrap_or_else(|| code.clone()),
+        field: plain(&FIELD_FAMILIES).unwrap_or_else(family),
+    });
     let families = Families {
         interface: family(),
-        code: own_code(&installed),
+        code,
         installed,
     };
     cx.set_global(families);
@@ -114,8 +141,22 @@ fn own_code(installed: &[String]) -> SharedString {
 }
 
 fn code_family(installed: &[String]) -> Option<&'static str> {
-    let is_there = |family: &&str| installed.iter().any(|name| name == family);
-    CODE_FAMILIES.into_iter().find(is_there)
+    first_of(&CODE_FAMILIES, installed)
+}
+
+fn first_of(families: &[&'static str], installed: &[String]) -> Option<&'static str> {
+    let is_there = |family: &&&str| installed.iter().any(|name| name == *family);
+    families.iter().find(is_there).copied()
+}
+
+/// The family of code where Paseo names none.
+pub(crate) fn plain_code(cx: &App) -> SharedString {
+    cx.global::<Plain>().code.clone()
+}
+
+/// The family of a field where Paseo names none.
+pub(crate) fn plain_field(cx: &App) -> SharedString {
+    cx.global::<Plain>().field.clone()
 }
 
 /// The family of everything that names no other.
@@ -130,8 +171,13 @@ pub fn code(cx: &App) -> SharedString {
 
 /// The height that a browser gives to a line of the interface that asks for none.
 pub fn line_height(size: Pixels, window: &Window) -> Pixels {
+    line_height_in(family(), size, window)
+}
+
+/// The same for text in another family.
+pub(crate) fn line_height_in(family: SharedString, size: Pixels, window: &Window) -> Pixels {
     let texts = window.text_system();
-    let font: Font = font(family());
+    let font: Font = font(family);
     let font = texts.resolve_font(&font);
     let above = texts.ascent(font, size);
     let below = texts.descent(font, size).abs();

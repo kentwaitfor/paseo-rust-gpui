@@ -47,13 +47,13 @@ let folderOfPaseo = "";
 /** The files that a case changes. */
 function fillChanged() {
   for (const name of ["edit.rs", "conflict.rs"]) writeFileSync(path.join(folderOfPaseo, name), SHORT);
+  writeFileSync(path.join(folderOfPaseo, "long.rs"), LONG);
 }
 
 function fill(repo: string) {
   folderOfPaseo = repo;
   const write = (name: string, content: string | Uint8Array) => writeFileSync(path.join(repo, name), content);
   write("notes.md", NOTES);
-  write("long.rs", LONG);
   fillChanged();
   write("page.html", "<!doctype html>\n<title>Page</title>\n<h1>Heading</h1>\n");
   write("empty.txt", "");
@@ -84,7 +84,14 @@ async function find(page: any, text: string) {
   await page.keyboard.type(text);
 }
 
-/** The file, and what is done with it. */
+/** Presses keys in the text while Vim's keys are on. A name in angle brackets is one key. */
+const vim = (keys: string) => async (page: any) => {
+  await seen(page, "file-source-editor").locator(".cm-content").click({ position: { x: 100, y: 25 } });
+  for (const [key] of keys.matchAll(/<\w+>|./g)) await page.keyboard.press(key.length > 1 ? key.slice(1, -1) : key);
+  await blink(page);
+};
+
+/** The file, and what is done with it. Those that begin with `vim` have Vim's keys on. */
 const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
   source: ["long.rs"],
   markdown: ["notes.md"],
@@ -167,6 +174,27 @@ const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
       await page.getByLabel("Replace with").fill("other");
     },
   ],
+  vim: ["long.rs", vim("jj3w")],
+  "vim-pending": ["long.rs", vim("jj3w2d")],
+  "vim-replace": ["long.rs", vim("jj3wRab")],
+  "vim-insert": ["long.rs", vim("jj3wi")],
+  "vim-visual": ["long.rs", vim("jj3wvje")],
+  "vim-lines": ["long.rs", vim("jjVj")],
+  "vim-line-end": ["long.rs", vim("4j")],
+  "vim-search": ["long.rs", vim("/value_4")],
+  "vim-searched": ["long.rs", vim("/value_4<Enter>")],
+  "vim-command": ["long.rs", vim(":s/a/b/g")],
+  "vim-said": ["long.rs", vim(":what<Enter>")],
+  "vim-said-long": ["long.rs", vim("yyjyy:reg<Enter>")],
+  "vim-recording": ["long.rs", vim("qa")],
+  "vim-asked": ["long.rs", vim(":%s/value/other/gc<Enter>")],
+  "vim-left": [
+    "long.rs",
+    async (page) => {
+      await vim("jj3w")(page);
+      await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    },
+  ],
 };
 const onPhone: typeof cases = {
   "phone-source": cases.source!,
@@ -182,7 +210,7 @@ async function take(openChat: any) {
       fillChanged();
       const isPhone = name in onPhone;
       const size = isPhone ? { width: 390, height: 844 } : { width: 1200, height: 800 };
-      const page = await openChat("one", { theme, size });
+      const page = await openChat("one", { theme, size, settings: { vimKeybindings: name.startsWith("vim") } });
       if (isPhone || !(await seen(page, "workspace-explorer-sidebar").isVisible())) {
         await seen(page, "workspace-explorer-toggle").click();
       }
@@ -197,7 +225,7 @@ async function take(openChat: any) {
       await page.screenshot({ path: path.join(folder!, `file-${name}-${theme}-original.png`) });
       const boxes = await page.evaluate(() => {
         const wanted =
-          '[data-testid*="file"], [data-testid*="zoom"], [data-testid*="image"], .cm-gutters, .cm-content, .cm-line, .cm-gutterElement, iframe, .cm-panels, .cm-panels *, [aria-label="Find"] *, [data-testid="workspace-file-pane"] *';
+          '[data-testid*="file"], [data-testid*="zoom"], [data-testid*="image"], .cm-gutters, .cm-content, .cm-line, .cm-gutterElement, iframe, .cm-panels, .cm-panels *, [aria-label="Find"] *, .cm-fat-cursor, .cm-searchMatch, [data-testid="workspace-file-pane"] *';
         return [...document.querySelectorAll(wanted)]
           .map((element) => [element, element.getBoundingClientRect()] as const)
           .filter(([, box]) => box.width > 0)

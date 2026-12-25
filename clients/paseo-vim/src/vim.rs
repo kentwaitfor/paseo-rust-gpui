@@ -194,6 +194,11 @@ impl Vim {
         self.session(shared, editor).switch_expressions()
     }
 
+    /// The editor looks for something without Vim.
+    pub fn hide_matches(&mut self) {
+        self.shown = None;
+    }
+
     // Time.
 
     /// When to call [`Self::tick`].
@@ -239,6 +244,15 @@ impl Vim {
     }
 
     // What there is to show.
+
+    pub const fn is_inserting(&self) -> bool {
+        self.state.is_inserting
+    }
+
+    /// The next letter is meant as it is, such as one to look for.
+    pub const fn takes_literal(&self) -> bool {
+        self.state.takes_literal
+    }
 
     pub const fn mode(&self) -> Mode {
         self.mode

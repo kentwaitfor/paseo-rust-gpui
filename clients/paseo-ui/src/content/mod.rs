@@ -28,7 +28,7 @@ pub use picture::{Bitmap, Picture, thumbnail};
 pub use plain::{Lettering, Plain};
 pub use rows::{Rows, Tone, Wrapped};
 pub use selection::{Match, Place, Selection, selectable};
-pub use source::{Chosen, Covered, Cursor, Form, Source, SourceEvent};
+pub use source::{Chosen, Covered, Cursor, Form, Source, SourceEvent, VimMode};
 pub use style::{Choices, Density};
 
 pub(crate) fn init(keyboard: crate::shortcut::Keyboard, cx: &mut gpui::App) {

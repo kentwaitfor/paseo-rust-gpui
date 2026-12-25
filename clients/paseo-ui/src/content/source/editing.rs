@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
-use gpui::{App, ClipboardItem, Context, KeyDownEvent, Pixels, Window, px};
+use gpui::{App, ClipboardItem, Context, KeyDownEvent, Keystroke, Pixels, Window, px};
 use paseo_content::source::Spot;
 use paseo_content::source::buffer::{Edit, Selection};
 use paseo_content::source::commands::{self, Direction};
 use paseo_highlight::Break;
+use paseo_vim::{KeyPress, Update};
 
 use super::super::face::Fonts;
 use super::keys::{Command, Erased, Goal, command};
@@ -38,19 +39,18 @@ impl Source {
     }
 
     /// Lends out what measures the text, once it was laid out.
-    fn measuring<T>(
+    pub(super) fn measuring<T>(
         &mut self,
-        window: &Window,
         cx: &App,
         work: impl FnOnce(&mut Self, &mut Laid, &Measure) -> T,
     ) -> Option<T> {
         let style = self.style(cx);
         let mut laid = self.laid.take()?;
         let fonts = Fonts {
-            system: window.text_system(),
+            system: &laid.system.clone(),
             ui: &style.choices.ui,
             mono: &style.choices.mono,
-            scale: window.scale_factor(),
+            scale: laid.scale,
         };
         let ruler = Measure {
             fonts: &fonts,
@@ -68,7 +68,38 @@ impl Source {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(command) = command(&event.keystroke, Keyboard::of(cx)) else {
+        if event.keystroke.key != "escape" {
+            self.leaves_until = Duration::ZERO;
+        }
+        let press = self.vim_press(&event.keystroke);
+        if let Some(press) = &press
+            && self.press_vim(press, window, cx)
+        {
+            window.notify_text_input_changed(&self.focus);
+            return cx.stop_propagation();
+        }
+        self.do_key(&event.keystroke, window, cx);
+        if let Some(press) = press {
+            self.end_press(&press, window, cx);
+        }
+    }
+
+    /// Copying is an action of the window, so its key is not heard.
+    pub(super) fn hear_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_mac = Keyboard::of(cx) == Keyboard::Mac;
+        let press = KeyPress {
+            ctrl: !is_mac,
+            meta: is_mac,
+            ..KeyPress::new("c")
+        };
+        if !self.press_vim(&press, window, cx) {
+            self.copy(cx);
+            self.end_press(&press, window, cx);
+        }
+    }
+
+    fn do_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(command) = command(key, Keyboard::of(cx)) else {
             return;
         };
         // A page may only look at the clipboard when the browser says that something is pasted.
@@ -87,7 +118,7 @@ impl Source {
         }
         cx.stop_propagation();
         self.buffer.finish_composing();
-        self.act(command, window, cx);
+        self.act(command, cx);
         window.notify_text_input_changed(&self.focus);
     }
 
@@ -95,23 +126,30 @@ impl Source {
     pub(super) fn tab(
         &mut self,
         direction: Direction,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.is_editable || (self.clock)(cx) < self.leaves_until {
             return false;
         }
-        self.act(Command::Indent(direction), window, cx);
+        let press = KeyPress {
+            shift: direction == Back,
+            ..KeyPress::new("Tab")
+        };
+        if self.press_vim(&press, window, cx) {
+            return true;
+        }
+        self.act(Command::Indent(direction), cx);
         true
     }
 
-    fn act(&mut self, command: Command, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn act(&mut self, command: Command, cx: &mut Context<Self>) {
         let (text, selection) = (self.buffer.text().clone(), self.buffer.selection());
         let edit = match command {
-            Command::Go(goal) => return self.go(goal, false, window, cx),
-            Command::Extend(goal) => return self.go(goal, true, window, cx),
+            Command::Go(goal) => return self.go(goal, false, cx),
+            Command::Extend(goal) => return self.go(goal, true, cx),
             Command::Delete(erased) => {
-                let to = self.erased(erased, window, cx);
+                let to = self.erased(erased, cx);
                 commands::delete(selection, to)
             }
             Command::BreakLine => {
@@ -130,7 +168,7 @@ impl Source {
             Command::MoveLines(to) => commands::move_lines(&text, selection, to),
             Command::CopyLines(stays) => Some(commands::copy_lines(&text, selection, stays)),
             Command::DeleteLines => {
-                let below = self.beside_row(Ahead, window, cx).0.place;
+                let below = self.beside_row(Ahead, cx).0.place;
                 commands::delete_lines(&text, selection, below)
             }
             Command::SelectLine => {
@@ -143,6 +181,7 @@ impl Source {
                     head: text.whole().len(),
                 };
                 self.buffer.select(all);
+                self.tell_vim_selected(cx);
                 return self.light(cx);
             }
             Command::Collapse => {
@@ -173,8 +212,13 @@ impl Source {
             Command::Find(Back) => return self.find_previous(cx),
             Command::GoToLine => return cx.emit(SourceEvent::AsksForLine),
         };
-        if let Some(edit) = edit {
-            self.edit(edit, cx);
+        let Some(edit) = edit else { return };
+        let has_changes = !edit.changes.is_empty();
+        self.edit(edit, cx);
+        if let Command::Delete(Erased::Letter(direction)) = command
+            && has_changes
+        {
+            self.side = Some(direction);
         }
     }
 
@@ -188,6 +232,7 @@ impl Source {
     }
 
     pub(super) fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.paste_beside_vim(cx);
         let text = plain(text);
         let line = cx.try_global::<CopiedLine>();
         let is_line = line.is_some_and(|line| line.0.as_ref() == Some(&text));
@@ -203,34 +248,48 @@ impl Source {
 
     /// The person changed the text.
     pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
-        let steps = self.buffer.take_steps();
-        if !steps.is_empty() {
-            let mut own = self.colors.to_vec();
-            for step in &steps {
-                colors::follow(&mut own, step);
-                if let Some(laid) = &mut self.laid {
-                    laid.document.follow(step);
-                }
-            }
-            self.colors = own.into();
-            self.finding.count(self.buffer.text());
-            self.color(cx);
-            cx.emit(SourceEvent::Edited);
+        let changes = self.follow_steps();
+        self.settle_caret(false, cx);
+        let update = Update {
+            changes,
+            selects: true,
+        };
+        self.tell_vim(update, cx);
+        self.announce(cx);
+    }
+
+    /// Lets the owner know that the text is another one, unless a key is not done yet.
+    pub(super) fn announce(&mut self, cx: &mut Context<Self>) {
+        if self.steps.is_empty() || self.keys.is_busy() {
+            return;
         }
-        self.moved(false, cx);
+        let mut own = self.colors.to_vec();
+        for step in self.steps.drain(..) {
+            colors::follow(&mut own, &step);
+        }
+        self.colors = own.into();
+        self.finding.count(self.buffer.text());
+        self.color(cx);
+        cx.emit(SourceEvent::Edited);
     }
 
     /// The caret is somewhere else now.
     pub(super) fn moved(&mut self, ends_row: bool, cx: &mut Context<Self>) {
-        self.ends_row = ends_row;
-        self.wanted_x = None;
-        self.follows = Some(Follows::Caret);
-        self.light(cx);
+        self.settle_caret(ends_row, cx);
+        self.tell_vim_selected(cx);
     }
 
     fn select(&mut self, selection: Selection, ends_row: bool, cx: &mut Context<Self>) {
         self.buffer.select(selection);
         self.moved(ends_row, cx);
+    }
+
+    fn settle_caret(&mut self, ends_row: bool, cx: &mut Context<Self>) {
+        self.ends_row = ends_row;
+        self.wanted_x = None;
+        self.side = None;
+        self.follows = Some(Follows::Caret);
+        self.light(cx);
     }
 
     /// Shows the caret, and lets it blink from now on.
@@ -253,7 +312,7 @@ impl Source {
         cx.notify();
     }
 
-    fn go(&mut self, goal: Goal, extends: bool, window: &Window, cx: &mut Context<Self>) {
+    fn go(&mut self, goal: Goal, extends: bool, cx: &mut Context<Self>) {
         let selection = self.buffer.selection();
         // Without Shift, keys that go only a little stop at the edge of what is selected.
         let edge = match goal {
@@ -269,9 +328,9 @@ impl Source {
             return self.select(Selection::at(to), false, cx);
         }
         let (spot, x) = match goal {
-            Goal::Row(direction) => self.beside_row(direction, window, cx),
-            Goal::Page(direction) => self.beside_page(direction, window, cx),
-            _ => (self.beside(goal, window, cx), None),
+            Goal::Row(direction) => self.beside_row(direction, cx),
+            Goal::Page(direction) => self.beside_page(direction, cx),
+            _ => (self.beside(goal, cx), None),
         };
         let anchor = if extends {
             selection.anchor
@@ -279,11 +338,24 @@ impl Source {
             spot.place
         };
         let head = spot.place;
-        self.select(Selection { anchor, head }, spot.ends_row, cx);
+        let to = Selection { anchor, head };
+        // It is on the side of the letter that it went over.
+        let side = goal.direction().other();
+        let is_sideways = matches!(goal, Goal::Letter(_) | Goal::Word(_));
+        let stays = to == selection
+            && spot.ends_row == self.ends_row
+            && (is_sideways || self.side == Some(side));
+        if stays {
+            // Nobody hears of a key that does nothing.
+            self.settle_caret(spot.ends_row, cx);
+        } else {
+            self.select(to, spot.ends_row, cx);
+        }
         self.wanted_x = x;
+        self.side = Some(side);
     }
 
-    fn beside(&mut self, goal: Goal, window: &Window, cx: &App) -> Spot {
+    fn beside(&mut self, goal: Goal, cx: &App) -> Spot {
         let (text, spot) = (self.buffer.text().clone(), self.spot());
         let at = spot.place;
         let line = text.line_at(at);
@@ -295,7 +367,7 @@ impl Source {
             Goal::All(Back) => 0,
             Goal::All(Ahead) => text.whole().len(),
             Goal::RowEdge(direction) => {
-                let row = self.row(window, cx);
+                let row = self.row(cx);
                 let line_range = text.range(line);
                 return match direction {
                     Ahead if at == row.end => Spot::at(line_range.end),
@@ -315,9 +387,9 @@ impl Source {
     }
 
     /// What is in the row of the caret.
-    fn row(&mut self, window: &Window, cx: &App) -> std::ops::Range<usize> {
+    fn row(&mut self, cx: &App) -> std::ops::Range<usize> {
         let spot = self.spot();
-        let row = self.measuring(window, cx, |_, laid, ruler| {
+        let row = self.measuring(cx, |_, laid, ruler| {
             laid.document.measure_at(spot.place, ruler);
             laid.document.row(spot)
         });
@@ -325,14 +397,9 @@ impl Source {
     }
 
     /// The spot in the row above or below, and how far from the left the caret wants to be.
-    fn beside_row(
-        &mut self,
-        direction: Direction,
-        window: &Window,
-        cx: &App,
-    ) -> (Spot, Option<f64>) {
+    fn beside_row(&mut self, direction: Direction, cx: &App) -> (Spot, Option<f64>) {
         let spot = self.spot();
-        let moved = self.measuring(window, cx, |source, laid, ruler| {
+        let moved = self.measuring(cx, |source, laid, ruler| {
             let document = &mut laid.document;
             document.measure_at(spot.place, ruler);
             let (x, top) = document.position(spot);
@@ -357,14 +424,9 @@ impl Source {
         moved.unwrap_or((spot, None))
     }
 
-    fn beside_page(
-        &mut self,
-        direction: Direction,
-        window: &Window,
-        cx: &App,
-    ) -> (Spot, Option<f64>) {
+    fn beside_page(&mut self, direction: Direction, cx: &App) -> (Spot, Option<f64>) {
         let (spot, view) = (self.spot(), self.view());
-        let moved = self.measuring(window, cx, |source, laid, ruler| {
+        let moved = self.measuring(cx, |source, laid, ruler| {
             let document = &mut laid.document;
             document.measure_at(spot.place, ruler);
             let (x, top) = document.position(spot);
@@ -390,7 +452,7 @@ impl Source {
         moved.unwrap_or((spot, None))
     }
 
-    fn erased(&mut self, erased: Erased, window: &Window, cx: &App) -> usize {
+    fn erased(&mut self, erased: Erased, cx: &App) -> usize {
         let text = self.buffer.text().clone();
         let at = self.buffer.selection().head;
         // At an edge it takes the break of the line.
@@ -406,7 +468,7 @@ impl Source {
             Erased::Word(direction) => commands::word_to_delete(&text, at, direction),
             Erased::RestOfLine => commands::rest_to_delete(&text, at),
             Erased::RowEdge(direction) => {
-                let row = self.row(window, cx);
+                let row = self.row(cx);
                 or_break(
                     if direction == Back {
                         row.start

@@ -22,5 +22,5 @@ pub use highlighting::{
 };
 pub use language::Language;
 pub use style::{Style, Styles};
-pub use syntax::{Brackets, Break, Indent, Syntax};
+pub use syntax::{Brackets, Break, Element, Indent, Part, Syntax};
 pub use theme::{Appearance, Colors, Rgb, Theme};

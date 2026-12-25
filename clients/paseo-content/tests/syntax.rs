@@ -1,13 +1,14 @@
 //! Writes code with the languages of `paseo-highlight`, and compares it with CodeMirror. `compare/syntax-original.mjs`
 //! recorded what that does.
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_content::source::Text;
 use paseo_content::source::buffer::{Buffer, Kind, Selection};
 use paseo_content::source::commands;
-use paseo_highlight::{Break, Language};
+use paseo_highlight::{Break, Language, Part};
 use serde_json::{Value, json};
 
 mod coding;
@@ -78,6 +79,22 @@ fn code_is_written_as_in_the_original() {
         });
         differs("marked", json!(marks), case[3].clone());
 
+        let range =
+            |range: Range<usize>| json!([units(whole, range.start), units(whole, range.end)]);
+        let part = match syntax.part(caret) {
+            Part::Comment => Some("comment"),
+            Part::Text => Some("string"),
+            Part::Other => None,
+        };
+        let element = syntax.element(caret);
+        let asked = json!([
+            part,
+            syntax.beyond_bracket(caret, false).map(range),
+            syntax.beyond_bracket(caret, true).map(range),
+            element.map(|element| [range(element.open), range(element.close)]),
+        ]);
+        differs("asked", asked, case[6].clone());
+
         if case[4].is_null() {
             continue;
         }
@@ -86,6 +103,24 @@ fn code_is_written_as_in_the_original() {
         let edit = coding::break_line(&text, buffer.selection(), &syntax);
         buffer.edit(edit, Duration::ZERO);
         differs("broken", seen(&buffer), changed(whole, &case[4]));
+
+        let mut buffer = Buffer::new(text.clone());
+        buffer.select(Selection {
+            anchor: caret,
+            head: place(whole, &case[7][0]),
+        });
+        let original = if case[7][1].is_null() {
+            seen(&buffer)
+        } else {
+            changed(whole, &case[7][1])
+        };
+        let edit = commands::indent_lines(&text, buffer.selection(), |place| {
+            coding::indent(&syntax, place, Break::None)
+        });
+        if let Some(edit) = edit {
+            buffer.edit(edit, Duration::ZERO);
+        }
+        differs("indented", seen(&buffer), original);
 
         let mut buffer = Buffer::new(text.clone());
         buffer.select(Selection::at(caret));

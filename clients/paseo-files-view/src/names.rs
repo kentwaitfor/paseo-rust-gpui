@@ -60,6 +60,7 @@ pub const MARKDOWN_SCROLL: Name = Name::new("markdown-preview-scroll");
 pub const FILE_CONFLICT: Name = Name::new("file-conflict-alert");
 // Paseo has no names for these.
 pub const FILE_STATUS: Name = Name::new("file-editor-status");
+pub const FILE_VIM_MODE: Name = Name::new("file-editor-vim-mode");
 pub const FILE_SAVING: Name = Name::new("file-editor-saving");
 pub const FILE_OVERWRITE: Name = Name::new("file-overwrite");
 pub const FILE_RELOAD: Name = Name::new("file-reload");

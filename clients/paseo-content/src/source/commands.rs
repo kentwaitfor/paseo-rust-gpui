@@ -1,5 +1,6 @@
 //! What the keys of CodeMirror do with a text, as far as that does not depend on how it is drawn.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use super::buffer::{Change, Edit, Kind, Selection, Side, moved};
@@ -18,6 +19,15 @@ pub enum Direction {
 }
 
 use Direction::{Ahead, Back};
+
+impl Direction {
+    pub const fn other(self) -> Self {
+        match self {
+            Back => Ahead,
+            Ahead => Back,
+        }
+    }
+}
 
 /// The letter beside a place in its line. `None` at the end of the line.
 fn beside(line: &str, at: usize, direction: Direction) -> Option<Range<usize>> {
@@ -195,6 +205,37 @@ pub fn indent_anew(text: &Text, selection: Selection, indent: Indent) -> Option<
         selection: selection.moved(&changes, Side::Before),
         changes,
         kind: Kind::Along,
+    })
+}
+
+/// Indents the selected lines anew. `indent` tells how far the line that starts at a place is indented, if that is known.
+pub fn indent_lines(
+    text: &Text,
+    selection: Selection,
+    mut indent: impl FnMut(usize) -> Option<Indent>,
+) -> Option<Edit> {
+    // Lines go by those above, as these are by then.
+    let mut wanted = HashMap::new();
+    by_line(text, selection, Kind::Other, |line| {
+        let whole = text.whole();
+        let Indent { like, steps } = indent(line.start)?;
+        let mut width = column(&whole[like.clone()]);
+        let above = text.line_at(like.start);
+        if let Some(wanted) = wanted.get(&above).filter(|_| like != (0..0)) {
+            width = (width + wanted).saturating_sub(column(self::indent(text.line(above))));
+        }
+        width += steps * UNIT;
+        let content = &whole[line.clone()];
+        let now = self::indent(content);
+        if now.len() == content.len() {
+            width = 0;
+        }
+        let end = line.start + now.len();
+        if now == spaces(width) && selection.range().start >= end {
+            return None;
+        }
+        wanted.insert(text.line_at(line.start), width);
+        Some(Change::new(line.start..end, spaces(width)))
     })
 }
 
