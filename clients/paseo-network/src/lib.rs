@@ -4,6 +4,7 @@
 //! something to call from any task, whatever executor it runs on.
 
 mod archiving;
+mod background_work;
 mod checkouts;
 mod client;
 mod creation;
@@ -20,6 +21,7 @@ mod shelf;
 mod sqlite;
 mod subagents;
 mod terminals;
+mod web;
 mod workspaces;
 
 #[cfg(target_family = "wasm")]
@@ -30,6 +32,7 @@ mod indexed;
 mod native;
 
 pub use archiving::Archiving;
+pub use background_work::FollowedBackgroundWork;
 pub use checkouts::{Checkout, Progresses, Watched};
 pub use client::{
     Client, Early, Event, Followed, FollowedChats, FollowedConfig, Intended, News, Reply, Status,
@@ -42,3 +45,4 @@ pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};
 pub use subagents::FollowedSubagents;
 pub use terminals::{NewTerminal, WorkspaceTerminals};
+pub use web::{LoadError, load};

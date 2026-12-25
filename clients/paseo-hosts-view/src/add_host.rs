@@ -133,7 +133,9 @@ impl AddHost {
             TextFieldEvent::Moved => {
                 self.look(which, cx);
             }
-            TextFieldEvent::Return if which != Which::Host => self.connect(cx),
+            // The others connect.
+            TextFieldEvent::Return if which == Which::Host => window.blur(cx),
+            TextFieldEvent::Return => self.connect(cx),
             TextFieldEvent::Blurred => {
                 if which == Which::Host && !std::mem::take(&mut self.presses_tls) {
                     self.change(DirectConnection::commit_host, window, cx);
@@ -141,7 +143,7 @@ impl AddHost {
                 cx.notify();
             }
             TextFieldEvent::Focused => cx.notify(),
-            TextFieldEvent::Return | TextFieldEvent::Pasted(_) => {}
+            TextFieldEvent::Pasted(_) => {}
         }
     }
 

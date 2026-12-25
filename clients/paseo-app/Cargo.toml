@@ -12,6 +12,7 @@ gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 jiff = { version = "0.2.46", features = ["js"] }
 paseo-client = { path = "../paseo-client" }
+paseo-composer = { path = "../paseo-composer" }
 paseo-hosts = { path = "../paseo-hosts" }
 paseo-hosts-view = { path = "../paseo-hosts-view" }
 paseo-network = { path = "../paseo-network" }
@@ -19,6 +20,8 @@ paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-screens = { path = "../paseo-screens" }
 paseo-settings = { path = "../paseo-settings" }
 paseo-settings-view = { path = "../paseo-settings-view" }
+paseo-setup = { path = "../paseo-setup" }
+paseo-setup-view = { path = "../paseo-setup-view" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-ui = { path = "../paseo-ui" }
 paseo-workspaces = { path = "../paseo-workspaces" }

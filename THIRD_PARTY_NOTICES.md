@@ -59,13 +59,13 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-composer/tests/original-new-agents.jsonl` | What Paseo's app chose for new agents in 80 random stories, recorded from its source |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
-| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents, the menu of a workspace, the card beside a row and the sheets for adding a project and importing a session show, with their texts |
-| `clients/paseo-search/src` | Written in Rust after the ranked search in Paseo's protocol package |
+| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents, the menu of a workspace, the card beside a row and the sheets for adding a project and importing a session show, and what a new workspace gets, with their texts |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads, adds a project, imports a session, changes a workspace, archives it, removes a project and shows a subagent, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its menu, the card beside a row, its sheets for adding a project and importing a session and its list of subagents, with their texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces/tests/original-adding.jsonl` | What Paseo's app showed and asked for in 40 random stories of adding a project, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 15 looks of its list, measured in its web app |
+| `clients/paseo-workspaces/tests/original-new-workspaces.jsonl` | What Paseo's app let the user choose for new workspaces in 80 random stories, and what it asked the daemon for, recorded from its source |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-importing.jsonl` | What Paseo's app showed and asked for in 24 random stories of importing a session, recorded from its source |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
@@ -88,6 +88,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-hosts-view/src` | Written in Rust after the form of Paseo's app for a direct connection |
+| `clients/paseo-setup/src`, `clients/paseo-setup/tests/setup.rs` | Written in Rust after the model of the first setup in Paseo's app and its tests |
+| `clients/paseo-setup-view/src`, `clients/paseo-app/src/setup.rs` | Written in Rust after the first setup of Paseo's app, with its texts |
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
@@ -597,6 +599,13 @@ The files in `clients/paseo-ui/assets/icons/forges` are the marks of GitHub, Git
 from Paseo's app without changes to the shapes. The clients show them only next to what is done at that host. The marks
 belong to their owners: GitHub, GitLab, the Gitea project, the Forgejo project and Codeberg. None of them has a part in
 this project or endorses it. The license of this repository gives no right to the marks.
+
+## paseo-worktreeinclude
+
+`crates/paseo-core/src/git/includes.rs` and `crates/paseo-daemon/src/adapters/git/making/includes.rs` are written in Rust
+after Paseo's plugin `worktree-include`, with its rules, texts and test cases. That plugin is derived from
+<https://github.com/cprecioso/paseo-worktreeinclude>. It is available under the MIT License, with the same text as above,
+Copyright (c) 2026 Carlos Precioso.
 
 ## Packages in the plugins for OpenCode
 

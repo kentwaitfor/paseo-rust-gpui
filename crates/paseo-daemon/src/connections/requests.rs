@@ -29,7 +29,7 @@ mod workspaces;
 
 pub use git::worktree;
 pub use terminals::typed;
-pub use workspaces::{fetch_workspaces, wanted};
+pub use workspaces::{fetch_workspaces, first as first_workspaces, wanted};
 
 /// What the client gets for a request.
 pub enum Reply {

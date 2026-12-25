@@ -2,6 +2,9 @@
 
 use paseo_ui::names::Name;
 
+/// Not in Paseo, where these two have none.
+pub const NEW_WORKSPACE: Name = Name::new("new-workspace");
+pub const NEW_WORKSPACE_TITLE: Name = Name::new("new-workspace-title");
 pub const WORKSPACE_LOADING: Name = Name::new("workspace-loading");
 pub const CHAT_LOADING: Name = Name::new("agent-history-overlay");
 /// Not in Paseo, where it has none.
@@ -22,10 +25,14 @@ pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 
+pub const AGENT_ARCHIVED: Name = Name::new("agent-archived-toast");
+pub const UNDO_ARCHIVE: Name = Name::new("agent-archived-toast-undo");
 /// Tells that a workspace is archived, with a button to take that back.
 pub const ARCHIVED: Name = Name::new("workspace-archived-toast");
-pub const UNDO_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");
+pub const UNDO_WORKSPACE_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");
 
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }
+pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
+pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");
