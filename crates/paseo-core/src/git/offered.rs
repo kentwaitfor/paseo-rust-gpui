@@ -10,12 +10,17 @@ pub struct Offered {
     pub head: String,
     /// The branch that shall get its commits. Can be empty, and then it is the main branch.
     pub base: String,
-    /// What the code host calls its commits, such as `refs/pull/7/head`.
-    pub reference: String,
-    /// The remotes that can have it, the likeliest first.
-    pub remotes: Vec<String>,
+    /// Where its commits can be, the likeliest first.
+    pub at: Vec<OfferedAt>,
     /// `None` if the branch is in the repository that it is offered to.
     pub fork: Option<Fork>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedAt {
+    pub remote: String,
+    /// What the code host calls the commits, such as `refs/pull/7/head`.
+    pub reference: String,
 }
 
 /// Somebody else's copy of a repository.
@@ -76,8 +81,7 @@ mod tests {
             number: 7,
             head: "fix/it".into(),
             base: "main".into(),
-            reference: "refs/pull/7/head".into(),
-            remotes: vec!["origin".into()],
+            at: vec![],
             fork: Some(Fork {
                 owner: owner.map(str::to_owned),
                 address: None,

@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tokio::sync::OnceCell;
 use tokio::time::Instant;
 
-use super::{FRESH, locked};
+use super::FRESH;
 
 /// Answers that count for a while. Whoever asks the same meanwhile waits for the same answer.
 pub struct Kept<K, V>(Mutex<HashMap<K, Arc<Answer<V>>>>);
@@ -23,7 +23,7 @@ impl<K: Eq + Hash, V: Clone> Kept<K, V> {
     /// A failure is not kept.
     pub async fn get<E>(&self, key: K, ask: impl AsyncFnOnce() -> Result<V, E>) -> Result<V, E> {
         let answer = {
-            let mut answers = locked(&self.0);
+            let mut answers = self.locked();
             answers.retain(|_, answer| answer.get().is_none_or(|(_, at)| at.elapsed() < FRESH));
             Arc::clone(answers.entry(key).or_default())
         };
@@ -32,9 +32,14 @@ impl<K: Eq + Hash, V: Clone> Kept<K, V> {
         Ok(answer.0.clone())
     }
 
+    fn locked(&self) -> MutexGuard<'_, HashMap<K, Arc<Answer<V>>>> {
+        // Every change is a single step, so the map is whole after a panic.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Who asks from now on gets a new answer.
     pub fn forget(&self, which: impl Fn(&K) -> bool) {
-        locked(&self.0).retain(|key, _| !which(key));
+        self.locked().retain(|key, _| !which(key));
     }
 }
 

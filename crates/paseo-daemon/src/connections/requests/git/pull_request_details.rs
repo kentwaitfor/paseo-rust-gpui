@@ -90,8 +90,8 @@ async fn timeline(
             truncated: Some(is_cut),
             error: Some(error),
             request_id: Some(request.request_id),
-            github_features_enabled: Some(access.is_none()),
-            auth_state: access.map(|access| {
+            github_features_enabled: Some(access.is_ok()),
+            auth_state: access.err().flatten().map(|access| {
                 json!(match access {
                     Access::NoProgram => "cli_missing",
                     Access::NoRemote => "no_remote",
@@ -102,11 +102,11 @@ async fn timeline(
     }
 }
 
-/// Also returns why the user cannot ask at all, if so.
+/// Also returns whether the user can ask at all, and why not if there is a reason to tell.
 async fn find_timeline(
     daemon: &Daemon,
     request: &PullRequestTimelineRequest,
-) -> (Result<Timeline, NoTimeline>, Option<Access>) {
+) -> (Result<Timeline, NoTimeline>, Result<(), Option<Access>>) {
     let failed = |message: &str| {
         Err(NoTimeline {
             reason: NoTimelineReason::Unknown,
@@ -115,18 +115,19 @@ async fn find_timeline(
     };
     let Some((repository, number)) = named(request) else {
         let invalid = "Pull request timeline request has invalid PR identity";
-        return (failed(invalid), None);
+        return (failed(invalid), Ok(()));
     };
     let Ok(there) = there(daemon, &request.cwd).await else {
         let nowhere = "No supported forge remote is configured for this workspace";
-        return (failed(nowhere), Some(Access::NoRemote));
+        return (failed(nowhere), Err(Some(Access::NoRemote)));
     };
     let hosts = &daemon.code_hosts;
     if let Err(access) = hosts.sign_in(&there).await {
-        let signed_out = "GitHub CLI is unavailable or not authenticated";
-        return (failed(signed_out), Some(access));
+        let label = there.kind().label();
+        let signed_out = format!("{label} CLI is unavailable or not authenticated");
+        return (failed(&signed_out), Err(access));
     }
-    (hosts.timeline(&there, &repository, number).await, None)
+    (hosts.timeline(&there, &repository, number).await, Ok(()))
 }
 
 /// The pull request that is meant. `None` if there can be none like this.
@@ -243,18 +244,13 @@ async fn find_check(
         return Err(unknown(&nothing));
     }
     let there = there(daemon, &request.cwd).await?;
-    let filled = |name: &Option<String>| name.clone().filter(|name| !name.is_empty());
-    let named = filled(&request.repo_owner).zip(filled(&request.repo_name));
-    let (owner, name) =
-        named.ok_or_else(|| unknown(&"GitHub getCheckDetails requires repoOwner and repoName"))?;
-    let run = request.check_run_id;
     let asked = AskedCheck {
-        folder: daemon.workspaces.absolute(&request.cwd),
-        repository: format!("{owner}/{name}"),
-        run: run.ok_or_else(|| unknown(&"GitHub getCheckDetails requires checkRunId"))?,
+        owner: request.repo_owner.clone(),
+        name: request.repo_name.clone(),
+        run: request.check_run_id,
         workflow_run: request.workflow_run_id,
     };
-    let found = daemon.code_hosts.check(&there, asked).await;
+    let found = daemon.code_hosts.check(&there, &asked).await;
     found.map_err(|error| unknown(&error))
 }
 

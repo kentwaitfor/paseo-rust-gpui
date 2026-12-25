@@ -19,7 +19,7 @@ use super::actions::{act, finish};
 use super::pull_requests::ask_again;
 use super::{Reply, unknown};
 use crate::adapters::git;
-use crate::adapters::github::Opened;
+use crate::code_hosts::Opened;
 use crate::connections::agent_requests::on_screen;
 use crate::connections::describe::number;
 use crate::connections::outbox::Outbox;
