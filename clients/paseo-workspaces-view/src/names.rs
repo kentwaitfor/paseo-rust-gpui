@@ -46,6 +46,12 @@ pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
 /// The buttons that float above the message box.
 pub const TRACK: Name = Name::new("composer-track-scroll");
 pub const STARTER: Name = Name::new("composer-parent-agent-pill");
+/// What the agent has set itself to do.
+pub const TASKS: Name = Name::new("agent-task-list-header");
+pub const TASKS_PANEL: Name = Name::new("agent-task-list-header-panel");
+pub const TASKS_PART: Name = Name::new("agent-task-list-header-segment-0");
+/// The original has no name for a line of it. This goes before its place.
+pub const TASK: &str = "agent-task";
 pub const SUBAGENTS: Name = Name::new("subagents-track-header");
 pub const SUBAGENTS_PANEL: Name = Name::new("subagents-track-header-panel");
 pub const ARCHIVE_FINISHED: Name = Name::new("subagents-track-archive-finished");
@@ -72,6 +78,7 @@ pub fn tab(subject: &Subject) -> Name {
         Subject::Agent(id) => Name::of("workspace-tab", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab", of_subagent(key)),
+        Subject::Draft(id) => Name::of("workspace-tab", id),
     }
 }
 
@@ -83,7 +90,9 @@ fn of_subagent(SubagentKey { agent, id }: &SubagentKey) -> String {
 
 pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
+pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
 
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {
@@ -91,6 +100,7 @@ pub fn close_tab(subject: &Subject) -> Name {
         Subject::Agent(id) => Name::of("workspace-agent-close", id),
         Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
         Subject::Subagent(key) => Name::of("workspace-provider-subagent-close", &key.id),
+        Subject::Draft(id) => Name::of("workspace-draft-close", id),
     }
 }
 
@@ -100,6 +110,7 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Agent(id) => Name::of("workspace-tab-context", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab-context", of_subagent(key)),
+        Subject::Draft(id) => Name::of("workspace-tab-context", id),
     }
 }
 

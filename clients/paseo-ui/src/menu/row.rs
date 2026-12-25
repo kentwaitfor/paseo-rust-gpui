@@ -19,7 +19,8 @@ pub type Draw = Rc<dyn Fn(&SharedString, &Window, &App) -> Vec<AnyElement>>;
 pub struct Row<A> {
     name: Name,
     label: SharedString,
-    pub(super) action: A,
+    /// `None` for a row that is only there to read.
+    pub(super) action: Option<A>,
     pub(super) stays_open: bool,
     draw: Draw,
 }
@@ -30,7 +31,18 @@ impl<A> Row<A> {
         Self {
             name,
             label: label.into(),
-            action,
+            action: Some(action),
+            stays_open: false,
+            draw,
+        }
+    }
+
+    /// One that nobody can press, among or instead of those that do something.
+    pub fn to_read(name: Name, label: impl Into<SharedString>, draw: Draw) -> Self {
+        Self {
+            name,
+            label: label.into(),
+            action: None,
             stays_open: false,
             draw,
         }
@@ -51,9 +63,8 @@ impl<A> Row<A> {
         };
         let group = SharedString::from(self.name.as_str().to_owned());
         let content = (self.draw)(&group, window, cx);
-        div()
+        let row = div()
             .named(self.name.clone())
-            .role(Role::MenuItem)
             .aria_label(self.label.clone())
             .group(group)
             .flex()
@@ -64,6 +75,11 @@ impl<A> Row<A> {
             .px_2()
             .py(inside)
             .rounded(radius::MD)
+            .children(content);
+        if self.action.is_none() {
+            return row.role(Role::Group);
+        }
+        row.role(Role::MenuItem)
             .cursor_pointer()
             .hover(move |row| row.bg(filled))
             .active(move |row| row.bg(filled))
@@ -72,7 +88,6 @@ impl<A> Row<A> {
                 is_active,
                 StatefulInteractiveElement::aria_active_descendant,
             )
-            .children(content)
     }
 }
 

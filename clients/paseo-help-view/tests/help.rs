@@ -8,11 +8,14 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Size, Task, Window, px, size};
 use paseo_help_view::{Diagnostics, HelpButton, HostVersion, Stage, Version, Wish, names};
 use paseo_ui::driver::Driver;
+use paseo_ui::footer::FooterAction;
 use paseo_ui::names::{
-    MENU_BUTTON, Name, SIDEBAR_ADD_PROJECT, SIDEBAR_HELP, SIDEBAR_MORE, SIDEBAR_SCHEDULES,
-    SIDEBAR_USAGE_ICON,
+    MENU_BUTTON, Name, SIDEBAR_ADD_PROJECT, SIDEBAR_ARCHIVED, SIDEBAR_FOOTER_OVERFLOW,
+    SIDEBAR_HELP, SIDEBAR_MORE, SIDEBAR_SCHEDULES, SIDEBAR_USAGE_ICON,
 };
+use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{Menus, Shell};
+use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
@@ -44,16 +47,31 @@ fn known(version: &str) -> Version {
 }
 
 fn open(window: Size<Pixels>) -> App {
+    open_with(window, Pointer::Mouse, None)
+}
+
+fn open_with(
+    window: Size<Pixels>,
+    pointer: Pointer,
+    // Of a sidebar that has the usage in its footer.
+    width: Option<f32>,
+) -> App {
     let wishes = Wishes::default();
     let mut parts = None;
     let (heard, slot) = (wishes.clone(), &mut parts);
     let mut driver = Driver::open(window, Preference::Auto, |window, cx| {
+        cx.set_global(pointer);
+        if let Some(width) = width {
+            let kept = format!(r#"{{"version":17,"state":{{"sidebarWidth":{width}}}}}"#);
+            storage(cx).write("panel-state", &kept);
+        }
         let mut shell = Shell::new(window, cx);
         shell.set_window_buttons(WindowButtons::Outside, cx);
         shell.start(cx);
         let footer = cx.new(HelpButton::in_footer);
+        let rest = cx.new(HelpButton::in_full_footer);
         let phone = cx.new(HelpButton::on_phone);
-        for button in [&footer, &phone] {
+        for button in [&footer, &rest, &phone] {
             let heard = heard.clone();
             cx.subscribe(button, move |_, _, wish: &Wish, _| {
                 heard.borrow_mut().push(*wish);
@@ -65,9 +83,11 @@ fn open(window: Size<Pixels>) -> App {
         }
         let menus = Menus {
             help: Some(footer.clone().into()),
+            rest: Some(HelpButton::rest_of_footer(&rest)),
             more: Some(phone.clone().into()),
         };
         shell.show_menus(menus, cx);
+        shell.show_usage(width.is_none(), cx);
         *slot = Some((footer, phone, cx.entity()));
         shell
     });
@@ -127,6 +147,114 @@ fn the_menu_opens_over_its_button_in_the_footer() {
     settle(&mut app.driver);
     assert!(app.driver.find(&names::HELP_MENU).is_none());
     assert!(app.wishes.borrow().is_empty());
+}
+
+/// The places of the original's app at these widths, in a window of 1280 by 800.
+#[test]
+fn a_menu_has_what_finds_no_room_in_the_footer() {
+    let line = [
+        FooterAction::AddProject,
+        FooterAction::Usage,
+        FooterAction::Hosts,
+        FooterAction::Schedules,
+        FooterAction::Archived,
+        FooterAction::Help,
+        FooterAction::Settings,
+    ]
+    .map(FooterAction::name);
+    let finger = Pointer::Finger;
+    let mouse = Pointer::Mouse;
+    for (width, pointer, places, more) in [
+        (200., finger, vec![(0, 8.), (2, 52.), (6, 147.)], Some(103.)),
+        (
+            280.,
+            finger,
+            vec![(0, 8.), (2, 52.), (3, 96.), (6, 227.)],
+            Some(183.),
+        ),
+        (
+            326.,
+            finger,
+            vec![
+                (0, 8.),
+                (1, 52.),
+                (2, 96.),
+                (3, 140.),
+                (4, 184.),
+                (5, 229.),
+                (6, 273.),
+            ],
+            None,
+        ),
+        (
+            200.,
+            mouse,
+            vec![(0, 8.), (2, 36.), (3, 64.), (4, 92.), (6, 163.)],
+            Some(135.),
+        ),
+        // A laptop with a screen to touch has a mouse too, so all of them fit.
+        (
+            220.,
+            mouse,
+            vec![
+                (0, 8.),
+                (1, 36.),
+                (2, 64.),
+                (3, 92.),
+                (4, 120.),
+                (5, 155.),
+                (6, 183.),
+            ],
+            None,
+        ),
+    ] {
+        let mut app = open_with(size(px(1280.), px(800.)), pointer, Some(width));
+        let (top, side) = match pointer {
+            Pointer::Finger => (750., 44.),
+            Pointer::Mouse => (766., 28.),
+        };
+        for (at, name) in line.iter().enumerate() {
+            match places.iter().find(|(own, _)| *own == at) {
+                Some((_, left)) => app.is_at(name, [*left, top, side, side]),
+                None => assert!(app.driver.find(name).is_none(), "{width} {}", name.as_str()),
+            }
+        }
+        match more {
+            Some(left) => app.is_at(&SIDEBAR_FOOTER_OVERFLOW, [left, top, side, side]),
+            None => assert!(app.driver.find(&SIDEBAR_FOOTER_OVERFLOW).is_none()),
+        }
+    }
+}
+
+#[test]
+fn that_menu_has_the_help_on_a_page() {
+    let mut app = open_with(size(px(1280.), px(800.)), Pointer::Finger, Some(200.));
+    app.click(&SIDEBAR_FOOTER_OVERFLOW);
+    app.is_at(&names::REST_MENU, [8., 556., 240., 186.]);
+    app.is_at(&SIDEBAR_USAGE_ICON, [13., 561., 230., 44.]);
+    app.is_at(&SIDEBAR_SCHEDULES, [13., 605., 230., 44.]);
+    app.is_at(&SIDEBAR_ARCHIVED, [13., 649., 230., 44.]);
+    app.is_at(&SIDEBAR_HELP, [13., 693., 230., 44.]);
+    app.click(&SIDEBAR_SCHEDULES);
+    assert_eq!(app.wishes.take(), [Wish::Schedules]);
+    assert!(app.driver.find(&names::REST_MENU).is_none());
+
+    app.click(&SIDEBAR_FOOTER_OVERFLOW);
+    app.click(&SIDEBAR_HELP);
+    // Nobody has a keyboard there.
+    assert!(app.driver.find(&names::SHORTCUTS).is_none());
+    for (name, top) in [
+        (names::WHATS_NEW, 521.),
+        (names::RUN_DIAGNOSTICS, 565.),
+        (names::DISCORD, 644.),
+        (names::ISSUE, 688.),
+    ] {
+        let found = app.driver.find(&name).expect("it is there");
+        assert_eq!((found.left(), found.top()), (px(247.), px(top)));
+    }
+    app.driver.press("escape");
+    settle(&mut app.driver);
+    assert!(app.driver.find(&names::REST_MENU).is_none());
 }
 
 #[test]

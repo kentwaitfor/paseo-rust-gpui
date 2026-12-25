@@ -1,0 +1,16 @@
+[package]
+name = "paseo-notifications"
+description = "When the app tells a person something through their system, and what a click on it opens"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-client = { path = "../paseo-client" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-settings = { path = "../paseo-settings" }
+serde_json = "1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }

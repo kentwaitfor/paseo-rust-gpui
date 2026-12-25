@@ -22,6 +22,11 @@ pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 
+pub const AGENT_ARCHIVED: Name = Name::new("agent-archived-toast");
+pub const UNDO_ARCHIVE: Name = Name::new("agent-archived-toast-undo");
+
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }
+pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
+pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");

@@ -12,6 +12,11 @@ const PROVIDER_PROGRAMS = new Set([
 /** Programs that talk to code hosts with the user's sign-in there. */
 const CODE_HOST_PROGRAMS = ["gh", "glab", "tea"];
 
+/** Settings that turn the providers of Paseo off. A question for the providers starts the programs of those that are on. */
+export const PROVIDERS_OFF = Object.fromEntries(
+  ["claude", "codex", "copilot", "opencode", "pi", "omp", "antigravity", "mistral-vibe", "muse"].map((id) => [id, { enabled: false }]),
+);
+
 /** All programs that a daemon under test must not find. */
 export const HIDDEN_PROGRAMS = new Set([...PROVIDER_PROGRAMS, ...CODE_HOST_PROGRAMS]);
 

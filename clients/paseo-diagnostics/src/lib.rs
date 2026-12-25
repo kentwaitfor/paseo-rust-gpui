@@ -186,6 +186,22 @@ impl Report {
         report
     }
 
+    /// The last lines of the desktop app's own log, or why they can't be read.
+    pub fn app_log(&mut self, lines: Result<&str, &str>) {
+        let title = "Desktop app log tail";
+        match lines {
+            Ok("") => self.0.push(format!("{title}\n  No log lines found")),
+            Ok(lines) => {
+                let mut part = title.to_owned();
+                for line in lines.lines() {
+                    write!(part, "\n  {line}").expect("a text takes everything");
+                }
+                self.0.push(part);
+            }
+            Err(why) => self.part(title.into(), &[("Error", &why)]),
+        }
+    }
+
     pub fn host(&mut self, host: &Host) {
         let link = host.link.as_ref();
         let status = link.map_or("not started", |link| link.reach.text());
