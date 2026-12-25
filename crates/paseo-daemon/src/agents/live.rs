@@ -679,7 +679,7 @@ impl Live {
             }
             state.history()?;
         }
-        let started = self.start(&[message]).await;
+        let started = self.start(&[message], None).await;
         if started.is_err() && self.state.lock().await.queue.can_go() {
             self.start_queued_soon();
         }
@@ -733,9 +733,9 @@ impl Live {
             if let Some(turn) = running {
                 self.make_room(&turn).await?;
             }
-            self.start(messages).await?;
-        }
-        if !message.is_command() {
+            let goes_on = (!message.is_command()).then_some(stops);
+            self.start(messages, goes_on).await?;
+        } else if !message.is_command() {
             self.let_go(stops).await;
         }
         Ok(None)
@@ -744,7 +744,7 @@ impl Live {
     /// Starts the first turn, without a stop in the queue.
     pub async fn begin(self: &Arc<Self>, message: Message) -> Result<(), AgentError> {
         let _lane = self.lane.lock().await;
-        self.start(&[message]).await
+        self.start(&[message], None).await
     }
 
     /// The user goes on after a stop, so messages that wait since then come after this turn.
@@ -1029,7 +1029,7 @@ impl Live {
                 return Given::Failed(error);
             }
         }
-        match self.start(messages).await {
+        match self.start(messages, None).await {
             Ok(()) => Given::Taken,
             // The provider began a turn by itself.
             Err(AgentError::Busy(_)) => Given::Refused,
@@ -1127,8 +1127,13 @@ impl Live {
         Ok(Ok(self.move_on().await))
     }
 
-    /// Starts a turn. Only called with the lane held and no turn running.
-    async fn start(self: &Arc<Self>, messages: &[Message]) -> Result<(), AgentError> {
+    /// Starts a turn. Only called with the lane held and no turn running. `goes_on` is for a message
+    /// of the user that lets the queue go on, see [`Self::let_go`].
+    async fn start(
+        self: &Arc<Self>,
+        messages: &[Message],
+        goes_on: Option<u64>,
+    ) -> Result<(), AgentError> {
         let handle = self.open_for_message().await?;
         let settled = self.settle_rewind(None).await;
         let turn = Uuid::new_v4().to_string();
@@ -1149,7 +1154,18 @@ impl Live {
             for message in messages {
                 self.note(message, ReceiptState::Pending).await?;
             }
-            Ok::<_, AgentError>(handle.prompt(&turn, &prompt).await?)
+            // A quick answer must not end the turn before the queue goes on. An agent that follows
+            // this one would hear that it is done.
+            let waits = goes_on.is_some() && !self.state.lock().await.queue.is_empty();
+            let _quiet = match waits {
+                true => self.quiet().await,
+                false => None,
+            };
+            handle.prompt(&turn, &prompt).await?;
+            if let Some(stops) = goes_on {
+                self.let_go(stops).await;
+            }
+            Ok::<_, AgentError>(())
         };
         if let Err(error) = given.await {
             let error_text = error.to_string();
@@ -1618,12 +1634,16 @@ impl State {
     }
 
     /// Whether the agent is in the middle of something, or messages wait for it.
-    pub fn has_work(&self) -> bool {
+    fn has_work(&self) -> bool {
+        self.goes_on() || !self.queue.is_empty()
+    }
+
+    /// Whether the agent has work that needs no new message of the user. Messages that a stop
+    /// holds are none.
+    pub fn goes_on(&self) -> bool {
         let agent = &self.agent;
-        agent.works()
-            || agent.waits_for() > 0
-            || !agent.requests().is_empty()
-            || !self.queue.is_empty()
+        let expects = !self.queue.is_held() && !self.queue.is_empty();
+        agent.works() || agent.waits_for() > 0 || !agent.requests().is_empty() || expects
     }
 
     /// Tells that the agent is about to go. The result becomes complete when it is gone.
