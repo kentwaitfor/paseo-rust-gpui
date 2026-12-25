@@ -14,7 +14,7 @@ use paseo_core::agents::{
     title_from,
 };
 use paseo_core::search::{Closeness, Search};
-use paseo_core::timeline::{End, Finder, Item, Part, items_until, retell};
+use paseo_core::timeline::{End, Finder, Item, items_until, retell};
 use paseo_core::workspaces::{Project, Wishes, Workspace};
 use paseo_protocol::{
     AgentActiveTurnBehavior, AgentAttachment, AgentAttachmentText,
@@ -28,7 +28,7 @@ use paseo_protocol::{
     AgentProviderSwitchRequest, AgentProviderSwitchRequestActiveTurnBehavior,
     AgentProviderSwitchResponseMessage, AgentProviderSwitchResponseMessagePayload, AgentRewindMode,
     AgentRewindRequestMessage, AgentRewindResponseMessage, AgentRewindResponseMessagePayload,
-    AgentSnapshotPayload, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
+    AgentSnapshotPayload, AgentTimelineListPromptsRequestMessage,
     AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
     AgentTimelineListPromptsResponseMessagePayloadPromptsItem, AgentTimelineSearchRequestMessage,
     AgentTimelineSearchResponseMessage, AgentTimelineSearchResponseMessagePayload,
@@ -40,16 +40,11 @@ use paseo_protocol::{
     CreateAgentRequestMessage, CreationSnapshot, CreationSnapshotKind, CreationSnapshotPhase,
     FetchAgentHistoryRequestMessage, FetchAgentHistoryResponseMessage,
     FetchAgentHistoryResponseMessagePayload, FetchAgentRequestMessage, FetchAgentResponseMessage,
-    FetchAgentResponseMessagePayload, FetchAgentTimelineRequestMessage,
-    FetchAgentTimelineRequestMessageDirection as Asked, FetchAgentTimelineResponseMessage,
-    FetchAgentTimelineResponseMessagePayload,
-    FetchAgentTimelineResponseMessagePayloadDirection as Direction,
-    FetchAgentTimelineResponseMessagePayloadProjection,
-    FetchAgentTimelineResponseMessagePayloadWindow, FetchAgentsRequestMessage,
-    FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder,
-    FetchAgentsRequestMessageSortItemKey, FetchAgentsResponseMessagePayload,
-    FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
-    SendAgentMessageRequest, SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
+    FetchAgentResponseMessagePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageFilter,
+    FetchAgentsRequestMessageOrder, FetchAgentsRequestMessageSortItemKey,
+    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
+    FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
+    SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
     SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
     WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
     WaitForFinishResponseMessagePayloadStatus, WorkspaceCreateRequest,
@@ -67,8 +62,9 @@ use super::order::{self, Basis, By, CursorError, Rank, Sorting, Way, Window};
 use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
 use super::server_info::status;
-use super::{Daemon, describe_agent as describe};
-use crate::agents::{AgentError, Reading, SwitchError, When, failure};
+use super::setup_requests::NeedsNewer;
+use super::{Daemon, describe_agent as describe, setup_requests};
+use crate::agents::{AgentError, SwitchError, When, failure};
 use crate::providers::Extent;
 use crate::terminal_worker::Newer;
 use crate::workspaces::Entry;
@@ -90,6 +86,8 @@ pub enum ListError {
     /// A later Paseo has the terminals.
     #[error(transparent)]
     Terminals(#[from] Newer),
+    #[error(transparent)]
+    Setup(#[from] NeedsNewer),
 }
 
 impl From<Missing> for ListError {
@@ -443,6 +441,7 @@ pub async fn create(
         request: asked,
         workspace: None,
         namer: namer(daemon, outbox, &agent),
+        prepare: None,
         agent: Some(agent),
     };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
@@ -556,6 +555,7 @@ async fn create_and_describe(
         request: asked,
         workspace: None,
         namer: namer(daemon, outbox, &agent),
+        prepare: None,
         agent: Some(agent),
     };
     let nobody = |_: CreationSnapshot| -> BoxFuture<'_, ()> { Box::pin(async {}) };
@@ -675,7 +675,8 @@ pub fn tool_policy(policy: impl Serialize) -> Option<ToolPolicy> {
     Some(policy)
 }
 
-fn on_screen(outbox: &Outbox) -> Option<String> {
+/// The agent that the user looks at.
+pub fn on_screen(outbox: &Outbox) -> Option<String> {
     outbox.presence().and_then(|presence| presence.agent)
 }
 
@@ -766,11 +767,12 @@ pub async fn create_workspace(
         WorkspaceCreateRequestSource::Worktree(source) => {
             let project = source.project_id.clone();
             (
-                Location::NewWorktree(super::requests::worktree(*source)?),
+                Location::NewWorktree(Box::new(super::requests::worktree(*source)?)),
                 project,
             )
         }
     };
+    let is_new = matches!(place, Location::NewWorktree(_));
     let agent = agent.map(new_agent);
     let first = request.first_agent_context.map(|first| {
         let text = first.prompt.unwrap_or_default().trim().to_owned();
@@ -812,6 +814,7 @@ pub async fn create_workspace(
         }),
         agent,
         namer,
+        prepare: is_new.then(|| setup_requests::later(daemon)),
     };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
         Box::pin(async move {
@@ -826,12 +829,13 @@ pub async fn create_workspace(
         Err(error) => (None, Some(error.to_string()), Some(error.code().into())),
     };
     let made = creation.as_ref();
+    let setup_skipped_reason = made.and_then(|at| at.setup_skipped_reason.clone());
     let payload = WorkspaceCreateResponsePayload {
         agent: made.and_then(|at| at.agent.clone()),
         workspace: made.and_then(|at| at.workspace.clone()),
         creation,
         setup_terminal_id: None,
-        setup_skipped_reason: None,
+        setup_skipped_reason,
         error,
         error_code,
         request_id: request.request_id,
@@ -1220,15 +1224,15 @@ pub async fn prompts(
     rewinds: bool,
 ) -> SessionOutboundMessage {
     let found = daemon.agents.look(&request.agent_id, |_, history| {
-        let prompts = history.prompts().into_iter();
+        let prompts = history.prompts()?.into_iter();
         let prompts = prompts.map(|(seq, at, preview)| {
             AgentTimelineListPromptsResponseMessagePayloadPromptsItem {
                 seq: i64::try_from(seq).unwrap_or(i64::MAX),
-                timestamp: at.to_owned(),
+                timestamp: at,
                 preview,
             }
         });
-        (history.epoch_for(rewinds), prompts.collect())
+        Ok((history.epoch_for(rewinds), prompts.collect()))
     });
     let ((epoch, prompts), error) = match found.await {
         Ok(found) => (found, None),
@@ -1260,15 +1264,12 @@ pub async fn search(
     let after = request.cursor.unwrap_or(0);
     // Copied, so that the agent can go on during a long search.
     let messages = daemon.agents.look(&request.agent_id, |_, history| {
-        let messages = history.entries().iter().filter_map(|entry| {
+        let messages = history.messages_after(u64::try_from(after).unwrap_or(0))?;
+        let messages = messages.into_iter().filter_map(|entry| {
             let seq = i64::try_from(entry.seq_end).ok()?;
-            let is_message = matches!(
-                entry.item,
-                Item::UserMessage { .. } | Item::AssistantMessage { .. }
-            );
-            (is_message && seq > after).then(|| (seq, entry.item.clone()))
+            Some((seq, entry.item))
         });
-        (history.epoch_for(rewinds), messages.collect::<Vec<_>>())
+        Ok((history.epoch_for(rewinds), messages.collect::<Vec<_>>()))
     });
     let found = match (messages.await, Finder::new(&request.query)) {
         (Ok((epoch, messages)), Some(finder)) => {
@@ -1314,21 +1315,25 @@ pub async fn copy_history(
         const GONE: &str = "Selected timeline position is no longer available.";
         let (end, missing) = match (cursor, message) {
             (Some(cursor), _) if cursor.epoch != history.epoch_for(rewinds) => {
-                return Err(GONE.into());
+                return Ok(Err(GONE.to_owned()));
             }
-            (Some(cursor), _) => (
-                End::Row(u64::try_from(cursor.seq).map_err(|_| GONE.to_owned())?),
-                GONE,
-            ),
+            (Some(cursor), _) => match u64::try_from(cursor.seq) {
+                Ok(seq) => (End::Row(seq), GONE),
+                Err(_) => return Ok(Err(GONE.to_owned())),
+            },
             (None, Some(id)) => (
                 End::Message(id),
                 "Selected assistant message is no longer available.",
             ),
             (None, None) => (End::Now, GONE),
         };
-        let items = items_until(history, end).ok_or(missing)?;
-        let text = retell(&items, agent.title.as_deref(), &agent.cwd);
-        Ok::<_, String>((text, items.len()))
+        Ok(match items_until(history, end)? {
+            Some(items) => {
+                let text = retell(&items, agent.title.as_deref(), &agent.cwd);
+                Ok((text, items.len()))
+            }
+            None => Err(missing.to_owned()),
+        })
     });
     let copied = copied.await.unwrap_or_else(|error| Err(error.to_string()));
     let (attachment, item_count, message, error) = match copied {
@@ -1406,110 +1411,6 @@ pub async fn seen(
     };
     Some(SessionOutboundMessage::ClearAgentAttentionResponse(
         Box::new(ClearAgentAttentionResponseMessage {
-            r#type: Default::default(),
-            payload,
-        }),
-    ))
-}
-
-pub async fn timeline(
-    daemon: &Daemon,
-    request: FetchAgentTimelineRequestMessage,
-    rewinds: bool,
-) -> Result<SessionOutboundMessage, Missing> {
-    let seq = request
-        .cursor
-        .as_ref()
-        .map(|cursor| u64::try_from(cursor.seq).unwrap_or(0));
-    let asked = request.direction.unwrap_or(if seq.is_some() {
-        Asked::After
-    } else {
-        Asked::Tail
-    });
-    let (direction, part) = match asked {
-        Asked::Tail => (Direction::Tail, Part::Latest),
-        Asked::After => (Direction::After, Part::After(seq.unwrap_or(0))),
-        Asked::Before => (Direction::Before, Part::Before(seq.unwrap_or(u64::MAX))),
-    };
-    let epoch = request.cursor.as_ref().map(|cursor| cursor.epoch.as_str());
-    let limit = request
-        .limit
-        .map_or(PAGE, |limit| usize::try_from(limit).unwrap_or(0));
-    let mut payload = FetchAgentTimelineResponseMessagePayload {
-        request_id: request.request_id,
-        agent_id: request.agent_id.clone(),
-        agent: None,
-        direction,
-        projection: FetchAgentTimelineResponseMessagePayloadProjection::Projected,
-        epoch: String::new(),
-        reset: false,
-        stale_cursor: false,
-        gap: false,
-        window: FetchAgentTimelineResponseMessagePayloadWindow {
-            min_seq: 0,
-            max_seq: 0,
-            next_seq: 0,
-        },
-        start_cursor: None,
-        end_cursor: None,
-        has_older: false,
-        has_newer: false,
-        merge_window: request.merge_window.filter(|merge| *merge),
-        entries: vec![],
-        retirements: None,
-        active_segment_start_seq: None,
-        error: None,
-    };
-    match daemon
-        .agents
-        .read(
-            &request.agent_id,
-            part,
-            epoch,
-            limit,
-            request.whole_turns == Some(true),
-            rewinds,
-        )
-        .await
-    {
-        Err(error) => payload.error = Some(error.to_string()),
-        Ok(Reading { agent, page: found }) => {
-            // Conversations are far shorter than the largest number.
-            let number = |seq: u64| i64::try_from(seq).unwrap_or(i64::MAX);
-            let cursor = |seq: Option<u64>| {
-                seq.map(|seq| AgentTimelineCursor {
-                    epoch: found.epoch.clone(),
-                    seq: number(seq),
-                })
-            };
-            payload.agent = Some(describe_agent::agent(&agent));
-            payload.reset = found.stale || found.gap;
-            payload.stale_cursor = found.stale;
-            payload.gap = found.gap;
-            payload.window = FetchAgentTimelineResponseMessagePayloadWindow {
-                min_seq: i64::from(found.next_seq > 1),
-                max_seq: number(found.next_seq - 1),
-                next_seq: number(found.next_seq),
-            };
-            payload.start_cursor = cursor(found.start_seq);
-            payload.end_cursor = cursor(found.end_seq);
-            payload.has_older = found.has_older;
-            payload.has_newer = found.has_newer;
-            let retirements = found.retirements.iter().map(describe_agent::same_form);
-            payload.retirements = rewinds.then(|| retirements.filter_map(Result::ok).collect());
-            payload.active_segment_start_seq = Some(number(found.segment_start));
-            match found.entries.iter().map(describe_agent::entry).collect() {
-                Ok(entries) => payload.entries = entries,
-                Err(error) => {
-                    tracing::error!(%error, "a conversation does not fit the protocol");
-                    payload.error = Some("The conversation cannot be read".into());
-                }
-            }
-            payload.epoch = found.epoch;
-        }
-    }
-    Ok(SessionOutboundMessage::FetchAgentTimelineResponse(
-        Box::new(FetchAgentTimelineResponseMessage {
             r#type: Default::default(),
             payload,
         }),

@@ -2,13 +2,19 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, Entity, Pixels, Role, Size, Window, div, px, size};
+use gpui::{
+    App, Bounds, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformInput, Role, Size, Window, div, point, px, size,
+};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, Named};
-use paseo_ui::picker::{Choice, Finds, NOTHING_FOUND, Opens, PICKER, Picker, PickerEvent};
+use paseo_ui::picker::{
+    Choice, Finds, NOTHING_FOUND, Opens, PICKER, PICKER_SHEET, Picker, PickerEvent,
+};
 use paseo_ui::popover::{Popover, PopoverEvent};
 use paseo_ui::theme::Preference;
 
@@ -110,7 +116,11 @@ impl Person {
     fn is_open(&mut self) -> bool {
         let picker = self.picker.clone();
         let is_open = self.driver.update(|_, cx| picker.read(cx).is_open());
-        assert_eq!(self.driver.find(&PICKER).is_some(), is_open);
+        let is_there = self
+            .driver
+            .find(&PICKER)
+            .or(self.driver.find(&PICKER_SHEET));
+        assert!(is_there.is_some() || !is_open);
         is_open
     }
 
@@ -296,5 +306,146 @@ fn a_popover_shows_anything_and_escape_closes_it() {
     assert_eq!(
         *heard.borrow(),
         [PopoverEvent::Opened, PopoverEvent::Closed]
+    );
+}
+
+const PHONE: Size<Pixels> = size(px(390.), px(844.));
+const HANDLE: Name = Name::new("sheet-handle");
+
+impl Person {
+    fn on_a_phone(many: bool) -> Self {
+        let labels: &[_] = if many {
+            &["Plan"; 40]
+        } else {
+            &["Plan", "Edits"]
+        };
+        let mut own = Self::new(labels, 300., |picker| {
+            picker.search("Search modes...", Finds::InOrder)
+        });
+        own.driver.resize(PHONE);
+        own.driver.click(&BUTTON);
+        own.wait(1000);
+        own
+    }
+
+    fn wait(&mut self, time: u64) {
+        self.driver.wait(Duration::from_millis(time));
+    }
+
+    /// Where the sheet begins, if there is one.
+    fn top(&mut self) -> Option<f32> {
+        let handle = self.driver.find(&HANDLE)?;
+        Some(f32::from(handle.top()).floor())
+    }
+
+    fn drag(&mut self, from: f32, steps: &[f32]) {
+        let steps: Vec<_> = steps.iter().map(|step| (0., *step)).collect();
+        let every = Duration::from_millis(50);
+        self.driver.touch(point(px(200.), px(from)), &steps, every);
+        self.wait(100);
+        self.driver.lift(false);
+        self.wait(1000);
+    }
+}
+
+#[test]
+fn on_a_phone_it_comes_from_the_end_of_the_window() {
+    let mut own = Person::on_a_phone(false);
+    assert_eq!(own.top(), Some(337.));
+    assert!(
+        !own.driver.has_focus(&SEARCH),
+        "no keyboard comes by itself"
+    );
+    assert_eq!(own.driver.find(&PICKER), None);
+    own.driver.click(&Name::new("modes-option-0"));
+    assert!(!own.is_open());
+    assert_eq!(own.heard.borrow().last(), Some(&PickerEvent::Closed));
+    assert!(own.top().is_some(), "it is still leaving");
+    own.wait(1000);
+    assert_eq!(own.top(), None);
+    own.driver.click(&BUTTON);
+    own.wait(1000);
+    own.driver.press("escape");
+    own.wait(1000);
+    assert_eq!((own.is_open(), own.top()), (false, None));
+}
+
+#[test]
+fn a_finger_makes_the_sheet_higher_and_takes_it_away() {
+    let mut own = Person::on_a_phone(false);
+    own.drag(350., &[-40.; 5]);
+    assert_eq!(own.top(), Some(84.));
+    own.drag(100., &[40.; 5]);
+    assert_eq!(own.top(), Some(337.));
+    own.drag(350., &[40.; 8]);
+    assert_eq!((own.is_open(), own.top()), (false, None));
+    assert_eq!(own.heard.borrow().last(), Some(&PickerEvent::Closed));
+}
+
+#[test]
+fn its_list_scrolls_only_in_a_high_sheet() {
+    let mut own = Person::on_a_phone(true);
+    let first = Name::new("modes-option-0");
+    let row = own.driver.find(&first).expect("the row");
+    let below = own.top().expect("the sheet");
+    own.drag(600., &[-40.; 5]);
+    assert_eq!(own.top(), Some(84.));
+    let moved = own.driver.find(&first).expect("the row");
+    assert_eq!(
+        f32::from(row.top()).floor() - below,
+        f32::from(moved.top()).floor() - 84.
+    );
+    own.drag(600., &[-40.; 5]);
+    assert_eq!(own.top(), Some(84.));
+    let scrolled = own.driver.find(&first).expect("the row");
+    assert!(scrolled.top() < moved.top() - px(100.));
+}
+
+#[test]
+fn a_mouse_drags_the_sheet_without_picking() {
+    let mut own = Person::on_a_phone(false);
+    let row = own.driver.find(&Name::new("modes-option-0"));
+    let start = row.expect("the row").center();
+    let mouse = |own: &mut Person, event| {
+        let send = |window: &mut Window, cx: &mut App| window.dispatch_event(event, cx);
+        own.driver.update(send);
+        own.wait(50);
+    };
+    let button = MouseButton::Left;
+    mouse(
+        &mut own,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: start,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        }),
+    );
+    for step in 1..=10 {
+        mouse(
+            &mut own,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: start - point(px(0.), px(20. * step as f32)),
+                pressed_button: Some(button),
+                ..MouseMoveEvent::default()
+            }),
+        );
+    }
+    mouse(
+        &mut own,
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: start - point(px(0.), px(200.)),
+            click_count: 1,
+            ..MouseUpEvent::default()
+        }),
+    );
+    own.wait(1000);
+    assert_eq!((own.is_open(), own.top()), (true, Some(84.)));
+    assert!(
+        own.heard
+            .borrow()
+            .iter()
+            .all(|event| *event == PickerEvent::Opened)
     );
 }

@@ -1,5 +1,6 @@
 // Random texts for each step of the preparation, with options.
 
+import { randomPage } from "./page-random.mjs";
 import { randomDocument } from "./random.mjs";
 
 /** Math, HTML and tables, and what may stop them. */
@@ -65,7 +66,7 @@ const IN_CODE = [
   "let", "x", "total_1", "f(a, b)", "=", "+", ";", " ", " ", "  ", "\t", "{", "}", "return", "0", "é", "日本", "😀", "\r", "\"a b\"", "// why",
 ];
 
-export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream", "picture", "reveal", "unified", "compared"];
+export const STEPS = ["outline", "math", "blocks", "html", "find", "classify", "source", "show", "stream", "picture", "reveal", "unified", "compared", "page"];
 
 /**
  * What a step reads must be the same for both, so it is without broken characters. A byte order mark at the start
@@ -80,6 +81,7 @@ export function randomOptions(step, random) {
     const wait = () => pick([4, 8, 16, 17, 17, 33, 60, 200, 400]);
     return { lumps: Array.from({ length: 1 + random(8) }, () => [random(60), Array.from({ length: random(5) }, wait)]) };
   }
+  if (step === "page") return randomPage(random);
   if (["math", "blocks", "html", "stream"].includes(step)) return {};
   return {
     workspace: pick([null, "/w/p", "/w/p/", "/", "C:\\w\\p", "c:/w", "", "~/x", "/w//p", "\\\\srv\\x"]),
@@ -104,6 +106,8 @@ export function randomText(step, random) {
     return Array.from({ length: count }, () => pick(random(2) ? often : PIECES)).join("");
   };
   switch (step) {
+    case "page":
+      return "";
     case "outline":
       return clean(randomDocument(random));
     case "find":

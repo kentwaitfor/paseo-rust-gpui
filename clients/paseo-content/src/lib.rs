@@ -2,5 +2,6 @@
 
 pub mod changes;
 mod characters;
+pub mod diff;
 pub mod links;
 pub mod markdown;

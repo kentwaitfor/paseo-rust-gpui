@@ -400,6 +400,181 @@
     }
   },
   {
+    "name": "list_workspace_scripts",
+    "title": "List workspace scripts",
+    "description": "List configured workspace scripts and their lifecycle, service port, active tunnel, health, and terminal ID.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Workspace ID whose configured scripts to list."
+        }
+      },
+      "required": [
+        "workspaceId"
+      ]
+    }
+  },
+  {
+    "name": "start_workspace_script",
+    "title": "Start workspace script",
+    "description": "Start one configured workspace script through Paseo's managed workspace-script launcher.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Workspace ID containing the configured script."
+        },
+        "scriptName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Configured paseo.json script name to start."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "scriptName"
+      ]
+    }
+  },
+  {
+    "name": "stop_workspace_script",
+    "title": "Stop workspace script",
+    "description": "Stop a running workspace script through its supervised terminal lifecycle.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Workspace ID containing the running script."
+        },
+        "scriptName": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Configured paseo.json script name to stop."
+        }
+      },
+      "required": [
+        "workspaceId",
+        "scriptName"
+      ]
+    }
+  },
+  {
+    "name": "list_terminals",
+    "title": "List terminals",
+    "description": "List terminals for a working directory or across all working directories.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cwd": {
+          "description": "Optional working directory. Defaults to your current working directory.",
+          "type": "string"
+        },
+        "all": {
+          "description": "List terminals across all working directories.",
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  {
+    "name": "create_terminal",
+    "title": "Create terminal",
+    "description": "Create a terminal session for a working directory.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "cwd": {
+          "description": "Optional working directory. Defaults to your current working directory.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Optional terminal name.",
+          "type": "string"
+        }
+      }
+    }
+  },
+  {
+    "name": "kill_terminal",
+    "title": "Kill terminal",
+    "description": "Kill an existing terminal session.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId"
+      ]
+    }
+  },
+  {
+    "name": "capture_terminal",
+    "title": "Capture terminal",
+    "description": "Capture plain-text terminal output lines from a terminal session.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "end": {
+          "type": "number"
+        },
+        "scrollback": {
+          "type": "boolean"
+        },
+        "stripAnsi": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "terminalId"
+      ]
+    }
+  },
+  {
+    "name": "send_terminal_keys",
+    "title": "Send terminal keys",
+    "description": "Send text or a key token: Enter, Tab, Escape, Space, BSpace, Up, Down, Left, Right, Home, End, Insert, Delete, PageUp, PageDown, or F1-F12. Combine C- (Ctrl), M- (Alt), and S- (Shift) prefixes, e.g. C-r, S-Tab, or C-M-Left. Set literal=true to send the text unchanged.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "string"
+        },
+        "literal": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "terminalId",
+        "keys"
+      ]
+    }
+  },
+  {
     "name": "list_providers",
     "title": "List providers",
     "description": "List configured agent providers, availability, and their modes.",
