@@ -12,6 +12,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
 use paseo_workspaces::{Group, GroupKey};
 
+use crate::lifted;
 use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::row::Heard;
@@ -23,13 +24,14 @@ pub(crate) fn header(
     fold: Press,
     add: Press,
     menu: Option<Heard<MouseDownEvent>>,
+    is_dragged: bool,
     sizes: Sizes,
     cx: &App,
 ) -> Option<Control> {
     let theme = cx.theme();
     let title = group.title.as_ref()?;
     let name = names::group_header(&group.key);
-    let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), false);
+    let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), is_dragged);
     let tells_state = matches!(group.key, GroupKey::State(_));
     let is_open = !group.is_folded;
     let (hovered, pressed) = (
@@ -65,8 +67,16 @@ pub(crate) fn header(
         .line_height(LINE)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.foreground_muted)
-        .hover(move |header| header.bg(hovered))
-        .active(move |header| header.bg(pressed))
+        .map(|header| match is_dragged {
+            true => header
+                .relative()
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .child(lifted::behind(theme)),
+            false => header
+                .hover(move |header| header.bg(hovered))
+                .active(move |header| header.bg(pressed)),
+        })
         .on_click(fold)
         .when_some(menu, |header, menu| {
             header.on_mouse_down(MouseButton::Right, menu)

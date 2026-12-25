@@ -17,6 +17,7 @@ mod near;
 mod removing;
 mod screens;
 mod selecting;
+mod sidebar_order;
 mod sidebar_view;
 mod terminal;
 mod waiting;

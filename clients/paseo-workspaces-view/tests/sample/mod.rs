@@ -135,6 +135,7 @@ impl App {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::Arrange(choice) => self.arrangement.apply(choice),
+            ListEvent::Reorder(new) => self.arrangement.reorder(new.clone()),
             ListEvent::Show(choice) => self.shown.apply(*choice),
             _ => return,
         }

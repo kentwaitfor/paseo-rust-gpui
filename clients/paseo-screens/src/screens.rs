@@ -40,6 +40,7 @@ use crate::labels::Labels;
 use crate::managing;
 use crate::removing::Removals;
 use crate::selecting::Selecting;
+use crate::sidebar_order;
 use crate::sidebar_view;
 use crate::terminal::TerminalPane;
 use crate::{last, names, waiting};
@@ -109,7 +110,8 @@ impl Screens {
         let top = Shell::top_of_list(cx);
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
-        let (arrangement, arranged) = sidebar_view::read(&*storage(cx));
+        let (mut arrangement, arranged) = sidebar_view::read(&*storage(cx));
+        arrangement.order = sidebar_order::read(&*storage(cx));
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
@@ -291,7 +293,11 @@ impl Screens {
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
+        let order = self.arrangement.order.clone();
         let list = self.list();
+        if self.arrangement.order != order {
+            sidebar_order::write(&*storage(cx), &self.arrangement.order);
+        }
         let (selected, labels) = (self.selected.clone(), self.catalog());
         self.follow_selection(cx);
         self.follow_managing(cx);
@@ -567,6 +573,10 @@ impl Screens {
             ListEvent::Arrange(choice) => {
                 self.arrangement.apply(choice);
                 sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+            }
+            ListEvent::Reorder(new) => {
+                self.arrangement.reorder(new.clone());
+                sidebar_order::write(&*storage(cx), &self.arrangement.order);
             }
             ListEvent::Show(choice) => self.shown.apply(*choice),
             ListEvent::ManageLabels => self.manage_labels(window, cx),

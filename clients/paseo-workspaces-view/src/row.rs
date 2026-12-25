@@ -13,6 +13,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::{Row, RowItem, State, Trailing, Workspace};
 
 use crate::ago::ago;
+use crate::lifted;
 use crate::mark::{self, Backdrop};
 use crate::menu::{self, Kebab, TIME_BEYOND};
 use crate::meta::{self, service_label, shown_service};
@@ -26,6 +27,8 @@ pub(crate) type Heard<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 /// What pressing it does.
 pub(crate) struct Presses {
     pub(crate) row: Press,
+    /// The mouse went down on it.
+    pub(crate) hold: Heard<MouseDownEvent>,
     /// The page of its pull request.
     pub(crate) open_change: Press,
     /// The mouse came to the row, or left it.
@@ -43,6 +46,8 @@ pub(crate) struct Extras {
     pub(crate) has_open_menu: bool,
     /// While the user picks out several, whether this is one of them.
     pub(crate) is_picked: Option<bool>,
+    /// The user moves it to another place.
+    pub(crate) is_dragged: bool,
     /// In place of its title.
     pub(crate) field: Option<Entity<TitleField>>,
     /// Beside it, and those that just leave.
@@ -63,7 +68,8 @@ pub(crate) fn row(
     let name = names::row(&own.key);
     // Only those that are picked stand out then, and not the open one.
     let is_selected = extras.is_picked.unwrap_or(is_selected);
-    let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), is_selected);
+    let is_bright = is_selected || extras.is_dragged;
+    let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), is_bright);
     let (hovered, selected) = (
         theme.colors.surface_sidebar_hover,
         theme.colors.surface_sidebar_selected,
@@ -71,6 +77,7 @@ pub(crate) fn row(
     let dim = if own.is_archiving { 0.55 } else { 1. };
     let is_editing = extras.field.is_some();
     let is_picking = extras.is_picked.is_some();
+    let is_dragged = extras.is_dragged;
     let title = match extras.field {
         Some(field) => div().flex_1().min_w_0().child(field).into_any_element(),
         None => {
@@ -120,8 +127,13 @@ pub(crate) fn row(
         .items_center()
         .rounded(radius::LG)
         .relative()
+        .when(is_dragged, |row| row.opacity(lifted::OPACITY))
         .children(extras.cards)
         .map(|row| match (is_selected, is_editing) {
+            _ if is_dragged => row
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .child(lifted::behind(theme)),
             (true, _) => row.bg(selected),
             (false, true) => row,
             (false, false) => row
@@ -130,13 +142,18 @@ pub(crate) fn row(
                 .active(move |row| row.bg(selected)),
         })
         .when(!sizes.shows_all, |row| row.on_hover(presses.hover))
-        .when(!is_editing, |row| row.on_click(presses.row))
+        .when(!is_editing, |row| {
+            row.on_mouse_down(MouseButton::Left, presses.hold)
+                .on_click(presses.row)
+        })
         .when(!is_editing && !own.is_archiving && !is_picking, |row| {
             row.on_mouse_down(MouseButton::Right, presses.right)
         })
         .child(
             div()
-                .w_full()
+                .flex_1()
+                .min_w_0()
+                .when(is_dragged, |content| content.mx(lifted::beyond()))
                 .flex()
                 .items_start()
                 .gap_2()

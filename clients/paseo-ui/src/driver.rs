@@ -156,6 +156,12 @@ impl Driver {
         self.finger_at = position;
     }
 
+    /// Moves the finger to another place.
+    pub fn go_on(&mut self, to: Point<Pixels>) {
+        self.finger(TouchPhase::Moved, to);
+        self.finger_at = to;
+    }
+
     /// Lifts the finger, or lets the system take it away.
     pub fn lift(&mut self, cancelled: bool) {
         let phase = if cancelled {

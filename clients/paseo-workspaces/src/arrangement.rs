@@ -187,6 +187,11 @@ impl Arrangement {
         fits.then_some(sort)
     }
 
+    /// Whether the user can move the workspaces inside a project.
+    pub(crate) fn moves_workspaces(&self) -> bool {
+        self.grouping == Grouping::Project && self.sort == Sort::Manual
+    }
+
     /// The order without groups, in the same way.
     pub(crate) fn flat_sort(&self, has_times: bool) -> Option<Sort> {
         match self.sort {
@@ -206,12 +211,14 @@ impl Arrangement {
             return;
         }
         for project in projects {
-            let own = self.order.workspaces.entry(project.key.clone());
-            let own = own.or_default();
-            let known: BTreeSet<_> = own.iter().cloned().collect();
+            let own = self.order.workspaces.get(&project.key);
+            let known: BTreeSet<_> = own.into_iter().flatten().collect();
             let all = project.workspaces.iter().map(|workspace| &workspace.key);
             let new: Vec<_> = all.filter(|key| !known.contains(key)).cloned().collect();
-            own.splice(..0, new);
+            if !new.is_empty() {
+                let own = self.order.workspaces.entry(project.key.clone());
+                own.or_default().splice(..0, new);
+            }
         }
     }
 }

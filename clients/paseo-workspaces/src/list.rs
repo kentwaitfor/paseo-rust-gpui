@@ -88,6 +88,8 @@ pub struct Group {
     pub near_folder: Option<String>,
     /// For a project, whether a daemon is about to remove it.
     pub is_removing: bool,
+    /// Whether the user can move its rows.
+    pub moves_rows: bool,
     pub rows: Rows,
 }
 
@@ -248,6 +250,7 @@ impl View<'_> {
                 homes: project.homes,
                 near_folder: project.near_folder,
                 is_removing: project.is_removing,
+                moves_rows: self.arrangement.moves_workspaces(),
                 ..group
             }
         });
@@ -315,6 +318,7 @@ impl View<'_> {
             homes: vec![],
             near_folder: None,
             is_removing: false,
+            moves_rows: false,
             rows: self.rows(own.into_iter().map(row).collect(), &fold),
         }
     }
