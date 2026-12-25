@@ -13,7 +13,7 @@ use paseo_composer::models::{
     State,
 };
 use paseo_ui::color::Color;
-use paseo_ui::control::{Control, Ring};
+use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
@@ -29,7 +29,7 @@ use crate::names;
 const WIDE: Pixels = px(560.);
 const NARROW: Pixels = px(360.);
 const RAIL: Pixels = px(192.);
-const ROW: Pixels = if cfg!(target_os = "ios") {
+pub(super) const ROW: Pixels = if cfg!(target_os = "ios") {
     px(44.)
 } else {
     px(36.)
@@ -134,11 +134,7 @@ impl ModelList {
         } else if let Some(active) = self.list.active
             && before.active != self.list.active
         {
-            let strategy = match active {
-                0 => ScrollStrategy::Top,
-                _ => ScrollStrategy::Nearest,
-            };
-            self.rows.scroll_to_item(active, strategy);
+            follow(&self.rows, active);
         }
         if before.open != self.list.open {
             self.rail.scroll_to_item(self.list.open);
@@ -149,12 +145,12 @@ impl ModelList {
     /// What is active is in the middle if it does not fit on the first page.
     fn start_rows(&self) {
         let height = px(self.offer.height().into()) - SEARCH - TITLE;
-        let fit = (height / ROW).floor().max(1.) as usize;
-        let count = self.list.pane.items().len();
-        if let Some(active) = self.list.active.filter(|active| *active >= fit) {
-            let first = active.saturating_sub(fit / 2).min(count - fit);
-            self.rows.scroll_to_item_strict(first, ScrollStrategy::Top);
-        }
+        start(
+            &self.rows,
+            self.list.active,
+            self.list.pane.items().len(),
+            height,
+        );
     }
 
     /// True if the key was for the list.
@@ -324,18 +320,7 @@ impl ModelList {
             Pane::Models(label, _) => (Some(label), self.draw_list(cx)),
             Pane::Found(_) => (None, self.draw_list(cx)),
             Pane::Loading(label) => {
-                let spinner = spinner(
-                    names::MODELS_LOADING,
-                    SpinnerSize::Tiniest,
-                    theme.colors.foreground_muted,
-                );
-                let spinner = div()
-                    .size(icon::SM)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(spinner);
-                let content = nothing("Loading".into(), spinner, window, cx);
+                let content = loading(window, cx);
                 (Some(label), content.into_any_element())
             }
             Pane::Failed {
@@ -349,10 +334,7 @@ impl ModelList {
                 (Some(label), content.into_any_element())
             }
             Pane::NothingFound(text) => {
-                let sign = sign(Icon::Search, icon::MD, theme);
-                let text = format!("No models match \"{text}\"");
-                let content = nothing(text.into(), sign, window, cx);
-                let content = content.named(names::NO_MODELS_FOUND);
+                let content = nothing_found(text, window, cx);
                 (None, content.into_any_element())
             }
         };
@@ -394,29 +376,6 @@ impl ModelList {
     }
 
     fn draw_retry(&self, provider: &str, window: &Window, cx: &Context<Self>) -> Control {
-        let theme = cx.theme();
-        let size = theme.font_sizes.base;
-        let label = match self.is_retrying {
-            true => "Retrying...",
-            false => "Retry",
-        };
-        let button = div()
-            .named(names::MODELS_RETRY)
-            .role(Role::Button)
-            .aria_label(label)
-            .flex_none()
-            .min_h_8()
-            .px_4()
-            .rounded(radius::FULL)
-            .flex()
-            .items_center()
-            .bg(theme.colors.accent)
-            .text_size(size)
-            .line_height(line_height(size, window))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.colors.accent_foreground)
-            .active(|style| style.opacity(0.85))
-            .child(label);
         let provider = provider.to_owned();
         let press = cx.listener(move |own, _, _, cx| {
             let ask = own
@@ -425,10 +384,31 @@ impl ModelList {
             own.is_retrying = ask.is_ok();
             cx.notify();
         });
-        Control::new(names::MODELS_RETRY, button, Ring::Around(radius::FULL))
-            .disabled(self.is_retrying)
-            .on_click(Box::new(press))
+        retry_button(self.is_retrying, Box::new(press), window, cx)
     }
+}
+
+/// Puts the row at `place` in the middle if it does not fit on the first page.
+pub(super) fn start(
+    rows: &UniformListScrollHandle,
+    place: Option<usize>,
+    count: usize,
+    height: Pixels,
+) {
+    let fit = (height / ROW).floor().max(1.) as usize;
+    if let Some(place) = place.filter(|place| *place >= fit) {
+        let first = place.saturating_sub(fit / 2).min(count - fit);
+        rows.scroll_to_item_strict(first, ScrollStrategy::Top);
+    }
+}
+
+/// Brings the row into view that the keys went to.
+pub(super) fn follow(rows: &UniformListScrollHandle, active: usize) {
+    let strategy = match active {
+        0 => ScrollStrategy::Top,
+        _ => ScrollStrategy::Nearest,
+    };
+    rows.scroll_to_item(active, strategy);
 }
 
 impl Render for ModelList {
@@ -452,13 +432,47 @@ impl Render for ModelList {
     }
 }
 
-fn sign(drawing: Icon, size: Pixels, theme: &Theme) -> gpui::Svg {
+pub(super) fn sign(drawing: Icon, size: Pixels, theme: &Theme) -> gpui::Svg {
     let drawing = drawing.draw(size, Sizing::Pointer);
     drawing.text_color(theme.colors.foreground_muted)
 }
 
+pub(super) fn retry_button(is_retrying: bool, press: Press, window: &Window, cx: &App) -> Control {
+    let theme = cx.theme();
+    let size = theme.font_sizes.base;
+    let label = match is_retrying {
+        true => "Retrying...",
+        false => "Retry",
+    };
+    let button = div()
+        .named(names::MODELS_RETRY)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex_none()
+        .min_h_8()
+        .px_4()
+        .rounded(radius::FULL)
+        .flex()
+        .items_center()
+        .bg(theme.colors.accent)
+        .text_size(size)
+        .line_height(line_height(size, window))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.colors.accent_foreground)
+        .active(|style| style.opacity(0.85))
+        .child(label);
+    Control::new(names::MODELS_RETRY, button, Ring::Around(radius::FULL))
+        .disabled(is_retrying)
+        .on_click(press)
+}
+
 /// Says why there are no rows.
-fn nothing(text: SharedString, sign: impl IntoElement, window: &Window, cx: &App) -> Div {
+pub(super) fn nothing(
+    text: SharedString,
+    sign: impl IntoElement,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let size = theme.font_sizes.base;
     let text = div()
@@ -477,8 +491,26 @@ fn nothing(text: SharedString, sign: impl IntoElement, window: &Window, cx: &App
         .child(text)
 }
 
+pub(super) fn loading(window: &Window, cx: &App) -> Div {
+    let color = cx.theme().colors.foreground_muted;
+    let spinner = spinner(names::MODELS_LOADING, SpinnerSize::Tiniest, color);
+    let spinner = div()
+        .size(icon::SM)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(spinner);
+    nothing("Loading".into(), spinner, window, cx)
+}
+
+pub(super) fn nothing_found(search: &str, window: &Window, cx: &App) -> Stateful<Div> {
+    let sign = sign(Icon::Search, icon::MD, cx.theme());
+    let text = format!("No models match \"{search}\"");
+    nothing(text.into(), sign, window, cx).named(names::NO_MODELS_FOUND)
+}
+
 /// One row, of the rail or of the models.
-struct Line {
+pub(super) struct Line {
     name: Name,
     label: SharedString,
     /// It is something to do and not something to pick.
@@ -492,7 +524,13 @@ struct Line {
 }
 
 impl Line {
-    fn draw(self, is_active: bool, highlight: Color, window: &Window, cx: &App) -> Stateful<Div> {
+    pub(super) fn draw(
+        self,
+        is_active: bool,
+        highlight: Color,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
         let theme = cx.theme();
         let colors = &theme.colors;
         let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
@@ -585,14 +623,13 @@ fn draw_railed(railed: &Railed, theme: &Theme) -> Line {
         is_muted: matches!(railed.state, Models::Failed(_)),
         tag: None,
         description: None,
-        // The marks of the providers are not drawn yet.
-        sign: sign(Icon::Bot, icon::SM, theme).into_any_element(),
+        sign: sign(Icon::of_provider(&railed.id), icon::SM, theme).into_any_element(),
         after,
         is_chosen: None,
     }
 }
 
-fn draw_model(
+pub(super) fn draw_model(
     model: &Model,
     fold: Option<Fold>,
     is_search: bool,
@@ -614,13 +651,19 @@ fn draw_model(
             Fold::All => "All models",
         }),
         description: description.map(Into::into),
-        sign: sign(Icon::Bot, icon::SM, theme).into_any_element(),
+        sign: sign(Icon::of_provider(&model.provider), icon::SM, theme).into_any_element(),
         after: None,
         is_chosen: Some(is_chosen),
     }
 }
 
-fn draw_fold(provider: &str, why: Fold, count: usize, is_open: bool, theme: &Theme) -> Line {
+pub(super) fn draw_fold(
+    provider: &str,
+    why: Fold,
+    count: usize,
+    is_open: bool,
+    theme: &Theme,
+) -> Line {
     let label = match why {
         Fold::Older => format!("Older models ({count})"),
         Fold::All => format!("All models ({count})"),

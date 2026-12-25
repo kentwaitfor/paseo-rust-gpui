@@ -13,9 +13,11 @@ use super::outbox::Outbox;
 use crate::agents::now;
 use crate::workspaces::OpenError;
 
+mod cloning;
 mod icons;
 mod suggestions;
 
+pub use cloning::{clone, search};
 pub use icons::{choose_icon, icon, icon_in};
 pub use suggestions::{SuggestError, suggest};
 
