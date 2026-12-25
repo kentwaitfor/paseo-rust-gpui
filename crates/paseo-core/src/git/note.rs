@@ -197,12 +197,7 @@ impl Note {
             base_ref_name: text(branch_name(base)),
             more: More {
                 base_ref: known.map(text),
-                change_request_lookup_target: branch.map(|branch| Target {
-                    head_ref: text(branch),
-                    head_repository_owner: None,
-                    change_request_number: None,
-                    local_branch_name: Some(text(branch)),
-                }),
+                change_request_lookup_target: branch.map(Target::of),
                 ..More::default()
             },
             newer: Newer::default(),
@@ -308,6 +303,17 @@ impl Note {
         self.more.untrusted_source.take().map(|_| self)
     }
 
+    /// The note with the branch that the worktree was made for. Paseo did not always write that down.
+    /// `None` if the note says it, or if there is no branch.
+    pub fn with_branch(mut self, branch: &str) -> Option<Self> {
+        let target = &mut self.more.change_request_lookup_target;
+        if target.is_some() || branch.is_empty() {
+            return None;
+        }
+        *target = Some(Target::of(branch));
+        Some(self)
+    }
+
     /// The note after the branch got another name. `None` if it says nothing about this branch.
     pub fn renamed(mut self, before: &str, now: &str) -> Option<Self> {
         let target = self.more.change_request_lookup_target.as_mut()?;
@@ -324,6 +330,17 @@ impl Note {
 }
 
 impl Target {
+    /// A branch of the repository itself.
+    fn of(branch: &str) -> Self {
+        let branch = Text(branch.to_owned());
+        Self {
+            head_ref: branch.clone(),
+            head_repository_owner: None,
+            change_request_number: None,
+            local_branch_name: Some(branch),
+        }
+    }
+
     fn is_of(&self, branch: &str) -> bool {
         if let Some(local) = &self.local_branch_name {
             return local.0 == branch;
@@ -452,6 +469,16 @@ mod tests {
                 r#"{"headRef":"a","headRepositoryOwner":"Some-One","localBranchName":"b"}"#;
             assert_eq!(note(other).renamed(before, "b"), Some(note(expected)));
         }
+    }
+
+    #[test]
+    fn an_older_note_gets_its_branch_once() {
+        let old = r#"{"version":1,"baseRefName":"main","baseRef":"main"}"#;
+        let old = Note::read(old).unwrap();
+        assert_eq!(old.clone().with_branch(""), None);
+        let now = old.with_branch("a").unwrap();
+        assert_eq!(now, Note::new("a", "main", false));
+        assert_eq!(now.with_branch("b"), None);
     }
 
     #[test]
