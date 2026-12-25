@@ -58,7 +58,7 @@ impl Screens {
                     true => self.explorer_covers,
                     false => pane.left.is_open,
                 };
-                let is_seen = is_shown && window.is_window_active();
+                let is_seen = is_shown && can_be_seen(window);
                 pane.follow(&around, is_seen, window, cx);
             });
         }
@@ -101,4 +101,9 @@ impl Screens {
         }
         self.show(window, cx);
     }
+}
+
+/// A desktop shows a window also while the user works in another one. A phone shows only one app.
+fn can_be_seen(window: &Window) -> bool {
+    !cfg!(target_os = "ios") || window.is_window_active()
 }
