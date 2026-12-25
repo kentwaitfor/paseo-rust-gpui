@@ -100,6 +100,16 @@ const SECTIONS: [Listed; 5] = [
     ),
 ];
 
+impl Action {
+    /// How people read it.
+    pub fn label(self) -> &'static str {
+        let mut all = SECTIONS.iter().flat_map(|(_, _, actions)| *actions);
+        let known = all.find(|(action, _)| *action == self);
+        // The one that is in no section.
+        known.map_or("Confirm dictation", |(_, label)| label)
+    }
+}
+
 /// About [`Action::ToggleShortcuts`].
 const NOTE: &str = "Available when focus is not in a text field or terminal.";
 
@@ -159,5 +169,19 @@ impl Shortcuts {
             (!rows.is_empty()).then_some(Section { id, title, rows })
         });
         sections.collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_end_of_a_dictation_is_in_no_section() {
+        for shortcut in crate::Shortcuts::new(crate::Changes::default()).all() {
+            let mut listed = SECTIONS.iter().flat_map(|(_, _, actions)| *actions);
+            let is_listed = listed.any(|(action, _)| *action == shortcut.action);
+            assert_eq!(is_listed, shortcut.action != Action::ConfirmDictation);
+        }
     }
 }

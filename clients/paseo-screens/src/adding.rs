@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, PathPromptOptions, WeakEntity, Window};
+use paseo_protocol::WorkspaceProjectDescriptorPayload;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_workspaces::HostId;
 use paseo_workspaces::adding::{Adding, Answer as Found, Attempt, Repository, Target, Wish};
@@ -29,7 +30,9 @@ pub trait AddsProjects {
 }
 
 /// What came of adding a project.
-pub type Added = std::pin::Pin<Box<dyn Future<Output = Result<(), Option<String>>>>>;
+pub type Added = std::pin::Pin<
+    Box<dyn Future<Output = Result<WorkspaceProjectDescriptorPayload, Option<String>>>>,
+>;
 
 #[derive(Default)]
 pub(crate) struct Projects {
@@ -49,6 +52,7 @@ impl Screens {
     ) {
         match asked {
             Asked::AddProject => self.ask_for_project(window, cx),
+            Asked::NewWorkspace => self.new_workspace(window, cx),
             Asked::ArchiveWorkspace => {
                 if self.is_selecting(window, cx) {
                     self.archive_selected(window, cx);
@@ -166,25 +170,28 @@ impl Screens {
     ) {
         let (host, added) = (self.host(), self.daemon.add_project(&wish));
         cx.spawn_in(window, async move |screens, cx| {
-            let added = added.await;
-            let _ = sheet.update_in(cx, |sheet, window, cx| match added {
-                // The original opens the page for a new workspace now, which is not here yet. The
-                // project is in the list.
-                Ok(()) => {
-                    let location = wish.location().map(str::to_owned);
-                    if sheet.succeed(attempt, cx)
-                        && let Some((host, location)) = host.zip(location)
-                    {
-                        let _ = screens.update(cx, |screens, _| {
-                            screens.projects.locations.insert(host, location);
-                        });
-                    }
-                }
+            let project = match added.await {
+                Ok(project) => project,
                 Err(why) => {
                     let why = why.unwrap_or_else(|| wish.failed().into());
-                    sheet.fail(attempt, why, window, cx);
+                    // The sheet may be closed by then.
+                    let _ = sheet.update_in(cx, |sheet, window, cx| {
+                        sheet.fail(attempt, why, window, cx);
+                    });
+                    return;
                 }
-            });
+            };
+            // Who closed the sheet doesn't wait for the project any more.
+            let is_awaited = sheet.update(cx, |sheet, cx| sheet.succeed(attempt, cx));
+            if is_awaited.unwrap_or(false) {
+                let _ = screens.update_in(cx, |screens, window, cx| {
+                    let location = wish.location().map(str::to_owned);
+                    if let Some((host, location)) = host.zip(location) {
+                        screens.projects.locations.insert(host, location);
+                    }
+                    screens.new_workspace_in_added(&project, window, cx);
+                });
+            }
         })
         .detach();
     }

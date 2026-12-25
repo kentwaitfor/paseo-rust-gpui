@@ -1,7 +1,9 @@
-//! Starting an agent, and what a chat is forked with.
+//! Starting an agent or making a workspace, and what a chat is forked with.
 //!
 //! The daemon keeps one creation for each key, also over a lost connection. So a request can go to it
 //! again under the same key, and there is still only one agent.
+
+mod workspaces;
 
 use std::collections::BTreeMap;
 
@@ -9,15 +11,18 @@ use paseo_protocol::{
     AgentAttachmentText, AgentCreateRequest, AgentCreateResponse, AgentForkContextRequestMessage,
     AgentSnapshotPayload, AgentTimelineCursor, CreateAgentRequestMessage,
     CreateAgentRequestMessageConfig, CreationSnapshot, CreationSnapshotPhase,
-    CreationSubscribeRequest, CreationSubscribeRequestKind, SessionOutboundMessage, StatusMessage,
-    WorkspaceCreationUpdatePayload,
+    CreationSnapshotWorkspace, CreationSubscribeRequest, CreationSubscribeRequestKind,
+    SessionOutboundMessage, StatusMessage, WorkspaceCreationUpdatePayload,
 };
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::chat::Position;
 use crate::hello::ServerInfo;
 use crate::prompts::{Draft, Pictures};
 use crate::questions::{Ask, Failure};
+
+pub use workspaces::{MadeWorkspace, NewWorkspace};
 
 /// An agent that the user wants, with the first prompt for it.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -52,7 +57,8 @@ impl NewAgent {
         format!("{}:initial-message", self.draft)
     }
 
-    pub fn request(&self, pictures: Pictures, server: &ServerInfo) -> Request {
+    /// The request without a key.
+    fn asked(&self, pictures: Pictures) -> AgentCreateRequest {
         let mut attachments = self.prompt.attachments.clone();
         let images = pictures.join(&mut attachments);
         let prompt = self.prompt.text.trim();
@@ -71,7 +77,7 @@ impl NewAgent {
             system_prompt: text(&self.system_prompt),
             mcp_servers: None,
         };
-        let mut request = AgentCreateRequest {
+        AgentCreateRequest {
             r#type: Default::default(),
             idempotency_key: None,
             config,
@@ -94,9 +100,12 @@ impl NewAgent {
             request_id: String::new(),
             agent_id: None,
             subscribe: None,
-        };
-        let written = serde_json::to_vec(&request).expect("a message can be written");
-        let key = format!("{}:{:016x}", self.draft, hash(&written));
+        }
+    }
+
+    pub fn request(&self, pictures: Pictures, server: &ServerInfo) -> Request {
+        let mut request = self.asked(pictures);
+        let key = key(&self.draft, &request);
         if server.can("creationLifecycle") {
             request.idempotency_key = Some(key);
             request.subscribe = Some(true);
@@ -129,6 +138,11 @@ impl NewAgent {
     }
 }
 
+fn key(draft: &str, request: &impl Serialize) -> String {
+    let written = serde_json::to_vec(request).expect("a message can be written");
+    format!("{draft}:{:016x}", hash(&written))
+}
+
 /// Tells requests of one draft apart (FNV-1a). It is the same in every version of the app.
 fn hash(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
@@ -151,7 +165,11 @@ pub trait Creation: Ask + Clone {
 /// How far a creation is.
 #[derive(Debug, Clone, Copy)]
 pub struct Progress<'a> {
+    /// Of the creation that this is about.
+    pub key: &'a str,
     pub phase: CreationSnapshotPhase,
+    /// It can be there long before its agent is.
+    pub workspace: Option<&'a CreationSnapshotWorkspace>,
     pub agent: Option<&'a AgentSnapshotPayload>,
     pub error: Option<&'a str>,
     pub code: Option<&'a str>,
@@ -160,7 +178,9 @@ pub struct Progress<'a> {
 impl<'a> From<&'a CreationSnapshot> for Progress<'a> {
     fn from(told: &'a CreationSnapshot) -> Self {
         Self {
+            key: &told.idempotency_key,
             phase: told.phase,
+            workspace: told.workspace.as_ref(),
             agent: told.agent.as_ref(),
             error: told.error.as_deref(),
             code: told.error_code.as_deref(),
@@ -171,7 +191,9 @@ impl<'a> From<&'a CreationSnapshot> for Progress<'a> {
 impl<'a> From<&'a WorkspaceCreationUpdatePayload> for Progress<'a> {
     fn from(told: &'a WorkspaceCreationUpdatePayload) -> Self {
         Self {
+            key: &told.idempotency_key,
             phase: told.phase,
+            workspace: told.workspace.as_ref(),
             agent: told.agent.as_ref(),
             error: told.error.as_deref(),
             code: told.error_code.as_deref(),

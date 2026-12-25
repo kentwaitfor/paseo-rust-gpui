@@ -193,6 +193,17 @@ impl Directory {
         self.read_folder(&folder).await;
     }
 
+    /// The same after an agent did something. That is no reason to watch the folder.
+    pub async fn read_after_command(&self, folder: &str) {
+        self.fetch_may_work(folder);
+        self.read_folder(folder).await;
+    }
+
+    /// What is known about a repository may be wrong. It is read when somebody needs it.
+    pub fn forget_state(&self, folder: &str) {
+        self.repositories.forget(folder);
+    }
+
     /// Reads the repository of the workspaces in this folder.
     pub async fn read_folder(&self, path: &str) -> Reading {
         let known = self.known.lock().await;

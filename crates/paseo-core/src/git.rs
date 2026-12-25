@@ -3,10 +3,12 @@
 
 mod branches;
 mod changes;
+mod commands;
 mod commits;
 mod config;
 mod fetching;
 mod heads;
+mod includes;
 mod lines;
 mod making;
 mod metadata;
@@ -25,10 +27,12 @@ mod worktrees;
 
 pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
 pub use changes::{Entry, NotCounted};
+pub use commands::reaches_out;
 pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
 pub use fetching::{Fetched, Fetching, Next};
 pub use heads::{Head, head};
+pub use includes::{BadPath, INCLUDES, Includes, steps};
 pub use lines::{Lines, count_lines, looks_binary};
 pub use making::{Wanted, folder_name, free_name};
 pub use metadata::{Followed, SILENT};

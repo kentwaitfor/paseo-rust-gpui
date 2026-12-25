@@ -80,6 +80,7 @@ pub struct Button {
     name: Name,
     label: SharedString,
     shortcut: Option<Shortcut>,
+    is_outlined: bool,
     act: Act,
 }
 
@@ -97,6 +98,7 @@ impl Button {
             name,
             label: label.into(),
             shortcut: None,
+            is_outlined: false,
             act: Rc::new(act),
         }
     }
@@ -107,6 +109,13 @@ impl Button {
         self.shortcut = Some(shortcut);
         self
     }
+
+    /// With a line around it instead of a color of its own, beside one that is more important.
+    #[must_use]
+    pub fn outlined(mut self) -> Self {
+        self.is_outlined = true;
+        self
+    }
 }
 
 pub struct Toast {
@@ -114,7 +123,7 @@ pub struct Toast {
     kind: Kind,
     /// It was copied, which has an icon of its own color.
     is_copied: bool,
-    button: Option<Button>,
+    buttons: Vec<Button>,
     stays: Option<Duration>,
     name: Name,
     gone: Option<WhenGone>,
@@ -157,16 +166,17 @@ impl Toast {
             text: text.into(),
             kind,
             is_copied: false,
-            button: None,
+            buttons: Vec::new(),
             stays: Some(STAYS),
             name: TOAST,
             gone: None,
         }
     }
 
+    /// If there are several, the text has only one line, as in the original.
     #[must_use]
     pub fn button(mut self, button: Button) -> Self {
-        self.button = Some(button);
+        self.buttons.push(button);
         self
     }
 
@@ -597,6 +607,8 @@ impl Toasts {
             .line_height(line_height(size, window))
             .text_color(theme.colors.foreground)
             .child(toast.text.clone());
+        let buttons = toast.buttons.iter();
+        let buttons = buttons.map(|button| draw_button(id, button, is_leaving, sizing, window, cx));
         let edge = toast.kind.edge(theme);
         card(toast.name.clone(), toast.text.clone(), edge, theme)
             // Nobody can press one that leaves.
@@ -609,9 +621,9 @@ impl Toasts {
                 let icon = icon.draw(ICON, sizing).text_color(color);
                 div().flex_none().child(icon)
             }))
-            .map(|card| match &toast.button {
-                None => card.py_2().px_3().rounded(radius::XL2).child(message),
-                Some(button) => card
+            .map(|card| match toast.buttons.len() {
+                0 => card.py_2().px_3().rounded(radius::XL2).child(message),
+                1 => card
                     .py(INSET)
                     .pl(px(14.))
                     .pr(INSET)
@@ -624,8 +636,14 @@ impl Toasts {
                             .items_center()
                             .gap_3()
                             .child(message)
-                            .child(draw_button(id, button, is_leaving, sizing, window, cx)),
+                            .children(buttons),
                     ),
+                _ => {
+                    let buttons = div().flex_none().flex().gap(INSET).children(buttons);
+                    let content = div().min_w_0().flex().items_center().gap_3();
+                    let content = content.child(message.truncate()).child(buttons);
+                    card.py_2().px_3().rounded(radius::XL2).child(content)
+                }
             })
     }
 }
@@ -673,6 +691,10 @@ fn draw_button(
         window,
         cx,
     );
+    let line = cx.theme().colors.border_accent;
+    let drawn = drawn.when(button.is_outlined, |button| {
+        button.bg(gpui::transparent_black()).border_color(line)
+    });
     if is_leaving {
         return drawn.into_any_element();
     }
