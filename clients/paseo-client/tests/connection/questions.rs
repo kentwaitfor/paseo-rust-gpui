@@ -3,7 +3,9 @@
 use crate::support::{Pong, Rig, ms, settings};
 use paseo_client::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
 use paseo_client::questions::{Failure, Question};
-use paseo_protocol::{HostsListRequest, HostsListRequestType, SessionInboundMessage};
+use paseo_protocol::{
+    AgentPermissionResponseMessage, HostsListRequest, HostsListRequestType, SessionInboundMessage,
+};
 use serde_json::{Value, json};
 
 fn question() -> Question {
@@ -94,6 +96,38 @@ fn an_answer_goes_to_its_request() {
         in_answer: false,
     };
     assert_eq!(rig.answer(first), Some(&Err(refused)));
+}
+
+#[test]
+fn what_the_agent_asked_is_answered_under_its_own_id() {
+    let mut rig = Rig::connected();
+    let allow = json!({ "behavior": "allow" });
+    let message: AgentPermissionResponseMessage = serde_json::from_value(json!({
+        "type": "agent_permission_response", "agentId": "a", "requestId": "asked",
+        "response": allow,
+    }))
+    .unwrap();
+    let send = |rig: &mut Rig| {
+        let mut id = None;
+        rig.does(|connection, now| id = Some(connection.ask(now, message.clone())));
+        id.unwrap()
+    };
+    let id = send(&mut rig);
+    assert_eq!(rig.asked(0)["requestId"], "asked");
+    let resolved = |request: &str| {
+        json!({
+            "type": "agent_permission_resolved",
+            "payload": { "agentId": "a", "requestId": request, "resolution": allow },
+        })
+    };
+    rig.say(0, &resolved("another"));
+    assert!(rig.answer(id).is_none());
+    rig.say(0, &resolved("asked"));
+    assert!(matches!(rig.answer(id), Some(Ok(_))));
+
+    let id = send(&mut rig);
+    rig.advance(15_000);
+    assert!(matches!(rig.answer(id), Some(Err(Failure::TimedOut(_)))));
 }
 
 #[test]
