@@ -26,10 +26,33 @@ use anyhow::bail;
 
 use crate::config::{Config, Places};
 
+/// Options that count before what the environment says, with the variable and the value that they
+/// stand for. Where two name the same variable, the later one here wins.
+const OPTIONS: [(&str, &str, &str); 2] = [
+    ("--web-ui", "PASEO_WEB_UI_ENABLED", "1"),
+    ("--no-web-ui", "PASEO_WEB_UI_ENABLED", "0"),
+];
+
 fn main() -> ExitCode {
-    let variable = |name: &str| std::env::var(name).ok();
-    let argument = std::env::args().nth(1);
-    if argument.as_deref() == Some(supervisor::WORKER) {
+    let mut options: Vec<String> = std::env::args().skip(1).collect();
+    let is_worker = options
+        .first()
+        .is_some_and(|first| first == supervisor::WORKER);
+    if is_worker {
+        options.remove(0);
+    }
+    let unknown = options
+        .iter()
+        .find(|option| OPTIONS.iter().all(|(known, ..)| known != option));
+    let unknown = unknown.cloned();
+    let variable = |name: &str| {
+        let mut chosen = OPTIONS.iter().rev().filter(|(_, set, _)| *set == name);
+        match chosen.find(|(option, ..)| options.iter().any(|given| given == option)) {
+            Some((.., value)) => Some((*value).to_owned()),
+            None => std::env::var(name).ok(),
+        }
+    };
+    if is_worker {
         tracing_subscriber::fmt()
             .json()
             .with_writer(std::io::stderr)
@@ -46,11 +69,12 @@ fn main() -> ExitCode {
     }
     let places = Places::find(variable);
     let home = places.as_ref().ok().map(|places| places.home.clone());
-    let ended = places.and_then(|places| match argument {
+    let ended = places.and_then(|places| match unknown {
         Some(argument) => bail!("unknown option: {argument}"),
         None => supervise(
             &places,
             variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
+            &options,
         ),
     });
     match ended {
@@ -63,8 +87,8 @@ fn main() -> ExitCode {
 }
 
 #[tokio::main]
-async fn supervise(places: &Places, desktop: bool) -> anyhow::Result<u8> {
-    supervisor::run(&places.home, desktop).await
+async fn supervise(places: &Places, desktop: bool, options: &[String]) -> anyhow::Result<u8> {
+    supervisor::run(&places.home, desktop, options).await
 }
 
 #[tokio::main]

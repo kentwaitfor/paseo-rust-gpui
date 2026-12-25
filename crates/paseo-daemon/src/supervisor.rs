@@ -42,8 +42,8 @@ enum Asked {
     Stop,
 }
 
-/// Runs until the daemon ends, and returns the exit code.
-pub async fn run(home: &Path, desktop: bool) -> anyhow::Result<u8> {
+/// Runs until the daemon ends, with `options` for every worker, and returns the exit code.
+pub async fn run(home: &Path, desktop: bool, options: &[String]) -> anyhow::Result<u8> {
     let mut signals = Signals {
         terminate: signal(SignalKind::terminate())?,
         interrupt: signal(SignalKind::interrupt())?,
@@ -55,7 +55,7 @@ pub async fn run(home: &Path, desktop: bool) -> anyhow::Result<u8> {
     let program = std::env::current_exe().context("cannot find this program")?;
     loop {
         log.say("Starting the worker");
-        let worker = Worker::start(&program, &log)?;
+        let worker = Worker::start(&program, options, &log)?;
         match worker.watch(&lock, &log, &mut signals).await {
             Next::Again => log.say("Starting a new worker"),
             Next::Exit(code) => return Ok(code),
@@ -94,10 +94,11 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(program: &Path, log: &Log) -> anyhow::Result<Self> {
+    fn start(program: &Path, options: &[String], log: &Log) -> anyhow::Result<Self> {
         let mut child = Command::new(program)
             .arg0("Paseo Daemon")
             .arg(WORKER)
+            .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

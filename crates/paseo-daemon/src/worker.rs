@@ -19,7 +19,8 @@ use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
-    self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, agent_door, settings,
+    self, Creations, Daemon, Lists, Peer, Screens, ServerIdentity, Sessions, WebApp, agent_door,
+    settings,
 };
 use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, begun};
@@ -119,6 +120,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         workspaces,
         listen: listen.clone(),
         stopping: stopping.clone(),
+        web_app: WebApp {
+            folder: config.web_app,
+            proxies: config.proxies,
+        },
     });
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(

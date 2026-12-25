@@ -36,6 +36,7 @@ mod subagent_requests;
 mod subscription_id;
 mod tool_requests;
 mod voice;
+pub mod web_app;
 mod wire;
 mod workspace_requests;
 
@@ -84,6 +85,7 @@ pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
 use sessions::{Proof, Visit};
+pub use web_app::WebApp;
 
 const HELLO_LIMIT: Duration = Duration::from_secs(15);
 /// How long the daemon's stop waits for the answers to requests that it already works on.
@@ -121,6 +123,7 @@ pub struct Daemon {
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
+    pub web_app: WebApp,
 }
 
 impl Daemon {
@@ -139,6 +142,7 @@ pub fn routes(daemon: Arc<Daemon>) -> Router {
         .route("/api/status", get(server_info::http_status))
         .route("/api/files/download", get(download))
         .route(agent_door::PATH, agent_door::route())
+        .fallback(web_app::serve)
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&daemon),
             guard::check,
