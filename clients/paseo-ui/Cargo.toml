@@ -37,6 +37,10 @@ name = "code"
 required-features = ["driver"]
 
 [[example]]
+name = "diffs"
+required-features = ["driver"]
+
+[[example]]
 name = "pickers"
 required-features = ["driver"]
 
