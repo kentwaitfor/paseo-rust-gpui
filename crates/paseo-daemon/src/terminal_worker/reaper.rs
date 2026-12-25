@@ -429,7 +429,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_that_nobody_reaches_ends_with_its_programs() {
-        let home = TestFolder::new();
+        let home = TestFolder::short();
         let home = &home.0;
         // `sh` stays because of the second command.
         let mut worker = Child::start("sleep 60; :", "");
