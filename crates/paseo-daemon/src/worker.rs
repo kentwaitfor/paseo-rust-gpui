@@ -135,7 +135,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         icons: Icons::new(&config.home),
         installations: Installations::default(),
         home: config.home.clone(),
-        code_hosts: CodeHosts::new(Arc::clone(&updates)),
+        code_hosts: CodeHosts::default(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         sessions: Sessions::new(Arc::clone(&updates)),
@@ -165,7 +165,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
-    connections::follow_code_hosts(&daemon);
+    tokio::spawn(connections::host_looks::keep(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);
     tokio::spawn(async move { followed.workspaces.follow_repositories().await });
