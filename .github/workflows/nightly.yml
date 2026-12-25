@@ -75,6 +75,7 @@ jobs:
             ~/.cargo/registry
             ~/.npm
             target
+            clients/target
           key: ${{ steps.setup.outputs.cache-key }}
 
   report:

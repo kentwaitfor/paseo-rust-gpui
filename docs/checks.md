@@ -68,6 +68,13 @@ artifact named `passed-<tree ID>` for 30 days, and later runs look for it. Only
 artifacts from this repository's own branches count, because a pull request from a fork can change the workflow
 and save anything under that name.
 
+## The build cache
+
+GitHub keeps what was built of the daemon and the clients, so that a run compiles only what changed. Only runs on `main`
+save it, mostly the nightly one, under a name made from the lock files. Until then a run uses the newest one there is. After
+a change to the cached folders no older cache fits, so start the nightly run by hand. Restoring and saving have to name
+the same folders: `.github/actions/setup`, `checks.yml` and `nightly.yml`.
+
 ## Pull requests from forks
 
 Their runs get a read-only token and no secrets, and a maintainer has to approve each run. Read the changes to
