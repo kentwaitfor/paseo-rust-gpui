@@ -2554,6 +2554,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-body-util"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2567,6 +2580,39 @@ checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
  "typenum",
  "zeroize",
+]
+
+[[package]]
+name = "hyper"
+version = "1.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "httparse",
+ "itoa",
+ "pin-project-lite",
+ "smallvec",
+ "tokio",
+ "want",
+]
+
+[[package]]
+name = "hyper-util"
+version = "0.1.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body",
+ "hyper",
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
@@ -3946,6 +3992,8 @@ dependencies = [
  "paseo-screens",
  "paseo-settings",
  "paseo-settings-view",
+ "paseo-setup",
+ "paseo-setup-view",
  "paseo-terminal",
  "paseo-ui",
  "paseo-workspaces",
@@ -4066,7 +4114,7 @@ dependencies = [
  "paseo-attachments",
  "paseo-client",
  "paseo-protocol",
- "paseo-search",
+ "paseo-text-match",
  "serde",
  "serde_json",
 ]
@@ -4133,6 +4181,9 @@ name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "js-sys",
  "paseo-client",
  "paseo-protocol",
@@ -4145,6 +4196,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "url",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -4203,10 +4255,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "paseo-search"
-version = "0.22.4-alpha.1"
-
-[[package]]
 name = "paseo-settings"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4221,9 +4269,30 @@ dependencies = [
  "paseo-highlight",
  "paseo-hosts",
  "paseo-settings",
+ "paseo-shortcuts",
  "paseo-ui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-setup"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-setup-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-settings",
+ "paseo-settings-view",
+ "paseo-setup",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4272,8 +4341,8 @@ dependencies = [
  "image",
  "paseo-content",
  "paseo-highlight",
- "paseo-search",
  "paseo-shortcuts",
+ "paseo-text-match",
  "paseo-ui",
  "serde",
  "serde_json",
@@ -6229,6 +6298,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
+name = "try-lock"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
 name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6480,6 +6555,15 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "want"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+dependencies = [
+ "try-lock",
 ]
 
 [[package]]

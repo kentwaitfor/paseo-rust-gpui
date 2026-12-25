@@ -1,6 +1,7 @@
 //! The pane of a subagent that a provider runs inside of an agent. It shows what the subagent said
 //! and did, and nobody can write to it.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -77,10 +78,19 @@ impl Screens {
         cx.subscribe_in(
             &view,
             window,
-            move |screens, _, event, window, cx| match event {
+            move |screens, view, event, window, cx| match event {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
                 // There is no view of a file yet, and a provider's subagent asks nobody.
                 ChatEvent::OpenFile(_) | ChatEvent::Answer { .. } => {}
+                // The daemon finds nothing in the chats of a provider's subagents and has no list of
+                // their prompts. Paseo asks for both, and gets an error.
+                ChatEvent::Search { run, .. } => {
+                    let run = *run;
+                    view.update(cx, |view, cx| view.found(run, None, cx));
+                }
+                ChatEvent::ListPrompts(_) => {}
+                // It cannot go back, and always has its newest rows.
+                ChatEvent::LoadEnd | ChatEvent::Jump(_) | ChatEvent::Rewind { .. } => {}
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 ChatEvent::OpenPage(url) => cx.open_url(url),
             },
@@ -108,6 +118,8 @@ impl Screens {
             waits_for_permission: false,
             approvals: Vec::new(),
             known: self.known(folder.or_else(starter)),
+            has_outline: self.has_outline(),
+            rewinds: Rc::default(),
         }
     }
 

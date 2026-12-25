@@ -15,8 +15,11 @@ const CODE_HOST_PROGRAMS = ["gh", "glab", "tea"];
 /** All programs that a daemon under test must not find. */
 const HIDDEN_PROGRAMS = new Set([...PROVIDER_PROGRAMS, ...CODE_HOST_PROGRAMS]);
 
-/** Where people install programs. A login shell can add these folders to a PATH that does not have them. */
-const USUAL_FOLDERS = [path.join(os.homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
+/**
+ * Where people install programs. A login shell can add these folders to a PATH that does not have them. HOME can name
+ * another home folder, for a test.
+ */
+const USUAL_FOLDERS = [path.join(os.userInfo().homedir, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
 
 /** The files of all hidden programs on this machine, also where links to them lead. */
 export function hiddenPrograms(searchPath: string): string[] {

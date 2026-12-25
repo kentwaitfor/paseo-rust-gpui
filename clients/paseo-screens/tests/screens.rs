@@ -54,8 +54,18 @@ mod adding;
 mod archiving;
 #[path = "screens/changing.rs"]
 mod changing;
+#[path = "screens/find.rs"]
+mod find;
+#[path = "screens/outline.rs"]
+mod outline;
+#[path = "screens/pictures.rs"]
+mod pictures;
+#[path = "screens/rewind.rs"]
+mod rewind;
 #[path = "screens/subagents.rs"]
 mod subagents;
+#[path = "screens/web.rs"]
+mod web;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -70,6 +80,8 @@ struct Asked {
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
     is_broken: Cell<bool>,
+    /// What a provider says about the next choice.
+    notice: Cell<Option<Notice>>,
     /// What would be lost with a workspace, or nothing if the daemon does not say it.
     losses: RefCell<Option<Vec<paseo_protocol::WorkspaceArchiveWarning>>>,
     /// How the next archives end. All others are done.
@@ -354,6 +366,50 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<paseo_screens::Page> {
+        self.note(format!("search {agent} from {cursor:?}: {query}"));
+        let hit = |seq| paseo_chat::find::Hit {
+            seq,
+            role: paseo_chat::find::Role::Assistant,
+            count: 1,
+        };
+        self.answer(paseo_screens::Page {
+            epoch: "epoch".into(),
+            hits: vec![hit(1), hit(9)],
+            next: None,
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<paseo_screens::Prompts> {
+        self.note(format!("prompts of {agent}"));
+        let prompt = |seq| paseo_chat::outline::Prompt {
+            seq,
+            preview: format!("Prompt {seq}").into(),
+        };
+        self.answer(paseo_screens::Prompts {
+            epoch: "epoch".into(),
+            prompts: [prompt(1), prompt(9)].into(),
+        })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.note(format!("end of {agent}"));
+    }
+
+    fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
+        self.note(format!("jump {agent} to {}", to.seq));
+    }
+
+    fn rewind(
+        &self,
+        agent: &str,
+        message: &str,
+        mode: paseo_protocol::AgentRewindMode,
+    ) -> Answer<()> {
+        self.note(format!("rewind {agent} to {message} with {mode:?}"));
+        self.answer(())
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
@@ -377,7 +433,7 @@ impl Daemon for Asked {
 
     fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
         self.note(format!("choose {choice:?} for {agent}"));
-        self.answer(None)
+        self.answer(self.notice.take())
     }
 
     fn follow_providers(&self, folder: Option<&str>) {
@@ -419,7 +475,7 @@ impl App {
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
-            let screens = Screens::open(&mut shell, daemon, clock, window, cx);
+            let screens = Screens::open(&mut shell, daemon.clone(), daemon, clock, window, cx);
             out.replace(Some(screens));
             shell.start(cx);
             shell
@@ -472,6 +528,10 @@ impl App {
     fn load(&mut self, agent: &str, status: Status, is_synced: bool) {
         let mut open = OpenChat::default();
         open.is_synced = is_synced;
+        self.follow_open(agent, status, open);
+    }
+
+    fn follow_open(&mut self, agent: &str, status: Status, open: OpenChat) {
         let chat = ShownChat {
             status,
             open: Some(Arc::new(open)),
@@ -550,6 +610,12 @@ impl App {
         for _ in 0..60 {
             self.driver.wait(Duration::from_millis(16));
         }
+    }
+
+    /// The short message over the app.
+    fn said(&mut self) -> String {
+        let heard = self.driver.heard(&TOAST);
+        heard.and_then(|heard| heard.label).expect("a message")
     }
 
     fn is_there(&mut self, name: &Name) -> bool {
@@ -1202,8 +1268,11 @@ fn escape_stops_the_agent_from_anywhere() {
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
     app.driver.click(&shell::SIDEBAR_USAGE);
+    app.asked.is_broken.set(true);
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
+    assert_eq!(app.said(), "It took too long");
+    assert!(!app.is_there(&composer::ERROR), "every message was sent");
 
     let mut app = App::open_chat(Turn::default());
     app.driver.press("escape");
@@ -1235,7 +1304,7 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     let asked = ["now a one", "cancel a one", "edit a late"];
     assert_eq!(app.asked.take(), asked);
     assert_eq!(app.written(), "");
-    assert!(app.is_there(&composer::ERROR), "the agent gets it already");
+    assert_eq!(app.said(), "Message is already sending");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
 }
@@ -1300,15 +1369,12 @@ fn what_can_not_be_added_is_not() {
     app.driver.click(&composer::ATTACH);
     app.driver.click(&composer::ADD_PICTURE);
     app.driver.choose_files(None);
-    assert!(
-        !app.is_there(&composer::ERROR),
-        "the user thought better of it"
-    );
+    assert!(!app.is_there(&TOAST), "the user thought better of it");
 
     app.driver.click(&composer::ATTACH);
     app.driver.click(&composer::ADD_PICTURE);
     app.driver.choose_files(files.paths(&["a.csv"]));
-    assert!(app.is_there(&composer::ERROR));
+    assert_eq!(app.said(), "Failed to select image");
     assert!(!app.is_there(&composer::TRAY));
 
     app.driver.click(&composer::ATTACH);
@@ -1387,8 +1453,14 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
 
     app.asked.take();
     app.driver.click(&composer::TEXT);
+    app.asked.notice.set(Some(Notice {
+        tone: paseo_client::directory::Tone::Warning,
+        text: "From the next turn on".into(),
+    }));
     app.driver.press("shift-tab");
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
+    app.driver.wait(Duration::from_secs(4));
+    assert_eq!(app.said(), "From the next turn on");
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
 }

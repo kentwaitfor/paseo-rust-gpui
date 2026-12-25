@@ -104,6 +104,7 @@ pub struct Menu<A> {
     /// Where it was opened, if not by its button.
     at: Option<Point<Pixels>>,
     opening: Opening,
+    is_held: bool,
     sheet: Entity<Panel>,
     opens_soon: Option<Task<()>>,
     closes_soon: Option<Task<()>>,
@@ -133,6 +134,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             active: None,
             at: None,
             opening: Opening::new(cx),
+            is_held: false,
             opens_soon: None,
             closes_soon: None,
         }
@@ -230,8 +232,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         cx.notify();
     }
 
+    /// Nothing closes it while something that it started is going on.
+    pub fn hold(&mut self, is_held: bool) {
+        self.is_held = is_held;
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opening.close(window, cx) {
+        if self.is_held || !self.opening.close(window, cx) {
             return;
         }
         self.opens_soon = None;
@@ -493,10 +500,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .into_any_element(),
             ),
             Status::Idle => item.front.map(|front| match front {
-                Front::Icon(drawing, size, color) => drawing
-                    .draw(size, sizing)
-                    .text_color(color.unwrap_or(colors.foreground_muted))
-                    .into_any_element(),
+                Front::Icon(drawing, size, color) => {
+                    let usual = if item.has_bright_icon {
+                        colors.foreground
+                    } else {
+                        colors.foreground_muted
+                    };
+                    let drawing = drawing.draw(size, sizing);
+                    drawing
+                        .text_color(color.unwrap_or(usual))
+                        .into_any_element()
+                }
                 Front::Swatch(color) => swatch(color, theme).into_any_element(),
             }),
         };
@@ -888,8 +902,10 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         let own = cx.entity();
         let closing = own.clone();
         let close: Leave = Rc::new(move |window, cx| {
-            closing.update(cx, |menu, cx| menu.close(window, cx));
-            true
+            closing.update(cx, |menu, cx| {
+                menu.close(window, cx);
+                !menu.is_open()
+            })
         });
         if is_sheet {
             let name = Name::of(self.name.as_str(), "sheet");

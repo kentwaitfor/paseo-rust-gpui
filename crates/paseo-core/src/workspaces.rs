@@ -347,6 +347,29 @@ impl Workspaces {
         true
     }
 
+    /// Archives the workspaces whose folders somebody deleted, and returns their ids. If the folder of the
+    /// project is gone too, the whole disk may be away, so they stay. For a workspace without a project,
+    /// `place` is the folder that has to be there instead.
+    pub fn archive_missing(
+        &mut self,
+        now: &str,
+        is_gone: impl Fn(&str) -> bool,
+        is_there: impl Fn(&str) -> bool,
+        place: impl Fn(&Workspace) -> Option<String>,
+    ) -> Vec<String> {
+        let gone = self.workspaces.iter().filter(|one| {
+            self.is_active(one)
+                && is_gone(&one.cwd)
+                && match &one.project_id {
+                    Some(id) => self.project(id).is_some_and(|it| is_there(&it.root_path)),
+                    None => place(one).is_some_and(|place| is_there(&place)),
+                }
+        });
+        let mut gone: Vec<String> = gone.map(|one| one.workspace_id.clone()).collect();
+        gone.retain(|id| self.archive(id, now, None));
+        gone
+    }
+
     /// Changes what the user chose for a project. `false` if there is no such project.
     pub fn change_project(
         &mut self,
@@ -736,6 +759,42 @@ mod tests {
         );
         assert_eq!(open(&mut known, "/code/repo", &git("main"), 2), first);
         assert_eq!((known.projects.len(), known.workspaces.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_workspace_goes_with_its_folder_but_not_with_its_disk() {
+        let mut known = Workspaces::default();
+        let project = open(&mut known, "/code/repo", &git("main"), 1).project_id;
+        for (id, folder, project_id) in [
+            ("below", "/trees/a", project.clone()),
+            ("there", "/trees/b", project),
+            ("alone", "/top/workspaces/c", None),
+            ("unknown", "/elsewhere", None),
+        ] {
+            let one = known.workspaces[0].clone();
+            known.workspaces.push(Workspace {
+                workspace_id: id.into(),
+                cwd: folder.into(),
+                project_id,
+                ..one
+            });
+        }
+        let mut archive = |there: &[&str]| {
+            known.archive_missing(
+                "later",
+                |folder| folder != "/trees/b",
+                |folder| there.contains(&folder),
+                |one| one.cwd.starts_with("/top/").then(|| "/top".into()),
+            )
+        };
+        assert_eq!(archive(&["/trees"]), Vec::<String>::new());
+        assert_eq!(archive(&["/top"]), ["alone"]);
+        let first = archive(&["/code/repo", "/top"]);
+        assert_eq!((first.len(), first[1].as_str()), (2, "below"));
+        assert_eq!(archive(&["/code/repo", "/top"]), Vec::<String>::new());
+        let left = known.listed(true).into_iter();
+        let left: Vec<_> = left.map(|one| one.workspace_id.as_str()).collect();
+        assert_eq!(left, ["there", "unknown"]);
     }
 
     #[test]

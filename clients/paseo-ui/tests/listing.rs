@@ -251,7 +251,7 @@ fn a_selection_goes_from_a_message_into_a_change() {
     let mut person = change("edit-diff");
     let end = person.find("+1,8", 0.);
     person.drags(point(px(0.), px(2.)), end, 1);
-    assert_eq!(person.copies(), "Before **it**\n@@ -1,7 ");
+    assert_eq!(person.copies(), "Before it\n\n@@ -1,7 ");
 }
 
 #[test]

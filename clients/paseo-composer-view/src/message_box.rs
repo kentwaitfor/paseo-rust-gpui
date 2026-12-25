@@ -31,6 +31,7 @@ use paseo_ui::shell::FocusPrevious;
 use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast::{self, Toast};
 
 use crate::attach::{self, Wanted};
 use crate::controls::{Row, RowEvent, is_toggle};
@@ -252,6 +253,24 @@ impl MessageBox {
         self.replace(text, window, cx);
     }
 
+    /// As [`MessageBox::put_back`], but only if nothing is written and added. False if there was
+    /// something, or if there is nothing to put.
+    pub fn put_back_if_empty(
+        &mut self,
+        text: &str,
+        items: Vec<Item>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let has_any = |text: &str, has_items| !text.trim().is_empty() || has_items;
+        let is_empty = !has_any(self.text(cx), self.basket.has_items());
+        let is_free = is_empty && !self.is_busy() && has_any(text, !items.is_empty());
+        if is_free {
+            self.put_back(text, items, window, cx);
+        }
+        is_free
+    }
+
     /// Adds these to the message.
     pub fn add(&mut self, items: Vec<Item>, cx: &mut Context<Self>) {
         if !items.is_empty() {
@@ -284,7 +303,7 @@ impl MessageBox {
         let entries = copied.map(ClipboardItem::into_entries);
         if !self.take_in(entries.into_iter().flatten(), cx) {
             let why = "No image in the current clipboard. Try pasting from your keyboard.";
-            self.fail(why.into(), cx);
+            toast::show(Toast::error(why), cx);
         }
     }
 
@@ -351,7 +370,7 @@ impl MessageBox {
         self.row.update(cx, |row, cx| row.retried(cx));
     }
 
-    /// Says what went wrong, until the next message is sent.
+    /// Says above the text why a message was not sent, until the next one is.
     pub fn fail(&mut self, why: String, cx: &mut Context<Self>) {
         self.error = Some(why.into());
         cx.notify();

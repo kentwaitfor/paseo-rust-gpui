@@ -4,6 +4,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Pixels, Role, SharedString, Window, div, px, relative};
 use paseo_client::chat::{Compaction, Level, Notice, ProviderSwitch, Switched};
 use paseo_ui::color::Color;
+use paseo_ui::content::Lettering;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::font;
 use paseo_ui::icon::Icon;
@@ -15,6 +16,7 @@ use paseo_ui::theme::{ActiveTheme, icon, radius};
 use crate::badge::Act;
 use crate::footer::DETAILS;
 use crate::known::Known;
+use crate::texts::Shelf;
 use crate::{names, text};
 
 /// One line of a notice.
@@ -24,7 +26,7 @@ const SMALL: Pixels = px(12.);
 /// The same in every theme.
 const COMPACTION: Color = Color::hex(0xa1a1aa);
 
-pub(crate) fn notice(id: &str, notice: &Notice, cx: &App) -> AnyElement {
+pub(crate) fn notice(id: &str, notice: &Notice, shelf: &Shelf, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (background, icon, color) = match notice.level {
         Level::Info => (Color::hex(0x93c5fd), Icon::Info, Color::hex(0x93c5fd)),
@@ -40,6 +42,12 @@ pub(crate) fn notice(id: &str, notice: &Notice, cx: &App) -> AnyElement {
         ),
     };
     let icon = icon.draw(icon::MD, Sizing::Pointer).text_color(color);
+    let lettering = Lettering {
+        size: theme.font_sizes.base,
+        line_height: LINE,
+        color: theme.colors.foreground,
+    };
+    let message = shelf.letters(0, &notice.message, lettering);
     div()
         .w_full()
         .rounded(radius::MD)
@@ -50,21 +58,13 @@ pub(crate) fn notice(id: &str, notice: &Notice, cx: &App) -> AnyElement {
         .items_start()
         .gap_2()
         .child(div().flex_none().h(LINE).flex().items_center().child(icon))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(theme.font_sizes.base)
-                .line_height(LINE)
-                .text_color(theme.colors.foreground)
-                .child(SharedString::from(&notice.message)),
-        )
+        .child(div().flex_1().min_w_0().child(message))
         .named(names::notice(id))
         .into_any_element()
 }
 
 /// What an agent said aloud.
-pub(crate) fn spoken(id: &str, said: &str, window: &Window, cx: &App) -> AnyElement {
+pub(crate) fn spoken(id: &str, said: &str, shelf: &Shelf, window: &Window, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let muted = theme.colors.foreground_muted;
     let icon = Icon::MicVocal.draw(icon::XS, Sizing::Pointer);
@@ -83,7 +83,7 @@ pub(crate) fn spoken(id: &str, said: &str, window: &Window, cx: &App) -> AnyElem
                 .child(icon.text_color(muted))
                 .child("Spoke"),
         )
-        .child(text::plain(said, cx))
+        .child(shelf.letters(0, said, text::of_message(cx)))
         .named(names::spoken(id))
         .into_any_element()
 }
