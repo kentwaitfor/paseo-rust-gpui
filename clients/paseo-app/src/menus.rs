@@ -8,6 +8,8 @@ use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSDictionary, NSNumber, NSUserDefaults, ns_string};
 
+use crate::windows::NewWindow;
+
 actions!(
     menus,
     [
@@ -37,6 +39,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-h", Hide, ONLY_IN_THE_MENU),
         KeyBinding::new("cmd-alt-h", HideOthers, ONLY_IN_THE_MENU),
         KeyBinding::new("cmd-q", Quit, ONLY_IN_THE_MENU),
+        KeyBinding::new("cmd-shift-n", NewWindow, ONLY_IN_THE_MENU),
         KeyBinding::new("cmd-z", Undo, ONLY_IN_THE_MENU),
         KeyBinding::new("cmd-shift-z", Redo, ONLY_IN_THE_MENU),
         KeyBinding::new("cmd-x", Cut, ONLY_IN_THE_MENU),
@@ -81,7 +84,7 @@ fn keep_one_full_screen() {
     unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&choices) };
 }
 
-fn menus() -> [Menu; 4] {
+fn menus() -> [Menu; 5] {
     [
         // macOS shows the name of the app instead.
         Menu::new("Paseo").items([
@@ -95,6 +98,7 @@ fn menus() -> [Menu; 4] {
             MenuItem::separator(),
             MenuItem::action("Quit Paseo", Quit),
         ]),
+        Menu::new("File").items([MenuItem::action("New Window", NewWindow)]),
         Menu::new("Edit").items([
             MenuItem::os_action("Undo", Undo, OsAction::Undo),
             MenuItem::os_action("Redo", Redo, OsAction::Redo),
@@ -165,6 +169,7 @@ mod tests {
         let app = TestAppContext::single();
         app.update(|cx| {
             shell::init(Preference::Auto, Device::forgetful(), cx);
+            crate::windows::init(cx);
             init(cx);
             for item in menus().into_iter().flat_map(|menu| menu.items) {
                 if let MenuItem::Action { name, action, .. } = item {
