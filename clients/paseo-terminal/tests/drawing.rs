@@ -2,7 +2,7 @@
 //! pictures of xterm.js, and these keep it that way.
 
 use paseo_terminal::colors::{Palette, Selection};
-use paseo_terminal::drawing::{Area, CellSize, FontSize, Frame, Situation, draw};
+use paseo_terminal::drawing::{Area, CellSize, FontSize, Frame, Ink, Letters, Situation, draw};
 use paseo_terminal::screen::{
     Cell, Color, Cursor, CursorShape, Rgb, Row, Screen, Style, Text, Underline, Width,
 };
@@ -248,4 +248,33 @@ fn the_cursor_has_a_shape_and_an_outline_without_the_focus() {
     assert_eq!(sides(&block.backgrounds[0]), (7, 0, 14, 15));
     assert_eq!(block.backgrounds[0].color.color, RED);
     assert_eq!(block.texts[1].ink.color, BLACK);
+}
+
+#[test]
+fn only_symbols_that_are_much_too_wide_get_smaller() {
+    let letters = |text: &str, cells| Letters {
+        row: 0,
+        column: 0,
+        text: text.into(),
+        cells,
+        bold: false,
+        italic: false,
+        ink: Ink {
+            color: Rgb(0, 0, 0),
+            alpha: 1.,
+        },
+    };
+    assert_eq!(letters("⏺", 1).has_to_fit(), Some('⏺'));
+    for (text, cells) in [("a", 1), ("é", 1), ("❤", 1), ("\u{e0b0}", 1), ("中", 2)] {
+        assert_eq!(letters(text, cells).has_to_fit(), None, "{text}");
+    }
+    let cell = CellSize {
+        width: 15,
+        height: 30,
+        baseline: 24,
+        font_size: 13.,
+        scale: 2.,
+    };
+    assert_eq!(Letters::shrinks_to(22.6, &cell), 1.);
+    assert_eq!(Letters::shrinks_to(28., &cell), 0.5);
 }
