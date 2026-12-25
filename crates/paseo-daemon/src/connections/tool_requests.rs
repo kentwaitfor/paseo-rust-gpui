@@ -273,17 +273,11 @@ impl Tools {
         };
         let message = waits.then(|| Uuid::new_v4().to_string());
         let text = letter.prompt;
-        let sent = match mode {
-            Some(mode) => {
-                agents
-                    .send_in_mode(&id, &text, sender, when, Some(mode))
-                    .await
-            }
-            None => {
-                let message = message.as_deref();
-                agents.send_from(&id, &*text, sender, message, when).await
-            }
-        };
+        // Paseo has no id of its own for a message that also changes the mode.
+        let message = message.as_deref().filter(|_| mode.is_none());
+        let sent = agents
+            .send_in_mode(&id, &*text, sender, message, when, mode)
+            .await;
         let queued = sent.map_err(plain)?;
         let after = agents.get(&id).await.map_err(plain)?;
         let (subscribed, more) = match &self.caller {

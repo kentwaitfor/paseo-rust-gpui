@@ -314,11 +314,19 @@ impl Message {
 }
 
 /// Tells a message from another one, as Paseo does.
-fn fingerprint(content: &Content, sender: Option<&Sender>, when: When) -> String {
+fn fingerprint(
+    content: &Content,
+    sender: Option<&Sender>,
+    when: When,
+    mode: Option<&str>,
+) -> String {
     let mut message = json!({
         "prompt": content.prompt.plain(),
         "activeTurnBehavior": when.name(),
     });
+    if let Some(mode) = mode {
+        message["sessionMode"] = mode.into();
+    }
     let uploaded = &content.pictures[content.inline..];
     if !uploaded.is_empty() {
         message["uploadedImages"] = uploaded.into();
@@ -666,18 +674,19 @@ impl Agents {
     }
 
     /// Takes a message, once for each message id. `Some` if it waits in the queue. Without a sender,
-    /// the user wrote it.
-    pub async fn send_from(
+    /// the user wrote it. The agent changes to the mode, if there is one, right before the message.
+    pub async fn send_in_mode(
         &self,
         id: &str,
         words: impl Into<Words>,
         sender: Option<Sender>,
         message: Option<&str>,
         when: When,
+        mode: Option<String>,
     ) -> Result<Option<Queued>, AgentError> {
         self.find(id).await?;
         let content = self.read_words(words.into()).await?;
-        self.give(id, content, sender, message, when).await
+        self.give(id, content, sender, message, when, mode).await
     }
 
     /// How an agent of this daemon introduces itself to others.
@@ -691,7 +700,7 @@ impl Agents {
         })
     }
 
-    /// Like [`Agents::send_from`], for a message whose pictures are read.
+    /// Like [`Agents::send_in_mode`], for a message whose pictures are read.
     pub async fn give(
         &self,
         id: &str,
@@ -699,39 +708,20 @@ impl Agents {
         sender: Option<Sender>,
         message: Option<&str>,
         when: When,
-    ) -> Result<Option<Queued>, AgentError> {
-        let message = Message {
-            id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
-            fingerprint: message.map(|_| fingerprint(&content, sender.as_ref(), when)),
-            content: Arc::new(content),
-            sender,
-            mode: None,
-            target: None,
-            answer: None,
-        };
-        self.find(id).await?.send(message, when).await
-    }
-
-    /// Like [`Agents::send_from`], and the agent changes to a mode for it.
-    pub async fn send_in_mode(
-        &self,
-        id: &str,
-        text: &str,
-        sender: Option<Sender>,
-        when: When,
         mode: Option<String>,
     ) -> Result<Option<Queued>, AgentError> {
-        let live = self.find(id).await?;
+        let fingerprint =
+            message.map(|_| fingerprint(&content, sender.as_ref(), when, mode.as_deref()));
         let message = Message {
-            id: Uuid::new_v4().to_string(),
-            content: Arc::new(self.read_words(Words::from(text)).await?),
-            fingerprint: None,
+            id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
+            fingerprint,
+            content: Arc::new(content),
             sender,
             mode: mode.filter(|mode| !mode.is_empty()),
             target: None,
             answer: None,
         };
-        live.send(message, when).await
+        self.find(id).await?.send(message, when).await
     }
 
     /// Starts a new agent on the first message of the one that made it.
@@ -746,7 +736,7 @@ impl Agents {
         // The provider's name for a message of the user is found by its id.
         let fingerprint = sender
             .is_none()
-            .then(|| fingerprint(&content, None, When::Next));
+            .then(|| fingerprint(&content, None, When::Next, None));
         let message = Message {
             id: message.into(),
             fingerprint,
@@ -1169,6 +1159,19 @@ mod tests {
             when: When,
         ) -> Result<Option<Queued>, AgentError> {
             self.send_from(id, words, None, message, when).await
+        }
+
+        /// Takes a message of the user or of an agent.
+        async fn send_from(
+            &self,
+            id: &str,
+            words: impl Into<Words>,
+            sender: Option<Sender>,
+            message: Option<&str>,
+            when: When,
+        ) -> Result<Option<Queued>, AgentError> {
+            self.send_in_mode(id, words, sender, message, when, None)
+                .await
         }
     }
 
