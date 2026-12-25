@@ -8,7 +8,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use paseo_changes::{Comparison, Diff, Wish};
+use paseo_changes::{Body, Change, Comparison, Diff, Wish};
 use paseo_client::chat::{Content, Picture};
 use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::checkouts::branches::NotSwitched;
@@ -1289,6 +1289,55 @@ async fn changed_files_are_followed() {
     shows_files(&mut changes, &["a.txt", "b.txt"]).await;
 
     drop((client, changes));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_commit_tells_what_it_changed_in_a_file() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-commit-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    git(&folder, &["init", "-q", "-b", "main"]);
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&folder, &["checkout", "-q", "-b", "other"]);
+    std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+    std::fs::write(folder.join("b.bin"), [0, 1, 2, 0]).unwrap();
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-q", "-m", "second"]);
+
+    let client = daemon.client("reader", None);
+    client.connect().await.unwrap();
+    open_project(&client, &folder).await;
+    let checkout = client.checkout(folder.to_str().unwrap());
+    let mut commits = checkout.commits();
+    knows(&mut commits, |commits| !commits.commits.is_empty()).await;
+    let shown = commits.shown().value.unwrap();
+    let commit = &shown.commits[0].about;
+    let file = checkout.file_in_commit(&commit.sha, "a.txt").await;
+    let file = file.unwrap().expect("a text");
+    assert_eq!((&*file.path, file.additions), ("a.txt", 1));
+    assert_eq!(file.change, Change::Added);
+    let Body::Hunks(hunks) = &file.body else {
+        panic!("{file:?}");
+    };
+    assert!(hunks[0].lines.iter().any(|line| line.text == "one"));
+
+    let about = commit.files.iter().find(|file| file.path == "b.bin");
+    let picture = checkout.file_in_commit(&commit.sha, "b.bin").await.unwrap();
+    let picture = picture.unwrap_or_else(|| paseo_changes::file_without_text(about.unwrap()));
+    assert_eq!(picture.body, Body::Binary);
+    let missing = checkout.file_in_commit(&commit.sha, "c.txt").await;
+    assert_eq!(missing, Ok(None));
+    let unknown = checkout.file_in_commit("0123456789", "a.txt").await;
+    assert!(
+        matches!(unknown, Err(Failure::Refused { .. })),
+        "{unknown:?}"
+    );
+
+    drop((client, commits));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
