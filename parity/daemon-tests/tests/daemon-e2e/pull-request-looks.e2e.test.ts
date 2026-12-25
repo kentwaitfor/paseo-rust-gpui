@@ -231,3 +231,27 @@ test("a workspace shows when the user is not signed in any more", async () => {
     SOON,
   );
 });
+
+test("the code host is asked again right after an agent changed a pull request", async () => {
+  const cwd = await open("work");
+  const find = "pr list --state all --head work";
+  ctx.daemon.gh.answer(
+    answer(STATUS, { t0: repository([]) }),
+    { to: "pr view", fails: "no pull requests found" },
+    { to: "pr list", json: [] },
+    { to: "api graphql -f query=\nquery PullRequestStatusFacts", json: { data: { repository: null } } },
+  );
+  await show();
+  await vi.waitFor(() => {
+    expect(shown.get(cwd)).toMatchObject({ githubRuntime: { featuresEnabled: true, pullRequest: null } });
+  }, SOON);
+  ctx.daemon.gh.answer({ to: find, json: [request(7, "work", { statusCheckRollup: [] })] });
+  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "agent" });
+  await ctx.client.waitForFinish(agent.id, 15_000);
+  const before = asked(find).length;
+  await ctx.client.sendMessage(agent.id, "run: echo gh pr create");
+  await vi.waitFor(() => {
+    expect(shown.get(cwd)).toMatchObject({ githubRuntime: { pullRequest: { number: 7, state: "open" } } });
+  }, SOON);
+  expect(asked(find).length).toBe(before + 1);
+}, 60_000);
