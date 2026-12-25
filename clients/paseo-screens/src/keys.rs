@@ -42,6 +42,11 @@ impl Switching {
         }
     }
 
+    /// The last one first.
+    pub(crate) fn visited(&self) -> impl Iterator<Item = &WorkspaceKey> {
+        self.visited.iter()
+    }
+
     pub(crate) fn visit(&mut self, key: &WorkspaceKey, storage: &dyn Storage) {
         if self.visited.visit(key) {
             storage.write(RECENT, &self.visited.written());
@@ -58,7 +63,10 @@ impl Answers for Screens {
             | Action::SwitchWorkspace
             | Action::SwitchWorkspaceBack => true,
             Action::NewWorkspace => self.host().is_some(),
-            Action::SearchFiles => self.page.is_some() && self.is_in_front(cx),
+            Action::ToggleCommandCenter | Action::ShowArchived => self.host().is_some(),
+            Action::SearchFiles => {
+                self.is_in_front(cx) && (self.page.is_some() || self.selected.is_some())
+            }
             Action::NewAgent
             | Action::NewTerminal
             | Action::CloseTab
@@ -88,6 +96,8 @@ impl Answers for Screens {
         cx: &mut Context<Self>,
     ) -> bool {
         match action {
+            Action::ToggleCommandCenter => self.toggle_center(window, cx),
+            Action::ShowArchived => self.show_archive(window, cx),
             Action::JumpToWorkspace => {
                 let list = self.list.read(cx).list();
                 let key = digit.and_then(|digit| list.numbered(digit.get()));
@@ -99,7 +109,10 @@ impl Answers for Screens {
             Action::SwitchWorkspaceBack => return self.cycle(Direction::Previous, window, cx),
             Action::NewWorkspace if self.is_in_front(cx) => self.press_new_workspace(window, cx),
             Action::NewWorkspace => self.new_workspace(window, cx),
-            Action::SearchFiles => self.press_new_workspace(window, cx),
+            Action::SearchFiles if self.page.is_some() => {
+                self.press_new_workspace(window, cx);
+            }
+            Action::SearchFiles => self.show_files(window, cx),
             Action::NewAgent => self.new_agent(window, cx),
             Action::NewTerminal => self.new_terminal(window, cx),
             Action::CloseTab => self.close_shown(window, cx),
@@ -167,7 +180,7 @@ impl Screens {
     }
 
     /// The workspace that is to see.
-    fn open_one(&self, cx: &App) -> Option<&WorkspaceKey> {
+    pub(crate) fn open_one(&self, cx: &App) -> Option<&WorkspaceKey> {
         self.selected.as_ref().filter(|_| self.is_in_front(cx))
     }
 
@@ -273,6 +286,20 @@ impl Screens {
             Numbers::of(cx).update(cx, Numbers::hide);
         }
         is_open
+    }
+
+    /// Without a key that is held.
+    pub(crate) fn switch_until_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.open_one(cx).cloned();
+        let id = self.host();
+        let going = id.as_ref().map(|id| self.going(id));
+        let host = id.as_ref().zip(going.as_ref());
+        let host = host.map(|(id, going)| self.told_host(id, going));
+        let offered = candidates(host.as_slice(), &self.switching.visited, current.as_ref());
+        self.switching.held = None;
+        self.switching.view.update(cx, |view, cx| {
+            view.show_until_chosen(current.as_ref(), offered, window, cx);
+        });
     }
 
     fn hear_switching(

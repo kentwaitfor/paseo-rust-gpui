@@ -45,6 +45,7 @@ use crate::archived::Failures;
 use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
+use crate::center::Finding;
 use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
 use crate::keys::Switching;
@@ -85,8 +86,8 @@ pub struct Screens {
     pub(crate) reading: Reading,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
-    pub(crate) activities: Activities,
-    arrangement: Arrangement,
+    pub(crate) activities: Rc<Activities>,
+    pub(crate) arrangement: Arrangement,
     /// What rows show.
     shown: Shown,
     /// What is kept with the arrangement.
@@ -155,6 +156,7 @@ pub struct Screens {
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
     pub(crate) switching: Switching,
+    pub(crate) finding: Finding,
     /// What the daemon knows of this.
     pub(crate) viewed: Option<String>,
     folder: Option<String>,
@@ -226,6 +228,7 @@ impl Screens {
                 ],
                 notice: cx.new(Notice::new),
                 daemon,
+                finding: Finding::new(clock.clone(), window, cx),
                 switching: Switching::new(clock.clone(), window, cx),
                 clock,
                 shell: weak,
@@ -233,7 +236,7 @@ impl Screens {
                 reading: Reading::of(cx),
                 told: Told::default(),
                 loaded: chats::Shown::default(),
-                activities: Activities::default(),
+                activities: Rc::default(),
                 arrangement,
                 shown: Shown::default(),
                 arranged,
@@ -290,6 +293,7 @@ impl Screens {
             screens
         });
         shortcuts::answer(&screens, window, cx);
+        shell.cover_with(screens.read(cx).finding.view.clone().into(), cx);
         shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
@@ -375,7 +379,7 @@ impl Screens {
             return nothing();
         };
         let agents = &self.told.directory.agents;
-        self.activities.follow(agents.iter(), &id);
+        Rc::make_mut(&mut self.activities).follow(agents.iter(), &id);
         let mut arrangement = std::mem::take(&mut self.arrangement);
         let going = self.going(&id);
         let host = self.told_host(&id, &going);
@@ -484,6 +488,7 @@ impl Screens {
         self.tell_daemon();
         self.clear_attention(window, cx);
         self.show_syncing(cx);
+        self.follow_center(window, cx);
         cx.notify();
     }
 
@@ -882,7 +887,7 @@ impl Screens {
             ListEvent::ImportSession => self.ask_for_session(None, window, cx),
             ListEvent::Arrange(choice) => {
                 self.arrangement.apply(choice);
-                sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+                self.keep_arrangement(cx);
             }
             ListEvent::Reorder(new) => {
                 self.arrangement.reorder(new.clone());
@@ -892,6 +897,10 @@ impl Screens {
             ListEvent::ManageLabels => self.manage_labels(window, cx),
         }
         self.show(window, cx);
+    }
+
+    pub(crate) fn keep_arrangement(&self, cx: &Context<Self>) {
+        sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
     }
 
     /// Of the row and of the list in the header.

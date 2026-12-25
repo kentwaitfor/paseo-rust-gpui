@@ -1284,6 +1284,7 @@ impl Render for Shell {
                     root.child(self.covering_sidebar(&layout, buttons, cx))
                 })
                 .children(sheets)
+                .children(self.over.clone())
                 .child(toasts)
                 .children(window_buttons)
                 .children(grips)

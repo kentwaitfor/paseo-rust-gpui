@@ -67,6 +67,8 @@ mod arranging;
 mod attention;
 #[path = "screens/background_work.rs"]
 mod background_work;
+#[path = "screens/center.rs"]
+mod center;
 #[path = "screens/changing.rs"]
 mod changing;
 #[path = "screens/commands.rs"]

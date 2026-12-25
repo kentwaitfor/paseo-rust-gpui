@@ -16,6 +16,7 @@ use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
+use paseo_command_center_contents::Can;
 use paseo_composer::profiles::roster::Change;
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
@@ -35,6 +36,7 @@ use crate::removing::RemovesProjects;
 use crate::workspace_archives::ArchivesWorkspaces;
 
 use crate::background_work::BackgroundWork;
+use crate::center::SearchesArchive;
 use crate::workspaces::{Machine, Workspaces};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
@@ -92,6 +94,7 @@ pub trait Daemon:
     + ImportsSessions
     + LabelsWorkspaces
     + RemovesProjects
+    + SearchesArchive
     + Workspaces
 {
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
@@ -275,5 +278,7 @@ pub struct Told {
     pub workspaces: WorkspaceAbilities,
     /// Whether its workspaces can have labels.
     pub has_labels: bool,
+    /// What it can do with its archive.
+    pub archive: Can,
     pub directory: directory::Shown,
 }
