@@ -25,6 +25,7 @@ mod lists;
 mod naming;
 mod order;
 mod outbox;
+mod pairing;
 mod password_requests;
 mod project_requests;
 mod projectless;
@@ -106,6 +107,7 @@ pub type Lanes = lanes::Lanes<workspace_requests::Put>;
 
 pub use guard::Peer;
 pub use lists::Lists;
+pub use pairing::Pairing;
 pub use screens::Screens;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
@@ -157,6 +159,7 @@ pub struct Daemon {
     /// The address that clients reach.
     pub listen: String,
     pub stopping: Stopping,
+    pub pairing: Pairing,
     pub web_app: WebApp,
 }
 

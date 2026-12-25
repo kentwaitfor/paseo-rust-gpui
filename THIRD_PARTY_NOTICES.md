@@ -31,6 +31,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
 | `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs`, `crates/paseo-daemon/src/adapters/opencode/plugin/version-1.mjs` | Paseo's plugins for OpenCode 2 and OpenCode 1, copied without changes from its published server, because both daemons keep the same files |
+| `crates/paseo-relay/src`, `crates/paseo-daemon/src/config/relay.rs`, `crates/paseo-daemon/src/connections/pairing.rs` | Written in Rust after Paseo's pairing links and addresses for its relay |
+| `crates/paseo-daemon/src/connections/pairing/original.json` | QR codes that the published `@getpaseo/server` package made, recorded for tests |
 | `crates/paseo-highlight/src` | Written in Rust after Paseo's package for coloring code, with its file extensions and color themes |
 | `crates/paseo-highlight/tests/original-*.json` | What the published `@getpaseo/highlight` package did, recorded for tests |
 | `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs`, `keys.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
@@ -56,8 +58,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
 | `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |
-| `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing and the form for a direct connection, with their texts |
+| `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
+| `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar and the way it shows markdown |
 | `clients/paseo-ui/assets`, except its `fonts` and `icons` folders | Paseo's logo, copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
@@ -103,6 +106,34 @@ It is available under the MIT License:
 > LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
+
+## React Native Bottom Sheet
+
+<https://github.com/gorhom/react-native-bottom-sheet>, version 5.2.14
+
+`clients/paseo-ui/src/sheet/motion.rs` and `panel.rs` next to it were written in Rust after it. Its license:
+
+> MIT License
+>
+> Copyright (c) 2020 Mo Gorhom
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ## Lucide
 
@@ -428,6 +459,12 @@ Wormer.
 <https://github.com/mixmark-io/turndown>, and `turndown-plugin-gfm` 1.0.2,
 <https://github.com/mixmark-io/turndown-plugin-gfm>. Both are available under the MIT License, with the same text as
 above, Copyright (c) 2017 Dom Christie.
+
+## QR codes
+
+`crates/paseo-daemon/src/connections/pairing/qr.rs` was written in Rust after `qrcode` 1.5.4,
+<https://github.com/soldair/node-qrcode>, so that the codes look the same. It is available under the MIT License, with the
+same text as above, Copyright (c) 2012 Ryan Day.
 
 ## Octicons
 

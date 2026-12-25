@@ -16,6 +16,45 @@ pub struct Endpoint {
     is_ipv6: bool,
 }
 
+impl Endpoint {
+    /// Reads `box:6767` or `[::1]:6767`.
+    pub(crate) fn read(text: &str) -> Option<Self> {
+        let (host, port) = trim(text).rsplit_once(':')?;
+        let is_ipv6 = host.starts_with('[');
+        let host = if is_ipv6 {
+            let inner = host.strip_prefix('[')?.strip_suffix(']')?;
+            (!inner.contains(']')).then_some(inner)?
+        } else {
+            host
+        };
+        let host = trim(host);
+        let digits = (1..=5).contains(&port.len()) && port.bytes().all(|it| it.is_ascii_digit());
+        let port = port.parse().ok().filter(|port| digits && *port > 0)?;
+        (!host.is_empty()).then(|| Self {
+            host: host.to_owned(),
+            port,
+            is_ipv6,
+        })
+    }
+
+    /// Every address of this machine itself becomes `localhost`.
+    pub(crate) fn with_loopback_named(self) -> Self {
+        let names: &[&str] = if self.is_ipv6 {
+            &["127.0.0.1", "::1", "::"]
+        } else {
+            &["127.0.0.1", "0.0.0.0"]
+        };
+        if !names.contains(&self.host.as_str()) {
+            return self;
+        }
+        Self {
+            host: "localhost".into(),
+            is_ipv6: false,
+            ..self
+        }
+    }
+}
+
 impl fmt::Display for Endpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { host, port, .. } = self;
