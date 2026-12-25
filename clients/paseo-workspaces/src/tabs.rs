@@ -1,7 +1,8 @@
 //! The tabs of an open workspace: one for each of its agents and terminals, those for the agents
-//! that the user is about to start, and those of files that the user opened.
+//! that the user is about to start, and those of files that the user opened, of what changed in
+//! the workspace, and of commits.
 //!
-//! The original also has tabs for changes and more, and can put several beside each other.
+//! The original has more kinds of them, and can put several beside each other.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use crate::key::WorkspaceKey;
 use crate::state::State;
 use crate::subagents::Row;
 
-/// What a tab is about: the daemon's ID of it, or the path of a file.
+/// What a tab is about: the daemon's ID of it, the path of a file, or the whole name of a commit.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Subject {
     Agent(String),
@@ -30,6 +31,17 @@ pub enum Subject {
     Draft(String),
     /// In the folder of the workspace, or a full path. See [`FileSpot`].
     File(String),
+    /// Everything that changed in the workspace.
+    Changes,
+    Commit(String),
+}
+
+/// The file among the changes that the user wanted to see last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WantedFile {
+    pub path: String,
+    /// In milliseconds since 1970.
+    pub at: i64,
 }
 
 /// A file that somebody points at.
@@ -88,6 +100,8 @@ pub struct Tabs {
     started: BTreeSet<String>,
     /// Where the user went last in the open files.
     lines: BTreeMap<String, Lines>,
+    /// Where the user went last in the changes.
+    changed: Option<WantedFile>,
 }
 
 /// What a tab shows.
@@ -122,6 +136,7 @@ impl Tabs {
             setups: BTreeMap::new(),
             started: BTreeSet::new(),
             lines: BTreeMap::new(),
+            changed: None,
         }
     }
 
@@ -133,6 +148,7 @@ impl Tabs {
         asked: BTreeSet<String>,
         setups: BTreeMap<String, DraftSetup>,
         lines: BTreeMap<String, Lines>,
+        changed: Option<WantedFile>,
     ) -> Self {
         Self {
             workspace,
@@ -145,13 +161,25 @@ impl Tabs {
             setups,
             started: BTreeSet::new(),
             lines,
+            changed,
         }
     }
 
     /// Whether there is no difference that lasts until the next start.
     pub(crate) fn is_kept_as(&self, other: &Self) -> bool {
-        (&self.open, &self.selected, &self.asked, &self.lines)
-            == (&other.open, &other.selected, &other.asked, &other.lines)
+        (
+            &self.open,
+            &self.selected,
+            &self.asked,
+            &self.lines,
+            &self.changed,
+        ) == (
+            &other.open,
+            &other.selected,
+            &other.asked,
+            &other.lines,
+            &other.changed,
+        )
     }
 
     /// The agents that the user asked for.
@@ -175,9 +203,7 @@ impl Tabs {
     pub fn agents(&self) -> impl Iterator<Item = &String> {
         self.open.iter().filter_map(|open| match open {
             Subject::Agent(id) => Some(id),
-            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::File(_) => {
-                None
-            }
+            _ => None,
         })
     }
 
@@ -185,9 +211,7 @@ impl Tabs {
     pub fn drafts(&self) -> impl Iterator<Item = &String> {
         self.open.iter().filter_map(|open| match open {
             Subject::Draft(id) => Some(id),
-            Subject::Agent(_) | Subject::Terminal(_) | Subject::Subagent(_) | Subject::File(_) => {
-                None
-            }
+            _ => None,
         })
     }
 
@@ -265,6 +289,17 @@ impl Tabs {
             self.selected = Some(subject);
         }
         self.go_to_file(file);
+    }
+
+    /// Goes to the changes, and there to a file if somebody picked one.
+    pub fn go_to_changes(&mut self, file: Option<WantedFile>) {
+        self.go_to(Subject::Changes);
+        self.changed = file;
+    }
+
+    /// The file that the user picked last to see its changes.
+    pub fn changed_file(&self) -> Option<&WantedFile> {
+        self.changed.as_ref()
     }
 
     /// Where the user went last in an open file.
@@ -389,10 +424,7 @@ impl Tabs {
             self.close_unless(|subject| match subject {
                 Subject::Agent(id) => is_here(id) || asked.contains(id),
                 // These stay until the user closes them, as in the original.
-                Subject::Terminal(_)
-                | Subject::Subagent(_)
-                | Subject::Draft(_)
-                | Subject::File(_) => true,
+                _ => true,
             });
         }
         self.leaving.retain(|id| match agents.get(&**id) {
@@ -421,10 +453,8 @@ impl Tabs {
         if list.progress == Progress::Ready {
             let started = self.started.clone();
             self.close_unless(|subject| match subject {
-                Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::File(_) => {
-                    true
-                }
                 Subject::Terminal(id) => list.get(id).is_some() || started.contains(id),
+                _ => true,
             });
         }
         let runs_script = |id: &String| {
@@ -451,6 +481,15 @@ impl Tabs {
     ) -> Vec<Tab> {
         let tab = |subject: &Subject| {
             let is_selected = self.selected.as_ref() == Some(subject);
+            let plain = |title| Tab {
+                title: Some(title),
+                state: None,
+                provider: None,
+                is_unsaved: false,
+                last_activity: None,
+                is_selected,
+                subject: subject.clone(),
+            };
             let subject = subject.clone();
             match &subject {
                 Subject::Agent(id) => {
@@ -509,15 +548,9 @@ impl Tabs {
                         subject,
                     }
                 }
-                Subject::File(path) => Tab {
-                    title: Some(file_name(path).into()),
-                    state: None,
-                    provider: None,
-                    is_unsaved: false,
-                    last_activity: None,
-                    is_selected,
-                    subject,
-                },
+                Subject::File(path) => plain(file_name(path).into()),
+                Subject::Changes => plain("Diff".into()),
+                Subject::Commit(sha) => plain(sha.chars().take(7).collect()),
             }
         };
         self.open.iter().map(tab).collect()
@@ -549,12 +582,14 @@ impl Tabs {
         };
         self.open.remove(at);
         self.recent.retain(|recent| recent != subject);
-        if let Subject::Draft(id) = subject {
-            self.starting.remove(id);
-            self.setups.remove(id);
-        }
-        if let Subject::File(path) = subject {
-            self.lines.remove(path);
+        match subject {
+            Subject::Draft(id) => {
+                self.starting.remove(id);
+                self.setups.remove(id);
+            }
+            Subject::File(path) => drop(self.lines.remove(path)),
+            Subject::Changes => self.changed = None,
+            _ => {}
         }
         if self.selected.as_ref() == Some(subject) {
             let next = self.open.get(at).or(self.open.last());

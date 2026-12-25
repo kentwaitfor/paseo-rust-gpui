@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use crate::draft_setup::DraftSetup;
 use crate::explorer::{Explorer, ExplorerView};
 use crate::key::WorkspaceKey;
-use crate::tabs::{FileSpot, Lines, Subject, Tabs};
+use crate::tabs::{FileSpot, Lines, Subject, Tabs, WantedFile};
 
 const VERSION: u32 = 2;
 const LAYOUTS: &str = "layoutByWorkspace";
@@ -81,10 +81,14 @@ impl Layouts {
         });
         let mut open: Vec<Subject> = Vec::new();
         let mut lines = BTreeMap::new();
+        let mut changed = None;
         for tab in panes.iter().flat_map(|pane| items(&pane["tabs"])) {
             let Some(subject) = subject(tab).filter(|subject| !open.contains(subject)) else {
                 continue;
             };
+            if subject == Subject::Changes {
+                changed = wanted_file(&tab["target"]);
+            }
             if let Some(file) = file(&tab["target"])
                 && let Some(own) = file.lines()
             {
@@ -96,7 +100,15 @@ impl Layouts {
         let setups = setups.filter_map(setup).collect();
         let asked = items(self.of(PINNED, &id));
         let asked: BTreeSet<_> = asked.iter().filter_map(text_of).collect();
-        let tabs = Tabs::kept(workspace.clone(), open, selected, asked, setups, lines);
+        let tabs = Tabs::kept(
+            workspace.clone(),
+            open,
+            selected,
+            asked,
+            setups,
+            lines,
+            changed,
+        );
         self.known.insert(workspace.clone(), tabs.clone());
         tabs
     }
@@ -128,19 +140,22 @@ impl Layouts {
                 || json!({ "target": target(subject, tabs), "createdAt": now }),
                 |tab| (*tab).clone(),
             );
-            if let Subject::File(_) = subject {
+            if let Subject::File(_) | Subject::Changes = subject {
                 tab["target"] = target(subject, tabs);
             }
             tab["tabId"] = tab_id(subject).into();
             tab
         };
-        let open: Vec<_> = tabs.open().iter().map(kept).collect();
+        // Those of commits are gone after a restart.
+        let lasts = |subject: &&Subject| !matches!(subject, Subject::Commit(_));
+        let lasting: Vec<_> = tabs.open().iter().filter(lasts).collect();
+        let selected = tabs.selected().filter(lasts).or(lasting.last().copied());
         let explorer = self.explorer_pane(&id).unwrap_or_else(|| new_explorer(now));
         let main = json!({
             "id": MAIN,
-            "tabIds": tabs.open().iter().map(tab_id).collect::<Vec<_>>(),
-            "tabs": open,
-            "focusedTabId": tabs.selected().map(tab_id),
+            "tabIds": lasting.iter().map(|subject| tab_id(subject)).collect::<Vec<_>>(),
+            "tabs": lasting.iter().map(|subject| kept(subject)).collect::<Vec<_>>(),
+            "focusedTabId": selected.map(tab_id),
         });
         let layout = beside(main, explorer);
         self.set(LAYOUTS, &id, Some(layout));
@@ -344,6 +359,8 @@ fn subject(tab: &Value) -> Option<Subject> {
             let id = text_of(&target["subagentId"])?;
             Some(Subject::Subagent(SubagentKey { agent, id }))
         }
+        "working_diff" => Some(Subject::Changes),
+        "commit_diff" => text_of(&target["sha"]).map(Subject::Commit),
         _ => file(target).map(|file| Subject::File(file.path().into())),
     }
 }
@@ -362,6 +379,23 @@ fn file(target: &Value) -> Option<FileSpot> {
     let is_file = target["kind"] == "file";
     let path = target["path"].as_str().filter(|_| is_file)?;
     FileSpot::new(path, number("lineStart"), number("lineEnd"))
+}
+
+fn wanted_file(target: &Value) -> Option<WantedFile> {
+    let path = text_of(&target["focusPath"])?.replace('\\', "/");
+    let at = target["focusRequestId"].as_f64();
+    let at = at.map_or(0, |at| (at as i64).max(0));
+    Some(WantedFile { path, at })
+}
+
+fn with_file(mut target: Value, file: Option<&WantedFile>) -> Value {
+    if let Some(WantedFile { path, at }) = file {
+        target["focusPath"] = path.as_str().into();
+        if *at > 0 {
+            target["focusRequestId"] = (*at).into();
+        }
+    }
+    target
 }
 
 fn with_lines(mut target: Value, lines: Option<Lines>) -> Value {
@@ -388,6 +422,8 @@ fn target(subject: &Subject, tabs: &Tabs) -> Value {
         Subject::File(path) => {
             with_lines(json!({ "kind": "file", "path": path }), tabs.lines(path))
         }
+        Subject::Changes => with_file(json!({ "kind": "working_diff" }), tabs.changed_file()),
+        Subject::Commit(sha) => json!({ "kind": "commit_diff", "sha": sha }),
     }
 }
 
@@ -402,5 +438,7 @@ fn tab_id(subject: &Subject) -> String {
             format!("provider_subagent_{parent}_{agent}_{own}_{id}")
         }
         Subject::File(path) => format!("file_{path}"),
+        Subject::Changes => "working_diff".into(),
+        Subject::Commit(sha) => format!("commit_diff_{sha}"),
     }
 }

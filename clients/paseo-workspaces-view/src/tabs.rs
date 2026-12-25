@@ -307,6 +307,7 @@ impl TabsView {
             }
             Subject::Subagent(_) => vec![],
             Subject::File(path) => self.entries_of_file(subject, path),
+            Subject::Changes | Subject::Commit(_) => vec![],
         };
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -573,7 +574,7 @@ fn title(tab: &Tab) -> &str {
         Subject::Agent(_) | Subject::Subagent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
         Subject::Draft(_) => "New Agent",
-        Subject::File(_) => "",
+        Subject::File(_) | Subject::Changes | Subject::Commit(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
@@ -595,6 +596,8 @@ pub(crate) fn picture_of(
     let icon = match tab.subject {
         Subject::Terminal(_) => Icon::Terminal,
         Subject::Draft(_) => Icon::SquarePen,
+        Subject::Changes => Icon::FileDiff,
+        Subject::Commit(_) => Icon::GitCommit,
         Subject::Agent(_) | Subject::Subagent(_) => {
             Icon::of_provider(tab.provider.as_deref().unwrap_or_default())
         }
@@ -695,6 +698,8 @@ fn draw_tab(
         Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
         Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => says(whole),
         Subject::File(path) => says(path.clone()),
+        Subject::Changes => says("Working tree diff".into()),
+        Subject::Commit(sha) => says(sha.clone()),
     };
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {
         side: Side::Bottom,

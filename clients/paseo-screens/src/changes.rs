@@ -1,4 +1,4 @@
-//! The changes of a workspace, in the explorer.
+//! The changes of a workspace, in the explorer or in a tab.
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, Subscription, Window};
@@ -15,21 +15,19 @@ use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::FileSpot;
 use serde_json::{Map, Value, json};
 
-use crate::daemon::Look;
-use crate::explorer::OpenFile;
-use crate::repository::{Repository, complain};
+use crate::explorer::Wanted;
+use crate::repository::{Repository, Watcher, complain};
 use crate::terminals::copy;
 
 pub(crate) struct ChangesPane {
+    place: Watcher,
     repository: Entity<Repository>,
     folders: MakeTree,
     panel: Entity<Panel>,
     shows: Shows,
-    comparison: Comparison,
     preferences: Preferences,
     layout: paseo_changes_view::Layout,
     offers: Vec<FileAction>,
-    is_seen: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -37,20 +35,22 @@ pub(crate) struct ChangesPane {
 pub(crate) type MakeTree =
     std::rc::Rc<dyn Fn(&str, &mut App) -> std::rc::Rc<dyn crate::daemon::Tree>>;
 
-impl EventEmitter<OpenFile> for ChangesPane {}
+impl EventEmitter<Wanted> for ChangesPane {}
 
 impl ChangesPane {
     pub(crate) fn new(
+        place: Watcher,
+        layout: paseo_changes_view::Layout,
         repository: Entity<Repository>,
         folders: MakeTree,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let preferences = read_preferences(&*storage(cx));
-        let shows = shows(preferences, window);
-        let layout = paseo_changes_view::Layout::default();
+        let shows = shows(place, preferences, window);
         let panel = cx.new(|cx| panel(shows, window, cx));
         let mut pane = Self {
+            place,
             _subscriptions: [
                 cx.observe(&repository, |pane, _, cx| pane.tell(cx)),
                 cx.subscribe_in(&panel, window, Self::hear),
@@ -59,11 +59,9 @@ impl ChangesPane {
             folders,
             panel,
             shows,
-            comparison: Comparison::default(),
             preferences,
             layout,
             offers: vec![],
-            is_seen: false,
         };
         pane.fill(cx);
         pane
@@ -71,28 +69,32 @@ impl ChangesPane {
 
     /// The changes are only followed while somebody sees them.
     pub(crate) fn follow(&mut self, is_seen: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.is_seen = is_seen;
         if is_seen {
             // Another workspace may have changed them.
             self.preferences = read_preferences(&*storage(cx));
             self.arrange(window, cx);
         }
-        self.look(cx);
+        let ignores_spaces = self.preferences.ignores_spaces;
+        self.repository.update(cx, |repository, cx| {
+            if is_seen {
+                repository.ignore_spaces(ignores_spaces, cx);
+            }
+            repository.watch(self.place, is_seen, cx);
+        });
     }
 
-    fn look(&self, cx: &mut Context<Self>) {
-        let look = Look {
-            comparison: self.comparison,
-            ignores_spaces: self.preferences.ignores_spaces,
-        };
-        let look = self.is_seen.then_some(look);
-        self.repository
-            .update(cx, |repository, cx| repository.look(look, cx));
+    /// How the user arranged it.
+    pub(crate) fn layout(&self) -> &paseo_changes_view::Layout {
+        &self.layout
+    }
+
+    pub(crate) fn show_file(&self, path: &str, cx: &mut Context<Self>) {
+        self.panel.update(cx, |panel, cx| panel.show_file(path, cx));
     }
 
     /// Whether the text of the changes is here too decides what the panel is.
     fn arrange(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shows = shows(self.preferences, window);
+        let shows = shows(self.place, self.preferences, window);
         if self.shows == shows {
             let preferences = self.preferences;
             self.panel
@@ -108,10 +110,9 @@ impl ChangesPane {
     }
 
     fn fill(&mut self, cx: &mut Context<Self>) {
-        let (comparison, preferences) = (self.comparison, self.preferences);
+        let preferences = self.preferences;
         let layout = self.layout.clone();
         self.panel.update(cx, |panel, cx| {
-            panel.set_comparison(comparison, cx);
             panel.set_preferences(preferences, cx);
             panel.set_layout(layout, cx);
         });
@@ -121,7 +122,7 @@ impl ChangesPane {
     fn tell(&mut self, cx: &mut Context<Self>) {
         let repository = self.repository.read(cx);
         let can = repository.can();
-        let told = repository.told();
+        let (told, comparison) = (repository.told(), repository.comparison());
         let mut offers = vec![
             FileAction::Open,
             FileAction::CopyPath,
@@ -130,7 +131,7 @@ impl ChangesPane {
         if can.duplicate_files {
             offers.push(FileAction::Duplicate);
         }
-        if can.discard && self.comparison == Comparison::Uncommitted {
+        if can.discard && comparison == Comparison::Uncommitted {
             offers.push(FileAction::Discard);
         }
         let has_other_offers = self.offers != offers;
@@ -142,6 +143,7 @@ impl ChangesPane {
                 };
                 panel.set_offers(offers, cx);
             }
+            panel.set_comparison(comparison, cx);
             panel.tell(told, cx);
         });
         self.offers = offers;
@@ -156,14 +158,16 @@ impl ChangesPane {
     ) {
         match event {
             PanelEvent::Compared(comparison) => {
-                self.comparison = *comparison;
-                self.look(cx);
-                self.tell(cx);
+                self.repository
+                    .update(cx, |repository, cx| repository.compare(*comparison, cx));
             }
             PanelEvent::Preferred(preferences) => {
                 self.preferences = *preferences;
                 write_preferences(&*storage(cx), *preferences);
-                self.look(cx);
+                let ignores_spaces = preferences.ignores_spaces;
+                self.repository.update(cx, |repository, cx| {
+                    repository.ignore_spaces(ignores_spaces, cx);
+                });
                 self.arrange(window, cx);
             }
             PanelEvent::Arranged(layout) => self.layout = layout.clone(),
@@ -177,8 +181,8 @@ impl ChangesPane {
                 path,
                 old_path,
             } => self.act(*action, path, old_path.as_deref(), window, cx),
-            // The tabs for them are still to come.
-            PanelEvent::OpenChanges(_) | PanelEvent::OpenCommit(_) => {}
+            PanelEvent::OpenChanges(file) => cx.emit(Wanted::Changes(file.clone())),
+            PanelEvent::OpenCommit(sha) => cx.emit(Wanted::Commit(sha.clone())),
         }
     }
 
@@ -247,7 +251,7 @@ impl ChangesPane {
         match action {
             FileAction::Open => {
                 if let Some(file) = FileSpot::new(&place.target(path), None, None) {
-                    cx.emit(OpenFile(file));
+                    cx.emit(Wanted::File(file));
                 }
             }
             FileAction::CopyPath => copy(&place.full(path), "Path", cx),
@@ -298,7 +302,10 @@ fn panel(shows: Shows, window: &mut Window, cx: &mut Context<Panel>) -> Panel {
     Panel::new(shows, Choices::of(cx), Offers::default(), window, cx)
 }
 
-fn shows(preferences: Preferences, window: &Window) -> Shows {
+fn shows(place: Watcher, preferences: Preferences, window: &Window) -> Shows {
+    if place == Watcher::Tab {
+        return Shows::Changes;
+    }
     let size = window.viewport_size();
     let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
     match is_compact || cfg!(target_os = "ios") || preferences.is_inline {
@@ -331,7 +338,7 @@ fn kept_preferences(storage: &dyn Storage) -> Option<Map<String, Value>> {
     kept.iter().all(is_right).then_some(kept)
 }
 
-fn read_preferences(storage: &dyn Storage) -> Preferences {
+pub(crate) fn read_preferences(storage: &dyn Storage) -> Preferences {
     let Some(kept) = kept_preferences(storage) else {
         return Preferences {
             wraps: storage.read(WRAPS).as_deref() == Some("true"),
@@ -351,7 +358,7 @@ fn read_preferences(storage: &dyn Storage) -> Preferences {
     }
 }
 
-fn write_preferences(storage: &dyn Storage, preferences: Preferences) {
+pub(crate) fn write_preferences(storage: &dyn Storage, preferences: Preferences) {
     let mut kept = kept_preferences(storage).unwrap_or_default();
     let had_tree = kept.remove("viewMode").is_some_and(|mode| mode == "tree");
     kept.entry("desktopTreeVisible").or_insert(had_tree.into());

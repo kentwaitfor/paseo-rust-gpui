@@ -122,6 +122,8 @@ pub fn tab(subject: &Subject) -> Name {
         Subject::Subagent(key) => Name::of("workspace-tab", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab", id),
         Subject::File(path) => Name::of("workspace-tab", format_args!("file_{path}")),
+        Subject::Changes => Name::new("workspace-tab-working_diff"),
+        Subject::Commit(sha) => Name::of("workspace-tab", format_args!("commit_diff_{sha}")),
     }
 }
 
@@ -148,8 +150,10 @@ pub fn close_tab(subject: &Subject) -> Name {
         Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
         Subject::Subagent(key) => Name::of("workspace-provider-subagent-close", &key.id),
         Subject::Draft(id) => Name::of("workspace-draft-close", id),
-        // Paseo writes the path in Base64.
+        // Paseo writes what follows in Base64.
         Subject::File(path) => Name::of("workspace-file-close", path),
+        Subject::Changes => Name::new("workspace-working-diff-close-working_diff"),
+        Subject::Commit(sha) => Name::of("workspace-commit-diff-close", sha),
     }
 }
 
@@ -168,6 +172,10 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Subagent(key) => Name::of("workspace-tab-context", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab-context", id),
         Subject::File(path) => Name::of("workspace-tab-context", format_args!("file_{path}")),
+        Subject::Changes => Name::new("workspace-tab-context-working_diff"),
+        Subject::Commit(sha) => {
+            Name::of("workspace-tab-context", format_args!("commit_diff_{sha}"))
+        }
     }
 }
 

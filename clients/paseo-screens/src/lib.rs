@@ -16,6 +16,7 @@ mod center;
 mod changes;
 mod changing;
 mod closing;
+mod commit;
 mod create;
 mod daemon;
 mod explorer;

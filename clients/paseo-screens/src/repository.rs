@@ -1,11 +1,11 @@
 //! The repository of the open workspace: what the daemon tells of it, and what the user does with it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Task};
-use paseo_changes::{Checkout as Seen, Commits, Diff, Place};
+use paseo_changes::{Checkout as Seen, Commits, Comparison, Diff, File, Place};
 use paseo_changes_view::{GitButton, GitButtonStyle, GitEvent, Status, Told};
 use paseo_client::checkouts::{
     self, ActionKind, CheckoutStatus, Fetched, MergeMethod, PullRequestStatus,
@@ -27,6 +27,15 @@ pub(crate) struct ToArchive;
 
 impl EventEmitter<ToArchive> for Repository {}
 
+/// Who sees what of a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Watcher {
+    Explorer,
+    Tab,
+    /// Only needs to know which commits there are.
+    Commit,
+}
+
 pub(crate) struct Repository {
     workspace: String,
     can: Can,
@@ -37,6 +46,10 @@ pub(crate) struct Repository {
     request: Fetched<PullRequestStatus>,
     commits: Fetched<checkouts::Commits>,
     diff: Diff,
+    /// All that show changes compare the same.
+    comparison: Comparison,
+    ignores_spaces: bool,
+    watchers: BTreeSet<Watcher>,
     progress: BTreeMap<ActionKind, checkouts::Progress>,
     /// How this repository is usually shipped, and where it is.
     ship: (Option<String>, Ship),
@@ -51,6 +64,7 @@ impl Repository {
     pub(crate) fn new(
         workspace: &str,
         folder: &str,
+        comparison: Comparison,
         daemon: &dyn Daemon,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -70,6 +84,9 @@ impl Repository {
             request: Fetched::default(),
             commits: Fetched::default(),
             diff: Diff::default(),
+            comparison,
+            ignores_spaces: false,
+            watchers: BTreeSet::new(),
             progress: BTreeMap::new(),
             ship: (None, Ship::default()),
             has_shipped: false,
@@ -99,8 +116,56 @@ impl Repository {
         self.can
     }
 
-    pub(crate) fn look(&self, at: Option<Look>, cx: &mut App) {
-        self.checkout.look(at, cx);
+    pub(crate) fn comparison(&self) -> Comparison {
+        self.comparison
+    }
+
+    pub(crate) fn compare(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
+        self.comparison = comparison;
+        self.look(cx);
+        cx.notify();
+    }
+
+    /// The commits are only listed, and changes only followed, while somebody sees them.
+    pub(crate) fn watch(&mut self, watcher: Watcher, sees: bool, cx: &mut App) {
+        match sees {
+            true => self.watchers.insert(watcher),
+            false => self.watchers.remove(&watcher),
+        };
+        self.look(cx);
+    }
+
+    pub(crate) fn ignore_spaces(&mut self, ignores: bool, cx: &mut App) {
+        self.ignores_spaces = ignores;
+        self.look(cx);
+    }
+
+    fn look(&self, cx: &mut App) {
+        let shows_changes = |watcher: &Watcher| *watcher != Watcher::Commit;
+        let look = Look {
+            comparison: self.comparison,
+            ignores_spaces: self.ignores_spaces,
+        };
+        let look = self.watchers.iter().any(shows_changes).then_some(look);
+        self.checkout.look(look, cx);
+        self.checkout.list_commits(!self.watchers.is_empty(), cx);
+    }
+
+    pub(crate) fn is_connected(&self) -> bool {
+        self.is_connected
+    }
+
+    pub(crate) fn commits(&self) -> &Fetched<checkouts::Commits> {
+        &self.commits
+    }
+
+    pub(crate) fn file_in_commit(
+        &self,
+        sha: &str,
+        path: &str,
+        cx: &mut App,
+    ) -> Task<Result<Option<File>, String>> {
+        self.checkout.file_in_commit(sha, path, cx)
     }
 
     /// Where the files are that changed.
