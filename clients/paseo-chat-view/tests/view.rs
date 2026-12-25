@@ -167,7 +167,7 @@ fn what_floats_over_the_end_hides_nothing() {
 
 #[test]
 fn who_reads_above_is_not_moved_by_what_comes_in() {
-    let mut chat = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut chat = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
     chat.scroll(400.);
     let before = chat.place(&question(6));
     chat.show(feed(turns(1..10)));
