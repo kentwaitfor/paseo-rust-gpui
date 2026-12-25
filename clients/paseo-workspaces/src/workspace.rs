@@ -212,6 +212,18 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// A workspace of this daemon, whether the list shows it or not.
+    pub fn find(host: &Host<'_>, key: &WorkspaceKey) -> Option<Self> {
+        let told = host.told.as_ref().filter(|_| key.host == *host.id)?;
+        let said = told.workspaces.iter().find(|said| said.id == key.id)?;
+        Some(Self::new(said, host, None, None))
+    }
+
+    /// Whether the user pinned it. `None` if its daemon has no pins.
+    pub fn is_pinned(&self) -> Option<bool> {
+        self.can.pins.then_some(self.pinned.is_some())
+    }
+
     /// What a person begins with who gives it another title.
     pub fn own_title(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.name)
