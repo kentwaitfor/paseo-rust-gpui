@@ -209,7 +209,7 @@ impl Offer {
         let usual = choices.iter().find(|one| Some(one.value) == current);
         Levels {
             usual: usual.map(|one| one.value.into()),
-            all: choices.iter().map(Choice::level).collect(),
+            all: choices.iter().map(|one| one.level(current)).collect(),
         }
     }
 }
@@ -220,11 +220,12 @@ impl Choice<'_> {
         group.into_iter().collect()
     }
 
-    fn level(&self) -> Thinking {
+    fn level(&self, current: Option<&str>) -> Thinking {
         Thinking {
             id: self.value.into(),
             label: some(&self.about["name"]).unwrap_or_default(),
             description: some(&self.about["description"]),
+            default: Some(Some(self.value) == current),
             metadata: self.metadata(),
         }
     }
@@ -275,7 +276,7 @@ fn model(id: &str, about: &Value, is_default: bool, session: &Levels) -> Model {
         id: id.into(),
         label: some(&about["name"]).unwrap_or_default(),
         description: some(&about["description"]),
-        default: is_default,
+        default: Some(is_default),
         thinking: levels.all,
         default_thinking: levels.usual,
         ..Model::default()
@@ -349,7 +350,7 @@ fn own_levels(about: &Value, is_default: bool, session: &Levels) -> Option<Level
     if can == Some(false) || all.as_ref().is_some_and(Vec::is_empty) {
         return Some(Levels::default());
     }
-    let all = all?;
+    let mut all = all?;
     let has = |id: &String| all.iter().any(|level| level.id == *id);
     let twice = |(at, level): (usize, &Thinking)| all[..at].iter().any(|one| one.id == level.id);
     if all.iter().enumerate().any(twice) {
@@ -359,6 +360,9 @@ fn own_levels(about: &Value, is_default: bool, session: &Levels) -> Option<Level
     let usual = session.clone().filter(|_| is_default).filter(has);
     let usual = usual.or(current.filter(has)).or(marked);
     let usual = usual.or_else(|| session.filter(|_| only_names).filter(has));
+    for level in &mut all {
+        level.default = Some(Some(&level.id) == usual.as_ref());
+    }
     Some(Levels { all, usual })
 }
 
@@ -399,7 +403,7 @@ mod tests {
         }));
         let catalog = offer.catalog();
         let models: Vec<_> = catalog.models.iter().map(|m| (&*m.id, m.default)).collect();
-        assert_eq!(models, [("a", false), ("b", true)]);
+        assert_eq!(models, [("a", Some(false)), ("b", Some(true))]);
         assert_eq!(catalog.models[1].metadata["group"], "G");
         assert_eq!(ids(&catalog.models[0].thinking), ["low", "high"]);
         assert_eq!(catalog.models[0].default_thinking.as_deref(), Some("low"));

@@ -318,7 +318,7 @@ async fn an_agent_without_choices_says_so() {
 async fn the_catalog_is_what_a_new_conversation_offers() {
     let catalog = acp(&offer("")).catalog("/").await.unwrap().unwrap();
     let models: Vec<_> = catalog.models.iter().map(|m| (&*m.id, m.default)).collect();
-    assert_eq!(models, [("m", true), ("n", false)]);
+    assert_eq!(models, [("m", Some(true)), ("n", Some(false))]);
     let modes: Vec<_> = catalog.modes.iter().map(|mode| &*mode.id).collect();
     assert_eq!(modes, ["agent", "plan"]);
 }

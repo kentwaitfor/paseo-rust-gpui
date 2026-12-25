@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 
 use super::files::{private_folder, read_optional, write_private};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(file.get("a").await, Some(saved));
         file.set("a", None).await;
         assert_eq!(CatalogFile::new(path.clone()).get("a").await, None);
-        for odd in ["", r#"{"version":2,"providers":{}}"#] {
+        for odd in ["", r#"{"version":1,"providers":{}}"#] {
             fs::write(&path, odd).unwrap();
             assert_eq!(CatalogFile::new(path.clone()).get("a").await, None);
         }

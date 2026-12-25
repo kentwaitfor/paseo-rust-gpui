@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
-use paseo_core::agents::{About, Catalog, Config, Earlier, OwnModel, Session, Setting, Thinking};
+use paseo_core::agents::{
+    About, Catalog, Config, Earlier, Model, OwnModel, Session, Setting, Thinking,
+};
 use serde_json::{Map, Value};
 
 use super::program::Launch;
@@ -139,11 +141,14 @@ impl Configured {
         let model = |model: &ModelSettings| {
             let chosen = model.thinking_options.as_ref();
             let chosen = chosen.map(|options| {
-                let usual = options.iter().find(|option| option.is_default);
+                let usual = options
+                    .iter()
+                    .find(|option| option.is_default == Some(true));
                 let option = options.iter().map(|option| Thinking {
                     id: option.id.clone(),
                     label: option.label.clone(),
                     description: option.description.clone(),
+                    default: option.is_default,
                     ..Thinking::default()
                 });
                 Levels {
@@ -196,8 +201,8 @@ impl Provider for Configured {
                 return Ok(None);
             };
             if !self.settings.models.is_empty() {
-                catalog.models.clear();
-                catalog.add(self.own(&self.settings.models));
+                let own = self.own(&self.settings.models).into_iter();
+                catalog.models = own.map(Model::from).collect();
             }
             catalog.add(self.own(&self.settings.additional_models));
             catalog.keep_first_of_each();
@@ -474,7 +479,7 @@ mod tests {
             (&*more[0].label, &more[0].description),
             ("Renamed", &usual[0].description)
         );
-        let default: Vec<_> = more.iter().filter(|model| model.default).collect();
+        let default: Vec<_> = more.iter().filter(|model| model.is_default()).collect();
         assert_eq!((default.len(), &*default[0].id), (1, "own"));
     }
 
