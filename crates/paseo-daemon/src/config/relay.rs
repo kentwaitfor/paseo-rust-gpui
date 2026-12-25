@@ -1,18 +1,32 @@
-//! Where clients outside find this daemon.
+//! Where this daemon finds the relay, and where clients outside find this daemon.
 
 use anyhow::bail;
 use serde_json::Value;
 
 use super::{is_off, is_on, text_at};
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RelayPlace {
-    /// The relay's host and port, as clients outside have to name it.
+    /// The relay's host and port.
     pub endpoint: String,
     pub use_tls: bool,
 }
 
-impl RelayPlace {
+#[derive(Debug, PartialEq)]
+pub struct RelaySettings {
+    /// Whether the daemon connects to the relay when it starts.
+    pub enabled: bool,
+    /// The daemon was started with the choice, so that clients cannot change it.
+    pub is_fixed: bool,
+    /// How the daemon itself reaches the relay.
+    pub own: RelayPlace,
+    /// How clients outside have to name it.
+    pub public: RelayPlace,
+}
+
+impl RelaySettings {
+    /// In Paseo a home folder that says nothing about the relay has it on. Here it is off, so that
+    /// nobody gets a connection to the outside without having asked for it.
     pub fn read(saved: &Value, variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
         let text = |name: &str, key: &str| {
             variable(name).or_else(|| text_at(saved, &format!("/daemon/relay/{key}")))
@@ -41,9 +55,25 @@ impl RelayPlace {
         let own_tls = switch("PASEO_RELAY_USE_TLS", "useTls")?;
         let own_tls = own_tls.unwrap_or(own == paseo_relay::HOSTED);
         let use_tls = switch("PASEO_RELAY_PUBLIC_USE_TLS", "publicUseTls")?;
+        let public = text("PASEO_RELAY_PUBLIC_ENDPOINT", "publicEndpoint");
+        // Unlike the switches above, a mistake here counts as nothing.
+        let chosen = variable("PASEO_RELAY_ENABLED").and_then(|text| match text.trim() {
+            text if is_on(text) => Some(true),
+            text if is_off(text) => Some(false),
+            _ => None,
+        });
+        let saved = saved["daemon"]["relay"]["enabled"].as_bool();
         Ok(Self {
-            endpoint: text("PASEO_RELAY_PUBLIC_ENDPOINT", "publicEndpoint").unwrap_or(own),
-            use_tls: use_tls.unwrap_or(own_tls),
+            enabled: chosen.or(saved).unwrap_or(false),
+            is_fixed: chosen.is_some(),
+            public: RelayPlace {
+                endpoint: public.unwrap_or_else(|| own.clone()),
+                use_tls: use_tls.unwrap_or(own_tls),
+            },
+            own: RelayPlace {
+                endpoint: own,
+                use_tls: own_tls,
+            },
         })
     }
 }
@@ -56,11 +86,47 @@ mod tests {
 
     fn read(relay: Value, set: &[(&str, &str)]) -> anyhow::Result<(String, bool)> {
         let saved = json!({ "daemon": { "relay": relay } });
-        let place = RelayPlace::read(&saved, |name| {
+        let place = all(&saved, set)?.public;
+        Ok((place.endpoint, place.use_tls))
+    }
+
+    fn all(saved: &Value, set: &[(&str, &str)]) -> anyhow::Result<RelaySettings> {
+        RelaySettings::read(saved, |name| {
             let found = set.iter().find(|(known, _)| *known == name)?;
             Some(found.1.into())
-        })?;
-        Ok((place.endpoint, place.use_tls))
+        })
+    }
+
+    #[test]
+    fn it_is_on_only_if_somebody_said_so() {
+        let is_on = |relay: Value, set: &[_]| {
+            let read = all(&json!({ "daemon": { "relay": relay } }), set).unwrap();
+            (read.enabled, read.is_fixed)
+        };
+        assert_eq!(is_on(json!({}), &[]), (false, false));
+        assert_eq!(is_on(json!({ "enabled": true }), &[]), (true, false));
+        let variable = |text| [("PASEO_RELAY_ENABLED", text)];
+        assert_eq!(is_on(json!({}), &variable(" On ")), (true, true));
+        assert_eq!(
+            is_on(json!({ "enabled": true }), &variable("0")),
+            (false, true)
+        );
+        assert_eq!(
+            is_on(json!({ "enabled": true }), &variable("x")),
+            (true, false)
+        );
+    }
+
+    #[test]
+    fn the_daemon_can_have_a_way_of_its_own() {
+        let saved =
+            json!({ "endpoint": "near:80", "publicEndpoint": "far:443", "publicUseTls": true });
+        let read = all(&json!({ "daemon": { "relay": saved } }), &[]).unwrap();
+        assert_eq!((&*read.own.endpoint, read.own.use_tls), ("near:80", false));
+        assert_eq!(
+            (&*read.public.endpoint, read.public.use_tls),
+            ("far:443", true)
+        );
     }
 
     #[test]

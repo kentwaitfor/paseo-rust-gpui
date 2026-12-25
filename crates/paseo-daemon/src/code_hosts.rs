@@ -4,8 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use paseo_core::pull_requests::{Access, PullRequest, Search};
+use paseo_core::git::Offered;
+use paseo_core::pull_requests::{Access, CheckDetails, NoTimeline, PullRequest, Search, Timeline};
 use paseo_core::remotes::{Address, Transport, is_github};
+use paseo_core::tickets::Ticket;
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -14,9 +16,16 @@ use crate::adapters::github::{self, Failure, GitHub};
 use crate::adapters::ssh;
 
 mod acting;
+mod details;
+mod kept;
 mod looking;
+mod offers;
+mod searching;
 mod web;
 
+pub use acting::There;
+pub use details::AskedCheck;
+use kept::Kept;
 pub use web::Web;
 
 /// How long an answer counts for somebody who asks about a folder that nobody follows.
@@ -47,6 +56,10 @@ pub struct CodeHosts {
     followed: Mutex<HashSet<String>>,
     /// The addresses of `origin` that were used last to do something, by folder.
     addresses: Mutex<HashMap<String, (Option<String>, Instant)>>,
+    timelines: Kept<(String, u64), Result<Timeline, NoTimeline>>,
+    checks: Kept<AskedCheck, CheckDetails>,
+    offers: Kept<(String, u64), Offered>,
+    searches: Kept<searching::Asked, Vec<Ticket>>,
     chores: Mutex<Vec<Chore>>,
     /// Tells whoever does the chores that there is something new.
     pub wake: Notify,
@@ -345,7 +358,7 @@ fn place(folder: &str, address: &Address, host: String) -> github::Place {
 fn no_access(failure: &Failure) -> Option<Access> {
     match failure {
         Failure::NotInstalled => Some(Access::NoProgram),
-        Failure::SignedOut => Some(Access::SignedOut),
+        Failure::SignedOut { .. } => Some(Access::SignedOut),
         _ => None,
     }
 }

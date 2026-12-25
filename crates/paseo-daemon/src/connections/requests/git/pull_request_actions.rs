@@ -122,7 +122,7 @@ async fn open(
     let hosts = &daemon.code_hosts;
     let there = hosts.find(&folder, report.as_ref(), &cwd).await;
     let there = there.map_err(|error| unknown(&error))?;
-    let sent = git::send_for_request(&folder, base).await?;
+    let sent = git::send_for_request(&folder, base, daemon.workspaces.all_worktrees()).await?;
     let new = NewRequest {
         title,
         body,

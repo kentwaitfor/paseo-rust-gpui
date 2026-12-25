@@ -15,7 +15,8 @@ use super::{Gone, Leave, Panel, Stops, header, panel};
 use crate::control::Press;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::pointer::Pointer;
+use crate::overlay::Overlay;
+use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
 use crate::slide::{ease, ease_out};
@@ -113,7 +114,8 @@ enum Shape {
 pub(crate) struct Form<F> {
     name: Name,
     filling: Entity<F>,
-    is_leaving: bool,
+    /// Until it begins to leave.
+    overlay: Option<Overlay>,
     /// Since it came, or since it began to leave.
     age: Duration,
     looked_at: Duration,
@@ -148,14 +150,14 @@ impl<F: Filling> Form<F> {
             _panel: [
                 cx.observe(&panel, |_, _, cx| cx.notify()),
                 cx.subscribe(&panel, |sheet, _, _: &Gone, cx| {
-                    if sheet.is_leaving {
+                    if sheet.is_leaving() {
                         cx.emit(Gone);
                     }
                 }),
             ],
             panel,
             name,
-            is_leaving: false,
+            overlay: Some(Overlay::new(cx)),
             age: Duration::ZERO,
             looked_at: Duration::ZERO,
             clock: Box::new(move |cx| cx.background_executor().now() - opened),
@@ -173,6 +175,10 @@ impl<F: Filling> Form<F> {
         }
     }
 
+    const fn is_leaving(&self) -> bool {
+        self.overlay.is_none()
+    }
+
     pub(crate) const fn focus(&self) -> &FocusHandle {
         &self.focus
     }
@@ -187,10 +193,9 @@ impl<F: Filling> Form<F> {
     }
 
     fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_leaving {
+        if self.overlay.take().is_none() {
             return;
         }
-        self.is_leaving = true;
         // One that turns around while it still comes is not fully there.
         self.age = FADE.saturating_sub(self.age);
         self.looked_at = (self.clock)(cx);
@@ -213,7 +218,7 @@ impl<F: Filling> Form<F> {
         let scroll = filling.scroll().unwrap_or_else(|| self.scroll.clone());
         let apart = filling.apart();
         if is_compact(window) {
-            if !is_shown && self.is_leaving {
+            if !is_shown && self.is_leaving() {
                 cx.emit(Gone);
             } else if is_shown {
                 self.panel
@@ -228,7 +233,7 @@ impl<F: Filling> Form<F> {
         }
         if self.age < FADE {
             window.request_animation_frame();
-        } else if self.is_leaving {
+        } else if self.is_leaving() {
             cx.emit(Gone);
         }
         Shape::Dialog
@@ -336,7 +341,7 @@ impl<F: Filling> Form<F> {
 
     fn dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let part = self.age.as_secs_f32() / FADE.as_secs_f32();
-        let opacity = if self.is_leaving {
+        let opacity = if self.is_leaving() {
             1. - ease(part)
         } else {
             ease_out(part)
@@ -398,14 +403,6 @@ impl<F: Filling> Form<F> {
         panel(self.panel.clone(), self.card(), leave, make)
             .in_place(self.backdrop())
             .into_any_element()
-    }
-}
-
-fn sizing(window: &Window, cx: &App) -> Sizing {
-    if is_compact(window) || Pointer::of(cx).is_finger() {
-        Sizing::Touch
-    } else {
-        Sizing::Pointer
     }
 }
 
