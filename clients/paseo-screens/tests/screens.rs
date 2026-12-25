@@ -74,6 +74,8 @@ mod sending;
 mod settings;
 #[path = "screens/subagents.rs"]
 mod subagents;
+#[path = "screens/tasks.rs"]
+mod tasks;
 #[path = "screens/web.rs"]
 mod web;
 

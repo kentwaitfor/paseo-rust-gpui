@@ -264,9 +264,10 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self.title.is_some() && is_compact(window)
     }
 
+    /// A row that does something.
     fn row(&self, depth: usize, index: usize) -> Option<&Row<A>> {
         match self.path.menu(depth, &self.entries)?.1.get(index)? {
-            Entry::Row(row) => Some(row),
+            Entry::Row(row) if row.action.is_some() => Some(row),
             _ => None,
         }
     }
@@ -325,8 +326,10 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
 
     fn press(&mut self, depth: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(row) = self.row(depth, index) {
-            let (action, stays_open) = (row.action.clone(), row.stays_open);
-            self.act((depth, index), action, stays_open, window, cx);
+            let stays_open = row.stays_open;
+            if let Some(action) = row.action.clone() {
+                self.act((depth, index), action, stays_open, window, cx);
+            }
             return;
         }
         let Some(item) = self.item(depth, index).filter(|item| item.can_be_pressed()) else {
