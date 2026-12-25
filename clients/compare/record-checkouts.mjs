@@ -103,6 +103,7 @@ async function play(seed) {
   const numbers = new Map();
   let news = null;
   let runs = 0;
+  let renewals = 0;
   const features = {
     ownedSubscriptions: true, commitsList: random() < 0.85, commitBaseClassification: random() < 0.9,
     checkoutForgeSetAutoMerge: random() < 0.6, checkoutGithubSetAutoMerge: random() < 0.6,
@@ -274,7 +275,11 @@ async function play(seed) {
         return render(view);
       }
       case "unwatch": return views.splice(step.view, 1)[0].stop();
-      case "renew": return void app.invalidateCheckoutGitQueriesForClient(queryClient, { serverId: HOST, cwd: step.folder });
+      case "renew": {
+        const number = renewals++;
+        return void app.invalidateCheckoutGitQueriesForClient(queryClient, { serverId: HOST, cwd: step.folder })
+          .then(() => settled.push(`renewal ${number}`));
+      }
       case "run": {
         const number = runs++;
         const [name, , more] = ACTIONS[step.action];
