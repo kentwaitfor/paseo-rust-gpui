@@ -439,7 +439,7 @@ impl Tools {
         let limit = limit.unwrap_or_default().max(0.0) as usize;
         let look = self.daemon.agents.look(&id, |agent, history| {
             let mode = agent.session.mode.clone();
-            (activity(history, limit), history.entries().len(), mode)
+            Ok((activity(history, limit)?, history.len(), mode))
         });
         let (content, count, mode) = look.await.map_err(plain)?;
         Ok(json!({

@@ -162,9 +162,13 @@ impl Style {
     /// The color of a piece of code. The original gives one with several styles the color of text.
     pub fn code_color(&self, styles: Option<&Styles>) -> Hsla {
         match styles.and_then(Styles::single) {
-            Some(style) => Color::hex(self.syntax.of(style).0).into(),
+            Some(style) => self.color_of(style),
             None => self.foreground,
         }
+    }
+
+    pub fn color_of(&self, style: paseo_highlight::Style) -> Hsla {
+        Color::hex(self.syntax.of(style).0).into()
     }
 
     pub fn line_height(&self) -> f32 {

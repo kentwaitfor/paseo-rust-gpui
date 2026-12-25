@@ -26,7 +26,7 @@ use paseo_core::agents::{
     Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     Target, ToolPolicy, Visibility, parent_in,
 };
-use paseo_core::timeline::{Entry, History, Item, Part, Retirement};
+use paseo_core::timeline::{Entry, Item, Part, Retirement};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock};
@@ -35,7 +35,7 @@ use uuid::Uuid;
 pub use self::callers::ambiguous;
 use self::live::{Live, RewindError};
 pub use self::live::{Refreshed, SwitchError};
-use crate::adapters::storage::{Listed, Moving, Storage, digest};
+use crate::adapters::storage::{Conversation, Listed, Moving, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::catalogs::{Catalogs, Known, Offered, Providers};
 use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
@@ -374,18 +374,18 @@ pub struct Page {
 impl Page {
     /// `epoch` is the numbering that the reader's place belongs to.
     fn of(
-        history: &History,
+        history: &Conversation,
         part: Part,
         epoch: Option<&str>,
         limit: usize,
         whole_turns: bool,
         rewinds: bool,
-    ) -> Self {
+    ) -> rusqlite::Result<Self> {
         let stale = epoch.is_some_and(|epoch| epoch != history.epoch_for(rewinds));
         let gap = !stale && matches!(part, Part::After(seq) if seq >= history.next_seq());
         let part = if stale || gap { Part::Latest } else { part };
-        let page = history.page(part, limit, whole_turns);
-        Self {
+        let page = history.page(part, limit, whole_turns)?;
+        Ok(Self {
             epoch: history.epoch_for(rewinds),
             next_seq: history.next_seq(),
             stale,
@@ -397,7 +397,7 @@ impl Page {
             has_newer: page.has_newer,
             retirements: page.retirements,
             segment_start: history.segment_start(),
-        }
+        })
     }
 }
 
@@ -465,7 +465,7 @@ impl Agents {
         Ok(self.storage.conversations.set_moving(&agent.id, None)?)
     }
 
-    fn watch(&self, agent: Agent, history: Option<History>) -> Arc<Live> {
+    fn watch(&self, agent: Agent, history: Option<Conversation>) -> Arc<Live> {
         let catalogs = Arc::clone(&self.catalogs);
         let (storage, updates) = (Arc::clone(&self.storage), Arc::clone(&self.updates));
         Arc::new(Live::new(agent, history, catalogs, storage, updates))
@@ -546,9 +546,9 @@ impl Agents {
         let mut agent = Agent::new(plan, session, &now());
         agent.options = provider.options(std::mem::take(&mut agent.options));
         let id = agent.id.clone();
-        let mut history = History::new(Uuid::new_v4().to_string());
         let conversations = &self.storage.conversations;
-        conversations.create(&id, &history.epoch)?;
+        let epoch = Uuid::new_v4().to_string();
+        let mut history = conversations.create(&id, &agent.provider, &epoch)?;
         if let Some(past) = past {
             let (now, rows) = (now(), past.rows.into_iter());
             let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
@@ -791,7 +791,7 @@ impl Agents {
         by: Option<Uuid>,
     ) -> Result<(), AgentError> {
         let live = self.find(id).await?;
-        if live.state.lock().await.history()?.is_from_before(message) {
+        if live.state.lock().await.history()?.is_from_before(message)? {
             return Err(SwitchError::EarlierProvider.into());
         }
         live.rewind(message, extent, by).await
@@ -870,7 +870,7 @@ impl Agents {
         let mut state = live.state.lock().await;
         Ok(Finish {
             agent: state.agent.clone(),
-            last_message: state.history()?.last_message().map(str::to_owned),
+            last_message: state.history()?.last_message()?,
             timed_out,
         })
     }
@@ -943,7 +943,7 @@ impl Agents {
     pub async fn look<T>(
         &self,
         id: &str,
-        read: impl FnOnce(&Agent, &History) -> T,
+        read: impl FnOnce(&Agent, &Conversation) -> rusqlite::Result<T>,
     ) -> Result<T, AgentError> {
         let live = self.find(id).await?;
         live.state.lock().await.look(read)
@@ -963,7 +963,7 @@ impl Agents {
         let live = self.find(id).await?;
         let mut state = live.state.lock().await;
         let agent = state.agent.clone();
-        let page = Page::of(state.history()?, part, epoch, limit, whole_turns, rewinds);
+        let page = Page::of(state.history()?, part, epoch, limit, whole_turns, rewinds)?;
         Ok(Reading { agent, page })
     }
 
@@ -1000,8 +1000,7 @@ async fn in_background<T: Send + 'static>(
 }
 
 /// A message that came in pieces can have grown too large to send.
-fn limited(entry: &Entry) -> Entry {
-    let mut entry = entry.clone();
+fn limited(mut entry: Entry) -> Entry {
     entry.item = entry.item.limited();
     entry
 }
