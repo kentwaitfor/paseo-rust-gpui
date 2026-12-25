@@ -1,5 +1,7 @@
 //! Answers to requests that name, archive, bring back and delete agents.
 
+use std::sync::Arc;
+
 use futures_util::StreamExt;
 use paseo_protocol::{
     AgentArchivedMessage, AgentArchivedMessagePayload, AgentDeletedMessage,
@@ -16,9 +18,9 @@ use paseo_protocol::{
 use paseo_terminals::Id;
 use serde_json::{Map, Value};
 
-use super::Daemon;
 use super::outbox::Outbox;
 use super::server_info::status;
+use super::{Daemon, recoveries};
 use crate::agents::{AgentError, Refreshed};
 
 /// Agents that one request archives at the same time.
@@ -184,7 +186,7 @@ fn outcome(request_id: String, agent_id: String, error: Option<String>) -> Paylo
 
 /// Clients before 0.1.105 have no request of their own to bring a workspace back. They ask for one
 /// of its agents.
-async fn restore(daemon: &Daemon, agent: &str, outbox: &Outbox) -> Result<(), AgentError> {
+async fn restore(daemon: &Arc<Daemon>, agent: &str, outbox: &Outbox) -> Result<(), AgentError> {
     let (visit, _) = outbox.session.seen();
     if !visit
         .app_version
@@ -195,10 +197,11 @@ async fn restore(daemon: &Daemon, agent: &str, outbox: &Outbox) -> Result<(), Ag
     let Ok(Some(workspace)) = daemon.agents.get(agent).await.map(|one| one.workspace_id) else {
         return Ok(());
     };
-    let back = daemon.workspaces.bring_back(&workspace).await;
-    if let Some(since) = back.map_err(std::io::Error::other)? {
-        daemon.agents.unarchive_all(&workspace, &since).await;
+    if recoveries::way(daemon, &workspace).await.is_err() {
+        return Ok(());
     }
+    let back = recoveries::bring_back(daemon, &workspace).await;
+    back.map_err(std::io::Error::other)?;
     Ok(())
 }
 
@@ -212,7 +215,7 @@ fn is_older(version: &str, than: [u64; 3]) -> bool {
 
 /// Opens an agent's conversation anew.
 pub async fn refresh(
-    daemon: &Daemon,
+    daemon: &Arc<Daemon>,
     request: RefreshAgentRequestMessage,
     outbox: &Outbox,
 ) -> Result<DaemonFrame, String> {

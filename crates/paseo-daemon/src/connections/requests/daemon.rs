@@ -4,12 +4,14 @@ use std::sync::Arc;
 
 use paseo_protocol::{DaemonFrame, SessionInboundMessage as Request, SessionOutboundMessage};
 use paseo_terminals::Id;
+use serde_json::json;
 
 use super::{Reply, failed, not_done};
+use crate::adapters::log_file::LogFile;
 use crate::connections::outbox::Outbox;
 use crate::connections::server_info::{self, session, status};
 use crate::connections::{Daemon, diagnostics, password_requests, settings, voice};
-use crate::lifecycle::Notice;
+use crate::lifecycle::{Notice, TerminalFate};
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -49,25 +51,51 @@ pub async fn answer(
         Request::Ping(request) => server_info::pong(*request).into(),
         Request::DaemonGetStatusRequest(request) => {
             let providers = request.include_providers != Some(false);
-            let details = server_info::details(daemon, request.request_id, providers);
-            SessionOutboundMessage::DaemonGetStatusResponse(Box::new(details)).into()
+            match server_info::details(daemon, request.request_id, providers) {
+                Ok(details) => {
+                    SessionOutboundMessage::DaemonGetStatusResponse(Box::new(details)).into()
+                }
+                Err(error) => not_done(text, &error.to_string()).into(),
+            }
         }
         Request::RestartServerRequest(request) => {
             let reason = request.reason.filter(|reason| !reason.trim().is_empty());
             let reason = reason.map(|reason| ("reason", reason));
             let heard = noted("restart_requested", request.request_id, reason, outbox);
             outbox.frame(heard).await;
-            Notice::Restart.send();
+            let terminals = match request.kill_terminals {
+                Some(true) => TerminalFate::End,
+                _ => TerminalFate::Stay,
+            };
+            dispatch(daemon, &Notice::Restart { terminals });
             Reply::Nothing
         }
         Request::ShutdownServerRequest(request) => {
             let heard = noted("shutdown_requested", request.request_id, None, outbox);
             outbox.frame(heard).await;
-            Notice::Stop.send();
+            let terminals = match request.keep_terminals {
+                Some(true) => TerminalFate::Stay,
+                _ => TerminalFate::End,
+            };
+            dispatch(daemon, &Notice::Stop { terminals });
             Reply::Nothing
         }
         other => return Err(other),
     })
+}
+
+/// Writes to the log itself, because the supervisor may be busy.
+fn dispatch(daemon: &Daemon, notice: &Notice) {
+    notice.send();
+    let line = json!({
+        "level": "info",
+        "time": format!("{:.3}", jiff::Timestamp::now()),
+        "pid": std::process::id(),
+        "name": "worker",
+        "msg": "Lifecycle intent dispatched",
+        "intent": notice,
+    });
+    LogFile::new(&daemon.home).write(format!("{line}\n").as_bytes());
 }
 
 /// Tells the client that its request about the daemon itself was heard.
