@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Pixels, Role, SharedString, Window, div, px};
 use paseo_composer::{Cause, Queue, Waiting};
 use paseo_ui::button::{Place, icon_button};
-use paseo_ui::control::{Control, Ring, Tooltip};
+use paseo_ui::control::{Control, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -16,6 +16,7 @@ use paseo_ui::theme::{ActiveTheme, icon, radius};
 
 use crate::message_box::BoxEvent;
 use crate::names;
+use crate::quiet::quiet_button;
 use crate::sizes::Sizes;
 
 /// Some rows and the start of the next one, so that people see that there are more.
@@ -93,26 +94,8 @@ fn status(sizes: Sizes, window: &Window, cx: &App) -> Div {
 }
 
 fn retry(sizing: Sizing, tell: &Tell, cx: &App) -> Control {
-    let color = cx.theme().colors.foreground;
-    let height = match sizing {
-        Sizing::Pointer => px(28.),
-        Sizing::Touch => px(32.),
-    };
-    let button = div()
-        .named(names::QUEUE_RETRY)
-        .role(Role::Button)
-        .aria_label("Retry")
-        .h(height)
-        .px(px(13.))
-        .flex()
-        .items_center()
-        .rounded(radius::FULL)
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .hover(move |style| style.text_color(color))
-        .active(|style| style.opacity(0.85))
-        .child("Retry");
     let tell = tell.clone();
-    Control::new(names::QUEUE_RETRY, button, Ring::Around(radius::FULL))
+    quiet_button((names::QUEUE_RETRY, "Retry"), sizing, cx)
         .on_click(Box::new(move |_, _, cx| tell(BoxEvent::RetryQueue, cx)))
 }
 

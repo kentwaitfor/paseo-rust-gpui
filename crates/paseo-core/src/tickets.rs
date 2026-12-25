@@ -1,5 +1,9 @@
 //! Issues and pull requests that a user can search for.
 
+use std::cmp::Reverse;
+
+use crate::remotes::ProjectPath;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Issue,
@@ -11,6 +15,8 @@ pub struct Ticket {
     pub number: u64,
     pub title: String,
     pub url: String,
+    /// The repository, if the host says it.
+    pub project: Option<ProjectPath>,
     pub state: String,
     pub body: Option<String>,
     pub labels: Vec<String>,
@@ -36,11 +42,12 @@ impl Ticket {
     }
 }
 
-/// Puts the newest ones first. Issues come before pull requests of the same time.
-pub fn newest_first(issues: Vec<Ticket>, pull_requests: Vec<Ticket>) -> Vec<Ticket> {
+/// Puts those with the number `first` before the others, and then the newest ones. Issues come before pull requests of
+/// the same time.
+pub fn sorted(issues: Vec<Ticket>, pull_requests: Vec<Ticket>, first: Option<u64>) -> Vec<Ticket> {
     let mut all = issues;
     all.extend(pull_requests);
-    all.sort_by_key(|ticket| std::cmp::Reverse(ticket.updated));
+    all.sort_by_key(|ticket| (Some(ticket.number) != first, Reverse(ticket.updated)));
     all
 }
 

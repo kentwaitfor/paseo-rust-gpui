@@ -1,6 +1,7 @@
 //! Requests that search the issues and pull requests of a repository.
 
 use paseo_core::pull_requests::Access;
+use paseo_core::remotes::HostKind;
 use paseo_core::tickets::{Kind, Ticket};
 use paseo_protocol::{
     ForgeSearchKind, ForgeSearchRequest, ForgeSearchResponse, ForgeSearchResponsePayload,
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::Reply;
 use super::pull_request_details::{there, why_no_access};
-use crate::code_hosts::There;
+use crate::code_hosts::{Failure, There};
 use crate::connections::Daemon;
 
 /// Gives the request back if it is about something else.
@@ -35,17 +36,20 @@ async fn search(daemon: &Daemon, request: ForgeSearchRequest) -> ForgeSearchResp
             let kinds = kinds(request.kinds);
             let hosts = &daemon.code_hosts;
             let found = hosts.tickets(&there, &kinds, &request.query, request.limit);
-            found.await
+            describe(found.await, there.kind(), "change_request")
         }
-        Err(_) => Err(Access::NoRemote),
+        Err(_) => Found {
+            items: vec![],
+            auth_state: why_no_access(Access::NoRemote),
+            error: None,
+        },
     };
-    let (items, auth_state) = describe(found, "change_request");
     ForgeSearchResponse {
         r#type: Default::default(),
         payload: ForgeSearchResponsePayload {
-            items,
-            auth_state: Some(auth_state.into()),
-            error: None,
+            items: found.items,
+            auth_state: Some(found.auth_state.into()),
+            error: found.error,
             request_id: request.request_id,
         },
     }
@@ -53,23 +57,23 @@ async fn search(daemon: &Daemon, request: ForgeSearchRequest) -> ForgeSearchResp
 
 async fn search_github(daemon: &Daemon, request: GitHubSearchRequest) -> GitHubSearchResponse {
     let there = match there(daemon, &request.cwd).await {
-        Ok(there) => there,
-        Err(_) => There::github(&daemon.workspaces.absolute(&request.cwd)),
+        Ok(there) if there.kind() == HostKind::GitHub => there,
+        _ => There::github(&daemon.workspaces.absolute(&request.cwd)),
     };
     let kinds = kinds(request.kinds);
     let hosts = &daemon.code_hosts;
     let found = hosts.tickets(&there, &kinds, &request.query, request.limit);
     let found = found.await;
     let can_ask = found.is_ok();
-    let (items, auth_state) = describe(found, "pr");
+    let found = describe(found, HostKind::GitHub, "pr");
     GitHubSearchResponse {
         r#type: Default::default(),
         payload: GitHubSearchResponsePayload {
-            items,
+            items: found.items,
             features_enabled: Some(can_ask),
-            auth_state: Some(auth_state.into()),
+            auth_state: Some(found.auth_state.into()),
             github_features_enabled: Some(can_ask),
-            error: None,
+            error: found.error,
             request_id: request.request_id,
         },
     }
@@ -88,27 +92,43 @@ fn kinds(asked: Option<Vec<ForgeSearchKind>>) -> Vec<Kind> {
     kinds.collect()
 }
 
+struct Found {
+    items: Vec<Value>,
+    auth_state: &'static str,
+    error: Option<String>,
+}
+
 /// `pull_request` is what the client calls one.
 fn describe(
-    found: Result<Vec<Ticket>, Access>,
+    found: Result<Vec<Ticket>, Failure>,
+    host: HostKind,
     pull_request: &'static str,
-) -> (Vec<Value>, &'static str) {
+) -> Found {
     match found {
-        Ok(found) => {
-            let items = found.into_iter().map(|one| describe_one(one, pull_request));
-            (items.collect(), "authenticated")
-        }
-        Err(access) => (vec![], why_no_access(access)),
+        Ok(found) => Found {
+            items: found
+                .into_iter()
+                .map(|one| describe_one(one, host, pull_request))
+                .collect(),
+            auth_state: "authenticated",
+            error: None,
+        },
+        Err(failure) => Found {
+            items: vec![],
+            auth_state: failure.no_access().map_or("error", why_no_access),
+            // As in Paseo, a client has words of its own for a sign-in that is missing.
+            error: failure.no_access().is_none().then(|| failure.to_string()),
+        },
     }
 }
 
-fn describe_one(one: Ticket, pull_request: &str) -> Value {
+fn describe_one(one: Ticket, host: HostKind, pull_request: &str) -> Value {
     let kind = match one.kind() {
         Kind::Issue => "issue",
         Kind::PullRequest => pull_request,
     };
     let (base, head) = one.branches.map(|it| (it.base, it.head)).unzip();
-    json!({
+    let mut item = json!({
         "kind": kind,
         "number": one.number,
         "title": one.title,
@@ -119,6 +139,10 @@ fn describe_one(one: Ticket, pull_request: &str) -> Value {
         "baseRefName": base,
         "headRefName": head,
         "updatedAt": one.updated_at,
-        "forge": "github",
-    })
+        "forge": host.id(),
+    });
+    if let Some(project) = one.project {
+        item["projectPath"] = json!(project.to_string());
+    }
+    item
 }
