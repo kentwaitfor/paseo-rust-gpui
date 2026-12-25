@@ -15,6 +15,7 @@ use gpui::{
 use crate::control::{Ring, Stage, card, faded};
 use crate::floating::{Align, Side, Spot, beside_made};
 use crate::names::{Name, Named};
+use crate::overlay;
 use crate::pointer::Pointer;
 use crate::popover::{Opens, Popover};
 use crate::popup::is_compact;
@@ -251,7 +252,7 @@ struct State {
     /// How large the window was then.
     size: Size<Pixels>,
     _escape: Option<Subscription>,
-    _heard: [Subscription; 3],
+    _heard: [Subscription; 4],
 }
 
 /// There is one card at a time.
@@ -282,6 +283,7 @@ impl State {
                 });
             }),
             cx.observe(&stage, |_, _, cx| cx.notify()),
+            overlay::on_open(cx, Self::close),
         ];
         Self {
             focus,

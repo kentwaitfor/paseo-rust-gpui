@@ -11,6 +11,7 @@ use gpui::{
 };
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
+use paseo_ui::overlay::Overlay;
 use paseo_workspaces::{Grouping, HostId, WorkspaceKey};
 use paseo_workspaces_view::{ListEvent, names};
 use sample::{App, look, started};
@@ -95,6 +96,12 @@ impl Try {
     /// To the middle of the window, with time for a card to go.
     fn point_away(&mut self) {
         self.driver.move_mouse(point(px(900.), px(700.)));
+        self.settle();
+    }
+
+    /// As when something opens or closes.
+    fn redraw(&mut self) {
+        self.driver.update(|window, _| window.refresh());
         self.settle();
     }
 
@@ -238,4 +245,23 @@ fn a_card_goes_when_the_list_scrolls() {
         ..ScrollEvent::default()
     }));
     assert!(!own.has_card("w1"));
+}
+
+#[test]
+fn a_card_does_not_lie_over_what_opens() {
+    let mut own = Try::open();
+    own.point_at("w4");
+    assert!(own.has_card("w4"));
+    let open = own.driver.update(|_, cx| Overlay::new(cx));
+    own.redraw();
+    assert!(!own.has_any());
+    drop(open);
+    own.redraw();
+    assert!(
+        !own.has_any(),
+        "as in the original, until the mouse comes again"
+    );
+    own.point_away();
+    own.point_at("w4");
+    assert!(own.has_card("w4"));
 }

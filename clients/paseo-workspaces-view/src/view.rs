@@ -20,6 +20,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Menu, MenuEvent, OpenedSubmenu};
 use paseo_ui::names::{Named, SIDEBAR_DISPLAY, SIDEBAR_WORKSPACES};
+use paseo_ui::overlay;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::covered_end_of_list;
 use paseo_ui::shortcuts::Numbers;
@@ -138,6 +139,7 @@ pub struct ListView {
     display_menu: Entity<Menu<ListEvent>>,
     _display_menu: Subscription,
     _resized: Subscription,
+    _covered: Subscription,
     _numbers: Subscription,
 }
 
@@ -207,6 +209,7 @@ impl ListView {
             room: toast::room_in_sidebar(cx),
             hovered: None,
             cards: Cards::default(),
+            _covered: overlay::on_open(cx, Self::drop_card),
             _resized: cx.observe_window_bounds(window, |view, _, cx| {
                 view.moving.own.update(cx, Reordering::cancel);
                 view.leave_card(cx);
