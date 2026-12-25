@@ -15,6 +15,7 @@ pub mod curve;
 pub mod device;
 pub mod drop_zone;
 pub mod dropdown;
+pub mod elapsed;
 pub mod file_icon;
 pub mod file_menu;
 pub mod find_bar;

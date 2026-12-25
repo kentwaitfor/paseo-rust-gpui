@@ -28,6 +28,7 @@ use paseo_workspaces::adding;
 
 use crate::adding::AddsProjects;
 
+use crate::background_work::BackgroundWork;
 use crate::workspaces::{Machine, Workspaces};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
@@ -77,9 +78,10 @@ pub enum History {
     Diverged,
 }
 
-pub trait Daemon: AddsProjects + Workspaces {
+pub trait Daemon: AddsProjects + BackgroundWork + Workspaces {
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
-    /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
+    /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on, and what it runs
+    /// in the background to [`Screens::follow_background_work`](crate::Screens::follow_background_work).
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
     fn keep_open(&self, agents: Vec<String>);
