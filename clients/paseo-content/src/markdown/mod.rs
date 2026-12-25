@@ -2,6 +2,10 @@
 //! where it differs from CommonMark.
 
 mod parser;
+pub mod prepare;
+mod recognize;
+pub mod syntax;
 
 pub use parser::tree::{Admonition, Align, Kind, Node, Target, Task};
 pub use parser::{Breaks, parse};
+pub use recognize::Recognition;

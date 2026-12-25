@@ -1,0 +1,9 @@
+//! Files and addresses that an agent mentions, and what a link to them opens.
+
+mod file;
+mod find;
+
+pub use file::{
+    Context, FileTarget, Lines, Link, classify, is_absolute, is_external, looks_like_file, parse,
+};
+pub use find::{Finder, https_only};

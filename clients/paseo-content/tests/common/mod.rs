@@ -88,6 +88,11 @@ pub fn to_json(node: &Node) -> Value {
         Kind::Spoiler => "Spoiler",
         Kind::InlineCode => "Code",
         Kind::InlineMath => "LatexMathInline",
+        Kind::FoundLink(url) => {
+            set("recognizedLink", "true".to_owned());
+            set("url", url.clone());
+            "Link"
+        }
         Kind::Link(target) | Kind::Image(target) => {
             if !target.url.is_empty() {
                 set("url", target.url.clone());
