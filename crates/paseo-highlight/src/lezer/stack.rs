@@ -50,6 +50,16 @@ impl Records {
     }
 }
 
+/// Frees the parents in a loop. The usual way would call itself for each of them, and there can be thousands.
+impl Drop for Records {
+    fn drop(&mut self) {
+        let mut parent = self.parent.take();
+        while let Some(mut records) = parent.and_then(|records| Rc::try_unwrap(records).ok()) {
+            parent = records.parent.take();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Frame {
     state: u32,
@@ -143,7 +153,7 @@ impl<C: Clone> Stack<C> {
         });
         Self {
             frames: Vec::new(),
-            state: u32::from(grammar.spec.top.0),
+            state: u32::from(grammar.top.0),
             reduce_pos: pos,
             pos,
             score: 0,
@@ -447,14 +457,9 @@ impl<C: Clone> Stack<C> {
         if !reduce.is_reduce() {
             return false;
         }
-        if grammar
-            .find_action(self.state, |action| (action == reduce).then_some(()))
-            .is_none()
-        {
+        if grammar.actions(self.state).all(|action| action != reduce) {
             if !self.can_reduce(grammar, reduce.depth(), reduce.value()) {
-                let Some(other) =
-                    self.find_forced_reduction(grammar, self.state, 0, &mut Vec::new())
-                else {
+                let Some(other) = self.find_forced_reduction(grammar) else {
                     return false;
                 };
                 reduce = other;
@@ -478,33 +483,34 @@ impl<C: Clone> Stack<C> {
     }
 
     /// Looks for something to finish in the states that can follow.
-    fn find_forced_reduction(
-        &self,
-        grammar: &Grammar<C>,
-        state: u32,
-        depth: usize,
-        seen: &mut Vec<u32>,
-    ) -> Option<Action> {
-        if seen.contains(&state) {
-            return None;
-        }
-        seen.push(state);
-        grammar.find_action(state, |action| {
+    fn find_forced_reduction(&self, grammar: &Grammar<C>) -> Option<Action> {
+        let mut seen = vec![self.state];
+        // The actions that are left in each state on the way.
+        let mut open = vec![grammar.actions(self.state)];
+        while let Some(actions) = open.last_mut() {
+            let Some(action) = actions.next() else {
+                open.pop();
+                continue;
+            };
             if action.stays() || action.goes_to() {
-                return None;
+                continue;
             }
             if !action.is_reduce() {
-                return self.find_forced_reduction(
-                    grammar,
-                    u32::from(action.value()),
-                    depth + 1,
-                    seen,
-                );
+                let next = u32::from(action.value());
+                if !seen.contains(&next) {
+                    seen.push(next);
+                    open.push(grammar.actions(next));
+                }
+                continue;
             }
-            let left = action.depth().checked_sub(depth).filter(|left| *left > 1)?;
-            self.can_reduce(grammar, left, action.value())
-                .then(|| Action::reduction(left, action.value()))
-        })
+            let left = action.depth().checked_sub(open.len() - 1);
+            if let Some(left) = left.filter(|left| *left > 1)
+                && self.can_reduce(grammar, left, action.value())
+            {
+                return Some(Action::reduction(left, action.value()));
+            }
+        }
+        None
     }
 
     /// Finishes everything that is open.

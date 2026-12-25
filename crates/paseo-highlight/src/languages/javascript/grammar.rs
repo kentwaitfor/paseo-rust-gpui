@@ -325,3 +325,5 @@ pub static SPEC: Spec<tokens::Context> = Spec {
     ],
     token_precedence: 15201,
 };
+
+pub const SINGLE_EXPRESSION: (u16, u16) = (1, 276);

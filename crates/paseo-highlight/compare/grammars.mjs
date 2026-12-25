@@ -34,7 +34,12 @@ const GRAMMARS = [
   ["nix", path.join(path.dirname(highlight), "nix/parser.js"), "@replit/codemirror-lang-nix"],
   ["hcl", path.join(path.dirname(highlight), "hcl/parser.js"), "codemirror-lang-hcl"],
   ["elixir", module("lezer-elixir"), "lezer-elixir"],
+  ["html", module("@lezer/html"), "@lezer/html"],
+  ["svelte", path.join(path.dirname(highlight), "svelte/parser.js"), "@replit/codemirror-lang-svelte"],
 ];
+
+/** What else can be read than a whole file, where Paseo does so. */
+const TOPS = { javascript: ["SingleExpression"] };
 
 const { LRParser } = await load(module("@lezer/lr"));
 const { staticSyntaxHighlighter } = await load(path.join(path.dirname(highlight), "syntax-roles.js"));
@@ -116,6 +121,8 @@ for (const [folder, file, origin] of GRAMMARS) {
   const { minRepeatTerm: count, nodeSet } = parser;
   const nodes = nodeSet.types.slice(0, count).map((type) => `node(${text(type.name)}, ${list(rules(type))})`);
   const [, tracker] = /^ {2,4}context: (\w+),$/m.exec(source) ?? [];
+  const tops = (TOPS[folder] ?? []).map((name) =>
+    `\npub const ${snake(name).toUpperCase()}: (u16, u16) = (${spec.topRules[name].join(", ")});\n`);
   const usesTokens = tracker || [...tokenizers, ...specializers].some((item) => item.includes("tokens::"));
   const imports = usesTokens ? "\nuse super::tokens;\n" : "";
   const body = `//! Written by \`compare/grammars.mjs\` from \`${origin}\`. Don't edit it.
@@ -139,7 +146,7 @@ pub static SPEC: Spec<${tracker ? "tokens::Context" : "()"}> = Spec {
     specializers: ${lines(specializers)},
     token_precedence: ${spec.tokenPrec},
 };
-`;
+${tops.join("")}`;
   mkdirSync(path.join(LANGUAGES, folder), { recursive: true });
   writeFileSync(path.join(LANGUAGES, folder, "grammar.rs"), body);
   console.log(folder, body.length);

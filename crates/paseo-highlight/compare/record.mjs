@@ -104,6 +104,12 @@ const long = [
   ["a.nix", "", '"${', 3000, "a"],
   ["a.tf", "a = ", '"${', 700, "b"],
   ["a.ex", "", '"#{', 3000, "a"],
+  ["a.html", "", "<li><ul>", 1500, "a"],
+  ["a.svelte", "", "<li><ul>", 1500, "{a}"],
+  ["a.svelte", "", "{#if a}", 1500, "{b}"],
+  ["a.astro", "<p>", "a {b} ", 500, "</p>"],
+  ["a.astro", "{", "`${", 40, "a"],
+  ["a.vue", "<p>", "a {{ b }} ", 500, "</p>"],
   // At the end of the code there are several ways to go on, with nearly the same score.
   ["a.ex", "b]a~r//['''\n'''~U\"\"}\"e-x\"~s||b:1}\n\"a\" é\"\"\"", "he", 1, ""],
 ];

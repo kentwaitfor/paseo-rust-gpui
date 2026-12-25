@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::ops::Range;
+
 use super::grammar::{Grammar, Node};
 use super::stack::Record;
 
@@ -7,9 +10,9 @@ const BUFFER_LENGTH: usize = 1024;
 const MAX_DEPTH: usize = 2501;
 
 /// A part of the code, and where its parts are in the list of all.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub(super) struct Part {
-    pub kind: u16,
+    pub node: &'static Node,
     pub start: usize,
     pub end: usize,
     /// The part that Lezer takes for the one around this part. See [`Tree::mistake_parents`].
@@ -23,7 +26,15 @@ pub(super) struct Part {
 /// What the parser made of the code. Only parts with a name are in it, and the first one is the whole.
 pub struct Tree {
     pub(super) parts: Vec<Part>,
-    pub(super) nodes: &'static [Node],
+    /// Code in other languages that lies over parts, by the part.
+    pub(super) overlays: HashMap<usize, Overlay>,
+}
+
+/// Code in another language, in some places of a part.
+pub(super) struct Overlay {
+    pub ranges: Vec<Range<usize>>,
+    /// The part that is all of this code.
+    pub top: usize,
 }
 
 /// Records that are still to be read, all of which are in one part. They are read backwards, so that a part comes
@@ -47,6 +58,7 @@ struct Buffer {
 
 struct Builder<'a> {
     records: &'a [Record],
+    nodes: &'static [Node],
     min_repeat: u32,
     parts: Vec<Part>,
 }
@@ -60,11 +72,12 @@ impl Tree {
     ) -> Self {
         let mut builder = Builder {
             records,
+            nodes: grammar.spec.nodes,
             min_repeat: u32::from(grammar.min_repeat()),
             parts: Vec::new(),
         };
         builder.parts.push(Part {
-            kind: grammar.spec.top.1,
+            node: &grammar.spec.nodes[usize::from(grammar.top.1)],
             start,
             end,
             around: None,
@@ -75,7 +88,7 @@ impl Tree {
         builder.read();
         let mut tree = Self {
             parts: builder.parts,
-            nodes: grammar.spec.nodes,
+            overlays: HashMap::new(),
         };
         tree.mistake_parents();
         tree
@@ -83,7 +96,7 @@ impl Tree {
 
     /// Lezer's cursor doesn't notice when it goes from an object to a list of numbers after it. It then looks for
     /// the parts around in the object before. That changes some colors, so it is done here too.
-    fn mistake_parents(&mut self) {
+    pub(super) fn mistake_parents(&mut self) {
         for parent in 0..self.parts.len() {
             if self.parts[parent].is_buffered {
                 continue;
@@ -94,6 +107,7 @@ impl Tree {
                 if self.parts[child].is_buffered {
                     self.parts[child].around = Some(last);
                 } else {
+                    self.parts[child].around = Some(parent);
                     last = child;
                 }
                 next = self.parts[child].next;
@@ -101,8 +115,46 @@ impl Tree {
         }
     }
 
-    pub(super) fn node(&self, part: usize) -> &'static Node {
-        &self.nodes[usize::from(self.parts[part].kind)]
+    /// Makes a part an object, if it is in a list of numbers. The ones around it, the last of which is the closest,
+    /// then have to be objects too.
+    pub(super) fn unpack(&mut self, around: &[usize], part: usize) {
+        for index in std::iter::once(&part).chain(around.iter().rev()) {
+            if !std::mem::take(&mut self.parts[*index].is_buffered) {
+                break;
+            }
+        }
+    }
+
+    /// Adds code in another language: in the place of a part, or in some places over it.
+    pub(super) fn mount(
+        &mut self,
+        host: usize,
+        overlay: Option<Vec<Range<usize>>>,
+        mut inner: Tree,
+    ) {
+        let first = self.parts.len();
+        let is_whole = overlay.is_none();
+        let moved = |index| match index {
+            0 if is_whole => host,
+            _ => first + index,
+        };
+        for part in &mut inner.parts {
+            part.around = part.around.map(moved);
+            part.first_child = part.first_child.map(moved);
+            part.next = part.next.map(moved);
+        }
+        if let Some(ranges) = overlay {
+            inner.parts[0].around = Some(host);
+            self.overlays.insert(host, Overlay { ranges, top: first });
+        } else {
+            let Part { around, next, .. } = self.parts[host];
+            self.parts[host] = Part {
+                around,
+                next,
+                ..inner.parts[0]
+            };
+        }
+        self.parts.append(&mut inner.parts);
     }
 }
 
@@ -162,7 +214,7 @@ impl Builder<'_> {
 
     fn push(&mut self, record: Record, around: usize, is_buffered: bool) -> usize {
         self.parts.push(Part {
-            kind: record.term as u16,
+            node: &self.nodes[record.term as usize],
             start: record.start,
             end: record.end,
             around: Some(around),

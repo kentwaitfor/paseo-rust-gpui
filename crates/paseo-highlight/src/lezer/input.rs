@@ -26,6 +26,8 @@ pub struct Input {
     pub next: i32,
     pub(super) end: usize,
     pub(super) token: Token,
+    /// The name that a tokenizer found somewhere, so that it need not look there again.
+    pub found: Option<(usize, Rc<str>)>,
 }
 
 impl Input {
@@ -41,6 +43,7 @@ impl Input {
             next,
             end,
             token: Token::default(),
+            found: None,
         }
     }
 
