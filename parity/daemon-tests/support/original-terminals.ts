@@ -14,6 +14,7 @@ export { reapTerminalWorkers } from "../../node_modules/@getpaseo/server/dist/se
 export {
   listTerminalWorkerRecords,
   type TerminalWorkerRecord,
+  writeTerminalCleanupRecord,
   writeTerminalWorkerRecord,
 } from "../../node_modules/@getpaseo/server/dist/server/terminal/terminal-worker-record.js";
 export { resolveTerminalWorkerSocketPath } from "../../node_modules/@getpaseo/server/dist/server/terminal/terminal-worker-socket-path.js";
