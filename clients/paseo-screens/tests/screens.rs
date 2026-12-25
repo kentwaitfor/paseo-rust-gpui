@@ -89,33 +89,16 @@ impl App {
     }
 
     fn tell(&mut self, agents: Vec<Agent>) {
-        let project = |id: &str| {
-            from(json!({
-                "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
-                "projectKind": "git", "projectCustomName": null,
-            }))
-        };
-        let workspace = |id: &str| {
-            from(json!({
-                "id": id, "projectId": "repo", "projectDisplayName": "repo",
-                "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
-                "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
-                "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
-                "archivingAt": null, "scripts": [], "createdAt": TIME,
-            }))
-        };
-        let told = Told {
+        self.follow(Told {
             host: Some("host".into()),
             is_connected: true,
             has_times: true,
-            directory: Shown {
-                agents: agents.into_iter().collect::<Agents>(),
-                workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
-                agents_progress: Progress::Ready,
-                workspaces_progress: Progress::Ready,
-            },
+            directory: directory(agents),
             ..Told::default()
-        };
+        });
+    }
+
+    fn follow(&mut self, told: Told) {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow(told, window, cx));
@@ -143,6 +126,30 @@ impl App {
 
 fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
     serde_json::from_value(said).expect("what a daemon says")
+}
+
+fn directory(agents: Vec<Agent>) -> Shown {
+    let project = |id: &str| {
+        from(json!({
+            "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
+            "projectKind": "git", "projectCustomName": null,
+        }))
+    };
+    let workspace = |id: &str| {
+        from(json!({
+            "id": id, "projectId": "repo", "projectDisplayName": "repo",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
+            "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
+            "archivingAt": null, "scripts": [], "createdAt": TIME,
+        }))
+    };
+    Shown {
+        agents: agents.into_iter().collect::<Agents>(),
+        workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
+        agents_progress: Progress::Ready,
+        workspaces_progress: Progress::Ready,
+    }
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -254,13 +261,32 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
 }
 
 #[test]
+fn everything_stays_while_the_daemon_is_away() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.asked.take();
+    app.follow(Told {
+        directory: Shown {
+            agents_progress: Progress::default(),
+            workspaces_progress: Progress::default(),
+            ..directory(agents())
+        },
+        ..Told::default()
+    });
+    assert!(app.is_there(&row("one")));
+    assert!(app.is_there(&row("two")));
+    assert!(app.is_there(&list::HEADER_TITLE));
+    assert_eq!(app.asked.take(), Vec::<String>::new());
+}
+
+#[test]
 fn a_workspace_that_is_gone_closes() {
     let mut app = App::open(WIDE);
     app.tell(agents());
     app.driver.click(&row("one"));
     app.asked.take();
-    let screens = app.screens.clone();
-    let told = Told {
+    app.follow(Told {
         host: Some("host".into()),
         directory: Shown {
             workspaces_progress: Progress::Ready,
@@ -268,9 +294,6 @@ fn a_workspace_that_is_gone_closes() {
             ..Shown::default()
         },
         ..Told::default()
-    };
-    app.driver.update(|window, cx| {
-        screens.update(cx, |screens, cx| screens.follow(told, window, cx));
     });
     assert_eq!(app.asked.take(), ["view nothing", "keep "]);
     assert!(!app.is_there(&list::HEADER_TITLE));

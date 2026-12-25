@@ -112,7 +112,15 @@ impl Screens {
 
     /// Takes over what a daemon tells now.
     pub fn follow(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
-        self.told = told;
+        self.told = if told.host.is_some() {
+            told
+        } else {
+            Told {
+                is_connected: told.is_connected,
+                directory: told.directory,
+                ..std::mem::take(&mut self.told)
+            }
+        };
         if self.is_gone() {
             self.selected = None;
             self.show_in_shell(None, cx);
