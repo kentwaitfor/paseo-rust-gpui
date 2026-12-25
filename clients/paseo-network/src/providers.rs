@@ -6,12 +6,14 @@ use paseo_client::Failure;
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::providers::{Catalog, Catalogs, Told};
 use paseo_protocol::{
-    RefreshProvidersSnapshotRequestMessage, SessionEventSubscription,
-    SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
+    ListProviderFeaturesRequestMessageDraftConfig, ProviderControlsListRequestMessage,
+    ProviderControlsListResponseMessagePayload, RefreshProvidersSnapshotRequestMessage,
+    SessionEventSubscription, SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
 };
 use tokio::sync::oneshot;
 
 use crate::client::{Client, Event, Subscription};
+use crate::prompts::refused;
 
 /// The catalogs that came so far, for all who follow providers over one client.
 #[derive(Default)]
@@ -69,6 +71,8 @@ impl Providers {
                         Err(failure) => Err(failure),
                     });
                 }
+                // Those of a terminal.
+                Ok(Event::Bytes(_)) => {}
                 Err(failure) => return Some(Err(failure)),
             }
         }
@@ -115,6 +119,26 @@ impl Client {
             request_id: String::new(),
         };
         self.ask(question).await.map(drop)
+    }
+
+    /// The options that an agent would have, and what is chosen.
+    pub async fn provider_controls(
+        &self,
+        draft_config: ListProviderFeaturesRequestMessageDraftConfig,
+    ) -> Result<ProviderControlsListResponseMessagePayload, Failure> {
+        type Asked = ProviderControlsListRequestMessage;
+        let question = Asked {
+            r#type: Default::default(),
+            draft_config,
+            request_id: String::new(),
+        };
+        let answer = self.ask(question).await?;
+        let said = answer.payload.clone();
+        let error = said.error.clone().flatten();
+        match error.filter(|error| !error.is_empty()) {
+            Some(error) => Err(refused::<Asked>(error)),
+            None => Ok(said),
+        }
     }
 
     /// Chooses something for an agent, which shows before the daemon agrees. Let this run to its

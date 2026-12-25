@@ -1,6 +1,7 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,12 +14,14 @@ use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
-use paseo_client::prompts::When;
+use paseo_client::prompts::{Switch, When};
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
-use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn, names};
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn, names,
+};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::shell::Shell;
@@ -81,10 +84,38 @@ impl Daemon for Asked {
         self.note(format!("seen {agent}"));
     }
 
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let how = if when == When::Later { "queue" } else { "send" };
-        self.note(format!("{how} {agent}: {text}"));
-        self.answer(())
+        let with = switch.as_ref().map(|switch| {
+            let model = switch.model.as_deref().unwrap_or_default();
+            format!(" with {} {model}", switch.provider)
+        });
+        self.note(format!("{how} {agent}: {text}{}", with.unwrap_or_default()));
+        let answer = self.answer(());
+        Box::pin(async move {
+            let result = answer.await;
+            let switched = match switch.filter(|_| result.is_ok()) {
+                None => Switched::No,
+                Some(_) if when == When::Later => Switched::Later,
+                Some(switch) => Switched::To(switch.provider),
+            };
+            Delivery { result, switched }
+        })
+    }
+
+    fn options(&self, setup: Setup) -> Answer<Available> {
+        self.note(format!("options of {}", setup.provider));
+        let fast = json!([{ "type": "toggle", "key": "fast_mode", "label": "Fast" }]);
+        self.answer(Available {
+            controls: from(fast),
+            options: setup.provider_options.into_iter().flatten().collect(),
+        })
     }
 
     fn stop(&self, agent: &str) -> Answer<()> {
@@ -106,7 +137,10 @@ impl Daemon for Asked {
         self.note(format!("{how} {agent} {message}"));
         self.answer(match message {
             "late" => Withdrawn::TooLate,
-            _ => Withdrawn::Text("waited".into()),
+            _ => Withdrawn::Message {
+                text: "waited".into(),
+                switch: (message == "switches").then(|| from(json!({ "provider": "other" }))),
+            },
         })
     }
 
@@ -163,35 +197,18 @@ impl App {
     }
 
     fn tell(&mut self, agents: Vec<Agent>) {
-        let project = |id: &str| {
-            from(json!({
-                "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
-                "projectKind": "git", "projectCustomName": null,
-            }))
-        };
-        let workspace = |id: &str| {
-            from(json!({
-                "id": id, "projectId": "repo", "projectDisplayName": "repo",
-                "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
-                "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
-                "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
-                "archivingAt": null, "scripts": [], "createdAt": TIME,
-            }))
-        };
-        let told = Told {
+        self.follow(Told {
             host: Some("host".into()),
             is_connected: true,
             has_times: true,
             has_queue: true,
-            directory: Shown {
-                agents: agents.into_iter().collect::<Agents>(),
-                workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
-                agents_progress: Progress::Ready,
-                workspaces_progress: Progress::Ready,
-                ..Shown::default()
-            },
+            switches_providers: true,
+            directory: directory(agents),
             ..Told::default()
-        };
+        });
+    }
+
+    fn follow(&mut self, told: Told) {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.follow(told, window, cx));
@@ -259,6 +276,32 @@ impl App {
 
 fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
     serde_json::from_value(said).expect("what a daemon says")
+}
+
+fn directory(agents: Vec<Agent>) -> Shown {
+    let project = |id: &str| {
+        from(json!({
+            "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
+            "projectKind": "git", "projectCustomName": null,
+        }))
+    };
+    let workspace = |id: &str| {
+        from(json!({
+            "id": id, "projectId": "repo", "projectDisplayName": "repo",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
+            "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
+            "archivingAt": null, "scripts": [], "createdAt": TIME,
+        }))
+    };
+    Shown {
+        archiving: Arc::default(),
+        agents: agents.into_iter().collect::<Agents>(),
+        workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
+        agents_progress: Progress::Ready,
+        workspaces_progress: Progress::Ready,
+        ..Shown::default()
+    }
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -370,13 +413,32 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
 }
 
 #[test]
+fn everything_stays_while_the_daemon_is_away() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.asked.take();
+    app.follow(Told {
+        directory: Shown {
+            agents_progress: Progress::default(),
+            workspaces_progress: Progress::default(),
+            ..directory(agents())
+        },
+        ..Told::default()
+    });
+    assert!(app.is_there(&row("one")));
+    assert!(app.is_there(&row("two")));
+    assert!(app.is_there(&list::HEADER_TITLE));
+    assert_eq!(app.asked.take(), Vec::<String>::new());
+}
+
+#[test]
 fn a_workspace_that_is_gone_closes() {
     let mut app = App::open(WIDE);
     app.tell(agents());
     app.driver.click(&row("one"));
     app.asked.take();
-    let screens = app.screens.clone();
-    let told = Told {
+    app.follow(Told {
         host: Some("host".into()),
         directory: Shown {
             workspaces_progress: Progress::Ready,
@@ -384,9 +446,6 @@ fn a_workspace_that_is_gone_closes() {
             ..Shown::default()
         },
         ..Told::default()
-    };
-    app.driver.update(|window, cx| {
-        screens.update(cx, |screens, cx| screens.follow(told, window, cx));
     });
     assert_eq!(app.asked.take(), ["view nothing", "keep "]);
     assert!(!app.is_there(&list::HEADER_TITLE));
@@ -546,4 +605,81 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
+}
+
+impl App {
+    /// Opens a chat whose agent can go on with another provider, and chooses a model of that.
+    fn switching(turn: Turn) -> Self {
+        let mut app = Self::open_chat(turn);
+        let model = |provider: &str, id: &str| {
+            let models = json!([{ "provider": provider, "id": id, "label": id }]);
+            from(json!({ "provider": provider, "status": "ready", "models": models }))
+        };
+        let screens = app.screens.clone();
+        app.driver.update(|window, cx| {
+            let all = vec![model("mock", "small"), model("other", "large")].into();
+            screens.update(cx, |own, cx| own.follow_providers("/", all, window, cx));
+        });
+        app.driver.click(&composer::MODEL);
+        app.driver.click(&composer::provider("other"));
+        app.driver.click(&composer::model("other", "large"));
+        app.driver.wait(Duration::from_millis(16));
+        app
+    }
+
+    fn model(&mut self) -> String {
+        let heard = self.driver.heard(&composer::MODEL).expect("a button");
+        heard.label.unwrap_or_default()
+    }
+}
+
+#[test]
+fn another_provider_goes_with_the_next_message() {
+    let mut app = App::switching(Turn::default());
+    assert_eq!(app.asked.take(), ["options of other"]);
+    assert!(app.is_there(&composer::SWITCH));
+    assert_eq!(app.model(), "Select model (large)");
+
+    // Its options belong to it, and not to the agent yet.
+    app.driver.click(&composer::option("fast_mode"));
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.asked.take(), ["options of other"]);
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Go with other large"]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(app.is_there(&composer::SWITCH), "it failed");
+    assert_eq!(app.written(), "Go");
+
+    app.asked.is_broken.set(false);
+    app.driver.press("enter");
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.asked.take(), ["send a: Go with other large"]);
+    assert!(!app.is_there(&composer::SWITCH));
+}
+
+#[test]
+fn another_provider_can_be_cancelled() {
+    let mut app = App::switching(Turn::default());
+    app.driver.click(&composer::SWITCH_CANCEL);
+    assert!(!app.is_there(&composer::SWITCH));
+    assert_eq!(app.model(), "Select model (small)");
+    app.asked.take();
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Go"]);
+}
+
+#[test]
+fn a_message_from_the_queue_brings_its_provider_back() {
+    let mut app = App::open_chat(Turn::default());
+    app.queue("a", &["switches"]);
+    app.driver.click(&composer::edit("switches"));
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.written(), "waited");
+    assert!(app.is_there(&composer::SWITCH));
 }

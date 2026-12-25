@@ -2,29 +2,32 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
 use jiff::Timestamp;
+use paseo_chat_view::Provider;
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
-use paseo_client::directory::{Agents, Tone};
+use paseo_client::directory::{Agents, Choice, Tone};
 use paseo_client::prompts::When;
 use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
 use paseo_composer::controls::Controls;
 use paseo_composer::{
-    Context as Held, Drafts, Names, SendBehavior, Situation, describe, in_chat, present, sent,
+    Context as Held, Drafts, Names, SendBehavior, Situation, Switching, describe, in_chat, present,
+    provider_label, sent,
 };
 use paseo_composer_view::{BoxEvent, FOCUS_KEY, Feed, MessageBox};
-use paseo_protocol::ActiveTurnBehavior;
+use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
 
-use crate::daemon::{Answer, Withdrawn};
+use crate::daemon::{Answer, Delivery, Switched, Withdrawn};
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
@@ -38,6 +41,8 @@ pub(crate) struct Boxes {
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
     _save: Option<Task<()>>,
+    /// The other providers that agents go on with. They stay for as long as the app runs.
+    switching: BTreeMap<String, Switching>,
     /// The messages that wait for the agent whose chat is to see.
     queue: Option<(String, Shown<AgentQueue>)>,
     /// The agent whose box got the caret when its chat came.
@@ -50,6 +55,7 @@ impl Boxes {
             all: BTreeMap::new(),
             drafts: Drafts::read(storage.read(Drafts::NAME).as_deref()),
             _save: None,
+            switching: BTreeMap::new(),
             queue: None,
             greeted: None,
         }
@@ -61,16 +67,27 @@ impl Boxes {
 }
 
 /// What agents are called in the messages that wait.
-struct Titles<'a>(&'a Agents);
+struct Titles<'a> {
+    agents: &'a Agents,
+    providers: Option<&'a [ProviderSnapshotEntry]>,
+}
+
+/// What is to do once the box heard what the daemon said.
+#[derive(Default)]
+struct After {
+    /// The chat goes to its end, where a message has come.
+    came: bool,
+    /// The next message goes on with this provider.
+    switch: Option<QueuedProviderSwitch>,
+}
 
 impl Names for Titles<'_> {
     fn agent(&self, id: &str) -> Option<&str> {
-        self.0.get(id)?.said.title.as_deref()
+        self.agents.get(id)?.said.title.as_deref()
     }
 
     fn provider<'a>(&'a self, id: &'a str) -> &'a str {
-        // The daemon is not asked for its providers yet.
-        id
+        provider_label(self.providers, id)
     }
 }
 
@@ -89,6 +106,11 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.boxes.queue = Some((agent.to_owned(), queue));
+        self.refresh_box(agent, window, cx);
+    }
+
+    /// Shows what is new in the box, if it is to see.
+    fn refresh_box(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_agent().filter(|shown| shown == agent);
         let loaded = shown.and_then(|agent| self.loaded.get(&agent)?.open.clone());
         if let Some(chat) = loaded {
@@ -104,28 +126,93 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let labels = Arc::new(Provider::all(&providers));
+        self.labels.insert(folder.to_owned(), labels);
         self.providers.insert(folder.to_owned(), providers);
-        let shown = self.shown_agent();
-        let chat = shown.as_ref().and_then(|agent| self.loaded.get(agent));
-        if let (Some(agent), Some(chat)) = (&shown, chat.and_then(|chat| chat.open.clone())) {
-            self.show_box(agent, &chat, window, cx);
+        self.show_chats(window, cx);
+        if let Some(agent) = self.shown_agent() {
+            self.refresh_box(&agent, window, cx);
         }
     }
 
+    /// The providers for this agent. `None` until they came.
+    fn providers_of(&self, agent: &str) -> Option<&[ProviderSnapshotEntry]> {
+        let folder = &self.agent(agent)?.said.cwd;
+        self.providers.get(folder).map(|all| &**all)
+    }
+
+    /// What is staged for an agent, if the daemon can do that.
+    fn switching(&self, agent: &str) -> Option<&Switching> {
+        let own = self.boxes.switching.get(agent);
+        own.filter(|_| self.told.switches_providers)
+    }
+
+    fn has_staged(&self, agent: &str) -> bool {
+        let said = self.agent(agent).map(|agent| &agent.said);
+        let staged = said.and_then(|said| self.switching(agent)?.staged(said));
+        staged.is_some()
+    }
+
+    /// Asks for the options of a provider that is staged, if they are not known.
+    fn follow_switching(&mut self, id: &str, window: &Window, cx: &Context<Self>) {
+        let agent = self.told.directory.agents.get(id);
+        let own = self.boxes.switching.get_mut(id);
+        let (Some(agent), Some(own)) = (agent, own) else {
+            return;
+        };
+        own.follow(&agent.said);
+        if !self.told.is_connected {
+            own.disconnected();
+        }
+        if !self.told.is_connected || !self.told.switches_providers {
+            return;
+        }
+        let providers = self.providers.get(&agent.said.cwd).map(|all| &**all);
+        let Some(setup) = own.question(&agent.said, providers) else {
+            return;
+        };
+        let answer = self.daemon.options(setup.clone());
+        let id = id.to_owned();
+        cx.spawn_in(window, async move |screens, cx| {
+            // As in Paseo, there are no options if the daemon does not tell them.
+            let Ok(available) = answer.await else { return };
+            // The app may be closing.
+            let _ = screens.update_in(cx, |screens, window, cx| {
+                if let Some(own) = screens.boxes.switching.get_mut(&id) {
+                    own.told(setup, available);
+                }
+                screens.refresh_box(&id, window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// The agent as the user wants it, also while the daemon does not know that yet.
-    fn controls(&self, agent: &str) -> Option<Controls> {
-        let agent = &self.agent(agent)?.said;
-        let providers = self.providers.get(&agent.cwd);
+    fn controls(&self, id: &str) -> Option<Controls> {
+        let agent = &self.agent(id)?.said;
+        let providers = self.providers_of(id);
+        if let Some(staged) = self.switching(id).and_then(|own| own.staged(agent)) {
+            return Some(Controls::staged(staged, providers));
+        }
         let agent = self.told.directory.wanted.of(agent);
-        Some(Controls::of(&agent, providers.map(|all| &**all)))
+        let can_switch = self.told.switches_providers;
+        Some(Controls::of(&agent, providers, can_switch))
     }
 
     fn box_feed(&self, id: &str, chat: &OpenChat) -> Feed {
         let agent = self.agent(id);
         let rows = &chat.chat.rows;
         let queue = self.boxes.queue.as_ref().filter(|(own, _)| own == id);
-        let queue = queue
-            .map(|(_, queue)| present(queue, &in_chat(rows), &Titles(&self.told.directory.agents)));
+        let titles = Titles {
+            agents: &self.told.directory.agents,
+            providers: self.providers_of(id),
+        };
+        let queue = queue.map(|(_, queue)| present(queue, &in_chat(rows), &titles));
+        let is_working = Activity::of(agent, Some(chat)).is_working;
+        let switch = agent.and_then(|agent| {
+            let own = self.switching(id)?;
+            own.notice(&agent.said, titles.providers, is_working)
+        });
         let usage = agent.and_then(|agent| agent.said.last_usage.as_ref());
         Feed {
             controls: self.controls(id),
@@ -134,13 +221,15 @@ impl Screens {
             situation: Situation {
                 // There are no settings yet.
                 behavior: SendBehavior::default(),
-                is_working: Activity::of(agent, Some(chat)).is_working,
+                is_working,
                 waits_for_permission: agent
                     .is_some_and(|agent| !agent.said.pending_permissions.is_empty()),
                 has_queue: self.told.has_queue,
+                switches: self.has_staged(id),
             },
             context: Held::of(usage),
             queue: queue.unwrap_or_default(),
+            switch,
             sent: Rc::from(sent(rows)),
         }
     }
@@ -154,6 +243,7 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.follow_switching(agent, window, cx);
         let feed = self.box_feed(agent, chat);
         let own = if let Some(own) = self.boxes.all.get(agent) {
             own.update(cx, |own, cx| own.show(feed, cx));
@@ -224,11 +314,7 @@ impl Screens {
                 if *when != When::Later {
                     self.go_to_end(agent, cx);
                 }
-                let answer = self.daemon.send(agent, text.clone(), *when);
-                self.answer(agent, answer, window, cx, |own, result, _, window, cx| {
-                    let result = result.map_err(|why| describe(&why));
-                    own.sent(result, window, cx);
-                });
+                self.send(agent, text.clone(), *when, window, cx);
             }
             BoxEvent::Stop => {
                 let answer = self.daemon.stop(agent);
@@ -238,16 +324,28 @@ impl Screens {
                     }
                 });
             }
+            BoxEvent::Pick { provider, model } => {
+                self.pick_model(agent, provider, model, window, cx);
+            }
             BoxEvent::Choose(choice) => {
-                let answer = self.daemon.choose(agent, choice.clone());
-                self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
-                    match result {
-                        // There is no place yet for what is only good to know.
-                        Ok(Some(notice)) if notice.tone != Tone::Info => own.fail(notice.text, cx),
-                        Ok(_) => {}
-                        Err(why) => own.fail(why.to_string(), cx),
-                    }
-                });
+                if self.has_staged(agent) {
+                    let own = self.boxes.switching.entry(agent.to_owned()).or_default();
+                    own.change(choice.clone());
+                    self.refresh_box(agent, window, cx);
+                } else {
+                    self.choose(agent, choice.clone(), window, cx);
+                }
+            }
+            BoxEvent::CancelSwitch => {
+                self.boxes
+                    .switching
+                    .entry(agent.to_owned())
+                    .or_default()
+                    .cancel();
+                if let Some(own) = self.boxes.all.get(agent) {
+                    own.update(cx, |own, cx| own.forgive(cx));
+                }
+                self.refresh_box(agent, window, cx);
             }
             BoxEvent::RetryProvider(provider) => {
                 let Some(folder) = self.agent(agent).map(|agent| &agent.said.cwd) else {
@@ -261,13 +359,20 @@ impl Screens {
             }
             BoxEvent::Edit(message) => {
                 let answer = self.daemon.withdraw(agent, message, false);
-                self.answer(agent, answer, window, cx, |own, result, _, window, cx| {
-                    let Some(text) = taken_back(own, result, cx) else {
-                        return;
-                    };
-                    own.replace(&text, window, cx);
-                    own.focus(window, cx);
-                });
+                self.answer(
+                    agent,
+                    answer,
+                    window,
+                    cx,
+                    |own, result, after, window, cx| {
+                        let Some((text, switch)) = taken_back(own, result, cx) else {
+                            return;
+                        };
+                        after.switch = switch;
+                        own.replace(&text, window, cx);
+                        own.focus(window, cx);
+                    },
+                );
             }
             BoxEvent::Cancel(message) => {
                 let answer = self.daemon.withdraw(agent, message, true);
@@ -284,8 +389,8 @@ impl Screens {
                     answer,
                     window,
                     cx,
-                    |own, result, came, _, cx| match result {
-                        Ok(is_sent) => *came = is_sent,
+                    |own, result, after, _, cx| match result {
+                        Ok(is_sent) => after.came = is_sent,
                         Err(why) => own.fail(describe(&why), cx),
                     },
                 );
@@ -294,8 +399,98 @@ impl Screens {
         }
     }
 
-    /// Lets `take` tell the box what the daemon said. If it sets the flag, the chat goes to its end,
-    /// where a message has come.
+    fn pick_model(
+        &mut self,
+        agent: &str,
+        provider: &str,
+        model: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(said) = self
+            .told
+            .directory
+            .agents
+            .get(agent)
+            .map(|agent| &agent.said)
+        else {
+            return;
+        };
+        let providers = self.providers.get(&said.cwd).map(|all| &**all);
+        let wanted = self.told.directory.wanted.of(said);
+        let own = self.boxes.switching.entry(agent.to_owned()).or_default();
+        if let Some(choice) = own.pick(&wanted, providers, provider, model) {
+            self.choose(agent, choice, window, cx);
+        }
+        self.refresh_box(agent, window, cx);
+    }
+
+    fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
+        let answer = self.daemon.choose(agent, choice);
+        self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
+            match result {
+                // There is no place yet for what is only good to know.
+                Ok(Some(notice)) if notice.tone != Tone::Info => own.fail(notice.text, cx),
+                Ok(_) => {}
+                Err(why) => own.fail(why.to_string(), cx),
+            }
+        });
+    }
+
+    /// Sends a message, together with the provider that is staged.
+    fn send(
+        &mut self,
+        agent: &str,
+        text: String,
+        when: When,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let said = self.agent(agent).map(|agent| &agent.said);
+        let staged = said.and_then(|said| self.switching(agent)?.next(said));
+        let leaves = staged.is_some() && when != When::Later;
+        if leaves {
+            self.boxes
+                .switching
+                .entry(agent.to_owned())
+                .or_default()
+                .leaves();
+            self.refresh_box(agent, window, cx);
+        }
+        let switch = staged.as_ref().map(|staged| staged.switch.clone());
+        let answer = self.daemon.send(agent, text, switch, when);
+        let agent = agent.to_owned();
+        cx.spawn_in(window, async move |screens, cx| {
+            let Delivery { result, switched } = answer.await;
+            // The app may be closing.
+            let _ = screens.update_in(cx, |screens, window, cx| {
+                if let Some(own) = screens.boxes.all.get(&agent).cloned() {
+                    let result = result.map_err(|why| describe(&why));
+                    own.update(cx, |own, cx| own.sent(result, window, cx));
+                }
+                let Some(staged) = staged else { return };
+                let own = screens.boxes.switching.entry(agent.clone()).or_default();
+                let rest = match switched {
+                    Switched::No => Vec::new(),
+                    Switched::Later => {
+                        own.taken(&staged);
+                        Vec::new()
+                    }
+                    Switched::To(provider) => own.went_on(&staged, &provider),
+                };
+                if leaves {
+                    own.arrived();
+                }
+                for choice in rest {
+                    screens.choose(&agent, choice, window, cx);
+                }
+                screens.refresh_box(&agent, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Lets `take` tell the box what the daemon said.
     fn answer<T: 'static>(
         &self,
         agent: &str,
@@ -305,7 +500,7 @@ impl Screens {
         take: impl FnOnce(
             &mut MessageBox,
             Result<T, Failure>,
-            &mut bool,
+            &mut After,
             &mut Window,
             &mut Context<MessageBox>,
         ) + 'static,
@@ -318,10 +513,15 @@ impl Screens {
                 let Some(own) = screens.boxes.all.get(&agent).cloned() else {
                     return;
                 };
-                let mut came = false;
-                own.update(cx, |own, cx| take(own, result, &mut came, window, cx));
-                if came {
+                let mut after = After::default();
+                own.update(cx, |own, cx| take(own, result, &mut after, window, cx));
+                if after.came {
                     screens.go_to_end(&agent, cx);
+                }
+                if let Some(switch) = after.switch {
+                    let own = screens.boxes.switching.entry(agent.clone()).or_default();
+                    own.take_back(&switch);
+                    screens.refresh_box(&agent, window, cx);
                 }
             });
         })
@@ -370,14 +570,14 @@ impl Screens {
     }
 }
 
-/// The text of a message that does not wait any more. Otherwise the box says why it still does.
+/// What a message said that does not wait any more. Otherwise the box says why it still does.
 fn taken_back(
     own: &mut MessageBox,
     result: Result<Withdrawn, Failure>,
     cx: &mut Context<MessageBox>,
-) -> Option<String> {
+) -> Option<(String, Option<QueuedProviderSwitch>)> {
     match result {
-        Ok(Withdrawn::Text(text)) => return Some(text),
+        Ok(Withdrawn::Message { text, switch }) => return Some((text, switch)),
         Ok(Withdrawn::Busy) => {}
         Ok(Withdrawn::TooLate) => own.fail("Message is already sending".into(), cx),
         Err(why) => own.fail(describe(&why), cx),
