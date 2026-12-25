@@ -10,15 +10,17 @@ use paseo_core::pull_requests::{
     Timeline,
 };
 use paseo_core::remotes::{HostKind, ProjectPath, Repository};
+use paseo_core::tickets::{Kind, Ticket};
 use serde::de::DeserializeOwned;
 
 use super::host_program::{HostProgram, opened, says_any};
 use super::program::Launch;
-use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, Tool};
+use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool};
 
 mod finding;
 mod pipelines;
 mod reading;
+mod tickets;
 mod writing;
 
 const TOOL: Tool = Tool {
@@ -220,6 +222,23 @@ impl CodeHost for GitLab {
         asked: &'a AskedCheck,
     ) -> BoxFuture<'a, Result<CheckDetails, Failure>> {
         self.check(place, asked).boxed()
+    }
+
+    fn tickets<'a>(
+        &'a self,
+        place: &'a Place,
+        kind: Kind,
+        asked: &'a str,
+        most: Option<i64>,
+    ) -> BoxFuture<'a, Result<Vec<Ticket>, Failure>> {
+        self.tickets(place, kind, asked, most).boxed()
+    }
+
+    fn search_rules(&self) -> SearchRules {
+        SearchRules {
+            number_first: true,
+            ..Default::default()
+        }
     }
 }
 

@@ -176,7 +176,7 @@ fn is_marked(title: &str) -> bool {
 }
 
 /// The repository in the address of a pull request.
-fn repository_at(url: &str) -> Option<Repository> {
+pub fn repository_at(url: &str) -> Option<Repository> {
     let url = Url::parse(url).ok()?;
     let mut parts = url.path_segments()?.filter(|part| !part.is_empty());
     Some(Repository {
@@ -185,27 +185,51 @@ fn repository_at(url: &str) -> Option<Repository> {
     })
 }
 
-/// One pull request as `tea pr list` prints it.
+/// One issue or pull request as the lists of `tea` have it.
 #[derive(Deserialize)]
 pub struct Listed {
     index: String,
-    #[expect(dead_code, reason = "Paseo takes no list without it")]
     state: String,
-    #[expect(dead_code, reason = "Paseo takes no list without it")]
-    title: String,
-    url: String,
-    #[serde(default, deserialize_with = "not_null")]
-    head: Option<String>,
+    pub title: String,
+    pub url: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub base: String,
+    #[serde(default)]
+    head: String,
+    #[serde(default)]
+    labels: String,
+    #[serde(default)]
+    pub updated: String,
 }
 
 impl Listed {
+    pub fn head(&self) -> Named<'_> {
+        Named::read(&self.head)
+    }
+
     pub fn is(&self, branch: &str, owner: Option<&str>) -> bool {
-        let head = self.head.as_deref().unwrap_or_default();
-        Named::read(head).is(branch, owner, &self.url)
+        self.head().is(branch, owner, &self.url)
     }
 
     pub fn number(&self) -> Option<u64> {
         self.index.trim().parse().ok()
+    }
+
+    /// In Paseo's words.
+    pub fn state(&self) -> &'static str {
+        match &*self.state.to_lowercase() {
+            "open" => "open",
+            "merged" => "merged",
+            _ => "closed",
+        }
+    }
+
+    pub fn labels(&self) -> Vec<String> {
+        let labels = self.labels.split(',').map(str::trim);
+        let labels = labels.filter(|label| !label.is_empty());
+        labels.map(str::to_owned).collect()
     }
 }
 

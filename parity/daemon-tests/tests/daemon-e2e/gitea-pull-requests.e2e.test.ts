@@ -555,3 +555,63 @@ test("worktrees are made from pull requests, also from a fork", async () => {
   expect((await make()).error).toContain("Could not read tea response");
   expect((await make("github")).error).toBe("Checkout source is for github, but this workspace resolved to gitea");
 }, 60_000);
+
+test("issues and pull requests are found by their titles", async () => {
+  await start();
+  const search = (query: string, limit?: number) => answered(ctx.client.searchForge({ cwd, query, limit }));
+  const at = (minute: number) => `2026-01-01T00:0${minute}:00Z`;
+  const issue = (index: number, title: string, minute: number, more: object = {}) => ({
+    index: `${index}`,
+    state: "open",
+    title,
+    url: `https://${HOST}/team/app/issues/${index}`,
+    updated: at(minute),
+    ...more,
+  });
+  const issues = [issue(1, "Fix this", 1), issue(2, "Prefix", 3, { body: "Text", labels: "bug, ,new" }), issue(3, "No", 4)];
+  const request = issue(7, "A FIX", 2, { url: PAGE, head: "ann:work", base: "main" });
+  ctx.daemon.tea.answer({ to: "issue list", json: issues }, { to: "pr list", json: [request] });
+  const found = (kind: string, one: ReturnType<typeof issue>, more: object = {}) => ({
+    kind,
+    number: Number(one.index),
+    title: one.title,
+    url: one.url,
+    state: "open",
+    body: null,
+    labels: [],
+    projectPath: "team/app",
+    baseRefName: null,
+    headRefName: null,
+    updatedAt: one.updated,
+    forge: "gitea",
+    ...more,
+  });
+  expect(await search(" fix ")).toEqual({
+    authState: "authenticated",
+    error: null,
+    items: [
+      found("issue", issues[1]!, { body: "Text", labels: ["bug", "new"] }),
+      found("change_request", request, { baseRefName: "main", headRefName: "work" }),
+      found("issue", issues[0]!),
+    ],
+  });
+  expect((await search("", 5)).items).toHaveLength(4);
+  const fields = "index,state,author,url,title,body";
+  const list = (kind: string, more: string) =>
+    [kind, "list", "--fields", `${fields},${more}`, "--state", "open", "-o", "json"];
+  const [ofIssues, ofRequests] = [
+    list("issue", "labels,comments,created,updated"),
+    list("pr", "mergeable,base,head,created,updated,labels,comments,ci"),
+  ];
+  expect(asked("issue list")).toEqual([ofIssues, [...ofIssues, "--limit", "5"]]);
+  expect(asked("pr list")).toEqual([ofRequests, [...ofRequests, "--limit", "5"]]);
+
+  // One kind is of no use alone, unless only the sign-in is missing for the other.
+  ctx.daemon.tea.answer({ to: "pr list", fails: "HTTP 502" });
+  const message = `Gitea CLI command failed: tea ${ofRequests.join(" ")}`;
+  expect(await search("fix")).toEqual({ items: [], authState: "error", error: message });
+  ctx.daemon.tea.answer({ to: "pr list", fails: "no login" });
+  expect((await search("fix")).items).toHaveLength(2);
+  ctx.daemon.tea.answer({ to: "issue list", fails: "no login" });
+  expect(await search("fix")).toEqual({ items: [], authState: "unauthenticated", error: null });
+}, 60_000);

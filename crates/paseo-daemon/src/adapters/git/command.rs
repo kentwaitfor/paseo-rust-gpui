@@ -148,6 +148,13 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// Like [`Self::changes`], but for this long at most.
+    pub fn changes_within(mut self, limit: Duration) -> Self {
+        self.changes = true;
+        self.limit = limit;
+        self
+    }
+
     /// Like [`Self::changes`], but without asking the user for anything, and for this long at most.
     pub fn alone(mut self, limit: Duration) -> Self {
         self.changes = true;

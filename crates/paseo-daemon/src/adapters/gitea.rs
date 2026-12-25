@@ -12,6 +12,7 @@ use paseo_core::pull_requests::{
     Access, Action, Allowed, CheckDetails, NewRequest, NoTimeline, PullRequest, Search, Timeline,
 };
 use paseo_core::remotes::{Address, HostKind, ProjectPath, Repository};
+use paseo_core::tickets::{Kind, Ticket};
 use serde::de::DeserializeOwned;
 
 use super::host_program::{HostProgram, opened, says_any};
@@ -25,6 +26,7 @@ mod logins;
 mod offered;
 mod reading;
 mod response;
+mod tickets;
 mod writing;
 
 use logins::login_for;
@@ -320,6 +322,16 @@ impl CodeHost for Gitea {
         asked: &'a AskedCheck,
     ) -> BoxFuture<'a, Result<CheckDetails, Failure>> {
         self.check(place, asked).boxed()
+    }
+
+    fn tickets<'a>(
+        &'a self,
+        place: &'a Place,
+        kind: Kind,
+        asked: &'a str,
+        most: Option<i64>,
+    ) -> BoxFuture<'a, Result<Vec<Ticket>, Failure>> {
+        self.tickets(place, kind, asked, most).boxed()
     }
 
     fn forget(&self, folder: &str) {

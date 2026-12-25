@@ -2,8 +2,10 @@
 
 use paseo_core::pull_requests::{PullRequest, Search};
 use paseo_core::remotes::Repository;
+use paseo_core::tickets::Kind;
 
 use super::reading::{Found, Listed, RepositoryView, Viewed};
+use super::tickets::list;
 use super::{Failure, Gitea, Manner, Of, Place, path_of};
 use crate::adapters::git;
 
@@ -11,9 +13,6 @@ use crate::adapters::git;
 const PAGE: usize = 50;
 /// How far to look for an open one.
 const MOST_PAGES: usize = 4;
-/// What Paseo wants to know of each.
-const FIELDS: &str =
-    "index,state,author,url,title,body,mergeable,base,head,created,updated,labels,comments,ci";
 
 impl Gitea {
     pub(super) async fn view(&self, place: &Place, number: u64) -> Result<Viewed, Failure> {
@@ -141,11 +140,8 @@ impl Gitea {
         let limit = PAGE.to_string();
         for page in 1..=MOST_PAGES {
             let page = page.to_string();
-            let args = [
-                "pr", "list", "--fields", FIELDS, "--state", "open", "-o", "json", "--limit",
-                &limit, "--page", &page,
-            ];
-            let printed = self.run(place, &args).await?;
+            let limits = ["--limit", &limit, "--page", &page];
+            let printed = self.run(place, &list(Kind::PullRequest, &limits)).await?;
             let all: Vec<Listed> = self.program.read(&printed, "[]")?;
             let fits = |one: &&Listed| one.is(branch, owner(repository.as_ref()));
             if let Some(found) = all.iter().find(fits) {

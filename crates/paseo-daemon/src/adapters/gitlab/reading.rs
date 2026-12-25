@@ -13,7 +13,12 @@ use crate::adapters::host_program::not_null;
 #[derive(Deserialize)]
 pub struct MergeRequest {
     pub iid: u64,
-    title: String,
+    pub title: String,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub updated_at: String,
     pub web_url: String,
     state: String,
     pub source_branch: String,
@@ -44,9 +49,16 @@ pub struct MergeRequest {
 }
 
 #[derive(Deserialize)]
-struct References {
+pub struct References {
     #[serde(default, deserialize_with = "not_null")]
     full: Option<String>,
+}
+
+impl References {
+    /// `full` is a text such as `group/below/app!7`.
+    pub fn project(&self) -> Option<ProjectPath> {
+        ProjectPath::read(self.full.as_deref()?.split(['!', '#']).next()?)
+    }
 }
 
 #[derive(Deserialize)]
@@ -61,7 +73,7 @@ struct HeadPipeline {
 
 impl MergeRequest {
     /// In Paseo's words.
-    fn state(&self) -> &'static str {
+    pub fn state(&self) -> &'static str {
         match self.state.as_str() {
             "opened" => "open",
             "merged" => "merged",
@@ -73,10 +85,9 @@ impl MergeRequest {
         self.state() == "open"
     }
 
-    /// The project that it is offered to. `full` is a text such as `group/below/app!7`.
+    /// The project that it is offered to.
     pub fn project(&self) -> Option<ProjectPath> {
-        let full = self.references.as_ref()?.full.as_deref()?;
-        ProjectPath::read(full.split(['!', '#']).next()?)
+        self.references.as_ref()?.project()
     }
 
     pub fn is_from_a_fork(&self) -> Result<bool, Failure> {

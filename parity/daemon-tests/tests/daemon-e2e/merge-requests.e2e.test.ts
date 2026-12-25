@@ -489,3 +489,82 @@ test("worktrees are made from merge requests, also from a fork", async () => {
   );
   expect((await make("github")).error).toBe("Checkout source is for github, but this workspace resolved to gitlab");
 }, 60_000);
+
+test("issues and merge requests are found together, the number that was asked for first", async () => {
+  await start();
+  const search = async (query: string, limit?: number) => {
+    const { items, ...rest } = await answered(ctx.client.searchForge({ cwd, query, limit }));
+    return { ...rest, items: items as unknown as { kind: string; number: number }[] };
+  };
+  const numbers = async (...args: Parameters<typeof search>) =>
+    (await search(...args)).items.map(({ number }) => number);
+  const at = (minute: number) => `2026-01-01T00:0${minute}:00Z`;
+  const issue = (iid: number, minute: number, more: object = {}) => ({
+    iid,
+    title: `Issue ${iid}`,
+    web_url: `https://${HOST}/i/${iid}`,
+    state: "opened",
+    updated_at: at(minute),
+    ...more,
+  });
+  const issues = [issue(3, 3, { description: "Text", labels: ["bug"], references: { full: "team/below/app#3" } })];
+  const request = printed({ references: null, updated_at: at(4), description: null });
+  ctx.daemon.glab.answer({ to: "issue list", json: issues }, { to: "mr list", json: [request] });
+  const labels: string[] = [];
+  expect(await search(" fix ")).toEqual({
+    authState: "authenticated",
+    error: null,
+    items: [
+      {
+        kind: "change_request",
+        number: 7,
+        title: "Work",
+        url: PAGE,
+        state: "open",
+        body: null,
+        labels,
+        baseRefName: "main",
+        headRefName: "work",
+        updatedAt: at(4),
+        forge: "gitlab",
+      },
+      {
+        kind: "issue",
+        number: 3,
+        title: "Issue 3",
+        url: `https://${HOST}/i/3`,
+        state: "opened",
+        body: "Text",
+        labels: ["bug"],
+        projectPath: "team/below/app",
+        baseRefName: null,
+        headRefName: null,
+        updatedAt: at(3),
+        forge: "gitlab",
+      },
+    ],
+  });
+  expect(asked("issue list")).toEqual([["issue", "list", "-O", "json", "--search", "fix"]]);
+  expect(asked("mr list")).toEqual([["mr", "list", "-F", "json", "--search", "fix"]]);
+  expect(await numbers("", 5)).toEqual([7, 3]);
+  expect(asked("mr list").at(-1)).toEqual(["mr", "list", "-F", "json", "-P", "5"]);
+
+  const byNumber = (kind: string, json: unknown) => ({ to: `api projects/:id/${kind}?state=opened&iids[]=3`, json });
+  ctx.daemon.glab.answer(byNumber("issues", issues), byNumber("merge_requests", []));
+  expect(await numbers("3")).toEqual([3, 7]);
+  ctx.daemon.glab.answer({ to: "issue list", json: [issue(8, 9), issue(3, 3)] });
+  expect(await numbers("3", 2)).toEqual([3, 8, 7]);
+  expect(await numbers("3", 1)).toEqual([3, 7]);
+
+  // One kind is of no use alone, unless only the sign-in is missing for the other.
+  ctx.daemon.glab.answer({ to: "issue list", fails: "HTTP 502" });
+  expect(await search("fix")).toEqual({
+    items: [],
+    authState: "error",
+    error: "GitLab CLI command failed: glab issue list -O json --search fix",
+  });
+  ctx.daemon.glab.answer({ to: "issue list", fails: "401 Unauthorized" });
+  expect(await numbers("fix")).toEqual([7]);
+  ctx.daemon.glab.answer({ to: "mr list", fails: "401 Unauthorized" });
+  expect(await search("fix")).toEqual({ items: [], authState: "unauthenticated", error: null });
+}, 60_000);

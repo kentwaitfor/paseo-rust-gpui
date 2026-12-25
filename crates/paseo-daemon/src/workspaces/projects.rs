@@ -3,11 +3,13 @@
 use std::io;
 use std::path::Path;
 
+use paseo_core::remotes::Source;
 use paseo_core::workspaces::{Folder, Project, Surroundings};
 use tokio::fs;
 
 use super::{Directory, OpenError, real_path};
 use crate::adapters::folder::said;
+use crate::adapters::git::{self, NotCloned};
 use crate::updates::Update;
 
 /// Why there is no new folder for a project.
@@ -36,6 +38,15 @@ pub enum MakeError {
     Project { error: OpenError, path: String },
     #[error("Failed to register project and roll back directory: {error}")]
     Stuck { error: String, path: String },
+}
+
+/// Why there is no project with a clone.
+#[derive(Debug, thiserror::Error)]
+pub enum CloneError {
+    #[error(transparent)]
+    Clone(#[from] NotCloned),
+    #[error(transparent)]
+    Project(#[from] OpenError),
 }
 
 impl MakeError {
@@ -146,6 +157,21 @@ impl Directory {
                 },
             }),
         }
+    }
+
+    /// Clones a repository into a folder in `parent`, and adds it as a project. Also returns that folder.
+    pub async fn clone_project(
+        &self,
+        source: &Source,
+        parent: &str,
+    ) -> (String, Result<Project, CloneError>) {
+        let root = self.within(Path::new(parent), &source.folder);
+        let cloned = async {
+            git::clone(source, parent, &root).await?;
+            Ok(self.add_project(&root).await?)
+        };
+        let cloned = cloned.await;
+        (root, cloned)
     }
 
     /// Changes what the user chose for a project. `false` if there is no such project.

@@ -21,10 +21,11 @@ mod details;
 mod looking;
 mod offers;
 mod port;
+mod searching;
 mod web;
 
 pub use acting::There;
-pub use port::{Answers, AskedCheck, CodeHost, Failure, Opened, Place, Tool, Wanted};
+pub use port::{Answers, AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool, Wanted};
 pub use web::Web;
 
 /// How long an answer counts for somebody who asks about a folder that nobody follows.
