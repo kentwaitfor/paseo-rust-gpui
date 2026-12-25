@@ -5,8 +5,13 @@ export interface GhAnswer {
   /** The first words of the command, after `gh`. The last answer that fits counts. */
   to: string;
   json?: unknown;
+  text?: string;
   /** The command fails and says this. */
   fails?: string;
+  /** This only counts once there was a command with these first words. */
+  after?: string;
+  /** What the command does to repositories of the test, as lines for a shell in the folder of the command. */
+  runs?: string;
 }
 
 /** Tells the stand-in for `gh` what to answer, and what the daemon asked it. */

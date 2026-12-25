@@ -36,6 +36,12 @@ pub enum NotDone {
     NoBase,
     #[error("No local merge target is recorded for base ref {0}")]
     NoTarget(String),
+    #[error("Unable to determine base branch for PR")]
+    NoRequestBase,
+    #[error("No target branch is recorded for base ref {0}")]
+    NoRequestTarget(String),
+    #[error("Unable to determine head branch for PR")]
+    NoHead,
     #[error("Cannot merge a branch into itself")]
     IntoItself,
     #[error("Merge conflict while merging {0} into {1}")]

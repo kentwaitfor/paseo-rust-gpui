@@ -44,7 +44,7 @@ pub use merging::{Merge, merge_from, merge_into};
 pub use notes::noted;
 pub use removing::{Loss, NotRemoved, branch_or_folder, head, loss, note_of, remove};
 pub use report::{Report, Unreadable, report};
-pub use sending::{pull, send};
+pub use sending::{pull, send, send_for_request};
 pub use watching::{NotWatched, Told, Watched, watch};
 pub use worktrees::{Place, worktrees};
 

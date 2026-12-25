@@ -214,6 +214,7 @@ async fn refresh(daemon: &Daemon, request: CheckoutRefreshRequest) -> CheckoutRe
     daemon.workspaces.read_again(&request.cwd).await;
     let folder = daemon.workspaces.absolute(&request.cwd);
     let state = daemon.workspaces.repository(&folder).await;
+    daemon.code_hosts.forget(&folder);
     if let Ok(Some(state)) = &state {
         daemon.diffs.read_again(&state.root);
         daemon.code_hosts.ask_again(&folder, state).await;
