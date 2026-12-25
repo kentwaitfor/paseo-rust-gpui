@@ -11,10 +11,10 @@ use paseo_ui::control::{Control, Ring};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
-use paseo_ui::theme::Preference;
-use paseo_workspaces::{GroupId, PaneId, Panes, Side};
-use paseo_workspaces_view::names::{pane, pane_divider, pane_divider_highlight};
-use paseo_workspaces_view::{PanesEvent, PanesView};
+use paseo_ui::theme::{ActiveTheme, Preference};
+use paseo_workspaces::{DropPlace, GroupId, PaneId, Panes, Side};
+use paseo_workspaces_view::names::{DROP_PREVIEW, pane, pane_divider, pane_divider_highlight};
+use paseo_workspaces_view::{PanesEvent, PanesView, drop_preview};
 
 /// What is in a pane: a button at its top left.
 struct Content(Name);
@@ -210,4 +210,33 @@ fn a_finger_gets_more_to_hold() {
     assert_eq!((place.left(), place.center().y), (px(488.), px(400.5)));
     own.driver.drag(&line, 100);
     assert_eq!(own.heard().len(), 1);
+}
+
+struct Dropping(DropPlace);
+
+impl Render for Dropping {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preview = drop_preview(self.0, cx.theme());
+        div().relative().size_full().child(preview)
+    }
+}
+
+#[test]
+fn a_dragged_tab_shows_where_it_would_go() {
+    for (place, origin, extent) in [
+        (DropPlace::Middle, (8., 8.), (984., 784.)),
+        (DropPlace::Beside(Side::Left), (0., 0.), (500., 800.)),
+        (DropPlace::Beside(Side::Right), (500., 0.), (500., 800.)),
+        (DropPlace::Beside(Side::Above), (0., 0.), (1000., 400.)),
+        (DropPlace::Beside(Side::Below), (0., 400.), (1000., 400.)),
+    ] {
+        let window = size(px(1000.), px(800.));
+        let mut driver = Driver::open(window, Preference::Auto, move |_, _| Dropping(place));
+        let shown = driver.find(&DROP_PREVIEW).expect("it is there");
+        let bounds = Bounds {
+            origin: point(px(origin.0), px(origin.1)),
+            size: size(px(extent.0), px(extent.1)),
+        };
+        assert_eq!(shown, bounds, "{place:?}");
+    }
 }
