@@ -11,19 +11,19 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep_until};
 
 use super::Daemon;
-use crate::code_hosts::{Chore, Question};
+use crate::code_hosts::{Chore, Question, Server};
 use crate::updates::Update;
 
 struct Target {
     question: Question,
     /// `None` until it is known who has the repository.
-    host: Option<String>,
+    host: Option<Server>,
     looks: Looks,
 }
 
 /// What came out of looking at the pull requests on one host.
 struct Wave {
-    host: String,
+    host: Server,
     began: Duration,
     outcomes: Vec<(String, Question, Outcome)>,
     pause: Option<Timestamp>,
@@ -35,8 +35,8 @@ pub async fn keep(daemon: Arc<Daemon>) {
     let start = Instant::now();
     let mut targets: HashMap<String, Target> = HashMap::new();
     let mut waves: JoinSet<Wave> = JoinSet::new();
-    let mut busy: HashSet<String> = HashSet::new();
-    let mut paused: HashMap<String, Duration> = HashMap::new();
+    let mut busy: HashSet<Server> = HashSet::new();
+    let mut paused: HashMap<Server, Duration> = HashMap::new();
     loop {
         for chore in daemon.code_hosts.chores() {
             tokio::spawn(run(Arc::clone(&daemon), chore));
@@ -44,7 +44,7 @@ pub async fn keep(daemon: Arc<Daemon>) {
         let now = start.elapsed();
         update(&daemon, &mut targets, now);
         paused.retain(|_, until| *until > now);
-        let mut due: HashMap<String, Vec<(String, Question)>> = HashMap::new();
+        let mut due: HashMap<Server, Vec<(String, Question)>> = HashMap::new();
         for (folder, target) in &mut targets {
             let Some(host) = &target.host else {
                 continue;
@@ -151,7 +151,7 @@ fn update(daemon: &Arc<Daemon>, targets: &mut HashMap<String, Target>, now: Dura
 
 async fn look(
     daemon: Arc<Daemon>,
-    host: String,
+    host: Server,
     folders: Vec<(String, Question)>,
     began: Duration,
 ) -> Wave {

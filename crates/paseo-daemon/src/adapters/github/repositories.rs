@@ -2,11 +2,7 @@
 
 use serde::Deserialize;
 
-use super::command::{Call, read};
-use super::{Failure, GitHub};
-
-/// How many are shown if nobody says it.
-const USUAL: i64 = 20;
+use super::{Failure, GitHub, USUAL};
 
 /// A repository on GitHub, as the user can choose it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +25,7 @@ impl GitHub {
         query: &str,
         most: Option<i64>,
     ) -> Result<Vec<Hosted>, Failure> {
-        let run = |args: &[&str]| Call::new(&self.program, args).within(folder).run();
+        let run = |args: &[&str]| self.program.call(args).within(folder).run();
         let most = most.unwrap_or(USUAL);
         let limit = most.to_string();
         let query = query.trim();
@@ -37,7 +33,7 @@ impl GitHub {
             let fields = "id,name,nameWithOwner,description,isPrivate,updatedAt,sshUrl,url";
             let list = ["repo", "list", "--json", fields, "--limit", &limit];
             let (listed, uses_ssh) = tokio::try_join!(run(&list), self.uses_ssh(folder))?;
-            return hosted(&listed, uses_ssh);
+            return self.hosted(&listed, uses_ssh);
         }
         let fields = "id,name,fullName,description,isPrivate,updatedAt,url";
         let start = [
@@ -54,14 +50,22 @@ impl GitHub {
         };
         let (general, private, uses_ssh) =
             tokio::try_join!(run(&general), private, self.uses_ssh(folder))?;
-        let (general, private) = (hosted(&general, uses_ssh)?, hosted(&private, uses_ssh)?);
+        let (general, private) = (
+            self.hosted(&general, uses_ssh)?,
+            self.hosted(&private, uses_ssh)?,
+        );
         Ok(ranked(general, private, usize::try_from(most).unwrap_or(0)))
+    }
+
+    fn hosted(&self, printed: &str, uses_ssh: bool) -> Result<Vec<Hosted>, Failure> {
+        let found: Vec<Found> = self.program.read(printed, "[]")?;
+        found.into_iter().map(|one| one.hosted(uses_ssh)).collect()
     }
 
     /// Whether the user prefers SSH to the web.
     async fn uses_ssh(&self, folder: &str) -> Result<bool, Failure> {
         let ask = ["config", "get", "git_protocol", "--host", "github.com"];
-        match Call::new(&self.program, &ask).within(folder).run().await {
+        match self.program.call(&ask).within(folder).run().await {
             Ok(protocol) => Ok(protocol.eq_ignore_ascii_case("ssh")),
             Err(Failure::Refused { .. }) => Ok(false),
             Err(failure) => Err(failure),
@@ -94,11 +98,6 @@ fn ranked(general: Vec<Hosted>, private: Vec<Hosted>, most: usize) -> Vec<Hosted
     found
 }
 
-fn hosted(printed: &str, uses_ssh: bool) -> Result<Vec<Hosted>, Failure> {
-    let found: Vec<Found> = read(printed, "[]")?;
-    found.into_iter().map(|one| one.hosted(uses_ssh)).collect()
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Found {
@@ -126,7 +125,8 @@ impl Found {
     fn hosted(self, uses_ssh: bool) -> Result<Hosted, Failure> {
         let full_name = self.full_name.trim().to_owned();
         if !full_name.contains('/') {
-            return Err(Failure::NoOwner(full_name));
+            let missing = format!("GitHub repository is missing owner identity: {full_name}");
+            return Err(Failure::Useless(missing));
         }
         let ssh = || format!("git@github.com:{}.git", self.full_name);
         let address = match uses_ssh {

@@ -6,7 +6,6 @@ use paseo_core::pull_requests::{
 use paseo_core::remotes::Repository;
 use serde::Deserialize;
 
-use super::command::read;
 use super::pictures::with_pictures;
 use super::reading::{lenient, moment};
 use super::{Failure, GitHub, Place};
@@ -103,7 +102,7 @@ impl GitHub {
             "api", "graphql", "-f", &query, "-F", &owner, "-F", &name, "-F", &asked,
         ];
         let answer = self.run(place, &args).await;
-        let answer = answer.and_then(|printed| read::<Answer>(&printed, "{}"));
+        let answer = answer.and_then(|printed| self.program.read::<Answer>(&printed, "{}"));
         let answer = answer.map_err(|failure| why_not(&failure))?;
         let found = answer.data.and_then(|data| data.repository);
         let found = found.and_then(|repository| repository.pull_request);
