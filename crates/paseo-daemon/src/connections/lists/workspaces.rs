@@ -39,7 +39,8 @@ impl Lists {
         let agents = daemon.agents.all(true).await;
         let terminals = daemon.terminals.all();
         let scripts = daemon.scripts.shown(&configured, &entry.workspace);
-        let workspace = describe::listed(entry, scripts, &agents, &terminals, standings);
+        let hosts = &daemon.code_hosts;
+        let workspace = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
         let seq = workspaces.set(id, workspace.clone());
         (Some(workspace), number(seq))
     }
@@ -113,7 +114,8 @@ async fn workspaces(
     for entry in found {
         let fits = filter.fits(&entry);
         let scripts = daemon.scripts.shown(&configured, &entry.workspace);
-        let workspace = describe::listed(entry, scripts, &agents, &terminals, standings);
+        let hosts = &daemon.code_hosts;
+        let workspace = describe::listed(entry, scripts, &agents, &terminals, standings, hosts);
         if fits {
             told.insert(workspace.id.clone(), workspace.clone());
         }
