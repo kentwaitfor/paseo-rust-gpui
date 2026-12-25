@@ -1,6 +1,7 @@
 //! How a client connects, stays connected and asks, with simulated daemons and a simulated clock.
 
 mod chats;
+mod checkouts;
 mod choices;
 mod connecting;
 mod directory;

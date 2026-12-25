@@ -190,7 +190,7 @@ impl ModelList {
         // The row has it, so it is there.
         let _ = self
             .row
-            .update(cx, |row, cx| row.choose_model(provider, model, cx));
+            .update(cx, |_, cx| Row::choose_model(provider, model, cx));
         self.close(window, cx);
     }
 

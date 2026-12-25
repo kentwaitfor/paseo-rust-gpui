@@ -79,11 +79,10 @@ fn waiting(item: &QueuedAgentMessagePayload, is_pending: bool, names: &dyn Names
     let (sender, text) = sender(item, names);
     let attachments = item.attachments.as_ref().map_or(0, Vec::len);
     let switch = item.provider_switch.as_ref();
-    let is_plain = attachments == 0 && switch.is_none();
     Waiting {
         id: item.id.clone(),
-        // The box can't show attachments or another provider yet, and would lose them.
-        can_edit: sender.is_none() && is_plain,
+        // The box can't show attachments yet, and would lose them.
+        can_edit: sender.is_none() && attachments == 0,
         sender,
         text,
         attachments: match attachments {
@@ -227,7 +226,10 @@ mod tests {
 
     #[test]
     fn what_the_box_would_lose_can_not_be_edited() {
-        let more = json!({ "providerSwitch": { "provider": "codex" } });
+        let file = json!({ "type": "text", "mimeType": "text/plain", "text": "a" });
+        let more = json!({
+            "providerSwitch": { "provider": "codex" }, "attachments": [file],
+        });
         let queue = present(
             &shown(vec![item("a", &user(), &more)], false),
             &BTreeSet::new(),
@@ -238,5 +240,10 @@ mod tests {
             queue.waiting[0].switch.as_deref(),
             Some("Switches to Codex")
         );
+        // The provider comes back with the text.
+        let more = json!({ "providerSwitch": { "provider": "codex" } });
+        let items = vec![item("a", &user(), &more)];
+        let queue = present(&shown(items, false), &BTreeSet::new(), &Known);
+        assert!(queue.waiting[0].can_edit);
     }
 }

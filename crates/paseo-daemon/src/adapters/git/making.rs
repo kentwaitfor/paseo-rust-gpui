@@ -5,15 +5,21 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use paseo_core::git::{
-    BadName, BadStart, NOTE, NewName, Refs, Start, Wanted, folder_name, free_name, note,
+    BadName, BadStart, NOTE, NewName, Note, Refs, Start, Wanted, folder_name, free_name,
 };
 use sha2::{Digest, Sha256};
 
 use super::branches::{NotDone, check_name};
 use super::command::{Call, Failure, run};
+use super::notes::{Noted, noted};
+use super::removing;
 use super::worktrees::{Place, real, worktrees};
 use super::{Places, git, read_refs};
 use crate::adapters::files;
+
+mod again;
+
+pub use again::{Again, Tip, make_again};
 
 /// The newest commits of a base are nice to have, and nobody should wait long for them.
 const SHORT_LIMIT: Duration = Duration::from_secs(15);
@@ -37,10 +43,22 @@ pub enum NotMade {
     BadBranch(String),
     #[error("Unknown branch: {0}")]
     UnknownBranch(String),
+    #[error("Branch already checked out: {0}")]
+    InUse(String),
+    #[error(
+        "The saved base is unavailable and the repository has no default branch to unarchive from."
+    )]
+    NoBaseLeft,
+    #[error("Recreated worktree diverged from {wanted}: {got}")]
+    Elsewhere { wanted: String, got: String },
+    #[error("Selected project directory is missing from the recreated worktree: {0}")]
+    FolderGone(String),
     #[error("Workspace cwd is outside its source worktree: {0}")]
     Outside(String),
     #[error("Selected project directory is missing from the worktree: {0}")]
     FolderMissing(String),
+    #[error("Cannot change base: missing worktree metadata")]
+    NoNote,
     #[error(transparent)]
     Git(#[from] Failure),
     #[error(transparent)]
@@ -139,32 +157,9 @@ pub async fn make(
 
 /// Deletes a worktree that was just made, because nobody will know of it. Its branch stays.
 pub async fn undo(made: &Made) -> io::Result<()> {
-    let Made {
-        repository, root, ..
-    } = made;
     // Its last commit can be found again, like that of every worktree that Paseo removes.
-    if let Ok(head) = Call::new(root, &["rev-parse", "HEAD"]).run().await {
-        let commit = head.text();
-        let commit = commit.trim();
-        let keep = [
-            "update-ref",
-            &format!("refs/paseo/kept-commits/{commit}"),
-            commit,
-        ];
-        let _ = Call::new(root, &keep).changes().run().await;
-    }
-    let remove = ["worktree", "remove", root, "--force"];
-    // It can fail after it deleted a part, so the folder counts and not the answer.
-    let _ = Call::new(repository, &remove).changes().run().await;
-    match tokio::fs::remove_dir_all(root).await {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let _ = Call::new(repository, &["worktree", "prune"])
-        .changes()
-        .run()
-        .await;
-    Ok(())
+    let _ = removing::keep_commit(&made.root).await;
+    removing::erase(&made.repository, &made.root).await
 }
 
 /// The worktrees of a repository that Paseo made.
@@ -176,7 +171,7 @@ pub async fn made_worktrees(folder: &str, all: &Path) -> Result<Vec<Place>, NotM
     for place in worktrees(&repository).await? {
         let path = &place.worktree.path;
         let is_here = Path::new(path).starts_with(&own);
-        if is_here || (*path != first && has_note(path).await) {
+        if is_here || (*path != first && noted(path).is_some()) {
             found.push(place);
         }
     }
@@ -184,28 +179,28 @@ pub async fn made_worktrees(folder: &str, all: &Path) -> Result<Vec<Place>, NotM
 }
 
 /// Whether Paseo made the worktree around a folder. `all` has its worktrees.
-async fn is_made(folder: &str, places: &Places, all: &Path) -> bool {
+pub fn is_made(folder: &str, all: &Path) -> bool {
     let all = real(&all.to_string_lossy());
     if let Ok(below) = Path::new(&real(folder)).strip_prefix(&all) {
         return below.components().count() > 1;
     }
-    if places.own == places.common || !Path::new(&places.own).join(NOTE).is_file() {
-        return false;
-    }
-    // Somebody can copy a worktree with its note. Git does not know the copy.
-    let known = worktrees(folder).await.unwrap_or_default();
-    known.iter().any(|place| place.is_here)
+    noted(folder).is_some()
 }
 
-async fn has_note(root: &str) -> bool {
-    let own = git(root, &["rev-parse", "--absolute-git-dir"]).await;
-    own.is_some_and(|own| Path::new(&own).join(NOTE).is_file())
+/// The checkout from which Git can delete the worktree at `root`. `None` if Git cannot read that folder.
+pub async fn main_checkout(root: &str) -> Option<String> {
+    let places = Places::of(root).await?;
+    if real(&places.root) != real(root) {
+        return None;
+    }
+    let main = places.main_root(root).await;
+    Some(main.unwrap_or(places.root))
 }
 
 /// Where new worktrees come from: this checkout, or the first one if Paseo made this.
 async fn repository(folder: &str, all: &Path) -> Option<String> {
     let places = Places::of(folder).await?;
-    if is_made(folder, &places, all).await
+    if is_made(folder, all)
         && let Some(first) = places.main_root(folder).await
     {
         return Some(first);
@@ -252,14 +247,7 @@ async fn new_branch(
         }
     };
     check(repository, branch).await?;
-    if let Some((remote, there)) = refs.on_remote(&base) {
-        let what = format!("+refs/heads/{there}:{base}");
-        // Without a connection, the commits that are here have to do.
-        let _ = Call::new(repository, &["fetch", remote, &what])
-            .alone(SHORT_LIMIT)
-            .run()
-            .await;
-    }
+    refresh(repository, &refs, &base).await;
     // A branch that is there already stays as it is, and the new one starts from it.
     let (wanted, from) = match refs.has_local(branch) {
         true => (name.as_str(), branch),
@@ -272,6 +260,15 @@ async fn new_branch(
         base,
         fetched: None,
     })
+}
+
+/// Gets the newest commits of a base. Without a connection, those that are here have to do.
+async fn refresh(repository: &str, refs: &Refs, base: &str) {
+    if let Some((remote, there)) = refs.on_remote(base) {
+        let what = format!("+refs/heads/{there}:{base}");
+        let fetch = Call::new(repository, &["fetch", remote, &what]);
+        let _ = fetch.alone(SHORT_LIMIT).run().await;
+    }
 }
 
 async fn known_branch(repository: &str, branch: &str) -> Result<Plan, NotMade> {
@@ -324,6 +321,15 @@ async fn get(repository: &str, refs: &Refs, branch: &str) -> Result<(), NotMade>
     let track = ["branch", "--track", branch, &there];
     Call::new(repository, &track).changes().run().await?;
     Ok(())
+}
+
+/// Compares the worktree around `folder` with `asked` from now on. Returns the note from before, and the full
+/// name of the new base.
+pub async fn set_base(folder: &str, asked: &str) -> Result<(Noted, String), NotMade> {
+    let base = start(folder, &read_refs(folder).await?, asked).await?;
+    let noted = noted(folder).ok_or(NotMade::NoNote)?;
+    noted.keep(&noted.note.clone().with_base(&base))?;
+    Ok((noted, base))
 }
 
 /// The full name of a branch or a tag, or a commit.
@@ -401,18 +407,23 @@ async fn add(repository: &str, name: &NewName, plan: &Plan, all: &Path) -> Resul
 
 /// Writes down what Paseo knows about a new worktree, and brings the settings of the project along.
 async fn finish(made: &Made, source: &str, can_be_named: bool) -> Result<(), NotMade> {
-    let own = run(&made.root, &["rev-parse", "--absolute-git-dir"]).await?;
-    let path = Path::new(own.text().trim_end_matches('\n')).join(NOTE);
-    let text = note(&made.branch, &made.base, can_be_named);
-    if let Some(folder) = path.parent() {
-        tokio::fs::create_dir_all(folder).await?;
-    }
-    files::write_private(&path, format!("{text:#}\n"))?;
+    let note = Note::new(&made.branch, &made.base, can_be_named);
+    write_note(&made.root, &note).await?;
     copy_settings(&made.repository, &made.root).await?;
     if !Path::new(&made.cwd).is_dir() {
         return Err(NotMade::FolderMissing(made.cwd.clone()));
     }
     copy_settings(source, &made.cwd).await
+}
+
+async fn write_note(root: &str, note: &Note) -> Result<(), NotMade> {
+    let own = run(root, &["rev-parse", "--absolute-git-dir"]).await?;
+    let path = Path::new(own.text().trim_end_matches('\n')).join(NOTE);
+    if let Some(folder) = path.parent() {
+        tokio::fs::create_dir_all(folder).await?;
+    }
+    files::write_private(&path, note.to_string())?;
+    Ok(())
 }
 
 /// A file that is there stays as it is.
@@ -431,6 +442,7 @@ async fn copy_settings(from: &str, to: &str) -> Result<(), NotMade> {
 mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::adapters::git::report;
     use crate::adapters::git::tests::commands;
 
     struct Test {
@@ -622,5 +634,35 @@ mod tests {
             .made("repo", Some("b"), new(None, Some(&head[..8])))
             .await;
         assert_eq!(commit.base, head);
+    }
+
+    #[tokio::test]
+    async fn a_worktree_is_compared_with_the_base_it_has_now() {
+        let test = Test::new().await;
+        let (repo, all) = (test.path("repo"), test.base.join("all"));
+        commands(&repo, &["branch side", "commit -q --allow-empty -m two"]).await;
+        let made = test.made("repo", Some("new"), new(None, None)).await;
+        let state = async || report(&made.root, &all).await.unwrap().unwrap();
+        let apart = async || state().await.apart.map(|apart| (apart.ahead, apart.behind));
+        assert!(state().await.is_ours);
+        assert_eq!(state().await.base.unwrap().name, "refs/heads/main");
+        assert_eq!(apart().await, Some((0, 0)));
+
+        let (before, base) = set_base(&made.root, "side").await.unwrap();
+        assert_eq!(before.note.base(), Some("refs/heads/main"));
+        assert_eq!(base, "refs/heads/side");
+        assert_eq!(state().await.base.unwrap().name, "refs/heads/side");
+        assert_eq!(apart().await, Some((1, 0)));
+        assert_eq!(read_note(&made)["baseRefName"], "side");
+
+        commands(&repo, &["branch -D side"]).await;
+        assert_eq!(state().await.base.unwrap().reference, None);
+        assert_eq!(apart().await, None);
+        let unknown = set_base(&made.root, "nowhere").await;
+        assert!(matches!(unknown, Err(NotMade::BadStart(_))));
+        assert!(matches!(
+            set_base(&repo, "main").await,
+            Err(NotMade::NoNote)
+        ));
     }
 }

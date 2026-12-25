@@ -146,7 +146,7 @@ async fn root(folder: &str, made: &Path) -> Option<String> {
     }
     if let Checkout::Git {
         root, main_root, ..
-    } = git::checkout(folder).await
+    } = git::checkout(folder, made).await
     {
         let root = main_root.unwrap_or(root);
         return (root == folder || is_folder(&root).await).then_some(root);

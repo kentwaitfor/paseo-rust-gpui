@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -8,6 +9,7 @@ import { compare, describe } from "./compare.ts";
 import { captureFolder } from "./daemon.ts";
 import { type Frame, innerMessage, isObject } from "./frames.ts";
 import { normalize, type Normalized } from "./normalize.ts";
+import { withoutProviders } from "./programs.ts";
 import type { Recording } from "./record.ts";
 import { MASK_RULES } from "./rules.ts";
 import { scenarios } from "./scenarios/index.ts";
@@ -245,4 +247,21 @@ test("a file that is just being written counts under its own name, and one that 
 
   write("other.tmp");
   assert.deepEqual(await finishedFileNames(folder, 60_000), ["agent.json", "other.tmp"]);
+});
+
+test("a daemon finds every program except those of providers", (context) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "programs-"));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const [mixed, plain, missing] = ["mixed", "plain", "missing"].map((name) => path.join(root, name)) as [string, string, string];
+  for (const file of [path.join(mixed, "copilot"), path.join(mixed, "tool"), path.join(plain, "other")]) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, `#!/bin/sh\necho "${path.basename(file)}"\n`);
+    chmodSync(file, 0o755);
+  }
+  const PATH = withoutProviders([mixed, plain, missing].join(path.delimiter));
+  const folders = PATH.split(path.delimiter);
+  assert.deepEqual(folders.slice(1), [plain, missing]);
+  assert.ok(!existsSync(path.join(folders[0]!, "copilot")));
+  assert.equal(execFileSync(path.join(folders[0]!, "tool")).toString(), "tool\n");
+  assert.equal(withoutProviders(mixed), folders[0]);
 });
