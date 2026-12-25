@@ -45,6 +45,7 @@ mod subagent_requests;
 mod subscription_id;
 pub mod terminal_reports;
 mod terminal_streams;
+mod terminal_tools;
 mod tool_requests;
 mod voice;
 pub mod watching;
@@ -79,6 +80,7 @@ use self::provider_requests::{Form, Old, Rows, SubagentForm};
 use self::receiving::Receiving;
 use self::rights::Rights;
 use self::wire::{Incoming, Malformed, Wire};
+use crate::adapters::agent_hooks::AgentHooks;
 use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
@@ -145,6 +147,7 @@ pub struct Daemon {
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
     pub terminals: Terminals,
+    pub agent_hooks: AgentHooks,
     pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,

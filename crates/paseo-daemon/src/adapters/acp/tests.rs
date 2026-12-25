@@ -605,7 +605,7 @@ async fn the_agent_can_change_what_it_offers() {
         icon: None,
         color_tier: None,
         permission_tier: None,
-        unattended: false,
+        unattended: None,
     };
     let want = [
         What::Mode("b".into()),
