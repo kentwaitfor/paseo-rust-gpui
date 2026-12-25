@@ -88,6 +88,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
 | `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
+| `clients/paseo-shell-environment/src` | Written in Rust after the part of Paseo's desktop app that asks the user's shell for its variables, which has a source of its own: see "Visual Studio Code" below. `others.rs` is after the part of its server that takes out what other programs must not get |
+| `clients/paseo-shell-environment/tests/original-stories.jsonl` | How Paseo's desktop app asked 120 random made-up shells for their variables, recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-diagnostics/src`, `clients/paseo-app/src/daemon/report.rs` | Written in Rust after the report of Paseo's app about itself, with its texts |
@@ -551,6 +553,12 @@ Wormer.
 <https://github.com/mixmark-io/turndown>, and `turndown-plugin-gfm` 1.0.2,
 <https://github.com/mixmark-io/turndown-plugin-gfm>. Both are available under the MIT License, with the same text as
 above, Copyright (c) 2017 Dom Christie.
+
+## Visual Studio Code
+
+Paseo adapted the way to ask a shell for its variables, now in `clients/paseo-shell-environment/src`, from
+`src/vs/platform/shell/node/shellEnv.ts` of <https://github.com/microsoft/vscode>. It is available under the MIT License,
+with the same text as above, Copyright (c) 2015 - present Microsoft Corporation.
 
 ## jsdiff
 

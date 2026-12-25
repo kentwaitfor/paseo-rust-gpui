@@ -4168,6 +4168,7 @@ dependencies = [
 name = "paseo-editors"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "paseo-shell-environment",
  "serde",
  "serde_json",
 ]
@@ -4333,6 +4334,15 @@ dependencies = [
  "paseo-settings-view",
  "paseo-setup",
  "paseo-ui",
+]
+
+[[package]]
+name = "paseo-shell-environment"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

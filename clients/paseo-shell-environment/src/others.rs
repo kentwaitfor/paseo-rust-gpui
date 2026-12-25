@@ -1,9 +1,6 @@
 //! The variables for a program that the app starts. Those that are only for the app itself go.
 
-use std::collections::BTreeMap;
-
-use crate::machine::{Machine, System};
-use crate::path::normalize;
+use crate::{System, Variables};
 
 const OWN: [&str; 5] = [
     "PASEO_NODE_ENV",
@@ -30,12 +27,13 @@ const LISTS: [(&str, Option<char>); 4] = [
     ("GSETTINGS_SCHEMA_DIR", None),
 ];
 
-pub(crate) fn for_others(machine: &Machine<'_>) -> BTreeMap<String, String> {
-    let mut variables = machine.environment.clone();
+/// What another program gets of the app's `own`.
+pub fn for_others(own: &Variables, system: System) -> Variables {
+    let mut variables = own.clone();
     for name in OWN {
         variables.remove(name);
     }
-    if machine.system != System::Linux {
+    if system != System::Linux {
         return variables;
     }
     let desktop = variables.get("CHROME_DESKTOP").map(String::as_str);
@@ -43,8 +41,9 @@ pub(crate) fn for_others(machine: &Machine<'_>) -> BTreeMap<String, String> {
         variables.remove("CHROME_DESKTOP");
     }
     variables.remove("PASEO_DESKTOP_SANDBOX_REASON");
-    let folder = machine.variable("APPDIR");
-    if folder.is_none() && machine.variable("APPIMAGE").is_none() {
+    let set = |name| own.get(name).filter(|value| !value.is_empty());
+    let folder = set("APPDIR");
+    if folder.is_none() && set("APPIMAGE").is_none() {
         return variables;
     }
     for name in OF_APP_IMAGE {
@@ -79,4 +78,30 @@ fn is_in(path: &str, folder: &str) -> bool {
     let path = normalize(path);
     let inside = path.trim_end_matches('/').strip_prefix(folder);
     inside.is_some_and(|inside| inside.is_empty() || inside.starts_with('/'))
+}
+
+/// Without `.`, `..` and slashes that are too many. A slash at the end stays.
+fn normalize(path: &str) -> String {
+    let is_absolute = path.starts_with('/');
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            ".." if is_absolute => {}
+            part => parts.push(part),
+        }
+    }
+    let start = if is_absolute { "/" } else { "" };
+    let end = if path.ends_with('/') && !parts.is_empty() {
+        "/"
+    } else {
+        ""
+    };
+    match format!("{start}{}{end}", parts.join("/")) {
+        empty if empty.is_empty() => ".".into(),
+        path => path,
+    }
 }
