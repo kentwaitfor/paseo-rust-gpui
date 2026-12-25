@@ -54,6 +54,7 @@ const WAYS: &[Way] = if cfg!(target_os = "ios") {
 /// The other ways do nothing yet.
 pub(crate) fn welcome(
     on_direct: Press,
+    on_settings: Press,
     sizing: Sizing,
     bottom: f32,
     window: &Window,
@@ -117,7 +118,7 @@ pub(crate) fn welcome(
                 .gap_3()
                 .children(ways),
         )
-        .child(settings(sizing, theme));
+        .child(settings(sizing, theme).on_click(on_settings));
     div()
         .named(names::WELCOME)
         .size_full()

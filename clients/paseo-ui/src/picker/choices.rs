@@ -3,9 +3,11 @@
 use std::cmp::Ordering;
 
 use gpui::SharedString;
+use paseo_text_match::{Leniency, Score, Search, Text};
 
-use super::matching::{Score, score};
 use crate::icon::Icon;
+use crate::names::Name;
+use crate::shortcut::Shortcut;
 
 /// One thing to pick, which stands for the value `T`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +26,18 @@ pub struct Choice<T> {
     pub also_found_by: Option<SharedString>,
     /// It stays above the others, behind a line.
     pub is_pinned: bool,
+    /// It has a check mark, also if it is not what is picked now.
+    pub is_checked: bool,
+    /// Muted and before the label, such as the number of a pull request.
+    pub prefix: Option<SharedString>,
+    /// Small and muted at the end of its row.
+    pub note: Option<SharedString>,
+    /// The keys that do the same, at the end of its row.
+    pub shortcut: Option<Shortcut>,
+    /// What tests call it, instead of its place in the list.
+    pub name: Option<Name>,
+    /// What a screen reader says instead of the label.
+    pub spoken: Option<SharedString>,
 }
 
 impl<T> Choice<T> {
@@ -38,6 +52,12 @@ impl<T> Choice<T> {
             id: None,
             also_found_by: None,
             is_pinned: false,
+            is_checked: false,
+            prefix: None,
+            note: None,
+            shortcut: None,
+            name: None,
+            spoken: None,
         }
     }
 
@@ -83,14 +103,54 @@ impl<T> Choice<T> {
         self
     }
 
-    fn score(&self, search: &str) -> Option<Score> {
-        let own = || std::iter::once(self.label.as_ref()).chain(self.id.as_deref());
-        score(search, own()).or_else(|| {
-            let description = self.description.as_deref();
-            let more = match &self.also_found_by {
-                Some(text) => score(search, own().chain(description).chain([text.as_ref()])),
-                None => score(search, [description?]),
-            };
+    #[must_use]
+    pub const fn checked(mut self, is_checked: bool) -> Self {
+        self.is_checked = is_checked;
+        self
+    }
+
+    #[must_use]
+    pub fn prefix(mut self, prefix: impl Into<SharedString>) -> Self {
+        self.prefix = Some(prefix.into());
+        self
+    }
+
+    #[must_use]
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    #[must_use]
+    pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
+    #[must_use]
+    pub fn named(mut self, name: Name) -> Self {
+        self.name = Some(name);
+        self
+    }
+
+    #[must_use]
+    pub fn spoken(mut self, spoken: impl Into<SharedString>) -> Self {
+        self.spoken = Some(spoken.into());
+        self
+    }
+
+    fn score(&self, search: &Search) -> Option<Score> {
+        let text = |text: &Option<SharedString>| text.as_deref().map(Text::new);
+        let mut texts = vec![Text::new(&self.label)];
+        texts.extend(text(&self.id));
+        let own = search.score(&texts, Leniency::SCATTERED);
+        own.or_else(|| {
+            let also = text(&self.also_found_by);
+            if also.is_none() {
+                texts.clear();
+            }
+            texts.extend(text(&self.description).into_iter().chain(also));
+            let more = search.score(&texts, Leniency::SCATTERED);
             more.map(Score::behind)
         })
     }
@@ -103,7 +163,7 @@ pub enum Finds {
     BestFirst,
     /// Only labels that contain the text, and they keep their order. Paseo does this for modes.
     InOrder,
-    /// Whoever hears of the search fills the list.
+    /// Whoever hears of [`Searched`](super::Searched) searches, and shows other choices then.
     Elsewhere,
 }
 
@@ -124,8 +184,9 @@ impl Finds {
                 found.map(|(index, _)| index).collect()
             }
             Self::BestFirst => {
+                let search = Search::new(search);
                 let mut found: Vec<_> = choices
-                    .filter_map(|(index, choice)| Some((index, choice, choice.score(search)?)))
+                    .filter_map(|(index, choice)| Some((index, choice, choice.score(&search)?)))
                     .collect();
                 found.sort_by(|(_, one, one_score), (_, two, two_score)| {
                     let pinned = two.is_pinned.cmp(&one.is_pinned);

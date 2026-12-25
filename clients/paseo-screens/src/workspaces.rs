@@ -1,166 +1,41 @@
-//! What the user does with a workspace of the list.
+//! What the page for a new workspace needs of a daemon.
 
-use gpui::prelude::*;
-use gpui::{ClipboardItem, Context, Window};
-use paseo_ui::rename::Rename;
-use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Action, WorkspaceKey};
-use paseo_workspaces_view::names;
+use gpui::{App, Task};
+use paseo_client::Failure;
+use paseo_client::checkouts::Git;
+use paseo_client::checkouts::branches::BranchDetail;
+use paseo_client::creation::NewWorkspace;
+use paseo_client::references::Found;
+use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
+use paseo_ui::icon::Icon;
 
-use crate::daemon::Answer;
-use crate::screens::Screens;
+use crate::daemon::{Answer, Hear};
 
-/// What a daemon does with its workspaces. What comes of it is in the directory.
-pub trait ChangesWorkspaces {
-    /// Says which title it has then.
-    fn rename_workspace(&self, workspace: &str, title: String) -> Answer<Option<String>>;
-    fn pin_workspace(&self, workspace: &str, is_pinned: bool) -> Answer<()>;
-    fn mark_workspace_read(&self, workspace: &str) -> Answer<()>;
-    fn mark_workspace_unread(&self, workspace: &str) -> Answer<()>;
+pub trait Workspaces {
+    /// Makes a workspace, perhaps with its first agent, whose ID it tells. `ready` gets the
+    /// workspace as soon as it is there, which can be long before the agent is.
+    fn make_workspace(
+        &self,
+        new: NewWorkspace,
+        ready: Hear<CreationSnapshotWorkspace>,
+        cx: &mut App,
+    ) -> Task<Result<Option<String>, Failure>>;
+    /// Tells how a folder is checked out, now and after each change, until the task is dropped.
+    /// `None` without Git.
+    fn follow_git(&self, folder: &str, hear: Hear<Option<Git>>, cx: &mut App) -> Task<()>;
+    /// The branches in the repository of a folder that fit a text.
+    fn list_branches(&self, folder: &str, text: &str) -> Answer<Vec<BranchDetail>>;
+    /// The change requests there that fit a text.
+    fn search_changes(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
+    /// All worktrees of the repository, whoever made them.
+    fn list_worktrees(&self, folder: &str) -> Answer<Vec<CheckoutWorktree>>;
 }
 
-impl Screens {
-    pub(crate) fn act_on(
-        &mut self,
-        key: &WorkspaceKey,
-        action: Action,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match action {
-            Action::CopyPath => self.copy_path(key, cx),
-            Action::CopyBranch => {
-                let branch = self.list.read(cx).workspace(key);
-                if let Some(branch) = branch.and_then(|own| own.branch.clone()) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(branch));
-                    toast::show_in_sidebar(Toast::copied(Some("Branch name copied")), cx);
-                }
-            }
-            Action::Rename => self.ask_for_title(key, window, cx),
-            Action::Pin | Action::Unpin => self.pin(key, action == Action::Pin, cx),
-            Action::MarkRead => {
-                let done = self.daemon.mark_workspace_read(&key.id);
-                Self::say_if_refused(done, cx);
-            }
-            Action::MarkUnread => self.mark_unread(key, window, cx),
-            Action::OpenFolder => self.open_folder_of(key, cx),
-            Action::Select => self.start_selecting(key, window, cx),
-            Action::Archive => self.archive(key, window, cx),
-        }
-    }
-
-    fn copy_path(&self, key: &WorkspaceKey, cx: &mut Context<Self>) {
-        let own = self.list.read(cx).workspace(key);
-        let toast = match own.and_then(|own| own.folder.clone()) {
-            Some(folder) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(folder));
-                // As the original says it: "Copied Path copied".
-                Toast::copied(Some("Path copied"))
-            }
-            None => Toast::error(format!(
-                "Workspace directory is missing for workspace {}",
-                key.id
-            )),
-        };
-        toast::show_in_sidebar(toast, cx);
-    }
-
-    fn say_if_refused(done: Answer<()>, cx: &Context<Self>) {
-        cx.spawn(async move |_, cx| {
-            if let Err(why) = done.await {
-                cx.update(|cx| toast::show_in_sidebar(Toast::error(why.to_string()), cx));
-            }
-        })
-        .detach();
-    }
-
-    /// One after the other, or two presses could end the wrong way round.
-    fn pin(&mut self, key: &WorkspaceKey, is_pinned: bool, cx: &Context<Self>) {
-        if !self.pinning.insert(key.clone()) {
-            return;
-        }
-        let (done, key) = (self.daemon.pin_workspace(&key.id, is_pinned), key.clone());
-        cx.spawn(async move |screens, cx| {
-            let done = done.await;
-            let _ = screens.update(cx, |screens, cx| {
-                screens.pinning.remove(&key);
-                if let Err(why) = done {
-                    toast::show_in_sidebar(Toast::error(why.to_string()), cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// The user does not look at it any more then, until they do something in it. Otherwise they
-    /// would have seen it at once.
-    fn mark_unread(&mut self, key: &WorkspaceKey, window: &Window, cx: &Context<Self>) {
-        let is_open = self.selected.as_ref() == Some(key);
-        if is_open {
-            self.attention.look_away();
-        }
-        let done = self.daemon.mark_workspace_unread(&key.id);
-        cx.spawn_in(window, async move |screens, cx| {
-            if let Err(why) = done.await {
-                let _ = screens.update(cx, |screens, cx| {
-                    if is_open {
-                        screens.attention.undo_look_away();
-                    }
-                    toast::show_in_sidebar(Toast::error(why.to_string()), cx);
-                });
-            }
-        })
-        .detach();
-    }
-
-    /// In a sheet, where there is no room in the list.
-    fn ask_for_title(&self, key: &WorkspaceKey, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(own) = self.list.read(cx).workspace(key) else {
-            return;
-        };
-        let now = own.own_title().to_owned();
-        let (daemon, id) = (self.daemon.clone(), key.id.clone());
-        let save = move |title: String, cx: &mut gpui::App| {
-            let saved = daemon.rename_workspace(&id, title);
-            cx.spawn(async move |_| saved.await.map(drop).map_err(|why| why.to_string()))
-        };
-        let name = names::rename_sheet(key);
-        let sheet = cx.new(|cx| {
-            let save = Box::new(save);
-            Rename::new(
-                name.clone(),
-                "Rename workspace",
-                now,
-                usize::MAX,
-                save,
-                window,
-                cx,
-            )
-        });
-        // Without the shell there is no list to choose this from.
-        let _ = self
-            .shell
-            .update(cx, |shell, cx| shell.open_sheet(name, sheet, window, cx));
-    }
-
-    /// The user wrote a title in the list.
-    pub(crate) fn rename(&self, key: &WorkspaceKey, title: String, cx: &Context<Self>) {
-        let (saved, key) = (self.daemon.rename_workspace(&key.id, title), key.clone());
-        cx.spawn(async move |screens, cx| {
-            let saved = saved.await;
-            let _ = screens.update(cx, |screens, cx| {
-                let title = match saved {
-                    Ok(title) => Some(title),
-                    Err(why) => {
-                        toast::show_in_sidebar(Toast::error(why.to_string()), cx);
-                        None
-                    }
-                };
-                screens
-                    .list
-                    .update(cx, |list, cx| list.renamed(&key, title, cx));
-            });
-        })
-        .detach();
-    }
+/// By what the user tells a daemon from others.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Machine {
+    pub label: String,
+    pub icon: Option<Icon>,
+    /// Where it is, such as `127.0.0.1:6869`.
+    pub address: Option<String>,
 }

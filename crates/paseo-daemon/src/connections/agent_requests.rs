@@ -37,8 +37,8 @@ use paseo_protocol::{
     CancelAgentResponseMessage, CancelAgentResponseMessagePayload, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
     ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
-    CreateAgentRequestMessage, CreationSnapshot, CreationSnapshotKind, CreationSnapshotPhase,
-    FetchAgentHistoryRequestMessage, FetchAgentHistoryResponseMessage,
+    CreateAgentRequestMessage, CreateAgentWorktreeTarget, CreationSnapshot, CreationSnapshotKind,
+    CreationSnapshotPhase, FetchAgentHistoryRequestMessage, FetchAgentHistoryResponseMessage,
     FetchAgentHistoryResponseMessagePayload, FetchAgentRequestMessage, FetchAgentResponseMessage,
     FetchAgentResponseMessagePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageFilter,
     FetchAgentsRequestMessageOrder, FetchAgentsRequestMessageSortItemKey,
@@ -48,8 +48,9 @@ use paseo_protocol::{
     SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
     WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
     WaitForFinishResponseMessagePayloadStatus, WorkspaceCreateRequest,
-    WorkspaceCreateRequestSource, WorkspaceCreateResponse, WorkspaceCreateResponsePayload,
-    WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
+    WorkspaceCreateRequestSource, WorkspaceCreateRequestSourceWorktree,
+    WorkspaceCreateRequestSourceWorktreeAction as WorktreeAction, WorkspaceCreateResponse,
+    WorkspaceCreateResponsePayload, WorkspaceCreationUpdate, WorkspaceCreationUpdatePayload,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -58,9 +59,11 @@ use uuid::Uuid;
 use super::creations::{FirstMessage, Location, NewAgent, NewWorkspace, Order, Said};
 use super::describe_agent;
 use super::naming::{self, Namer};
+use super::new_worktrees::Wish;
 use super::order::{self, Basis, By, CursorError, Rank, Sorting, Way, Window};
 use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
+use super::retiring::Retiring;
 use super::server_info::status;
 use super::setup_requests::NeedsNewer;
 use super::{Daemon, describe_agent as describe, setup_requests};
@@ -414,14 +417,10 @@ fn wanted(daemon: &Daemon, filter: &FetchAgentsRequestMessageFilter, agent: &Age
 
 /// Names what a new agent needs and the daemon does not have yet.
 fn check_agent(request: &AgentCreateRequest) -> Result<(), Missing> {
-    first_missing(&[
-        (request.worktree.is_some(), "make a worktree for an agent"),
-        (
-            request.env.as_ref().is_some_and(|env| !env.is_empty()),
-            "set variables for an agent",
-        ),
-        (request.auto_archive == Some(true), "archive agents"),
-    ])
+    first_missing(&[(
+        request.env.as_ref().is_some_and(|env| !env.is_empty()),
+        "set variables for an agent",
+    )])
 }
 
 pub async fn create(
@@ -435,13 +434,17 @@ pub async fn create(
     let key = request.idempotency_key.clone();
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
-    let agent = new_agent(request);
+    let agent = new_agent(daemon, request, outbox);
+    let prepare = agent
+        .worktree
+        .as_ref()
+        .map(|_| setup_requests::later(daemon));
     let order = Order {
         key: key.unwrap_or_else(|| request_id.clone()),
         request: asked,
         workspace: None,
         namer: namer(daemon, outbox, &agent),
-        prepare: None,
+        prepare,
         agent: Some(agent),
     };
     let tell = |snapshot: CreationSnapshot| -> BoxFuture<'_, ()> {
@@ -549,13 +552,17 @@ async fn create_and_describe(
     let mut asked = serde_json::to_value(&request).unwrap_or_default();
     forget_the_try(&mut asked);
     let again = key.is_some();
-    let agent = new_agent(request);
+    let agent = new_agent(daemon, request, outbox);
+    let prepare = agent
+        .worktree
+        .as_ref()
+        .map(|_| setup_requests::later(daemon));
     let order = Order {
         key: key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         request: asked,
         workspace: None,
         namer: namer(daemon, outbox, &agent),
-        prepare: None,
+        prepare,
         agent: Some(agent),
     };
     let nobody = |_: CreationSnapshot| -> BoxFuture<'_, ()> { Box::pin(async {}) };
@@ -596,7 +603,15 @@ const INTERNAL_WORKSPACE: &str =
     "Public internal workspaces were removed; use background workspace creation.";
 const BACKGROUND_OF_AGENT: &str = "Configure background on the workspace, not its initial agent.";
 
-fn new_agent(request: AgentCreateRequest) -> NewAgent {
+fn new_agent(daemon: &Arc<Daemon>, request: AgentCreateRequest, outbox: &Outbox) -> NewAgent {
+    let folder = request.config.cwd.clone();
+    let worktree = request.worktree.map(|target| worktree(folder, target));
+    let (worktree, unknown) = match worktree.transpose() {
+        Ok(worktree) => (worktree, None),
+        Err(unknown) => (None, Some(unknown)),
+    };
+    let leaves = request.auto_archive == Some(true);
+    let retiring = leaves || worktree.is_some();
     let config = request.config;
     let text = request.initial_prompt.unwrap_or_default().trim().to_owned();
     let named = config.title.flatten().map(|title| title.trim().to_owned());
@@ -606,7 +621,9 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
     let refused = if request.git.is_some() || request.worktree_name.is_some() {
         Some(OLD_PLACEMENT)
     } else {
-        (request.internal == Some(true)).then_some(INTERNAL)
+        (request.internal == Some(true))
+            .then_some(INTERNAL)
+            .or(unknown)
     };
     NewAgent {
         refused,
@@ -647,7 +664,40 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
                 .output_schema
                 .and_then(|form| serde_json::to_value(form).ok()),
         }),
+        worktree,
+        retiring: retiring.then(|| Retiring::new(daemon, outbox, leaves)),
     }
+}
+
+/// What a client wants in the worktree of a new agent.
+fn worktree(folder: String, target: CreateAgentWorktreeTarget) -> Result<Box<Wish>, &'static str> {
+    let mut source = WorkspaceCreateRequestSourceWorktree {
+        kind: Default::default(),
+        cwd: Some(folder),
+        project_id: None,
+        action: None,
+        ref_name: None,
+        base_branch: None,
+        branch_name: None,
+        checkout_source: None,
+        github_pr_number: None,
+        worktree_slug: None,
+    };
+    match target {
+        CreateAgentWorktreeTarget::BranchOff(target) => {
+            source.action = Some(WorktreeAction::BranchOff);
+            source.worktree_slug = Some(target.new_branch);
+            source.ref_name = target.base;
+        }
+        CreateAgentWorktreeTarget::CheckoutBranch(target) => {
+            source.action = Some(WorktreeAction::Checkout);
+            source.ref_name = Some(target.branch);
+        }
+        CreateAgentWorktreeTarget::CheckoutPr(target) => {
+            source.github_pr_number = Some(target.pr_number);
+        }
+    }
+    super::requests::worktree(source).map(Box::new)
 }
 
 /// The protocol and the daemon have the same form for them.
@@ -708,6 +758,12 @@ fn words(
             .filter_map(|one| serde_json::to_value(one).ok())
             .collect(),
     }
+}
+
+/// What a client says about the first message of a new workspace.
+pub fn first_words(text: Option<String>, attachments: Option<Vec<AgentAttachment>>) -> Words {
+    let text = text.unwrap_or_default().trim().to_owned();
+    words(text, None, attachments)
 }
 
 /// What a message that waits has besides its text.
@@ -773,11 +829,10 @@ pub async fn create_workspace(
         }
     };
     let is_new = matches!(place, Location::NewWorktree(_));
-    let agent = agent.map(new_agent);
-    let first = request.first_agent_context.map(|first| {
-        let text = first.prompt.unwrap_or_default().trim().to_owned();
-        words(text, None, first.attachments)
-    });
+    let agent = agent.map(|agent| new_agent(daemon, agent, outbox));
+    let first = request
+        .first_agent_context
+        .map(|first| first_words(first.prompt, first.attachments));
     let prompt = match &agent {
         Some(agent) => agent
             .message
@@ -788,8 +843,9 @@ pub async fn create_workspace(
     let named = request.title.map(|title| title.trim().to_owned());
     let title = named.filter(|title| !title.is_empty());
     let namer = match (&title, &agent, &first) {
-        // The user's own title stays.
-        (Some(_), ..) | (_, None, None) => None,
+        (_, None, None) => None,
+        // The user's own title stays, and there is no new branch.
+        (Some(_), ..) if !is_new => None,
         (_, Some(agent), _) => namer(daemon, outbox, agent),
         (_, None, Some(first)) => Some(naming::after(daemon, on_screen(outbox), first, None)),
     };

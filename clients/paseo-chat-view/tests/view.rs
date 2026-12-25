@@ -1,22 +1,32 @@
 //! The chat, used without a window.
 
 mod sample;
+#[path = "view/senders.rs"]
+mod senders;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Size, point, px, size,
+    Bounds, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
-use paseo_chat_view::{ChatEvent, ChatView, Feed, names};
+use paseo_attachments_view::names as attachments;
+use paseo_chat_view::{ChatEvent, ChatView, Feed, ForkWish, Known, TurnEnd, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
 use paseo_client::chats::Load;
+use paseo_client::creation::Boundary;
+use paseo_protocol::AgentRewindMode;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
-use sample::{at, call, change, feed, notes, prompt, read, reply, shell, thought, turns, working};
+use sample::{
+    album, at, attached, call, change, feed, file, notes, own_picture, prompt, read, reply, shell,
+    thought, turns, working,
+};
 use serde_json::json;
 
 const DESKTOP: Size<Pixels> = size(px(900.), px(700.));
@@ -29,20 +39,50 @@ struct Chat {
     asked: Rc<Cell<usize>>,
     /// That it wanted to show.
     files: Rc<RefCell<Vec<String>>>,
+    ends: Rc<Cell<usize>>,
 }
 
 impl Chat {
     fn open(size: Size<Pixels>, feed: Feed) -> Self {
+        Self::open_as(size, feed, |view| view)
+    }
+
+    fn open_as(size: Size<Pixels>, feed: Feed, made: fn(ChatView) -> ChatView) -> Self {
         let asked = Rc::new(Cell::new(0));
         let files = Rc::<RefCell<Vec<String>>>::default();
+        let ends = Rc::new(Cell::new(0));
         let mut entity = None;
         let mut driver = Driver::open(size, Preference::Auto, |_, cx| {
-            let view = ChatView::new(feed, |_| at(100_000), cx);
+            let view = made(ChatView::new(feed, album(cx), |_| at(100_000), cx));
             let (asked, wanted) = (asked.clone(), files.clone());
+            let ends = ends.clone();
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
+                ChatEvent::LoadEnd => ends.set(ends.get() + 1),
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
-                ChatEvent::Answer { .. } => {}
+                ChatEvent::OpenAgent(sender) => wanted.borrow_mut().push(sender.id.clone()),
+                ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
+                ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
+                ChatEvent::Answer { .. }
+                | ChatEvent::Search { .. }
+                | ChatEvent::ListPrompts(_)
+                | ChatEvent::Jump(_) => {}
+                ChatEvent::Rewind { message, mode, .. } => {
+                    wanted.borrow_mut().push(format!("{mode:?} {message}"));
+                }
+                ChatEvent::Fork(ForkWish {
+                    turn,
+                    boundary,
+                    target,
+                }) => {
+                    let place = match boundary {
+                        Boundary::Now => "now".into(),
+                        Boundary::Row(at) => format!("row {}", at.seq),
+                        Boundary::Message(id) => id.clone(),
+                    };
+                    let wish = format!("{turn:?} at {place} in a {target:?}");
+                    wanted.borrow_mut().push(wish);
+                }
             })
             .detach();
             entity = Some(cx.entity());
@@ -56,6 +96,7 @@ impl Chat {
             view,
             asked,
             files,
+            ends,
         }
     }
 
@@ -145,8 +186,45 @@ fn it_opens_at_the_end_and_stays_there() {
 }
 
 #[test]
+fn the_newest_messages_are_loaded_before_it_goes_to_the_end() {
+    let behind = change(&feed(turns(1..9)), |open| open.has_newer = true);
+    let mut chat = Chat::open(DESKTOP, behind.clone());
+    chat.scroll(400.);
+    let before = chat.place(&question(6));
+    chat.driver.click(&names::TO_END);
+    chat.settle();
+    assert_eq!(chat.ends.get(), 1);
+    assert_eq!(chat.place(&question(6)), before, "it waits");
+
+    chat.show(change(&behind, |open| {
+        open.newest = Load::Failed(Failure::TimedOut("Too late".into()));
+        open.ended_returns = 1;
+    }));
+    assert_eq!(chat.place(&question(6)), before);
+    chat.driver.click(&names::TO_END);
+    assert_eq!(chat.ends.get(), 2);
+    let whole = feed(turns(1..12));
+    chat.show(change(&whole, |open| open.ended_returns = 2));
+    assert!(chat.place(&answer(11)).bottom() < px(700.));
+}
+
+#[test]
+fn what_floats_over_the_end_hides_nothing() {
+    let mut plain = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut below = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
+    let end = |chat: &mut Chat| chat.place(&answer(8)).bottom();
+    // The footer of the turn has room for the rest below it, as in Paseo.
+    assert_eq!(end(&mut plain) - end(&mut below), px(30.));
+    let button = |chat: &mut Chat| {
+        chat.scroll(400.);
+        chat.place(&names::TO_END).top()
+    };
+    assert_eq!(button(&mut plain) - button(&mut below), px(36.));
+}
+
+#[test]
 fn who_reads_above_is_not_moved_by_what_comes_in() {
-    let mut chat = Chat::open(DESKTOP, feed(turns(1..9)));
+    let mut chat = Chat::open_as(DESKTOP, feed(turns(1..9)), ChatView::below_a_bar);
     chat.scroll(400.);
     let before = chat.place(&question(6));
     chat.show(feed(turns(1..10)));
@@ -155,7 +233,7 @@ fn who_reads_above_is_not_moved_by_what_comes_in() {
     let button = chat.place(&names::TO_END);
     assert_eq!(
         button,
-        Bounds::new(point(px(426.), px(636.)), size(px(48.), px(48.)))
+        Bounds::new(point(px(426.), px(600.)), size(px(48.), px(48.)))
     );
     chat.driver.click(&names::TO_END);
     chat.settle();
@@ -267,6 +345,133 @@ fn the_mouse_shows_when_a_turn_ended() {
 }
 
 #[test]
+fn a_turn_tells_what_the_provider_counted() {
+    let stats = |turn| names::turn_stats(turn);
+    let mut rows = turns(1..3);
+    rows[1].metrics = serde_json::from_value(json!([
+        { "label": "Tokens", "value": "1,234" },
+        { "label": "Cache", "value": "91%", "tone": "ok" },
+    ]))
+    .expect("metrics");
+    let mut chat = Chat::open(DESKTOP, feed(rows));
+    let heard = chat.driver.heard(&stats("row-3")).expect("a button");
+    assert_eq!(heard.label.as_deref(), Some("Turn stats"));
+    assert!(!chat.has(&stats("row-5")));
+
+    let button = chat.place(&stats("row-3"));
+    let fork = chat.place(&names::fork("row-3"));
+    assert_eq!(button.size, fork.size);
+    assert_eq!(button.left() - fork.right(), px(8.));
+    chat.driver.hover(&stats("row-3"));
+    let details = chat.place(&names::TURN_STATS);
+    assert_eq!(details.left(), button.left());
+    assert_eq!(button.top() - details.bottom(), px(8.));
+    assert_eq!(details.size.width, px(220.));
+}
+
+#[test]
+fn the_agent_goes_back_to_an_earlier_message() {
+    let button = names::rewind("row-2");
+    let mut own = feed(turns(1..3));
+    let mut chat = Chat::open(DESKTOP, own.clone());
+    assert!(!chat.has(&button));
+
+    own.rewinds = Rc::from([AgentRewindMode::Conversation, AgentRewindMode::Both]);
+    chat.show(own);
+    // Between the time and the button that copies.
+    let place = chat.place(&button);
+    assert_eq!(place.size, size(px(24.), px(24.)));
+    let time = chat.place(&names::prompt_time("row-2"));
+    let copy = chat.place(&names::copy_prompt("row-2"));
+    assert_eq!(place.left() - time.right(), px(8.));
+    assert_eq!(copy.left() - place.right(), px(8.));
+
+    chat.driver.click(&button);
+    let menu = chat.place(&names::REWIND_MENU);
+    // Paseo does not count the line around the menu.
+    assert_eq!(
+        (menu.right(), menu.top() - place.bottom()),
+        (place.right() + px(2.), px(4.))
+    );
+    assert!(!chat.has(&names::REWIND_FILES));
+    chat.driver.click(&names::REWIND_BOTH);
+    assert_eq!(chat.files.take(), ["Both message-2"]);
+
+    // It stays until the daemon is done, and nothing else can be asked for meanwhile.
+    chat.driver.press("escape");
+    chat.driver.click(&names::REWIND_CONVERSATION);
+    chat.driver.click(&names::REWIND_BOTH);
+    assert!(chat.files.take().is_empty());
+    assert!(chat.has(&names::REWIND_MENU));
+    let view = chat.view.clone();
+    chat.driver
+        .update(|window, cx| view.update(cx, |view, cx| view.rewound(window, cx)));
+    chat.settle();
+    assert!(!chat.has(&names::REWIND_MENU));
+    chat.driver.click(&button);
+    assert!(chat.has(&names::REWIND_MENU));
+}
+
+#[test]
+fn a_chat_can_be_forked_after_each_turn() {
+    let button = names::fork("row-3");
+    let mut chat = Chat::open(DESKTOP, feed(turns(1..3)));
+    // Between the button that copies and the time.
+    let place = chat.place(&button);
+    assert_eq!(place.size, size(px(22.), px(22.)));
+    let copy = chat.place(&names::copy_turn("row-3"));
+    assert_eq!(place.left() - copy.right(), px(8.));
+    assert_eq!(
+        chat.place(&names::turn_time("row-3")).left() - place.right(),
+        px(8.)
+    );
+
+    chat.driver.click(&button);
+    let menu = chat.place(&names::FORK_MENU);
+    assert_eq!(
+        (menu.left(), menu.top() - place.bottom()),
+        (place.left(), px(4.))
+    );
+    chat.driver.click(&names::FORK_IN_TAB);
+    assert_eq!(chat.files.take(), [r#"Row("row-3") at row 3 in a Tab"#]);
+
+    // It stays until the new chat is there.
+    chat.driver.press("escape");
+    chat.driver.click(&names::FORK_IN_TAB);
+    chat.driver.click(&names::FORK_IN_WORKSPACE);
+    assert!(chat.files.take().is_empty());
+    assert!(chat.has(&names::FORK_MENU));
+    let view = chat.view.clone();
+    chat.driver.update(|window, cx| {
+        let turn = TurnEnd::Row("row-3".into());
+        view.update(cx, |view, cx| view.forked(&turn, window, cx));
+    });
+    chat.settle();
+    assert!(!chat.has(&names::FORK_MENU));
+    chat.driver.click(&names::fork("row-5"));
+    chat.driver.click(&names::FORK_IN_WORKSPACE);
+    assert_eq!(
+        chat.files.take(),
+        [r#"Row("row-5") at row 5 in a Workspace"#]
+    );
+    assert!(chat.has(&names::FORK_MENU));
+}
+
+#[test]
+fn the_menu_goes_with_the_turn_that_ran() {
+    let own = feed(turns(1..3));
+    let runs = working(own.clone(), 2, Duration::ZERO);
+    let mut chat = Chat::open(DESKTOP, runs.clone());
+    chat.driver.click(&names::FORK_RUNNING);
+    chat.driver.click(&names::FORK_IN_TAB);
+    assert_eq!(chat.files.take(), ["Running at now in a Tab"]);
+    chat.show(own);
+    assert!(!chat.has(&names::FORK_RUNNING) && !chat.has(&names::FORK_MENU));
+    chat.show(runs);
+    assert!(chat.has(&names::FORK_RUNNING) && !chat.has(&names::FORK_MENU));
+}
+
+#[test]
 fn copying_puts_the_text_on_the_clipboard() {
     let mut chat = Chat::open(DESKTOP, feed(turns(1..2)));
     let question = chat.place(&question(1)).center();
@@ -277,6 +482,77 @@ fn copying_puts_the_text_on_the_clipboard() {
         copied.and_then(|item| item.text()).as_deref(),
         Some("Question 1")
     );
+}
+
+/// Selects with the mouse, and copies that.
+fn select(chat: &mut Chat, from: Point<Pixels>, to: Point<Pixels>, click_count: usize) -> String {
+    let button = MouseButton::Left;
+    let events = [
+        PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: from,
+            click_count,
+            ..MouseDownEvent::default()
+        }),
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(button),
+            ..MouseMoveEvent::default()
+        }),
+        PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: to,
+            click_count,
+            ..MouseUpEvent::default()
+        }),
+    ];
+    for event in events {
+        chat.driver.update(|window, cx| {
+            window.dispatch_event(event, cx);
+        });
+    }
+    chat.driver.press("secondary-c");
+    let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
+    copied.and_then(|item| item.text()).unwrap_or_default()
+}
+
+#[test]
+fn a_selection_goes_from_a_prompt_into_a_reply() {
+    let rows = [
+        prompt(2, 1, "One  two\n\n  three"),
+        reply(3, 1, "Some *slanted* text"),
+        prompt(4, 2, "More"),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows.into()));
+    // The bubble has 16 around its text, and a line takes 21.
+    let first = chat.place(&question(1));
+    let line = |row: Bounds<Pixels>, at: f32| point(row.left(), row.top() + px(16. + 21. * at));
+    let (start, last) = (line(first, 0.5), line(first, 2.5));
+    assert_eq!(select(&mut chat, start, start, 3), "One  two\n");
+    assert_eq!(select(&mut chat, last, last, 3), "  three");
+    let answer = chat.place(&answer(1));
+    let end = point(answer.right(), answer.center().y);
+    assert_eq!(
+        select(&mut chat, start, end, 1),
+        "One  two\n\n  three\nSome slanted text"
+    );
+    assert_eq!(select(&mut chat, end, end, 3), "Some _slanted_ text");
+    let more = line(chat.place(&question(2)), 0.5);
+    let after = point(answer.right(), more.y);
+    assert_eq!(
+        select(&mut chat, end, after, 3),
+        "Some slanted text\n\nMore"
+    );
+}
+
+#[test]
+fn what_an_agent_thought_can_be_copied() {
+    let mut chat = Chat::open(DESKTOP, running([thought(19, 9, "Let me think.")]));
+    let own = row_name(names::call, 19);
+    chat.driver.click(&names::toggle(&own));
+    chat.settle();
+    let place = chat.place(&names::details(&own)).center();
+    assert_eq!(select(&mut chat, place, place, 3), "Let me think.");
 }
 
 #[test]
@@ -380,6 +656,99 @@ fn an_open_call_stays_open_when_it_becomes_a_group() {
     assert!(chat.has(&names::details(&call)));
 }
 
+/// Pictures come one after another, so what moves has time for it.
+fn arrive(chat: &mut Chat) {
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+    }
+}
+
+#[test]
+fn a_phone_shows_calls_in_sheets() {
+    let first = shell(19, 9, "ls", "a");
+    let calls = [first.clone(), shell(20, 9, "pwd", "b")];
+    let mut chat = Chat::open(PHONE, running(calls.clone()));
+    let group = row_name(names::group, 19);
+    let line = chat.place(&names::toggle(&group));
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    assert_eq!(chat.place(&names::toggle(&group)), line, "it stays closed");
+    // Paseo's sheet covers 60 % of the window at first.
+    assert_eq!(chat.place(&names::GROUP_SHEET).top(), px(280.));
+    let inner = row_name(names::call, 20);
+    let place = chat.place(&inner);
+    assert_eq!((place.left(), place.size.width), (px(0.), px(390.)));
+    let between = place.top() - chat.place(&row_name(names::call, 19)).top();
+    assert_eq!(between, px(36.));
+
+    chat.driver.click(&names::toggle(&inner));
+    arrive(&mut chat);
+    assert_eq!(chat.place(&names::CALL_SHEET).top(), px(280.));
+    assert!(chat.has(&names::details(&names::CALL_SHEET)));
+    assert!(!chat.has(&names::details(&inner)), "nothing opens in it");
+    chat.driver.click(&names::CALL_SHEET_CLOSE);
+    arrive(&mut chat);
+    assert!(!chat.has(&names::CALL_SHEET));
+    assert!(chat.has(&names::GROUP_SHEET), "the group is still there");
+    chat.driver.press("escape");
+    arrive(&mut chat);
+    assert!(!chat.has(&names::GROUP_SHEET));
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    assert!(chat.has(&names::GROUP_SHEET), "it opens again");
+}
+
+#[test]
+fn a_call_in_a_sheet_stays_as_it_was() {
+    let mut chat = Chat::open(PHONE, running([shell(19, 9, "ls", "a")]));
+    let own = row_name(names::call, 19);
+    chat.driver.click(&names::toggle(&own));
+    arrive(&mut chat);
+    let details = names::details(&names::CALL_SHEET);
+    let before = chat.place(&details);
+    // More comes, and then the turn folds.
+    let output = "A line of the output.\n".repeat(30);
+    chat.show(running([shell(19, 9, "ls", &output)]));
+    assert_eq!(chat.place(&details), before);
+    chat.show(feed(turns(1..9)));
+    assert_eq!(chat.place(&details), before);
+}
+
+#[test]
+fn the_sheet_of_a_group_goes_to_its_last_call() {
+    let calls = |count: i64| (0..count).map(|at| shell(19 + at, 9, "ls", "a"));
+    let mut chat = Chat::open(PHONE, running(calls(20)));
+    let group = row_name(names::group, 19);
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    let end = chat.place(&names::GROUP_SHEET).bottom();
+    assert_eq!(end, px(700.));
+    let below = |chat: &mut Chat, at| end - chat.place(&row_name(names::call, at)).bottom();
+    assert_eq!(below(&mut chat, 38), px(24.));
+    chat.show(running(calls(21)));
+    arrive(&mut chat);
+    assert_eq!(below(&mut chat, 39), px(24.));
+}
+
+#[test]
+fn a_group_is_a_sheet_only_while_the_window_is_narrow() {
+    let calls = [shell(19, 9, "ls", "a"), shell(20, 9, "pwd", "b")];
+    let mut chat = Chat::open(PHONE, running(calls));
+    chat.driver
+        .click(&names::toggle(&row_name(names::group, 19)));
+    arrive(&mut chat);
+    chat.driver.resize(DESKTOP);
+    arrive(&mut chat);
+    assert!(!chat.has(&names::GROUP_SHEET));
+    assert!(
+        chat.has(&row_name(names::call, 20)),
+        "it is open in the chat"
+    );
+    chat.driver.resize(PHONE);
+    arrive(&mut chat);
+    assert!(chat.has(&names::GROUP_SHEET));
+}
+
 fn done(calls: [Row; 2]) -> Feed {
     let mut rows = turns(1..2);
     rows.push(prompt(4, 2, "Do it."));
@@ -469,4 +838,246 @@ fn notes_stand_between_the_messages() {
     chat.driver.click(&row_name(names::switch_toggle, 25));
     chat.settle();
     assert!(chat.has(&details));
+}
+
+#[test]
+fn a_growing_reply_comes_bit_by_bit_and_pushes_what_is_below() {
+    let short = "One line.";
+    let long = "One line.\n\nAnother one.\n\nAnd one more.\n\nAnd the last.";
+    let live = |text: &str| {
+        let mut feed = working(feed(turns(1..9)), 9, RUNS);
+        let open = Arc::make_mut(&mut feed.open);
+        open.chat.rows.live = vec![prompt(18, 9, "Do it.").into(), reply(19, 9, text).into()];
+        feed
+    };
+    let mut chat = Chat::open(DESKTOP, live(short));
+    let height = |chat: &mut Chat| chat.place(&names::reply("row-19")).size.height;
+    let first = height(&mut chat);
+    chat.show(live(long));
+    let some = height(&mut chat);
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+    }
+    let all = height(&mut chat);
+    assert!(first <= some && some < all, "{first:?} {some:?} {all:?}");
+    let working = chat.place(&names::WORKING);
+    assert!(working.bottom() <= px(700.), "it stays at the end");
+}
+
+#[test]
+fn a_very_long_reply_says_that_it_was_capped() {
+    let long = "word ".repeat(7_000);
+    let mut chat = Chat::open(DESKTOP, feed(vec![prompt(2, 1, "Go"), reply(3, 1, &long)]));
+    assert!(chat.has(&names::capped("row-3")));
+}
+
+fn click_at(chat: &mut Chat, position: Point<Pixels>) {
+    let (button, click_count) = (MouseButton::Left, 1);
+    let down = MouseDownEvent {
+        button,
+        position,
+        click_count,
+        ..MouseDownEvent::default()
+    };
+    let up = MouseUpEvent {
+        button,
+        position,
+        click_count,
+        ..MouseUpEvent::default()
+    };
+    chat.driver.move_mouse(position);
+    chat.driver.update(|window, cx| {
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    });
+    chat.driver.update(|window, cx| {
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    });
+}
+
+#[test]
+fn links_open_pages_and_files() {
+    let text = "[page](https://example.com/a) [file](src/main.rs)";
+    let mut own = feed(vec![prompt(2, 1, "Go"), reply(3, 1, text)]);
+    let folder = Some("/work".into());
+    own.known = Arc::new(Known {
+        folder,
+        ..Known::default()
+    });
+    let mut chat = Chat::open(DESKTOP, own);
+    let reply = chat.place(&names::reply("row-3"));
+    for x in (0..200).step_by(4) {
+        let place = point(reply.left() + px(x as f32), reply.top() + px(22.));
+        click_at(&mut chat, place);
+    }
+    let mut files = chat.files.borrow().clone();
+    files.dedup();
+    assert_eq!(files, ["https://example.com/a", "/work/src/main.rs"]);
+}
+
+#[test]
+fn a_selection_goes_across_replies() {
+    let rows = [
+        prompt(2, 1, "Go"),
+        reply(3, 1, "First **one**."),
+        prompt(4, 2, "Go on"),
+        reply(5, 2, "Second one."),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows.into()));
+    let first = chat.place(&names::reply("row-3"));
+    let second = chat.place(&names::reply("row-5"));
+    let start = point(first.left() + px(1.), first.center().y);
+    let end = point(second.right() - px(1.), second.center().y);
+    let left = Some(MouseButton::Left);
+    chat.driver.update(|window, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: start,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    });
+    for position in [second.origin, end] {
+        chat.driver.update(|window, cx| {
+            let to = MouseMoveEvent {
+                position,
+                pressed_button: left,
+                ..MouseMoveEvent::default()
+            };
+            window.dispatch_event(PlatformInput::MouseMove(to), cx);
+        });
+        chat.settle();
+    }
+    chat.driver.press("secondary-c");
+    let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
+    let copied = copied.and_then(|item| item.text()).unwrap_or_default();
+    // Only the letters, because a browser does so for more than one message.
+    assert_eq!(copied, "First one.\n\nGo on\nSecond one.");
+}
+
+#[test]
+fn who_reads_above_is_not_moved_by_a_growing_reply() {
+    let live = |text: &str| {
+        let mut feed = working(feed(turns(1..9)), 9, RUNS);
+        let open = Arc::make_mut(&mut feed.open);
+        open.chat.rows.live = vec![prompt(18, 9, "Do it.").into(), reply(19, 9, text).into()];
+        feed
+    };
+    let mut chat = Chat::open(DESKTOP, live("One line."));
+    chat.scroll(400.);
+    let before = chat.place(&question(6));
+    chat.show(live(&"Another line.\n\n".repeat(20)));
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+        assert_eq!(chat.place(&question(6)), before);
+    }
+    assert!(chat.has(&names::TO_END));
+}
+
+#[test]
+fn attachments_stand_above_the_text_of_a_prompt() {
+    let rows = vec![
+        attached(1, 1, "Look at this", &[own_picture("shot")], &[]),
+        attached(2, 2, "", &[own_picture("other")], &[]),
+        prompt(3, 3, "Look at this"),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows));
+    let line = chat.place(&attachments::line("row-1"));
+    let first = chat.place(&names::prompt("row-1"));
+    let plain = chat.place(&names::prompt("row-3"));
+    assert_eq!(line.top() - first.top(), px(16.));
+    assert_eq!(line.size.height, px(28.));
+    assert_eq!(first.size.height - plain.size.height, px(28. + 8.));
+    let bare = chat.place(&names::prompt("row-2"));
+    assert_eq!(bare.size.height, px(16. + 28. + 16. + 8. + 24.));
+    assert!(chat.has(&names::prompt_time("row-2")));
+    assert!(!chat.has(&names::copy_prompt("row-2")));
+
+    chat.driver.click(&attachments::open("row-1", "image:shot"));
+    assert_eq!(*chat.files.borrow(), ["a picture"]);
+}
+
+#[test]
+fn attachments_without_room_are_in_a_list() {
+    let files = ["plan.md", "data.csv", "more.csv", "rules.txt"].map(file);
+    let row = attached(1, 1, "Read these", &[own_picture("shot")], &files);
+    let mut chat = Chat::open(PHONE, feed(vec![row]));
+    let summary = chat.driver.heard(&attachments::summary("row-1"));
+    let summary = summary.expect("they do not fit").label;
+    assert_eq!(
+        summary.as_deref(),
+        Some("5 attachments, 1 image, 1 MD, 2 CSV, 1 TXT")
+    );
+    chat.driver.click(&attachments::summary("row-1"));
+    chat.driver.wait(Duration::from_secs(1));
+    chat.driver
+        .click(&attachments::open_row("row-1", "image:shot"));
+    assert_eq!(*chat.files.borrow(), ["a picture"]);
+}
+
+#[test]
+fn attachments_count_for_a_long_prompt() {
+    // Ten lines have room without the attachments, and not with them.
+    let text = "One line\n".repeat(10);
+    let text = text.trim_end();
+    let rows = vec![
+        prompt(1, 1, text),
+        attached(2, 2, text, &[own_picture("shot")], &[]),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows));
+    let (plain, long) = (names::prompt("row-1"), names::prompt("row-2"));
+    assert!(!chat.has(&names::more("row-1")));
+    let before = chat.place(&long).size.height;
+    chat.driver.click(&names::more("row-2"));
+    chat.settle();
+    let after = chat.place(&long).size.height;
+    assert!(after > before);
+    // The button is there as well.
+    assert!(after > chat.place(&plain).size.height + px(36.));
+}
+
+#[test]
+fn a_picture_in_a_reply_can_be_written_out() {
+    // One of a single pixel, which is shown as it is, and one that is broken.
+    let pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    for (code, expected) in [(pixel, vec!["a picture"]), ("iVBORw0", vec![])] {
+        let text = format!("Look:\n\n![A pixel](data:image/png;base64,{code})");
+        let mut chat = Chat::open(
+            DESKTOP,
+            feed(vec![prompt(1, 1, "Draw"), reply(2, 1, &text)]),
+        );
+        chat.settle();
+        let place = chat.place(&names::reply("row-2"));
+        let on_it = point(px(0.5), place.size.height - px(10.));
+        chat.driver.click_at(place.origin + on_it);
+        assert_eq!(*chat.files.borrow(), expected);
+    }
+}
+
+#[test]
+fn a_picture_in_a_reply_comes_from_the_web() {
+    for (site, expected) in [("pictures", vec!["a picture"]), ("nothing", vec![])] {
+        let text = format!("Look:\n\n![A sun](https://{site}.test/sun.svg)");
+        let mut chat = Chat::open(
+            DESKTOP,
+            feed(vec![prompt(1, 1, "Draw"), reply(2, 1, &text)]),
+        );
+        chat.settle();
+        let place = chat.place(&names::reply("row-2"));
+        let on_it = point(px(5.), place.size.height - px(15.));
+        chat.driver.click_at(place.origin + on_it);
+        assert_eq!(*chat.files.borrow(), expected);
+    }
+}
+
+#[test]
+fn a_picture_in_a_reply_comes_from_the_daemon() {
+    let text = "Look:\n\n![A drawing](/work/drawing.svg)";
+    let mut chat = Chat::open(DESKTOP, feed(vec![prompt(1, 1, "Draw"), reply(2, 1, text)]));
+    chat.settle();
+    let place = chat.place(&names::reply("row-2"));
+    // It is 40 by 20, and in the lower half.
+    chat.driver
+        .click_at(place.origin + point(px(10.), place.size.height - px(10.)));
+    assert_eq!(*chat.files.borrow(), ["a picture"]);
 }

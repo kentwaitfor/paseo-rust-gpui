@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use paseo_core::remotes::{Address, Repository, Transport, is_github};
+use paseo_core::remotes::{Address, HostKind, ProjectPath, Transport};
 use tokio::time::Instant;
 
-use super::{Chore, CodeHosts, GITHUB, Question, Said, locked, place};
+use super::{Chore, CodeHosts, Question, Said, Server, locked};
 use crate::adapters::git::Report;
 
 /// How long to wait after a failure.
@@ -15,11 +15,11 @@ const LATER: Duration = Duration::from_secs(60);
 pub struct Web {
     pub host: String,
     /// The repository that this one was copied from. The numbers of issues and pull requests mean those there.
-    pub origin: Option<Repository>,
+    pub origin: Option<ProjectPath>,
 }
 
 pub(super) struct Origin {
-    found: Option<Repository>,
+    found: Option<ProjectPath>,
     /// When to look. `None` while somebody does, and once it is known.
     due: Option<Instant>,
 }
@@ -31,23 +31,23 @@ impl CodeHosts {
             return (Said::none(), None);
         };
         let said = self.known(folder, report).unwrap_or_else(|| {
-            let is_github =
-                Address::read(&question.remote).is_some_and(|address| is_github(&address.host));
+            let kind = Address::read(&question.remote);
+            let kind = kind.and_then(|address| HostKind::of(&address.host));
             // As in Paseo, the kind of host is not there for a moment after a change.
             let seen = locked(&self.seen);
             let is_change = seen
                 .get(folder)
                 .is_some_and(|seen| seen.question.remote == question.remote);
             Said {
-                host: (is_github && !is_change).then(|| GITHUB.to_owned()),
+                host: kind.filter(|_| !is_change).map(|kind| kind.id().to_owned()),
                 ..Said::none()
             }
         });
-        let host = self.settled_host(&question).flatten();
-        let web = host.map(|host| Web {
-            host: match is_github(&host) {
-                true => "github.com".into(),
-                false => host,
+        let server = self.settled_host(&question).flatten();
+        let web = server.map(|server| Web {
+            host: match HostKind::of(&server.host) {
+                Some(HostKind::GitHub) => "github.com".into(),
+                Some(_) | None => server.host,
             },
             origin: locked(&self.origins)
                 .get(&question.remote)
@@ -56,23 +56,27 @@ impl CodeHosts {
         (said, web)
     }
 
-    /// The host with a GitHub, if there is one at this address. The outer `None` means that nobody knows yet.
-    pub fn settled_host(&self, question: &Question) -> Option<Option<String>> {
+    /// The host at this address, if it is of a kind that we know. The outer `None` means that nobody knows yet.
+    pub fn settled_host(&self, question: &Question) -> Option<Option<Server>> {
         let Some(address) = Address::read(&question.remote) else {
             return Some(None);
         };
-        if is_github(&address.host) {
-            return Some(Some(address.host));
+        let known = |host: &str| {
+            let host = host.to_owned();
+            HostKind::of(&host).map(|kind| Server { kind, host })
+        };
+        if let Some(server) = known(&address.host) {
+            return Some(Some(server));
         }
         let host = match address.transport {
             Transport::Web => address.host,
             Transport::Ssh => locked(&self.names).get(&address.host)?.clone(),
         };
-        if is_github(&host) {
-            return Some(Some(host));
+        if let Some(server) = known(&host) {
+            return Some(Some(server));
         }
-        let (is_one, _) = *locked(&self.hosts).get(&host)?;
-        Some(is_one.then_some(host))
+        let (kind, _) = *locked(&self.hosts).get(&host)?;
+        Some(kind.map(|kind| Server { kind, host }))
     }
 
     /// Has the origin of the repository looked up, if that is due.
@@ -103,11 +107,11 @@ impl CodeHosts {
         let Some(address) = Address::read(remote) else {
             return;
         };
-        let Some(host) = self.github_at(&address).await else {
+        let Some(server) = self.server_at(&address).await else {
             return;
         };
-        let place = place(folder, &address, host);
-        let found = self.github.parent(&place).await;
+        let place = server.place(folder, address);
+        let found = self.kind(server.kind).parent(&place).await;
         let is_known = matches!(found, Ok(Some(_)));
         // The links work without it, too.
         let origin = match found {

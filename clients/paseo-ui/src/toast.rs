@@ -13,6 +13,8 @@
 
 mod bar;
 
+mod notice;
+
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -29,13 +31,18 @@ use crate::button::{Look, text_button};
 use crate::color::Color;
 use crate::font::line_height;
 use crate::icon::Icon;
-use crate::layout::{Layout, Placement, Sizing, Viewport};
+use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
+use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::shortcut::Shortcut;
 use crate::theme::{ActiveTheme, Theme, radius};
 
+pub use notice::Notice;
+
 pub const TOAST: Name = Name::new("app-toast");
 pub const MESSAGE: Name = Name::new("app-toast-message");
+/// Not in Paseo, where it has none.
+pub const SPINNER: Name = Name::new("app-toast-spinner");
 
 /// Below the last row of the list in the sidebar.
 pub const ROOM: Name = Name::new("sidebar-toast-clearance");
@@ -80,6 +87,7 @@ pub struct Button {
     name: Name,
     label: SharedString,
     shortcut: Option<Shortcut>,
+    is_outlined: bool,
     act: Act,
 }
 
@@ -97,6 +105,7 @@ impl Button {
             name,
             label: label.into(),
             shortcut: None,
+            is_outlined: false,
             act: Rc::new(act),
         }
     }
@@ -107,6 +116,13 @@ impl Button {
         self.shortcut = Some(shortcut);
         self
     }
+
+    /// With a line around it instead of a color of its own, beside one that is more important.
+    #[must_use]
+    pub fn outlined(mut self) -> Self {
+        self.is_outlined = true;
+        self
+    }
 }
 
 pub struct Toast {
@@ -114,7 +130,8 @@ pub struct Toast {
     kind: Kind,
     /// It was copied, which has an icon of its own color.
     is_copied: bool,
-    button: Option<Button>,
+    is_busy: bool,
+    buttons: Vec<Button>,
     stays: Option<Duration>,
     name: Name,
     gone: Option<WhenGone>,
@@ -152,21 +169,31 @@ impl Toast {
         }
     }
 
+    /// Tells that something takes a while.
+    pub fn busy(text: impl Into<SharedString>) -> Self {
+        Self {
+            is_busy: true,
+            ..Self::new(text)
+        }
+    }
+
     fn of(kind: Kind, text: impl Into<SharedString>) -> Self {
         Self {
             text: text.into(),
             kind,
             is_copied: false,
-            button: None,
+            is_busy: false,
+            buttons: Vec::new(),
             stays: Some(STAYS),
             name: TOAST,
             gone: None,
         }
     }
 
+    /// If there are several, the text has only one line, as in the original.
     #[must_use]
     pub fn button(mut self, button: Button) -> Self {
-        self.button = Some(button);
+        self.buttons.push(button);
         self
     }
 
@@ -241,7 +268,10 @@ fn show_at(place: Place, toast: Toast, cx: &mut App) -> Id {
 
 /// Lets a message go, if it is still there.
 pub fn dismiss(id: Id, cx: &mut App) {
-    let toasts = Toasts::at(id.place, cx);
+    dismiss_in(&Toasts::at(id.place, cx), id, cx);
+}
+
+fn dismiss_in(toasts: &Entity<Toasts>, id: Id, cx: &mut App) {
     if let Some(gone) = toasts.update(cx, |toasts, cx| toasts.dismiss(id, cx)) {
         gone(Gone::Dismissed, cx);
     }
@@ -322,20 +352,7 @@ pub fn room_in_sidebar(cx: &mut App) -> AnyView {
 }
 
 pub(crate) fn init(cx: &mut App) {
-    let opened = cx.background_executor().now();
-    let mut toasts = |place| {
-        cx.new(|_| Toasts {
-            place,
-            current: None,
-            fade: Fade::HIDDEN,
-            kept: Kept::NONE,
-            height: 0.,
-            room: Fade::HIDDEN,
-            count: 0,
-            waiting: vec![],
-            clock: Box::new(move |cx| cx.background_executor().now() - opened),
-        })
-    };
+    let mut toasts = |place| cx.new(|cx| Toasts::new(place, cx));
     let handle = Handle {
         app: toasts(Place::App),
         sidebar: toasts(Place::Sidebar),
@@ -452,6 +469,21 @@ fn ease_in_out(time: f32) -> f32 {
 }
 
 impl Toasts {
+    fn new(place: Place, cx: &App) -> Self {
+        let opened = cx.background_executor().now();
+        Self {
+            place,
+            current: None,
+            fade: Fade::HIDDEN,
+            kept: Kept::NONE,
+            height: 0.,
+            room: Fade::HIDDEN,
+            count: 0,
+            waiting: vec![],
+            clock: Box::new(move |cx| cx.background_executor().now() - opened),
+        }
+    }
+
     pub(crate) fn of_app(cx: &App) -> Entity<Self> {
         Self::at(Place::App, cx)
     }
@@ -597,6 +629,8 @@ impl Toasts {
             .line_height(line_height(size, window))
             .text_color(theme.colors.foreground)
             .child(toast.text.clone());
+        let buttons = toast.buttons.iter();
+        let buttons = buttons.map(|button| draw_button(id, button, is_leaving, sizing, window, cx));
         let edge = toast.kind.edge(theme);
         card(toast.name.clone(), toast.text.clone(), edge, theme)
             // Nobody can press one that leaves.
@@ -605,13 +639,16 @@ impl Toasts {
                     toasts.hover(*is_on, cx);
                 }))
             })
+            .when(toast.is_busy, |card| {
+                card.child(spinner_of(SPINNER, ICON, theme.colors.foreground))
+            })
             .children(toast.icon(theme).map(|(icon, color)| {
                 let icon = icon.draw(ICON, sizing).text_color(color);
                 div().flex_none().child(icon)
             }))
-            .map(|card| match &toast.button {
-                None => card.py_2().px_3().rounded(radius::XL2).child(message),
-                Some(button) => card
+            .map(|card| match toast.buttons.len() {
+                0 => card.py_2().px_3().rounded(radius::XL2).child(message),
+                1 => card
                     .py(INSET)
                     .pl(px(14.))
                     .pr(INSET)
@@ -624,8 +661,14 @@ impl Toasts {
                             .items_center()
                             .gap_3()
                             .child(message)
-                            .child(draw_button(id, button, is_leaving, sizing, window, cx)),
+                            .children(buttons),
                     ),
+                _ => {
+                    let buttons = div().flex_none().flex().gap(INSET).children(buttons);
+                    let content = div().min_w_0().flex().items_center().gap_3();
+                    let content = content.child(message.truncate()).child(buttons);
+                    card.py_2().px_3().rounded(radius::XL2).child(content)
+                }
             })
     }
 }
@@ -673,6 +716,10 @@ fn draw_button(
         window,
         cx,
     );
+    let line = cx.theme().colors.border_accent;
+    let drawn = drawn.when(button.is_outlined, |button| {
+        button.bg(gpui::transparent_black()).border_color(line)
+    });
     if is_leaving {
         return drawn.into_any_element();
     }
@@ -785,7 +832,7 @@ pub(crate) fn over_list(end: f32, cx: &App) -> Div {
 /// Where messages are: below the header, and below the tabs if there are any, in the middle of what
 /// is beside the sidebars then.
 pub(crate) fn place(viewport: &Viewport, layout: &Layout, has_tabs: bool) -> Div {
-    let has_tabs = has_tabs && !viewport.is_compact();
+    let has_tabs = has_tabs && layout.center.header == Header::Full;
     let below = viewport.below_header();
     let beside = |is_docked: bool, width: f32| if has_tabs && is_docked { width } else { 0. };
     let sidebar = &layout.sidebar.region;

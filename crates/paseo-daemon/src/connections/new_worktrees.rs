@@ -1,14 +1,12 @@
 //! Makes a worktree for a new workspace, also from a pull request.
 
-use paseo_core::git::{NewName, Wanted};
+use paseo_core::git::{NewName, Urgency, Wanted};
+use paseo_core::remotes::HostKind;
 use paseo_core::workspaces::Wishes;
 
-use crate::adapters::git::NotMade;
+use crate::adapters::git::{self, NotMade};
 use crate::code_hosts::{CodeHosts, There};
 use crate::workspaces::{Directory, Entry, OpenError, Source};
-
-/// The only kind of code host that the daemon knows so far.
-const GITHUB: &str = "github";
 
 /// What a client wants.
 pub struct Wish {
@@ -78,7 +76,8 @@ pub async fn make(
         name,
         wanted,
     };
-    workspaces.create_in_worktree(source, wishes).await
+    let work = Box::pin(workspaces.create_in_worktree(source, wishes));
+    git::with_urgency(Urgency::High, work).await
 }
 
 /// The code host of a repository. As in Paseo, it is github.com if the repository does not say.
@@ -90,14 +89,13 @@ async fn there(
 ) -> Result<There, NotMade> {
     let report = workspaces.repository(folder).await;
     let report = report.ok().flatten().ok_or(NotMade::NoRepository)?;
-    let there = hosts.find(folder, Some(&report), folder).await.ok();
-    let is_found = there.is_some();
-    match named.filter(|named| named != GITHUB) {
-        Some(asked) if is_found => Err(NotMade::OtherHost {
+    match (hosts.find(folder, Some(&report), folder).await, named) {
+        (Ok(there), Some(asked)) if asked != there.kind().id() => Err(NotMade::OtherHost {
             asked,
-            found: GITHUB,
+            found: there.kind().id(),
         }),
-        Some(asked) => Err(NotMade::UnknownHost(asked)),
-        None => Ok(there.unwrap_or_else(|| There::github(folder))),
+        (Ok(there), _) => Ok(there),
+        (Err(_), Some(asked)) if asked != HostKind::GitHub.id() => Err(NotMade::UnknownHost(asked)),
+        (Err(_), _) => Ok(There::github(folder)),
     }
 }

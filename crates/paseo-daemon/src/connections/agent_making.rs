@@ -175,7 +175,7 @@ impl Tools {
         let made = workspaces.create_for_agent(&cwd, wishes).await;
         let workspace = made.map_err(|error| error.to_string())?.workspace;
         let first = Words::from(&*asked.prompt);
-        naming::after(&self.daemon, None, &first, None)(&workspace);
+        naming::after(&self.daemon, None, &first, None).name(&workspace);
         Ok(Seat {
             workspace: workspace.workspace_id,
             cwd: workspace.cwd,
@@ -266,6 +266,6 @@ impl Tools {
     }
 }
 
-fn is_hidden(agent: &Agent) -> bool {
+pub(super) fn is_hidden(agent: &Agent) -> bool {
     agent.visibility == Visibility::Background
 }

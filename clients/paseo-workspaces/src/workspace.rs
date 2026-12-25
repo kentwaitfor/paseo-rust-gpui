@@ -82,7 +82,24 @@ impl Heading {
     }
 }
 
-fn project_name(said: &CreationSnapshotWorkspace) -> Option<String> {
+pub(crate) fn branch(said: &CreationSnapshotWorkspace) -> Option<String> {
+    let git = said.git_runtime.as_ref().and_then(Option::as_ref);
+    let branch = git
+        .and_then(|git| git.current_branch.clone())
+        .unwrap_or_else(|| said.branch.clone().flatten())?;
+    let branch = branch.trim();
+    (!branch.is_empty() && branch != "HEAD").then(|| branch.to_owned())
+}
+
+pub(crate) fn change(said: &CreationSnapshotWorkspace) -> Option<ChangeRequest> {
+    let runtime = said.github_runtime.as_ref()?.as_ref()?;
+    ChangeRequest::read(
+        runtime.pull_request.as_ref()?.as_ref()?,
+        said.forge.as_deref(),
+    )
+}
+
+pub(crate) fn project_name(said: &CreationSnapshotWorkspace) -> Option<String> {
     let id = said.project_id.as_deref()?;
     let own = said.project_custom_name.clone().flatten();
     let name = own.or_else(|| said.project_display_name.clone());
@@ -126,12 +143,6 @@ impl Workspace {
     ) -> Self {
         let time = |time: Option<&str>| time.and_then(Time::parse);
         let flat = |text: &Option<Option<String>>| text.clone().flatten();
-        let git = said.git_runtime.as_ref().and_then(Option::as_ref);
-        let branch = git
-            .and_then(|git| git.current_branch.clone())
-            .unwrap_or_else(|| flat(&said.branch));
-        let request = said.github_runtime.as_ref().and_then(Option::as_ref);
-        let request = request.and_then(|request| request.pull_request.as_ref()?.as_ref());
         let (state, since) = match (State::from(&said.status), activity) {
             (State::Done, Some(activity)) if activity.state != State::Done => {
                 (activity.state, activity.since)
@@ -171,14 +182,12 @@ impl Workspace {
                     (count(&diff.additions), count(&diff.deletions))
                 }),
             kind: said.workspace_kind.into(),
-            branch: branch
-                .map(|branch| branch.trim().to_owned())
-                .filter(|branch| !branch.is_empty() && branch != "HEAD"),
+            branch: branch(said),
             state,
             since,
             waits_for: said.waiting_on.unwrap_or_default(),
             heartbeats: said.heartbeat_count.unwrap_or_default(),
-            change: request.and_then(|own| ChangeRequest::read(own, said.forge.as_deref())),
+            change: change(said),
             service: Service::of(said.scripts.as_deref().unwrap_or_default()),
             labels: host
                 .labels

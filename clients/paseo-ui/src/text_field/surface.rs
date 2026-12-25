@@ -122,7 +122,10 @@ impl Element for Surface {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         let Kind::Lines { least, most } = self.field.read(cx).kind else {
-            style.size.height = look.row_height.into();
+            style.size.height = match self.field.read(cx).kind {
+                Kind::Page => relative(1.).into(),
+                _ => look.row_height.into(),
+            };
             return (window.request_layout(style, [], cx), look);
         };
         let (field, own) = (self.field.clone(), look.clone());

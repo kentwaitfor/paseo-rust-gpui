@@ -12,19 +12,21 @@
 //! ```
 
 mod entries;
+mod row;
 
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, Empty, Entity, EventEmitter,
-    FontWeight, KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role, ScrollHandle,
-    SharedString, Stateful, Subscription, Task, Toggled, Window, div, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Empty, Entity,
+    EventEmitter, FontWeight, KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, Task, Toggled, Window, div, px,
 };
 
-use self::entries::{Does, Mark, Path, Status};
+use self::entries::{Does, Front, Mark, Path, Status};
 pub use self::entries::{Entry, Item};
+pub use self::row::{Draw, Row};
 use crate::color::Color;
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::lines;
@@ -37,7 +39,7 @@ pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, focus_beside, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
-use crate::theme::{ActiveTheme, icon, radius};
+use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::tight::tight;
 
 pub const BACK: Name = Name::new("menu-sheet-back");
@@ -57,6 +59,17 @@ const OPEN_AFTER: Duration = Duration::from_millis(90);
 const CLOSE_AFTER: Duration = Duration::from_millis(260);
 /// iOS may still take the sheet away, and something else could not come up before that is over.
 const ACT_AFTER: Duration = Duration::from_millis(250);
+
+/// A disc in a color that can be chosen, or an empty one.
+pub fn swatch(color: Option<Color>, theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .size(icon::MD)
+        .rounded_full()
+        .border_1()
+        .border_color(theme.colors.border)
+        .when_some(color, |disc, color| disc.bg(color))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEvent<A> {
@@ -81,6 +94,8 @@ pub struct Menu<A> {
     distance: Pixels,
     least_width: Pixels,
     width: Option<Pixels>,
+    /// Beyond it, its text is cut off, and it scrolls.
+    most: Option<Size<Pixels>>,
     /// In a narrow window it is a sheet, with this title.
     title: Option<Option<SharedString>>,
     entries: Vec<Entry<A>>,
@@ -91,6 +106,7 @@ pub struct Menu<A> {
     /// What it changes can move its button.
     first: First,
     opening: Opening,
+    is_held: bool,
     sheet: Entity<Panel>,
     opens_soon: Option<Task<()>>,
     closes_soon: Option<Task<()>>,
@@ -119,6 +135,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             distance: px(4.),
             least_width: LEAST_WIDTH,
             width: None,
+            most: None,
             title: None,
             entries: Vec::new(),
             path: Path::default(),
@@ -126,6 +143,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             at: None,
             first: First::default(),
             opening: Opening::new(cx),
+            is_held: false,
             opens_soon: None,
             closes_soon: None,
         }
@@ -148,6 +166,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     #[must_use]
     pub const fn width(mut self, width: Pixels) -> Self {
         self.width = Some(width);
+        self
+    }
+
+    /// It is as large as what is in it, up to this size. Its submenus and a sheet are not bound by it.
+    #[must_use]
+    pub const fn most(mut self, size: Size<Pixels>) -> Self {
+        self.most = Some(size);
         self
     }
 
@@ -185,7 +210,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self.open_from(None, window, cx);
     }
 
-    /// Opens it at a point of the window, as after a right click.
+    /// Opens it at a point of the window, as after a right click. As in the original, nothing has the
+    /// keyboard once it has closed.
     pub fn open_at(&mut self, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         self.open_from(Some(place), window, cx);
     }
@@ -198,6 +224,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     ) {
         if !self.opening.open(window, cx) {
             return;
+        }
+        if place.is_some() {
+            self.opening.give_back_to_nobody();
         }
         self.at = place;
         self.first.set(None);
@@ -213,8 +242,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         cx.notify();
     }
 
+    /// Nothing closes it while something that it started is going on.
+    pub fn hold(&mut self, is_held: bool) {
+        self.is_held = is_held;
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opening.close(window, cx) {
+        if self.is_held || !self.opening.close(window, cx) {
             return;
         }
         self.opens_soon = None;
@@ -240,10 +274,19 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self.title.is_some() && is_compact(window)
     }
 
+    /// A row that does something.
+    fn row(&self, depth: usize, index: usize) -> Option<&Row<A>> {
+        match self.path.menu(depth, &self.entries)?.1.get(index)? {
+            Entry::Row(row) if row.action.is_some() => Some(row),
+            _ => None,
+        }
+    }
+
     fn item(&self, depth: usize, index: usize) -> Option<&Item<A>> {
         match self.path.menu(depth, &self.entries)?.1.get(index)? {
             Entry::Item(item) => Some(item),
-            Entry::Label(_)
+            Entry::Row(_)
+            | Entry::Label(_)
             | Entry::Separator
             | Entry::Hint(..)
             | Entry::Problem(..)
@@ -252,7 +295,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     }
 
     fn can_be_active(&self, depth: usize, index: usize) -> bool {
-        self.item(depth, index).is_some_and(Item::can_be_pressed)
+        let is_ready = self.item(depth, index).is_some_and(Item::can_be_pressed);
+        is_ready || self.row(depth, index).is_some()
     }
 
     /// The places of the items that the keyboard can reach.
@@ -304,6 +348,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     }
 
     fn press(&mut self, depth: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.row(depth, index) {
+            let stays_open = row.stays_open;
+            if let Some(action) = row.action.clone() {
+                self.act((depth, index), action, stays_open, window, cx);
+            }
+            return;
+        }
         let Some(item) = self.item(depth, index).filter(|item| item.can_be_pressed()) else {
             return;
         };
@@ -314,26 +365,37 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 self.open_submenu(depth, name, window, cx);
             }
             Does::Act { action, stays_open } => {
-                let action = action.clone();
-                if *stays_open {
-                    self.active = Some(Active { depth, index });
-                    cx.emit(MenuEvent::Chosen(action));
-                    cx.notify();
-                    return;
-                }
-                self.close(window, cx);
-                if !IS_NATIVE {
-                    cx.emit(MenuEvent::Chosen(action));
-                    return;
-                }
-                let wait = cx.background_executor().timer(ACT_AFTER);
-                cx.spawn(async move |menu, cx| {
-                    wait.await;
-                    let _ = menu.update(cx, |_, cx| cx.emit(MenuEvent::Chosen(action)));
-                })
-                .detach();
+                let (action, stays_open) = (action.clone(), *stays_open);
+                self.act((depth, index), action, stays_open, window, cx);
             }
         }
+    }
+
+    fn act(
+        &mut self,
+        (depth, index): (usize, usize),
+        action: A,
+        stays_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if stays_open {
+            self.active = Some(Active { depth, index });
+            cx.emit(MenuEvent::Chosen(action));
+            cx.notify();
+            return;
+        }
+        self.close(window, cx);
+        if !IS_NATIVE {
+            cx.emit(MenuEvent::Chosen(action));
+            return;
+        }
+        let wait = cx.background_executor().timer(ACT_AFTER);
+        cx.spawn(async move |menu, cx| {
+            wait.await;
+            let _ = menu.update(cx, |_, cx| cx.emit(MenuEvent::Chosen(action)));
+        })
+        .detach();
     }
 
     /// The mouse is on an item with a menu now.
@@ -344,7 +406,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .menu(depth, &self.entries)
             .is_some_and(|(_, entries)| {
                 entries.iter().any(|entry| {
-                    matches!(entry, Entry::Item(Item { name: other, does: Does::Open { on_hover: true, .. }, .. }) if *other == name)
+                    matches!(entry, Entry::Item(item) if item.name == name && matches!(item.does, Does::Open { on_hover: true, .. }))
                 })
             });
         if !opens_on_hover {
@@ -510,15 +572,23 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle if item.dot.is_some() => item.dot.map(|color| {
-                let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
-                dot.into_any_element()
-            }),
-            Status::Idle => item.icon.map(|(drawing, size)| {
-                let drawing = drawing.draw(size, sizing);
-                drawing
-                    .text_color(item.icon_color.unwrap_or(colors.foreground_muted))
-                    .into_any_element()
+            Status::Idle => item.front.map(|front| match front {
+                Front::Icon(drawing, size, color) => {
+                    let usual = if item.has_bright_icon {
+                        colors.foreground
+                    } else {
+                        colors.foreground_muted
+                    };
+                    let drawing = drawing.draw(size, sizing);
+                    drawing
+                        .text_color(color.unwrap_or(usual))
+                        .into_any_element()
+                }
+                Front::Swatch(color) => swatch(color, theme).into_any_element(),
+                Front::Dot(color) => {
+                    let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
+                    dot.into_any_element()
+                }
             }),
         };
         let (label, is_idle) = match &item.status {
@@ -578,6 +648,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 let small = lines(window).1;
                 shortcut.map(|keys| div().child(keys.badge(Keyboard::of(cx), small, theme)))
             }
+            (Does::Act { .. }, _) if item.hint.is_some() => item.hint.clone().map(|hint| {
+                div()
+                    .text_size(theme.font_sizes.sm)
+                    .line_height(lines(window).1)
+                    .text_color(colors.foreground_muted)
+                    .child(hint)
+            }),
             (Does::Act { .. }, Mark::AtEnd(true)) => {
                 Some(div().child(check(colors.foreground_muted)))
             }
@@ -686,6 +763,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                             .map(|value| div().min_w_0().truncate().child(value)),
                     )
                     .into_any(),
+                Entry::Row(row) => {
+                    let is_active = self.active == Some(Active { depth, index });
+                    let press = cx.listener(move |menu, _: &ClickEvent, window, cx| {
+                        menu.press(depth, index, window, cx);
+                    });
+                    row.draw(is_active, window, cx).on_click(press).into_any()
+                }
                 Entry::Problem(name, text) => small()
                     .named(name.clone())
                     .role(Role::Label)
@@ -735,7 +819,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     ) -> impl IntoElement + use<A> {
         let content = self.draw_entries(depth + 1, window, cx);
         let tracks_mouse = !Pointer::of(cx).is_finger();
-        self.surface(name, None, content, window, cx)
+        self.surface(name, (None, None), content, window, cx)
             .when(tracks_mouse, |menu| {
                 menu.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| match is_on {
                     true => after_leaving(cx, |menu, _| menu.closes_soon = None),
@@ -748,14 +832,15 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     fn surface(
         &self,
         name: Name,
-        width: Option<Pixels>,
+        (width, most): (Option<Pixels>, Option<Size<Pixels>>),
         content: Div,
         window: &Window,
         cx: &App,
     ) -> Stateful<Div> {
         let theme = cx.theme();
         let window = window.viewport_size();
-        let most = (window.width - MARGIN * 2.).max(px(0.));
+        let room = window.map(|side| (side - MARGIN * 2.).max(px(0.)));
+        let most = most.map_or(room, |most| most.min(&room));
         let scrolling = div()
             .named(Name::of(name.as_str(), "content"))
             .min_h_0()
@@ -764,10 +849,12 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         frame(name, theme.colors.surface1, theme)
             .role(Role::Menu)
             .map(|menu| match width {
-                Some(width) => menu.w(width.min(most)),
-                None => menu.min_w(self.least_width.min(most)).max_w(most),
+                Some(width) => menu.w(width.min(most.width)),
+                None => menu
+                    .min_w(self.least_width.min(most.width))
+                    .max_w(most.width),
             })
-            .max_h((window.height - MARGIN * 2.).max(px(0.)))
+            .max_h(most.height)
             .child(scrolling)
     }
 
@@ -843,11 +930,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
 
     fn draw(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let content = self.draw_entries(0, window, cx);
-        self.surface(self.name.clone(), self.width, content, window, cx)
-            .track_focus(self.opening.focus())
-            .on_key_down(cx.listener(Self::hear_key_down))
-            .with_animation("coming", Animation::new(COMING), Styled::opacity)
-            .into_any_element()
+        self.surface(
+            self.name.clone(),
+            (self.width, self.most),
+            content,
+            window,
+            cx,
+        )
+        .track_focus(self.opening.focus())
+        .on_key_down(cx.listener(Self::hear_key_down))
+        .with_animation("coming", Animation::new(COMING), Styled::opacity)
+        .into_any_element()
     }
 }
 
@@ -908,8 +1001,10 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         let own = cx.entity();
         let closing = own.clone();
         let close: Leave = Rc::new(move |window, cx| {
-            closing.update(cx, |menu, cx| menu.close(window, cx));
-            true
+            closing.update(cx, |menu, cx| {
+                menu.close(window, cx);
+                !menu.is_open()
+            })
         });
         if is_sheet {
             let name = Name::of(self.name.as_str(), "sheet");

@@ -7,7 +7,7 @@ use gpui::{
     App, Context, Div, Entity, EventEmitter, FocusHandle, Role, SharedString, Subscription, Window,
     div, px,
 };
-use paseo_ui::control::{Control, Press, Ring};
+use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::lines;
 use paseo_ui::form::{self, State};
 use paseo_ui::icon::Icon;
@@ -344,16 +344,16 @@ impl Filling for ManageLabels {
         }
     }
 
-    fn back(&self, cx: &Context<Self>) -> Option<Press> {
-        self.is_editing().then(|| -> Press {
-            Box::new(cx.listener(|sheet, _, window, cx| {
-                sheet.managing.go_back();
-                if !sheet.is_editing() {
-                    window.focus(&sheet.focus, cx);
-                }
-                sheet.changed(cx);
-            }))
-        })
+    fn has_back(&self) -> bool {
+        self.is_editing()
+    }
+
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.managing.go_back();
+        if !self.is_editing() {
+            window.focus(&self.focus, cx);
+        }
+        self.changed(cx);
     }
 
     fn search(&self) -> Option<Entity<TextField>> {
@@ -383,7 +383,7 @@ impl Filling for ManageLabels {
     ) -> impl IntoElement {
         let is_disabled = self.is_disabled();
         let has_change = self.managing.change(&self.catalog).is_some();
-        let delete = TextButton::new(names::MANAGER_DELETE, "Delete", Look::Outline)
+        let delete = TextButton::new(names::MANAGER_DELETE, "Delete", Look::Outlined)
             .disabled(is_disabled)
             .draw(sizing, window, cx)
             .on_click(Box::new(cx.listener(|sheet, _, _, cx| sheet.delete(cx))));
@@ -401,7 +401,7 @@ impl Filling for ManageLabels {
             .child(save.min_w(px(112.)))
     }
 
-    fn closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.managing.close();
         self.search
             .update(cx, |field, cx| field.set_text("", window, cx));

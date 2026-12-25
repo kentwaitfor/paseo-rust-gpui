@@ -36,6 +36,8 @@ use crate::shortcut::Keyboard;
 pub enum Kind {
     /// Several lines. It is as high as its text, between these two heights.
     Lines { least: Pixels, most: Pixels },
+    /// Several lines. It is as high as the area that it is in.
+    Page,
     /// One line. Return is told to the owner, and a line break that is pasted becomes a space.
     Line,
     /// One line that shows dots. It can't be copied, and nobody hears it, unless it is revealed.
@@ -44,7 +46,7 @@ pub enum Kind {
 
 impl Kind {
     fn has_lines(self) -> bool {
-        matches!(self, Self::Lines { .. })
+        matches!(self, Self::Lines { .. } | Self::Page)
     }
 
     fn is_hidden(self) -> bool {
@@ -104,6 +106,7 @@ pub struct TextField {
     /// In the units of UTF-16.
     most: Option<usize>,
     has_pale_placeholder: bool,
+    is_at_end: bool,
     on_key: Option<OnKey>,
     edited: Edited,
     /// What is drawn of the text.
@@ -163,6 +166,7 @@ impl TextField {
             selects_all_on_focus: false,
             most: None,
             has_pale_placeholder: true,
+            is_at_end: false,
             on_key: None,
             edited: Edited::default(),
             shown: SharedString::default(),
@@ -190,6 +194,14 @@ impl TextField {
     #[must_use]
     pub fn select_all_on_focus(mut self) -> Self {
         self.selects_all_on_focus = true;
+        self
+    }
+
+    /// Its text stands at the end of the line, as numbers do. This is for a field with one line that
+    /// says nothing while it is empty.
+    #[must_use]
+    pub fn at_end(mut self) -> Self {
+        self.is_at_end = true;
         self
     }
 
@@ -231,6 +243,8 @@ impl TextField {
     /// Also shows or hides a secret.
     pub fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         if self.kind != kind {
+            // Its height is another one.
+            self.follows_caret |= (self.kind == Kind::Page) != (kind == Kind::Page);
             self.kind = kind;
             self.show(cx);
         }
@@ -584,15 +598,15 @@ impl TextField {
             (rows.width + CARET - size.width).max(px(0.)),
             (rows.height() - size.height).max(px(0.)),
         );
-        let most_x = if self.kind.has_lines() {
+        let x = if self.kind.has_lines() {
             px(0.)
+        } else if self.is_at_end && rows.width < size.width {
+            // The room is in front of the text.
+            rows.width - size.width
         } else {
-            most.x
+            wanted.x.clamp(px(0.), most.x)
         };
-        point(
-            wanted.x.clamp(px(0.), most_x),
-            wanted.y.clamp(px(0.), most.y),
-        )
+        point(x, wanted.y.clamp(px(0.), most.y))
     }
 
     /// Takes over how the text is laid out in `place`.
@@ -636,7 +650,7 @@ impl Render for TextField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (field, on_key) = (cx.entity(), self.on_key.clone());
         let role = match self.kind {
-            Kind::Lines { .. } => Role::MultilineTextInput,
+            Kind::Lines { .. } | Kind::Page => Role::MultilineTextInput,
             Kind::Line => Role::TextInput,
             Kind::Secret { .. } => Role::PasswordInput,
         };
@@ -651,6 +665,7 @@ impl Render for TextField {
             // Some shortcuts of the app belong to the text here.
             .key_context("TextField")
             .w_full()
+            .when(self.kind == Kind::Page, gpui::Styled::h_full)
             .cursor(CursorStyle::IBeam)
             .on_key_down(move |event, window, cx| {
                 // The owner may change the field, so it is not in use yet.

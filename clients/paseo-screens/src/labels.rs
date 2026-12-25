@@ -39,7 +39,7 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.labels = Labels {
+        self.workspace_labels = Labels {
             said: said.to_vec(),
             has_failed,
             has_told: true,
@@ -48,7 +48,7 @@ impl Screens {
     }
 
     pub(crate) fn catalog(&self) -> Catalog {
-        let own = &self.labels;
+        let own = &self.workspace_labels;
         let access = if !self.told.is_connected {
             Access::Offline
         } else if !self.told.has_labels {

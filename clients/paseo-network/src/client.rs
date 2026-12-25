@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::address::Address;
+use paseo_client::background_work::{self, BackgroundWork};
 use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::checkouts::{self, Checkouts};
@@ -16,17 +17,19 @@ use paseo_client::daemon_config::{self, DaemonConfig};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
 use paseo_client::files::open::OpenFiles;
 use paseo_client::files::{self, Folder, Read, ReadFile};
+use paseo_client::hello::Rejection;
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
+use paseo_client::subagents::{self, Subagents};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
 use paseo_client::terminals::{self, Terminals};
 use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
-    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
-    SessionOutboundMessage, SubscribeTerminalResponsePayload, UploadedFileAttachment,
-    WorkspaceProjectDescriptorPayload,
+    AgentSnapshotPayload, CreationSnapshotWorkspace, FileUploadRequest, FileUploadResponsePayload,
+    MutableDaemonConfig, MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalResponsePayload, UploadedFileAttachment, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -55,6 +58,8 @@ pub struct Client {
     pub(crate) held: Arc<Held>,
     pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
     pub(crate) terminals: watch::Receiver<terminals::Shown>,
+    pub(crate) subagents: watch::Receiver<subagents::Shown>,
+    pub(crate) background_work: watch::Receiver<background_work::Shown>,
     config: watch::Receiver<daemon_config::Shown>,
 }
 
@@ -65,6 +70,8 @@ pub struct Status {
     /// What the daemon said about itself, while connected.
     pub server: Option<Arc<ServerInfo>>,
     pub last_error: Option<String>,
+    /// Why the daemon does not take the app in.
+    pub rejection: Option<Rejection>,
     /// How long the daemon took to answer the last regular check.
     pub round_trip: Option<Duration>,
 }
@@ -85,6 +92,8 @@ type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
 type FileWork = Box<dyn FnOnce(&mut OpenFiles, &mut Connection, Moment) + Send>;
 type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
 type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
+type InBackground = Box<dyn FnOnce(&mut BackgroundWork, &mut Connection, Moment) + Send>;
+type SubagentWork = Box<dyn FnOnce(&mut Subagents, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
 pub(crate) enum Order {
@@ -114,7 +123,10 @@ pub(crate) enum Order {
     WithCheckouts(CheckoutWork),
     WithFiles(FileWork),
     WithTerminals(TerminalWork),
+    WithSubagents(SubagentWork),
+    WithBackgroundWork(InBackground),
     FollowConfig,
+    ChangeConfig(daemon_config::Change, daemon_config::Written),
 }
 
 /// Names a subscription before the connection knows of it.
@@ -327,6 +339,24 @@ impl Client {
         }
     }
 
+    /// Changes the settings of the daemon, once the changes before this one are written. `change`
+    /// gets the newest settings, and says nothing if there is nothing to do any more. False if
+    /// nothing was written, also because the settings are not known yet.
+    pub async fn change_daemon_config(
+        &self,
+        change: impl FnOnce(&MutableDaemonConfig) -> Option<MutableDaemonConfigPatch> + Send + 'static,
+    ) -> Result<bool, Failure> {
+        let (sender, written) = oneshot::channel();
+        let tell = Box::new(move |result| {
+            // Nobody may wait for it any more.
+            let _ = sender.send(result);
+        });
+        let _ = self
+            .orders
+            .send(Order::ChangeConfig(Box::new(change), tell));
+        written.await.unwrap_or(Err(Failure::Closed))
+    }
+
     /// For a part of the interface that shows chats.
     pub fn viewer(&self) -> Viewer {
         Viewer {
@@ -369,6 +399,12 @@ impl Client {
         self.with_chats(move |chats, around| chats.jump(around, &agent, to));
     }
 
+    /// Asks for the newest rows, which take the place of the pages in between.
+    pub fn return_to_end(&self, agent: &str) {
+        let agent = agent.to_owned();
+        self.with_chats(move |chats, around| chats.return_to_end(around, &agent));
+    }
+
     /// Shows a prompt before the daemon has it. This sends nothing.
     pub(crate) fn show_prompt(&self, agent: &str, id: &str, draft: Draft) {
         let (agent, id) = (agent.to_owned(), id.to_owned());
@@ -395,16 +431,20 @@ impl Client {
         }
     }
 
-    pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
-        self.with_directory(move |directory| directory.accept_agent(said));
-    }
-
     pub(crate) fn accept_project(&self, said: WorkspaceProjectDescriptorPayload) {
         self.with_directory(move |directory| directory.accept_project(said));
     }
 
-    /// Sends a file, which the daemon keeps for a prompt. Fails if it is too large.
-    pub(crate) async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
+    pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
+        self.with_directory(move |directory| directory.accept_agent(said));
+    }
+
+    pub(crate) fn accept_workspace(&self, said: CreationSnapshotWorkspace, will_work: bool) {
+        self.with_directory(move |directory| directory.accept_workspace(said, will_work));
+    }
+
+    /// Sends a file, which the daemon keeps. Fails if it is too large.
+    pub async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
         check_size(&file)?;
         let answer = self.order(|answered| Order::Upload(file, answered)).await;
         let answer = Reply::<FileUploadRequest>::new(answer?);
@@ -459,6 +499,20 @@ impl Client {
         act: impl FnOnce(&mut Terminals, &mut Connection, Moment) + Send + 'static,
     ) {
         let _ = self.orders.send(Order::WithTerminals(Box::new(act)));
+    }
+
+    pub(crate) fn with_background_work(
+        &self,
+        act: impl FnOnce(&mut BackgroundWork, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithBackgroundWork(Box::new(act)));
+    }
+
+    pub(crate) fn with_subagents(
+        &self,
+        act: impl FnOnce(&mut Subagents, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithSubagents(Box::new(act)));
     }
 
     fn with_lists(&self, act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static) {
@@ -804,6 +858,8 @@ struct Driver<N: Network> {
     checkouts: Checkouts,
     files: OpenFiles,
     terminals: Terminals,
+    subagents: Subagents,
+    background_work: BackgroundWork,
     config: DaemonConfig,
     /// How many want the directory.
     wanting: usize,
@@ -813,6 +869,8 @@ struct Driver<N: Network> {
     shown_chats: watch::Sender<chats::Shown>,
     shown_checkouts: watch::Sender<checkouts::Shown>,
     shown_terminals: watch::Sender<terminals::Shown>,
+    shown_subagents: watch::Sender<subagents::Shown>,
+    shown_background_work: watch::Sender<background_work::Shown>,
     shown_config: watch::Sender<daemon_config::Shown>,
     network: N,
     started: Instant,
@@ -844,12 +902,16 @@ impl<N: Network> Driver<N> {
             state: State::Idle,
             server: None,
             last_error: None,
+            rejection: None,
             round_trip: None,
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
         let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
         let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
+        let (shown_subagents, subagents) = watch::channel(subagents::Shown::default());
+        let (shown_background_work, background_work) =
+            watch::channel(background_work::Shown::default());
         let (shown_config, config) = watch::channel(daemon_config::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
@@ -866,6 +928,10 @@ impl<N: Network> Driver<N> {
             shown_checkouts,
             terminals: Terminals::default(),
             shown_terminals,
+            subagents: Subagents::default(),
+            shown_subagents,
+            background_work: BackgroundWork::default(),
+            shown_background_work,
             config: DaemonConfig::default(),
             shown_config,
             network,
@@ -900,6 +966,8 @@ impl<N: Network> Driver<N> {
             held: Arc::default(),
             checkouts,
             terminals,
+            subagents,
+            background_work,
             config,
         };
         (client, driver)
@@ -1054,7 +1122,15 @@ impl<N: Network> Driver<N> {
                 self.directory.hurry_archiving(now, &mut self.connection);
             }
             Order::FollowConfig => self.config.follow(now, &mut self.connection),
+            Order::ChangeConfig(change, written) => {
+                self.config
+                    .change(now, &mut self.connection, change, written);
+            }
             Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
+            Order::WithSubagents(act) => act(&mut self.subagents, &mut self.connection, now),
+            Order::WithBackgroundWork(act) => {
+                act(&mut self.background_work, &mut self.connection, now);
+            }
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -1086,6 +1162,8 @@ impl<N: Network> Driver<N> {
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
                 .and_then(|effect| self.files.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
+                .and_then(|effect| self.subagents.hear(now, connection, effect))
+                .and_then(|effect| self.background_work.hear(now, connection, effect))
                 .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
@@ -1198,6 +1276,14 @@ impl<N: Network> Driver<N> {
             self.shown_terminals
                 .send_replace(self.terminals.shown().clone());
         }
+        if self.subagents.take_changed() {
+            self.shown_subagents
+                .send_replace(self.subagents.shown().clone());
+        }
+        if self.background_work.take_changed() {
+            self.shown_background_work
+                .send_replace(self.background_work.shown().clone());
+        }
         if self.config.take_changed() {
             self.shown_config.send_replace(self.config.shown().clone());
         }
@@ -1244,6 +1330,7 @@ impl<N: Network> Driver<N> {
                 state: connection.state().clone(),
                 server,
                 last_error: connection.last_error().map(String::from),
+                rejection: connection.rejection().cloned(),
                 round_trip: connection.round_trip(),
             };
             let changed = *status != new;

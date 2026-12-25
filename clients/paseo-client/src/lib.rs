@@ -5,6 +5,7 @@
 //! and when, and says what to do about it.
 
 pub mod address;
+pub mod background_work;
 pub mod cache;
 pub mod chat;
 pub mod chats;
@@ -22,7 +23,9 @@ pub mod projects;
 pub mod prompts;
 pub mod providers;
 pub mod questions;
+pub mod references;
 pub mod sessions;
+pub mod subagents;
 pub mod synced;
 pub mod terminals;
 pub mod time;

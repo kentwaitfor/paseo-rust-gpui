@@ -8,6 +8,7 @@ use gpui::{App, Entity, Pixels, px};
 use paseo_ui::icon::Icon;
 use paseo_ui::menu::{Entry, Item, Menu, Opens};
 use paseo_ui::names::Name;
+use paseo_ui::project_tile::identity;
 use paseo_ui::theme::Theme;
 use paseo_workspaces::{
     Arrange, Arrangement, Catalog, ChecksDisplay, Choices, Grouping, Labelled, RowItem, Show,
@@ -15,7 +16,7 @@ use paseo_workspaces::{
 };
 
 use crate::view::ListEvent;
-use crate::{labels, mark, names};
+use crate::{labels, names};
 
 const WIDTH: Pixels = px(232.);
 const ICON: Pixels = px(14.);
@@ -218,7 +219,7 @@ fn projects(choices: &Choices) -> Vec<Entry<ListEvent>> {
     let each = choices.projects.iter().map(|(key, name)| {
         let choose = Arrange::Project(key.clone()).into();
         let item = Item::new(names::project_choice(key), name.clone(), choose);
-        let item = item.colored(mark::identity(&key.0));
+        let item = item.colored(identity(&key.0));
         item.chosen(chosen.contains(key)).stays_open().into()
     });
     [all.into()].into_iter().chain(each).collect()

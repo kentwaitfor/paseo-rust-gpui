@@ -1,17 +1,22 @@
 //! A made-up chat, for the tests and the pictures.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::{App, AppContext, Entity};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
-use paseo_chat_view::Feed;
+use paseo_attachments_view::{Album, Fetched};
+use paseo_chat_view::{Feed, Forks};
 use paseo_client::chat::{
-    Compaction, Content, Coverage, Level, Notice, Position, Prompt, ProviderSwitch, Reply, Row,
-    Switched, Task, TaskList, TaskNews, TaskStatus, Thought, Time, ToolCall, ToolStatus,
+    Compaction, Content, Coverage, Image, Level, Notice, Picture, Position, Prompt, ProviderSwitch,
+    Reply, Row, Switched, Task, TaskList, TaskNews, TaskStatus, Thought, Time, ToolCall,
+    ToolStatus,
 };
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::OpenTurn;
+use paseo_protocol::AgentAttachment;
 use serde_json::{Value, from_value, json};
 
 /// So many milliseconds after the start of 1970, in a place without a time zone of its own.
@@ -46,6 +51,57 @@ pub fn prompt(at: i64, turn: i64, text: &str) -> Row {
     row(at, turn, Content::Prompt(prompt))
 }
 
+const PICTURE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#3b82f6"/><circle cx="20" cy="10" r="8" fill="#fde047"/></svg>"##;
+
+/// It gets the same picture for every path, and for the addresses of one site.
+pub fn album(cx: &mut App) -> Entity<Album> {
+    let picture = || Arc::<[u8]>::from(PICTURE);
+    let web = move |address: String| -> Fetched {
+        let found = address.starts_with("https://pictures.test/");
+        Box::pin(async move { found.then(picture) })
+    };
+    let daemon = move |_| -> Fetched { Box::pin(async move { Some(picture()) }) };
+    cx.new(|_| Album::new(Rc::new(daemon), Rc::new(web)))
+}
+
+pub fn own_picture(name: &str) -> Image {
+    Image::Own(Picture {
+        id: name.into(),
+        name: Some(format!("{name}.svg")),
+        mime: "image/svg+xml".into(),
+        bytes: PICTURE.into(),
+    })
+}
+
+/// A file that the daemon has.
+pub fn file(path: &str) -> AgentAttachment {
+    let name = path.rsplit('/').next();
+    let file = json!({
+        "type": "uploaded_file",
+        "id": path,
+        "fileName": name,
+        "mimeType": "text/plain",
+        "size": 12,
+        "path": path,
+    });
+    from_value(file).expect("a file")
+}
+
+pub fn attached(
+    at: i64,
+    turn: i64,
+    text: &str,
+    images: &[Image],
+    attachments: &[AgentAttachment],
+) -> Row {
+    let mut own = prompt(at, turn, text);
+    if let Content::Prompt(prompt) = &mut own.content {
+        prompt.images = images.to_vec();
+        prompt.attachments = attachments.to_vec();
+    }
+    own
+}
+
 pub fn reply(at: i64, turn: i64, text: &str) -> Row {
     let reply = Reply {
         text: text.into(),
@@ -75,6 +131,22 @@ pub fn call(at: i64, turn: i64, name: &str, status: ToolStatus, detail: Value) -
         agent_message: None,
     };
     row(at, turn, Content::ToolCall(Box::new(call)))
+}
+
+/// What another agent wrote. `sender` is how the daemon tells who it was.
+pub fn received(at: i64, turn: i64, text: &str, sender: &Value) -> Row {
+    let mut row = call(
+        at,
+        turn,
+        "agent_message",
+        ToolStatus::Completed,
+        json!({ "type": "plain_text" }),
+    );
+    if let Content::ToolCall(call) = &mut row.content {
+        let message = json!({ "event": "message", "sender": sender, "text": text });
+        call.agent_message = Some(from_value(message).expect("a message"));
+    }
+    row
 }
 
 pub fn shell(at: i64, turn: i64, command: &str, output: &str) -> Row {
@@ -182,6 +254,9 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         waits_for_permission: false,
         approvals: vec![],
         known: Arc::default(),
+        rewinds: Rc::default(),
+        has_outline: false,
+        forks: Forks::AfterRows,
     }
 }
 

@@ -1,21 +1,33 @@
 //! The addresses of repositories on other machines.
 
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use url::Url;
 
 mod cloning;
 
-pub use cloning::{BadSource, Protocol, Source};
+pub use cloning::{BadSource, Protocol, Source, is_github_name};
+
+/// What `encodeURIComponent` changes in JavaScript.
+const UNPLAIN: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
 
 /// How Git reaches a repository.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Transport {
     Ssh,
     Web,
 }
 
 /// An address that Git can clone from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Address {
     pub transport: Transport,
     /// In lower case.
@@ -50,6 +62,12 @@ impl Repository {
     pub fn is(&self, other: &Self) -> bool {
         self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
     }
+
+    /// As two parts of an address.
+    pub fn encoded(&self) -> String {
+        let part = |text| utf8_percent_encode(text, UNPLAIN);
+        format!("{}/{}", part(&self.owner), part(&self.name))
+    }
 }
 
 impl std::fmt::Display for Repository {
@@ -58,9 +76,99 @@ impl std::fmt::Display for Repository {
     }
 }
 
+/// The path of a repository on any code host. On some, it has more than two parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectPath(String);
+
+impl ProjectPath {
+    /// `None` if it names nothing.
+    pub fn read(path: &str) -> Option<Self> {
+        let has_parts = path.split('/').any(|part| !part.is_empty());
+        has_parts.then(|| Self(path.to_owned()))
+    }
+
+    /// The first part.
+    pub fn owner(&self) -> &str {
+        self.parts().next().unwrap_or_default()
+    }
+
+    /// The last part.
+    pub fn name(&self) -> &str {
+        self.parts().next_back().unwrap_or_default()
+    }
+
+    /// As one part of an address.
+    pub fn encoded(&self) -> String {
+        utf8_percent_encode(&self.0, UNPLAIN).to_string()
+    }
+
+    fn parts(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.0.split('/').filter(|part| !part.is_empty())
+    }
+}
+
+impl From<Repository> for ProjectPath {
+    fn from(repository: Repository) -> Self {
+        Self(repository.to_string())
+    }
+}
+
+impl std::fmt::Display for ProjectPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The kinds of code hosts that the daemon knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HostKind {
+    GitHub,
+    GitLab,
+    Gitea,
+    /// A copy of Gitea that has gone its own way since.
+    Forgejo,
+    /// A Forgejo that everybody can use.
+    Codeberg,
+}
+
+impl HostKind {
+    /// The kind of a host that everybody can use. Companies can run others of their own.
+    pub fn of(host: &str) -> Option<Self> {
+        match host {
+            "github.com" | "ssh.github.com" => Some(Self::GitHub),
+            "gitlab.com" => Some(Self::GitLab),
+            "gitea.com" => Some(Self::Gitea),
+            "codeberg.org" => Some(Self::Codeberg),
+            _ => None,
+        }
+    }
+
+    /// Paseo's name for it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::GitHub => "github",
+            Self::GitLab => "gitlab",
+            Self::Gitea => "gitea",
+            Self::Forgejo => "forgejo",
+            Self::Codeberg => "codeberg",
+        }
+    }
+
+    /// Its name for people.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::GitLab => "GitLab",
+            Self::Gitea => "Gitea",
+            Self::Forgejo => "Forgejo",
+            Self::Codeberg => "Codeberg",
+        }
+    }
+}
+
 /// Whether this is a host of github.com. Companies can run GitHub on hosts of their own, too.
 pub fn is_github(host: &str) -> bool {
-    matches!(host, "github.com" | "ssh.github.com")
+    HostKind::of(host) == Some(HostKind::GitHub)
 }
 
 impl Address {
@@ -153,5 +261,14 @@ mod tests {
         assert_eq!(named("group/below/n"), None);
         let same = Repository::read("O/N").unwrap();
         assert!(same.is(&Repository::read("o/n").unwrap()));
+    }
+
+    #[test]
+    fn a_path_can_have_more_parts() {
+        let path = ProjectPath::read("group/below/n").unwrap();
+        assert_eq!((path.owner(), path.name()), ("group", "n"));
+        assert_eq!(path.to_string(), "group/below/n");
+        assert_eq!(path.encoded(), "group%2Fbelow%2Fn");
+        assert_eq!(ProjectPath::read("/"), None);
     }
 }

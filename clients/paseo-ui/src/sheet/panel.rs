@@ -28,7 +28,22 @@ const HANDLE_HEIGHT: Pixels = px(24.);
 const GRIP_WIDTH: f32 = 0.075;
 /// In every theme.
 const GRIP: Color = Color::hex(0x52_52_5b);
-const DIMMED: f32 = 0.45;
+
+/// How it looks, and how dark what is behind it gets.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    is_raised: bool,
+    dimmed: f32,
+}
+
+const PLAIN: Look = Look {
+    is_raised: false,
+    dimmed: 0.45,
+};
+const RAISED: Look = Look {
+    is_raised: true,
+    dimmed: 0.5,
+};
 
 /// How high it can be, as parts of the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,6 +89,8 @@ pub(crate) struct Panel {
     before_keyboard: Option<Goal>,
     comes_back: bool,
     scroll: ScrollHandle,
+    /// Where something else scrolls, whatever the sheet does.
+    apart: Option<Bounds<Pixels>>,
 }
 
 struct Drag {
@@ -120,6 +137,7 @@ impl Panel {
             before_keyboard: None,
             comes_back: false,
             scroll: ScrollHandle::new(),
+            apart: None,
         }
     }
 
@@ -140,6 +158,12 @@ impl Panel {
         self.before_keyboard = None;
         self.looked_at = self.now(cx);
         cx.notify();
+    }
+
+    /// What is in it now can scroll with something else than before.
+    pub(crate) fn hold_by(&mut self, scroll: ScrollHandle, apart: Option<Bounds<Pixels>>) {
+        self.scroll = scroll;
+        self.apart = apart;
     }
 
     /// Before it has arrived, it does not go back but is gone in the next picture, as in the
@@ -320,6 +344,10 @@ impl Panel {
         true
     }
 
+    fn is_apart(&self, place: Point<Pixels>) -> bool {
+        self.apart.is_some_and(|apart| apart.contains(&place))
+    }
+
     /// A finger, before anything in the sheet hears of it.
     fn hear_finger(
         &mut self,
@@ -328,15 +356,19 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let is_inside = is_inside && !self.is_apart(event.position);
         if event.source != ScrollSource::Touch {
             // A wheel does nothing while a finger would move the sheet.
             return is_inside && !self.is_highest();
         }
-        let up = -f32::from(event.delta.pixel_delta(px(1.)).y);
+        let moved = event.delta.pixel_delta(px(1.));
+        let up = -f32::from(moved.y);
         match event.touch_phase {
             TouchPhase::Started => {
                 scroller::keep_all(cx);
-                if is_inside {
+                // One that goes sideways is for what is in the sheet.
+                let is_sideways = moved.y == px(0.) && moved.x != px(0.);
+                if is_inside && !is_sideways {
                     self.hold(None, on_handle);
                     return self.drag(up, cx);
                 }
@@ -367,6 +399,7 @@ pub(crate) fn panel(
         name,
         backdrop: BACKDROP,
         in_place: false,
+        look: PLAIN,
         leave,
         make: Box::new(make),
     }
@@ -380,6 +413,7 @@ pub(crate) struct Drawing {
     backdrop: Name,
     /// It is drawn where it is, and not over all that comes later.
     in_place: bool,
+    look: Look,
     leave: Leave,
     make: Make,
 }
@@ -389,6 +423,12 @@ impl Drawing {
     pub(crate) fn in_place(mut self, backdrop: Name) -> Self {
         self.backdrop = backdrop;
         self.in_place = true;
+        self
+    }
+
+    /// Lighter than the chat, as the sheets of tool calls are.
+    pub(crate) fn raised(mut self) -> Self {
+        self.look = RAISED;
         self
     }
 }
@@ -487,14 +527,18 @@ impl Element for Drawing {
             .flex_col()
             .overflow_hidden()
             .rounded_t(radius::XL2)
-            .bg(theme.colors.surface0)
+            .bg(if self.look.is_raised {
+                theme.colors.surface2
+            } else {
+                theme.colors.surface0
+            })
             .child(handle)
             .child(body);
         let leave = self.leave.clone();
         let behind = backdrop(self.backdrop.clone(), move |window, cx| {
             leave(window, cx);
         });
-        let dimmed = DIMMED * (place / lowest.max(1.)).clamp(0., 1.);
+        let dimmed = self.look.dimmed * (place / lowest.max(1.)).clamp(0., 1.);
         let mut behind = div()
             .size_full()
             .bg(black().opacity(dimmed))
@@ -618,7 +662,9 @@ impl Element for Held {
                 if phase == DispatchPhase::Capture && is_inside && event.button == MouseButton::Left
                 {
                     own.update(cx, |sheet, _| {
-                        sheet.hold(Some(event.position.y), on_handle);
+                        if !sheet.is_apart(event.position) {
+                            sheet.hold(Some(event.position.y), on_handle);
+                        }
                     });
                 }
             });

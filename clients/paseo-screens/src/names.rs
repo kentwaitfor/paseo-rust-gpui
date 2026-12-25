@@ -2,18 +2,35 @@
 
 use paseo_ui::names::Name;
 
+/// Not in Paseo, where these two have none.
+pub const NEW_WORKSPACE: Name = Name::new("new-workspace");
+pub const NEW_WORKSPACE_TITLE: Name = Name::new("new-workspace-title");
 pub const WORKSPACE_LOADING: Name = Name::new("workspace-loading");
 pub const CHAT_LOADING: Name = Name::new("agent-history-overlay");
 /// Not in Paseo, where it has none.
 pub const SPINNER: Name = Name::new("loading-spinner");
+pub const SUBAGENT: Name = Name::new("provider-subagent-panel");
+pub const SUBAGENT_UNSUPPORTED: Name = Name::new("provider-subagent-panel-unsupported");
 pub const CHAT_FAILED: Name = Name::new("agent-load-error");
 pub const CHAT_RETRY: Name = Name::new("agent-load-error-retry");
+pub const RECONNECTING: Name = Name::new("agent-reconnecting-toast");
+pub const UPDATING: Name = Name::new("agent-updating-toast");
+pub const NOT_UPDATED: Name = Name::new("agent-timeline-sync-error");
+pub const UPDATE_AGAIN: Name = Name::new("agent-timeline-sync-retry");
 /// Not in Paseo, where it has none.
 pub const TERMINAL_DISCONNECTED: Name = Name::new("terminal-disconnected");
 pub const TERMINAL_LOADING: Name = Name::new("terminal-attach-loading");
+pub const FILE_UPLOADING: Name = Name::new("terminal-file-uploading");
+/// Not in Paseo, whose menu is one of the system, and neither are these.
+pub const TERMINAL_MENU: Name = Name::new("terminal-menu");
+pub const TERMINAL_COPY: Name = Name::new("terminal-menu-copy");
+pub const TERMINAL_PASTE: Name = Name::new("terminal-menu-paste");
+pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 
+pub const AGENT_ARCHIVED: Name = Name::new("agent-archived-toast");
+pub const UNDO_ARCHIVE: Name = Name::new("agent-archived-toast-undo");
 /// The bar in the sidebar while the user picks out several workspaces.
 pub const SELECTION: Name = Name::new("workspace-selection-toast");
 pub const SELECTION_COUNT: Name = Name::new("workspace-selection-count");
@@ -22,4 +39,10 @@ pub const SELECTION_EXIT: Name = Name::new("workspace-selection-exit");
 
 /// Tells that a workspace is archived, with a button to take that back.
 pub const ARCHIVED: Name = Name::new("workspace-archived-toast");
-pub const UNDO_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");
+pub const UNDO_WORKSPACE_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");
+
+pub fn rename_terminal(id: &str) -> Name {
+    Name::of("workspace-tab-rename-modal-terminal", id)
+}
+pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
+pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");

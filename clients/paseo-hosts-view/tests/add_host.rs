@@ -235,6 +235,22 @@ fn an_address_goes_to_the_fields_when_the_user_leaves_the_host() {
 }
 
 #[test]
+fn return_leaves_the_host_and_does_not_connect() {
+    let mut form = Try::open(DESKTOP);
+    form.write(&names::HOST, "https://studio:443");
+    form.driver.press("enter");
+    form.driver.wait(Duration::ZERO);
+    assert!(!form.driver.has_focus(&names::HOST));
+    assert_eq!(form.text(&names::HOST), "studio");
+    assert_eq!(form.text(&names::PORT), "443");
+    assert!(form.asked.borrow().is_empty());
+    // The keyboard still reaches the sheet.
+    form.driver.press("escape");
+    form.settle();
+    assert!(!form.is_open());
+}
+
+#[test]
 fn a_press_on_the_checkbox_turns_what_the_user_saw() {
     let mut form = Try::open(DESKTOP);
     form.write(&names::HOST, "https://studio:443");

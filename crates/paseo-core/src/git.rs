@@ -3,12 +3,16 @@
 
 mod branches;
 mod changes;
+mod commands;
 mod commits;
 mod config;
+mod fetching;
 mod heads;
+mod includes;
 mod lines;
 mod making;
 mod metadata;
+mod news;
 mod note;
 mod offered;
 mod patch;
@@ -17,19 +21,24 @@ mod push;
 mod refs;
 mod stashes;
 mod status;
+mod turns;
 pub mod wording;
 mod worktrees;
 
 pub use branches::{BadName, NewName, Search, Suggestion, plain_name};
 pub use changes::{Entry, NotCounted};
+pub use commands::reaches_out;
 pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
+pub use fetching::{Fetched, Fetching, Next};
 pub use heads::{Head, head};
+pub use includes::{BadPath, INCLUDES, Includes, steps};
 pub use lines::{Lines, count_lines, looks_binary};
 pub use making::{Wanted, folder_name, free_name};
 pub use metadata::{Followed, SILENT};
+pub use news::{BadNews, Moved, News};
 pub use note::{BadNote, LONGEST_NOTE, NOTE, Note, Source};
-pub use offered::{Fork, Offered};
+pub use offered::{Fork, Offered, OfferedAt};
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
 pub use refs::{
@@ -38,6 +47,7 @@ pub use refs::{
 };
 pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
+pub use turns::{Limits, Turn, Turns, Urgency};
 pub use worktrees::Worktree;
 
 const HEADS: &str = "refs/heads/";

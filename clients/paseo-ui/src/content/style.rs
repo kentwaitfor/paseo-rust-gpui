@@ -1,12 +1,13 @@
 //! Sizes and colors of the content, as Paseo derives them from its theme.
 
-use gpui::{Hsla, SharedString};
+use gpui::{App, Hsla, SharedString};
 use paseo_content::markdown::Admonition;
 use paseo_highlight::{Appearance, Colors, Styles};
 
 use super::face::{Face, FaceKind};
 use super::passage::Look;
 use crate::color::Color;
+use crate::font;
 use crate::theme::{Scheme, Theme};
 
 /// What a place asks of the content that it shows.
@@ -26,6 +27,17 @@ pub struct Choices {
     pub ui: SharedString,
     pub mono: SharedString,
     pub syntax: paseo_highlight::Theme,
+}
+
+impl Choices {
+    /// What the app uses as long as the user chose nothing.
+    pub fn of(cx: &App) -> Self {
+        Self {
+            ui: font::family(),
+            mono: font::code(cx),
+            syntax: paseo_highlight::Theme::One,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +67,8 @@ pub(crate) struct Style {
     /// How selected text looks, and how it does where the original leaves this to the system.
     pub selected: Marking,
     pub selected_plainly: Marking,
+    /// How a match looks that somebody looked for.
+    pub found: Marking,
     admonitions: [Hsla; 5],
 }
 
@@ -150,6 +164,10 @@ impl Style {
                 letters: None,
             },
             selected_plainly: Marking::of_the_system(),
+            found: Marking {
+                ground: colors.signals.status_warning.into(),
+                letters: Some(colors.surface0.into()),
+            },
             admonitions: [
                 colors.accent_bright.into(),
                 colors.signals.status_success.into(),

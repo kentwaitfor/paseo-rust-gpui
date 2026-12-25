@@ -13,6 +13,7 @@ use jiff::Zoned;
 use paseo_client::chat::Time;
 use paseo_ui::button::{Place, icon_button};
 use paseo_ui::control::{Press, Tooltip};
+use paseo_ui::dragging::{self, Reordering};
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -20,7 +21,6 @@ use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Menu, MenuEvent, OpenedSubmenu};
 use paseo_ui::names::{Named, SIDEBAR_DISPLAY, SIDEBAR_WORKSPACES};
 use paseo_ui::pointer::Pointer;
-use paseo_ui::reorder::{self, Reordering};
 use paseo_ui::shell::covered_end_of_list;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
@@ -875,7 +875,7 @@ impl ListView {
         let header = header.map(|header| match moved {
             Some((at, count)) => {
                 let item = (Sequence::Projects, at, count);
-                reorder::handle(&self.moving.own, item, header).into_any_element()
+                dragging::handle(&self.moving.own, item, header).into_any_element()
             }
             None => header.into_any_element(),
         });
@@ -1096,7 +1096,7 @@ impl Render for ListView {
         div()
             .relative()
             .size_full()
-            .child(reorder::follow(&self.moving.own))
+            .child(dragging::follow(&self.moving.own))
             .child(
                 column()
                     .named(names::LIST)

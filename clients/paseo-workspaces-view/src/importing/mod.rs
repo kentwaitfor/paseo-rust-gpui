@@ -352,7 +352,7 @@ impl Filling for ImportSession {
         false
     }
 
-    fn closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn left(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.importing.close();
         self.pause = Task::ready(());
         self.followed = None;

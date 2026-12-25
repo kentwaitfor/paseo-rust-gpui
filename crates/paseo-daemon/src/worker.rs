@@ -16,7 +16,7 @@ use crate::adapters::equipped::{self, Door};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
-use crate::adapters::{configured, identity, machine, opencode};
+use crate::adapters::{configured, git, identity, machine, opencode};
 use crate::agents::Agents;
 use crate::catalogs::{self, Catalogs, Known};
 use crate::code_hosts::CodeHosts;
@@ -53,6 +53,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let server_id = identity.server_id.clone();
     let passwords = Passwords::new(config.password)?;
+    git::limit(config.git);
     let updates = Arc::new(Updates::default());
     let workspaces = Directory::load(
         &config.home,
@@ -166,10 +167,20 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
+    let own = Arc::clone(&daemon);
+    tokio::spawn(crate::agents::stop_idle(
+        Arc::clone(&daemon.agents),
+        move || own.settings.stops_idle_agents(),
+    ));
     tokio::spawn(connections::host_looks::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::merge_archives::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::agent_commands::follow(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);
-    tokio::spawn(async move { followed.workspaces.follow_repositories().await });
+    tokio::spawn(async move {
+        let archived = |id: &str| followed.scripts.put_away(id);
+        followed.workspaces.follow_repositories(archived).await;
+    });
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),
@@ -233,6 +244,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     if ended.is_err() {
         bail!("the daemon did not end in time");
     }
+    tracing::info!("Server closed");
     Ok(())
 }
 

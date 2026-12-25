@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use paseo_core::agents::{Agent, Reason, Visibility, patch};
+use paseo_core::git::Urgency;
 use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     ArchiveWorkspaceRequest, ArchiveWorkspaceResponseMessage,
@@ -31,7 +32,7 @@ use super::Daemon;
 use super::clearing::{self, Lost, Stopped};
 use super::lanes::{Cancel, Ended};
 use super::outbox::Outbox;
-use super::sessions::Session;
+use crate::adapters::git;
 use crate::agents::now;
 use crate::workspaces::Cleared;
 
@@ -87,7 +88,7 @@ pub async fn archive(
 ) -> Answer {
     let id = request.workspace_id;
     let force = request.force == Some(true);
-    let ended = put_away(daemon, &id, force, outbox.form.warnings, &outbox.session).await;
+    let ended = put_away(daemon, &id, force, Warn::of(outbox), By::client(outbox)).await;
     let mut warnings = vec![];
     let mut canceled = None;
     let (archived_at, cleared, error) = match ended {
@@ -129,7 +130,7 @@ pub async fn archive(
     }))
 }
 
-const UNDONE: &str = "Workspace archive was undone";
+pub const UNDONE: &str = "Workspace archive was undone";
 
 /// What became of a workspace that somebody archives.
 #[derive(Clone)]
@@ -145,16 +146,65 @@ pub enum Put {
     Blocked(Vec<WorkspaceArchiveWarning>),
 }
 
+/// Whether something can stop a workspace from being archived.
+#[derive(Clone)]
+pub enum Warn {
+    /// For a client that does not know about warnings.
+    Never,
+    /// Everything that is lost, but not that this agent still works.
+    Except(Option<String>),
+}
+
+impl Warn {
+    pub fn of(outbox: &Outbox) -> Self {
+        match outbox.form.warnings {
+            true => Self::Except(None),
+            false => Self::Never,
+        }
+    }
+}
+
+/// Who wants a workspace to be archived.
+#[derive(Debug, Clone)]
+pub enum By {
+    /// The client with this session.
+    Client(String),
+    Agent,
+    /// Its pull request, which has this address, was merged.
+    Merge(String),
+}
+
+impl By {
+    pub fn client(outbox: &Outbox) -> Self {
+        Self::Client(outbox.session.id.clone())
+    }
+
+    /// Nothing if no client asks for it.
+    fn session(&self) -> &str {
+        match self {
+            Self::Client(session) => session,
+            Self::Agent | Self::Merge(_) => "",
+        }
+    }
+
+    fn merged(&self) -> Option<&str> {
+        match self {
+            Self::Merge(url) => Some(url),
+            Self::Client(_) | Self::Agent => None,
+        }
+    }
+}
+
 /// Archives a workspace and everything that works in it, when its turn comes. `force` also deletes
-/// the files in a folder that was made for it, and nobody is `warned` then.
+/// the files in a folder that was made for it, and there is no warning then.
 pub fn put_away(
     daemon: &Arc<Daemon>,
     id: &str,
     force: bool,
-    warned: bool,
-    by: &Arc<Session>,
+    warn: Warn,
+    by: By,
 ) -> impl Future<Output = Ended<Put>> + Send + 'static {
-    let (daemon_, id_, by) = (Arc::clone(daemon), id.to_owned(), Arc::clone(by));
+    let (daemon_, id_) = (Arc::clone(daemon), id.to_owned());
     daemon.lanes.leave(id, force, move |cancel| async move {
         // Nobody makes the same worktree again meanwhile.
         let found = daemon_.workspaces.find(&id_).await;
@@ -162,13 +212,17 @@ pub fn put_away(
             Some(found) => Some(daemon_.workspaces.turn(&found.workspace).await),
             None => None,
         };
-        if warned && !force {
-            let warnings = warnings_for(&daemon_, &id_, std::slice::from_ref(&id_)).await;
+        if let Warn::Except(agent) = warn
+            && !force
+        {
+            let leaving = std::slice::from_ref(&id_);
+            let warnings = warnings_for(&daemon_, &id_, leaving, agent.as_deref()).await;
             if !warnings.is_empty() {
                 return Ended::Away(Put::Blocked(warnings));
             }
         }
-        put_away_now(&daemon_, &id_, force, &by, &cancel)
+        let work = Box::pin(put_away_now(&daemon_, &id_, force, &by, &cancel));
+        git::with_urgency(Urgency::High, work)
             .await
             .unwrap_or_else(|error| Ended::Failed(error.to_string()))
     })
@@ -178,7 +232,7 @@ async fn put_away_now(
     daemon: &Daemon,
     id: &str,
     force: bool,
-    by: &Session,
+    by: &By,
     cancel: &Cancel,
 ) -> Result<Ended<Put>, ArchiveError> {
     let entry = daemon.workspaces.find(id).await;
@@ -210,17 +264,17 @@ pub async fn put_record_away(
     daemon: &Daemon,
     id: &str,
     at: &str,
-    by: &Session,
+    by: &By,
     cancel: &Cancel,
 ) -> std::io::Result<Option<Vec<String>>> {
     let (agents, ()) = tokio::join!(
         daemon.agents.archive_all(id, at),
-        daemon.terminals.end_all_of(id, &by.id),
+        daemon.terminals.end_all_of(id, by.session()),
     );
     if cancel.is_wanted() {
         return Ok(None);
     }
-    daemon.workspaces.archive(id, at).await?;
+    daemon.workspaces.archive(id, at, by.merged()).await?;
     daemon.scripts.put_away(id);
     Ok(Some(agents))
 }
@@ -250,26 +304,32 @@ async fn warnings_for(
     daemon: &Daemon,
     id: &str,
     leaving: &[String],
+    except: Option<&str>,
 ) -> Vec<WorkspaceArchiveWarning> {
     let lost = match daemon.workspaces.find(id).await {
         Some(entry) => clearing::loss(daemon, &entry.workspace, leaving).await,
         None => Lost::Nothing,
     };
-    warnings_about(daemon, &[id.to_owned()], lost).await
+    warnings_about(daemon, &[id.to_owned()], lost, except).await
 }
 
-/// What the user should know before these workspaces are archived, if so much is lost with them.
+/// What the user should know before these workspaces are archived, if so much is lost with them. It is fine if the
+/// agent `except` still works.
 pub async fn warnings_about(
     daemon: &Daemon,
     ids: &[String],
     lost: Lost,
+    except: Option<&str>,
 ) -> Vec<WorkspaceArchiveWarning> {
     let agents = daemon.agents.all(false).await.into_iter();
     let here = agents.filter(|agent| {
         let workspace = agent.workspace_id.as_ref();
         workspace.is_some_and(|workspace| ids.contains(workspace))
     });
-    let running = match here.filter(|agent| agent.works()).count() {
+    let running = match here
+        .filter(|agent| agent.works() && Some(&*agent.id) != except)
+        .count()
+    {
         0 => None,
         1 => Some((
             1,
@@ -351,7 +411,7 @@ pub async fn inspect(daemon: &Daemon, request: WorkspaceArchiveInspectRequest) -
             Some(_) => None,
         };
         let warnings = match error {
-            None => warnings_for(daemon, &id, &leaving).await,
+            None => warnings_for(daemon, &id, &leaving, None).await,
             Some(_) => vec![],
         };
         results.push(WorkspaceArchiveInspectResponsePayloadResultsItem {
@@ -384,7 +444,7 @@ pub async fn remove_project(
             .map(|one| one.workspace_id.clone())
             .collect();
         for workspace in &workspaces {
-            let warnings = warnings_for(daemon, &workspace.workspace_id, &leaving).await;
+            let warnings = warnings_for(daemon, &workspace.workspace_id, &leaving, None).await;
             if !warnings.is_empty() {
                 blocked.push(ProjectRemoveBlockedWorkspace {
                     workspace_id: workspace.workspace_id.clone(),
@@ -442,7 +502,7 @@ async fn clear(
     removed: &mut Vec<String>,
     outbox: &Outbox,
 ) -> Result<(), ArchiveError> {
-    let by = &outbox.session;
+    let by = By::client(outbox);
     let mut ordered: Vec<_> = workspaces.iter().collect();
     if outbox.form.warnings {
         // What is inside another folder goes first.
@@ -455,11 +515,11 @@ async fn clear(
         let id = &workspace.workspace_id;
         if !outbox.form.warnings {
             // Such a client cannot say what would be lost, so all files stay.
-            put_away_only(daemon, id, by).await?;
+            put_away_only(daemon, id, &by).await?;
             removed.push(id.clone());
             continue;
         }
-        let put = match put_away(daemon, id, force, true, by).await {
+        let put = match put_away(daemon, id, force, Warn::Except(None), by.clone()).await {
             Ended::Away(put) => put,
             Ended::Canceled(_) => return Err(ArchiveError::Undone),
             Ended::Failed(error) => return Err(ArchiveError::Other(error)),
@@ -481,7 +541,7 @@ async fn clear(
 }
 
 /// Archives a workspace and leaves its files.
-async fn put_away_only(daemon: &Daemon, id: &str, by: &Session) -> std::io::Result<()> {
+async fn put_away_only(daemon: &Daemon, id: &str, by: &By) -> std::io::Result<()> {
     let at = now();
     let ids = [id.to_owned()];
     daemon.workspaces.show_archiving(&ids, Some(&at));

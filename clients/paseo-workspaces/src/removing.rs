@@ -54,11 +54,11 @@ pub fn active_workspaces<'a>(
 
 /// What would be lost with a workspace of the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Loss {
+pub struct WorkspaceLoss {
     line: String,
 }
 
-impl Loss {
+impl WorkspaceLoss {
     /// `None` if there is nothing to warn of.
     pub fn new(workspace: &str, warnings: &[WorkspaceArchiveWarning]) -> Option<Self> {
         let reasons: Vec<_> = warnings.iter().map(describe_loss).collect();
@@ -72,7 +72,11 @@ pub const REMOVE_TITLE: &str = "Remove project?";
 
 /// The text of the question before a project is removed. `losses` is `None` if the daemon is too old
 /// to tell of any. Such a daemon keeps the worktrees.
-pub fn question_before_removing(name: &str, impact: Impact, losses: Option<&[Loss]>) -> String {
+pub fn question_before_removing(
+    name: &str,
+    impact: Impact,
+    losses: Option<&[WorkspaceLoss]>,
+) -> String {
     let lines = losses.unwrap_or_default().iter().map(|own| &*own.line);
     let lines = lines.collect::<Vec<_>>().join("\n");
     let workspaces = several(impact.workspaces, "workspace");
@@ -141,7 +145,7 @@ mod tests {
         }
     }
 
-    fn asked(impact: Impact, losses: Option<&[Loss]>) -> String {
+    fn asked(impact: Impact, losses: Option<&[WorkspaceLoss]>) -> String {
         let text = question_before_removing("one", impact, losses);
         let start = "Remove \"one\"?\n\n";
         text.strip_prefix(start).expect("the question").to_owned()
@@ -188,8 +192,8 @@ mod tests {
     fn what_would_be_lost_is_at_the_end() {
         let warnings = json!([{ "message": "a" }, { "message": "b" }]);
         let warnings: Vec<_> = serde_json::from_value(warnings).unwrap();
-        assert_eq!(Loss::new("main", &[]), None);
-        let losses = ["main", "tree"].map(|name| Loss::new(name, &warnings).unwrap());
+        assert_eq!(WorkspaceLoss::new("main", &[]), None);
+        let losses = ["main", "tree"].map(|name| WorkspaceLoss::new(name, &warnings).unwrap());
         let text = asked(impact(2, 0, 0), Some(&losses));
         assert!(text.ends_with("will not be changed.\n\nmain: a, b\ntree: a, b"));
         assert_eq!(asked(impact(0, 0, 0), Some(&losses[..1])), "main: a, b");

@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::join_all;
 use jiff::Timestamp;
-use paseo_core::pull_requests::{Budget, Check, PullRequest, Search, pick};
+use paseo_core::pull_requests::{Budget, Check, PullRequest, pick};
 use paseo_core::remotes::Repository;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::reading::{Batched, Limits, batched_checks, main_branch, reset};
-use super::{Failure, GitHub, Place};
+use super::{Answers, Failure, GitHub, Place, TOOL, Wanted, is_about_the_limit, now};
 
 /// How many pull requests one question is about.
 const TOGETHER: usize = 25;
@@ -105,24 +105,11 @@ struct Finished {
     until: Option<Instant>,
 }
 
-#[derive(Debug, Clone)]
-pub struct Wanted {
-    pub place: Place,
-    pub search: Search,
-}
-
-pub struct Answers {
-    /// In the order of what was wanted.
-    pub each: Vec<Result<Option<PullRequest>, Failure>>,
-    /// The host should not be asked before this.
-    pub pause: Option<Timestamp>,
-}
-
 /// A pull request to ask for in one question.
 struct Item<'a> {
     index: usize,
     wanted: &'a Wanted,
-    origin: &'a Repository,
+    origin: Repository,
     /// Where the pull request is.
     at: Repository,
     /// Who has the branch, if it is not the repository's own.
@@ -176,12 +163,12 @@ impl GitHub {
         let (mut left, mut long) = (vec![], vec![]);
         for (index, wanted) in wanted.iter().enumerate() {
             let index = start + index;
-            match &wanted.place.origin {
+            match wanted.place.repository() {
                 Some(origin) => left.push(Item {
                     index,
                     wanted,
-                    origin,
                     at: origin.clone(),
+                    origin,
                     owner: None,
                 }),
                 None => long.push((index, wanted)),
@@ -272,7 +259,7 @@ impl GitHub {
         if request.is_open() {
             return Next::Checks(Box::new(request), None);
         }
-        let main = match item.at.is(item.origin) {
+        let main = match item.at.is(&item.origin) {
             true => repository.main_branch().map(str::to_owned),
             false => answer.get(&format!("origin{at}")).and_then(main_branch),
         };
@@ -280,7 +267,7 @@ impl GitHub {
             return Next::done(Ok(None));
         }
         let host = item.wanted.place.host.as_deref().unwrap_or_default();
-        let name = found.commit.zip(request.number);
+        let name = request.commit.as_ref().zip(request.number);
         let name = name.map(|(commit, number)| format!("{host} {} {number} {commit}", item.at));
         let finished = locked(&self.memory.finished);
         let known = name.as_ref().and_then(|name| finished.get(name));
@@ -322,7 +309,7 @@ impl GitHub {
             let checks = match &answer {
                 Ok(answer) => answer
                     .get(&format!("t{at}"))
-                    .and_then(|alias| batched_checks(alias, super::finding::now()))
+                    .and_then(|alias| batched_checks(alias, now()))
                     .ok_or_else(|| missing(&item.at)),
                 Err(failure) => Err(failure.clone()),
             };
@@ -376,7 +363,7 @@ impl GitHub {
         };
         let answer = match printed {
             Ok(printed) => data(&printed).unwrap_or_default(),
-            Err(failure) if failure.is_about_the_limit() => {
+            Err(failure) if is_about_the_limit(&failure) => {
                 let limits = self.run(place, &["api", "rate_limit"]).await;
                 let limits = limits.ok().and_then(|it| serde_json::from_str(&it).ok());
                 return match limits.as_ref().and_then(reset) {
@@ -385,6 +372,7 @@ impl GitHub {
                 };
             }
             Err(Failure::Refused {
+                tool,
                 command,
                 said,
                 printed,
@@ -392,6 +380,7 @@ impl GitHub {
                 Some(answer) => answer,
                 None => {
                     return Ok(Err(Failure::Refused {
+                        tool,
                         command,
                         said,
                         printed,
@@ -436,8 +425,8 @@ fn requests(items: &[Item]) -> String {
   }}",
             repository(&item.at),
         );
-        if !item.at.is(item.origin) {
-            let origin = repository(item.origin);
+        if !item.at.is(&item.origin) {
+            let origin = repository(&item.origin);
             let _ = write!(
                 asked,
                 "\n  origin{at}: {origin} {{ defaultBranchRef {{ name }} }}"
@@ -455,6 +444,7 @@ fn repository(it: &Repository) -> String {
 
 fn missing(what: impl std::fmt::Display) -> Failure {
     Failure::Refused {
+        tool: TOOL,
         command: "api graphql".into(),
         said: format!("the answer is missing {what}"),
         printed: String::new(),

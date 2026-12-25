@@ -8,7 +8,7 @@ use paseo_client::workspaces::Removed;
 use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{
-    Impact, Loss, ProjectHome, REMOVE_TITLE, active_workspaces, question_before_removing,
+    Impact, ProjectHome, REMOVE_TITLE, WorkspaceLoss, active_workspaces, question_before_removing,
 };
 
 use crate::daemon::Answer;
@@ -108,7 +108,7 @@ impl Screens {
         &self,
         project: &ProjectHome,
         name: &str,
-        losses: Option<&[Loss]>,
+        losses: Option<&[WorkspaceLoss]>,
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::Task<bool> {
@@ -138,7 +138,7 @@ impl Flow {
             let all = &screens.told.directory.workspaces;
             let losses = blocked.iter().filter_map(|(id, warnings)| {
                 let name = all.get(id).map_or(&**id, |own| &*own.name);
-                Loss::new(name, warnings)
+                WorkspaceLoss::new(name, warnings)
             });
             losses.collect::<Vec<_>>()
         })?;
@@ -166,7 +166,10 @@ impl Flow {
     }
 
     /// `None` if the daemon is too old to look for them.
-    async fn find_losses(&self, cx: &mut AsyncWindowContext) -> Result<Option<Vec<Loss>>, Stop> {
+    async fn find_losses(
+        &self,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<Option<Vec<WorkspaceLoss>>, Stop> {
         let (tells, own, is_away) = self.with(cx, |screens, _, _| {
             let all = &screens.told.directory.workspaces;
             let own = active_workspaces(&self.project.id, all);
@@ -190,11 +193,15 @@ impl Flow {
             .with(cx, |screens, _, _| screens.daemon.inspect_archive(ids))?
             .await?;
         let losses = own.iter();
-        let losses = losses.filter_map(|(id, name)| Loss::new(name, found.get(id)?));
+        let losses = losses.filter_map(|(id, name)| WorkspaceLoss::new(name, found.get(id)?));
         Ok(Some(losses.collect()))
     }
 
-    async fn ask(&self, losses: Option<&[Loss]>, cx: &mut AsyncWindowContext) -> Result<(), Stop> {
+    async fn ask(
+        &self,
+        losses: Option<&[WorkspaceLoss]>,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<(), Stop> {
         self.work(false, cx)?;
         let agreed = self.with(cx, |screens, window, cx| {
             screens.ask_to_remove(&self.project, &self.name, losses, window, cx)

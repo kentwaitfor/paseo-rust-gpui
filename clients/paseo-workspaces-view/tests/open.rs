@@ -16,7 +16,7 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{Heading, State, Subject, Tab};
-use paseo_workspaces_view::{HeaderView, TabsEvent, TabsView, names};
+use paseo_workspaces_view::{HeaderView, SwitcherView, TabsEvent, TabsView, names};
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -43,16 +43,27 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
     let handle = Handle::default();
     let views = handle.clone();
     let driver = Driver::open(size, Preference::Auto, move |window, cx| {
+        let switcher = cx.new(|cx| {
+            let mut switcher = SwitcherView::new(cx);
+            switcher.show(&tabs, cx);
+            switcher
+        });
+        let heard = views.clone();
+        cx.subscribe(&switcher, move |_, _, event: &TabsEvent, _| {
+            heard.borrow_mut().events.push(event.clone());
+        })
+        .detach();
         let header = cx.new(|cx| {
-            let mut header = HeaderView::default();
+            let mut header = HeaderView::new(switcher);
             header.show(heading, cx);
             header
         });
         let row = cx.new(|cx| {
-            let mut row = TabsView::new(|_| {
+            let clock = |_: &gpui::App| {
                 let now = Timestamp::from_millisecond(10 * MINUTE).expect("a time");
                 now.to_zoned(TimeZone::UTC)
-            });
+            };
+            let mut row = TabsView::new(clock, cx);
             row.show(tabs, cx);
             row
         });
@@ -95,6 +106,8 @@ fn tab(id: &str, title: Option<&str>, state: State) -> Tab {
         title: title.map(Into::into),
         state: Some(state),
         is_selected: false,
+        is_unsaved: false,
+        provider: None,
         last_activity: Some(Time(5 * MINUTE)),
     }
 }
@@ -240,4 +253,57 @@ fn a_mark_tells_how_the_agent_is() {
     }
     let (mut driver, _) = opened(WIDE, None, vec![tab("a", None, State::Done)]);
     assert!(driver.find(&names::TAB_BADGE).is_none());
+}
+
+#[test]
+fn on_a_phone_the_header_opens_a_list_of_the_tabs() {
+    let (mut driver, handle) = opened(PHONE, heading("main", Some("repo")), tabs(3, 1));
+    let button = place(&mut driver, &names::SWITCHER_BUTTON);
+    // The original has the buttons for a menu and for the side panel behind it.
+    assert_eq!(button.right(), px(378.));
+    assert_eq!(button.top(), px(14.));
+    assert_eq!(button.size, size(px(44.), px(44.)));
+
+    let option = |at: usize| Name::of("workspace-tab-switcher", format!("option-{at}"));
+    assert!(driver.find(&option(0)).is_none());
+    driver.click(&names::SWITCHER_BUTTON);
+    driver.wait(Duration::from_secs(1));
+    let first = place(&mut driver, &option(0));
+    let second = place(&mut driver, &option(1));
+    assert_eq!(first.size.width, px(390.));
+    assert_eq!(second.top(), first.bottom());
+
+    driver.click(&option(2));
+    let chosen = [TabsEvent::Select(agent("agent-2"))];
+    assert_eq!(handle.borrow().events, chosen);
+    driver.wait(Duration::from_secs(1));
+    assert!(driver.find(&option(0)).is_none());
+}
+
+#[test]
+fn a_wide_window_has_no_list_of_the_tabs() {
+    let (mut driver, _) = opened(WIDE, heading("main", None), tabs(3, 1));
+    assert!(driver.find(&names::SWITCHER_BUTTON).is_none());
+}
+
+#[test]
+fn a_tab_looks_hovered_while_its_menu_is_open() {
+    let subject = Subject::Terminal("t".into());
+    let own = Tab {
+        subject: subject.clone(),
+        ..tab("", Some("zsh"), State::Done)
+    };
+    let (mut driver, _) = opened(WIDE, None, vec![own, tab("a", Some("Title"), State::Done)]);
+    let (chip, cross) = (names::tab(&subject), names::close_tab(&subject));
+    assert!(driver.find(&cross).is_none());
+    driver.right_click(&chip);
+    driver.wait(Duration::ZERO);
+    assert!(driver.find(&cross).is_some());
+    // As in the original, it stays so until the mouse has been on it again.
+    driver.press("escape");
+    driver.hover(&names::tab(&agent("a")));
+    assert!(driver.find(&cross).is_some());
+    driver.hover(&chip);
+    driver.hover(&names::tab(&agent("a")));
+    assert!(driver.find(&cross).is_none());
 }

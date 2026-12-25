@@ -3,16 +3,18 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Pixels, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Entity, Pixels, SharedString, Window, div, px};
 use paseo_chat::{Folded, Group, Place, Sign, Told, spoken, target, tell, thinking};
 use paseo_client::chat::{Content, Row};
+use paseo_content::markdown::prepare::Growth;
 use paseo_ui::icon::Icon;
 
 use crate::badge::{Act, Badge, Shape};
-use crate::details::{self, Room};
+use crate::details::{self, Of, Room};
 use crate::known::Known;
 use crate::opened::{Fold, Opened};
 use crate::scroll::Capped;
+use crate::texts::{Shelf, Texts};
 use crate::{names, notes, row};
 
 /// How high the calls of a group get.
@@ -21,6 +23,11 @@ const MOST: Pixels = px(460.);
 /// What a click does.
 pub(crate) enum Wish {
     Toggle(Fold),
+    /// Shows the details of a call in a sheet.
+    Look {
+        id: String,
+        told: Box<Told>,
+    },
     OpenFile(String),
 }
 
@@ -31,9 +38,12 @@ pub(crate) struct Work<'a> {
     pub(crate) opened: &'a Opened,
     pub(crate) known: &'a Known,
     pub(crate) wish: Grant,
+    pub(crate) texts: Entity<Texts>,
+    /// Calls and groups open in sheets.
+    pub(crate) is_compact: bool,
 }
 
-fn icon(sign: Sign) -> Icon {
+pub(crate) fn icon(sign: Sign) -> Icon {
     match sign {
         Sign::Wrench => Icon::Wrench,
         Sign::Terminal => Icon::SquareTerminal,
@@ -54,6 +64,22 @@ impl Work<'_> {
         Rc::new(move |_, cx| wish(Wish::Toggle(fold.clone()), cx))
     }
 
+    fn look(&self, id: &str, told: &Told) -> Act {
+        let wish = self.wish.clone();
+        let (id, told) = (id.to_owned(), Box::new(told.clone()));
+        Rc::new(move |_, cx| {
+            let (id, told) = (id.clone(), told.clone());
+            wish(Wish::Look { id, told }, cx);
+        })
+    }
+
+    pub(crate) fn shelf(&self, id: &str) -> Shelf {
+        Shelf {
+            texts: self.texts.clone(),
+            row: SharedString::from(id),
+        }
+    }
+
     /// A tool call or a thought.
     pub(crate) fn call(
         &self,
@@ -66,31 +92,56 @@ impl Work<'_> {
             Content::Thought(thought) => thinking(thought),
             Content::ToolCall(call) => {
                 if let Some(said) = spoken(call) {
-                    return Some(notes::spoken(&row.id, &said, window, cx));
+                    return Some(notes::spoken(
+                        &row.id,
+                        &said,
+                        &self.shelf(&row.id),
+                        window,
+                        cx,
+                    ));
                 }
                 let agent = target(call).and_then(|id| self.known.agents.get(&id));
                 let place = Place {
                     folder: self.known.folder.as_deref(),
-                    agent: agent.map(String::as_str),
+                    agent: agent.and_then(|agent| agent.title.as_deref()),
                 };
                 tell(call, place)
             }
             _ => return None,
         };
-        Some(self.told(&row.id, &told, is_alone, window, cx))
+        let growth = match &row.content {
+            Content::Thought(thought) if thought.is_streaming => Some(Growth::Growing),
+            Content::Thought(_) => Some(Growth::Complete),
+            _ => None,
+        };
+        Some(self.told(&row.id, &told, growth, is_alone, window, cx))
     }
 
-    fn told(&self, id: &str, told: &Told, is_alone: bool, window: &Window, cx: &App) -> AnyElement {
+    fn told(
+        &self,
+        id: &str,
+        told: &Told,
+        growth: Option<Growth>,
+        is_alone: bool,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let name = names::call(id);
+        let of = Of {
+            name: name.clone(),
+            shelf: self.shelf(id),
+            growth,
+        };
         let id = id.to_owned();
+        let look = (self.is_compact && told.opens).then(|| self.look(&id, told));
         let fold = Fold::Call { id, is_alone };
-        let is_open = told.opens && self.opened.has(&fold);
+        let is_open = !self.is_compact && told.opens && self.opened.has(&fold);
         let open_file = told.file.clone().map(|file| -> Act {
             let wish = self.wish.clone();
             Rc::new(move |_, cx| wish(Wish::OpenFile(file.clone()), cx))
         });
         Badge {
-            details: is_open.then(|| details::details(&name, told, Room::CARD, window, cx)),
+            details: is_open.then(|| details::details(&of, told, Room::CARD, window, cx)),
             name,
             label: SharedString::from(&told.label),
             about: told.about.as_ref().map(SharedString::from),
@@ -99,7 +150,7 @@ impl Work<'_> {
             has_failed: told.has_failed,
             is_open,
             shape: Shape::Card,
-            toggle: told.opens.then(|| self.toggle(fold)),
+            toggle: look.or_else(|| told.opens.then(|| self.toggle(fold))),
             open_file,
         }
         .into_any_element()
@@ -108,7 +159,7 @@ impl Work<'_> {
     pub(crate) fn group(&self, group: &Group, window: &Window, cx: &App) -> AnyElement {
         let name = names::group(&group.id);
         let fold = Fold::Group(group.id.clone());
-        let is_open = self.opened.has(&fold);
+        let is_open = !self.is_compact && self.opened.has(&fold);
         let calls = is_open.then(|| {
             let calls = group.calls.iter();
             let calls = calls.filter_map(|call| self.call(call, false, window, cx));

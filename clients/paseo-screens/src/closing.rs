@@ -1,0 +1,129 @@
+//! Closing the tabs of a workspace, whatever they are about.
+
+use gpui::{Context, Window};
+use paseo_client::terminals::{List, Terminal};
+use paseo_protocol::AgentStatus;
+use paseo_ui::question::{self, Question};
+use paseo_workspaces::{Closing, Loss, Subject, WorkspaceKey, archives_with_tab};
+
+use crate::screens::Screens;
+
+impl Screens {
+    pub(crate) fn close_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(shown) = self.shown_tab().cloned() {
+            self.close_tabs(Closing::Itself, &shown, window, cx);
+        }
+    }
+
+    /// Asks the user first, where the original does.
+    pub(crate) fn close_tabs(
+        &mut self,
+        closing: Closing,
+        subject: &Subject,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.selected.clone() else {
+            return;
+        };
+        let row = self.tabs.get(&key).map(|tabs| tabs.open());
+        let tabs = closing.of(row.unwrap_or_default(), subject);
+        if tabs.is_empty() {
+            return;
+        }
+        let losses: Vec<_> = tabs.iter().map(|tab| self.loss(tab, cx)).collect();
+        let tabs: Vec<_> = tabs.into_iter().cloned().zip(losses.clone()).collect();
+        let is_one = closing == Closing::Itself;
+        let Some(asked) = closing.question(&losses) else {
+            self.close_now(&key, &tabs, is_one, window, cx);
+            self.show(window, cx);
+            return;
+        };
+        // One question at a time for each of them.
+        if is_one && !self.closing.insert(subject.clone()) {
+            return;
+        }
+        self.show_closing(cx);
+        let asked = Question::new(asked.title, asked.text, asked.yes);
+        let answer = question::ask(asked, window, cx);
+        let subject = subject.clone();
+        cx.spawn_in(window, async move |screens, cx| {
+            let is_yes = answer.await;
+            let _ = screens.update_in(cx, |screens, window, cx| {
+                if is_one {
+                    screens.closing.remove(&subject);
+                    screens.show_closing(cx);
+                }
+                if is_yes {
+                    screens.close_now(&key, &tabs, is_one, window, cx);
+                    screens.show(window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn loss(&self, subject: &Subject, cx: &Context<Self>) -> Loss {
+        match subject {
+            Subject::Draft(id) if self.has_written(id, cx) => Loss::Changes,
+            Subject::Draft(_) | Subject::Subagent(_) => Loss::Nothing,
+            Subject::Terminal(_) => Loss::Terminal,
+            Subject::Agent(id) => {
+                let (agent, host) = (self.agent(id), self.selected.as_ref().map(|key| &key.host));
+                let goes = |(agent, host)| archives_with_tab(agent, host, |id| self.agent(id));
+                if !agent.zip(host).is_none_or(goes) {
+                    return Loss::Nothing;
+                }
+                Loss::Agent {
+                    is_running: agent
+                        .is_some_and(|agent| agent.said.status == AgentStatus::Running),
+                }
+            }
+        }
+    }
+
+    fn show_closing(&self, cx: &mut Context<Self>) {
+        let closing = self.closing.clone();
+        self.row.update(cx, |row, cx| row.close_soon(closing, cx));
+    }
+
+    /// The tabs go at once, whatever the daemon says later.
+    fn close_now(
+        &mut self,
+        key: &WorkspaceKey,
+        closed: &[(Subject, Loss)],
+        is_one: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (tab, _) in closed {
+            if let Subject::Draft(id) = tab {
+                self.forget_draft(key, id, cx);
+            }
+        }
+        let agents = self.closed_agents(key, closed);
+        if let Some(tabs) = self.tabs.get_mut(key) {
+            let subjects: Vec<_> = closed.iter().map(|(tab, _)| tab.clone()).collect();
+            tabs.close(&subjects);
+        }
+        self.archive_closed(key, agents, is_one, window, cx);
+        let terminal = |(tab, _): &(Subject, Loss)| match tab {
+            Subject::Terminal(id) => Some(id.clone()),
+            Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+        };
+        let terminals: Vec<_> = closed.iter().filter_map(terminal).collect();
+        self.close_terminals(key, terminals, is_one);
+    }
+
+    fn close_terminals(&mut self, key: &WorkspaceKey, terminals: Vec<String>, is_one: bool) {
+        if let Some(List { terminals: all, .. }) = self.lists.get_mut(key) {
+            let stays = |terminal: &&Terminal| !terminals.contains(&terminal.id);
+            *all = all.iter().filter(stays).cloned().collect();
+        }
+        match &*terminals {
+            [] => {}
+            [terminal] if is_one => self.daemon.close_terminal(terminal),
+            _ => self.daemon.close_terminals(terminals),
+        }
+    }
+}

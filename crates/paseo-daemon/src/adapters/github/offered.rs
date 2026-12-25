@@ -1,13 +1,12 @@
 //! What a pull request says about its branch.
 
-use paseo_core::git::provenance::repository_in;
-use paseo_core::git::{Fork, Offered, Source};
-use paseo_core::remotes::Repository;
+use paseo_core::git::{Fork, Offered, OfferedAt, Source};
+use paseo_core::remotes::{Address, HostKind};
 use serde::Deserialize;
 
-use super::command::read;
-use super::reading::{RepositoryView, lenient};
+use super::reading::RepositoryView;
 use super::{Failure, GitHub, Place};
+use crate::adapters::host_program::lenient;
 
 /// Paseo's question.
 const QUESTION: &str = "
@@ -30,16 +29,20 @@ query PullRequestCheckoutTarget($owner: String!, $name: String!, $number: Int!) 
 }";
 
 impl GitHub {
-    /// The branch of a pull request, and the repository that it is offered to. Which remotes have that is for Git to
-    /// say.
+    /// A fork has pull requests of its own with the same numbers, so only remotes of the right repository count. Without
+    /// one, those with the usual names have to do.
     pub async fn offered(
         &self,
         place: &Place,
         number: u64,
-    ) -> Result<(Offered, Repository), Failure> {
+        remotes: &[(String, String)],
+    ) -> Result<Offered, Failure> {
         let view = self.repository(place, None).await?;
         let there = view.as_ref().and_then(RepositoryView::repository);
-        let there = there.ok_or(Failure::NoRepositoryToCheckOut)?;
+        let there = there.ok_or_else(|| {
+            let nowhere = "Unable to resolve GitHub repository for pull request checkout";
+            Failure::Useless(nowhere.into())
+        })?;
         let query = format!("query={QUESTION}");
         let owner = format!("owner={}", there.owner);
         let name = format!("name={}", there.name);
@@ -47,10 +50,27 @@ impl GitHub {
         let args = [
             "api", "graphql", "-f", &query, "-F", &owner, "-F", &name, "-F", &asked,
         ];
-        let answer: Answer = read(&self.run(place, &args).await?, "{}")?;
+        let answer: Answer = self.program.read(&self.run(place, &args).await?, "{}")?;
         let found = answer.data.repository.pull_request;
-        let offered = found.ok_or(Failure::NoPullRequest)?.offered(number)?;
-        Ok((offered, there))
+        let offered = found.ok_or_else(not_found)?.offered(number)?;
+        let is_there = |address: &str| {
+            let address = Address::read(address);
+            let repository = address.and_then(|address| address.repository());
+            repository.is_some_and(|repository| repository.is(&there))
+        };
+        let remotes = remotes.iter().filter(|(_, address)| is_there(address));
+        let mut remotes: Vec<&str> = remotes.map(|(name, _)| &**name).collect();
+        if remotes.is_empty() {
+            remotes = vec!["origin", "upstream"];
+        }
+        let at = remotes.into_iter().map(|remote| OfferedAt {
+            remote: remote.to_owned(),
+            reference: format!("refs/pull/{number}/head"),
+        });
+        Ok(Offered {
+            at: at.collect(),
+            ..offered
+        })
     }
 }
 
@@ -106,39 +126,27 @@ impl Found {
             Some(there) => (filled(there.ssh_url), filled(there.url)),
             None => (None, None),
         };
-        let fork = match self.is_cross_repository {
-            true => {
-                let name = name_of(owner.as_deref(), url.as_ref().or(ssh.as_ref()));
-                let source = Source::of_pull_request("github", number, &name);
-                Some(Fork {
-                    source: source.ok_or(Failure::NoPullRequest)?,
-                    address: ssh.or(url),
-                    owner,
-                })
-            }
-            false => None,
-        };
+        let fork = self.is_cross_repository.then_some(());
+        let untrusted = fork.map(|()| {
+            let name = Fork::shown(owner.as_deref(), url.as_deref().or(ssh.as_deref()));
+            Source::of_pull_request(HostKind::GitHub.id(), number, &name).ok_or_else(not_found)
+        });
         Ok(Offered {
             number,
             head: self.head_ref_name.trim().to_owned(),
             base: self.base_ref_name.trim().to_owned(),
-            reference: format!("refs/pull/{number}/head"),
-            remotes: vec![],
-            fork,
+            at: vec![],
+            untrusted: untrusted.transpose()?,
+            fork: fork.map(|()| Fork {
+                address: ssh.or(url),
+                owner,
+                keeps_name: false,
+            }),
+            has_branch: true,
         })
     }
 }
 
-/// What the user sees as the name of a fork, which can be gone.
-fn name_of(owner: Option<&str>, address: Option<&String>) -> String {
-    let unknown = || "unknown repository".to_owned();
-    let Some(address) = address else {
-        return owner.map_or_else(unknown, str::to_owned);
-    };
-    let found = repository_in(address).unwrap_or_else(unknown);
-    match (owner, found.rsplit_once('/')) {
-        (Some(owner), Some((_, name))) => format!("{owner}/{name}"),
-        (Some(owner), None) => format!("{owner}/{found}"),
-        (None, _) => found,
-    }
+fn not_found() -> Failure {
+    Failure::Useless("Pull request not found".into())
 }
