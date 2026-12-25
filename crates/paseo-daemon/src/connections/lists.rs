@@ -37,7 +37,9 @@ use uuid::Uuid;
 
 use super::agent_requests::ListError;
 use super::outbox::{Outbox, WantedAgents};
-use super::{Daemon, agent_requests, describe, describe_agent, queue_requests, requests};
+use super::{
+    Daemon, agent_requests, describe, describe_agent, queue_requests, requests, subscription_id,
+};
 use crate::adapters::storage::Listed;
 use crate::agents::AgentError;
 use crate::workspaces::Filter;
@@ -74,7 +76,7 @@ pub struct Lists {
 /// An entry in a queue's list. The hold has a number too, so that a client hears about it.
 #[derive(Debug, Clone, PartialEq)]
 enum Waiting {
-    Message(Listed),
+    Message(Box<Listed>),
     Held(bool),
 }
 
@@ -191,9 +193,12 @@ impl Lists {
         let mut queues = self.queues.lock().await;
         let waiting = daemon.agents.waiting(agent).await?;
         let held = Waiting::Held(waiting.iter().any(|message| message.held));
-        let messages = waiting
-            .into_iter()
-            .map(|message| (format!("item:{}", message.id), Waiting::Message(message)));
+        let messages = waiting.into_iter().map(|message| {
+            (
+                format!("item:{}", message.id),
+                Waiting::Message(Box::new(message)),
+            )
+        });
         let queue = queues.entry(agent.to_owned()).or_default();
         queue.set_all(std::iter::once(("meta".to_owned(), held)).chain(messages));
         Ok(queue.read(after))
@@ -235,9 +240,15 @@ fn number(seq: u64) -> i64 {
     i64::try_from(seq).unwrap_or(i64::MAX)
 }
 
-/// The id of a subscription, if the client wants one.
-fn subscription(wanted: Option<Option<&String>>) -> Option<String> {
-    wanted.map(|id| id.map_or_else(|| Uuid::new_v4().to_string(), Clone::clone))
+impl List {
+    /// The id that the client gives its subscription to a directory.
+    pub fn named(&self) -> Option<&str> {
+        match self {
+            Self::Agents(request) => request.subscribe.as_ref()?.subscription_id.as_deref(),
+            Self::Workspaces(request) => request.subscribe.as_ref()?.subscription_id.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 /// Answers, and starts what the client wants to follow.
@@ -249,7 +260,7 @@ pub async fn answer(
     match list {
         List::Agents(request) => {
             let wanted = request.subscribe.as_ref();
-            let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
+            let id = wanted.map(|wanted| subscription_id::new(wanted.subscription_id.as_deref()));
             let reach = agent_requests::reach(&request, outbox.form);
             let count = request.sync.as_ref();
             let count = count.map(|_| daemon.lists.count(reach));
@@ -290,7 +301,7 @@ pub async fn answer(
         }
         List::Workspaces(request) => {
             let wanted = request.subscribe.as_ref();
-            let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
+            let id = wanted.map(|wanted| subscription_id::new(wanted.subscription_id.as_deref()));
             let filter = requests::wanted(daemon, &request, outbox);
             let count = request.sync.as_ref();
             let count = count.map(|_| daemon.lists.count(reach(&filter)));
@@ -556,11 +567,22 @@ async fn queue(
         delta: None,
         error: None,
     };
-    match lists.queue(daemon, &agent, after).await {
-        Err(error) => payload.error = Some(error.to_string()),
+    let wanted = request.subscribe.as_ref();
+    let named = wanted.and_then(|wanted| wanted.subscription_id.as_deref());
+    let update = lists.queue(daemon, &agent, after).await;
+    let update = update.map_err(|error| match error {
+        AgentError::NotFound(id) => format!("Unknown agent '{id}'"),
+        error => error.to_string(),
+    });
+    // As in Paseo, an unknown agent is the first thing to complain about.
+    let update = update.and_then(|update| match subscription_id::allow(outbox.form, named) {
+        Ok(()) => Ok(update),
+        Err(refusal) => Err(refusal.to_string()),
+    });
+    match update {
+        Err(error) => payload.error = Some(error),
         Ok(update) => {
-            let wanted = request.subscribe.as_ref();
-            let id = subscription(wanted.map(|wanted| wanted.subscription_id.as_ref()));
+            let id = wanted.map(|wanted| subscription_id::new(wanted.subscription_id.as_deref()));
             if let Some(id) = &id {
                 outbox.follow_queue(id.clone(), agent, update.last);
             }
@@ -611,7 +633,7 @@ fn delta(update: Update<Waiting>) -> AgentQueueSyncResponseMessagePayloadDelta {
             Waiting::Message(message) => {
                 upserts.push(AgentQueueSyncResponseMessagePayloadSnapshotItemsItem {
                     seq: number(seq),
-                    value: queue_requests::waiting(message),
+                    value: queue_requests::waiting(*message),
                 });
             }
         }
@@ -1140,30 +1162,24 @@ pub(super) mod tests {
             agent(&daemon, &folder, id).await;
         }
         let mut client = Client::new(&daemon);
-        let list = |name: &str, mut extra: Value| {
+        let list = |mut extra: Value| {
             extra["type"] = "fetch_agents_request".into();
             extra["requestId"] = "1".into();
-            extra["subscribe"] = json!({ "subscriptionId": name });
+            extra["subscribe"] = json!({});
             extra
         };
-        client.ask(&daemon, list("plain", json!({}))).await;
-        client
-            .ask(
-                &daemon,
-                list("all", json!({ "filter": { "includeArchived": true } })),
-            )
-            .await;
-        client
-            .ask(&daemon, list("part", json!({ "page": { "limit": 1 } })))
-            .await;
-        let numbered = json!({ "scope": "active", "sync": {} });
-        let found = client.ask(&daemon, list("numbered", numbered)).await;
+        let id = |found: &Value| found["subscriptionId"].as_str().unwrap().to_owned();
+        let plain = id(&client.ask(&daemon, list(json!({}))).await);
+        let archived_too = json!({ "filter": { "includeArchived": true } });
+        let all = id(&client.ask(&daemon, list(archived_too)).await);
+        let page = json!({ "page": { "limit": 1 } });
+        let part = id(&client.ask(&daemon, list(page)).await);
+        let in_order = json!({ "scope": "active", "sync": {} });
+        let found = client.ask(&daemon, list(in_order)).await;
+        let numbered = id(&found);
         let head = found["sync"]["headSeq"].as_i64().unwrap();
         let named = json!({ "filter": { "labels": { "area": "docs" } } });
-        assert_eq!(
-            client.ask(&daemon, list("labelled", named)).await["entries"],
-            json!([])
-        );
+        assert_eq!(client.ask(&daemon, list(named)).await["entries"], json!([]));
 
         daemon.agents.archive("a").await.unwrap();
         daemon.agents.announce("a").await.unwrap();
@@ -1177,27 +1193,27 @@ pub(super) mod tests {
             }
             let subscription = news["subscriptionId"].as_str().unwrap().to_owned();
             let agent = news["agentId"].as_str().unwrap().to_owned();
-            if subscription == "numbered" {
+            if subscription == numbered {
                 last += 1;
                 assert_eq!(news["seq"], last);
             }
             gone.entry(subscription).or_default().push(agent);
         }
-        let part = gone.remove("part").unwrap();
+        let part = gone.remove(&part).unwrap();
         assert!(part.contains(&"a".into()) && part.contains(&"b".into()));
         let want = [
-            ("all", vec!["b"]),
-            ("numbered", vec!["a", "b"]),
-            ("plain", vec!["a", "b"]),
+            (all, vec!["b"]),
+            (numbered, vec!["a", "b"]),
+            (plain, vec!["a", "b"]),
         ];
         let want = want.map(|(name, ids)| {
             let ids = ids.into_iter().map(str::to_owned).collect();
-            (name.to_owned(), ids)
+            (name, ids)
         });
         assert_eq!(gone, HashMap::from(want));
 
         let archived = json!({ "filter": { "archivedOnly": true } });
-        let found = client.ask(&daemon, list("archived", archived)).await;
+        let found = client.ask(&daemon, list(archived)).await;
         assert_eq!(found["entries"][0]["agent"]["id"], "a");
         assert_eq!(found["entries"].as_array().unwrap().len(), 1);
     }

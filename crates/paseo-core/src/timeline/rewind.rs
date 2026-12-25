@@ -53,8 +53,16 @@ impl History {
         self.messages().find(|entry| own_id(entry) == Some(id))
     }
 
+    /// Whether the message with this id went to a provider that the agent had before.
+    pub fn is_from_before(&self, id: &str) -> bool {
+        let earlier = self.entries().len() - self.segment().len();
+        let mut earlier = self.entries()[..earlier].iter();
+        self.message(id).is_none() && earlier.any(|entry| own_id(entry) == Some(id))
+    }
+
+    /// The messages that the agent's provider got.
     fn messages(&self) -> impl Iterator<Item = &Entry> {
-        let entries = self.entries().iter();
+        let entries = self.segment().iter();
         entries.filter(|entry| matches!(entry.item, Item::UserMessage { .. }))
     }
 

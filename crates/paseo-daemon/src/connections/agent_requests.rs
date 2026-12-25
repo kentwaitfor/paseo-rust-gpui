@@ -10,7 +10,8 @@ use indexmap::IndexMap;
 use paseo_core::agents::letters::{self, Sender};
 use paseo_core::agents::mailbox::Haste;
 use paseo_core::agents::{
-    Agent, Config, NoAgent, Plan, Reach, ToolPolicy, ToolRef, ToolServers, Visibility, title_from,
+    Agent, Config, NoAgent, Plan, Reach, Target, ToolPolicy, ToolRef, ToolServers, Visibility,
+    title_from,
 };
 use paseo_core::search::{Closeness, Search};
 use paseo_core::timeline::{End, Finder, Item, Part, items_until, retell};
@@ -23,7 +24,9 @@ use paseo_protocol::{
     AgentCreateRequest, AgentCreateResponse, AgentCreateResponsePayload, AgentCreationUpdate,
     AgentForkContextRequestMessage, AgentForkContextResponseMessage,
     AgentForkContextResponseMessagePayload, AgentPermissionResolvedMessage,
-    AgentPermissionResolvedMessagePayload, AgentPermissionResponseMessage, AgentRewindMode,
+    AgentPermissionResolvedMessagePayload, AgentPermissionResponseMessage,
+    AgentProviderSwitchRequest, AgentProviderSwitchRequestActiveTurnBehavior,
+    AgentProviderSwitchResponseMessage, AgentProviderSwitchResponseMessagePayload, AgentRewindMode,
     AgentRewindRequestMessage, AgentRewindResponseMessage, AgentRewindResponseMessagePayload,
     AgentSnapshotPayload, AgentTimelineCursor, AgentTimelineListPromptsRequestMessage,
     AgentTimelineListPromptsResponseMessage, AgentTimelineListPromptsResponseMessagePayload,
@@ -65,7 +68,7 @@ use super::outbox::{Outbox, placement};
 use super::provider_requests::Form;
 use super::server_info::status;
 use super::{Daemon, describe_agent as describe};
-use crate::agents::{AgentError, Reading, When, failure};
+use crate::agents::{AgentError, Reading, SwitchError, When, failure};
 use crate::providers::Extent;
 use crate::workspaces::Entry;
 
@@ -933,6 +936,63 @@ pub async fn send(
     )))
 }
 
+/// Moves an agent to another provider with a message.
+pub async fn switch(
+    daemon: &Daemon,
+    request: AgentProviderSwitchRequest,
+) -> SessionOutboundMessage {
+    let agents = &daemon.agents;
+    let target = Target {
+        provider: request.provider,
+        model: request.model.flatten(),
+        mode: request.mode_id.flatten(),
+        thinking: request.thinking_option_id.flatten(),
+        options: request
+            .provider_options
+            .map(|options| options.into_iter().collect()),
+    };
+    let words = words(request.text, request.images, request.attachments);
+    let when = match request.active_turn_behavior {
+        Some(AgentProviderSwitchRequestActiveTurnBehavior::Queue) => When::Next,
+        _ => When::Instead,
+    };
+    let message = &request.message_id;
+    let (agent_id, sent) = match agents.named(&request.agent_id).await {
+        Ok(id) => {
+            let sent = agents.switch(&id, words, target, message, when).await;
+            (id, sent)
+        }
+        Err(error) => (request.agent_id, Err(error)),
+    };
+    // A first turn that did not begin leaves the agent with the new provider.
+    let moved = matches!(
+        &sent,
+        Ok(_) | Err(AgentError::Switch(SwitchError::NotStarted(_)))
+    );
+    let agent = match moved {
+        true => agents.get(&agent_id).await.ok(),
+        false => None,
+    };
+    let (queued, error) = match sent {
+        Ok(queued) => (queued, None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    SessionOutboundMessage::AgentProviderSwitchResponse(Box::new(
+        AgentProviderSwitchResponseMessage {
+            r#type: Default::default(),
+            payload: AgentProviderSwitchResponseMessagePayload {
+                request_id: request.request_id,
+                agent_id,
+                accepted: error.is_none(),
+                agent: agent.as_ref().map(describe::agent),
+                error,
+                delivery_status: queued.as_ref().map(|_| Default::default()),
+                message_id: queued.map(|queued| queued.message_id),
+            },
+        },
+    ))
+}
+
 /// Lists what goes on in the background of an agent.
 pub async fn background_work(
     daemon: &Daemon,
@@ -1424,7 +1484,7 @@ pub async fn timeline(
             payload.has_newer = found.has_newer;
             let retirements = found.retirements.iter().map(describe_agent::same_form);
             payload.retirements = rewinds.then(|| retirements.filter_map(Result::ok).collect());
-            payload.active_segment_start_seq = Some(0);
+            payload.active_segment_start_seq = Some(number(found.segment_start));
             match found.entries.iter().map(describe_agent::entry).collect() {
                 Ok(entries) => payload.entries = entries,
                 Err(error) => {

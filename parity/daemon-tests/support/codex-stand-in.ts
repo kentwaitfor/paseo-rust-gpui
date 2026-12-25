@@ -47,6 +47,11 @@ export class CodexStandIn {
     writeFileSync(this.#file("stand-in-fail", method), JSON.stringify({ message, containing: "", always: true }));
   }
 
+  /** Requests with this method are answered again. */
+  stopFailing(method: string): void {
+    rmSync(this.#file("stand-in-fail", method), { force: true });
+  }
+
   /** Adds text to the message of a turn that was started with the prompt SAY_WHAT_THE_TEST_SAYS. */
   say(text: string): void {
     this.#append("stand-in-say", text);

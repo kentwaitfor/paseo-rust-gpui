@@ -24,9 +24,15 @@ pub trait Mail {
         None
     }
 
-    /// A command of the user cannot share a turn. Others cannot send one.
+    /// The agent moves to another provider for it.
+    fn moves_agent(&self) -> bool {
+        false
+    }
+
+    /// A command of the user cannot share a turn. Others cannot send one. Messages before a move
+    /// were not meant for the new provider.
     fn goes_alone(&self) -> bool {
-        self.sender().is_none() && self.is_command()
+        self.moves_agent() || (self.sender().is_none() && self.is_command())
     }
 }
 
@@ -145,17 +151,41 @@ impl<M: Mail> Mailbox<M> {
     /// Takes a message. `true` if it is time for [`Mailbox::next`], and otherwise
     /// [`Mailbox::opens_at`] says when.
     pub fn add(&mut self, mail: M, haste: Option<Haste>, now: Instant, agent: Now) -> bool {
+        self.add_at(self.slots.len(), mail, haste, now, agent)
+    }
+
+    /// Takes a message that goes before the first one that moves the agent.
+    pub fn add_before_move(
+        &mut self,
+        mail: M,
+        haste: Option<Haste>,
+        now: Instant,
+        agent: Now,
+    ) -> bool {
+        let moves = self.slots.iter().position(|slot| slot.mail.moves_agent());
+        self.add_at(moves.unwrap_or(self.slots.len()), mail, haste, now, agent)
+    }
+
+    fn add_at(
+        &mut self,
+        place: usize,
+        mail: M,
+        haste: Option<Haste>,
+        now: Instant,
+        agent: Now,
+    ) -> bool {
         let sender = mail.sender();
         let from_user = sender.is_none();
         let is_notice = matches!(sender, Some(Sender::Notice(..)));
-        self.slots.push(Slot {
+        let slot = Slot {
             mail,
             haste,
             held: false,
             hurried: false,
             due: false,
             leaving: false,
-        });
+        };
+        self.slots.insert(place, slot);
         let waits_for_others = is_notice && haste != Some(Haste::Replace);
         if haste.is_some() && !waits_for_others {
             self.open();
@@ -251,7 +281,10 @@ impl<M: Mail> Mailbox<M> {
             .filter(|&at| self.slots[at].due && !self.slots[at].leaving)
             .collect();
         let hurries = |&at: &usize| self.slots[at].haste.is_some();
-        if let Some(last) = due.iter().rposition(hurries) {
+        let moves = |&at: &usize| self.slots[at].mail.moves_agent();
+        // Only a move that hurries itself ends the turn.
+        let blocked = due.first().is_some_and(|at| moves(at) && !hurries(at));
+        if let Some(last) = due.iter().rposition(hurries).filter(|_| !blocked) {
             // They do not get past others that came before them.
             let first = &due[..=last];
             let replaces = |&at: &usize| self.slots[at].haste == Some(Haste::Replace);
@@ -262,13 +295,24 @@ impl<M: Mail> Mailbox<M> {
                 let slot = &self.slots[at];
                 running && !of_user && slot.mail.sender().is_none() && slot.haste.is_none()
             };
-            let go: Vec<_> = first.iter().copied().filter(|&at| !stays(at)).collect();
-            let way = match (running, replaces, of_user) {
+            // Nor do they get past a move, which is the only one to go if it comes first.
+            let end = match first.iter().position(moves) {
+                Some(0) => 1,
+                Some(place) => place,
+                None => first.len(),
+            };
+            let go = first[..end].iter().copied().filter(|&at| !stays(at));
+            let go: Vec<_> = go.collect();
+            let is_move = go.first().is_some_and(moves);
+            let way = match (running, replaces || is_move, of_user) {
                 (false, _, _) => Way::Begin,
                 (true, true, _) => Way::Replace,
                 (true, false, true) => Way::JoinOrReplace,
                 (true, false, false) => Way::Join,
             };
+            if go.is_empty() {
+                return next;
+            }
             if way == Way::Join && agent == (Now::Runs { takes_more: false }) {
                 next.calmed = self.calm(&go);
             } else {
@@ -410,6 +454,21 @@ impl<M: Mail> Mailbox<M> {
         self.slots.iter().all(|slot| slot.held) && self.hold()
     }
 
+    /// The first message that moves the agent.
+    pub fn first_move(&self) -> Option<&M> {
+        let mut mail = self.slots.iter().map(|slot| &slot.mail);
+        mail.find(|mail| mail.moves_agent())
+    }
+
+    /// Whether messages wait that go before any that moves the agent.
+    pub fn waits_before_move(&self) -> bool {
+        let mut before = self
+            .slots
+            .iter()
+            .take_while(|slot| !slot.mail.moves_agent());
+        before.any(|slot| !slot.leaving)
+    }
+
     /// Forgets messages.
     pub fn remove(&mut self, ids: &[&str]) {
         self.slots.retain(|slot| !ids.contains(&slot.mail.id()));
@@ -458,7 +517,7 @@ mod tests {
     use super::super::letters::{Event, From};
     use super::*;
 
-    /// `a+plan` changes the agent to the mode `plan`.
+    /// `a+plan` changes the agent to the mode `plan`, and `>a` moves it.
     struct Text(&'static str, Option<Sender>);
 
     impl Mail for Text {
@@ -476,6 +535,10 @@ mod tests {
 
         fn mode(&self) -> Option<&str> {
             Some(self.0.split_once('+')?.1)
+        }
+
+        fn moves_agent(&self) -> bool {
+            self.0.starts_with('>')
         }
     }
 
@@ -582,6 +645,40 @@ mod tests {
             groups.extend(goes(&mut mailbox, Now::Idle).map(|(_, ids)| ids));
         }
         assert_eq!(groups, ["a", "b+x c d+x", "e+y", "f+x"]);
+    }
+
+    #[test]
+    fn a_move_takes_no_other_message_along() {
+        let now = Instant::now();
+        let mut mailbox = Mailbox::default();
+        for mail in [user("a"), user(">b"), user("c"), agent("d")] {
+            mailbox.add(mail, None, now, BUSY);
+        }
+        // One that is asked for later still goes first, but after what waits already.
+        mailbox.add_before_move(user(">e"), Some(Haste::Replace), now, BUSY);
+        assert!(mailbox.waits_before_move());
+        assert_eq!(goes(&mut mailbox, BUSY), Some((Way::Replace, "a".into())));
+        assert!(!mailbox.waits_before_move());
+        let mut groups = vec![];
+        while mailbox.turn_ended() {
+            groups.extend(goes(&mut mailbox, Now::Idle).map(|(_, ids)| ids));
+        }
+        assert_eq!(groups, [">e", ">b", "c d"]);
+    }
+
+    #[test]
+    fn only_a_move_that_hurries_ends_the_turn() {
+        let now = Instant::now();
+        let mut mailbox = Mailbox::default();
+        mailbox.add(user(">a"), None, now, OPEN);
+        mailbox.add(agent("b"), Some(Haste::Replace), now, OPEN);
+        assert_eq!(goes(&mut mailbox, OPEN), None);
+        mailbox.hurry(">a", Haste::Join);
+        assert_eq!(goes(&mut mailbox, OPEN), Some((Way::Replace, ">a".into())));
+        assert_eq!(goes(&mut mailbox, OPEN), None);
+        assert!(mailbox.turn_ended());
+        let next = goes(&mut mailbox, Now::Idle);
+        assert_eq!(next, Some((Way::Begin, "b".into())));
     }
 
     #[test]

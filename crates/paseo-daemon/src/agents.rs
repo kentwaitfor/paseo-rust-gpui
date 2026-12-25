@@ -24,7 +24,7 @@ use paseo_core::agents::letters::{self, Sender, enveloped, sealed, shown};
 use paseo_core::agents::mailbox::{Haste, Mail};
 use paseo_core::agents::{
     Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
-    ToolPolicy, Visibility, parent_in,
+    Target, ToolPolicy, Visibility, parent_in,
 };
 use paseo_core::timeline::{Entry, History, Item, Part, Retirement};
 use serde_json::json;
@@ -33,9 +33,9 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 pub use self::callers::ambiguous;
-pub use self::live::Refreshed;
 use self::live::{Live, RewindError};
-use crate::adapters::storage::{Listed, Storage, digest};
+pub use self::live::{Refreshed, SwitchError};
+use crate::adapters::storage::{Listed, Moving, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::catalogs::{Catalogs, Known, Offered, Providers};
 use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
@@ -142,6 +142,8 @@ pub enum AgentError {
     Provider(#[from] ProviderError),
     #[error("{0}")]
     Rewind(#[from] RewindError),
+    #[error("{0}")]
+    Switch(#[from] SwitchError),
 }
 
 impl From<rusqlite::Error> for AgentError {
@@ -226,6 +228,8 @@ struct Message {
     sender: Option<Sender>,
     /// The mode that the agent changes to for it.
     mode: Option<String>,
+    /// The provider that the agent moves to for it.
+    target: Option<Target>,
     /// What the client heard, for when it asks again.
     answer: Option<Queued>,
 }
@@ -245,6 +249,10 @@ impl Mail for Message {
 
     fn mode(&self) -> Option<&str> {
         self.mode.as_deref()
+    }
+
+    fn moves_agent(&self) -> bool {
+        self.target.is_some()
     }
 }
 
@@ -319,6 +327,24 @@ fn fingerprint(content: &Content, sender: Option<&Sender>, when: When) -> String
     digest(&message)
 }
 
+/// Tells a message for another provider from another one, as Paseo does.
+fn switch_fingerprint(content: &Content, target: &Target) -> String {
+    let mut message = json!({
+        "kind": "provider_switch",
+        "provider": target.provider,
+        "model": target.model,
+        "modeId": target.mode,
+        "thinkingOptionId": target.thinking,
+        "providerOptions": target.options,
+        "prompt": content.prompt.plain(),
+    });
+    let uploaded = &content.pictures[content.inline..];
+    if !uploaded.is_empty() {
+        message["uploadedImages"] = uploaded.into();
+    }
+    digest(&message)
+}
+
 /// A part of a conversation, and the agent at that moment.
 pub struct Reading {
     pub agent: Agent,
@@ -339,6 +365,8 @@ pub struct Page {
     pub has_older: bool,
     pub has_newer: bool,
     pub retirements: Vec<Retirement>,
+    /// The number of the last move to another provider, or 0.
+    pub segment_start: u64,
 }
 
 impl Page {
@@ -366,6 +394,7 @@ impl Page {
             has_older: page.has_older,
             has_newer: page.has_newer,
             retirements: page.retirements,
+            segment_start: history.segment_start(),
         }
     }
 }
@@ -394,7 +423,12 @@ impl Agents {
             closing: AtomicBool::new(false),
         };
         let mut waiting = agents.storage.waiting.all()?;
+        let mut moving: HashMap<_, _> =
+            agents.storage.conversations.moving()?.into_iter().collect();
         for mut agent in agents.storage.records.load()? {
+            if let Some(moving) = moving.remove(&agent.id) {
+                agents.finish_move(&mut agent, moving)?;
+            }
             let provider = agents.catalogs.provider(&agent.provider);
             agent.provider_missing = provider.is_none();
             if let Some(provider) = &provider {
@@ -408,6 +442,25 @@ impl Agents {
             agents.live.write().await.insert(id, live);
         }
         Ok(agents)
+    }
+
+    /// Finishes a move to another provider that the end of the daemon cut short, if it counts
+    /// already.
+    fn finish_move(&self, agent: &mut Agent, moving: Moving) -> Result<(), AgentError> {
+        let has_moved = agent.provider == moving.to_provider && agent.conversation() == moving.to;
+        if moving.marker.is_some() && !has_moved {
+            let session = moving.to.map(|to| Session {
+                id: to.saved.id,
+                native_handle: to.saved.native_handle,
+                metadata: to.saved.metadata,
+                ..Session::default()
+            });
+            let session = session.unwrap_or_default();
+            agent.move_over(moving.to_provider, moving.config, session, &now());
+            agent.close();
+            self.storage.records.save(agent)?;
+        }
+        Ok(self.storage.conversations.set_moving(&agent.id, None)?)
     }
 
     fn watch(&self, agent: Agent, history: Option<History>) -> Arc<Live> {
@@ -462,33 +515,9 @@ impl Agents {
             let policy = parent.agent.config.tool_policy.as_ref();
             plan.config.tool_policy = ToolPolicy::under(plan.config.tool_policy.take(), policy);
         }
-        if past.is_none() {
-            modernize(&*provider, &mut plan.config);
-        }
-        let options = plan.config.provider_options.clone().unwrap_or_default();
-        provider.check(&options).map_err(AgentError::BadOptions)?;
-        let servers = plan.config.tool_servers.clone().unwrap_or_default();
-        let approved = plan.config.tool_policy.iter();
-        for (server, tool) in approved.flat_map(ToolPolicy::approved_on_servers) {
-            // The daemon's own server is not part of a request.
-            if server != "paseo" && !servers.contains_key(server) {
-                let (server, tool) = (server.into(), tool.into());
-                return Err(AgentError::NoSuchServer { server, tool });
-            }
-        }
-        if !servers.is_empty() && !provider.takes_tool_servers() {
-            return Err(AgentError::NoToolServers(plan.provider));
-        }
-        if plan.config.instructions.is_some() && !provider.takes_instructions() {
-            return Err(AgentError::NoInstructions(plan.provider));
-        }
+        let (id, cwd, config) = (&plan.provider, &plan.cwd, &mut plan.config);
+        prepare(&self.catalogs, id, &*provider, cwd, config, past.is_none()).await?;
         let (resume, past) = past.unzip();
-        let model = plan.config.model.as_deref().map(str::trim);
-        let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
-        // An earlier conversation goes on with its own model.
-        if unchosen && resume.is_none() {
-            plan.config.model = self.catalogs.default_model(&plan.provider, &plan.cwd).await;
-        }
         let opening = Opening {
             agent: plan.id.clone(),
             workspace: plan.workspace_id.clone(),
@@ -645,6 +674,7 @@ impl Agents {
             content: Arc::new(content),
             sender,
             mode: None,
+            target: None,
             answer: None,
         };
         self.find(id).await?.send(message, when).await
@@ -666,6 +696,7 @@ impl Agents {
             fingerprint: None,
             sender,
             mode: mode.filter(|mode| !mode.is_empty()),
+            target: None,
             answer: None,
         };
         live.send(message, when).await
@@ -690,9 +721,34 @@ impl Agents {
             content: Arc::new(content),
             sender,
             mode: None,
+            target: None,
             answer: None,
         };
         self.find(id).await?.begin(message).await
+    }
+
+    /// Moves an agent to another provider with a message of the user. `Some` if it waits in the
+    /// queue.
+    pub async fn switch(
+        &self,
+        id: &str,
+        words: Words,
+        target: Target,
+        message: &str,
+        when: When,
+    ) -> Result<Option<Queued>, AgentError> {
+        let live = self.find(id).await?;
+        let content = self.read_words(words).await?;
+        let message = Message {
+            id: message.into(),
+            fingerprint: Some(switch_fingerprint(&content, &target)),
+            content: Arc::new(content),
+            sender: None,
+            mode: None,
+            target: Some(target),
+            answer: None,
+        };
+        live.send(message, when).await
     }
 
     /// Takes a waiting message back, so that the user can change it.
@@ -728,7 +784,11 @@ impl Agents {
         extent: Extent,
         by: Option<Uuid>,
     ) -> Result<(), AgentError> {
-        self.find(id).await?.rewind(message, extent, by).await
+        let live = self.find(id).await?;
+        if live.state.lock().await.history()?.is_from_before(message) {
+            return Err(SwitchError::EarlierProvider.into());
+        }
+        live.rewind(message, extent, by).await
     }
 
     /// Stops one thing that goes on in the background of an agent. `token` is from its list.
@@ -751,16 +811,7 @@ impl Agents {
         change: Change,
         expected: Option<&str>,
     ) -> Result<Option<&'static str>, AgentError> {
-        let live = self.find(id).await?;
-        let provider = live.state.lock().await.agent.provider.clone();
-        if let Some(expected) = expected.filter(|expected| *expected != provider) {
-            return Err(AgentError::OtherProvider {
-                agent: id.into(),
-                expected: expected.into(),
-                provider,
-            });
-        }
-        live.change(change).await
+        self.find(id).await?.change(change, expected).await
     }
 
     /// What a message to the agent can begin with. `None` if its provider has no such list. An
@@ -974,6 +1025,44 @@ fn now_after(before: &str) -> String {
     let next = before.parse::<jiff::Timestamp>().ok();
     let next = next.and_then(|time| time.checked_add(jiff::Span::new().milliseconds(1)).ok());
     next.map_or(now, |time| format!("{time:.3}"))
+}
+
+/// Checks what an agent gets with a provider, and fills in what was not chosen. `new` unless an
+/// earlier conversation goes on, which keeps its own choices.
+async fn prepare(
+    catalogs: &Arc<Catalogs>,
+    id: &str,
+    provider: &dyn Provider,
+    cwd: &str,
+    config: &mut Config,
+    new: bool,
+) -> Result<(), AgentError> {
+    if new {
+        modernize(provider, config);
+    }
+    let options = config.provider_options.clone().unwrap_or_default();
+    provider.check(&options).map_err(AgentError::BadOptions)?;
+    let servers = config.tool_servers.clone().unwrap_or_default();
+    let approved = config.tool_policy.iter();
+    for (server, tool) in approved.flat_map(ToolPolicy::approved_on_servers) {
+        // The daemon's own server is not part of a request.
+        if server != "paseo" && !servers.contains_key(server) {
+            let (server, tool) = (server.into(), tool.into());
+            return Err(AgentError::NoSuchServer { server, tool });
+        }
+    }
+    if !servers.is_empty() && !provider.takes_tool_servers() {
+        return Err(AgentError::NoToolServers(id.into()));
+    }
+    if config.instructions.is_some() && !provider.takes_instructions() {
+        return Err(AgentError::NoInstructions(id.into()));
+    }
+    let model = config.model.as_deref().map(str::trim);
+    let unchosen = model.is_none_or(|model| model.is_empty() || model == "default");
+    if unchosen && new {
+        config.model = catalogs.default_model(id, cwd).await;
+    }
+    Ok(())
 }
 
 /// Puts what a client asks for in the words of an older version into those of this one.
@@ -1892,6 +1981,7 @@ mod tests {
             title: Some("Lead".into()),
         });
         let waiting = |id: &str, text: &str, sender| WaitingMessage {
+            target: None,
             id: id.into(),
             text: text.into(),
             attached: vec![],
@@ -1907,7 +1997,11 @@ mod tests {
             waiting("2", "/status", None),
             waiting("3", "/not a command", Some(sender.clone())),
         ] {
-            agents.storage.waiting.add(&id, &message, "now").unwrap();
+            agents
+                .storage
+                .waiting
+                .add(&id, &message, None, "now")
+                .unwrap();
         }
         let listed = agents.waiting(&id).await.unwrap();
         assert_eq!(listed[0].sender, Some(sender));
@@ -2420,14 +2514,17 @@ mod tests {
         create(&agents, "k", "fake").await.unwrap();
         agents.send("k", "help", None, When::Instead).await.unwrap();
         agents.finish("k", None).await.unwrap();
+        // Sorted, because both can start in the same millisecond.
         let ids = async |agents: &Agents, archived_too| -> Vec<_> {
             let found = agents.subagents("k", archived_too).await.unwrap();
             let shown = |one: Subagent| format!("{} {:?}", one.id, one.status);
-            found.into_iter().map(shown).collect()
+            let mut found: Vec<_> = found.into_iter().map(shown).collect();
+            found.sort();
+            found
         };
         assert_eq!(
             ids(&agents, false).await,
-            ["done Completed", "busy Running"]
+            ["busy Running", "done Completed"]
         );
         assert!(
             agents
@@ -2465,7 +2562,7 @@ mod tests {
             .await
             .unwrap();
         agents.finish("k", None).await.unwrap();
-        assert_eq!(ids(&agents, false).await, ["done Running", "busy Canceled"]);
+        assert_eq!(ids(&agents, false).await, ["busy Canceled", "done Running"]);
         let missing = agents.read_subagent("k", "other", Part::Latest, None, 0);
         assert!(matches!(missing.await, Err(AgentError::NoSubagent)));
     }

@@ -1,6 +1,6 @@
 // What a daemon wrote to its data folder. Paseo's tests use its own classes for this. Here the files are read directly,
 // because both daemons have to use the same ones.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -9,6 +9,8 @@ export interface SavedAgent {
   lastStatus: string;
   resumeOnStartup?: boolean;
   persistence?: { sessionId: string } | null;
+  provider?: string;
+  config?: { model?: string | null } | null;
 }
 
 export interface SavedMessage {
@@ -76,6 +78,23 @@ function query(paseoHome: string, sql: string, ...values: string[]): unknown[] {
   const database = new DatabaseSync(file, { readOnly: true });
   try {
     return database.prepare(sql).all(...values);
+  } finally {
+    database.close();
+  }
+}
+
+/** Leaves an agent as a daemon does that dies while it moves the agent to another provider. */
+export function saveUnfinishedSwitch(paseoHome: string, agentId: string, record: SavedAgent, intent: object): void {
+  const folder = path.join(paseoHome, "agents");
+  const file = readdirSync(folder, { recursive: true, encoding: "utf8" }).find(
+    (name) => path.basename(name) === `${agentId}.json`,
+  );
+  if (!file) throw new Error(`There is no saved agent ${agentId}`);
+  writeFileSync(path.join(folder, file), JSON.stringify(record));
+  const database = new DatabaseSync(path.join(paseoHome, "paseo.db"));
+  try {
+    const sql = "UPDATE timeline_scopes SET provider_switch = ? WHERE agent_id = ? AND subagent_id IS NULL";
+    database.prepare(sql).run(JSON.stringify(intent), agentId);
   } finally {
     database.close();
   }
