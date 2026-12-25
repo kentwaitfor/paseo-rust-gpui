@@ -56,6 +56,7 @@ pub(crate) fn entries(
             Action::MarkUnread => ("mark-as-unread", "Mark as unread", Icon::Circle),
             Action::Pin => ("pin", "Pin to top", Icon::Pin),
             Action::Unpin => ("pin", "Unpin", Icon::PinOff),
+            Action::Select => ("select", "Select", Icon::SquareCheckBig),
             Action::Archive => ("archive", "Archive", Icon::Archive),
         };
         let item = Item::new(
@@ -69,10 +70,11 @@ pub(crate) fn entries(
             false => item.into(),
         }
     };
-    let mut entries: Vec<_> = own.actions().into_iter().map(entry).collect();
-    let after_pin = entries.len() - usize::from(own.can_archive());
-    entries.insert(after_pin, labels::entry(own, labelling, catalog, cx));
-    entries
+    let is_last = |action: &Action| matches!(action, Action::Select | Action::Archive);
+    let (last, first): (Vec<_>, Vec<_>) = own.actions().into_iter().partition(is_last);
+    let labels = labels::entry(own, labelling, catalog, cx);
+    let first = first.into_iter().map(entry).chain([labels]);
+    first.chain(last.into_iter().map(entry)).collect()
 }
 
 /// The three dots.

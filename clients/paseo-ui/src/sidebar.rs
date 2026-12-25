@@ -95,8 +95,9 @@ pub(crate) fn compact(
         .pt(px(insets.top + above))
         .bg(theme.colors.surface_sidebar)
         .child(div().size_full().overflow_hidden().child(content))
-        .child(floating_bar(insets.bottom, settings, theme))
         .child(toast::over_list(FLOATING_BUTTONS + insets.bottom, cx))
+        // The list fades below its buttons, and so does a message over the end of the list.
+        .child(floating_bar(insets.bottom, settings, theme))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.

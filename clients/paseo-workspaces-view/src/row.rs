@@ -1,7 +1,9 @@
 //! The row of a workspace.
 
 use gpui::prelude::*;
-use gpui::{App, Div, Entity, MouseButton, MouseDownEvent, Role, SharedString, Window, div, px};
+use gpui::{
+    App, Div, Entity, MouseButton, MouseDownEvent, Role, SharedString, Toggled, Window, div, px,
+};
 use jiff::Zoned;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::icon::Icon;
@@ -22,7 +24,7 @@ pub(crate) type Heard<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
 /// What pressing it does.
 pub(crate) struct Presses {
-    pub(crate) open: Press,
+    pub(crate) row: Press,
     /// The page of its pull request.
     pub(crate) open_change: Press,
     /// The mouse came to the row, or left it.
@@ -38,6 +40,8 @@ pub(crate) struct Extras {
     pub(crate) is_hovered: bool,
     /// It looks as under the mouse then, though the menu covers it.
     pub(crate) has_open_menu: bool,
+    /// While the user picks out several, whether this is one of them.
+    pub(crate) is_picked: Option<bool>,
     /// In place of its title.
     pub(crate) field: Option<Entity<TitleField>>,
     /// Beside it, and those that just leave.
@@ -56,6 +60,8 @@ pub(crate) fn row(
     let theme = cx.theme();
     let own = &*row.workspace;
     let name = names::row(&own.key);
+    // Only those that are picked stand out then, and not the open one.
+    let is_selected = extras.is_picked.unwrap_or(is_selected);
     let backdrop = Backdrop::of_item(name.as_str().to_owned().into(), is_selected);
     let (hovered, selected) = (
         theme.colors.surface_sidebar_hover,
@@ -63,10 +69,16 @@ pub(crate) fn row(
     );
     let dim = if own.is_archiving { 0.55 } else { 1. };
     let is_editing = extras.field.is_some();
+    let is_picking = extras.is_picked.is_some();
     let title = match extras.field {
         Some(field) => div().flex_1().min_w_0().child(field).into_any_element(),
-        None => title(own, extras.has_open_menu, &backdrop, theme).into_any_element(),
+        None => {
+            let is_bright = extras.has_open_menu || extras.is_picked == Some(true);
+            title(own, is_bright, &backdrop, theme).into_any_element()
+        }
     };
+    // Elsewhere the menu has its place, but nobody needs that now.
+    let has_time = !sizes.shows_all || extras.is_picked.is_some();
     let has_scrim = extras.is_hovered && !sizes.shows_all;
     let actions = extras.kebab.map(|mut kebab| {
         let archive = kebab.archive.take();
@@ -85,14 +97,18 @@ pub(crate) fn row(
         .items_start()
         .gap_2()
         .child(title)
-        .child(at_end(own, &backdrop, actions, sizes, now, theme));
+        .child(at_end(own, &backdrop, actions, has_time, sizes, now, theme));
     let details = meta::meta(own, presses.open_change, sizes, cx);
     let element = div()
         .group(backdrop.item.clone())
         .named(name.clone())
-        .role(Role::Button)
+        .map(|row| match extras.is_picked {
+            None => row.role(Role::Button).aria_selected(is_selected),
+            Some(is_picked) => row
+                .role(Role::CheckBox)
+                .aria_toggled(Toggled::from(is_picked)),
+        })
         .aria_label(label(row, sizes))
-        .aria_selected(is_selected)
         .flex_none()
         .min_h(sizes.height(Item::Row))
         .mb(GAP)
@@ -113,8 +129,8 @@ pub(crate) fn row(
                 .active(move |row| row.bg(selected)),
         })
         .when(!sizes.shows_all, |row| row.on_hover(presses.hover))
-        .when(!is_editing, |row| row.on_click(presses.open))
-        .when(!is_editing && !own.is_archiving, |row| {
+        .when(!is_editing, |row| row.on_click(presses.row))
+        .when(!is_editing && !own.is_archiving && !is_picking, |row| {
             row.on_mouse_down(MouseButton::Right, presses.right)
         })
         .child(
@@ -127,7 +143,12 @@ pub(crate) fn row(
                     div()
                         .flex_none()
                         .opacity(dim)
-                        .child(leading(row, &backdrop, sizes, theme)),
+                        .child(match extras.is_picked {
+                            Some(is_picked) => {
+                                mark::checkbox(&own.key, is_picked, sizes, theme).into_any_element()
+                            }
+                            None => leading(row, &backdrop, sizes, theme),
+                        }),
                 )
                 .child(
                     div()
@@ -196,6 +217,7 @@ fn at_end(
     own: &Workspace,
     backdrop: &Backdrop,
     actions: Option<Actions>,
+    has_time: bool,
     sizes: Sizes,
     now: &Zoned,
     theme: &Theme,
@@ -226,7 +248,7 @@ fn at_end(
         .children(waits)
         .children(beats)
         .child(
-            slot(own, backdrop, sizes, now, theme).when_some(actions, |slot, actions| {
+            slot(own, backdrop, has_time, now, theme).when_some(actions, |slot, actions| {
                 slot.children(actions.scrim).child(
                     div()
                         .absolute()
@@ -242,9 +264,9 @@ fn at_end(
 }
 
 /// The time. Without a mouse to find it with, the menu of the row has its place.
-fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: &Theme) -> Div {
+fn slot(own: &Workspace, backdrop: &Backdrop, has_time: bool, now: &Zoned, theme: &Theme) -> Div {
     let colors = &theme.colors;
-    let time = own.since.filter(|_| !sizes.shows_all).map(|since| {
+    let time = own.since.filter(|_| has_time).map(|since| {
         let color = match backdrop.is_selected {
             true => colors.foreground_sidebar_selected,
             false => colors.foreground_extra_muted,
@@ -268,7 +290,7 @@ fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: 
             })
             .child(ago(since, now).0)
     });
-    let is_wide = time.is_some() || sizes.shows_all;
+    let is_wide = time.is_some() || !has_time;
     let spinner = own.is_archiving.then(|| {
         div()
             .named(names::ARCHIVING)

@@ -50,7 +50,9 @@ impl Screens {
         match asked {
             Asked::AddProject => self.ask_for_project(window, cx),
             Asked::ArchiveWorkspace => {
-                if let Some(key) = self.selected.clone() {
+                if self.is_selecting(window, cx) {
+                    self.archive_selected(window, cx);
+                } else if let Some(key) = self.selected.clone() {
                     self.archive(&key, window, cx);
                 }
             }

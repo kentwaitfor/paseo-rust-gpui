@@ -72,11 +72,15 @@ impl Driver {
 
     /// Clicks in the middle of an element.
     pub fn click(&mut self, name: &Name) {
+        self.click_holding(name, Modifiers::default());
+    }
+
+    /// Clicks while these keys are held.
+    pub fn click_holding(&mut self, name: &Name, keys: Modifiers) {
         let Some(place) = self.find(name) else {
             panic!("there is no {} to click", name.as_str());
         };
-        self.window
-            .simulate_click(place.center(), Modifiers::default());
+        self.window.simulate_click(place.center(), keys);
     }
 
     /// Clicks with another button than the left one.

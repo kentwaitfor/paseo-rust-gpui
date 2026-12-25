@@ -324,6 +324,11 @@ pub const IMPORTING_LIST: Name = Name::new("import-session-list");
 pub const IMPORTING_MORE: Name = Name::new("import-session-load-more");
 pub const IMPORTING_NOTHING: Name = Name::new("import-session-empty-state");
 
+/// While the user picks out several workspaces.
+pub fn checkbox(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-checkbox", key)
+}
+
 /// Asks a provider again that did not tell its sessions.
 pub fn importing_retry(provider: &str) -> Name {
     Name::of("import-session-retry", provider)

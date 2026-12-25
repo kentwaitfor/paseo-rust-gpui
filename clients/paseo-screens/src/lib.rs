@@ -18,6 +18,7 @@ pub mod names;
 mod provider_subagent;
 mod removing;
 mod screens;
+mod selecting;
 mod subagents;
 mod terminal;
 mod terminals;

@@ -1,5 +1,6 @@
 //! Archiving workspaces, and taking it back.
 
+use paseo_client::Failure;
 use paseo_client::directory::{Shown, Workspaces};
 use paseo_client::workspaces::Archived;
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
@@ -19,7 +20,7 @@ const COMMAND_Z: &str = match Keyboard::NATIVE {
     Keyboard::Other => "ctrl-z",
 };
 
-const ARCHIVE: &str = match Keyboard::NATIVE {
+pub(super) const ARCHIVE: &str = match Keyboard::NATIVE {
     Keyboard::Mac => "cmd-shift-backspace",
     Keyboard::Other => "ctrl-shift-backspace",
 };
@@ -40,6 +41,10 @@ impl ArchivesWorkspaces for Asked {
     fn archive_workspace(&self, workspace: &str, force: bool) -> Answer<Archived> {
         let how = if force { " with all in it" } else { "" };
         self.note(format!("archive {workspace}{how}"));
+        if self.failures.borrow().contains(workspace) {
+            let why = Failure::TimedOut("It took too long".into());
+            return Box::pin(std::future::ready(Err(why)));
+        }
         let done = self.archives.borrow_mut().pop_front();
         self.answer(done.unwrap_or(Archived::Done { left_behind: None }))
     }

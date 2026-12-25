@@ -22,6 +22,7 @@ mod project;
 mod removing;
 mod renaming;
 mod retry;
+mod selecting;
 mod state;
 pub mod subagents;
 mod tabs;
@@ -31,7 +32,10 @@ mod workspace;
 
 pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity};
-pub use archiving::{describe_loss, question_before_archiving};
+pub use archiving::{
+    ToArchive, deeper_first, describe_loss, question_before_archiving,
+    question_before_archiving_some,
+};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closing::{Closing, Loss, Question, can_close};
@@ -49,6 +53,7 @@ pub use removing::{
 };
 pub use renaming::{Renaming, Written};
 pub use retry::Retry;
+pub use selecting::Selection;
 pub use state::State;
 pub use tabs::{Subject, Tab, Tabs, row_scrolls, tab_widths};
 pub use workspace::{Heading, Kind, Service, Workspace};

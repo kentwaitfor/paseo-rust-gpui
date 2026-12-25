@@ -1,7 +1,7 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -60,6 +60,8 @@ mod importing;
 mod labels;
 #[path = "screens/removing.rs"]
 mod removing;
+#[path = "screens/selecting.rs"]
+mod selecting;
 #[path = "screens/subagents.rs"]
 mod subagents;
 
@@ -81,6 +83,8 @@ struct Asked {
     /// How the next archives end. All others are done.
     archives: RefCell<VecDeque<paseo_client::workspaces::Archived>>,
     removals: RefCell<VecDeque<paseo_client::workspaces::Removed>>,
+    /// The workspaces that can't be archived.
+    failures: RefCell<BTreeSet<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It makes no terminals and gives none a name, for this reason.
@@ -584,6 +588,10 @@ fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
 }
 
 fn directory(agents: Vec<Agent>) -> Shown {
+    directory_with(agents, &["one", "two"])
+}
+
+fn directory_with(agents: Vec<Agent>, ids: &[&str]) -> Shown {
     let project = |id: &str| {
         from(json!({
             "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
@@ -602,7 +610,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
     Shown {
         archiving: Arc::default(),
         agents: agents.into_iter().collect::<Agents>(),
-        workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
+        workspaces: Workspaces::new([project("repo")], ids.iter().map(|id| workspace(id))),
         agents_progress: Progress::Ready,
         workspaces_progress: Progress::Ready,
         ..Shown::default()

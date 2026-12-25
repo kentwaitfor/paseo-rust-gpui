@@ -24,6 +24,8 @@ pub enum Action {
     MarkUnread,
     Pin,
     Unpin,
+    /// Begins to pick out several of them.
+    Select,
     Archive,
 }
 
@@ -46,6 +48,8 @@ impl Workspace {
             is_news.then_some(Action::MarkRead),
             (self.can.marks_unread && self.state == State::Done).then_some(Action::MarkUnread),
             self.can.pins.then_some(pin),
+            // They can only be archived together.
+            self.can.archives.then_some(Action::Select),
             self.can_archive().then_some(Action::Archive),
         ]
         .into_iter()

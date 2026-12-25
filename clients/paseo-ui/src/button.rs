@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::color::Color;
-use crate::control::{Control, Ring};
+use crate::control::{Control, PALE, Ring};
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
@@ -245,11 +245,22 @@ impl Look {
     }
 }
 
+/// Whether a button can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Ready,
+    /// It is pale, and a press does nothing.
+    Disabled,
+    /// The same, while something turns in it.
+    Running,
+}
+
 /// A button for something that is not the first choice.
 pub(crate) fn text_button(
     (name, label): (Name, SharedString),
     look: Look,
     shortcut: Option<Shortcut>,
+    state: Use,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -257,6 +268,21 @@ pub(crate) fn text_button(
     let theme = cx.theme();
     let size = theme.font_sizes.sm;
     let line = line_height(size, window);
+    let (back, front) = (theme.colors.surface3, theme.colors.foreground);
+    let is_ready = state == Use::Ready;
+    // A browser fades the button as a whole. GPUI would fade the letters once more than what is
+    // behind them.
+    let (back, front) = match is_ready {
+        true => (back, front),
+        false => {
+            let pale = |color: Color| color.over(theme.colors.surface0, PALE);
+            (pale(back), pale(front))
+        }
+    };
+    let ring = (state == Use::Running).then(|| {
+        let name = Name::of(name.as_str(), "spinner");
+        spinner(name, SpinnerSize::Small, front)
+    });
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -270,17 +296,20 @@ pub(crate) fn text_button(
         .gap_2()
         .rounded(radius::FULL)
         .border_1()
-        .border_color(theme.colors.surface3)
-        .bg(theme.colors.surface3)
+        .border_color(back)
+        .bg(back)
         .text_size(size)
         .line_height(line)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.colors.foreground)
-        .active(|style| style.opacity(0.85))
+        .text_color(front)
+        .when(is_ready, |button| {
+            button.active(|style| style.opacity(0.85))
+        })
+        .children(ring)
         .child(label)
         .children(shortcut.map(|shortcut| {
             // The badge has room around it, which would come on top of the gap.
             shortcut.badge(Keyboard::of(cx), line, theme).ml(px(-4.))
         }));
-    Control::new(name, button, Ring::Around(radius::FULL))
+    Control::new(name, button, Ring::Around(radius::FULL)).inert(!is_ready)
 }
