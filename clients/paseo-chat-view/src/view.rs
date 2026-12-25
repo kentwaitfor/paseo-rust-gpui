@@ -51,6 +51,8 @@ const NEAR_END: Pixels = px(64.);
 /// The space above the first row, where older ones are announced.
 const START_SLOT: Pixels = px(32.);
 const PADDING: Pixels = px(16.);
+/// Over the end of the chat, the message box shows what else goes on. This stays free for it, also while there is nothing.
+const PILL: Pixels = px(32.);
 /// How far beyond the view rows are measured.
 const OVERDRAW: Pixels = px(400.);
 const FADE: Duration = Duration::from_millis(200);
@@ -931,12 +933,18 @@ impl ChatView {
             footer.map(|footer| footer::completed(footer, &(self.clock)(cx), cx))
         };
         let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), is_compact));
+        // The footer has some of the space below it already.
+        let below = if footer.is_some() && self.feed.approvals.is_empty() {
+            footer::SPACE_BELOW
+        } else {
+            px(0.)
+        };
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
             approvals.map(|cards| row::place_plain(cards.into_any_element(), is_compact));
         div()
             .w_full()
-            .pb(PADDING)
+            .pb(PADDING + space_for_pills(is_compact) - below)
             .flex()
             .flex_col()
             .children(footer)
@@ -994,7 +1002,7 @@ impl ChatView {
                 .relative()
                 .size_full()
                 .children(bar)
-                .children(own.draw_to_end(&view, cx))
+                .children(own.draw_to_end(&view, is_compact, cx))
                 .when(is_held, |over| over.child(Self::follow_mouse(view.clone())))
         })
         .absolute()
@@ -1022,7 +1030,7 @@ impl ChatView {
         .size_0()
     }
 
-    fn draw_to_end(&self, view: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+    fn draw_to_end(&self, view: &Entity<Self>, is_compact: bool, cx: &App) -> Option<AnyElement> {
         let leaving = match self.to_end {
             ToEnd::Hidden => return None,
             ToEnd::Shown => false,
@@ -1070,7 +1078,7 @@ impl ChatView {
             .absolute()
             .left_0()
             .right_0()
-            .bottom(PADDING)
+            .bottom(below_button(is_compact))
             .flex()
             .justify_center()
             .child(button);
@@ -1100,6 +1108,22 @@ impl ChatView {
                 .into_any_element()
         })
     }
+}
+
+/// Between the last row and the message box.
+fn space_for_pills(is_compact: bool) -> Pixels {
+    let (above, below) = if is_compact {
+        (px(24.), px(8.))
+    } else {
+        (px(20.), px(10.))
+    };
+    above + PILL + below
+}
+
+/// From the button that goes to the end to the message box.
+fn below_button(is_compact: bool) -> Pixels {
+    let around = if is_compact { px(8.) } else { px(10.) };
+    around + PILL + around
 }
 
 /// Whether this is the row where it opens.

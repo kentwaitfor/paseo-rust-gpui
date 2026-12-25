@@ -158,7 +158,7 @@ fn who_reads_above_is_not_moved_by_what_comes_in() {
     let button = chat.place(&names::TO_END);
     assert_eq!(
         button,
-        Bounds::new(point(px(426.), px(636.)), size(px(48.), px(48.)))
+        Bounds::new(point(px(426.), px(600.)), size(px(48.), px(48.)))
     );
     chat.driver.click(&names::TO_END);
     chat.settle();
