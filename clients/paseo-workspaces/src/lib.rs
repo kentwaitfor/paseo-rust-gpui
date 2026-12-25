@@ -5,12 +5,14 @@
 //! chose for it.
 
 mod activity;
+pub mod adding;
 mod arrangement;
 mod change;
 mod closing;
 mod collation;
 mod elsewhere;
 mod key;
+mod layouts;
 mod list;
 mod project;
 mod retry;
@@ -27,6 +29,7 @@ pub use change::{ChangeRequest, ChangeState, Checks};
 pub use closing::{Closing, Loss, Question, can_close};
 pub use elsewhere::Elsewhere;
 pub use key::{HostId, ProjectKey, WorkspaceKey};
+pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
 pub use retry::Retry;

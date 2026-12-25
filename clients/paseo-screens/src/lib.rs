@@ -3,10 +3,12 @@
 //!
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
+mod adding;
 mod attention;
 mod boxes;
 mod closing;
 mod daemon;
+mod files;
 mod last;
 pub mod names;
 mod provider_subagent;
@@ -16,7 +18,11 @@ mod terminal;
 mod terminals;
 mod waiting;
 
-pub use daemon::{Answer, Daemon, FromTerminal, Hear, History, Told, Withdrawn};
+pub use adding::{Added, AddsProjects, Matches};
+pub use daemon::{
+    Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Withdrawn,
+};
 pub use last::last_host;
+pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
 pub use terminals::{CloseTab, NewTerminal, init};

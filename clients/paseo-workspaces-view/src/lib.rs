@@ -3,6 +3,7 @@
 //! `paseo-workspaces` decides what there is to see. This draws it, and says with events such as
 //! [`ListEvent`] what the user wants. It does not know the connection to the daemons.
 
+mod adding;
 mod ago;
 mod callout;
 mod empty;
@@ -14,12 +15,15 @@ pub mod names;
 mod row;
 mod section;
 mod sizes;
+mod switcher;
 mod tabs;
 mod track;
 mod view;
 
+pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use callout::{Callout, callout, subtitle};
 pub use header::HeaderView;
+pub use switcher::SwitcherView;
 pub use tabs::{NewTab, TabsEvent, TabsView};
 pub use track::{Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};

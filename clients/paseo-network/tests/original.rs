@@ -1462,8 +1462,20 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     // It stays to see meanwhile, and what comes later is heard again.
     assert_eq!(names(&terminals.shown()), ["one"]);
     writer.connect().await.unwrap();
-    writer.create_terminal(here, program("new")).await.unwrap();
-    lists(&mut terminals, |list| names(list).contains(&"new")).await;
+    let mut news = vec![];
+    for name in ["new", "newer", "newest"] {
+        let made = writer.create_terminal(here, program(name)).await.unwrap();
+        news.push(made.unwrap().id);
+    }
+    lists(&mut terminals, |list| names(list).contains(&"newest")).await;
+
+    // The one who did not close them hears of it from the daemon.
+    writer.close_terminals(news.split_off(1)).await.unwrap();
+    lists(&mut terminals, |list| {
+        let names = names(list);
+        names.contains(&"new") && !names.iter().any(|name| name.starts_with("newe"))
+    })
+    .await;
 
     drop((terminals, client, writer));
     std::fs::remove_dir_all(folder).unwrap();
@@ -1496,6 +1508,21 @@ async fn the_settings_of_the_daemon_follow_each_change() {
     writer.connect().await.unwrap();
     writer.ask(change(false)).await.unwrap();
     until(&mut settings, |shown| archives(shown) == Some(false)).await;
+
+    // Neither of two changes at once undoes the other.
+    let add = |name: &'static str| {
+        client.change_daemon_config(move |config| {
+            let profiles = config.terminal_profiles.iter().flatten();
+            let mut all: Vec<_> = profiles.map(|one| json!(one)).collect();
+            all.push(json!({ "id": name, "name": name, "command": name }));
+            serde_json::from_value(json!({ "terminalProfiles": all })).ok()
+        })
+    };
+    let (one, two) = tokio::join!(add("one"), add("two"));
+    assert_eq!((one.unwrap(), two.unwrap()), (true, true));
+    let shown = settings.shown().config.unwrap();
+    let names = shown.terminal_profiles.iter().flatten().map(|one| &*one.id);
+    assert_eq!(names.rev().take(2).collect::<Vec<_>>(), ["two", "one"]);
 
     drop((settings, client, writer));
     daemon.end().await;

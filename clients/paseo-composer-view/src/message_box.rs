@@ -6,8 +6,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Entity, EventEmitter,
-    FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString, Subscription, Window, div,
-    ease_in_out, point, px,
+    FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString, Subscription, Window, canvas,
+    div, ease_in_out, point, px,
 };
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
@@ -24,10 +24,10 @@ use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 
-use crate::controls::{Row, RowEvent};
-use crate::sizes::{Sizes, is_compact};
+use crate::controls::{Row, RowEvent, is_toggle};
+use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
-use crate::{disc, meter, names};
+use crate::{disc, meter, names, quiet};
 
 /// Browsers and desktops leave room for two lines, and an iPhone for one.
 const LEAST: Pixels = if cfg!(target_os = "ios") {
@@ -55,6 +55,8 @@ pub struct Feed {
     pub situation: Situation,
     pub context: Held,
     pub queue: Queue,
+    /// That the agent goes on with another provider from the next message on.
+    pub switch: Option<String>,
     /// What the user has sent before, with the newest first.
     pub sent: Rc<[String]>,
 }
@@ -70,8 +72,17 @@ pub enum BoxEvent {
         when: When,
     },
     Stop,
-    /// Something else for the agent, such as another model.
+    /// A model from the list. It can be one of another provider.
+    Pick {
+        provider: String,
+        model: String,
+    },
+    /// Something else for the agent, such as another mode.
     Choose(Choice),
+    /// Stay with the provider that the agent has.
+    CancelSwitch,
+    /// Look again whether a provider works. [`MessageBox::retried`] ends it.
+    RetryProvider(String),
     /// These are for messages that wait, by their IDs.
     Edit(String),
     SendNow(String),
@@ -98,6 +109,8 @@ pub struct MessageBox {
     /// How often it got or lost the focus, so that only a change of it fades.
     fades: usize,
     row: Entity<Row>,
+    /// How wide it was drawn.
+    width: Option<Pixels>,
     _heard: [Subscription; 2],
 }
 
@@ -142,6 +155,7 @@ impl MessageBox {
             is_focused: false,
             fades: 0,
             row,
+            width: None,
         }
     }
 
@@ -175,6 +189,12 @@ impl MessageBox {
         self.changed(cx);
     }
 
+    /// Takes away what it says that went wrong.
+    pub fn forgive(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        cx.notify();
+    }
+
     /// What came of the message. One that failed comes back, unless something else is written by
     /// now.
     pub fn sent(
@@ -191,6 +211,11 @@ impl MessageBox {
             self.fail(why, cx);
         }
         cx.notify();
+    }
+
+    /// The daemon has looked again at a provider.
+    pub fn retried(&mut self, cx: &mut Context<Self>) {
+        self.row.update(cx, |row, cx| row.retried(cx));
     }
 
     /// Says what went wrong, until the next message is sent.
@@ -234,7 +259,12 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) {
         match event {
+            RowEvent::Pick { provider, model } => cx.emit(BoxEvent::Pick {
+                provider: provider.clone(),
+                model: model.clone(),
+            }),
             RowEvent::Choose(choice) => cx.emit(BoxEvent::Choose(choice.clone())),
+            RowEvent::Retry(provider) => cx.emit(BoxEvent::RetryProvider(provider.clone())),
             // On a phone, this would only bring the keyboard back.
             RowEvent::Done if Pointer::of(cx).is_finger() => {}
             RowEvent::Done => self.focus(window, cx),
@@ -243,6 +273,18 @@ impl MessageBox {
 
     /// True keeps the key from the text.
     fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if is_toggle(key, cx) {
+            if self.row.read(cx).is_folded() {
+                self.row.update(cx, |row, cx| row.toggle_sheet(window, cx));
+                return true;
+            }
+            let models = self.row.read(cx).list_of_models();
+            let is_there = models.is_some();
+            if let Some(models) = models {
+                models.update(cx, |models, cx| models.toggle(window, cx));
+            }
+            return is_there;
+        }
         let keys = &key.modifiers;
         let is_command = match Keyboard::of(cx) {
             Keyboard::Mac => keys.platform && !keys.control,
@@ -500,10 +542,35 @@ fn kind(window: &Window) -> Kind {
     Kind::Lines { least: LEAST, most }
 }
 
+impl MessageBox {
+    /// Hears how wide the box is.
+    fn measure(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let own = cx.weak_entity();
+        let measure = canvas(
+            move |bounds, window, cx| {
+                let width = bounds.size.width;
+                // It counts from the next frame on, because this one is being drawn.
+                window.defer(cx, move |_, cx| {
+                    let _ = own.update(cx, |own, cx| {
+                        if own.width != Some(width) && width > px(0.) {
+                            own.width = Some(width);
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        );
+        measure.absolute().size_full()
+    }
+}
+
 impl Render for MessageBox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_compact = is_compact(window);
-        let placeholder = if is_compact {
+        let is_narrow = is_narrow(self.width, window);
+        self.row.update(cx, |row, cx| row.set_narrow(is_narrow, cx));
+        let placeholder = if is_narrow {
             "Message, @files, /commands"
         } else {
             "Message the agent, tag @files, or use /commands and /skills"
@@ -519,14 +586,19 @@ impl Render for MessageBox {
             let _ = own.update(cx, |_, cx| cx.emit(event));
         });
         let queue = waiting::draw(&self.feed.queue, is_compact, sizes, &tell, window, cx);
+        let switch = self.feed.switch.clone();
+        let switch = switch.map(|what| quiet::switch(what.into(), sizes.sizing, &tell, window, cx));
         let error = self.error.clone();
         div()
+            .relative()
             .w_full()
             .min_h_0()
             .flex()
             .flex_col()
             .gap_3()
+            .child(Self::measure(cx))
             .children(queue)
+            .children(switch)
             .children(error.map(|error| alert::error(names::ERROR, error, window, cx)))
             .child(self.draw_box(is_compact, sizes, window, cx))
     }

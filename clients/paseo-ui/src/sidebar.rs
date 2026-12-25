@@ -13,6 +13,7 @@ use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
+use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
 use crate::theme::{Theme, icon, radius};
 
@@ -22,7 +23,13 @@ const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
 pub(crate) const FLOATING_BAR_HEIGHT: f32 = 108.;
 
 /// Beside the main area, or over it in a wide window.
-pub(crate) fn wide(layout: &Layout, list: Option<AnyView>, toggle: Press, theme: &Theme) -> Div {
+pub(crate) fn wide(
+    layout: &Layout,
+    list: Option<AnyView>,
+    toggle: Press,
+    settings: Press,
+    theme: &Theme,
+) -> Div {
     let insets = layout.sidebar.region.insets;
     div()
         .size_full()
@@ -52,7 +59,7 @@ pub(crate) fn wide(layout: &Layout, list: Option<AnyView>, toggle: Press, theme:
                     IntoElement::into_any_element,
                 )),
         )
-        .child(footer(layout, theme))
+        .child(footer(layout, settings, theme))
 }
 
 /// The sidebar of a phone, or of a window as narrow as one. It keeps clear of what the window has
@@ -62,6 +69,7 @@ pub(crate) fn compact(
     list: Option<AnyView>,
     above: f32,
     top: impl FnOnce() -> Div,
+    settings: Press,
     theme: &Theme,
 ) -> Div {
     let insets = layout.sidebar.region.insets;
@@ -80,7 +88,7 @@ pub(crate) fn compact(
         .pt(px(insets.top + above))
         .bg(theme.colors.surface_sidebar)
         .child(div().size_full().overflow_hidden().child(content))
-        .child(floating_bar(insets.bottom, theme))
+        .child(floating_bar(insets.bottom, settings, theme))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
@@ -304,15 +312,30 @@ const FOOTER: [(Name, &str, Icon, Option<&str>); 6] = [
 
 /// They always fit, because the sidebar is at least 200 points wide and they need 184. With a
 /// finger's larger ones or with those of plugins they may not, and Paseo then puts some in a menu.
-fn footer(layout: &Layout, theme: &Theme) -> Div {
+fn footer(layout: &Layout, settings: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
+    let mut settings = Some(settings);
     let mut buttons = FOOTER.into_iter().map(|(name, label, icon, key)| {
         let color = theme.colors.foreground_muted;
         let tooltip = Tooltip {
             shortcut: key.map(Shortcut::same),
             ..Tooltip::new(label, Side::Top)
         };
-        icon_button((name, label), icon, color, Place::Footer, sizing, theme).tooltip(tooltip)
+        let press: Option<Press> = if name == names::SIDEBAR_ADD_PROJECT {
+            Some(Box::new(|_, window, cx| {
+                window.dispatch_action(Box::new(AddProject), cx);
+            }))
+        } else if name == names::SIDEBAR_SETTINGS {
+            settings.take()
+        } else {
+            None
+        };
+        let button = icon_button((name, label), icon, color, Place::Footer, sizing, theme);
+        let button = button.tooltip(tooltip);
+        match press {
+            Some(press) => button.on_click(press),
+            None => button,
+        }
     });
     let line = div()
         .flex()
@@ -371,7 +394,7 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
 }
 
 /// Lies over the end of the list, which fades below it.
-fn floating_bar(inset: f32, theme: &Theme) -> Stateful<Div> {
+fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
     let button = |named, icon| floating_button(named, icon, theme);
     let bright = theme.colors.accent_bright;
     let new_workspace = div()
@@ -413,10 +436,10 @@ fn floating_bar(inset: f32, theme: &Theme) -> Stateful<Div> {
                 .child(
                     capsule(theme)
                         .child(button((names::SIDEBAR_SEARCH, "Search"), Icon::Search))
-                        .child(button(
-                            (names::SIDEBAR_SETTINGS, "Settings"),
-                            Icon::Settings,
-                        ))
+                        .child(
+                            button((names::SIDEBAR_SETTINGS, "Settings"), Icon::Settings)
+                                .on_click(settings),
+                        )
                         .child(button((names::SIDEBAR_MORE, "More"), Icon::Ellipsis)),
                 )
                 .child(new_workspace),
