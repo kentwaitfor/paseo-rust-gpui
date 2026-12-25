@@ -9,6 +9,7 @@ pub mod color;
 pub mod content;
 pub mod control;
 pub mod device;
+pub mod find_bar;
 pub mod floating;
 pub mod font;
 pub mod form;
