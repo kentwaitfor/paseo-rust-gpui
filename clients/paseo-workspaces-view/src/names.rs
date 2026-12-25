@@ -179,6 +179,21 @@ pub fn first_workspace(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-new-workspace-row", project)
 }
 
+pub const SWITCHER: Name = Name::new("workspace-switcher-hud");
+pub const SWITCHER_BACKDROP: Name = Name::new("workspace-switcher-backdrop");
+pub const SWITCHER_LIST: Name = Name::new("workspace-switcher-list");
+pub const SWITCHER_FOOTER: Name = Name::new("workspace-switcher-footer");
+pub const SWITCHER_NO_PROJECT: Name = Name::new("workspace-switcher-no-project-icon");
+
+pub fn switcher_row(key: &WorkspaceKey) -> Name {
+    Name::of("workspace-switcher-row", key)
+}
+
+/// `number` is the key that opens the workspace.
+pub fn switcher_key(number: usize) -> Name {
+    Name::of("workspace-switcher-keycap", number)
+}
+
 pub const ADDING: Name = Name::new("add-project-flow");
 pub const ADDING_WAYS: Name = Name::new("add-project-flow-tabs");
 pub const ADDING_EXISTING: Name = Name::new("add-project-flow-tab-existing");

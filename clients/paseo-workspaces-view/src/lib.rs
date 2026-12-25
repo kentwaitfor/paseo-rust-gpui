@@ -16,10 +16,12 @@ mod renaming;
 mod row;
 mod section;
 mod sizes;
+mod switcher;
 mod tabs;
 mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use header::HeaderView;
+pub use switcher::{Held, SwitcherEvent, SwitcherView};
 pub use tabs::{TabsEvent, TabsView};
 pub use view::{ListEvent, ListView};

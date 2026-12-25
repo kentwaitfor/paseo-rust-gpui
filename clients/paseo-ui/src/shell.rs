@@ -109,6 +109,7 @@ pub struct Shell {
     workspaces: Option<AnyView>,
     explorer: Option<Explorer>,
     sheet: Option<OpenSheet>,
+    switcher: Option<AnyView>,
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
@@ -200,6 +201,7 @@ impl Shell {
             workspaces: None,
             explorer: None,
             sheet: None,
+            switcher: None,
             toasts: Toasts::of_app(cx),
             has_tabs: false,
             window_buttons: None,
@@ -299,6 +301,13 @@ impl Shell {
         });
         // A finger that holds the sidebar has something else below it now.
         self.swipes.clear();
+        cx.notify();
+    }
+
+    /// Puts something over everything that covers the window by itself while it has something to show,
+    /// such as the list for switching between workspaces.
+    pub fn switch_with(&mut self, switcher: AnyView, cx: &mut Context<Self>) {
+        self.switcher = Some(switcher);
         cx.notify();
     }
 
@@ -1110,6 +1119,7 @@ impl Render for Shell {
                 .child(Self::follow_pointer(cx))
         })
         .children(sheet)
+        .children(self.switcher.clone())
         .child(toasts)
         .children(window_buttons)
         .children(grips)

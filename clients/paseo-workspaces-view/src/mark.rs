@@ -251,27 +251,25 @@ pub(crate) fn project(
     sizes: Sizes,
     theme: &Theme,
 ) -> Div {
-    let size = sizes.icon();
-    let tile = div()
-        .size_full()
+    let tile = tile(key, name, sizes.icon())
+        .text_size(px(9.))
+        .line_height(px(11.));
+    let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
+    slot(sizes).child(tile.relative().children(badge))
+}
+
+/// The first letter of a project on its color.
+pub(crate) fn tile(key: &ProjectKey, name: &str, size: Pixels) -> Div {
+    div()
+        .size(size)
+        .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .rounded((size / 4.).round())
         .bg(identity(&key.0))
-        .text_size(px(9.))
-        .line_height(px(11.))
         .text_color(Color::WHITE)
-        .children(initial(name));
-    let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
-    slot(sizes).child(
-        div()
-            .relative()
-            .size(size)
-            .flex_none()
-            .child(tile)
-            .children(badge),
-    )
+        .children(initial(name))
 }
 
 fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Option<AnyElement> {
@@ -323,6 +321,21 @@ pub(crate) fn tab(
 ) -> Div {
     const SIZE: Pixels = px(14.);
     let hovered = theme.colors.foreground;
+    let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
+    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
+    let badge = state.and_then(|state| small_badge(state, backdrop, theme));
+    let place = div().relative().size(SIZE).flex_none();
+    place.child(icon).children(badge)
+}
+
+/// How something is, in the corner of its picture. It cuts less out of it than the one of a project
+/// in the list.
+pub(crate) fn small_badge(
+    state: State,
+    backdrop: &Backdrop,
+    theme: &Theme,
+) -> Option<Stateful<Div>> {
+    let color = color(state, theme)?;
     let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
     let ring = |drawing: AnyElement, label: &'static str| {
         let ring = corner(px(5.))
@@ -336,24 +349,17 @@ pub(crate) fn tab(
         let dot = dot.bg(color).border_1().named(names::TAB_BADGE);
         backdrop.behind(dot, |mark, color| mark.border_color(color), theme)
     };
-    let badge = state.and_then(|state| {
-        let color = color(state, theme)?;
-        Some(match state {
-            State::Running => ring(RunningRing::new(color).into_any_element(), "Agent running"),
-            State::Waiting => ring(
-                waiting_ring().text_color(color).into_any_element(),
-                "Agent waiting",
-            ),
-            State::NeedsInput => corner(px(3.))
-                .child(alert(Sizing::Pointer, theme))
-                .named(names::TAB_BADGE),
-            State::Failed | State::Attention | State::Done => dot(color),
-        })
-    });
-    let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
-    let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
-    let place = div().relative().size(SIZE).flex_none();
-    place.child(icon).children(badge)
+    Some(match state {
+        State::Running => ring(RunningRing::new(color).into_any_element(), "Agent running"),
+        State::Waiting => ring(
+            waiting_ring().text_color(color).into_any_element(),
+            "Agent waiting",
+        ),
+        State::NeedsInput => corner(px(3.))
+            .child(alert(Sizing::Pointer, theme))
+            .named(names::TAB_BADGE),
+        State::Failed | State::Attention | State::Done => dot(color),
+    })
 }
 
 /// What stands before the name of a state.
