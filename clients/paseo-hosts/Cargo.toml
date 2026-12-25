@@ -1,0 +1,12 @@
+[package]
+name = "paseo-hosts"
+description = "What a person types to reach a daemon, and what it means, without any interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+thiserror = "2"
+url = "2"

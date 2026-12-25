@@ -328,6 +328,33 @@ fn a_secret_stays_one() {
 }
 
 #[test]
+fn the_system_only_gets_dots_for_a_secret() {
+    let mut writer = Writer::new(Kind::Secret { is_revealed: false });
+    // The key takes two units.
+    writer.set("a🔑b");
+    let mut read = |range: std::ops::Range<usize>| {
+        writer.driver.update(|window, cx| {
+            writer.field.update(cx, |field, cx| {
+                let mut adjusted = None;
+                let text = field.text_for_range(range, &mut adjusted, window, cx);
+                (text.expect("it has text"), adjusted.expect("a range"))
+            })
+        })
+    };
+    assert_eq!(read(0..100), ("••••".into(), 0..4));
+    assert_eq!(read(3..4), ("•".into(), 3..4));
+    let (dots, given) = read(1..2);
+    assert_eq!(dots.chars().count(), given.len());
+    assert!(dots.chars().all(|dot| dot == '•'), "{dots}");
+    let long = writer.field(|field, window, cx| field.text_length_utf16(window, cx));
+    assert_eq!(long, Some(4));
+
+    writer.field(|field, _, cx| field.set_kind(Kind::Secret { is_revealed: true }, cx));
+    let text = writer.field(|field, window, cx| field.text_for_range(0..4, &mut None, window, cx));
+    assert_eq!(text.as_deref(), Some("a🔑b"));
+}
+
+#[test]
 fn the_owner_hears_keys_first() {
     let mut writer = Writer::with(LINES, Keyboard::Other, |field| {
         field.on_key(|key, _, _| key.key == "enter" && !key.modifiers.shift)

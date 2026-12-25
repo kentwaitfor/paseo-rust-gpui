@@ -1,6 +1,6 @@
 //! The terminals of this daemon, and the clients that watch what they show.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -13,12 +13,16 @@ use paseo_core::agents::Standing;
 use paseo_core::suggestions::holds;
 use paseo_screen::{Palette, Size};
 use paseo_terminals::{
-    Activity, Attention, CannotStart, Cut, Environment, Host, Id, Lines, News, Opened, Reported,
-    Request, Revision, Start, Starter, Working,
+    Activity, Attention, Cut, Environment, Id, Lines, Listed, News, Opened, Reported,
+    Request as Opening, Revision, Start, Working,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::terminal_worker::{
+    Hear, Heard, Known as OfWorker, Launch, Member, Newer, NoWorker, ReapError, Reply, Request,
+    Unanswered, Workers,
+};
 use crate::updates::{TerminalNotice, Update, Updates};
 
 mod places;
@@ -39,6 +43,9 @@ pub struct Wish {
     pub cwd: String,
     pub workspace: String,
     pub name: Option<String>,
+    pub title: Option<String>,
+    /// Variables for the program, besides those that every terminal has.
+    pub environment: Environment,
     /// A program with its arguments, instead of the shell.
     pub command: Option<(String, Vec<String>)>,
     pub palette: Option<Palette>,
@@ -76,6 +83,8 @@ fn standing(activity: Activity) -> Option<Standing> {
 #[derive(Debug, Clone)]
 pub enum Event {
     Output(Arc<str>, Revision),
+    /// Some output is missing, so the client needs the screen. This brings its keyboard up to date.
+    Again(String),
     /// Nothing follows.
     Ended,
 }
@@ -90,12 +99,38 @@ pub enum Intent {
     Update,
 }
 
+/// What a follower of a terminal hears. The code is `None` if nobody knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Happened {
+    /// A command in the shell ended.
+    CommandEnded(Option<i64>),
+    /// The terminal is gone, and nothing follows.
+    Ended(Option<i64>),
+}
+
+/// Says whether it wants to hear more. It must not ask about terminals itself.
+type Follower = Box<dyn FnMut(Happened) -> bool + Send>;
+
+/// Why a terminal could not be opened, or did not do what it was asked.
+#[derive(Debug, thiserror::Error)]
+pub enum Failed {
+    #[error(transparent)]
+    NoWorker(#[from] NoWorker),
+    #[error(transparent)]
+    Unanswered(#[from] Unanswered),
+}
+
 struct Entry {
     shown: Shown,
     /// Brings the keyboard of a client that joins now up to date.
     preamble: String,
     /// By the session of the client.
     watchers: Vec<(String, mpsc::UnboundedSender<Event>)>,
+    followers: Vec<Follower>,
+    /// Its program has written something.
+    has_written: bool,
+    /// The worker that has it.
+    member: Arc<Member>,
 }
 
 /// By their folders, in the order in which these got their first terminal.
@@ -108,54 +143,64 @@ struct Owners {
     palette: Option<Uuid>,
 }
 
+/// What the workers told.
+#[derive(Default)]
+struct Hub {
+    known: Mutex<Known>,
+    /// What the programs in each terminal show to report what they do.
+    tokens: Mutex<HashMap<Id, String>>,
+}
+
 pub struct Terminals {
-    host: Host,
+    workers: Workers,
     start: Start,
-    known: Arc<Mutex<Known>>,
+    hub: Arc<Hub>,
     /// Held while a terminal changes, so that it ends up as its last owner wants it.
     owners: Mutex<HashMap<Id, Owners>>,
-    /// What the programs in each terminal show to report what they do.
-    tokens: Arc<Mutex<HashMap<Id, String>>>,
-    /// Where they report it.
+    /// Where programs report what they do.
     reports: Option<String>,
 }
 
 impl Terminals {
-    /// `reports` is the address where programs report what they do.
-    pub fn new(
-        starter: Starter,
+    /// Takes over the terminals of the daemon before this one. `reports` is the address where
+    /// programs report what they do.
+    pub async fn load(
+        home: PathBuf,
+        launch: Launch,
         start: Start,
         reports: Option<String>,
         updates: Arc<Updates>,
     ) -> Self {
-        let known = Arc::<Mutex<Known>>::default();
-        let tokens = Arc::<Mutex<HashMap<Id, String>>>::default();
-        let (hearing, forgetting) = (Arc::clone(&known), Arc::clone(&tokens));
-        let host = Host::new(starter, move |news| {
-            if let News::Exited(id, _) = &news {
-                lock(&forgetting).remove(id);
-            }
-            // The terminal waits for this, so clients hear everything in the right order.
-            let mut known = lock(&hearing);
-            for update in hear(&mut known, news) {
+        let hub = Arc::<Hub>::default();
+        let hearing = Arc::clone(&hub);
+        let hear: Hear = Arc::new(move |member, heard| {
+            // The worker waits for this, so clients hear everything in the right order.
+            let mut known = lock(&hearing.known);
+            for update in hearing.hear(&mut known, member, heard) {
                 updates.publish(update);
             }
         });
         Self {
-            host,
+            workers: Workers::start(home, launch, hear).await,
             start,
-            known,
+            hub,
             owners: Mutex::default(),
-            tokens,
             reports,
         }
     }
 
+    /// Set when a later Paseo has all terminals. Then this daemon knows none of them.
+    pub fn newer(&self) -> Option<&Newer> {
+        self.workers.newer()
+    }
+
     /// Opens a terminal for a client on the connection `by`.
-    pub async fn open(&self, wish: Wish, by: Uuid) -> Result<Shown, CannotStart> {
+    pub async fn open(&self, wish: Wish, by: Uuid) -> Result<Shown, Failed> {
+        let member = self.workers.current().await?;
         let id = Uuid::new_v4().to_string();
         let token = BASE64_URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
-        let mut environment = Environment::from([
+        let mut environment = wish.environment;
+        environment.extend([
             ("PASEO_TERMINAL_ID".into(), id.clone()),
             ("PASEO_WORKSPACE_ID".into(), wish.workspace.clone()),
             ("PASEO_ACTIVITY_TOKEN".into(), token.clone()),
@@ -164,22 +209,25 @@ impl Terminals {
             environment.insert("PASEO_TERMINAL_ACTIVITY_URL".into(), reports.clone());
         }
         let id = Id::new(&id);
-        lock(&self.tokens).insert(id.clone(), token);
-        let request = Request {
+        lock(&self.hub.tokens).insert(id.clone(), token.clone());
+        let terminal = Box::new(Opening {
             id: id.clone(),
             cwd: wish.cwd,
             workspace: wish.workspace,
             name: wish.name,
-            title: None,
+            title: wish.title,
             command: wish.command,
             environment,
             start: self.start.clone(),
             size: wish.size.unwrap_or(DEFAULT_SIZE),
             palette: wish.palette.unwrap_or_default(),
+        });
+        let opened = match member.ask(Request::Open { terminal, token }).await {
+            Ok(Reply::Opened(opened, title)) => Ok((opened, title)),
+            other => Err(other.err().unwrap_or(Unanswered::Closed)),
         };
-        let opened = self.host.open(request).await;
         let (opened, title) = opened.inspect_err(|_| {
-            lock(&self.tokens).remove(&id);
+            lock(&self.hub.tokens).remove(&id);
         })?;
         if wish.palette.is_some() {
             self.owners().entry(opened.id.clone()).or_default().palette = Some(by);
@@ -214,7 +262,10 @@ impl Terminals {
 
     /// Nothing happens if there is no such terminal. The same goes for what follows.
     pub fn input(&self, id: &Id, text: &str) {
-        self.host.input(id, text);
+        self.tell(id, |terminal| Request::Input {
+            terminal,
+            text: text.to_owned(),
+        });
     }
 
     pub fn resize(&self, id: &Id, size: Size, intent: Intent, by: Uuid) {
@@ -224,7 +275,7 @@ impl Terminals {
             by,
             |owners| &mut owners.size,
             || {
-                self.host.resize(id, size);
+                self.tell(id, |terminal| Request::Resize { terminal, size });
             },
         );
     }
@@ -236,7 +287,7 @@ impl Terminals {
             by,
             |owners| &mut owners.palette,
             || {
-                self.host.set_palette(id, palette);
+                self.tell(id, |terminal| Request::Palette { terminal, palette });
             },
         );
     }
@@ -264,40 +315,82 @@ impl Terminals {
     }
 
     /// `false` if there is no such terminal.
-    pub fn rename(&self, id: &Id, title: &str) -> bool {
-        self.host.choose_title(id, title)
+    pub async fn rename(&self, id: &Id, title: &str) -> Result<bool, Unanswered> {
+        let request = |terminal| Request::Rename {
+            terminal,
+            title: title.to_owned(),
+        };
+        let reply = self.ask(id, request).await?;
+        Ok(matches!(reply, Some(Reply::Renamed(true))))
     }
 
-    /// A program in the terminal says what it does. `false` without the right token.
-    pub fn report(&self, id: &Id, token: &str, reported: Reported) -> bool {
-        let is_right = lock(&self.tokens).get(id).is_some_and(|own| own == token);
-        is_right && self.host.report(id, reported)
+    /// A program in the terminal says what it does. Returns when lists show it. `false` without
+    /// the right token.
+    pub async fn report(
+        &self,
+        id: &Id,
+        token: &str,
+        reported: Reported,
+    ) -> Result<bool, Unanswered> {
+        let is_right = lock(&self.hub.tokens)
+            .get(id)
+            .is_some_and(|own| own == token);
+        if !is_right {
+            return Ok(false);
+        }
+        let request = |terminal| Request::Report { terminal, reported };
+        Ok(self.ask(id, request).await?.is_some())
     }
 
     /// The user looks at the terminal.
     pub fn seen(&self, id: &Id) {
-        self.host.clear_attention(id);
+        let shown = find(&mut self.known(), id).map(|one| one.shown.clone());
+        // Paseo asks its worker only if there is something to see.
+        if let Some(Working::No(Some(_))) =
+            shown.and_then(|one| one.activity).map(|now| now.working)
+        {
+            self.tell(id, Request::Seen);
+        }
     }
 
-    /// The user has seen what finished in this workspace. Open questions stay.
-    pub fn seen_in(&self, workspace: &str) {
+    /// The user has seen what finished in this workspace. Open questions stay. Returns when lists
+    /// show it.
+    pub async fn seen_in(&self, workspace: &str) -> Result<(), Unanswered> {
         let of_workspace = |one: &Shown| one.opened.workspace == workspace;
         let finished = Working::No(Some(Attention::Finished));
         for one in self.all().iter().filter(|one| of_workspace(one)) {
             if one.activity.is_some_and(|now| now.working == finished) {
-                self.seen(&one.opened.id);
+                self.ask(&one.opened.id, Request::Seen).await?;
             }
         }
+        Ok(())
     }
 
     /// The lines from `start` to `end`, with both of them. Negative numbers count from the end.
-    pub fn lines(&self, id: &Id, start: Option<i64>, end: Option<i64>) -> Lines {
-        self.host.lines(id, start, end).unwrap_or_default()
+    pub async fn lines(
+        &self,
+        id: &Id,
+        start: Option<i64>,
+        end: Option<i64>,
+    ) -> Result<Lines, Unanswered> {
+        let request = |terminal| Request::Lines {
+            terminal,
+            start,
+            end,
+        };
+        Ok(match self.ask(id, request).await? {
+            Some(Reply::Lines(lines)) => lines,
+            _ => Lines::default(),
+        })
     }
 
     /// The screen, with at most this many lines of the history. `None` if the terminal is gone.
-    pub fn cut(&self, id: &Id, history: Option<usize>) -> Option<Cut> {
-        self.host.cut(id, history)
+    pub async fn cut(&self, id: &Id, history: Option<usize>) -> Result<Option<Cut>, Unanswered> {
+        let request = |terminal| Request::Cut { terminal, history };
+        Ok(match self.ask(id, request).await? {
+            Some(Reply::Cut(cut)) => cut,
+            _ => None,
+        })
     }
 
     /// What a client gets from now on, and what brings its keyboard up to date.
@@ -313,15 +406,47 @@ impl Terminals {
         Some((events, entry.preamble.clone()))
     }
 
+    /// Calls `follower` for what happens in the terminal. `false` if there is no such terminal.
+    pub fn follow_up(
+        &self,
+        id: &Id,
+        follower: impl FnMut(Happened) -> bool + Send + 'static,
+    ) -> bool {
+        let mut known = self.known();
+        let entry = find(&mut known, id);
+        entry.is_some_and(|entry| {
+            entry.followers.push(Box::new(follower));
+            true
+        })
+    }
+
+    /// Waits until the program in the terminal has written something, but not longer than `limit`.
+    pub async fn first_output(&self, id: &Id, limit: Duration) {
+        let mut events = {
+            let mut known = self.known();
+            let Some(entry) = find(&mut known, id).filter(|entry| !entry.has_written) else {
+                return;
+            };
+            let (sender, events) = mpsc::unbounded_channel();
+            entry.watchers.push((String::new(), sender));
+            events
+        };
+        // Any event means that there is nothing more to wait for.
+        let _ = tokio::time::timeout(limit, events.recv()).await;
+    }
+
     /// Asks a terminal's program to end and takes the terminal away at once.
     pub fn kill(&self, id: &Id) {
-        self.host.kill(id);
+        self.tell(id, Request::Kill);
         self.owners().remove(id);
     }
 
     /// Returns when the terminal's program has ended. The session that asks sees it end at once.
-    pub async fn end(&self, id: &Id, session: &str) {
-        self.end_within(id, session, PATIENCE_WITH_FORCE).await;
+    pub async fn end(&self, id: &Id, session: &str) -> Result<(), Failed> {
+        if let Some(newer) = self.newer() {
+            return Err(NoWorker::from(newer.clone()).into());
+        }
+        Ok(self.end_within(id, session, PATIENCE_WITH_FORCE).await?)
     }
 
     /// Ends the terminals of a workspace.
@@ -331,30 +456,70 @@ impl Terminals {
         let ends = own
             .iter()
             .map(|one| self.end_within(&one.id, session, PATIENCE_FOR_WORKSPACE));
-        join_all(ends).await;
+        for ended in join_all(ends).await {
+            if let Err(error) = ended {
+                tracing::warn!(%error, workspace, "a terminal of an archived workspace may go on");
+            }
+        }
     }
 
-    async fn end_within(&self, id: &Id, session: &str, with_force: Duration) {
+    async fn end_within(
+        &self,
+        id: &Id,
+        session: &str,
+        limit_of_force: Duration,
+    ) -> Result<(), Unanswered> {
         if let Some(entry) = find(&mut self.known(), id) {
             for (_, watcher) in entry.watchers.extract_if(.., |(of, _)| of == session) {
                 let _ = watcher.send(Event::Ended);
             }
         }
-        self.host.end(id, PATIENCE, with_force).await;
+        let request = |terminal| Request::End {
+            terminal,
+            limit: PATIENCE,
+            limit_of_force,
+        };
+        let ended = self.ask(id, request).await;
         self.owners().remove(id);
+        ended.map(|_| ())
     }
 
-    /// Ends all terminals, because the daemon ends.
-    pub async fn close(&self) {
-        let all: Vec<_> = self.all().into_iter().map(|one| one.opened.id).collect();
-        let ends = all
-            .iter()
-            .map(|id| self.host.end(id, PATIENCE, PATIENCE_WITH_FORCE));
-        join_all(ends).await;
+    /// Ends all terminals, also those that this daemon cannot use.
+    pub async fn close(&self) -> Result<(), ReapError> {
+        self.workers.close().await
+    }
+
+    /// Leaves the terminals to the next daemon.
+    pub async fn leave(&self) {
+        self.workers.leave().await;
+    }
+
+    fn member_of(&self, id: &Id) -> Option<Arc<Member>> {
+        find(&mut self.known(), id).map(|one| Arc::clone(&one.member))
+    }
+
+    /// `false` if there is no such terminal.
+    fn tell(&self, id: &Id, request: impl FnOnce(Id) -> Request) -> bool {
+        let member = self.member_of(id);
+        if let Some(member) = &member {
+            member.tell(request(id.clone()));
+        }
+        member.is_some()
+    }
+
+    async fn ask(
+        &self,
+        id: &Id,
+        request: impl FnOnce(Id) -> Request,
+    ) -> Result<Option<Reply>, Unanswered> {
+        match self.member_of(id) {
+            Some(member) => Ok(Some(member.ask(request(id.clone())).await?)),
+            None => Ok(None),
+        }
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {
-        lock(&self.known)
+        lock(&self.hub.known)
     }
 
     fn owners(&self) -> MutexGuard<'_, HashMap<Id, Owners>> {
@@ -384,27 +549,137 @@ fn find<'a>(known: &'a mut Known, id: &Id) -> Option<&'a mut Entry> {
     all.find(|one| one.shown.opened.id == *id)
 }
 
-/// Returns what clients hear about it.
-fn hear(known: &mut Known, news: News) -> Vec<Update> {
-    match news {
-        News::Opened {
-            terminal: opened,
-            title,
-            preamble,
-        } => {
-            let cwd = opened.cwd.clone();
-            let shown = Shown {
-                opened,
+impl Hub {
+    /// Returns what clients hear about it.
+    fn hear(&self, known: &mut Known, member: &Arc<Member>, heard: Heard) -> Vec<Update> {
+        match heard {
+            Heard::News(News::Opened {
+                terminal: opened,
                 title,
-                activity: None,
-            };
+                preamble,
+                has_written,
+            }) => {
+                let cwd = opened.cwd.clone();
+                let shown = Shown {
+                    opened,
+                    title,
+                    activity: None,
+                };
+                known.entry(cwd.clone()).or_default().push(Entry {
+                    shown,
+                    preamble,
+                    watchers: vec![],
+                    followers: vec![],
+                    has_written,
+                    member: Arc::clone(member),
+                });
+                vec![Update::Terminals { cwd }]
+            }
+            Heard::News(News::Exited(id, exit)) => {
+                self.forget(known, &id, exit.code.map(i64::from))
+            }
+            Heard::News(news) => change(known, news),
+            Heard::All(now) => {
+                let ids: HashSet<_> = now.iter().map(|one| &one.listed.terminal.id).collect();
+                let mut updates = self.forget_all_but(known, member, &ids);
+                for one in now {
+                    updates.extend(self.take_over(known, member, one));
+                }
+                updates
+            }
+            Heard::Lost => self.forget_all_but(known, member, &HashSet::new()),
+        }
+    }
+
+    /// A terminal that was there before the daemon, or before its connection broke.
+    fn take_over(&self, known: &mut Known, member: &Arc<Member>, one: OfWorker) -> Vec<Update> {
+        let Listed {
+            terminal,
+            title,
+            activity,
+            preamble,
+        } = one.listed;
+        if let Some(token) = one.token {
+            lock(&self.tokens).insert(terminal.id.clone(), token);
+        }
+        let cwd = terminal.cwd.clone();
+        let shown = Shown {
+            opened: terminal,
+            title,
+            activity,
+        };
+        let after = shown.standing();
+        let workspace = shown.opened.workspace.clone();
+        let before = if let Some(entry) = find(known, &shown.opened.id) {
+            let before = entry.shown.standing();
+            // What the terminal wrote in between is only on its screen.
+            entry
+                .watchers
+                .retain(|(_, watcher)| watcher.send(Event::Again(preamble.clone())).is_ok());
+            (entry.shown, entry.preamble) = (shown, preamble);
+            before
+        } else {
             known.entry(cwd.clone()).or_default().push(Entry {
                 shown,
                 preamble,
                 watchers: vec![],
+                followers: vec![],
+                has_written: true,
+                member: Arc::clone(member),
             });
-            vec![Update::Terminals { cwd }]
+            None
+        };
+        let mut updates = vec![Update::Terminals { cwd }];
+        if before != after {
+            updates.push(Update::Workspace(workspace));
         }
+        updates
+    }
+
+    fn forget_all_but(
+        &self,
+        known: &mut Known,
+        member: &Arc<Member>,
+        stay: &HashSet<&Id>,
+    ) -> Vec<Update> {
+        let own = known.values().flatten();
+        let own = own.filter(|one| Arc::ptr_eq(&one.member, member));
+        let own = own.map(|one| one.shown.opened.id.clone());
+        let gone: Vec<_> = own.filter(|id| !stay.contains(id)).collect();
+        let gone = gone.iter().flat_map(|id| self.forget(known, id, None));
+        gone.collect()
+    }
+
+    fn forget(&self, known: &mut Known, id: &Id, code: Option<i64>) -> Vec<Update> {
+        lock(&self.tokens).remove(id);
+        let Some(shown) = find(known, id).map(|entry| entry.shown.clone()) else {
+            return vec![];
+        };
+        let mut updates = vec![];
+        if shown.activity.and_then(standing).is_some() {
+            updates.push(Update::Workspace(shown.opened.workspace));
+        }
+        let cwd = shown.opened.cwd;
+        let entries = known.entry(cwd.clone()).or_default();
+        for entry in entries.extract_if(.., |one| one.shown.opened.id == *id) {
+            for (_, watcher) in entry.watchers {
+                let _ = watcher.send(Event::Ended);
+            }
+            for mut follower in entry.followers {
+                follower(Happened::Ended(code));
+            }
+        }
+        if entries.is_empty() {
+            known.shift_remove(&cwd);
+        }
+        updates.push(Update::Terminals { cwd });
+        updates
+    }
+}
+
+/// Something about a terminal that stays.
+fn change(known: &mut Known, news: News) -> Vec<Update> {
+    match news {
         News::Output {
             terminal,
             text,
@@ -415,6 +690,7 @@ fn hear(known: &mut Known, news: News) -> Vec<Update> {
                 return vec![];
             };
             entry.preamble = preamble;
+            entry.has_written = true;
             let text: Arc<str> = text.into();
             entry.watchers.retain(|(_, watcher)| {
                 let output = Event::Output(Arc::clone(&text), revision);
@@ -454,27 +730,13 @@ fn hear(known: &mut Known, news: News) -> Vec<Update> {
             }
             updates
         }
-        News::CommandFinished(..) => vec![],
-        News::Exited(id, _) => {
-            let Some(shown) = find(known, &id).map(|entry| entry.shown.clone()) else {
-                return vec![];
-            };
-            let mut updates = vec![];
-            if shown.activity.and_then(standing).is_some() {
-                updates.push(Update::Workspace(shown.opened.workspace));
+        News::CommandFinished(id, code) => {
+            if let Some(entry) = find(known, &id) {
+                let ended = Happened::CommandEnded(code);
+                entry.followers.retain_mut(|follower| follower(ended));
             }
-            let cwd = shown.opened.cwd;
-            let entries = known.entry(cwd.clone()).or_default();
-            for entry in entries.extract_if(.., |one| one.shown.opened.id == id) {
-                for (_, watcher) in entry.watchers {
-                    let _ = watcher.send(Event::Ended);
-                }
-            }
-            if entries.is_empty() {
-                known.shift_remove(&cwd);
-            }
-            updates.push(Update::Terminals { cwd });
-            updates
+            vec![]
         }
+        News::Opened { .. } | News::Exited(..) => vec![],
     }
 }

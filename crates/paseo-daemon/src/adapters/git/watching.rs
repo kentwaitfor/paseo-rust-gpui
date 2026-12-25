@@ -7,6 +7,7 @@ use std::time::Duration;
 use paseo_core::git::{Followed, SILENT};
 use tokio::time::Instant;
 
+use super::looks::Looks;
 use super::{Places, ignored};
 use crate::adapters::watching::{self, Precision, Watch, WatchError};
 
@@ -24,7 +25,7 @@ pub struct Watched {
     common: PathBuf,
     files: Watch,
     /// What Git writes for itself.
-    notes: Watch,
+    notes: Notes,
     /// Folders that had changes.
     known: HashSet<PathBuf>,
     /// When to ask Git again which folders it ignores.
@@ -32,6 +33,13 @@ pub struct Watched {
     /// What changed, and when it has been quiet for long enough.
     told: Option<(Told, Instant)>,
     quiet: Duration,
+}
+
+/// How to hear of what Git writes for itself.
+enum Notes {
+    Watched(Watch),
+    /// There are more folders than the system can watch, as with thousands of branches.
+    LookedAt(Looks),
 }
 
 /// What changed in a checkout. Each one says that the ones before it may have changed, too.
@@ -60,7 +68,12 @@ pub async fn watch(folder: &str) -> Result<Watched, NotWatched> {
     let silent = SILENT.map(|name| common.join(name));
     let files = watching::watch(&root, left_out(&root).await, Precision::Changes);
     let notes = watching::watch(&common, silent, Precision::Changes);
-    let (files, notes) = tokio::try_join!(files, notes)?;
+    let (files, notes) = tokio::join!(files, notes);
+    let files = files?;
+    let notes = match notes {
+        Ok(notes) => Notes::Watched(notes),
+        Err(error) => look(&own, &common, &error).await,
+    };
     Ok(Watched {
         root,
         own,
@@ -72,6 +85,12 @@ pub async fn watch(folder: &str) -> Result<Watched, NotWatched> {
         told: None,
         quiet: QUIET,
     })
+}
+
+async fn look(own: &Path, common: &Path, error: &WatchError) -> Notes {
+    let folder = common.display();
+    tracing::warn!(%folder, %error, "Git's own folder is not watched, but looked at now and then");
+    Notes::LookedAt(Looks::new(own, common).await)
 }
 
 /// What says nothing about the files of a checkout: Git's own folder and those that it ignores.
@@ -100,11 +119,20 @@ impl Watched {
                     }
                 }
                 told = self.notes.next() => {
-                    let told = told.ok_or_else(ended)??;
-                    let told = told.iter().map(|one| one.path.as_path());
-                    let told = told.filter(|path| self.is_told_by(followed, path));
+                    let paths = match (told, &mut self.notes) {
+                        (Some(Ok(paths)), _) => paths,
+                        (None, Notes::LookedAt(looks)) => looks.look().await,
+                        (told, _) => {
+                            let error = told.and_then(Result::err).unwrap_or_else(ended);
+                            self.notes = look(&self.own, &self.common, &error).await;
+                            // Something can have changed in between.
+                            self.note(Told::Notes);
+                            continue;
+                        }
+                    };
+                    let told = paths.iter().filter(|path| self.is_told_by(followed, path));
                     let index = self.own.join("index");
-                    let told = told.map(|path| if path == index { Told::Index } else { Told::Notes });
+                    let told = told.map(|path| if *path == index { Told::Index } else { Told::Notes });
                     if let Some(told) = told.max() {
                         self.note(told);
                     }
@@ -153,6 +181,22 @@ impl Watched {
             }
             // The system lost count.
             _ => true,
+        }
+    }
+}
+
+impl Notes {
+    /// The paths that changed. `None` if it is time to look. Dropping the future loses nothing.
+    async fn next(&self) -> Option<Result<Vec<PathBuf>, WatchError>> {
+        match self {
+            Self::Watched(watch) => {
+                let told = watch.next().await.unwrap_or_else(|| Err(ended()));
+                Some(told.map(|told| told.into_iter().map(|one| one.path).collect()))
+            }
+            Self::LookedAt(looks) => {
+                looks.is_time().await;
+                None
+            }
         }
     }
 }
@@ -240,6 +284,22 @@ mod tests {
         // This is what the other one is compared with.
         commands(path, &["commit -q -m c"]).await;
         hears(&mut second, &on("side")).await;
+    }
+
+    #[tokio::test]
+    async fn files_are_still_watched_if_the_branches_are_too_many() {
+        let base = TestFolder::new();
+        let path = base.0.to_str().unwrap();
+        commands(path, &["init -q -b main", "commit -q --allow-empty -m a"]).await;
+        let mut watched = watch(path).await.unwrap().after(Duration::from_millis(100));
+        watched.notes = look(&watched.own, &watched.common, &ended()).await;
+        settle(&mut watched, &Followed::All).await;
+        std::fs::write(base.0.join("new"), "").unwrap();
+        let soon = tokio::time::timeout(Duration::from_secs(3), watched.changed(&Followed::All));
+        assert_eq!(soon.await.unwrap().unwrap(), Told::Files);
+        commands(path, &["branch b"]).await;
+        let later = tokio::time::timeout(LONG, watched.changed(&Followed::All));
+        assert_eq!(later.await.unwrap().unwrap(), Told::Notes);
     }
 
     #[tokio::test]
