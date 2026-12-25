@@ -39,7 +39,14 @@ export function playTheClock() {
   globalThis.clearTimeout = clock.clear;
   globalThis.setInterval = () => ({ unref() {} });
   globalThis.clearInterval = () => {};
-  Date.now = () => 1_000_000 + clock.steady + clock.slept;
+  const now = () => 1_000_000 + clock.steady + clock.slept;
+  globalThis.Date = class extends Date {
+    constructor(...time) {
+      super(...(time.length > 0 ? time : [now()]));
+    }
+
+    static now = now;
+  };
   performance.now = () => clock.steady;
 }
 

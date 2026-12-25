@@ -1,0 +1,10 @@
+[package]
+name = "paseo-settings"
+description = "What a person chose for the app, as Paseo keeps it, without any interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"

@@ -19,6 +19,13 @@ impl InputModes {
         self.kitty_flags > 0 || self.win32
     }
 
+    /// Reads what [`Self::preamble`] wrote.
+    pub fn from_preamble(preamble: &str) -> Self {
+        let mut tracker = ModeTracker::default();
+        tracker.feed(preamble.as_bytes());
+        tracker.modes()
+    }
+
     /// The bytes that bring a client's own tracker to the same modes.
     pub fn preamble(self) -> String {
         let mut preamble = String::new();
@@ -193,6 +200,7 @@ mod tests {
         let modes = tracker.modes();
         assert!(modes.application_cursor && modes.bracketed_paste);
         assert_eq!(modes.preamble(), "\x1b[?1h\x1b[?2004h");
+        assert_eq!(InputModes::from_preamble(&modes.preamble()), modes);
     }
 
     #[test]

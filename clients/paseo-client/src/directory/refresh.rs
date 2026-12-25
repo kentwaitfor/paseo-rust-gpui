@@ -36,6 +36,16 @@ impl AgentsRefresh {
         }
     }
 
+    /// The agents that it has news of, besides those that there are.
+    pub fn named(&self) -> Vec<String> {
+        let gone = self.gone.iter().filter(|_| self.has_only_changes);
+        let held = self.held.iter().map(|update| match update {
+            AgentUpdateMessagePayload::Remove(gone) => &gone.agent_id,
+            AgentUpdateMessagePayload::Upsert(update) => &update.agent.id,
+        });
+        gone.chain(held).cloned().collect()
+    }
+
     pub fn finish(self, agents: &mut Agents, place: &mut Option<Place>) {
         let before = agents.clone();
         if !self.has_only_changes {
