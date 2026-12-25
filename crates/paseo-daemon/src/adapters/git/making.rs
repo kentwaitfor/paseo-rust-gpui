@@ -542,7 +542,7 @@ mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
     use crate::adapters::git::tests::commands;
-    use crate::adapters::git::{Unreadable, checkout, rename, report};
+    use crate::adapters::git::{Unnamed, Unreadable, checkout, rename, report};
 
     struct Test {
         _folder: TestFolder,
@@ -628,6 +628,31 @@ mod tests {
         let found = made_worktrees(&test.path("repo"), &all).await.unwrap();
         let found: Vec<_> = found.into_iter().map(|one| one.worktree.path).collect();
         assert_eq!(found, [&*made.root, &*second.root]);
+    }
+
+    #[tokio::test]
+    async fn a_branch_that_nobody_named_can_get_a_better_name_once() {
+        let test = Test::new().await;
+        let find = async |made: &Made| Unnamed::take(&made.root, "now").await.unwrap();
+        let first = test.made("repo", Some("one"), new(None, None)).await;
+        let name = find(&first).await.unwrap().name("Not fine").await;
+        assert_eq!(name.unwrap(), None);
+        assert!(find(&first).await.is_none());
+
+        for (own, expected) in [("two", "main-2"), ("three", "main-3")] {
+            let made = test.made("repo", Some(own), new(None, None)).await;
+            let name = find(&made).await.unwrap().name("main").await;
+            assert_eq!(name.unwrap().as_deref(), Some(expected));
+            let note = read_note(&made);
+            assert_eq!(note["firstAgentBranchAutoName"]["status"], "attempted");
+            assert_eq!(note["changeRequestLookupTarget"]["headRef"], expected);
+        }
+
+        let moved = test.made("repo", Some("four"), new(None, None)).await;
+        commands(&moved.root, &["switch -q -c mine"]).await;
+        assert!(find(&moved).await.is_none());
+        let named = test.made("repo", None, new(Some("own"), None)).await;
+        assert!(find(&named).await.is_none());
     }
 
     #[tokio::test]

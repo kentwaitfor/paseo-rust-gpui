@@ -28,7 +28,7 @@ mod worktrees;
 
 pub use arrivals::{Arrivals, Mark};
 pub use branches::{
-    Found, NotDone, Source, find, need_repository, rename, save, stashes, suggest, switch,
+    Found, NotDone, Source, Unnamed, find, need_repository, rename, save, stashes, suggest, switch,
     take_back,
 };
 pub use cloning::{NotCloned, clone};
