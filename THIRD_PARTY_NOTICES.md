@@ -117,6 +117,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, cards, sheets and the way it shows markdown |
 | `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
 | `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
+| `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
 | `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, and the icon of a job that somebody has to start, which Paseo made after the one of GitLab. Copied from its app without changes to the shapes |
