@@ -18,7 +18,7 @@ use crate::names::{Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
-use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
+use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
 use crate::slide::{ease, ease_out};
 use crate::theme::{ActiveTheme, radius};
 
@@ -37,6 +37,9 @@ pub(crate) fn init(cx: &mut App) {
 pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// How much of a phone the sheet covers at first, and at most.
     const COVERS: [f32; 2] = [0.65, 0.9];
+    /// How high the dialog is if that does not depend on what is in it. Then the body fills it, and
+    /// scrolls by itself.
+    const HEIGHT: Option<Pixels> = None;
     /// The most of a wide window that the dialog takes.
     const WIDTH: Pixels = px(520.);
     /// Whether it has pages. They take turns in the sheet and scroll by themselves, with the room
@@ -293,9 +296,10 @@ impl<F: Filling> Form<F> {
             (body, footer)
         });
         let theme = cx.theme();
+        let is_filled = F::HEIGHT.is_some();
         let content = div()
             .id("sheet-body")
-            .flex_grow(if shape == Shape::Sheet || F::HAS_PAGES {
+            .flex_grow(if shape == Shape::Sheet || is_filled || F::HAS_PAGES {
                 1.
             } else {
                 0.
@@ -305,6 +309,13 @@ impl<F: Filling> Form<F> {
         let content = if F::HAS_PAGES {
             // Nothing of its height depends on the page.
             content.flex_basis(px(0.)).flex().flex_col().child(body)
+        } else if is_filled {
+            let room = div().p_6().flex().flex_col().gap_4().child(body);
+            content
+                .flex_basis(px(0.))
+                .flex()
+                .flex_col()
+                .child(room.flex_1().min_h_0())
         } else {
             content
                 .overflow_y_scroll()
@@ -354,6 +365,7 @@ impl<F: Filling> Form<F> {
                 true => card.h(relative(HEIGHT_WITH_PAGES)),
                 false => card.max_h(relative(HEIGHT)),
             })
+            .when_some(F::HEIGHT, Styled::h)
             .flex_shrink(1.)
             .min_h_0()
             .occlude()
@@ -446,6 +458,7 @@ impl<F: Filling> Render for Form<F> {
             }))
             // What is behind it stays as it is.
             .on_action(|_: &ToggleSidebar, _, _| {})
+            .on_action(|_: &AddProject, _, _| {})
             .children(self.is_new.then(|| Self::after_first_picture(cx)))
             .child(content)
     }

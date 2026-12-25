@@ -95,6 +95,7 @@ impl Appearance {
             icon: None,
             is_selected: chosen == ContentWidth::Chosen(*width),
             why_not: None,
+            tooltip: None,
             is_disabled: false,
             on_choose: Box::new(cx.listener(|this, _, _, cx| {
                 this.choices.update(cx, |choices, cx| {
