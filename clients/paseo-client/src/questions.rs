@@ -162,7 +162,7 @@ pub enum Failure {
     #[error("{0}")]
     TimedOut(String),
     /// The daemon said no.
-    #[error("{}", describe_refusal(error, request.as_deref(), code.as_deref()))]
+    #[error("{}", describe_refusal(error, request.as_deref(), code.as_deref(), *in_answer))]
     Refused {
         /// Fit to show the user.
         error: String,
@@ -194,8 +194,16 @@ pub enum Failure {
     Closed,
 }
 
-/// For logs, with what helps to find the cause.
-fn describe_refusal(error: &str, request: Option<&str>, code: Option<&str>) -> String {
+/// As in Paseo, an error in place of the answer names the request, also where the user reads it.
+fn describe_refusal(
+    error: &str,
+    request: Option<&str>,
+    code: Option<&str>,
+    in_answer: bool,
+) -> String {
+    if in_answer {
+        return error.into();
+    }
     let request = request.map(|request| format!(" requestType={request}"));
     let code = code.map(|code| format!(" code={code}"));
     format!(
