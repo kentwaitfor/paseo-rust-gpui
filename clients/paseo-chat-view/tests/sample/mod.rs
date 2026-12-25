@@ -180,6 +180,7 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         open: Arc::new(open),
         activity: Activity::default(),
         waits_for_permission: false,
+        approvals: vec![],
         known: Arc::default(),
     }
 }

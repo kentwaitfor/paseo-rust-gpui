@@ -21,32 +21,47 @@ impl Keyboard {
         Self::Other
     };
 
-    pub(crate) fn of(cx: &App) -> Self {
+    pub fn of(cx: &App) -> Self {
         *cx.global()
     }
 }
 
-/// A key that is pressed with Command, or with Control where there is no such key.
+/// A key that does something, mostly together with Command, or with Control where there is no such
+/// key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shortcut {
-    pub mac: &'static str,
-    pub other: &'static str,
+    mac: &'static str,
+    other: &'static str,
+    is_alone: bool,
 }
 
 impl Shortcut {
-    pub const fn same(key: &'static str) -> Self {
+    pub const fn new(mac: &'static str, other: &'static str) -> Self {
         Self {
-            mac: key,
-            other: key,
+            mac,
+            other,
+            is_alone: false,
         }
     }
 
-    fn written(self, keyboard: Keyboard) -> SharedString {
-        match keyboard {
-            Keyboard::Mac => format!("⌘{}", self.mac),
-            Keyboard::Other => format!("Ctrl+{}", self.other),
+    pub const fn same(key: &'static str) -> Self {
+        Self::new(key, key)
+    }
+
+    /// Without Command or Control.
+    pub const fn alone(key: &'static str) -> Self {
+        Self {
+            is_alone: true,
+            ..Self::same(key)
         }
-        .into()
+    }
+
+    pub fn written(self, keyboard: Keyboard) -> SharedString {
+        match keyboard {
+            _ if self.is_alone => self.mac.into(),
+            Keyboard::Mac => format!("⌘{}", self.mac).into(),
+            Keyboard::Other => format!("Ctrl+{}", self.other).into(),
+        }
     }
 
     pub(crate) fn badge(self, keyboard: Keyboard, line: Pixels, theme: &Theme) -> Div {
@@ -71,5 +86,6 @@ mod tests {
         let search = Shortcut::same("K");
         assert_eq!(search.written(Keyboard::Mac), "⌘K");
         assert_eq!(search.written(Keyboard::Other), "Ctrl+K");
+        assert_eq!(Shortcut::alone("Esc").written(Keyboard::Mac), "Esc");
     }
 }

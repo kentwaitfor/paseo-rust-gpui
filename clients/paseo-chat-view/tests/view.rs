@@ -42,6 +42,7 @@ impl Chat {
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
+                ChatEvent::Answer { .. } => {}
             })
             .detach();
             entity = Some(cx.entity());
