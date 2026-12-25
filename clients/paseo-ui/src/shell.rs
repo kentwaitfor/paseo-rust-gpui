@@ -22,6 +22,7 @@ use crate::layout::{
 };
 use crate::names::{self, Name, Named};
 use crate::pointer::Pointer;
+use crate::question;
 use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
@@ -46,6 +47,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     font::init(cx);
     sheet::init(cx);
     theme::init(preference, cx);
+    question::init(cx);
     toast::init(cx);
     content::init(keyboard, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);

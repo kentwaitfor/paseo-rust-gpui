@@ -74,7 +74,9 @@ impl GitHub {
         let commit = commit.as_deref();
         // What `gh` itself takes for the pull request of this folder.
         let own = self.view(place, branch, &["pr", "view"]).await?;
-        let picked = |candidates, owner: Option<&str>| pick(candidates, branch, owner, commit);
+        let picked = |candidates, owner: Option<&str>| {
+            pick(candidates, branch, owner, commit).map(|one| one.pull_request)
+        };
         let first = own.iter().cloned().collect();
         let first = picked(first, search.owner.as_deref());
         if first.as_ref().is_some_and(PullRequest::is_open) {
@@ -192,6 +194,22 @@ impl GitHub {
         }
     }
 
+    pub async fn view_of(
+        &self,
+        place: &Place,
+        repository: &Repository,
+    ) -> Result<RepositoryView, Failure> {
+        let name = repository.to_string();
+        let args = [
+            "repo",
+            "view",
+            &name,
+            "--json",
+            "owner,name,parent,defaultBranchRef",
+        ];
+        read(&self.run(place, &args).await?, "{}")
+    }
+
     /// The main branch at `origin`. `view` is the repository that `gh` chose, if it was read before.
     async fn main_branch(
         &self,
@@ -212,7 +230,7 @@ impl GitHub {
 
     /// The repository at `origin`. On a company's own GitHub, `None` if the user chose another one for `gh`, because it
     /// may have nothing to do with this one.
-    async fn origin(&self, place: &Place) -> Option<Repository> {
+    pub async fn origin(&self, place: &Place) -> Option<Repository> {
         let origin = place.origin.clone()?;
         if place.host.is_none() {
             return Some(origin);
@@ -251,6 +269,6 @@ impl GitHub {
 /// What `gh` said about a repository, or that it could not.
 type View = Option<RepositoryView>;
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }

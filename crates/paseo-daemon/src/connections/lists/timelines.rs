@@ -44,7 +44,7 @@ pub async fn answer(
                     (&cursor.epoch, cursor.seq) == (&history.epoch_for(outbox.form.rewinds), last);
                 // As in Paseo, a closed agent is not compared, so the client reads it again.
                 let open = agent.status() != Status::Closed;
-                (open && current).then(|| describe_agent::agent(agent))
+                Ok((open && current).then(|| describe_agent::agent(agent)))
             });
             let freshness = match current.await {
                 Ok(Some(agent)) => {

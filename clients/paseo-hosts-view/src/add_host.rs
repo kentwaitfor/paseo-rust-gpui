@@ -15,7 +15,7 @@ use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::segments::{Segment, segments};
 use paseo_ui::sheet::{Done, Filling};
-use paseo_ui::text_button::{Look, text_button};
+use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::text_field::TextFieldEvent;
 use paseo_ui::theme::ActiveTheme;
 
@@ -333,35 +333,23 @@ impl Filling for AddHost {
         } else {
             "Connect"
         };
-        let cancel = text_button(
-            names::CANCEL,
-            "Cancel",
-            None,
-            Look::Second,
-            sizing,
-            window,
-            cx,
-        );
-        let connect = text_button(
-            names::SUBMIT,
-            label,
-            Some(Icon::Link),
-            Look::Main,
-            sizing,
-            window,
-            cx,
-        );
-        let is_connecting = self.is_connecting;
+        let cancel = TextButton::new(names::CANCEL, "Cancel", Look::Second)
+            .disabled(self.is_connecting)
+            .draw(sizing, window, cx);
+        let connect = TextButton::new(names::SUBMIT, label, Look::Main)
+            .icon(Icon::Link)
+            .disabled(self.is_connecting)
+            .draw(sizing, window, cx);
         div()
             .flex()
             .gap_3()
             .child(
-                (cancel.disabled(is_connecting))
+                cancel
                     .on_click(Box::new(cx.listener(|_, _, _, cx| cx.emit(Done))))
                     .flex_1(),
             )
             .child(
-                (connect.disabled(is_connecting))
+                connect
                     .on_click(Box::new(cx.listener(|form, _, _, cx| form.connect(cx))))
                     .flex_1(),
             )
