@@ -31,7 +31,7 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
@@ -376,6 +376,12 @@ impl Daemon for Shared {
     fn detach(&self, agent: &str) -> Answer<()> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         Box::pin(async move { client.detach_agent(&agent).await })
+    }
+
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+        let client = self.client.clone();
+        let (agent, message) = (agent.to_owned(), message.to_owned());
+        Box::pin(async move { client.rewind(&agent, &message, mode).await })
     }
 
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
