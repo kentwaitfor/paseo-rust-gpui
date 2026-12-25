@@ -4,7 +4,7 @@ use super::*;
 
 impl App {
     /// With an agent in the open workspace, and a provider for others.
-    fn with_provider() -> Self {
+    pub(crate) fn with_provider() -> Self {
         Self::with_provider_again(&Rc::new(Memory::default()))
     }
 
@@ -68,7 +68,7 @@ fn first_prompt(draft: &Subject) -> Name {
     chat::prompt(&format!("{id}:initial-message"))
 }
 
-const NEW_AGENT: &str = if cfg!(target_os = "macos") {
+pub(crate) const NEW_AGENT: &str = if cfg!(target_os = "macos") {
     "cmd-shift-a"
 } else {
     "ctrl-shift-a"

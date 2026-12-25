@@ -67,6 +67,8 @@ mod find;
 mod forks;
 #[path = "screens/issues.rs"]
 mod issues;
+#[path = "screens/new_agent_box.rs"]
+mod new_agent_box;
 #[path = "screens/new_agents.rs"]
 mod new_agents;
 #[path = "screens/outline.rs"]
@@ -392,8 +394,14 @@ impl Daemon for Asked {
         })
     }
 
-    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
-        self.asked_commands.borrow_mut().push(agent.into());
+    fn list_commands(
+        &self,
+        agent: &str,
+        setup: Option<&Setup>,
+    ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        // The name of a new agent is another one each time.
+        let whose = setup.map_or(agent.into(), |setup| json!(setup).to_string());
+        self.asked_commands.borrow_mut().push(whose);
         let answer = match &*self.commands.borrow() {
             Ok(names) => Ok(names
                 .iter()

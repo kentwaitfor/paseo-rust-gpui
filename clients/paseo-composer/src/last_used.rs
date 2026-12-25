@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use paseo_protocol::ProviderSnapshotEntry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -178,7 +179,35 @@ impl LastUsed {
     }
 }
 
+impl LastUsed {
+    /// Forgets the mode of a provider that has no such mode any more.
+    pub(crate) fn forget_mode_without(
+        &mut self,
+        provider: &str,
+        entry: Option<&ProviderSnapshotEntry>,
+    ) {
+        let all = self.provider_preferences.as_mut();
+        let Some(choices) = all.and_then(|all| all.get_mut(provider)) else {
+            return;
+        };
+        let mut modes = entry
+            .and_then(|entry| entry.modes.as_ref())
+            .into_iter()
+            .flatten();
+        let is_there = |mode: &String| modes.any(|one| one.id == *mode);
+        if !choices.mode.as_ref().is_some_and(is_there) {
+            choices.mode = None;
+        }
+    }
+}
+
 impl Choices {
+    pub(crate) fn choose_all(&mut self, options: &BTreeMap<String, Value>) {
+        let all = self.options.get_or_insert_default();
+        all.extend(options.clone());
+        all.retain(|_, value| !value.is_null());
+    }
+
     pub(crate) fn think(&mut self, model: &str, level: &str) {
         let all = self.thinking_by_model.get_or_insert_default();
         all.insert(model.into(), level.into());

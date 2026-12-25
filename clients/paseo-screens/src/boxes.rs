@@ -32,7 +32,7 @@ use paseo_workspaces::{Subject, WorkspaceKey};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
-use crate::offers::Known;
+use crate::offers::{Known, Whose};
 use crate::references::Followed;
 use crate::screens::Screens;
 
@@ -48,8 +48,8 @@ pub(crate) struct Boxes {
     /// By the agents. What is written stays while the user is elsewhere.
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
-    /// The commands that they offer, by the agents too.
-    pub(crate) commands: BTreeMap<String, Known>,
+    /// The commands that they offer.
+    pub(crate) commands: BTreeMap<Whose, Known>,
     /// The repository of the agent whose chat is to see.
     pub(crate) repository: Option<Followed>,
     _save: Option<Task<()>>,
@@ -84,7 +84,10 @@ impl Boxes {
 
     pub(crate) fn keep(&mut self, agents: &BTreeSet<String>) {
         self.all.retain(|agent, _| agents.contains(agent));
-        self.commands.retain(|agent, _| agents.contains(agent));
+        self.commands.retain(|own, _| match own {
+            Whose::Agent(agent) => agents.contains(agent),
+            Whose::New(_) => true,
+        });
     }
 
     pub(crate) fn switching(&mut self, agent: &str) -> &mut Switching {
@@ -263,7 +266,7 @@ impl Screens {
             switch,
             sent: Rc::from(sent(rows)),
             offers: self.offers(id),
-            repository: self.repository(id),
+            repository: self.repository(agent.map_or("", |agent| &agent.said.cwd)),
         }
     }
 
@@ -280,7 +283,7 @@ impl Screens {
         let tab = Subject::Agent(agent.into());
         let has_come = self.boxes.greeted.as_ref() != Some(&tab);
         self.follow_commands(agent, has_come, window, cx);
-        self.follow_repository(agent, cx);
+        self.follow_repository(cx);
         let feed = self.box_feed(agent, chat);
         let own = if let Some(own) = self.boxes.all.get(agent) {
             own.update(cx, |own, cx| own.show(feed, cx));
@@ -295,7 +298,7 @@ impl Screens {
             .detach();
             self.boxes.all.insert(agent.to_owned(), own.clone());
             // What was written before may have some already.
-            self.follow_repository(agent, cx);
+            self.follow_repository(cx);
             own
         };
         self.greet(tab, &own, window, cx);
@@ -344,7 +347,7 @@ impl Screens {
         }
     }
 
-    fn shown_box(&self) -> Option<Entity<MessageBox>> {
+    pub(crate) fn shown_box(&self) -> Option<Entity<MessageBox>> {
         let own = match self.shown_tab()? {
             Subject::Agent(id) => self.boxes.all.get(id),
             Subject::Draft(id) => self.new_agents.box_of(id),
@@ -400,7 +403,7 @@ impl Screens {
                 if let (Some(own), Some(host)) = (own, self.told.host.clone()) {
                     self.keep_draft(&host, For::Agent(agent), &own, cx);
                 }
-                self.follow_repository(agent, cx);
+                self.follow_repository(cx);
             }
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
@@ -508,14 +511,29 @@ impl Screens {
                 );
             }
             BoxEvent::RetryQueue => self.daemon.retry_queue(agent),
-            BoxEvent::SearchFiles(query) => self.search_files(agent, query, window, cx),
-            BoxEvent::SearchReferences(text) => self.search_references(agent, text, window, cx),
-            BoxEvent::ListedReferences => self.follow_repository(agent, cx),
+            BoxEvent::SearchFiles(query) => {
+                if let Some((own, folder)) = self.box_and_folder(agent) {
+                    self.search_files(own, folder, query, cx);
+                }
+            }
+            BoxEvent::SearchReferences(text) => {
+                if let Some((own, folder)) = self.box_and_folder(agent) {
+                    self.search_references(own, folder, text, cx);
+                }
+            }
+            BoxEvent::ListedReferences => self.follow_repository(cx),
+            // They came when the user came to the chat.
+            BoxEvent::ListCommands => {}
             BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
             // The boxes do not offer these yet.
             BoxEvent::Run(_) => {}
             BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
+    }
+
+    fn box_and_folder(&self, agent: &str) -> Option<(&Entity<MessageBox>, &str)> {
+        let folder = &self.agent(agent)?.said.cwd;
+        Some((self.boxes.all.get(agent)?, folder))
     }
 
     fn pick_model(

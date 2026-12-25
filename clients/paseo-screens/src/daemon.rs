@@ -172,7 +172,11 @@ pub trait Daemon: AddsProjects {
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
     /// The commands that the provider of an agent knows.
-    fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
+    fn list_commands(
+        &self,
+        agent: &str,
+        setup: Option<&Setup>,
+    ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
     /// Files and folders in a folder that fit a text, best first.
     fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
     /// Tells the address that the repository of a folder comes from, now and after each change, until
