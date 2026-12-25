@@ -19,6 +19,7 @@ use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, Switch, When};
 use paseo_client::terminals;
+use paseo_client::upload::File;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
@@ -393,6 +394,14 @@ impl Daemon for Shared {
     fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
         let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
         cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
+    }
+
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>> {
+        let client = self.client.clone();
+        cx.spawn(async move |_| {
+            let file = client.send_file(file).await.map_err(why)?;
+            Ok(file.path)
+        })
     }
 
     fn close_terminal(&self, id: &str) {

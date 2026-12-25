@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::{App, Task};
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::prompts::{Switch, When};
+use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
@@ -120,6 +121,8 @@ pub trait Daemon: AddsProjects {
     fn options(&self, setup: Setup) -> Answer<Available>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
+    /// Gives a file to the daemon, which tells where it keeps it.
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
 }
 
 /// Gets what comes later.

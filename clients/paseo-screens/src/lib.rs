@@ -8,6 +8,7 @@ mod attention;
 mod boxes;
 mod closing;
 mod daemon;
+mod files;
 mod last;
 pub mod names;
 mod screens;
