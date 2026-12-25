@@ -117,7 +117,8 @@ impl Directory {
                 let about = tokio::fs::metadata(&folder).await;
                 let is_there = about.is_ok_and(|about| about.is_dir());
                 let checkout = match is_there {
-                    true => Some(self.checkout(&folder).await),
+                    // What is known about a worktree with a damaged note stays.
+                    true => self.checkout(&folder).await.ok(),
                     false => None,
                 };
                 (folder, checkout)
