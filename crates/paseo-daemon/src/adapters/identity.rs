@@ -35,13 +35,20 @@ pub fn server_id(home: &Path, chosen: Option<&str>) -> io::Result<String> {
     Ok(id)
 }
 
+/// The half of the daemon's keys that clients may know, in base64.
+#[derive(Debug, Clone)]
+pub struct PublicKey(pub String);
+
 /// Makes the keys if there are none. Like Paseo, it also replaces keys that cannot be read, and
 /// then clients have to pair again.
-pub fn key_pair(home: &Path) -> io::Result<()> {
+pub fn key_pair(home: &Path) -> io::Result<PublicKey> {
     let path = home.join("daemon-keypair.json");
     if let Some(text) = files::read_optional(&path)? {
         match check_keys(&text) {
-            Ok(()) => return files::private_file(&path),
+            Ok(public) => {
+                files::private_file(&path)?;
+                return Ok(public);
+            }
             Err(error) => tracing::warn!(%error, "the daemon's keys are broken and are replaced"),
         }
     }
@@ -52,10 +59,11 @@ pub fn key_pair(home: &Path) -> io::Result<()> {
         secret_key_b64: BASE64_STANDARD.encode(secret.to_bytes()),
     };
     let text = format!("{}\n", serde_json::to_string_pretty(&keys)?);
-    files::write_private(&path, &text)
+    files::write_private(&path, &text)?;
+    Ok(PublicKey(keys.public_key_b64))
 }
 
-fn check_keys(text: &str) -> anyhow::Result<()> {
+fn check_keys(text: &str) -> anyhow::Result<PublicKey> {
     let saved: SavedKeys = serde_json::from_str(text)?;
     for key in [&saved.public_key_b64, &saved.secret_key_b64] {
         ensure!(
@@ -64,7 +72,7 @@ fn check_keys(text: &str) -> anyhow::Result<()> {
         );
     }
     ensure!(saved.v == 2, "the version is unknown");
-    Ok(())
+    Ok(PublicKey(saved.public_key_b64))
 }
 
 #[derive(Serialize, Deserialize)]
