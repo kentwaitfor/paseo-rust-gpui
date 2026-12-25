@@ -12,7 +12,11 @@ use paseo_protocol::{
     AgentPermissionResponseMessageType, AgentProviderSwitchRequest,
     AgentProviderSwitchResponseMessagePayloadDeliveryStatus, AgentQueueMissReason,
     AgentQueuePromoteRequestMessage, AgentQueuePromoteRequestMessageType,
-    AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentSnapshotPayload,
+    AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentRewindMode,
+    AgentRewindRequestMessage, AgentRewindRequestMessageType, AgentSnapshotPayload,
+    AgentTimelineListPromptsRequestMessage, AgentTimelineListPromptsRequestMessageType,
+    AgentTimelineListPromptsResponseMessagePayload, AgentTimelineSearchRequestMessage,
+    AgentTimelineSearchRequestMessageType, AgentTimelineSearchResponseMessagePayload,
     CancelAgentRequestMessage, CancelAgentRequestMessageType, QueuedAgentMessagePayload,
     QueuedAgentMessagePayloadState, SendAgentMessageRequest,
     SendAgentMessageResponseMessagePayloadDeliveryStatus, UploadedFileAttachment,
@@ -183,6 +187,74 @@ impl Client {
         match said(answer?.payload.error.clone().flatten()) {
             Some(error) => Err(refused::<CancelAgentRequestMessage>(error)),
             None => Ok(()),
+        }
+    }
+
+    /// Lets an agent go back to before a message that the provider knows. What the chat loses comes
+    /// as news of the chat.
+    pub async fn rewind(
+        &self,
+        agent: &str,
+        message: &str,
+        mode: AgentRewindMode,
+    ) -> Result<(), Failure> {
+        let answer = self
+            .ask(AgentRewindRequestMessage {
+                r#type: AgentRewindRequestMessageType::default(),
+                agent_id: agent.into(),
+                message_id: message.into(),
+                mode,
+                request_id: new_id(),
+            })
+            .await?;
+        if answer.payload.ok {
+            return Ok(());
+        }
+        let why = answer.payload.error.clone();
+        let why = why.unwrap_or_else(|| "Agent rewind failed".into());
+        Err(refused::<AgentRewindRequestMessage>(why))
+    }
+
+    /// Looks for a text in all messages of an agent's chat. `cursor` is where the last page ended.
+    pub async fn search_chat(
+        &self,
+        agent: &str,
+        query: &str,
+        cursor: Option<i64>,
+    ) -> Result<AgentTimelineSearchResponseMessagePayload, Failure> {
+        let answer = self
+            .ask(AgentTimelineSearchRequestMessage {
+                r#type: AgentTimelineSearchRequestMessageType::default(),
+                agent_id: agent.into(),
+                request_id: new_id(),
+                query: query.into(),
+                cursor,
+            })
+            .await?;
+        match &answer.payload.error {
+            Some(why) => Err(refused::<AgentTimelineSearchRequestMessage>(why.clone())),
+            None => Ok(answer.payload.clone()),
+        }
+    }
+
+    /// All prompts of an agent's chat, also those that are not loaded. Only a daemon that can do
+    /// `agentTimelinePromptIndex` tells them.
+    pub async fn list_prompts(
+        &self,
+        agent: &str,
+    ) -> Result<AgentTimelineListPromptsResponseMessagePayload, Failure> {
+        let answer = self
+            .ask(AgentTimelineListPromptsRequestMessage {
+                r#type: AgentTimelineListPromptsRequestMessageType::default(),
+                agent_id: agent.into(),
+                request_id: new_id(),
+            })
+            .await?;
+        match &answer.payload.error {
+            Some(why) => Err(refused::<AgentTimelineListPromptsRequestMessage>(
+                why.clone(),
+            )),
+            None => Ok(answer.payload.clone()),
         }
     }
 

@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
+use gpui::{Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
-use paseo_chat_view::{Provider, reported};
+use paseo_chat_view::{Provider, Sides, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
-use paseo_client::directory::{Agents, Choice, Tone};
+use paseo_client::directory::{Agents, Choice, Notice, Tone};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
@@ -21,19 +21,23 @@ use paseo_composer::{
     Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
     present, provider_label, sent,
 };
-use paseo_composer_view::{BESIDE_BOX, BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
+use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
+use paseo_ui::toast::{self, Toast};
 
+use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
 const WIDEST: Pixels = px(820.);
 const SPACE: Pixels = px(16.);
+/// A warning of a provider is to be read before it goes.
+const WARNING: Duration = Duration::from_secs(5);
 /// So long after the last key, what is written is kept.
 const REST: Duration = Duration::from_millis(200);
 
@@ -48,6 +52,8 @@ pub(crate) struct Boxes {
     queue: Option<(String, Shown<AgentQueue>)>,
     /// The agent whose box got the caret when its chat came.
     greeted: Option<String>,
+    /// Beside the box below a chat, where it was last drawn.
+    sides: Sides,
 }
 
 impl Boxes {
@@ -59,6 +65,7 @@ impl Boxes {
             switching: BTreeMap::new(),
             queue: None,
             greeted: None,
+            sides: Sides::PLAIN,
         }
     }
 
@@ -331,7 +338,7 @@ impl Screens {
             }
             BoxEvent::AttachPictures(paths) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
-                    Self::attach_pictures(own, paths.clone(), window, cx);
+                    Self::attach_pictures(own, paths.clone(), FAILED_TO_PASTE, window, cx);
                 }
             }
             BoxEvent::Send { text, items, when } => {
@@ -349,9 +356,9 @@ impl Screens {
             }
             BoxEvent::Stop => {
                 let answer = self.daemon.stop(agent);
-                self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
+                self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
                     if let Err(why) = result {
-                        own.fail(why.to_string(), cx);
+                        toast::show(Toast::error(why.to_string()), cx);
                     }
                 });
             }
@@ -459,13 +466,13 @@ impl Screens {
 
     fn choose(&self, agent: &str, choice: Choice, window: &Window, cx: &Context<Self>) {
         let answer = self.daemon.choose(agent, choice);
-        self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
-            match result {
-                // There is no place yet for what is only good to know.
-                Ok(Some(notice)) if notice.tone != Tone::Info => own.fail(notice.text, cx),
-                Ok(_) => {}
-                Err(why) => own.fail(why.to_string(), cx),
-            }
+        self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
+            let toast = match result {
+                Ok(Some(notice)) => toast_of(notice),
+                Ok(None) => return,
+                Err(why) => Toast::error(why.to_string()),
+            };
+            toast::show(toast, cx);
         });
     }
 
@@ -560,7 +567,7 @@ impl Screens {
         .detach();
     }
 
-    fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_end(&self, agent: &str, cx: &mut Context<Self>) {
         if let Some(chat) = self.chats.get(agent) {
             chat.update(cx, |chat, cx| chat.go_to_end(cx));
         }
@@ -584,23 +591,59 @@ impl Screens {
     }
 
     /// The box, at its place below the chat.
-    pub(crate) fn draw_box(&self, agent: &str, window: &Window) -> Option<impl IntoElement> {
-        let own = self.boxes.all.get(agent)?.clone();
-        let insets = window.insets();
-        let below = if insets.ime.bottom > px(0.) {
-            insets.ime.bottom + SPACE
-        } else {
-            insets.safe_area.bottom.max(SPACE)
-        };
-        let dock = div()
-            .w_full()
-            .min_h_0()
-            .px(BESIDE_BOX)
-            .pb(below)
-            .flex()
-            .justify_center()
-            .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own));
-        Some(dock)
+    pub(crate) fn draw_box(
+        &self,
+        agent: &str,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let own = self.boxes.all.get(agent)?;
+        let has_outline = self.has_outline();
+        let screens = cx.weak_entity();
+        // The next frame uses the width. This one is drawn already.
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let sides = Sides::beside_outline(bounds.size.width, has_outline);
+                cx.defer(move |cx| {
+                    let _ = screens.update(cx, |screens, cx| {
+                        if screens.boxes.sides != sides {
+                            screens.boxes.sides = sides;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        );
+        let dock = dock(own.clone(), self.boxes.sides, window);
+        Some(dock.relative().child(measure.absolute().size_full()))
+    }
+}
+
+/// The box at the bottom, with its space around it.
+fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
+    let insets = window.insets();
+    let below = if insets.ime.bottom > px(0.) {
+        insets.ime.bottom + SPACE
+    } else {
+        insets.safe_area.bottom.max(SPACE)
+    };
+    div()
+        .w_full()
+        .min_h_0()
+        .pl(sides.left)
+        .pr(sides.right)
+        .pb(below)
+        .flex()
+        .justify_center()
+        .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own))
+}
+
+fn toast_of(notice: Notice) -> Toast {
+    match notice.tone {
+        Tone::Info => Toast::info(notice.text),
+        Tone::Warning => Toast::warning(notice.text).stays(WARNING),
+        Tone::Error => Toast::error(notice.text),
     }
 }
 
@@ -613,7 +656,9 @@ fn taken_back(
     match result {
         Ok(Withdrawn::Message(waited)) => return Some(waited),
         Ok(Withdrawn::Busy) => {}
-        Ok(Withdrawn::TooLate) => own.fail("Message is already sending".into(), cx),
+        Ok(Withdrawn::TooLate) => {
+            toast::show(Toast::error("Message is already sending"), cx);
+        }
         Err(why) => own.fail(describe(&why), cx),
     }
     None

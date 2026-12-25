@@ -22,6 +22,7 @@ mod filter;
 mod labels;
 mod lists;
 mod managed;
+mod missing;
 mod projects;
 mod repositories;
 mod roots;
@@ -55,6 +56,7 @@ pub struct Directory {
     /// The workspaces that are being put away, by id, and since when.
     archiving: StdMutex<HashMap<String, String>>,
     turns: worktrees::Turns,
+    looks: missing::Looks,
 }
 
 /// A workspace with its project, as they are now.
@@ -162,6 +164,7 @@ impl Directory {
             setups: Setups::new(updates),
             archiving: StdMutex::default(),
             turns: worktrees::Turns::default(),
+            looks: missing::Looks::default(),
         })
     }
 

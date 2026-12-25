@@ -13,7 +13,7 @@ use jiff::Zoned;
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Fetched};
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::{Read, ReadFile};
@@ -45,6 +45,7 @@ use crate::removing::Removals;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
+use crate::web::Web;
 use crate::{last, names, waiting};
 
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
@@ -80,6 +81,8 @@ pub struct Screens {
     pub(crate) album: Entity<Album>,
     /// One of them, over everything.
     lightbox: Entity<Lightbox>,
+    /// The agent in whose chat the large picture is.
+    enlarged_in: Option<String>,
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -110,6 +113,7 @@ impl Screens {
     pub fn open(
         shell: &mut Shell,
         daemon: Rc<dyn Daemon>,
+        web: Rc<dyn Web>,
         clock: impl Fn(&App) -> Zoned + 'static,
         window: &mut Window,
         cx: &mut Context<Shell>,
@@ -139,6 +143,7 @@ impl Screens {
                     }
                 })
             };
+            let load = move |address: String| web.load(&address);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
@@ -166,8 +171,9 @@ impl Screens {
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 window: window.window_handle(),
-                album: cx.new(|_| Album::new(Rc::new(fetch))),
+                album: cx.new(|_| Album::new(Rc::new(fetch), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
+                enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 subagents,
@@ -456,6 +462,8 @@ impl Screens {
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
             known: self.known(agent.map(|agent| agent.said.cwd.clone())),
+            has_outline: self.has_outline(),
+            rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
     }
@@ -473,20 +481,46 @@ impl Screens {
         })
     }
 
-    /// The open chat gets what is new, and those without a tab go. The others wait until the user
-    /// comes back to them.
-    /// Shows a picture as large as the window allows.
+    /// Paseo's phone app has none.
+    pub(crate) fn has_outline(&self) -> bool {
+        self.told.lists_prompts && !cfg!(target_os = "ios")
+    }
+
+    /// Shows a picture of the chat that is to see as large as the window allows.
     pub(crate) fn enlarge(
-        &self,
+        &mut self,
         picture: Arc<Bitmap>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+        self.enlarged_in = self.shown_agent();
     }
 
+    /// A large picture goes with its chat.
+    fn close_picture_of_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.enlarged_in.is_some() && self.enlarged_in != self.shown_agent() {
+            self.enlarged_in = None;
+            self.lightbox
+                .update(cx, |lightbox, cx| lightbox.close(window, cx));
+        }
+    }
+
+    /// They forget what belongs to a chat that somebody sees.
+    fn hide_others(&self, cx: &mut Context<Self>) {
+        let shown = self.shown_agent();
+        let others = self.chats.iter();
+        for (_, chat) in others.filter(|(agent, _)| Some(*agent) != shown.as_ref()) {
+            chat.update(cx, ChatView::hide);
+        }
+    }
+
+    /// The open chat gets what is new, and those without a tab go. The others wait until the user
+    /// comes back to them.
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_picture_of_others(window, cx);
+        self.hide_others(cx);
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
@@ -518,7 +552,7 @@ impl Screens {
     }
 
     fn hear_chat(
-        &self,
+        &mut self,
         agent: &str,
         view: &Entity<ChatView>,
         event: &ChatEvent,
@@ -534,6 +568,33 @@ impl Screens {
                 self.enlarge(picture, window, cx);
             }
             ChatEvent::OpenPage(url) => cx.open_url(url),
+            ChatEvent::Rewind {
+                message,
+                mode,
+                prompt,
+            } => self.rewind(agent, message, *mode, prompt, window, cx),
+            ChatEvent::Search { run, query, cursor } => {
+                let answer = self.daemon.search(agent, query, *cursor);
+                let (view, run) = (view.downgrade(), *run);
+                cx.spawn(async move |_, cx| {
+                    let page = answer.await.ok();
+                    // The chat may be closed by then.
+                    let _ = view.update(cx, |view, cx| view.found(run, page, cx));
+                })
+                .detach();
+            }
+            ChatEvent::ListPrompts(question) => {
+                let answer = self.daemon.list_prompts(agent);
+                let (view, question) = (view.downgrade(), *question);
+                cx.spawn(async move |_, cx| {
+                    let prompts = answer.await.ok();
+                    // The chat may be closed by then.
+                    let _ = view.update(cx, |view, cx| view.listed(question, prompts, cx));
+                })
+                .detach();
+            }
+            ChatEvent::LoadEnd => self.daemon.return_to_end(agent),
+            ChatEvent::Jump(place) => self.daemon.jump(agent, place.clone()),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
@@ -706,7 +767,7 @@ impl Screens {
                         .child(chat.clone())
                         .child(self.subagents.view.clone()),
                 )
-                .children(self.draw_box(&agent, window));
+                .children(self.draw_box(&agent, window, cx));
             return self.with_drops(&agent, whole, cx).into_any_element();
         }
         match self.loaded.get(&agent).map(|chat| &chat.status) {

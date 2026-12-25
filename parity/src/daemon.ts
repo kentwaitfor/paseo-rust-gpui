@@ -121,10 +121,16 @@ export class Daemon {
     closeSync(log);
     this.#child = child;
     const deadline = Date.now() + startLimitMs;
-    while (!(await this.#answers())) {
-      if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
-      if (Date.now() > deadline) throw new Error(`Daemon not ready after ${startLimitMs / 1000} s. See ${logFile}`);
-      await delay(10);
+    try {
+      while (!(await this.#answers())) {
+        if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
+        if (Date.now() > deadline) throw new Error(`Daemon not ready after ${startLimitMs / 1000} s. See ${logFile}`);
+        await delay(10);
+      }
+    } catch (error) {
+      // Nobody else knows of it, so it would run on forever.
+      await this.stop().catch(() => killGroup(child.pid!));
+      throw error;
     }
   }
 
