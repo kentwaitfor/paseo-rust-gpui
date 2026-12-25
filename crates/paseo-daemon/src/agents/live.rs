@@ -18,7 +18,7 @@ use paseo_core::agents::{
     Agent, Answer, Change, Command, Outcome, Reason, Request, Session, Status, Visibility, notices,
     patch,
 };
-use paseo_core::timeline::{Difference, Grouping, History, Item, Metric, ToolStatus};
+use paseo_core::timeline::{Difference, Entry, Grouping, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, MutexGuard, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -30,7 +30,9 @@ use super::{
     AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, in_background,
     is_command, now, now_after, text_digest, together,
 };
-use crate::adapters::storage::{Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage};
+use crate::adapters::storage::{
+    Conversation, Listed, ReceiptState, Storage, WAITING_LIMIT, WaitingMessage,
+};
 use crate::catalogs::Catalogs;
 use crate::followers::Seen;
 use crate::providers::{
@@ -89,7 +91,7 @@ type Refreshing = Shared<BoxFuture<'static, Result<Refreshed, AgentError>>>;
 pub struct State {
     pub agent: Agent,
     /// Read when somebody needs it for the first time.
-    history: Option<History>,
+    history: Option<Conversation>,
     grouping: Grouping,
     /// Messages for the next turn.
     queue: Mailbox<Message>,
@@ -160,7 +162,7 @@ enum Given {
 impl Live {
     pub fn new(
         agent: Agent,
-        history: Option<History>,
+        history: Option<Conversation>,
         catalogs: Arc<Catalogs>,
         storage: Arc<Storage>,
         updates: Arc<Updates>,
@@ -534,7 +536,7 @@ impl Live {
             state.publish_agent();
             return Err(error);
         }
-        let rows = state.history()?.entries().len();
+        let rows = state.history()?.len();
         Ok((state.agent.clone(), rows))
     }
 
@@ -616,7 +618,7 @@ impl Live {
         let diverged = !self.catch_up().await?;
         let mut state = self.state.lock().await;
         state.publish_agent();
-        let rows = state.history()?.entries().len();
+        let rows = state.history()?.len();
         Ok(Refreshed { rows, diverged })
     }
 
@@ -644,7 +646,7 @@ impl Live {
         let rows = each_letter(past.rows);
         let mut state = self.state.lock().await;
         let items = rows.iter().map(|row| &row.item);
-        let first = match state.history()?.compare(items) {
+        let first = match state.history()?.compare(items)? {
             Difference::None => return Ok(true),
             Difference::Diverged(why) => {
                 tracing::warn!(agent = state.agent.id, why, "the histories differ");
@@ -745,10 +747,11 @@ impl Live {
         let mut waiting = vec![];
         for message in messages {
             if message.interrupted {
-                let mut entries = state.history()?.entries().iter();
-                let arrived =
-                    entries.any(|entry| delivered(&entry.item).any(|known| known == message.id));
-                if arrived {
+                let arrived = state.history()?.find_map(|entry| {
+                    let mut known = delivered(&entry.item);
+                    known.any(|known| known == message.id).then_some(())
+                })?;
+                if arrived.is_some() {
                     if let Some(print) = &message.fingerprint {
                         let completed = ReceiptState::Completed;
                         self.storage
@@ -1782,6 +1785,21 @@ fn lock<T>(shared: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Saves an entry that changed without a new row, if there is one.
+fn save_change(
+    storage: &Storage,
+    agent: &str,
+    history: &mut Conversation,
+    changed: impl IntoIterator<Item = Entry>,
+) -> rusqlite::Result<()> {
+    for entry in changed {
+        let saved = storage.conversations.update(agent, &entry);
+        history.shelved(entry.seq_start, saved.is_ok());
+        saved?;
+    }
+    Ok(())
+}
+
 async fn wait_until(due: Option<Instant>) {
     match due {
         Some(due) => tokio::time::sleep_until(due.into()).await,
@@ -1791,7 +1809,7 @@ async fn wait_until(due: Option<Instant>) {
 
 impl State {
     /// The conversation, read from the disk at the first time.
-    pub fn history(&mut self) -> Result<&mut History, AgentError> {
+    pub fn history(&mut self) -> Result<&mut Conversation, AgentError> {
         let history = match self.history.take() {
             Some(history) => history,
             None => self.load_history()?,
@@ -1799,25 +1817,27 @@ impl State {
         Ok(self.history.insert(history))
     }
 
-    fn load_history(&self) -> Result<History, AgentError> {
+    fn load_history(&self) -> Result<Conversation, AgentError> {
         let conversations = &self.storage.conversations;
         let Agent { id, provider, .. } = &self.agent;
         if let Some(history) = conversations.load(id, provider)? {
             return Ok(history);
         }
-        let history = History::new(Uuid::new_v4().to_string());
-        conversations.create(id, &history.epoch)?;
-        Ok(history)
+        let epoch = Uuid::new_v4().to_string();
+        Ok(conversations.create(id, provider, &epoch)?)
     }
 
     /// Calls `read` with the agent and its conversation, as they are at one moment.
-    pub fn look<T>(&mut self, read: impl FnOnce(&Agent, &History) -> T) -> Result<T, AgentError> {
+    pub fn look<T>(
+        &mut self,
+        read: impl FnOnce(&Agent, &Conversation) -> rusqlite::Result<T>,
+    ) -> Result<T, AgentError> {
         let history = self.history.take();
         let history = self.history.insert(match history {
             Some(history) => history,
             None => self.load_history()?,
         });
-        Ok(read(&self.agent, history))
+        Ok(read(&self.agent, history)?)
     }
 
     /// What was said about a message that came before, if it did.
@@ -1899,7 +1919,7 @@ impl State {
     /// last if there are others.
     pub fn seen_now(&mut self, is_followed: bool) -> Result<Seen, AgentError> {
         let answer = match is_followed {
-            true => self.history()?.last_message().map(str::to_owned),
+            true => self.history()?.last_message()?,
             false => None,
         };
         let held = self.queue.is_held();
@@ -1985,12 +2005,20 @@ impl State {
         if history.is_retired(&item, turn) {
             return;
         }
-        let added = history.append(&provider, item.clone(), turn, &at);
-        if let Err(error) = storage.conversations.add(&agent, &added, &item) {
+        let added = match history.append(&provider, item.clone(), turn, &at) {
+            Ok(added) => added,
+            Err(error) => {
+                tracing::error!(%error, agent, "a row was lost");
+                return;
+            }
+        };
+        let (seq, start) = (added.seq, added.entry.seq_start);
+        let saved = storage.conversations.add(&agent, &added, &item);
+        history.shelved(start, saved.is_ok());
+        if let Err(error) = saved {
             // Clients still get the row, so the user sees it until the daemon stops.
             tracing::error!(%error, agent, "a row was not saved");
         }
-        let seq = added.seq;
         let news = News::Row {
             item,
             seq,
@@ -2030,10 +2058,10 @@ impl State {
             if !messages.contains(&message) {
                 continue;
             }
-            let Some(entry) = history.name_message(&message, turn, name, &text) else {
-                continue;
-            };
-            if let Err(error) = storage.conversations.update(&agent, entry) {
+            let named = history.name_message(&message, turn, name, &text);
+            let named = named.map(|entry| entry.cloned());
+            let saved = named.and_then(|entry| save_change(&storage, &agent, history, entry));
+            if let Err(error) = saved {
                 tracing::error!(%error, agent, "the name of a message was not saved");
             }
         }
@@ -2113,27 +2141,32 @@ impl State {
             return;
         };
         let history = self.history.as_ref();
-        let message = history.and_then(|history| history.last_message_of(turn));
+        let message = history.map(|history| history.last_message_of(turn));
+        let message = message.transpose().unwrap_or_else(|error| {
+            tracing::error!(%error, agent = self.agent.id, "the last message cannot be read");
+            None
+        });
+        let message = message.flatten();
         let request = self.agent.requests().last();
         self.updates.publish(Update::Notice(Box::new(Notice {
             agent: self.agent.id.clone(),
             workspace,
             reason,
-            text: notices::body(reason, message, request),
+            text: notices::body(reason, message.as_deref(), request),
             at: now(),
             notifies: OnceLock::new(),
         })));
     }
 
     fn set_metrics(&mut self, turn: &str, metrics: Vec<Metric>) {
-        let Some(entry) = self
-            .history
-            .as_mut()
-            .and_then(|history| history.set_metrics(turn, metrics))
-        else {
+        let Some(history) = &mut self.history else {
             return;
         };
-        if let Err(error) = self.storage.conversations.update(&self.agent.id, entry) {
+        let changed = history.set_metrics(turn, metrics);
+        let changed = changed.map(|entry| entry.cloned());
+        let saved =
+            changed.and_then(|entry| save_change(&self.storage, &self.agent.id, history, entry));
+        if let Err(error) = saved {
             tracing::error!(%error, "the facts of a turn were not saved");
         }
     }
@@ -2162,17 +2195,15 @@ impl State {
             return;
         }
         let Ok(history) = self.history() else { return };
-        let open = history.segment().iter().filter_map(|entry| {
-            let Item::ToolCall(call) = &entry.item else {
-                return None;
-            };
-            let mut call = call.clone();
-            let runs = call.status == ToolStatus::Running;
-            call.status = ToolStatus::Canceled;
-            runs.then(|| (Item::ToolCall(call), entry.turn_id.clone()))
+        let open = history.open_calls().unwrap_or_else(|error| {
+            tracing::error!(%error, "open tool calls cannot be read");
+            vec![]
         });
-        for (call, turn) in open.collect::<Vec<_>>() {
-            self.record(call, turn.as_deref());
+        for entry in open {
+            if let Item::ToolCall(mut call) = entry.item {
+                call.status = ToolStatus::Canceled;
+                self.record(Item::ToolCall(call), entry.turn_id.as_deref());
+            }
         }
     }
 

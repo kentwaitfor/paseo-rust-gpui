@@ -392,7 +392,15 @@ fn others_hear_about_a_size_when_it_settled(cx: &mut TestAppContext) {
     let mut used = Used::open(cx, TEXT);
     used.cx.simulate_resize(size(px(300.), px(200.)));
     used.cx.simulate_resize(size(px(400.), px(300.)));
-    assert!(used.told().is_empty());
+    let told = used.told();
+    // The owner knows how large it is at once.
+    assert!(
+        matches!(
+            told[..],
+            [TerminalEvent::Measured(one), TerminalEvent::Measured(two)] if one != two
+        ),
+        "{told:?}"
+    );
     used.wait(100);
     let told = used.told();
     let [TerminalEvent::Resize(resize)] = told[..] else {

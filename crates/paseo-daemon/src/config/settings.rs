@@ -48,8 +48,10 @@ pub fn catalog_limit(milliseconds: u64) -> Option<Duration> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
-    #[error("This daemon cannot use the relay yet")]
-    Relay,
+    #[error(
+        "Relay is controlled by a daemon launch override. Remove PASEO_RELAY_ENABLED or the relay CLI flag before changing it here."
+    )]
+    RelayIsFixed,
     #[error("This daemon cannot run plugins yet")]
     Plugins,
     #[error("Speech settings are unavailable for this daemon instance")]
@@ -66,6 +68,8 @@ pub struct Settings {
     /// Web pages that may use this daemon.
     pub origins: Vec<String>,
     chosen: Mutex<Map<String, Value>>,
+    /// The daemon was started with a choice about the relay, so that clients cannot change it.
+    relay_is_fixed: bool,
     /// Held during a change, so that each one starts from the one before.
     changing: tokio::sync::Mutex<()>,
 }
@@ -109,13 +113,42 @@ impl Settings {
             app,
             origins,
             chosen: Mutex::new(object(chosen)),
+            relay_is_fixed: false,
             changing: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// `enabled` can come from the start of the daemon instead of from the file.
+    pub fn with_relay(mut self, enabled: bool, is_fixed: bool) -> Self {
+        self.relay_is_fixed = is_fixed;
+        let mut relay = json!({ "enabled": enabled, "requireProtectedSecurity": true });
+        {
+            let mut chosen = self.lock();
+            if chosen
+                .get("relay")
+                .is_some_and(|saved| saved["requireProtectedSecurity"] == false)
+            {
+                relay["requireProtectedSecurity"] = false.into();
+            }
+            chosen.insert("relay".into(), relay);
+        }
+        self
+    }
+
+    pub fn wants_relay(&self) -> bool {
+        self.lock()
+            .get("relay")
+            .is_some_and(|relay| relay["enabled"] == true)
     }
 
     /// What the user chose, in the form of the protocol, also where the daemon does not do it yet.
     pub fn chosen(&self) -> Map<String, Value> {
         self.lock().clone()
+    }
+
+    /// Whether agents in terminals tell what they do, which needs changes to their own settings.
+    pub fn wants_agent_hooks(&self) -> bool {
+        self.lock().get("enableTerminalAgentHooks") == Some(&Value::Bool(true))
     }
 
     /// What the file has now, also what clients cannot change.
@@ -152,11 +185,9 @@ impl Settings {
     /// Takes over the fields of `patch`, and keeps the rest. `false` if nothing is different then.
     pub async fn change(&self, mut patch: Map<String, Value>) -> Result<bool, SettingsError> {
         let _one = self.changing.lock().await;
-        if patch
-            .get("relay")
-            .is_some_and(|relay| relay["enabled"] == true)
-        {
-            return Err(SettingsError::Relay);
+        let relay = patch.get("relay").and_then(|relay| relay.get("enabled"));
+        if self.relay_is_fixed && relay.is_some() {
+            return Err(SettingsError::RelayIsFixed);
         }
         if patch.get("pluginsEnabled") == Some(&Value::Bool(true)) || patch.contains_key("plugins")
         {
@@ -477,10 +508,6 @@ mod tests {
         let test = Test::new(&saved);
         for (patch, why) in [
             (
-                json!({ "relay": { "enabled": true } }),
-                "This daemon cannot use the relay yet",
-            ),
-            (
                 json!({ "pluginsEnabled": true }),
                 "This daemon cannot run plugins yet",
             ),
@@ -492,6 +519,22 @@ mod tests {
             assert_eq!(test.change(patch).await, Err(why.into()));
         }
         assert_eq!(test.file(), saved);
+    }
+
+    #[tokio::test]
+    async fn the_relay_is_turned_on_and_off_unless_the_start_decided_it() {
+        let mut test = Test::new(&json!({ "version": 1 }));
+        test.settings = test.settings.with_relay(false, false);
+        assert!(!test.settings.wants_relay());
+        let on = json!({ "relay": { "enabled": true } });
+        assert_eq!(test.change(on.clone()).await, Ok(true));
+        assert!(test.settings.wants_relay());
+        assert_eq!(test.file()["daemon"]["relay"]["enabled"], true);
+
+        test.settings = test.settings.with_relay(false, true);
+        let refused = test.change(on).await.unwrap_err();
+        assert!(refused.contains("launch override"), "{refused}");
+        assert!(!test.settings.wants_relay());
     }
 
     #[test]

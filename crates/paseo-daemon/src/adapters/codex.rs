@@ -904,7 +904,7 @@ fn plain(mode: Mode) -> Mode {
         icon: None,
         color_tier: None,
         permission_tier: None,
-        unattended: false,
+        unattended: None,
         ..mode
     }
 }

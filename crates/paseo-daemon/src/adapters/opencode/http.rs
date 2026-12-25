@@ -23,7 +23,7 @@ use tokio::sync::watch;
 use tokio::task::AbortHandle;
 use url::Url;
 
-use super::https::Https;
+use crate::adapters::https::Https;
 use crate::providers::ProviderError;
 
 /// How long an answer may take. Whoever cannot wait that long sets a limit of its own.

@@ -1,7 +1,7 @@
 //! What stands above an open workspace: its title, and the project that it belongs to.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, FontWeight, Pixels, SharedString, Stateful, Window, div, px};
+use gpui::{Context, Div, Entity, FontWeight, Pixels, SharedString, Stateful, Window, div, px};
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
@@ -10,14 +10,23 @@ use paseo_workspaces::Heading;
 
 use crate::names;
 use crate::sizes::Sizes;
+use crate::switcher::SwitcherView;
 
-#[derive(Default)]
 pub struct HeaderView {
     /// `None` until the daemon has told of the workspace.
     heading: Option<Heading>,
+    /// Behind the title, in a narrow window.
+    switcher: Entity<SwitcherView>,
 }
 
 impl HeaderView {
+    pub fn new(switcher: Entity<SwitcherView>) -> Self {
+        Self {
+            heading: None,
+            switcher,
+        }
+    }
+
     pub fn show(&mut self, heading: Option<Heading>, cx: &mut Context<Self>) {
         if self.heading != heading {
             self.heading = heading;
@@ -54,9 +63,15 @@ impl Render for HeaderView {
             Sizing::Pointer => (FontWeight::LIGHT, px(220.), theme.font_sizes.base),
             Sizing::Touch => (FontWeight::MEDIUM, px(140.), theme.font_sizes.sm),
         };
-        let place = div().size_full().flex().items_center();
+        let switcher = (sizing == Sizing::Touch).then(|| self.switcher.clone());
+        // The switcher is always at the end, whatever the title needs.
+        let place = |title: Div| {
+            let title = title.when(switcher.is_some(), |title| title.flex_1());
+            let place = div().size_full().flex().items_center().gap_2();
+            place.child(title.min_w_0()).children(switcher)
+        };
         let Some(heading) = &self.heading else {
-            return place.child(missing(width, theme));
+            return place(div().child(missing(width, theme)));
         };
         let title = line(&heading.title, theme.font_sizes.base, window)
             .named(names::HEADER_TITLE)
@@ -70,11 +85,10 @@ impl Render for HeaderView {
                 .named(names::HEADER_PROJECT)
                 .text_color(theme.colors.foreground_muted)
         });
-        let lines = div().min_w_0().flex();
-        place.child(match sizing {
+        let lines = div().flex();
+        place(match sizing {
             Sizing::Pointer => lines.items_center().gap_2().child(title).children(project),
             Sizing::Touch => lines
-                .flex_1()
                 .flex_col()
                 .child(title)
                 .children(project.map(|project| div().flex().child(project))),
