@@ -30,7 +30,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/agent_tools/tools.json` and `tools-of-the-user.json` | The descriptions of Paseo's tools for agents, copied without changes from what its server sends |
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
-| `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs` | Paseo's plugin for OpenCode, copied without changes from its published server, because both daemons keep it in the same folder of the user |
+| `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs`, `crates/paseo-daemon/src/adapters/opencode/plugin/version-1.mjs` | Paseo's plugins for OpenCode 2 and OpenCode 1, copied without changes from its published server, because both daemons keep the same files |
 | `crates/paseo-highlight/src` | Written in Rust after Paseo's package for coloring code, with its file extensions and color themes |
 | `crates/paseo-highlight/tests/original-*.json` | What the published `@getpaseo/highlight` package did, recorded for tests |
 | `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs`, `keys.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
@@ -48,6 +48,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-chat/tests/original-calls.jsonl` | What Paseo's app told of 200 random tool calls, recorded from its source |
 | `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
+| `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown and finds links in it |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
@@ -431,10 +433,11 @@ The files in `clients/paseo-ui/assets/icons/admonitions` are icons of <https://g
 without changes to the shapes. They are available under the MIT License, with the same text as above, Copyright (c)
 GitHub Inc.
 
-## Packages in the plugin for OpenCode
+## Packages in the plugins for OpenCode
 
-Paseo's plugin for OpenCode, `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, contains these npm packages.
-Their licenses are in [`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode/plugin/LICENSES.txt) next to it.
+Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugin` contain these npm packages:
+`version-1.mjs` contains zod, and `server.js` the others. Their licenses are in
+[`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode/plugin/LICENSES.txt) next to them.
 
 | Package | License |
 | --- | --- |
@@ -442,6 +445,7 @@ Their licenses are in [`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode
 | [fast-deep-equal](https://github.com/epoberezkin/fast-deep-equal) 3.1.3 | MIT |
 | [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
 | [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
+| [zod](https://github.com/colinhacks/zod) 4.6.7 | MIT |
 
 ## Packages
 

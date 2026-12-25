@@ -13,8 +13,8 @@ use gpui::{
 use paseo_content::markdown::copy::{self, Spot};
 use paseo_content::markdown::{Kind, Node};
 
+use super::document::Document;
 use super::page::{Closest, Page};
-use super::sheet::Document;
 use crate::shortcut::Keyboard;
 
 actions!(content, [Copy]);
@@ -141,6 +141,48 @@ impl Selection {
     /// What is selected of a text.
     pub(crate) fn within(&self, place: Place) -> Option<Range<Spot>> {
         within(&self.held.as_ref()?.range(), place)
+    }
+
+    /// The leaves of a text that the selection starts or ends in.
+    pub(crate) fn leaves_at_edges(&self, place: Place) -> Vec<usize> {
+        let carets = self
+            .held
+            .iter()
+            .flat_map(|held| [&held.anchor, &held.head])
+            .flat_map(|range| [range.start, range.end]);
+        let mut leaves: Vec<_> = carets
+            .filter(|caret| caret.place == place)
+            .map(|caret| caret.spot.leaf)
+            .collect();
+        leaves.dedup();
+        leaves
+    }
+
+    /// Takes the selection out of leaves that say something else now. As in a browser, what started or ended in one of
+    /// them does so at its start then.
+    pub(crate) fn leave(&mut self, place: Place, changed: &[usize], cx: &mut Context<Self>) {
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        for range in [&mut held.anchor, &mut held.head] {
+            for caret in [&mut range.start, &mut range.end] {
+                if caret.place == place && changed.contains(&caret.spot.leaf) {
+                    caret.spot.at = 0;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn add(&mut self, place: Place, document: &Rc<RefCell<Document>>) {
+        let document = Rc::downgrade(document);
+        self.texts.insert(
+            place,
+            Shown {
+                document,
+                seen: None,
+            },
+        );
     }
 
     pub(crate) fn show(&mut self, place: Place, document: &Rc<RefCell<Document>>, seen: Seen) {
