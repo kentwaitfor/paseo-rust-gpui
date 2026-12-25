@@ -52,7 +52,8 @@ fn text(id: Option<&str>) -> Option<&str> {
     id.map(str::trim).filter(|id| !id.is_empty())
 }
 
-fn find<'a>(models: &[&'a Model], id: Option<&str>) -> Option<&'a Model> {
+/// Finds a model by its ID or by another name of it.
+pub(crate) fn by_name<'a>(models: &[&'a Model], id: Option<&str>) -> Option<&'a Model> {
     let id = id?;
     let by_id = models.iter().find(|model| model.id == id);
     let is_alias = |model: &&&Model| model.aliases.iter().flatten().any(|alias| alias == id);
@@ -78,10 +79,10 @@ impl Chosen {
         let models = provider.map(selectable).unwrap_or_default();
         let running = text(runs.model);
         // What runs may have a name that the provider does not list. Then the user's choice says more.
-        let listed = find(&models, running).map(|model| &*model.id);
+        let listed = by_name(&models, running).map(|model| &*model.id);
         let wanted = listed.or(text(runs.chosen_model)).or(running);
         let model = match wanted {
-            Some(wanted) => find(&models, Some(wanted)),
+            Some(wanted) => by_name(&models, Some(wanted)),
             None => usual(&models),
         };
         let id = model.map(|model| &*model.id).or(wanted);
@@ -90,6 +91,22 @@ impl Chosen {
             model: id.map(Into::into),
             level: levels.0,
             levels: levels.1,
+        }
+    }
+
+    /// This model and this level, whatever else there is. Empty if none is chosen.
+    pub(crate) fn exactly(
+        provider: Option<&ProviderSnapshotEntry>,
+        model: &str,
+        level: &str,
+    ) -> Self {
+        let models = provider.map(selectable).unwrap_or_default();
+        let levels = listed_levels(by_name(&models, text(Some(model))));
+        let first = levels.first().map(|level| level.id.clone());
+        Self {
+            model: text(Some(model)).map(Into::into),
+            level: text(Some(level)).map(Into::into).or(first),
+            levels,
         }
     }
 
@@ -103,11 +120,19 @@ impl Chosen {
     }
 }
 
+fn listed_levels(model: Option<&Model>) -> Vec<Level> {
+    let listed = model.and_then(|model| model.thinking_options.as_ref());
+    let listed = listed.into_iter().flatten().map(|level| Level {
+        id: level.id.clone(),
+        label: thinking_label(&level.id, Some(&level.label)),
+    });
+    listed.collect()
+}
+
 /// The level, and all that there are.
 fn levels(model: Option<&Model>, runs: Runs<'_>) -> (Option<String>, Vec<Level>) {
-    let listed = model.and_then(|model| model.thinking_options.as_deref());
-    let listed = listed.unwrap_or_default();
-    let has = |id: &str| listed.iter().any(|level| level.id == id);
+    let mut all = listed_levels(model);
+    let has = |id: &str| all.iter().any(|level| level.id == id);
     let level = runs
         .thinking
         .filter(|id| has(id))
@@ -115,13 +140,6 @@ fn levels(model: Option<&Model>, runs: Runs<'_>) -> (Option<String>, Vec<Level>)
             .chosen_thinking
             .filter(|id| !id.is_empty() && *id != "default"))
         .or(model.and_then(|model| model.default_thinking_option_id.as_deref()));
-    let mut all: Vec<_> = listed
-        .iter()
-        .map(|level| Level {
-            id: level.id.clone(),
-            label: thinking_label(&level.id, Some(&level.label)),
-        })
-        .collect();
     // The agent works at its level even if the model does not list it.
     if let Some(level) = level.filter(|level| !all.is_empty() && !has(level)) {
         all.push(Level {

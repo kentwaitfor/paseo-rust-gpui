@@ -18,8 +18,8 @@ use paseo_client::providers::Catalog;
 use paseo_client::synced::{AgentQueue, Shown};
 use paseo_composer::controls::Controls;
 use paseo_composer::{
-    Context as Held, Drafts, Names, SendBehavior, Situation, Switching, describe, in_chat, present,
-    provider_label, sent,
+    Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
+    present, provider_label, sent,
 };
 use paseo_composer_view::{BESIDE_BOX, BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
@@ -258,7 +258,7 @@ impl Screens {
             own.clone()
         } else {
             let host = self.told.host.as_deref().unwrap_or_default();
-            let draft = self.boxes.drafts.of(host, agent);
+            let draft = self.boxes.drafts.of(host, For::Agent(agent));
             let album = self.album.clone();
             let own = cx.new(|cx| MessageBox::new(agent, feed, draft, album, window, cx));
             let id = agent.to_owned();
@@ -573,7 +573,7 @@ impl Screens {
         let own = own.read(cx);
         self.boxes
             .drafts
-            .edit(host, agent, own.text(cx), own.items(), now);
+            .edit(host, For::Agent(agent), own.text(cx), own.items(), now);
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {

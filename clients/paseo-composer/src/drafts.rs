@@ -11,8 +11,19 @@ const VERSION: u32 = 5;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Drafts(Map<String, Value>);
 
-fn key(host: &str, agent: &str) -> String {
-    format!("agent:{host}:{agent}")
+/// For whom something was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum For<'a> {
+    Agent(&'a str),
+    /// An agent that is not there yet, by the client's name for it.
+    New(&'a str),
+}
+
+fn key(host: &str, whom: For<'_>) -> String {
+    match whom {
+        For::Agent(agent) => format!("agent:{host}:{agent}"),
+        For::New(draft) => format!("draft:{host}:{draft}"),
+    }
 }
 
 impl Drafts {
@@ -37,9 +48,9 @@ impl Drafts {
         json!({ "state": state, "version": VERSION }).to_string()
     }
 
-    /// What was written to an agent, and what was added to it. Empty if there is nothing.
-    pub fn of(&self, host: &str, agent: &str) -> (&str, Vec<Item>) {
-        let draft = self.0.get(&key(host, agent));
+    /// What was written, and what was added to it. Empty if there is nothing.
+    pub fn of(&self, host: &str, whom: For<'_>) -> (&str, Vec<Item>) {
+        let draft = self.0.get(&key(host, whom));
         let draft = draft.filter(|draft| draft["lifecycle"] == "active");
         let Some(input) = draft.map(|draft| &draft["input"]) else {
             return ("", vec![]);
@@ -52,8 +63,8 @@ impl Drafts {
     }
 
     /// Takes over what there is now. `now` is the time since 1970.
-    pub fn edit(&mut self, host: &str, agent: &str, text: &str, items: &[Item], now: Duration) {
-        let key = key(host, agent);
+    pub fn edit(&mut self, host: &str, whom: For<'_>, text: &str, items: &[Item], now: Duration) {
+        let key = key(host, whom);
         let items: Vec<_> = items.iter().filter_map(write).collect();
         if text.is_empty() && items.is_empty() {
             self.0.remove(&key);
@@ -105,13 +116,14 @@ mod tests {
     fn it_reads_what_it_wrote() {
         let mut drafts = Drafts::default();
         let now = Duration::from_millis(7);
-        drafts.edit("host", "a", "hello", &[], now);
-        drafts.edit("host", "b", "gone", &[], now);
-        drafts.edit("host", "b", "", &[], now);
+        drafts.edit("host", For::Agent("a"), "hello", &[], now);
+        drafts.edit("host", For::Agent("b"), "gone", &[], now);
+        drafts.edit("host", For::Agent("b"), "", &[], now);
         let drafts = Drafts::read(Some(&drafts.write()));
-        assert_eq!(drafts.of("host", "a").0, "hello");
-        assert_eq!(drafts.of("host", "b").0, "");
-        assert_eq!(drafts.of("other", "a").0, "");
+        assert_eq!(drafts.of("host", For::Agent("a")).0, "hello");
+        assert_eq!(drafts.of("host", For::Agent("b")).0, "");
+        assert_eq!(drafts.of("other", For::Agent("a")).0, "");
+        assert_eq!(drafts.of("host", For::New("a")).0, "");
     }
 
     #[test]
@@ -125,9 +137,9 @@ mod tests {
             Item::Returned(serde_json::from_value(file).unwrap()),
         ];
         let mut drafts = Drafts::default();
-        drafts.edit("host", "a", "", &items, Duration::ZERO);
+        drafts.edit("host", For::Agent("a"), "", &items, Duration::ZERO);
         let drafts = Drafts::read(Some(&drafts.write()));
-        assert_eq!(drafts.of("host", "a"), ("", items.into()));
+        assert_eq!(drafts.of("host", For::Agent("a")), ("", items.into()));
     }
 
     #[test]
@@ -146,6 +158,11 @@ mod tests {
                 "input": { "text": "old", "attachments": [] }, "lifecycle": "sent",
             } } },
         });
-        assert_eq!(Drafts::read(Some(&sent.to_string())).of("host", "a").0, "");
+        assert_eq!(
+            Drafts::read(Some(&sent.to_string()))
+                .of("host", For::Agent("a"))
+                .0,
+            ""
+        );
     }
 }
