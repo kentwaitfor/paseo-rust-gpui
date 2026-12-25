@@ -592,6 +592,10 @@ fn directory(agents: Vec<Agent>) -> Shown {
 }
 
 fn directory_with(agents: Vec<Agent>, ids: &[&str]) -> Shown {
+    directory_in("/", agents, ids)
+}
+
+fn directory_in(folder: &str, agents: Vec<Agent>, ids: &[&str]) -> Shown {
     let project = |id: &str| {
         from(json!({
             "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
@@ -601,7 +605,7 @@ fn directory_with(agents: Vec<Agent>, ids: &[&str]) -> Shown {
     let workspace = |id: &str| {
         from(json!({
             "id": id, "projectId": "repo", "projectDisplayName": "repo",
-            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": folder,
             "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
             "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
             "archivingAt": null, "scripts": [], "createdAt": TIME,

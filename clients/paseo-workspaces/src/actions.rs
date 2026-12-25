@@ -13,6 +13,8 @@ pub struct Abilities {
     /// It tells before what would be lost with a workspace.
     pub tells_losses: bool,
     pub removes_projects: bool,
+    /// It is on this machine, which can show its folders.
+    pub opens_folders: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -24,6 +26,8 @@ pub enum Action {
     MarkUnread,
     Pin,
     Unpin,
+    /// Shows its folder in the program of the system for that.
+    OpenFolder,
     /// Begins to pick out several of them.
     Select,
     Archive,
@@ -48,6 +52,7 @@ impl Workspace {
             is_news.then_some(Action::MarkRead),
             (self.can.marks_unread && self.state == State::Done).then_some(Action::MarkUnread),
             self.can.pins.then_some(pin),
+            self.near_folder.as_ref().map(|_| Action::OpenFolder),
             // They can only be archived together.
             self.can.archives.then_some(Action::Select),
             self.can_archive().then_some(Action::Archive),

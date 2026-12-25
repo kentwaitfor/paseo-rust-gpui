@@ -625,6 +625,7 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::OpenFolder(folder) => Self::open_folder(folder, cx),
             ListEvent::AddProject => self.ask_for_project(window, cx),
             ListEvent::Pick(key) => self.pick(key, None),
             ListEvent::PickUpTo(key, visible) => self.pick(key, Some(visible)),

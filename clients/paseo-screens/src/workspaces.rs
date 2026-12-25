@@ -43,6 +43,7 @@ impl Screens {
                 Self::say_if_refused(done, cx);
             }
             Action::MarkUnread => self.mark_unread(key, window, cx),
+            Action::OpenFolder => self.open_folder_of(key, cx),
             Action::Select => self.start_selecting(key, window, cx),
             Action::Archive => self.archive(key, window, cx),
         }

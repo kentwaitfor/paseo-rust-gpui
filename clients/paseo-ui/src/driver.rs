@@ -274,6 +274,11 @@ impl Driver {
         self.window.simulate_event(FileDropEvent::Exited);
     }
 
+    /// What the system was asked to open last.
+    pub fn opened(&self) -> Option<PathBuf> {
+        self.window.opened_path()
+    }
+
     /// For what the other methods can't do.
     pub fn update<R>(&mut self, change: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         let result = self.window.update(change);

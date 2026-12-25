@@ -67,6 +67,7 @@ export class SideBySide {
       await delay(4_000);
       const window = run(display, "xdotool", "search", "--name", "Paseo").trim().split("\n").at(-1) as string;
       run(display, "xdotool", "windowmove", window, "0", "0", "windowfocus", window);
+      await page.evaluate(actAsDesktop);
       const both = new SideBySide(page, folder, display, window, undo);
       await both.resize(size);
       return both;
@@ -141,6 +142,23 @@ function run(display: string, program: string, ...args: string[]): string {
   const { status, stdout, stderr } = spawnSync(program, args, { encoding: "utf8", env: { ...process.env, DISPLAY: display } });
   if (status !== 0) throw new Error(`${program} ${args.join(" ")}: ${stderr}`);
   return stdout;
+}
+
+/**
+ * Our app is Paseo's desktop app, which shows more than its web app if the daemon is on the same computer. This has what
+ * its menus ask for. In full screen it draws no buttons for the window, which are not in our pictures either.
+ */
+function actAsDesktop(): void {
+  const daemon = { serverId: "srv_parity", status: "running", home: "" };
+  const files = { id: "file-manager", label: "Files", kind: "file-manager", icon: { kind: "symbol", name: "folder" } };
+  const invoke = async (command: string) => {
+    if (command === "desktop_daemon_status") return daemon;
+    throw new Error(`No stand-in for ${command}`);
+  };
+  const editor = { listTargets: async () => [files], openTarget: async () => {} };
+  const screen = { isFullscreen: async () => true, onResized: () => () => {} };
+  const bridge = { platform: "linux", invoke, editor, window: { getCurrentWindow: () => screen } };
+  Object.assign(window, { paseoDesktop: bridge });
 }
 
 /** Runs in the page before the app: it knows the daemon and has seen the introduction. */

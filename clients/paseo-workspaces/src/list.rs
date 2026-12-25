@@ -71,6 +71,8 @@ pub struct Group {
     pub can_add: bool,
     /// For a project, where it is.
     pub homes: Vec<ProjectHome>,
+    /// For a project, its folder if this machine can show it.
+    pub near_folder: Option<String>,
     /// For a project, whether a daemon is about to remove it.
     pub is_removing: bool,
     pub rows: Rows,
@@ -222,6 +224,7 @@ impl View<'_> {
                 state: group.is_folded.then_some(state),
                 can_add: project.adds_workspaces,
                 homes: project.homes,
+                near_folder: project.near_folder,
                 is_removing: project.is_removing,
                 ..group
             }
@@ -288,6 +291,7 @@ impl View<'_> {
             state: None,
             can_add: false,
             homes: vec![],
+            near_folder: None,
             is_removing: false,
             rows: self.rows(own.into_iter().map(row).collect(), &fold),
         }

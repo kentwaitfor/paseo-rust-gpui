@@ -126,6 +126,10 @@ pub fn project_menu(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-context-menu", project)
 }
 
+pub fn open_project_folder(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-menu-open-folder", project)
+}
+
 pub fn remove_project(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-menu-remove", project)
 }
