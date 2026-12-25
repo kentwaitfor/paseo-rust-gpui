@@ -25,7 +25,7 @@ use gpui::{
 };
 
 use self::entries::{Does, Front, Mark, Path, Status};
-pub use self::entries::{Entry, Item};
+pub use self::entries::{Entry, Fact, Item};
 pub use self::row::{Draw, Row};
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot, beside_at, over};
@@ -104,6 +104,7 @@ pub struct Menu<A> {
     /// Where it was opened, if not by its button.
     at: Option<Point<Pixels>>,
     opening: Opening,
+    is_held: bool,
     sheet: Entity<Panel>,
     opens_soon: Option<Task<()>>,
     closes_soon: Option<Task<()>>,
@@ -133,6 +134,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             active: None,
             at: None,
             opening: Opening::new(cx),
+            is_held: false,
             opens_soon: None,
             closes_soon: None,
         }
@@ -230,8 +232,13 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         cx.notify();
     }
 
+    /// Nothing closes it while something that it started is going on.
+    pub fn hold(&mut self, is_held: bool) {
+        self.is_held = is_held;
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opening.close(window, cx) {
+        if self.is_held || !self.opening.close(window, cx) {
             return;
         }
         self.opens_soon = None;
@@ -267,7 +274,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     fn item(&self, depth: usize, index: usize) -> Option<&Item<A>> {
         match self.path.menu(depth, &self.entries)?.1.get(index)? {
             Entry::Item(item) => Some(item),
-            Entry::Row(_) | Entry::Label(_) | Entry::Separator | Entry::Hint(..) => None,
+            Entry::Row(_)
+            | Entry::Label(_)
+            | Entry::Separator
+            | Entry::Hint(..)
+            | Entry::Facts(_) => None,
         }
     }
 
@@ -493,10 +504,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .into_any_element(),
             ),
             Status::Idle => item.front.map(|front| match front {
-                Front::Icon(drawing, size, color) => drawing
-                    .draw(size, sizing)
-                    .text_color(color.unwrap_or(colors.foreground_muted))
-                    .into_any_element(),
+                Front::Icon(drawing, size, color) => {
+                    let usual = if item.has_bright_icon {
+                        colors.foreground
+                    } else {
+                        colors.foreground_muted
+                    };
+                    let drawing = drawing.draw(size, sizing);
+                    drawing
+                        .text_color(color.unwrap_or(usual))
+                        .into_any_element()
+                }
                 Front::Swatch(color) => swatch(color, theme).into_any_element(),
             }),
         };
@@ -645,6 +663,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 .line_height(lines(window).1)
                 .text_color(theme.colors.foreground_muted)
         };
+        let hint = |text: &SharedString, value: Option<&SharedString>| {
+            let cut = |text: &SharedString| div().min_w_0().truncate().child(text.clone());
+            small()
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(cut(text))
+                .children(value.map(cut))
+        };
         let menu = self.path.menu(depth, &self.entries);
         let entries = menu.map(|(_, entries)| entries).unwrap_or_default();
         let is_sheet = self.is_sheet(window);
@@ -658,19 +687,19 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .my_1()
                     .bg(theme.colors.border_accent)
                     .into_any(),
-                Entry::Hint(text, value) => small()
-                    .px_3()
+                Entry::Hint(text, value) => hint(text, value.as_ref()).py_2().into_any(),
+                Entry::Facts(facts) => div()
                     .py_2()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().min_w_0().truncate().child(text.clone()))
-                    .children(
-                        value
-                            .clone()
-                            .map(|value| div().min_w_0().truncate().child(value)),
-                    )
+                    .flex_col()
+                    .gap_1()
+                    .children(facts.iter().map(|fact| {
+                        let text = format!("{} {}", fact.label, fact.value);
+                        hint(&fact.label, Some(&fact.value))
+                            .named(fact.name.clone())
+                            .role(Role::Label)
+                            .aria_label(text)
+                    }))
                     .into_any(),
                 Entry::Row(row) => {
                     let is_active = self.active == Some(Active { depth, index });
@@ -888,8 +917,10 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         let own = cx.entity();
         let closing = own.clone();
         let close: Leave = Rc::new(move |window, cx| {
-            closing.update(cx, |menu, cx| menu.close(window, cx));
-            true
+            closing.update(cx, |menu, cx| {
+                menu.close(window, cx);
+                !menu.is_open()
+            })
         });
         if is_sheet {
             let name = Name::of(self.name.as_str(), "sheet");

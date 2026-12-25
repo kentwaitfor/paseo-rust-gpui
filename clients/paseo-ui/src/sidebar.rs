@@ -17,6 +17,15 @@ use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
 use crate::theme::{Theme, icon, radius};
 
+/// What opens a menu there, with its menu. Until it comes there is a button that does nothing.
+#[derive(Clone, Default)]
+pub struct Menus {
+    /// The help, in the footer of a wide sidebar.
+    pub help: Option<AnyView>,
+    /// The rest of the footer, in the bar over a phone's list.
+    pub more: Option<AnyView>,
+}
+
 const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
 
 /// Of the bar over the end of a phone's list, without what the system covers.
@@ -26,6 +35,7 @@ pub(crate) const FLOATING_BAR_HEIGHT: f32 = 108.;
 pub(crate) fn wide(
     layout: &Layout,
     list: Option<AnyView>,
+    menus: &Menus,
     has_usage: bool,
     toggle: Press,
     settings: Press,
@@ -60,7 +70,7 @@ pub(crate) fn wide(
                     IntoElement::into_any_element,
                 )),
         )
-        .child(footer(layout, has_usage, settings, theme))
+        .child(footer(layout, menus, has_usage, settings, theme))
 }
 
 /// The sidebar of a phone, or of a window as narrow as one. It keeps clear of what the window has
@@ -68,6 +78,7 @@ pub(crate) fn wide(
 pub(crate) fn compact(
     layout: &Layout,
     list: Option<AnyView>,
+    menus: &Menus,
     above: f32,
     top: impl FnOnce() -> Div,
     settings: Press,
@@ -89,7 +100,7 @@ pub(crate) fn compact(
         .pt(px(insets.top + above))
         .bg(theme.colors.surface_sidebar)
         .child(div().size_full().overflow_hidden().child(content))
-        .child(floating_bar(insets.bottom, settings, theme))
+        .child(floating_bar(insets.bottom, menus, settings, theme))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
@@ -319,13 +330,16 @@ const FOOTER: [(Name, &str, Icon, Option<&str>); 7] = [
 ///
 /// They need 184 points, or 212 with that button, and the sidebar is at least 200 wide. If they don't
 /// fit, also with a finger's larger ones or with those of plugins, Paseo puts some in a menu.
-fn footer(layout: &Layout, has_usage: bool, settings: Press, theme: &Theme) -> Div {
+fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
     let mut settings = Some(settings);
     let shown = FOOTER
         .into_iter()
         .filter(|(name, ..)| !has_usage || *name != names::SIDEBAR_USAGE_ICON);
     let mut buttons = shown.map(|(name, label, icon, key)| {
+        if let Some(help) = menus.help.as_ref().filter(|_| name == names::SIDEBAR_HELP) {
+            return help.clone().into_any_element();
+        }
         let color = theme.colors.foreground_muted;
         let tooltip = Tooltip {
             shortcut: key.map(Shortcut::same),
@@ -343,8 +357,8 @@ fn footer(layout: &Layout, has_usage: bool, settings: Press, theme: &Theme) -> D
         let button = icon_button((name, label), icon, color, Place::Footer, sizing, theme);
         let button = button.tooltip(tooltip);
         match press {
-            Some(press) => button.on_click(press),
-            None => button,
+            Some(press) => button.on_click(press).into_any_element(),
+            None => button.into_any_element(),
         }
     });
     let line = div()
@@ -407,7 +421,7 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
 }
 
 /// Lies over the end of the list, which fades below it.
-fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
+fn floating_bar(inset: f32, menus: &Menus, settings: Press, theme: &Theme) -> Stateful<Div> {
     let button = |named, icon| floating_button(named, icon, theme);
     let bright = theme.colors.accent_bright;
     let new_workspace = div()
@@ -453,7 +467,13 @@ fn floating_bar(inset: f32, settings: Press, theme: &Theme) -> Stateful<Div> {
                             button((names::SIDEBAR_SETTINGS, "Settings"), Icon::Settings)
                                 .on_click(settings),
                         )
-                        .child(button((names::SIDEBAR_MORE, "More"), Icon::Ellipsis)),
+                        .child(menus.more.clone().map_or_else(
+                            || {
+                                let named = (names::SIDEBAR_MORE, "More");
+                                button(named, Icon::Ellipsis).into_any_element()
+                            },
+                            IntoElement::into_any_element,
+                        )),
                 )
                 .child(new_workspace),
         )

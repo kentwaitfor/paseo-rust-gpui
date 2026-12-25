@@ -128,7 +128,7 @@ impl SettingsScreen {
             chat,
             shortcuts: cx.new(|cx| ShortcutsPage::new(window, cx)),
             notifications,
-            about: cx.new(|_| About::new()),
+            about: cx.new(|_| About::new(shell.downgrade())),
             hosts,
             projects,
             tools: cx.new(|cx| ToolsPage::new(shell, cx)),

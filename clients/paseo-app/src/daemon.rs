@@ -1,5 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
+pub(crate) mod report;
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -31,7 +33,7 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
@@ -378,6 +380,12 @@ impl Daemon for Shared {
         Box::pin(async move { client.detach_agent(&agent).await })
     }
 
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+        let client = self.client.clone();
+        let (agent, message) = (agent.to_owned(), message.to_owned());
+        Box::pin(async move { client.rewind(&agent, &message, mode).await })
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let (queue, message) = (self.queue(agent), message.to_owned());
         let shows = if at_once {
@@ -655,6 +663,8 @@ struct Link {
     client: Client,
     connection: Direct,
     password: Option<Password>,
+    /// When it was connected last.
+    online: Option<String>,
     _listen: [Task<()>; 2],
 }
 
@@ -698,7 +708,7 @@ pub(crate) fn connect(
     storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
-) {
+) -> Entity<Daemons> {
     let again = guide.clone();
     cx.subscribe(&settings, move |_, _: &SetupAgain, cx| {
         again.update(cx, |guide, cx| guide.reopen(cx));
@@ -711,16 +721,21 @@ pub(crate) fn connect(
             changing.update(cx, |daemons, cx| daemons.change(change.clone(), window, cx));
         })
         .detach();
+    let own = daemons.clone();
     // The shell keeps them.
     window
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
-            // The screens or the settings hear it.
-            Asked::AddProject | Asked::OpenSettings | Asked::ToggleSettings => {}
+            // The screens, the settings or the menu for help hear it.
+            Asked::AddProject
+            | Asked::OpenSettings
+            | Asked::ToggleSettings
+            | Asked::Diagnostics => {}
         })
         .detach();
+    own
 }
 
 impl Daemons {
@@ -811,6 +826,7 @@ impl Daemons {
             client,
             connection,
             password,
+            online: None,
             _listen: [listen, measure],
         };
         self.links.insert(id, link);
@@ -830,6 +846,9 @@ impl Daemons {
         ));
         match state {
             State::Connected => {
+                if let Some(link) = self.links.get_mut(&id) {
+                    link.online = Some(crate::hosts::now());
+                }
                 self.keep(id);
                 self.set_up(id, cx);
                 if may_show {
@@ -876,6 +895,8 @@ impl Daemons {
             settings.set_host(host, cx);
             settings.set_known(known, cx);
         });
+        // The menu for help shows them too.
+        cx.notify();
         let followed = self.pages.as_ref().map(|(id, _)| *id);
         if followed != of.as_ref().map(|(id, ..)| *id) {
             self.pages = of.map(|(id, client, server, name)| {
