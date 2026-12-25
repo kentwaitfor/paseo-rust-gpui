@@ -30,6 +30,8 @@ pub struct Entry {
 pub enum Lead {
     Glyph(Glyph),
     Picture(Source),
+    /// It is on its way to the daemon.
+    Loading,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,18 +1,22 @@
 //! What is before the title of an attachment: an icon, or the picture itself.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Pixels, div};
+use gpui::{AnyElement, App, Pixels, div, px};
 use paseo_attachments::Glyph;
 use paseo_ui::content::{Picture, thumbnail};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
+use paseo_ui::loader::spinner_of;
 use paseo_ui::theme::{ActiveTheme, icon};
+
+use crate::names::SPINNER;
 
 /// What an attachment has there.
 #[derive(Clone)]
 pub(crate) enum Face {
     Glyph(Glyph),
     Picture(Picture),
+    Loading,
 }
 
 const fn drawing(glyph: Glyph) -> Icon {
@@ -24,6 +28,8 @@ const fn drawing(glyph: Glyph) -> Icon {
         Glyph::Page => Icon::MousePointer,
     }
 }
+
+const SPINNER_SIZE: Pixels = px(18.);
 
 /// In a square of this size.
 pub(crate) fn draw(
@@ -45,6 +51,12 @@ pub(crate) fn draw(
                     .draw(icon::SM, sizing)
                     .text_color(colors.foreground_muted),
             )
+            .into_any_element(),
+        Face::Loading => square
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(spinner_of(SPINNER, SPINNER_SIZE, colors.foreground_muted))
             .into_any_element(),
         Face::Picture(Picture::Ready(bitmap)) => square
             .child(thumbnail(bitmap.clone(), size, radius))

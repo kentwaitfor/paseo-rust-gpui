@@ -1,7 +1,7 @@
 //! Uses the interface as a person would, for tests. It opens no window, so tests can run while
 //! somebody works on the same machine.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -214,6 +214,12 @@ impl Driver {
         let id = format!("{:?}", ElementId::from(name.shared()));
         let focused = tree["gpui_focus"].as_str();
         focused.is_some_and(|node| tree["nodes"][node]["element_id"] == id)
+    }
+
+    /// Chooses files in the system's dialog that is open, or closes it with `None`.
+    pub fn choose_files(&mut self, paths: Option<Vec<PathBuf>>) {
+        self.window.simulate_path_prompt_response(|_| paths);
+        self.window.run_until_parked();
     }
 
     /// For what the other methods can't do.

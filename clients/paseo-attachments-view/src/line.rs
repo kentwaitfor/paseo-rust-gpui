@@ -153,6 +153,7 @@ impl Line {
     fn face(&self, entry: &Entry) -> Face {
         match &entry.lead {
             Lead::Glyph(glyph) => Face::Glyph(*glyph),
+            Lead::Loading => Face::Loading,
             Lead::Picture(source) => {
                 let picture = self.pictures.get(&Key::of(source));
                 Face::Picture(picture.cloned().unwrap_or_default())
@@ -164,7 +165,7 @@ impl Line {
     fn opens(&self, entry: &Entry) -> bool {
         match self.face(entry) {
             Face::Picture(picture) => entry.opens && matches!(picture, Picture::Ready(_)),
-            Face::Glyph(_) => entry.opens,
+            Face::Glyph(_) | Face::Loading => entry.opens,
         }
     }
 

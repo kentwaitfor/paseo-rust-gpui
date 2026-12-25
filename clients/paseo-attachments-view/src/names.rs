@@ -6,6 +6,9 @@ use paseo_ui::names::Name;
 /// The box with the list in a wide window, and what is in the sheet of a narrow one.
 pub const BOX: Name = Name::new("attachment-sheet");
 
+// Not in Paseo.
+pub const SPINNER: Name = Name::new("attachment-spinner");
+
 /// All of the line, whatever it shows.
 pub fn line(message: &str) -> Name {
     Name::of("attachment-line", message)

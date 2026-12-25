@@ -11,14 +11,15 @@ use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction};
-use paseo_client::prompts::{Draft, Switch, When};
+use paseo_client::prompts::{Draft, When};
+use paseo_client::upload::File;
 use paseo_network::{Client, Delivered, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, SessionInboundMessage, WSClientType,
+    ClearAgentAttentionMessageAgentId, SessionInboundMessage, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn,
+    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Waited, Withdrawn,
 };
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
@@ -194,16 +195,10 @@ impl Daemon for Shared {
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
-        let draft = Draft {
-            text,
-            switch,
-            ..Draft::default()
-        };
         let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
@@ -259,10 +254,11 @@ impl Daemon for Shared {
                 return Ok(Withdrawn::Busy);
             };
             Ok(match result? {
-                Ok(item) => Withdrawn::Message {
+                Ok(item) => Withdrawn::Message(Box::new(Waited {
                     text: item.text,
+                    attachments: item.attachments.unwrap_or_default(),
                     switch: item.provider_switch,
-                },
+                })),
                 Err(_) => Withdrawn::TooLate,
             })
         })
@@ -304,6 +300,11 @@ impl Daemon for Shared {
                 options: said.options.into_iter().flatten().collect(),
             })
         })
+    }
+
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
+        let client = self.client.clone();
+        Box::pin(async move { client.attach_files(files).await })
     }
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {

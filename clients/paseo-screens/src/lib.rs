@@ -3,6 +3,7 @@
 //!
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
+mod attach;
 mod attention;
 mod boxes;
 mod daemon;
@@ -11,7 +12,7 @@ pub mod names;
 mod screens;
 mod waiting;
 
-pub use daemon::{Answer, Daemon, Delivery, Switched, Told, Withdrawn};
+pub use daemon::{Answer, Daemon, Delivery, Switched, Told, Waited, Withdrawn};
 pub use paseo_attachments::There;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;

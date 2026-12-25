@@ -1,6 +1,7 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,13 +16,16 @@ use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
-use paseo_client::prompts::{Switch, When};
+use paseo_client::prompts::{Draft, When};
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
+use paseo_client::upload::File;
 use paseo_composer_view::names as composer;
-use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse};
+use paseo_protocol::{
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, UploadedFileAttachment,
+};
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Waited, Withdrawn, names,
 };
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
@@ -89,16 +93,29 @@ impl Daemon for Asked {
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let how = if when == When::Later { "queue" } else { "send" };
+        let Draft { text, switch, .. } = draft;
         let with = switch.as_ref().map(|switch| {
             let model = switch.model.as_deref().unwrap_or_default();
             format!(" with {} {model}", switch.provider)
         });
-        self.note(format!("{how} {agent}: {text}{}", with.unwrap_or_default()));
+        let names = draft
+            .pictures
+            .iter()
+            .filter_map(|picture| picture.name.clone());
+        let others = draft.attachments.iter().map(|attachment| match attachment {
+            AgentAttachment::UploadedFile(file) => file.file_name.clone(),
+            _ => "something".into(),
+        });
+        let names: String = names
+            .chain(others)
+            .map(|name| format!(" + {name}"))
+            .collect();
+        let with = with.unwrap_or_default();
+        self.note(format!("{how} {agent}: {text}{names}{with}"));
         let answer = self.answer(());
         Box::pin(async move {
             let result = answer.await;
@@ -135,6 +152,12 @@ impl Daemon for Asked {
         self.answer(Read::File(FileRead { about, bytes }))
     }
 
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
+        let names: Vec<_> = files.iter().map(|file| &*file.name).collect();
+        self.note(format!("keep {}", names.join(" ")));
+        self.answer(names.into_iter().map(kept).collect())
+    }
+
     fn stop(&self, agent: &str) -> Answer<()> {
         self.note(format!("stop {agent}"));
         self.answer(())
@@ -154,10 +177,14 @@ impl Daemon for Asked {
         self.note(format!("{how} {agent} {message}"));
         self.answer(match message {
             "late" => Withdrawn::TooLate,
-            _ => Withdrawn::Message {
+            _ => Withdrawn::Message(Box::new(Waited {
                 text: "waited".into(),
+                attachments: match message {
+                    "file" => vec![AgentAttachment::UploadedFile(Box::new(kept("old.csv")))],
+                    _ => vec![],
+                },
                 switch: (message == "switches").then(|| from(json!({ "provider": "other" }))),
-            },
+            })),
         })
     }
 
@@ -311,6 +338,14 @@ impl App {
 
 fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
     serde_json::from_value(said).expect("what a daemon says")
+}
+
+/// A file that the daemon has.
+fn kept(name: &str) -> UploadedFileAttachment {
+    from(json!({
+        "type": "uploaded_file", "id": name, "fileName": name, "mimeType": "text/csv", "size": 1,
+        "path": format!("/there/{name}"),
+    }))
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -533,6 +568,94 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     assert!(app.is_there(&composer::ERROR), "the agent gets it already");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
+}
+
+/// Files of their own for a test, which are gone after it.
+struct Files(PathBuf);
+
+impl Files {
+    fn new(test: &str, names: &[&str]) -> Self {
+        let own = format!("paseo-screens-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(own);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        for name in names {
+            std::fs::write(folder.join(name), PICTURE).expect("a file");
+        }
+        Self(folder)
+    }
+
+    fn paths(&self, names: &[&str]) -> Option<Vec<PathBuf>> {
+        Some(names.iter().map(|name| self.0.join(name)).collect())
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        // The system clears this folder too.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn files_go_to_the_daemon_at_once_and_pictures_with_the_message() {
+    let files = Files::new("attach", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_FILE);
+    app.driver.choose_files(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(files.paths(&["b.png"]));
+    assert!(app.asked.take().is_empty());
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&composer::SEND);
+    assert_eq!(app.asked.take(), ["send a:  + b.png + a.csv"]);
+    assert!(app.is_there(&composer::ERROR));
+    app.asked.is_broken.set(false);
+    app.driver.click(&composer::SEND);
+    assert_eq!(
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "all is back"
+    );
+    assert!(!app.is_there(&composer::TRAY));
+}
+
+#[test]
+fn what_can_not_be_added_is_not() {
+    let files = Files::new("refuse", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(None);
+    assert!(
+        !app.is_there(&composer::ERROR),
+        "the user thought better of it"
+    );
+
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(files.paths(&["a.csv"]));
+    assert!(app.is_there(&composer::ERROR));
+    assert!(!app.is_there(&composer::TRAY));
+
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_FILE);
+    app.driver.choose_files(files.paths(&["gone.csv"]));
+    assert!(app.asked.take().is_empty());
+    assert!(!app.is_there(&composer::TRAY));
+}
+
+#[test]
+fn a_message_from_the_queue_brings_its_files_back() {
+    let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    app.queue("a", &["file"]);
+    app.driver.click(&composer::edit("file"));
+    app.asked.take();
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: waited + old.csv"]);
 }
 
 #[test]

@@ -16,6 +16,7 @@ use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::providers::Catalog;
 use paseo_protocol::AgentSnapshotPayloadAttentionReason as Reason;
+use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
 use paseo_ui::lightbox::Lightbox;
@@ -50,7 +51,7 @@ pub struct Screens {
     /// By the agents. Each one stays where the user scrolled it, as long as it has a tab.
     pub(crate) chats: BTreeMap<String, Entity<ChatView>>,
     /// The pictures in all of them.
-    album: Entity<Album>,
+    pub(crate) album: Entity<Album>,
     /// One of them, over everything.
     lightbox: Entity<Lightbox>,
     pub(crate) boxes: Boxes,
@@ -292,6 +293,17 @@ impl Screens {
 
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
     /// comes back to them.
+    /// Shows a picture as large as the window allows.
+    pub(crate) fn enlarge(
+        &self,
+        picture: Arc<Bitmap>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.lightbox
+            .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+    }
+
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
@@ -337,8 +349,7 @@ impl Screens {
             ChatEvent::OpenFile(_) => {}
             ChatEvent::Enlarge(picture) => {
                 let picture = picture.clone();
-                self.lightbox
-                    .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+                self.enlarge(picture, window, cx);
             }
             ChatEvent::OpenPage(url) => cx.open_url(url),
             ChatEvent::Answer { request, response } => {

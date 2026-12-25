@@ -18,10 +18,14 @@ pub(crate) struct Sizes {
     /// The round buttons in it.
     pub(crate) disc: Pixels,
     pub(crate) glyph: Pixels,
+    /// The room after the first of them.
+    pub(crate) after_first: Pixels,
     /// How much more room is before the last of them.
     pub(crate) before_last: Pixels,
     /// How far the row reaches beyond the text.
     pub(crate) overhang: Pixels,
+    /// The same at its start, where the line of the plus begins below the text.
+    pub(crate) overhang_before: Pixels,
 }
 
 /// Whether the window is as narrow as a phone.
@@ -52,8 +56,10 @@ impl Sizes {
                 gap: px(4.),
                 disc: px(28.),
                 glyph: icon::MD,
+                after_first: px(0.),
                 before_last: px(0.),
                 overhang: px(6.),
+                overhang_before: px(6.),
             },
             Sizing::Touch => Self {
                 sizing,
@@ -65,8 +71,11 @@ impl Sizes {
                 gap: px(0.),
                 disc: px(36.),
                 glyph: icon::TOUCH_MD,
+                after_first: px(-2.),
                 before_last: px(6.),
                 overhang: px(8.),
+                // The plus begins 3.3 points inside its icon.
+                overhang_before: px(11.29),
             },
         }
     }

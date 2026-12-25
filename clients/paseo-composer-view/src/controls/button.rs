@@ -66,7 +66,7 @@ pub(super) struct Button {
 }
 
 /// Its tooltip comes at once.
-pub(super) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
+pub(crate) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
     Tooltip::new(label, Side::Top).at_once()
 }
 

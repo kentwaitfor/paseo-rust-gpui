@@ -4,10 +4,14 @@ use std::pin::Pin;
 
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
-use paseo_client::prompts::{Switch, When};
+use paseo_client::prompts::{Draft, When};
+use paseo_client::upload::File;
 use paseo_client::{Failure, directory};
 use paseo_composer::{Available, Setup};
-use paseo_protocol::{ActiveTurnBehavior, AgentPermissionResponse, QueuedProviderSwitch};
+use paseo_protocol::{
+    ActiveTurnBehavior, AgentAttachment, AgentPermissionResponse, QueuedProviderSwitch,
+    UploadedFileAttachment,
+};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -29,14 +33,19 @@ pub enum Switched {
     To(String),
 }
 
+/// A message that waited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waited {
+    pub text: String,
+    pub attachments: Vec<AgentAttachment>,
+    pub switch: Option<QueuedProviderSwitch>,
+}
+
 /// What came of taking back a message that waits.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Withdrawn {
     /// It does not wait any more. This is what it said.
-    Message {
-        text: String,
-        switch: Option<QueuedProviderSwitch>,
-    },
+    Message(Box<Waited>),
     /// The agent gets it already.
     TooLate,
     /// Something else is done with it right now.
@@ -53,12 +62,10 @@ pub trait Daemon {
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
-    /// With `switch`, the agent goes on with another provider from the message on.
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>>;
     /// Stops the agent's turn.
@@ -80,6 +87,8 @@ pub trait Daemon {
     fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
+    /// Keeps files on its machine, so that they can go with a message.
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
     /// Gets a file from its machine.
     fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.

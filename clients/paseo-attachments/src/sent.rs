@@ -40,7 +40,7 @@ fn change_request(forge: Option<&str>, number: i64) -> String {
     }
 }
 
-fn other(attachment: &AgentAttachment, at: usize) -> Entry {
+pub(crate) fn other(attachment: &AgentAttachment, at: usize) -> Entry {
     let (key, glyph, title, label) = match attachment {
         AgentAttachment::ForgeChangeRequest(one) => (
             format!("forge_change_request:{}", one.number),
