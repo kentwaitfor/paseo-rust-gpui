@@ -82,7 +82,7 @@ fn hear(
 }
 
 fn show_hosts(button: &Entity<HelpButton>, daemons: &Entity<Daemons>, cx: &mut App) {
-    let hosts = daemons.read(cx).versions();
+    let hosts = daemons.read(cx).versions(cx);
     button.update(cx, |button, cx| button.show_hosts(hosts, cx));
 }
 
