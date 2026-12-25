@@ -23,13 +23,13 @@ use paseo_client::directory::{
 use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
-use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
 use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
+use paseo_composer::profiles::roster::Change;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
@@ -664,14 +664,19 @@ impl Daemon for Asked {
         "new".into()
     }
 
-    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
-        self.note(format!("add profile {}", profile.id));
-        self.profile.replace(Some(profile));
-        self.answer(true)
-    }
-
-    fn remove_profile(&self, id: &str) -> Answer<bool> {
-        self.note(format!("remove profile {id}"));
+    fn change_profiles(&self, change: Change) -> Answer<bool> {
+        match change {
+            Change::Add(profile) => {
+                self.note(format!("add profile {}", profile.id));
+                self.profile.replace(Some(profile));
+            }
+            Change::Replace(profile) => {
+                self.note(format!("replace profile {}", profile.id));
+                self.profile.replace(Some(profile));
+            }
+            Change::Remove(id) => self.note(format!("remove profile {id}")),
+            other => self.note(format!("{other:?}")),
+        }
         self.answer(true)
     }
 }

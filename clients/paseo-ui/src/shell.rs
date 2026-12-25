@@ -179,6 +179,8 @@ pub enum Asked {
     /// Not in a certain project.
     NewWorkspace,
     OpenSettings,
+    /// The page about them in the settings.
+    AgentProfiles,
     /// By the key, which also leaves them.
     ToggleSettings,
     /// The report about the app.

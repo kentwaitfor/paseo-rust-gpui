@@ -2,12 +2,10 @@
 
 use gpui::{App, Entity, Task, WeakEntity, Window};
 use jiff::Timestamp;
-use paseo_composer::profiles;
 use paseo_composer::profiles::roster::Change;
 use paseo_composer::{Available, Setup};
 use paseo_network::Client;
 use paseo_profiles_view::{ProfileStore, ProfilesPage};
-use paseo_protocol::AgentProfile;
 use paseo_screens::{Answer, Screens};
 
 use crate::daemon::{available, why};
@@ -34,19 +32,11 @@ fn base36(mut number: u64) -> String {
     digits.iter().rev().collect()
 }
 
-pub(crate) fn add(client: &Client, profile: AgentProfile) -> Answer<bool> {
+pub(crate) fn change(client: &Client, change: Change) -> Answer<bool> {
     let client = client.clone();
     Box::pin(async move {
-        let add = |config: &_| Some(profiles::add(profile, config));
-        client.change_daemon_config(add).await
-    })
-}
-
-pub(crate) fn remove(client: &Client, id: &str) -> Answer<bool> {
-    let (client, id) = (client.clone(), id.to_owned());
-    Box::pin(async move {
-        let remove = move |config: &_| profiles::remove(&id, config);
-        client.change_daemon_config(remove).await
+        let written = client.change_daemon_config(|config| change.patch(config));
+        written.await
     })
 }
 
@@ -56,11 +46,8 @@ impl ProfileStore for Remote {
     }
 
     fn change(&self, change: Change, cx: &App) -> Task<Result<bool, String>> {
-        let client = self.0.clone();
-        cx.spawn(async move |_| {
-            let written = client.change_daemon_config(|config| change.patch(config));
-            written.await.map_err(why)
-        })
+        let written = self::change(&self.0, change);
+        cx.spawn(async move |_| written.await.map_err(why))
     }
 
     fn options(&self, setup: Setup, cx: &App) -> Task<Result<Available, String>> {
