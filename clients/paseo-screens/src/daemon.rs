@@ -4,6 +4,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_chat::find::Page;
+use paseo_chat::outline::Prompts;
+use paseo_client::chat::Place;
 use paseo_client::directory::{Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
@@ -111,6 +114,14 @@ pub trait Daemon: AddsProjects {
     fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
     /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
     fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    /// Looks for a text in all of an agent's chat. The next page starts at the cursor.
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page>;
+    /// All prompts of an agent's chat, also those that are not loaded.
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts>;
+    /// Gets the end of a chat whose newer pages are not loaded. The chat itself tells when that is over.
+    fn return_to_end(&self, agent: &str);
+    /// Gets the part of a chat around this place. The chat itself tells when that is over.
+    fn jump(&self, agent: &str, to: Place);
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
@@ -164,6 +175,8 @@ pub struct Told {
     pub has_queue: bool,
     /// Whether an agent can go on with another provider.
     pub switches_providers: bool,
+    /// Whether it lists the prompts of a chat, for the outline beside it.
+    pub lists_prompts: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

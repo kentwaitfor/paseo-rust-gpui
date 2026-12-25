@@ -14,6 +14,7 @@ use gpui::{
 use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
+use paseo_client::chat::Place;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::files::{Read, ReadFile};
@@ -33,8 +34,8 @@ use paseo_protocol::{
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Screens, Setup, Switched,
-    Told, Waited, Web, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Page, Prompts, Screens,
+    Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScreen, Speed, Way};
 use paseo_terminal::session::Abilities;
@@ -312,6 +313,28 @@ impl Daemon for Shared {
         Box::pin(async move { client.rewind(&agent, &message, mode).await })
     }
 
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+        let client = self.client.clone();
+        let (agent, query) = (agent.to_owned(), query.to_owned());
+        Box::pin(async move {
+            let found = client.search_chat(&agent, &query, cursor).await?;
+            Ok(found.into())
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.client.return_to_end(agent);
+    }
+
+    fn jump(&self, agent: &str, to: Place) {
+        self.client.jump(agent, to);
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let (queue, message) = (self.queue(agent), message.to_owned());
         let shows = if at_once {
@@ -504,6 +527,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
+        lists_prompts: can("agentTimelinePromptIndex"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         terminals: Abilities {

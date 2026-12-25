@@ -212,16 +212,18 @@ pub(crate) fn room(width: Pixels) -> Pixels {
     width - PADDING * 2.
 }
 
+/// With `is_whole`, also a very long one shows all of it.
 pub(crate) fn reply(
-    id: &str,
     text: &str,
+    is_whole: bool,
     growth: Growth,
     placed: &Placed,
     shelf: &Shelf,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
-    let start = capped(text);
+    let id = placed.item.id();
+    let start = capped(text).filter(|_| !is_whole);
     let is_done = growth == Growth::Complete;
     let notice = start.filter(|_| is_done).map(|_| {
         let theme = cx.theme();

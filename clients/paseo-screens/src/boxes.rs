@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
+use gpui::{Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
-use paseo_chat_view::{Provider, reported};
+use paseo_chat_view::{Provider, Sides, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::{Agents, Choice, Notice, Tone};
@@ -21,7 +21,7 @@ use paseo_composer::{
     Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
     present, provider_label, sent,
 };
-use paseo_composer_view::{BESIDE_BOX, BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
+use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
@@ -52,6 +52,8 @@ pub(crate) struct Boxes {
     queue: Option<(String, Shown<AgentQueue>)>,
     /// The agent whose box got the caret when its chat came.
     greeted: Option<String>,
+    /// Beside the box below a chat, where it was last drawn.
+    sides: Sides,
 }
 
 impl Boxes {
@@ -63,6 +65,7 @@ impl Boxes {
             switching: BTreeMap::new(),
             queue: None,
             greeted: None,
+            sides: Sides::PLAIN,
         }
     }
 
@@ -587,24 +590,52 @@ impl Screens {
     }
 
     /// The box, at its place below the chat.
-    pub(crate) fn draw_box(&self, agent: &str, window: &Window) -> Option<impl IntoElement> {
-        let own = self.boxes.all.get(agent)?.clone();
-        let insets = window.insets();
-        let below = if insets.ime.bottom > px(0.) {
-            insets.ime.bottom + SPACE
-        } else {
-            insets.safe_area.bottom.max(SPACE)
-        };
-        let dock = div()
-            .w_full()
-            .min_h_0()
-            .px(BESIDE_BOX)
-            .pb(below)
-            .flex()
-            .justify_center()
-            .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own));
-        Some(dock)
+    pub(crate) fn draw_box(
+        &self,
+        agent: &str,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let own = self.boxes.all.get(agent)?;
+        let has_outline = self.has_outline();
+        let screens = cx.weak_entity();
+        // The next frame uses the width. This one is drawn already.
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let sides = Sides::beside_outline(bounds.size.width, has_outline);
+                cx.defer(move |cx| {
+                    let _ = screens.update(cx, |screens, cx| {
+                        if screens.boxes.sides != sides {
+                            screens.boxes.sides = sides;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        );
+        let dock = dock(own.clone(), self.boxes.sides, window);
+        Some(dock.relative().child(measure.absolute().size_full()))
     }
+}
+
+/// The box at the bottom, with its space around it.
+fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
+    let insets = window.insets();
+    let below = if insets.ime.bottom > px(0.) {
+        insets.ime.bottom + SPACE
+    } else {
+        insets.safe_area.bottom.max(SPACE)
+    };
+    div()
+        .w_full()
+        .min_h_0()
+        .pl(sides.left)
+        .pr(sides.right)
+        .pb(below)
+        .flex()
+        .justify_center()
+        .child(div().w_full().min_h_0().max_w(WIDEST).flex().child(own))
 }
 
 fn toast_of(notice: Notice) -> Toast {

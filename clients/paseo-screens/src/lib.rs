@@ -24,7 +24,9 @@ pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, W
 pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_attachments_view::Fetched;
+pub use paseo_chat::find::Page;
+pub use paseo_chat::outline::Prompts;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
-pub use terminals::{CloseTab, NewTerminal, init};
+pub use terminals::{CloseTab, Find, NewTerminal, init};
 pub use web::Web;
