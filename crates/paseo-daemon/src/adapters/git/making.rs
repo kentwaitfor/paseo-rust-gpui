@@ -20,6 +20,7 @@ use super::{Places, git, read_refs};
 use crate::adapters::files;
 
 mod again;
+mod includes;
 mod offered;
 
 pub use again::{Again, Tip, make_again};
@@ -75,6 +76,9 @@ pub enum NotMade {
     Host(#[from] crate::code_hosts::Failure),
     #[error(transparent)]
     BadSource(#[from] BadSource),
+    /// A plugin of Paseo does this.
+    #[error("Plugin worktree-include worktree.create.after failed: {0}")]
+    NotIncluded(Box<includes::NotIncluded>),
     #[error("Cannot change base: missing worktree metadata")]
     NoNote,
     #[error(transparent)]
@@ -501,6 +505,12 @@ async fn finish(
         distrust(&made.repository, &branch_key(&made.branch), source).await?;
     }
     copy_settings(&made.repository, &made.root).await?;
+    if made.untrusted.is_none() {
+        // Somebody else's code must not get the user's passwords.
+        let checkout = Places::of(source).await.ok_or(NotMade::NoRepository)?;
+        let included = includes::include(&checkout.root, &made.root).await;
+        included.map_err(|error| NotMade::NotIncluded(Box::new(error)))?;
+    }
     if !Path::new(&made.cwd).is_dir() {
         return Err(NotMade::FolderMissing(made.cwd.clone()));
     }
