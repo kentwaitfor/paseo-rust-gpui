@@ -21,7 +21,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui_platform_web = { version = "=0.3.0", default-features = false }
-web-sys = { version = "0.3", features = ["Location", "MediaQueryList", "Navigator", "Window", "console"] }
+web-sys = { version = "0.3", features = ["Location", "MediaQueryList", "Navigator", "Storage", "Window", "console"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform_ios = "=0.3.0"

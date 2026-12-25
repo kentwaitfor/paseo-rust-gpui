@@ -6,6 +6,7 @@
 pub mod button;
 pub mod color;
 pub mod control;
+pub mod device;
 pub mod floating;
 mod font;
 pub mod icon;
@@ -17,6 +18,7 @@ pub mod shortcut;
 mod sidebar;
 mod slide;
 mod startup;
+pub mod storage;
 mod swipe;
 pub mod theme;
 

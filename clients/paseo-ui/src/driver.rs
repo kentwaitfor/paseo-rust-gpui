@@ -12,10 +12,9 @@ use gpui::{
 };
 use serde_json::Value;
 
+use crate::device::Device;
 use crate::names::Name;
-use crate::pointer::Pointer;
 use crate::shell;
-use crate::shortcut::Keyboard;
 use crate::theme::Preference;
 
 /// An open view and the hands to use it. Text has made-up widths, the same on every machine.
@@ -30,18 +29,18 @@ impl Driver {
         preference: Preference,
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
-        Self::open_with(Pointer::NATIVE, size, preference, view)
+        Self::open_on(Device::forgetful(), size, preference, view)
     }
 
-    /// As on a device where people point with something else than here.
-    pub fn open_with<V: Render + 'static>(
-        pointer: Pointer,
+    /// As on another device than this one.
+    pub fn open_on<V: Render + 'static>(
+        device: Device,
         size: Size<Pixels>,
         preference: Preference,
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
         let mut app = TestAppContext::single();
-        app.update(|cx| shell::init(preference, Keyboard::NATIVE, pointer, cx));
+        app.update(|cx| shell::init(preference, device, cx));
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.
@@ -224,7 +223,7 @@ pub fn picture<V: Render + 'static>(
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    app.update(|cx| shell::init(preference, Keyboard::NATIVE, Pointer::NATIVE, cx));
+    app.update(|cx| shell::init(preference, Device::forgetful(), cx));
     let window = app
         .open_window(size, |window, cx| {
             gpui::AppContext::new(cx, |cx| view(window, cx))

@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use crate::control::Press;
+use crate::device::Device;
 use crate::floating::Side;
 use crate::font;
 use crate::layout::{
@@ -23,15 +24,18 @@ use crate::shortcut::Keyboard;
 use crate::sidebar::{self, moves_window};
 use crate::slide::Slide;
 use crate::startup::splash;
+use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
 use crate::theme::{self, ActiveTheme, Preference};
 
 actions!(shell, [ToggleSidebar, FocusNext, FocusPrevious]);
 
 /// Sets up what every window needs.
-pub fn init(preference: Preference, keyboard: Keyboard, pointer: Pointer, cx: &mut App) {
+pub fn init(preference: Preference, device: Device, cx: &mut App) {
+    let keyboard = device.keyboard;
     cx.set_global(keyboard);
-    cx.set_global(pointer);
+    cx.set_global(device.pointer);
+    cx.set_global(Kept(device.storage));
     font::init(cx);
     theme::init(preference, cx);
     let toggle = |keys| KeyBinding::new(keys, ToggleSidebar, None);
@@ -70,6 +74,8 @@ pub struct Shell {
     workspaces: Option<AnyView>,
     window_buttons_at_left: bool,
     intent: Intent,
+    /// As they were last kept.
+    panels: Panels,
     slide: Slide,
     /// When `slide` was last looked at.
     looked_at: Duration,
@@ -103,16 +109,20 @@ impl Shell {
         let opened = cx.background_executor().now();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // Paseo's app for tablets starts without the sidebar.
+        let panels = Panels::read(&*Kept::of(cx), !MOBILE_APP);
         Self {
             started: false,
             screen: None,
             workspaces: None,
             window_buttons_at_left: cfg!(target_os = "macos"),
             intent: Intent {
-                sidebar_open: !MOBILE_APP,
+                sidebar_open: panels.sidebar_open,
+                sidebar_width: panels.sidebar_width,
                 touch: Pointer::of(cx).is_finger(),
                 ..Intent::default()
             },
+            panels,
             slide: Slide::OUT,
             looked_at: Duration::ZERO,
             swipe: None,
@@ -171,6 +181,7 @@ impl Shell {
             self.cover(open, cx);
         } else {
             self.intent.sidebar_open = !self.intent.sidebar_open;
+            self.keep_panels(cx);
             cx.notify();
         }
     }
@@ -316,7 +327,22 @@ impl Shell {
 
     fn release_edge(&mut self, cx: &mut Context<Self>) {
         self.resize = None;
+        self.keep_panels(cx);
         cx.notify();
+    }
+
+    fn keep_panels(&mut self, cx: &App) {
+        let Intent {
+            sidebar_open,
+            sidebar_width,
+            ..
+        } = self.intent;
+        let kept = (self.panels.sidebar_open, self.panels.sidebar_width);
+        if kept != (sidebar_open, sidebar_width) {
+            self.panels.sidebar_open = sidebar_open;
+            self.panels.sidebar_width = sidebar_width;
+            self.panels.write(&*Kept::of(cx));
+        }
     }
 
     fn hover_edge(&mut self, hovered: &bool, _: &mut Window, cx: &mut Context<Self>) {
