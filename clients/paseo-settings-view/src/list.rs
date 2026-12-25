@@ -20,6 +20,7 @@ pub(crate) fn groups(
     open_page: Option<Page>,
     host: Option<&Host>,
     open: impl Fn(Page) -> Press,
+    has_keyboard: bool,
     room: &Room,
     theme: &Theme,
     window: &Window,
@@ -36,6 +37,7 @@ pub(crate) fn groups(
     };
     let app = AppPage::ALL
         .iter()
+        .filter(|page| has_keyboard || **page != AppPage::Shortcuts)
         .map(|own| row(Page::App(*own), names::app_page(*own), own.icon()));
     let app = look.group(Some("This device"), app);
     let Some(host) = host else {

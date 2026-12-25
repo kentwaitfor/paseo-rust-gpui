@@ -62,22 +62,7 @@ pub fn section_with(
     window: &Window,
 ) -> Div {
     let title = title.into();
-    let info = beside.info.map(|(name, text)| {
-        let button = div()
-            .named(name.clone())
-            .role(Role::Button)
-            .aria_label(format!("About {title}"))
-            .p_1()
-            .ml(px(-4.))
-            .child(
-                Icon::Info
-                    .draw(icon::SM, Sizing::Pointer)
-                    .text_color(theme.colors.foreground_muted),
-            );
-        let mut tip = Tooltip::new(text, Side::Top);
-        tip.delay = Duration::ZERO;
-        Control::new(name, button, Ring::Around(radius::MD)).tooltip(tip)
-    });
+    let info = beside.info.map(|info| info_tip(info, &title, theme));
     // A button there makes the line no higher.
     let end = beside
         .end
@@ -160,9 +145,46 @@ pub enum Room {
     Fill,
 }
 
+/// What a [`row`] says.
+#[derive(Default)]
+pub struct Texts {
+    pub title: Option<SharedString>,
+    /// Tells more about it.
+    pub info: Option<(Name, &'static str)>,
+    pub hint: Option<SharedString>,
+    /// What went wrong, below the hint.
+    pub problem: Option<SharedString>,
+    /// Anything else, below that.
+    pub note: Option<AnyElement>,
+}
+
+impl Texts {
+    pub fn new(title: impl Into<SharedString>, hint: impl Into<SharedString>) -> Self {
+        (title.into(), Some(hint.into())).into()
+    }
+
+    /// Without a title.
+    pub fn hint(hint: impl Into<SharedString>) -> Self {
+        Self {
+            hint: Some(hint.into()),
+            ..Self::default()
+        }
+    }
+}
+
+impl From<(SharedString, Option<SharedString>)> for Texts {
+    fn from((title, hint): (SharedString, Option<SharedString>)) -> Self {
+        Self {
+            title: Some(title),
+            hint,
+            ..Self::default()
+        }
+    }
+}
+
 /// Something that can be chosen. Its control goes below the text if there is no room beside it.
 pub fn row(
-    texts: (SharedString, Option<SharedString>),
+    texts: impl Into<Texts>,
     control: (AnyElement, Room),
     sizing: Sizing,
     theme: &Theme,
@@ -174,7 +196,7 @@ pub fn row(
 /// A row with an icon before the text.
 pub fn row_with(
     icon: Option<AnyElement>,
-    texts: (SharedString, Option<SharedString>),
+    texts: impl Into<Texts>,
     control: (AnyElement, Room),
     sizing: Sizing,
     theme: &Theme,
@@ -185,9 +207,28 @@ pub fn row_with(
         Sizing::Pointer => px(20.),
         Sizing::Touch => px(26.),
     };
-    beside(icon, texts, control, theme.font_sizes.base, theme, window)
-        .p_4()
-        .min_h(switch + px(32.))
+    beside(
+        icon,
+        texts.into(),
+        control,
+        theme.font_sizes.base,
+        theme,
+        window,
+    )
+    .p_4()
+    .min_h(switch + px(32.))
+}
+
+/// A [`row`] about something with an icon.
+pub fn row_with_icon(
+    icon: AnyElement,
+    texts: (SharedString, Option<SharedString>),
+    control: AnyElement,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let (base, control) = (theme.font_sizes.base, (control, Room::Own));
+    beside(Some(icon), texts.into(), control, base, theme, window).p_4()
 }
 
 /// A [`row`] among those that another row opens. It is one step smaller, as its control should be.
@@ -203,46 +244,114 @@ pub fn nested_row(
         Sizing::Touch => px(32.),
     };
     let control = (control, Room::Own);
-    beside(None, texts, control, theme.font_sizes.sm, theme, window)
-        .px_4()
-        .py_2()
-        .min_h(button + px(16.))
+    beside(
+        None,
+        texts.into(),
+        control,
+        theme.font_sizes.sm,
+        theme,
+        window,
+    )
+    .px_4()
+    .py_2()
+    .min_h(button + px(16.))
+}
+
+/// An icon that tells more about what it stands beside.
+fn info_tip((name, text): (Name, &'static str), about: &str, theme: &Theme) -> Control {
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(format!("About {about}"))
+        .p_1()
+        .ml(px(-4.))
+        .child(
+            Icon::Info
+                .draw(icon::SM, Sizing::Pointer)
+                .text_color(theme.colors.foreground_muted),
+        );
+    let mut tip = Tooltip::new(text, Side::Top);
+    tip.delay = Duration::ZERO;
+    Control::new(name, button, Ring::Around(radius::MD)).tooltip(tip)
 }
 
 fn beside(
     icon: Option<AnyElement>,
-    (title, hint): (SharedString, Option<SharedString>),
+    texts: Texts,
     (control, room): (AnyElement, Room),
     base: Pixels,
     theme: &Theme,
     window: &Window,
 ) -> Div {
+    let Texts {
+        title,
+        info,
+        hint,
+        problem,
+        note,
+    } = texts;
     let small = theme.font_sizes.sm;
-    let title = div()
-        .named(text_name(&title))
-        .text_size(base)
-        .line_height(line(base, window))
-        .text_color(theme.colors.foreground)
-        .child(title);
-    let least = if hint.is_some() { 120. } else { 100. };
-    let hint = hint.map(|hint| {
+    let has_title = title.is_some();
+    let title = title.map(|title| {
+        let info = info.map(|info| {
+            // It is taller than the line, and hangs over it.
+            div()
+                .flex_none()
+                .my(px(-4.))
+                .child(info_tip(info, &title, theme))
+        });
         div()
-            .named(text_name(&hint))
-            .mt_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .named(text_name(&title))
+                    .min_w_0()
+                    .text_size(base)
+                    .line_height(line(base, window))
+                    .text_color(theme.colors.foreground)
+                    .child(title),
+            )
+            .children(info)
+    });
+    let least = if hint.is_some() || problem.is_some() || note.is_some() {
+        120.
+    } else {
+        100.
+    };
+    let below = |text: SharedString| {
+        div()
+            .named(text_name(&text))
             .text_size(small)
             .line_height(line(small, window))
-            .text_color(theme.colors.foreground_muted)
-            .child(hint)
+            .child(text)
+    };
+    let hint = hint.map(|hint| {
+        let hint = below(hint).text_color(theme.colors.foreground_muted);
+        if has_title { hint.mt_1() } else { hint }
+    });
+    let problem = problem.map(|why| {
+        let color = theme.colors.signals.status_danger;
+        below(why).role(Role::Alert).mt_1().text_color(color)
     });
     let mut text = div()
         .flex()
         .items_center()
-        .gap_3()
         .flex_shrink(1.)
         .flex_basis(px(least))
         .min_w_0()
+        .gap_3()
         .children(icon.map(|icon| div().flex_none().child(icon)))
-        .child(div().flex_1().min_w_0().child(title).children(hint));
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .children(title)
+                .children(hint)
+                .children(problem)
+                .children(note),
+        );
     text.style().flex_grow = Some(999.);
     let control = div()
         .flex_shrink(1.)
