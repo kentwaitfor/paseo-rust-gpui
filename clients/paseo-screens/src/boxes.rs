@@ -32,6 +32,7 @@ use paseo_ui::toast::{self, Toast};
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::offers::Known;
+use crate::references::Followed;
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
@@ -48,6 +49,8 @@ pub(crate) struct Boxes {
     drafts: Drafts,
     /// The commands that they offer, by the agents too.
     pub(crate) commands: BTreeMap<String, Known>,
+    /// The repository of the agent whose chat is to see.
+    pub(crate) repository: Option<Followed>,
     _save: Option<Task<()>>,
     /// The other providers that agents go on with. They stay for as long as the app runs.
     switching: BTreeMap<String, Switching>,
@@ -65,6 +68,7 @@ impl Boxes {
             all: BTreeMap::new(),
             drafts: Drafts::read(storage.read(Drafts::NAME).as_deref()),
             commands: BTreeMap::new(),
+            repository: None,
             _save: None,
             switching: BTreeMap::new(),
             queue: None,
@@ -241,8 +245,8 @@ impl Screens {
             is_connected: self.told.is_connected,
             is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
             situation: Situation {
-                // There are no settings yet.
-                behavior: SendBehavior::default(),
+                behavior: self.sending.behavior,
+                key: self.sending.key,
                 is_working,
                 waits_for_permission: agent
                     .is_some_and(|agent| !agent.said.pending_permissions.is_empty()),
@@ -257,6 +261,7 @@ impl Screens {
             switch,
             sent: Rc::from(sent(rows)),
             offers: self.offers(id),
+            repository: self.repository(id),
         }
     }
 
@@ -272,6 +277,7 @@ impl Screens {
         self.follow_switching(agent, window, cx);
         let has_come = self.boxes.greeted.as_deref() != Some(agent);
         self.follow_commands(agent, has_come, window, cx);
+        self.follow_repository(agent, cx);
         let feed = self.box_feed(agent, chat);
         let own = if let Some(own) = self.boxes.all.get(agent) {
             own.update(cx, |own, cx| own.show(feed, cx));
@@ -291,6 +297,8 @@ impl Screens {
             })
             .detach();
             self.boxes.all.insert(agent.to_owned(), own.clone());
+            // What was written before may have some already.
+            self.follow_repository(agent, cx);
             own
         };
         if has_come {
@@ -347,7 +355,10 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            BoxEvent::Changed => self.keep_draft(agent, cx),
+            BoxEvent::Changed => {
+                self.keep_draft(agent, cx);
+                self.follow_repository(agent, cx);
+            }
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
                     Self::choose_attachments(own, *wanted, window, cx);
@@ -437,9 +448,11 @@ impl Screens {
                 });
             }
             BoxEvent::SendNow(message) => {
-                // There are no settings yet, so it never interrupts.
-                let steers = ActiveTurnBehavior::Steer;
-                let answer = self.daemon.send_now(agent, message, steers);
+                let if_working = match self.sending.behavior {
+                    SendBehavior::Interrupt => ActiveTurnBehavior::Interrupt,
+                    SendBehavior::Steer | SendBehavior::Queue => ActiveTurnBehavior::Steer,
+                };
+                let answer = self.daemon.send_now(agent, message, if_working);
                 self.answer(
                     agent,
                     answer,
@@ -453,6 +466,8 @@ impl Screens {
             }
             BoxEvent::RetryQueue => self.daemon.retry_queue(agent),
             BoxEvent::SearchFiles(query) => self.search_files(agent, query, window, cx),
+            BoxEvent::SearchReferences(text) => self.search_references(agent, text, window, cx),
+            BoxEvent::ListedReferences => self.follow_repository(agent, cx),
             BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
             // The boxes do not offer these yet.
             BoxEvent::Run(_) => {}

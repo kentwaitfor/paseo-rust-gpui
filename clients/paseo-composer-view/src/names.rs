@@ -9,6 +9,7 @@ pub const ATTACH: Name = Name::new("message-input-attach-button");
 pub const ATTACH_MENU: Name = Name::new("message-input-attachment-menu");
 pub const ADD_PICTURE: Name = Name::new("message-input-attachment-menu-item-image");
 pub const PASTE_PICTURE: Name = Name::new("message-input-attachment-menu-item-paste-image");
+pub const ADD_REFERENCE: Name = Name::new("message-input-attachment-menu-item-github");
 pub const ADD_FILE: Name = Name::new("message-input-attachment-menu-item-file");
 pub const METER: Name = Name::new("context-window-meter");
 pub const METER_DETAILS: Name = Name::new("context-window-details");
