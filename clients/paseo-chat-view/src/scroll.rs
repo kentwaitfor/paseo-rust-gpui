@@ -5,6 +5,7 @@ use gpui::{
     AnyElement, App, Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Window, div, px,
 };
 use paseo_ui::names::{Name, Named};
+use paseo_ui::scroller;
 
 /// Something that gets no higher than `most` and scrolls then. The chat around it stays where it
 /// is until this is at its end.
@@ -37,7 +38,7 @@ fn has_moved(after: Point<Pixels>, by: Point<Pixels>, most: Point<Pixels>) -> bo
 }
 
 /// Keeps what is around from scrolling too.
-fn keep(handle: &ScrollHandle, event: &ScrollEvent, window: &Window, cx: &mut App) {
+pub(crate) fn keep(handle: &ScrollHandle, event: &ScrollEvent, window: &Window, cx: &mut App) {
     let by = event.delta.pixel_delta(window.line_height());
     if has_moved(handle.offset(), by, handle.max_offset()) {
         cx.stop_propagation();
@@ -86,7 +87,7 @@ impl RenderOnce for Sideways {
         let handle = window.use_keyed_state(key, cx, |_, _| ScrollHandle::new());
         let handle = handle.read(cx).clone();
         let own = handle.clone();
-        div()
+        let content = div()
             .named(name)
             .w_full()
             .flex()
@@ -99,7 +100,8 @@ impl RenderOnce for Sideways {
                     keep(&own, event, window, cx);
                 }
             })
-            .child(div().flex_none().min_w_full().child(content))
+            .child(div().flex_none().min_w_full().child(content));
+        scroller::sideways(content)
     }
 }
 

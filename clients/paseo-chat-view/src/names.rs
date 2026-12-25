@@ -24,6 +24,10 @@ pub fn reply(id: &str) -> Name {
     Name::of("assistant-message", id)
 }
 
+pub fn capped(id: &str) -> Name {
+    Name::of("assistant-message-capped-notice", id)
+}
+
 pub fn footer(id: &str) -> Name {
     Name::of("turn-footer", id)
 }
@@ -116,4 +120,76 @@ pub fn switch_toggle(id: &str) -> Name {
 
 pub fn switch_details(id: &str) -> Name {
     Name::of("provider-switch-marker-details", id)
+}
+
+/// Of what the agent asks before it does something. Only a plan's has a name in Paseo.
+pub fn approval(request: &str) -> Name {
+    Name::of("permission-plan-card", request)
+}
+
+/// What opens and closes the plan. In Paseo it has no name.
+pub fn plan_toggle(request: &str) -> Name {
+    Name::of("permission-plan-toggle", request)
+}
+
+pub fn approval_question(request: &str) -> Name {
+    Name::of("permission-request-question", request)
+}
+
+/// Of a button there. `action` is its ID.
+pub fn approval_action(request: &str, action: &str) -> Name {
+    Name::of("permission-request-action", format!("{request}-{action}"))
+}
+
+/// Of the card with an agent's questions.
+pub fn questions(request: &str) -> Name {
+    Name::of("question-form-card", request)
+}
+
+fn of_questions(part: &str, request: &str) -> Name {
+    Name::of(&format!("question-form-{part}"), request)
+}
+
+pub fn questions_row(request: &str) -> Name {
+    of_questions("question-nav", request)
+}
+
+/// Of the button that goes to a question.
+pub fn go_to_question(request: &str, question: usize) -> Name {
+    of_questions("question-nav", &format!("{request}-{}", question + 1))
+}
+
+pub fn questions_body(request: &str) -> Name {
+    of_questions("body", request)
+}
+
+pub fn current_question(request: &str) -> Name {
+    of_questions("current-question", request)
+}
+
+/// Not in Paseo, where it has no name.
+pub fn choice(request: &str, choice: usize) -> Name {
+    of_questions("option", &format!("{request}-{choice}"))
+}
+
+pub(crate) fn preview(choice: &Name) -> Name {
+    Name::of("question-form-option-preview", choice.as_str())
+}
+
+/// Not in Paseo, where it has no name.
+pub fn own_answer(request: &str) -> Name {
+    of_questions("other", request)
+}
+
+pub fn dismiss_questions(request: &str) -> Name {
+    of_questions("dismiss", request)
+}
+
+pub fn go_on(request: &str) -> Name {
+    of_questions("primary-action", request)
+}
+
+/// Not in Paseo, where it has no name.
+pub fn questions_error(request: &str) -> Name {
+    of_questions("error", request)
 }

@@ -24,6 +24,8 @@ use crate::when::when;
 /// The size of texts that tell about messages.
 pub(crate) const DETAILS: Pixels = px(13.);
 const HEIGHT: Pixels = px(24.);
+/// The free space at its end.
+pub(crate) const SPACE_BELOW: Pixels = px(32.);
 /// How long a tap shows when a turn ended.
 const REVEAL: Duration = Duration::from_secs(3);
 
@@ -33,9 +35,9 @@ pub(crate) type Clock = Rc<dyn Fn(&App) -> Zoned>;
 fn slot() -> Div {
     div()
         .mt_5()
-        .pb_8()
+        .pb(SPACE_BELOW)
         .w_full()
-        .min_h(HEIGHT + px(32.))
+        .min_h(HEIGHT + SPACE_BELOW)
         .flex()
         .items_center()
 }

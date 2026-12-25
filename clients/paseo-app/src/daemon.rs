@@ -1,31 +1,36 @@
 //! The daemon that the app connects to when it starts.
 
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, BackgroundExecutor, Context, Entity, ForegroundExecutor, FutureExt, Task, WeakEntity,
+    App, AsyncWindowContext, BackgroundExecutor, Context, Entity, FutureExt, Task, WeakEntity,
     Window,
 };
 use jiff::Zoned;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
-use paseo_client::directory;
+use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
+use paseo_client::prompts::{Draft, Switch, When};
 use paseo_client::questions::Failure;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Client, News, Viewer};
+use paseo_network::{Client, Delivered, News, Queue, Shows, Viewer};
 use paseo_protocol::{
-    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId, SessionInboundMessage,
-    WSClientType,
+    ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
+    ClearAgentAttentionMessageAgentId, SessionInboundMessage, WSClientType,
 };
-use paseo_screens::{Daemon, Screens, Told};
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn,
+};
 use paseo_settings_view::{Host, Machine, Reach, SettingsScreen};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -92,12 +97,94 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 struct Connected {
     client: Client,
     viewer: Viewer,
-    executor: ForegroundExecutor,
+    cx: AsyncWindowContext,
+    /// They come right after this.
+    screens: OnceCell<WeakEntity<Screens>>,
+    waiting: RefCell<Option<Waiting>>,
+    /// Follows the providers for the agent whose chat is to see.
+    providers: RefCell<Option<Task<()>>>,
 }
 
-impl Daemon for Connected {
+/// The prompts that wait for the agent whose chat is to see.
+struct Waiting {
+    agent: String,
+    queue: Queue,
+    _follow: Task<()>,
+}
+
+impl Connected {
+    /// Shows the prompts that wait for this agent, and no others.
+    fn follow_queue(self: &Rc<Self>, agent: &str) {
+        let queue = self.client.queue(agent);
+        let (own, id, mut changes) = (Rc::downgrade(self), agent.to_owned(), queue.clone());
+        let follow = self.cx.spawn(async move |cx| {
+            let mut next = Some(changes.shown());
+            while let Some(shown) = next {
+                let Some(own) = own.upgrade() else { break };
+                if let Some(screens) = own.screens.get() {
+                    // There may be no window any more.
+                    let _ = screens.update_in(cx, |screens, window, cx| {
+                        screens.follow_queue(&id, shown, window, cx);
+                    });
+                }
+                drop(own);
+                next = changes.changed().await;
+            }
+        });
+        self.waiting.replace(Some(Waiting {
+            agent: agent.to_owned(),
+            queue,
+            _follow: follow,
+        }));
+    }
+
+    fn follow_providers(self: &Rc<Self>, folder: &str) {
+        let mut providers = self.client.providers(Some(folder));
+        let (own, folder) = (Rc::downgrade(self), folder.to_owned());
+        let follow = self.cx.spawn(async move |cx| {
+            while let Some(told) = providers.changed().await {
+                let Some(own) = own.upgrade() else { break };
+                match told {
+                    Ok(catalog) => {
+                        if let Some(screens) = own.screens.get() {
+                            // There may be no window any more.
+                            let _ = screens.update_in(cx, |screens, window, cx| {
+                                screens.follow_providers(&folder, catalog, window, cx);
+                            });
+                        }
+                    }
+                    Err(why) => say(&format!("The daemon did not tell its providers: {why}")),
+                }
+            }
+        });
+        self.providers.replace(Some(follow));
+    }
+
+    fn queue(&self, agent: &str) -> Option<Queue> {
+        let waiting = self.waiting.borrow();
+        let own = waiting.as_ref().filter(|own| own.agent == agent)?;
+        Some(own.queue.clone())
+    }
+}
+
+/// The screens and the task that follows the queue both need the same one.
+struct Shared(Rc<Connected>);
+
+impl std::ops::Deref for Shared {
+    type Target = Connected;
+
+    fn deref(&self) -> &Connected {
+        &self.0
+    }
+}
+
+impl Daemon for Shared {
     fn view(&self, agent: Option<&str>) {
         self.viewer.show(agent.map(Into::into));
+        match agent {
+            Some(agent) => self.0.follow_queue(agent),
+            None => drop(self.waiting.take()),
+        }
     }
 
     fn keep_open(&self, agents: Vec<String>) {
@@ -120,13 +207,134 @@ impl Daemon for Connected {
             request_id: None,
         };
         let message = SessionInboundMessage::ClearAgentAttention(Box::new(seen));
-        self.executor
-            .spawn(async move {
+        self.cx
+            .spawn(async move |_| {
                 if let Err(why) = client.tell(message).await {
                     say(&format!("The daemon was not told what was seen: {why}"));
                 }
             })
             .detach();
+    }
+
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        let draft = Draft {
+            text,
+            switch,
+            ..Draft::default()
+        };
+        let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
+        Box::pin(async move {
+            let sent = match when {
+                When::Now(if_working) => client.send_prompt(&agent, draft, if_working).await,
+                When::Later => {
+                    let queued = client.queue_prompt(&agent, draft).await;
+                    queued.map(|()| Delivered {
+                        waits: true,
+                        agent: None,
+                    })
+                }
+            };
+            let (result, switched) = match sent {
+                Ok(sent) if sent.waits => (Ok(()), Switched::Later),
+                Ok(sent) => {
+                    let provider = sent.agent.map(|agent| agent.provider).or(wanted);
+                    (Ok(()), provider.map_or(Switched::No, Switched::To))
+                }
+                Err(undelivered) => {
+                    let agent = undelivered.agent;
+                    let provider = agent.map(|agent| agent.provider);
+                    let switched = provider.map_or(Switched::No, Switched::To);
+                    (Err(undelivered.failure), switched)
+                }
+            };
+            Delivery { result, switched }
+        })
+    }
+
+    fn stop(&self, agent: &str) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.stop_agent(&agent).await })
+    }
+
+    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()> {
+        let client = self.client.clone();
+        let (agent, request) = (agent.to_owned(), request.to_owned());
+        Box::pin(async move { client.answer_request(&agent, &request, response).await })
+    }
+
+    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
+        let (queue, message) = (self.queue(agent), message.to_owned());
+        let shows = if at_once {
+            Shows::AtOnce
+        } else {
+            Shows::OnceAgreed
+        };
+        Box::pin(async move {
+            let Some(queue) = queue else {
+                return Ok(Withdrawn::Busy);
+            };
+            let Some(result) = queue.withdraw(&message, shows).await else {
+                return Ok(Withdrawn::Busy);
+            };
+            Ok(match result? {
+                Ok(item) => Withdrawn::Message {
+                    text: item.text,
+                    switch: item.provider_switch,
+                },
+                Err(_) => Withdrawn::TooLate,
+            })
+        })
+    }
+
+    fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool> {
+        let (queue, message) = (self.queue(agent), message.to_owned());
+        Box::pin(async move {
+            let Some(queue) = queue else { return Ok(false) };
+            let result = queue.promote(&message, if_working).await;
+            Ok(result.transpose()?.is_some_and(|sent| sent.is_ok()))
+        })
+    }
+
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.choose(&agent, choice).await })
+    }
+
+    fn follow_providers(&self, folder: Option<&str>) {
+        match folder {
+            Some(folder) => self.0.follow_providers(folder),
+            None => drop(self.providers.take()),
+        }
+    }
+
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+        let (client, folder) = (self.client.clone(), folder.to_owned());
+        let provider = provider.to_owned();
+        Box::pin(async move { client.retry_provider(&folder, provider).await })
+    }
+
+    fn options(&self, setup: Setup) -> Answer<Available> {
+        let client = self.client.clone();
+        Box::pin(async move {
+            let said = client.provider_controls(setup).await?;
+            Ok(Available {
+                controls: said.controls.unwrap_or_default(),
+                options: said.options.into_iter().flatten().collect(),
+            })
+        })
+    }
+
+    fn retry_queue(&self, agent: &str) {
+        if let Some(queue) = self.queue(agent) {
+            queue.retry();
+        }
     }
 }
 
@@ -143,6 +351,8 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         host: server.map(|server| server.server_id.clone()),
         is_connected: status.state == State::Connected,
         has_times: can("workspaceSortTimes"),
+        has_queue: can("agentMessageQueue"),
+        switches_providers: can("providerSwitching"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         directory,
@@ -157,15 +367,20 @@ fn show_screens(
     window: &mut Window,
     cx: &mut App,
 ) -> [Task<()>; 3] {
-    let daemon = Rc::new(Connected {
+    let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
-        executor: cx.foreground_executor().clone(),
+        cx: window.to_async(cx),
+        screens: OnceCell::new(),
+        waiting: RefCell::default(),
+        providers: RefCell::default(),
     });
+    let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
         Screens::open(shell, daemon, now, window, cx)
     });
     let screens = screens.downgrade();
+    let _ = connected.screens.set(screens.clone());
 
     let (own, view) = (client.clone(), screens.clone());
     let mut directory = client.directory();

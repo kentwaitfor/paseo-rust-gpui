@@ -2,6 +2,7 @@
 
 mod chats;
 mod checkouts;
+mod choices;
 mod connecting;
 mod directory;
 mod liveness;

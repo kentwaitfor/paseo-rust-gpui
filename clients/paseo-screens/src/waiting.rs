@@ -50,13 +50,13 @@ pub(crate) fn failed(why: String, retry: Press, window: &Window, cx: &App) -> im
         .px(padding + px(1.))
         .flex()
         .items_center()
-        .rounded(radius::LG)
+        .rounded(radius::FULL)
         .bg(theme.colors.surface3)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.foreground)
         .active(|button| button.opacity(0.85))
         .child("Retry");
-    let button = Control::new(names::CHAT_RETRY, button, Ring::Around(radius::LG));
+    let button = Control::new(names::CHAT_RETRY, button, Ring::Around(radius::FULL));
     let base = theme.font_sizes.base;
     middle()
         .named(names::CHAT_FAILED)
