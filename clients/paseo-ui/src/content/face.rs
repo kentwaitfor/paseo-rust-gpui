@@ -24,7 +24,7 @@ pub(crate) struct Face {
 }
 
 /// How far a font reaches above and below the line that its letters stand on.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Reach {
     pub above: f32,
     pub below: f32,

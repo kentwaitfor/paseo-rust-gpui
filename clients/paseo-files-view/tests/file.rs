@@ -169,6 +169,27 @@ fn a_large_text_is_not_even_read() {
 }
 
 #[test]
+fn a_page_scrolls_to_the_link_that_the_keyboard_is_on() {
+    let text = "Some words\n\n".repeat(100) + "[far](b.md)\n\n" + &"More words\n\n".repeat(100);
+    let mut person = Person::reads("a.md", &text);
+    let link = Name::of("link", "0-0-0");
+    for _ in 0..10 {
+        person.driver.press("tab");
+        person.driver.update(|window, cx| window.focus_next(cx));
+        person.driver.wait(Duration::from_millis(20));
+        if person.driver.has_focus(&link) {
+            break;
+        }
+    }
+    assert!(person.driver.has_focus(&link));
+    let place = person.driver.find(&link).expect("it has the focus");
+    assert!(
+        place.top() > px(0.) && place.bottom() <= px(700.),
+        "{place:?}"
+    );
+}
+
+#[test]
 fn a_page_can_be_seen_as_its_source() {
     let mut person = Person::reads("a.md", "---\nname: x\n---\n# One\n\n![p](p.png)\n");
     assert!(person.sees(&names::MARKDOWN) && person.sees(&names::FRONT_MATTER));

@@ -2,14 +2,14 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, ScrollHandle, SharedString, Subscription, Window, div,
-    px,
+    AnyElement, App, Bounds, Context, Div, Entity, Pixels, ScrollHandle, SharedString,
+    Subscription, Window, div, point, px,
 };
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_files::{FrontMatter, Page, front_matter};
 use paseo_ui::content::{
     Choices, Density, Enlarged, Followed, Hovered, KnownPlace, Listing, Markdown, Picture, Place,
-    Press, Rows, Selection, selectable,
+    Press, Reached, Rows, Selection, selectable,
 };
 use paseo_ui::font::line_height;
 use paseo_ui::names::Named;
@@ -36,7 +36,7 @@ enum Kind {
     Markdown {
         header: Vec<FrontMatter>,
         body: Entity<Markdown>,
-        _events: [Subscription; 3],
+        _events: Vec<Subscription>,
     },
     /// There is nothing that draws HTML here, so it shows the source, as Paseo does on GPUI.
     Html(Entity<Listing>, ScrollHandle),
@@ -66,6 +66,7 @@ impl Preview {
         cx: &mut Context<FileView>,
     ) -> Self {
         let selection = cx.new(Selection::new);
+        let scroll = ScrollHandle::new();
         let kind = match page {
             Page::Markdown => {
                 let (header, body) = front_matter(text);
@@ -87,10 +88,15 @@ impl Preview {
                 let enlarge = cx.subscribe(&body, |_, _, picture: &Enlarged, cx| {
                     cx.emit(FileEvent::Enlarged(picture.clone()));
                 });
+                let handle = scroll.clone();
+                let reach = cx.subscribe(&body, move |_, _, Reached(place): &Reached, cx| {
+                    show(*place, &handle);
+                    cx.notify();
+                });
                 Kind::Markdown {
                     header,
                     body,
-                    _events: [follow, hover, enlarge],
+                    _events: vec![follow, hover, enlarge, reach],
                 }
             }
             Page::Html => {
@@ -103,7 +109,7 @@ impl Preview {
         };
         Self {
             text: text.to_owned(),
-            scroll: ScrollHandle::new(),
+            scroll,
             selection,
             kind,
         }
@@ -198,6 +204,15 @@ impl Preview {
         let page = div().relative().size_full().child(area).child(bar);
         selectable(&self.selection, page, cx).into_any_element()
     }
+}
+
+/// Scrolls just as far as needed.
+fn show(place: Bounds<Pixels>, scroll: &ScrollHandle) {
+    let (seen, now) = (scroll.bounds(), scroll.offset());
+    let above = (seen.top() - place.top()).max(px(0.));
+    let below = (place.bottom() - seen.bottom()).max(px(0.));
+    let by = if above > px(0.) { above } else { -below };
+    scroll.set_offset(point(now.x, now.y + by));
 }
 
 fn html(listing: &Entity<Listing>, sideways: &ScrollHandle, window: &Window, cx: &App) -> Div {

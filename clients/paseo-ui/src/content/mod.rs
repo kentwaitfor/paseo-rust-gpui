@@ -18,11 +18,12 @@ mod rows;
 mod selection;
 mod sheet;
 mod source;
+mod stops;
 mod style;
 
 pub use diffs::{Diffs, DiffsEvent, DrawNote, Notes};
 pub use listing::Listing;
-pub use markdown::{Enlarged, Followed, Hovered, KnownPlace, Markdown, Press};
+pub use markdown::{Enlarged, Followed, Hovered, KnownPlace, Markdown, Press, Reached};
 pub use picture::{Bitmap, Picture, thumbnail};
 pub use plain::{Lettering, Plain};
 pub use rows::{Rows, Tone, Wrapped};
