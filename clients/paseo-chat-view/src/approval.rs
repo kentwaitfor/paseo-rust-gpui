@@ -14,8 +14,12 @@ use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 
-use crate::details::{Room, details};
-use crate::{names, text};
+use crate::details::{Of, Room, details};
+use crate::names;
+use crate::texts::Shelf;
+
+/// A plan is above the details of a call, but there are never both.
+const PLAN: usize = 1 << 16;
 
 /// A card in the chat that waits for the user.
 pub(crate) fn card(name: Name, cx: &App) -> Stateful<Div> {
@@ -133,6 +137,7 @@ pub(crate) struct Card<'a> {
     pub(crate) leave: &'a Leave,
     pub(crate) progress: &'a Progress,
     pub(crate) act: Act,
+    pub(crate) shelf: Shelf,
     pub(crate) is_compact: bool,
 }
 
@@ -153,7 +158,12 @@ impl Card<'_> {
             self.plan(inner, "Proposed plan", None, plan, cx)
         });
         let tool = leave.tool.as_ref();
-        let tool = tool.map(|told| details(&name, told, Room::APPROVAL, window, cx));
+        let of = Of {
+            name: name.clone(),
+            shelf: self.shelf.clone(),
+            growth: None,
+        };
+        let tool = tool.map(|told| details(&of, told, Room::APPROVAL, window, cx));
         card(name.clone(), cx)
             .my_3()
             .gap_2()
@@ -201,7 +211,7 @@ impl Card<'_> {
                 .flex_col()
                 .gap_2()
                 .children(about)
-                .child(text::plain(plan, cx))
+                .child(self.shelf.prose(PLAN, plan))
         });
         card.gap_2().child(header).children(body)
     }

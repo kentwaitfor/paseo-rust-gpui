@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::naming::Namer;
+use super::new_worktrees::{self, Wish};
 use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
@@ -26,7 +27,7 @@ use crate::agents::{AgentError, Agents, When, modernize};
 use crate::code_hosts::CodeHosts;
 use crate::scripts::Scripts;
 use crate::updates::{Update, Updates};
-use crate::workspaces::{Directory, OpenError, Source, resolved};
+use crate::workspaces::{Directory, OpenError, resolved};
 
 pub struct Creations {
     folder: PathBuf,
@@ -78,7 +79,7 @@ pub enum Location {
     /// In a folder that is made for it.
     NewFolder,
     /// In a worktree that is made for it.
-    NewWorktree(Source),
+    NewWorktree(Box<Wish>),
 }
 
 pub struct NewAgent {
@@ -476,8 +477,8 @@ impl Run<'_, '_> {
                     workspaces.create_managed(wishes).await?,
                     describe::workspace,
                 ),
-                Location::NewWorktree(source) => {
-                    let made = workspaces.create_in_worktree(source, wishes);
+                Location::NewWorktree(wish) => {
+                    let made = new_worktrees::make(workspaces, self.makers.hosts, *wish, wishes);
                     (made.await?, |entry, _, _| describe::new_worktree(entry))
                 }
             };
@@ -489,7 +490,9 @@ impl Run<'_, '_> {
             let id = workspace.workspace_id.clone();
             let described = describe(entry, scripts, self.makers.hosts);
             self.record.in_flight = None;
+            let source = workspace.untrusted_source();
             self.reach(CreationSnapshotPhase::WorkspaceReady, |at| {
+                at.setup_skipped_reason = source.map(|source| source.warning());
                 at.workspace_id = Some(id);
                 at.workspace = Some(described);
             })

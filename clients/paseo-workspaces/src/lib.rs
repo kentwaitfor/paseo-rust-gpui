@@ -14,7 +14,10 @@ mod layouts;
 mod list;
 mod project;
 mod state;
+pub mod subagents;
 mod tabs;
+#[cfg(test)]
+mod testing;
 mod workspace;
 
 pub use activity::{Activities, Activity};

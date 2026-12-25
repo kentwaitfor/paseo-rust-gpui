@@ -1,6 +1,6 @@
 //! The list of workspaces with the open one beside it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -11,9 +11,10 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
+use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
 use paseo_terminal::session::Place;
@@ -26,7 +27,9 @@ use paseo_workspaces::{
     Activities, Arrangement, Heading, Host, HostId, Layouts, List, Subject, Tabs, WorkspaceKey,
     list,
 };
-use paseo_workspaces_view::{HeaderView, ListEvent, ListView, NewTab, TabsEvent, TabsView};
+use paseo_workspaces_view::{
+    HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
+};
 
 use crate::attention::Attention;
 use crate::boxes::Boxes;
@@ -65,15 +68,21 @@ pub struct Screens {
     /// The tabs whose question is open.
     pub(crate) closing: BTreeSet<Subject>,
     pub(crate) boxes: Boxes,
+    /// By the folders. They stay for when the user comes back to one.
+    pub(crate) providers: BTreeMap<String, Catalog>,
+    /// What they are called, by the same folders.
+    pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     attention: Attention,
     window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
+    switcher: Entity<SwitcherView>,
     /// What the daemon knows of this.
     viewed: Option<String>,
+    folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl Screens {
@@ -97,11 +106,13 @@ impl Screens {
             let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
+            let switcher = cx.new(SwitcherView::new);
             Self::hear_keys(window, cx);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
+                    cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                 ],
@@ -123,11 +134,15 @@ impl Screens {
                 closing: BTreeSet::new(),
                 window: window.window_handle(),
                 boxes: Boxes::new(&*storage(cx)),
+                providers: BTreeMap::new(),
+                labels: BTreeMap::new(),
                 attention: Attention::default(),
                 list,
-                header: cx.new(|_| HeaderView::default()),
+                header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
+                switcher,
                 viewed: None,
+                folder: None,
                 kept_open: BTreeSet::new(),
             };
             if let Some(key) = selected {
@@ -267,8 +282,9 @@ impl Screens {
             let terminals = self.lists.get(key).unwrap_or(&none);
             Some(self.tabs.get(key)?.shown(|id| self.agent(id), terminals))
         });
-        self.row
-            .update(cx, |view, cx| view.show(tabs.unwrap_or_default(), cx));
+        let tabs = tabs.unwrap_or_default();
+        self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
+        self.row.update(cx, |view, cx| view.show(tabs, cx));
 
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
@@ -385,14 +401,16 @@ impl Screens {
             Some((agent.said.id.clone(), title))
         });
         let asked = agent.map_or(&[][..], |agent| &agent.said.pending_permissions);
+        let folder = agent.map(|agent| agent.said.cwd.clone());
+        let labels = folder.as_ref().and_then(|folder| self.labels.get(folder));
         Feed {
             activity: Activity::of(agent, Some(&open)).in_chat(Some(&open)),
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
             known: Arc::new(Known {
-                folder: agent.map(|agent| agent.said.cwd.clone()),
+                providers: labels.cloned().unwrap_or_default(),
+                folder,
                 agents: agents.collect(),
-                ..Known::default()
             }),
             open,
         }
@@ -400,7 +418,7 @@ impl Screens {
 
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
     /// comes back to them.
-    fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
@@ -442,6 +460,7 @@ impl Screens {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
             // There is no view of a file yet.
             ChatEvent::OpenFile(_) => {}
+            ChatEvent::OpenPage(url) => cx.open_url(url),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
@@ -465,6 +484,12 @@ impl Screens {
         if self.viewed != viewed {
             self.daemon.view(viewed.as_deref());
             self.viewed = viewed;
+        }
+        let agent = self.viewed.as_deref().and_then(|id| self.agent(id));
+        let folder = agent.map(|agent| agent.said.cwd.clone());
+        if self.folder != folder {
+            self.daemon.follow_providers(folder.as_deref());
+            self.folder = folder;
         }
         let open = self.open_agents();
         if self.kept_open != open {
@@ -513,9 +538,10 @@ impl Screens {
         self.show(window, cx);
     }
 
-    fn hear_tabs(
+    /// Of the row and of the list in the header.
+    fn hear_tabs<V>(
         &mut self,
-        _: &Entity<TabsView>,
+        _: &Entity<V>,
         event: &TabsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,

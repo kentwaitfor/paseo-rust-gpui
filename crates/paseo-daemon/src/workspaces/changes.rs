@@ -135,6 +135,7 @@ impl Directory {
         // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
         Ok(Entry {
             git: None,
+            lines: None,
             back_since,
             ..entry
         })

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::server_info::status;
 use super::{Daemon, Relay};
+use crate::agent_tools::Switches;
 use crate::config::Settings;
 use crate::updates::Update;
 
@@ -24,15 +25,16 @@ pub const NO_USAGE: &str = "Usage is off on this host.";
 /// chose, so that no client offers it.
 pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
     let mut shown = settings.chosen();
-    let off = json!({
-        "tools": { "enabled": false, "groups": {
-            "orchestration": false, "schedules": false, "changeRequests": false, "browser": false,
+    let tools = Switches::read(&shown);
+    let fixed = json!({
+        "tools": { "enabled": tools.are_on, "groups": {
+            "orchestration": tools.of_agents,
+            "schedules": false, "changeRequests": false, "browser": false,
         } },
-        "mcp": { "enabled": false, "injectIntoAgents": false },
+        "mcp": { "enabled": tools.are_served, "injectIntoAgents": tools.are_on },
         "browserTools": { "enabled": false },
         "usage": { "enabled": false },
         "autoArchiveAfterMerge": false,
-        "enableTerminalAgentHooks": false,
         "idleRuntimeCleanup": false,
         "pluginsEnabled": false,
         "plugins": {},
@@ -40,7 +42,7 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
         "cors": { "allowedOrigins": settings.origins },
         "app": { "baseUrl": settings.app },
     });
-    shown.extend(off.as_object().cloned().unwrap_or_default());
+    shown.extend(fixed.as_object().cloned().unwrap_or_default());
     // Older clients read a profile's options from another field.
     let profiles = shown.get_mut("agentProfiles").and_then(Value::as_array_mut);
     for profile in profiles.into_iter().flatten() {
@@ -119,6 +121,35 @@ pub fn usage(request: UsageListReportsRequestMessage) -> SessionOutboundMessage 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clients_see_the_switches_that_the_daemon_follows() {
+        let seen = |daemon: Value| {
+            let settings = Settings::new(
+                "".into(),
+                &json!({ "daemon": daemon }),
+                String::new(),
+                vec![],
+            );
+            let seen = serde_json::to_value(shown(&settings).unwrap()).unwrap();
+            let paths = [
+                "/tools/enabled",
+                "/tools/groups/orchestration",
+                "/mcp/enabled",
+                "/mcp/injectIntoAgents",
+                "/enableTerminalAgentHooks",
+            ];
+            paths.map(|path| seen.pointer(path).and_then(Value::as_bool).unwrap())
+        };
+        assert_eq!(seen(json!({})), [true, true, true, true, false]);
+        let older = json!({ "mcp": { "enabled": false } });
+        assert_eq!(seen(older), [false, true, false, false, false]);
+        let chosen = json!({
+            "tools": { "enabled": false, "groups": { "orchestration": false } },
+            "enableTerminalAgentHooks": true,
+        });
+        assert_eq!(seen(chosen), [false, false, true, false, true]);
+    }
 
     #[test]
     fn clients_see_what_the_user_chose_and_nothing_that_is_missing() {

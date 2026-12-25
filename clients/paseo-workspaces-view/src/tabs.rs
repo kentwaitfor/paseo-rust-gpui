@@ -458,7 +458,14 @@ fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
     texts.shape_line(text.into(), size, &[run], None).width()
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) const fn icon_of(subject: &Subject) -> Icon {
+    match subject {
+        Subject::Agent(_) => Icon::Bot,
+        Subject::Terminal(_) => Icon::Terminal,
+    }
+}
+
+pub(crate) fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -502,10 +509,7 @@ fn draw_tab(
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
-    let icon = match tab.subject {
-        Subject::Agent(_) => Icon::Bot,
-        Subject::Terminal(_) => Icon::Terminal,
-    };
+    let icon = icon_of(&tab.subject);
     let button = div()
         .named(name.clone())
         .role(Role::Button)

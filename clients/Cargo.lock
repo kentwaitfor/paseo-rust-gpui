@@ -3952,6 +3952,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-changes"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-content",
+ "paseo-protocol",
+ "serde_json",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "paseo-changes-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "paseo-changes",
+ "paseo-content",
+ "paseo-git-actions",
+ "paseo-highlight",
+ "paseo-protocol",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-chat"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -3959,6 +3986,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3969,6 +3997,7 @@ dependencies = [
  "jiff",
  "paseo-chat",
  "paseo-client",
+ "paseo-content",
  "paseo-protocol",
  "paseo-ui",
  "serde_json",
@@ -3992,6 +4021,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-client",
  "paseo-protocol",
+ "paseo-search",
  "serde_json",
 ]
 
@@ -4013,6 +4043,15 @@ dependencies = [
  "icu_segmenter",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "paseo-git-actions"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4102,7 +4141,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-search"
+version = "0.22.4-alpha.1"
+
+[[package]]
 name = "paseo-settings"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-shortcuts"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde_json",
@@ -4139,6 +4189,7 @@ dependencies = [
  "image",
  "paseo-content",
  "paseo-highlight",
+ "paseo-search",
  "paseo-ui",
  "serde",
  "serde_json",

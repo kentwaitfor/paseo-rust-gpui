@@ -2,6 +2,7 @@
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -14,9 +15,9 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::connection::State;
-use paseo_client::directory;
+use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
-use paseo_client::prompts::{Draft, When};
+use paseo_client::prompts::{Draft, Switch, When};
 use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_hosts::{
@@ -24,13 +25,16 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
-use paseo_network::{Client, Event, NewTerminal, News, Queue, Shows, Viewer};
+use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, WSClientType,
 };
-use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn};
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Withdrawn,
+};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -101,6 +105,8 @@ struct Connected {
     /// They come right after this.
     screens: OnceCell<WeakEntity<Screens>>,
     waiting: RefCell<Option<Waiting>>,
+    /// Follows the providers for the agent whose chat is to see.
+    providers: RefCell<Option<Task<()>>>,
 }
 
 /// The prompts that wait for the agent whose chat is to see.
@@ -134,6 +140,28 @@ impl Connected {
             queue,
             _follow: follow,
         }));
+    }
+
+    fn follow_providers(self: &Rc<Self>, folder: &str) {
+        let mut providers = self.client.providers(Some(folder));
+        let (own, folder) = (Rc::downgrade(self), folder.to_owned());
+        let follow = self.cx.spawn(async move |cx| {
+            while let Some(told) = providers.changed().await {
+                let Some(own) = own.upgrade() else { break };
+                match told {
+                    Ok(catalog) => {
+                        if let Some(screens) = own.screens.get() {
+                            // There may be no window any more.
+                            let _ = screens.update_in(cx, |screens, window, cx| {
+                                screens.follow_providers(&folder, catalog, window, cx);
+                            });
+                        }
+                    }
+                    Err(why) => say(&format!("The daemon did not tell its providers: {why}")),
+                }
+            }
+        });
+        self.providers.replace(Some(follow));
     }
 
     fn queue(&self, agent: &str) -> Option<Queue> {
@@ -226,21 +254,45 @@ impl Daemon for Shared {
         self.client.tell_now(message);
     }
 
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         let draft = Draft {
             text,
+            switch,
             ..Draft::default()
         };
+        let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
-                When::Now(if_working) => {
-                    let sent = client.send_prompt(&agent, draft, if_working).await;
-                    sent.map(drop)
+                When::Now(if_working) => client.send_prompt(&agent, draft, if_working).await,
+                When::Later => {
+                    let queued = client.queue_prompt(&agent, draft).await;
+                    queued.map(|()| Delivered {
+                        waits: true,
+                        agent: None,
+                    })
                 }
-                When::Later => client.queue_prompt(&agent, draft).await,
             };
-            sent.map_err(|undelivered| undelivered.failure)
+            let (result, switched) = match sent {
+                Ok(sent) if sent.waits => (Ok(()), Switched::Later),
+                Ok(sent) => {
+                    let provider = sent.agent.map(|agent| agent.provider).or(wanted);
+                    (Ok(()), provider.map_or(Switched::No, Switched::To))
+                }
+                Err(undelivered) => {
+                    let agent = undelivered.agent;
+                    let provider = agent.map(|agent| agent.provider);
+                    let switched = provider.map_or(Switched::No, Switched::To);
+                    (Err(undelivered.failure), switched)
+                }
+            };
+            Delivery { result, switched }
         })
     }
 
@@ -270,7 +322,10 @@ impl Daemon for Shared {
                 return Ok(Withdrawn::Busy);
             };
             Ok(match result? {
-                Ok(item) => Withdrawn::Text(item.text),
+                Ok(item) => Withdrawn::Message {
+                    text: item.text,
+                    switch: item.provider_switch,
+                },
                 Err(_) => Withdrawn::TooLate,
             })
         })
@@ -282,6 +337,35 @@ impl Daemon for Shared {
             let Some(queue) = queue else { return Ok(false) };
             let result = queue.promote(&message, if_working).await;
             Ok(result.transpose()?.is_some_and(|sent| sent.is_ok()))
+        })
+    }
+
+    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.choose(&agent, choice).await })
+    }
+
+    fn follow_providers(&self, folder: Option<&str>) {
+        match folder {
+            Some(folder) => self.0.follow_providers(folder),
+            None => drop(self.providers.take()),
+        }
+    }
+
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+        let (client, folder) = (self.client.clone(), folder.to_owned());
+        let provider = provider.to_owned();
+        Box::pin(async move { client.retry_provider(&folder, provider).await })
+    }
+
+    fn options(&self, setup: Setup) -> Answer<Available> {
+        let client = self.client.clone();
+        Box::pin(async move {
+            let said = client.provider_controls(setup).await?;
+            Ok(Available {
+                controls: said.controls.unwrap_or_default(),
+                options: said.options.into_iter().flatten().collect(),
+            })
         })
     }
 
@@ -385,6 +469,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         is_connected: status.state == State::Connected,
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
+        switches_providers: can("providerSwitching"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         terminals: Abilities {
@@ -410,6 +495,7 @@ fn show_screens(
         cx: window.to_async(cx),
         screens: OnceCell::new(),
         waiting: RefCell::default(),
+        providers: RefCell::default(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
