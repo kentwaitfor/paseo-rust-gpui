@@ -1,20 +1,25 @@
 //! The chat with an agent, as people see it.
 //!
 //! [`show`] decides what there is to see, without drawing anything: which rows, what stands for
-//! several of them, how far apart they are, and where a turn ends.
+//! several of them, how far apart they are, and where a turn ends. [`Window`] and [`Older`] decide
+//! how many of them are in the list, and when older ones come in.
 
 mod folding;
 mod grouping;
 mod item;
 mod layout;
+mod older;
 mod paseo_tools;
 mod show;
 mod timing;
+mod window;
 mod work;
 
 pub use folding::LiveTurn;
 pub use item::{Folded, Group, Item, Message};
 pub use layout::{Footer, Indent, Placed};
+pub use older::{Older, Reach, Seen, Status};
 pub use show::{Around, Display, Shown, show};
 pub use timing::Timing;
+pub use window::Window;
 pub use work::Work;

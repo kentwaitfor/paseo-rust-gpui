@@ -12,6 +12,7 @@ mod font;
 mod grab;
 pub mod icon;
 pub mod layout;
+pub mod loader;
 pub mod names;
 pub mod pointer;
 pub mod scroller;

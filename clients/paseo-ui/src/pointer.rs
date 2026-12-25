@@ -19,11 +19,11 @@ impl Pointer {
         Self::Mouse
     };
 
-    pub(crate) fn of(cx: &App) -> Self {
+    pub fn of(cx: &App) -> Self {
         *cx.global()
     }
 
-    pub(crate) fn is_finger(self) -> bool {
+    pub fn is_finger(self) -> bool {
         self == Self::Finger
     }
 }
