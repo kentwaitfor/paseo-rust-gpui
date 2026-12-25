@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -17,9 +17,12 @@ const NOT_INSTALLED = ["opencode", "copilot", "cursor-agent", "pi", "omp", "agy"
 
 /** Each start of `claude`, with its process id and arguments. */
 const CLAUDE_STARTS = "claude-starts.log";
+/** Each Git command of the daemon: its folder, a tab and its arguments. */
 const GIT_COMMANDS = "git-commands.log";
 /** The programs of code hosts. */
 const HOST_PROGRAMS = ["gh", "glab"] as const;
+/** While this file exists, `git fetch` of the daemon does not begin. */
+const HELD_FETCH = "hold-git-fetch";
 
 /** The daemon under test: the program in PARITY_DAEMON, or the original. */
 export function daemonUnderTest(): DaemonProgram {
@@ -56,6 +59,13 @@ export interface TestDaemonOptions {
   logsGit?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
   env?: Record<string, string | undefined>;
+}
+
+export interface GitCall {
+  /** Where it ran, without symbolic links. */
+  folder: string;
+  /** Its arguments, with a space between them. */
+  args: string;
 }
 
 /** A daemon with a home folder, a port and provider programs of its own. */
@@ -152,8 +162,24 @@ export class TestDaemon {
 
   /** The arguments of each Git command so far, with `logsGit`. */
   gitCommands(): string[] {
+    return this.gitCalls().map((call) => call.args);
+  }
+
+  /** Each Git command so far, with `logsGit`. */
+  gitCalls(): GitCall[] {
     const log = path.join(this.#root, GIT_COMMANDS);
-    return existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1) : [];
+    const lines = existsSync(log) ? readFileSync(log, "utf8").split("\n").slice(0, -1) : [];
+    return lines.map((line) => {
+      const tab = line.indexOf("\t");
+      return { folder: line.slice(0, tab), args: line.slice(tab + 1) };
+    });
+  }
+
+  /** From now on, `git fetch` of the daemon waits until the function that this returns is called. Needs `logsGit`. */
+  holdGitFetch(): () => void {
+    const file = path.join(this.#root, HELD_FETCH);
+    writeFileSync(file, "");
+    return () => rmSync(file, { force: true });
   }
 
   get paseoHome(): string {
@@ -222,7 +248,11 @@ async function installStandIns(
     const standIn = path.join(STAND_INS, "host-program.ts");
     await script(name, `exec "${process.execPath}" "${standIn}" "${path.join(root, name)}" "$@"`);
   }
-  if (logsGit) await script("git", `echo "$*" >> "${path.join(root, GIT_COMMANDS)}"\nexec /usr/bin/git "$@"`);
+  if (logsGit) {
+    const note = `printf '%s\\t%s\\n' "$(pwd -P)" "$*" >> "${path.join(root, GIT_COMMANDS)}"`;
+    const hold = `case " $* " in *" fetch "*) while [ -e "${path.join(root, HELD_FETCH)}" ]; do sleep 0.05; done ;; esac`;
+    await script("git", `${note}\n${hold}\nexec /usr/bin/git "$@"`);
+  }
   if (claude) {
     const args = `$(printf '%s ' "$@" | tr '\\n' ' ')`;
     const note = `echo "$$ ${args}" >> "${path.join(userHome, CLAUDE_STARTS)}"`;
