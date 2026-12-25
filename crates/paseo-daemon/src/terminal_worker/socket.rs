@@ -133,7 +133,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worker_listens_in_the_first_folder_that_nobody_else_can_open() {
-        let place = TestFolder::new();
+        let place = TestFolder::short();
         let place = &place.0;
         let at = |name: &str| place.join(name);
         let long = at(&"l".repeat(LONGEST));
