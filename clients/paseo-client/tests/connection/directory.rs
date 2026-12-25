@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use paseo_client::directory::{Agent, Intent, IntentId, Placement, Progress, Shown};
+use paseo_client::directory::{Agent, Intent, IntentId, Placement, Progress, Shown, Turn};
 use paseo_client::frames::Frame;
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload};
 use serde::Deserialize;
@@ -155,6 +155,18 @@ fn known(shown: &Shown) -> Known {
     }
 }
 
+fn turn(turn: &Turn) -> String {
+    match turn {
+        Turn::Idle { .. } => "idle".into(),
+        Turn::Next { .. } => "next".into(),
+        Turn::Open(turn) => {
+            let started = turn.started.map(|time| time.0.to_string());
+            let id = turn.id.as_deref().unwrap_or_default();
+            format!("{id}@{}", started.unwrap_or_default())
+        }
+    }
+}
+
 fn agent(agent: &Agent) -> String {
     let said = &agent.said;
     let usage = said.last_usage.as_ref().and_then(|one| one.input_tokens);
@@ -175,6 +187,7 @@ fn agent(agent: &Agent) -> String {
             .map(|metric| metric.value.as_str())
             .unwrap_or_default(),
         place,
+        &turn(&agent.turn),
     ]
     .join("|")
 }

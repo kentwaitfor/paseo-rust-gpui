@@ -37,6 +37,7 @@ impl AgentsRefresh {
     }
 
     pub fn finish(self, agents: &mut Agents, place: &mut Option<Place>) {
+        let before = agents.clone();
         if !self.has_only_changes {
             agents.clear();
         }
@@ -53,6 +54,7 @@ impl AgentsRefresh {
             advance(place, Place::of_agent(&update));
             agents.apply_to_page(update);
         }
+        agents.follow_turns_of(&before);
     }
 }
 

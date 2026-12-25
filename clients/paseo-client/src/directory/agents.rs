@@ -8,10 +8,13 @@ use paseo_protocol::{
     ProjectPlacementPayload,
 };
 
+use super::turn::{Turn, TurnNews};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Agent {
     pub said: AgentSnapshotPayload,
     pub placement: Placement,
+    pub turn: Turn,
 }
 
 /// Where an agent belongs.
@@ -52,6 +55,7 @@ impl Agents {
         let agent = Agent {
             said: entry.agent.clone(),
             placement: entry.project.clone().into(),
+            turn: Turn::said(&entry.agent),
         };
         Arc::make_mut(&mut self.0).insert(entry.agent.id.clone(), Arc::new(agent));
     }
@@ -60,6 +64,35 @@ impl Agents {
         if self.0.contains_key(id) {
             Arc::make_mut(&mut self.0).remove(id);
         }
+    }
+
+    /// Follows the turns from before a refresh. What came in between only counts by its result.
+    pub(super) fn follow_turns_of(&mut self, before: &Self) {
+        for (id, agent) in Arc::make_mut(&mut self.0) {
+            let said = Turn::said(&agent.said);
+            let turn = match before.get(id) {
+                Some(known) => known.turn.clone().follow(said),
+                None => said,
+            };
+            if agent.turn != turn {
+                Arc::make_mut(agent).turn = turn;
+            }
+        }
+    }
+
+    /// Whether that changed anything.
+    pub(super) fn hear_turn(&mut self, id: &str, news: TurnNews) -> bool {
+        let Some(known) = self.get(id) else {
+            return false;
+        };
+        let turn = known.turn.clone().hear(news);
+        if turn == known.turn {
+            return false;
+        }
+        if let Some(agent) = Arc::make_mut(&mut self.0).get_mut(id) {
+            Arc::make_mut(agent).turn = turn;
+        }
+        true
     }
 
     /// A change that waited for a page. Unlike a later one, it has the last word on the workspace.
@@ -94,7 +127,13 @@ impl Agents {
                     (None, Some(known)) => known.placement.clone(),
                     (None, None) => Placement::Unsaid,
                 };
-                Agent { said, placement }
+                let turn = Turn::said(&said);
+                let turn = known.map_or(turn.clone(), |known| known.turn.clone().follow(turn));
+                Agent {
+                    said,
+                    placement,
+                    turn,
+                }
             }
         };
         Arc::make_mut(&mut self.0).insert(id, Arc::new(agent));
