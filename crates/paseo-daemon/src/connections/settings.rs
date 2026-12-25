@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use paseo_protocol::{
+    DaemonConfigReloadRequest, DaemonConfigReloadResponse, DaemonConfigReloadResponsePayload,
     DaemonFrame, GetDaemonConfigRequestMessage, GetDaemonConfigResponseMessage,
     GetDaemonConfigResponseMessagePayload, MutableDaemonConfig, SessionOutboundMessage,
     SetDaemonConfigRequestMessage, SetDaemonConfigResponseMessage,
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::server_info::status;
 use super::{Daemon, Relay};
+use crate::adapters::git;
 use crate::agent_tools::Switches;
 use crate::config::Settings;
 use crate::updates::Update;
@@ -39,7 +41,6 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
         "plugins": {},
         "skills": {},
         "cors": { "allowedOrigins": settings.origins },
-        "app": { "baseUrl": settings.app },
     });
     shown.extend(fixed.as_object().cloned().unwrap_or_default());
     // Older clients read a profile's options from another field.
@@ -77,13 +78,8 @@ pub async fn change(
     let patch = patch.as_object().cloned().unwrap_or_default();
     let changed = daemon.settings.change(patch).await;
     if changed.map_err(|error| error.to_string())? {
-        let wants = || daemon.settings.wants_agent_hooks();
-        daemon.agent_hooks.follow(wants).await;
-        let make = || (daemon.providers)(&daemon.settings);
-        let replaced = daemon.agents.replace_providers(make).await;
-        replaced.map_err(|error| format!("{error:#}"))?;
-        Relay::follow(daemon).map_err(|error| format!("{error:#}"))?;
-        daemon.updates.publish(Update::Settings);
+        let followed = follow(daemon).await;
+        followed.map_err(|error| format!("{error:#}"))?;
     }
     let payload = SetDaemonConfigResponseMessagePayload {
         request_id: request.request_id,
@@ -96,6 +92,44 @@ pub async fn change(
             payload,
         },
     )))
+}
+
+/// Reads the user's file again.
+pub async fn reload(
+    daemon: &Arc<Daemon>,
+    request: DaemonConfigReloadRequest,
+) -> Result<SessionOutboundMessage, String> {
+    let reloaded = daemon.settings.reload().await;
+    let reloaded = reloaded.map_err(|error| error.to_string())?;
+    if reloaded.is_different {
+        git::limit(daemon.settings.git());
+        let followed = follow(daemon).await;
+        followed.map_err(|error| format!("{error:#}"))?;
+    }
+    let payload = DaemonConfigReloadResponsePayload {
+        request_id: request.request_id,
+        applied_paths: reloaded.applied,
+        restart_required_paths: reloaded.need_restart,
+        override_controlled_paths: reloaded.fixed,
+        extra: Default::default(),
+    };
+    Ok(SessionOutboundMessage::DaemonConfigReloadResponse(
+        Box::new(DaemonConfigReloadResponse {
+            r#type: Default::default(),
+            payload,
+        }),
+    ))
+}
+
+/// Does what the new settings ask for, and tells the clients.
+async fn follow(daemon: &Arc<Daemon>) -> anyhow::Result<()> {
+    let wants = || daemon.settings.wants_agent_hooks();
+    daemon.agent_hooks.follow(wants).await;
+    let make = || (daemon.providers)(&daemon.settings);
+    daemon.agents.replace_providers(make).await?;
+    Relay::follow(daemon)?;
+    daemon.updates.publish(Update::Settings);
+    Ok(())
 }
 
 /// Tells a client that the settings changed.
