@@ -29,6 +29,10 @@ pub async fn answer(
             let answer = settings::change(daemon, *request).await.map(session);
             answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
+        Request::DaemonConfigReloadRequest(request) => {
+            let answer = settings::reload(daemon, *request).await.map(session);
+            answer.unwrap_or_else(|error| not_done(text, &error)).into()
+        }
         Request::DaemonAuthPasswordSetRequest(request) => {
             let changed = password_requests::change(daemon, *request, outbox).await;
             let frame = changed.map(session);
