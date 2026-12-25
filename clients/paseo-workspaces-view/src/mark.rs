@@ -312,8 +312,15 @@ fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Op
     )
 }
 
-/// The icon of an agent, with how it is in the corner.
-pub(crate) fn agent(state: Option<State>, icon: Color, backdrop: &Backdrop, theme: &Theme) -> Div {
+/// The icon of a tab, with how its agent or terminal is in the corner. The original calls both an
+/// agent.
+pub(crate) fn tab(
+    icon: Icon,
+    state: Option<State>,
+    color_of_icon: Color,
+    backdrop: &Backdrop,
+    theme: &Theme,
+) -> Div {
     const SIZE: Pixels = px(14.);
     let hovered = theme.colors.foreground;
     let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
@@ -343,7 +350,7 @@ pub(crate) fn agent(state: Option<State>, icon: Color, backdrop: &Backdrop, them
             State::Failed | State::Attention | State::Done => dot(color),
         })
     });
-    let icon = Icon::Bot.draw(SIZE, Sizing::Pointer).text_color(icon);
+    let icon = icon.draw(SIZE, Sizing::Pointer).text_color(color_of_icon);
     let icon = icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered));
     let place = div().relative().size(SIZE).flex_none();
     place.child(icon).children(badge)
