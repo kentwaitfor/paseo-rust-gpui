@@ -5,7 +5,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Entity, KeyDownEvent, Keystroke, Pixels, PlatformInput, Size, Task, px, size};
+use gpui::{
+    Entity, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels, PlatformInput, Size,
+    Task, px, size,
+};
 use paseo_shortcuts::{Action, Id, Keys};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name};
@@ -121,6 +124,48 @@ fn several_keys_count_one_after_the_other() {
     own.driver.wait(Duration::from_secs(2));
     own.driver.press("s alt-j x s");
     assert!(!own.has_sidebar());
+}
+
+/// Between two keys with Ctrl it can come up and go down again.
+#[test]
+fn a_modifier_alone_or_another_size_of_the_window_ends_nothing() {
+    let mut own = Try::open();
+    own.choose(Action::ToggleSidebar, "Ctrl+K Ctrl+J");
+    let hold = |own: &mut Try, control| {
+        let event = ModifiersChangedEvent {
+            modifiers: Modifiers {
+                control,
+                ..Modifiers::default()
+            },
+            capslock: gpui::Capslock::default(),
+        };
+        own.driver.update(|window, cx| {
+            window.dispatch_event(PlatformInput::ModifiersChanged(event), cx);
+        });
+    };
+    hold(&mut own, true);
+    own.driver.press("ctrl-k");
+    hold(&mut own, false);
+    own.driver.resize(size(px(1100.), px(800.)));
+    hold(&mut own, true);
+    own.driver.press("ctrl-j");
+    assert!(!own.has_sidebar());
+}
+
+#[test]
+fn the_choice_of_the_user_goes_before_what_has_the_same_keys() {
+    let mut own = Try::open();
+    let project = match Keyboard::NATIVE {
+        Keyboard::Mac => "Cmd+O",
+        Keyboard::Other => "Ctrl+O",
+    };
+    own.choose(Action::ToggleSidebar, project);
+    own.driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-o",
+        Keyboard::Other => "ctrl-o",
+    });
+    assert!(!own.has_sidebar());
+    assert_eq!(own.asked.take(), []);
 }
 
 #[test]

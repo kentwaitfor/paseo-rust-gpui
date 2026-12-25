@@ -66,6 +66,10 @@ impl Answers for Screens {
                 self.told.host.is_some()
             }
             Action::NewTerminal | Action::CloseTab => self.open_one(cx).is_some(),
+            Action::PinWorkspace => {
+                let own = self.open_one(cx).and_then(|key| self.known(key));
+                own.is_some_and(|own| own.is_pinned().is_some())
+            }
             _ => false,
         }
     }
@@ -106,6 +110,10 @@ impl Answers for Screens {
             Action::CloseTab => {
                 self.close_shown(window, cx);
                 true
+            }
+            Action::PinWorkspace => {
+                let open = self.open_one(cx).cloned();
+                open.is_some_and(|key| self.toggle_pin(&key, cx))
             }
             _ => false,
         }
