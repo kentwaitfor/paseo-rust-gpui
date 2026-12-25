@@ -11,7 +11,7 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_DISPLAY};
 use paseo_workspaces::{
     Access, Arrange, Catalog, Grouping, HostId, LabelName, Labelled, ProjectKey, RowItem, Show,
-    Sort, State, WorkspaceKey,
+    Sort, WorkspaceKey,
 };
 use paseo_workspaces_view::{ListEvent, names};
 use sample::{App, look, started};
@@ -134,11 +134,14 @@ fn a_filter_hides_the_rest_until_it_is_cleared() {
     let mut own = Display::open();
     let row = |id| names::row(&workspace(id));
     own.app(|app, cx| {
-        let urgent = WorkspaceLabelDefinition {
-            name: "Urgent".into(),
+        let label = |name: &str| WorkspaceLabelDefinition {
+            name: name.into(),
             color: WorkspaceLabelColor::Red,
         };
-        app.labels = Catalog::new(&[urgent], Access::Online { has_failed: false });
+        app.labels = Catalog::new(
+            &[label("Urgent"), label("Later")],
+            Access::Online { has_failed: false },
+        );
         app.label("w3", &["urgent"], cx);
     });
     let urgent = LabelName::new("urgent").unwrap().key();
@@ -160,15 +163,16 @@ fn a_filter_hides_the_rest_until_it_is_cleared() {
     own.click(&names::project_choice(&project("empty")));
     let wanted = Arrange::Project(project("empty"));
     assert_eq!(own.events(), [wanted.into()]);
-    own.app(|app, cx| {
-        app.arrangement.group_by(Grouping::State);
-        app.show(cx);
-    });
-    assert!(!own.has(&names::group(&paseo_workspaces::GroupKey::State(
-        State::Done
-    ))));
+    assert!(!own.has(&row("w3")));
+    own.click(&names::ALL_PROJECTS);
+    assert!(own.has(&row("w3")));
+
+    own.click(&names::DISPLAY_LABELS);
+    own.click(&names::label_filter("Later"));
     own.driver.press("escape escape");
     own.wait();
+    own.events();
     own.click(&names::CLEAR_FILTERS);
     assert_eq!(own.events(), [Arrange::Unfiltered.into()]);
+    assert!(own.has(&row("w3")));
 }
