@@ -5,8 +5,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, ElementId, Entity,
-    Focusable, HitboxBehavior, MouseButton, Pixels, Refineable, SharedString, Transformation, Window,
-    anchored, canvas, deferred, div, percentage, point, px, rgb, svg,
+    Focusable, HitboxBehavior, MouseButton, Pixels, Refineable, SharedString, Transformation,
+    Window, anchored, canvas, deferred, div, percentage, point, px, rgb, svg,
 };
 use paseo_ui::theme::{ActiveTheme, radius};
 use serde_json::{Value, json};
@@ -88,9 +88,7 @@ impl Painter<'_> {
         }
         let kept = self.plugin.kept.get(&id);
         Some(match (node.kind.as_ref()?, kept) {
-            (Kind::View(props), _) => {
-                self.react(id, props, div().children(self.children(node)))
-            }
+            (Kind::View(props), _) => self.react(id, props, div().children(self.children(node))),
             (Kind::Text(props), _) => {
                 self.react(id, props, words::draw(self.tree, id, props, self.window))
             }
@@ -229,20 +227,50 @@ impl Painter<'_> {
         }
         let general = style.layout.border_color.unwrap_or_else(gpui::black);
         let rem = self.window.rem_size();
-        let width = |side: Option<gpui::AbsoluteLength>| {
-            side.map_or(px(0.), |width| width.to_pixels(rem))
-        };
+        let width =
+            |side: Option<gpui::AbsoluteLength>| side.map_or(px(0.), |width| width.to_pixels(rem));
         let widths = &style.layout.border_widths;
         let [top, right, bottom, left] =
             [widths.top, widths.right, widths.bottom, widths.left].map(width);
-        let edge = || div().absolute().top(-top).right(-right).bottom(-bottom).left(-left);
+        let edge = || {
+            div()
+                .absolute()
+                .top(-top)
+                .right(-right)
+                .bottom(-bottom)
+                .left(-left)
+        };
         let color = |at: usize| colors[at].unwrap_or(general);
         // Without its own size, the box on the other side would decide.
         let sides = [
-            div().absolute().top(-top).left(-left).right(-right).h(top).bg(color(0)),
-            div().absolute().top(-top).bottom(-bottom).right(-right).w(right).bg(color(1)),
-            div().absolute().bottom(-bottom).left(-left).right(-right).h(bottom).bg(color(2)),
-            div().absolute().top(-top).bottom(-bottom).left(-left).w(left).bg(color(3)),
+            div()
+                .absolute()
+                .top(-top)
+                .left(-left)
+                .right(-right)
+                .h(top)
+                .bg(color(0)),
+            div()
+                .absolute()
+                .top(-top)
+                .bottom(-bottom)
+                .right(-right)
+                .w(right)
+                .bg(color(1)),
+            div()
+                .absolute()
+                .bottom(-bottom)
+                .left(-left)
+                .right(-right)
+                .h(bottom)
+                .bg(color(2)),
+            div()
+                .absolute()
+                .top(-top)
+                .bottom(-bottom)
+                .left(-left)
+                .w(left)
+                .bg(color(3)),
         ];
         // Where all look the same, one frame does it, and with round corners.
         if (1..4).all(|at| color(at) == color(0)) {
@@ -253,7 +281,12 @@ impl Painter<'_> {
             return Some(vec![frame]);
         }
         let drawn = sides.into_iter().zip([top, right, bottom, left]);
-        Some(drawn.filter(|(_, width)| *width > px(0.)).map(|(side, _)| side).collect())
+        Some(
+            drawn
+                .filter(|(_, width)| *width > px(0.))
+                .map(|(side, _)| side)
+                .collect(),
+        )
     }
 
     fn scroll(
@@ -304,11 +337,7 @@ impl Painter<'_> {
                 .text_color(color.unwrap_or_else(gpui::black))
                 .child(input.placeholder.clone())
         });
-        let inside = div()
-            .relative()
-            .w_full()
-            .children(placeholder)
-            .child(field);
+        let inside = div().relative().w_full().children(placeholder).child(field);
         let element = div()
             .font(words::font(style))
             .text_size(size)
@@ -436,7 +465,12 @@ impl Painter<'_> {
             }
         };
         let probe = canvas(look, |_, _, _, _| {});
-        probe.absolute().top_0().left_0().size_full().into_any_element()
+        probe
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element()
     }
 
     /// Writes down where the parent is, for tests.
@@ -448,7 +482,12 @@ impl Painter<'_> {
             },
             |_, _, _, _| {},
         );
-        probe.absolute().top_0().left_0().size_full().into_any_element()
+        probe
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element()
     }
 }
 

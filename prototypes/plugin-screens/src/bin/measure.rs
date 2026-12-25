@@ -123,7 +123,11 @@ fn middle_and_95(times: impl IntoIterator<Item = Duration>) -> String {
 /// The first frame that begins after something.
 async fn frame_after(hands: &Hands, frames: &Frames, after: Instant) -> Frame {
     loop {
-        let found = frames.borrow().iter().find(|frame| frame.begun >= after).copied();
+        let found = frames
+            .borrow()
+            .iter()
+            .find(|frame| frame.begun >= after)
+            .copied();
         if let Some(frame) = found {
             return frame;
         }
@@ -138,7 +142,10 @@ async fn clicks(probe: &str, cx: &mut AsyncApp) {
     let frames = watch(&mut hands);
     hands.wait(500).await;
     println!("\nCLICKS, {CLICKS} each, the middle one and the slowest but 5 %");
-    for (who, at) in [("the app's own button", BUTTON), ("the plugin's button", place)] {
+    for (who, at) in [
+        ("the app's own button", BUTTON),
+        ("the plugin's button", place),
+    ] {
         let is_plugin = at == place;
         hands.move_to(at);
         let mut parts: Vec<(&str, Vec<Duration>)> = Vec::new();
@@ -173,8 +180,16 @@ async fn clicks(probe: &str, cx: &mut AsyncApp) {
                 clicked
             };
             // The commit asked for the frame a moment before `heard`.
-            let frame = frame_after(&hands, &frames, clicked.max(ready - Duration::from_millis(1))).await;
-            times.push(("waiting for the frame", frame.begun.saturating_duration_since(ready)));
+            let frame = frame_after(
+                &hands,
+                &frames,
+                clicked.max(ready - Duration::from_millis(1)),
+            )
+            .await;
+            times.push((
+                "waiting for the frame",
+                frame.begun.saturating_duration_since(ready),
+            ));
             times.push(("layout", frame.placed - frame.begun));
             times.push(("drawing", frame.done - frame.placed));
             times.push(("graphics card, or the processor", frame.shown - frame.done));
@@ -197,7 +212,9 @@ async fn clicks(probe: &str, cx: &mut AsyncApp) {
 fn text_of(hands: &mut Hands, label: &str) -> String {
     hands.plugin_and_app(|plugin, cx| {
         let is_it = |node: &plugin_screens::tree::Node| match &node.kind {
-            Some(plugin_screens::tree::Kind::Input(props, _)) => props.label.as_deref() == Some(label),
+            Some(plugin_screens::tree::Kind::Input(props, _)) => {
+                props.label.as_deref() == Some(label)
+            }
             _ => false,
         };
         let node = plugin.tree.nodes().find(|(_, node)| is_it(node));
@@ -209,14 +226,21 @@ fn text_of(hands: &mut Hands, label: &str) -> String {
     })
 }
 
+/// What a field makes of what is typed.
+type Change<'a> = &'a dyn Fn(&str) -> String;
+
 async fn typing(probe: &str, cx: &mut AsyncApp) {
     const TEXT: &str = "the quick brown fox jumps over 13 lazy dogs and 7 cats, ";
     println!("\nTYPING, 280 letters each");
     let mut hands = open(probe, probe_place(), cx).await;
-    let digits = |text: &str| text.chars().filter(char::is_ascii_digit).collect::<String>();
+    let digits = |text: &str| {
+        text.chars()
+            .filter(char::is_ascii_digit)
+            .collect::<String>()
+    };
     let upper = |text: &str| text.to_uppercase();
     let same = |text: &str| text.to_owned();
-    let cases: [(&str, u64, &dyn Fn(&str) -> String); 6] = [
+    let cases: [(&str, u64, Change); 6] = [
         ("Plain", 0, &same),
         ("Plain", 5, &same),
         ("Capitals", 0, &upper),
@@ -224,7 +248,11 @@ async fn typing(probe: &str, cx: &mut AsyncApp) {
         ("Digits", 5, &digits),
         ("Busy", 5, &same),
     ];
-    let modifier = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
     for (label, pause, change) in cases {
         // The text before may have moved the field.
         hands.wait(200).await;
@@ -253,12 +281,14 @@ async fn typing(probe: &str, cx: &mut AsyncApp) {
             milliseconds(slowest),
         );
     }
-    for (label, change) in [("Plain", &same as &dyn Fn(&str) -> String), ("Capitals", &upper)] {
+    for (label, change) in [("Plain", &same as Change), ("Capitals", &upper)] {
         // The text before may have moved the field.
         hands.wait(200).await;
         hands.click(label).await;
         hands.key(&format!("{modifier}-a"));
-        hands.cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(TEXT.repeat(20))));
+        hands
+            .cx
+            .update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(TEXT.repeat(20))));
         hands.key(&format!("{modifier}-v"));
         let wanted = change(&TEXT.repeat(20));
         let shown = format!("{label}: {wanted}");
@@ -280,7 +310,11 @@ async fn settles(hands: &mut Hands, label: &str, wanted: &str, shown: &str) -> S
         hands.wait(5).await;
     }
     let has = text_of(hands, label);
-    format!("WRONG, the field has {} of {} letters: {has:?}", has.len(), wanted.len())
+    format!(
+        "WRONG, the field has {} of {} letters: {has:?}",
+        has.len(),
+        wanted.len()
+    )
 }
 
 async fn loops(probe: &str, cx: &mut AsyncApp) {
@@ -313,26 +347,43 @@ async fn loops(probe: &str, cx: &mut AsyncApp) {
             stopped = hands.plugin(|plugin| plugin.stopped.clone());
         }
         let end = match stopped {
-            Some(reason) => format!("stopped after {:.2} s ({reason})", start.elapsed().as_secs_f32()),
+            Some(reason) => format!(
+                "stopped after {:.2} s ({reason})",
+                start.elapsed().as_secs_f32()
+            ),
             None => {
                 hands.click("Count").await;
                 hands.wait(500).await;
-                let answers = if hands.is_there("Counted 1") { "still answers" } else { "NO LONGER ANSWERS" };
+                let answers = if hands.is_there("Counted 1") {
+                    "still answers"
+                } else {
+                    "NO LONGER ANSWERS"
+                };
                 format!("not stopped, {answers}")
             }
         };
-        println!("  {name:28} {end}; the app's button answered within {:.0} ms", milliseconds(slowest));
+        println!(
+            "  {name:28} {end}; the app's button answered within {:.0} ms",
+            milliseconds(slowest)
+        );
         close(hands);
     }
 }
 
 async fn streaming(bundle: &str, cx: &mut AsyncApp) {
-    println!("\nA CHAT OF 60 ROWS WITH 20 TASK CARDS, text comes every 16 ms and a card changes every 100 ms");
+    println!(
+        "\nA CHAT OF 60 ROWS WITH 20 TASK CARDS, text comes every 16 ms and a card changes every 100 ms"
+    );
     // Twice, because the first one also warms up.
-    for (who, is_plugin) in [("", true), ("the app draws the cards", false), ("the plugin draws the cards", true)] {
+    for (who, is_plugin) in [
+        ("", true),
+        ("the app draws the cards", false),
+        ("the plugin draws the cards", true),
+    ] {
         let mut hands = open(bundle, Place::Chat, cx).await;
         let loaded = Instant::now();
-        while !hands.plugin(|plugin| plugin.is_loaded) && loaded.elapsed() < Duration::from_secs(5) {
+        while !hands.plugin(|plugin| plugin.is_loaded) && loaded.elapsed() < Duration::from_secs(5)
+        {
             hands.wait(20).await;
         }
         hands.desk(|desk, _, cx| {
@@ -341,11 +392,14 @@ async fn streaming(bundle: &str, cx: &mut AsyncApp) {
             }
             desk.chat.update(cx, |chat, cx| {
                 for at in 0..59 {
-                    chat.push(match at % 3 {
-                        0 => Row::Prompt("Change the parser".into()),
-                        1 => Row::Reply("The parser now keeps the last line, too. ".repeat(6)),
-                        _ => tasks(at),
-                    }, cx);
+                    chat.push(
+                        match at % 3 {
+                            0 => Row::Prompt("Change the parser".into()),
+                            1 => Row::Reply("The parser now keeps the last line, too. ".repeat(6)),
+                            _ => tasks(at),
+                        },
+                        cx,
+                    );
                 }
                 chat.push(Row::Reply(String::new()), cx);
             });
@@ -353,7 +407,11 @@ async fn streaming(bundle: &str, cx: &mut AsyncApp) {
         let frames = watch(&mut hands);
         hands.wait(700).await;
         frames.borrow_mut().clear();
-        let length = if who.is_empty() { STREAMED / 6 } else { STREAMED };
+        let length = if who.is_empty() {
+            STREAMED / 6
+        } else {
+            STREAMED
+        };
         let start = Instant::now();
         let mut step = 0;
         while start.elapsed() < length {
@@ -361,15 +419,19 @@ async fn streaming(bundle: &str, cx: &mut AsyncApp) {
             step += 1;
             hands.desk(|desk, _, cx| {
                 desk.chat.update(cx, |chat, cx| {
-                    chat.change(59, |row| {
-                        if let Row::Reply(text) = row {
-                            text.push_str(if step % 40 == 0 { "\n\n" } else { "word " });
-                            // A chat shows the end, and a very long answer would only measure its own length.
-                            if text.len() > 1200 {
-                                text.drain(..600);
+                    chat.change(
+                        59,
+                        |row| {
+                            if let Row::Reply(text) = row {
+                                text.push_str(if step % 40 == 0 { "\n\n" } else { "word " });
+                                // A chat shows the end, and a very long answer would only measure its own length.
+                                if text.len() > 1200 {
+                                    text.drain(..600);
+                                }
                             }
-                        }
-                    }, cx);
+                        },
+                        cx,
+                    );
                     if step % 6 == 0 {
                         chat.change(56, |row| *row = tasks(step / 6), cx);
                     }
@@ -384,7 +446,10 @@ async fn streaming(bundle: &str, cx: &mut AsyncApp) {
         }
         let between = frames.windows(2).map(|pair| pair[1].begun - pair[0].begun);
         println!("  {who}: {} frames", frames.len());
-        println!("    layout and drawing          {}", middle_and_95(frames.iter().map(|frame| frame.done - frame.begun)));
+        println!(
+            "    layout and drawing          {}",
+            middle_and_95(frames.iter().map(|frame| frame.done - frame.begun))
+        );
         println!("    from one frame to the next  {}", middle_and_95(between));
         drop(frames);
         close(hands);
@@ -392,14 +457,23 @@ async fn streaming(bundle: &str, cx: &mut AsyncApp) {
 }
 
 fn tasks(step: usize) -> Row {
-    let names = ["Read the code", "Change the parser", "Write a test", "Run the tests"];
+    let names = [
+        "Read the code",
+        "Change the parser",
+        "Write a test",
+        "Run the tests",
+    ];
     let progress = |at: usize| match (step + at) % 3 {
         0 => Progress::Completed,
         1 => Progress::InProgress,
         _ => Progress::Pending,
     };
     Row::Tasks {
-        tasks: names.iter().enumerate().map(|(at, name)| ((*name).into(), progress(at))).collect(),
+        tasks: names
+            .iter()
+            .enumerate()
+            .map(|(at, name)| ((*name).into(), progress(at)))
+            .collect(),
         is_running: true,
     }
 }
@@ -414,7 +488,9 @@ fn resident() -> u64 {
 
 async fn memory(bundles: &[String; 4], answers: &Map<String, Value>, cx: &mut AsyncApp) {
     const COPIES: u64 = 8;
-    println!("\nMEMORY AND START, {COPIES} of each plugin at once, with their screens but without what GPUI needs for them");
+    println!(
+        "\nMEMORY AND START, {COPIES} of each plugin at once, with their screens but without what GPUI needs for them"
+    );
     let state = cx.update(|cx| desk::state(true, "", &Map::new(), None, cx));
     // They stay, so that none gets the memory of the one before.
     let mut all = Vec::new();
@@ -441,9 +517,16 @@ async fn memory(bundles: &[String; 4], answers: &Map<String, Value>, cx: &mut As
                 let quiet = cx.background_executor().timer(Duration::from_millis(100));
                 match futures::future::select(told.next(), Box::pin(quiet)).await {
                     futures::future::Either::Left((Some(Tell::Call { call, name, input }), _)) => {
-                        let question = if name == "rpc" { input["name"].as_str() } else { None };
+                        let question = if name == "rpc" {
+                            input["name"].as_str()
+                        } else {
+                            None
+                        };
                         let answer = question.and_then(|name| answers.get(name)).cloned();
-                        engine.ask(Ask::Answer { call, result: Ok(answer.unwrap_or_default()) });
+                        engine.ask(Ask::Answer {
+                            call,
+                            result: Ok(answer.unwrap_or_default()),
+                        });
                     }
                     futures::future::Either::Left((Some(_), _)) => {}
                     _ => break,

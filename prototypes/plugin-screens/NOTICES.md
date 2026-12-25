@@ -14,6 +14,9 @@
 | i18next 26.3.0 | MIT |
 | use-sync-external-store 1.6.0 | MIT |
 
+`tools/icons.mjs` puts the icons of Lucide 1.50.0 (ISC, partly MIT from Feather) into `js/dist/icons.json`. That file is not in
+the repository either.
+
 The program also contains rquickjs 0.15.0 (MIT) and the QuickJS-ng engine that it brings (MIT). No code was adapted from
 react-native-gpui.
 

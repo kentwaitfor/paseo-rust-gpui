@@ -85,9 +85,11 @@ impl WordStyle {
 
 impl NodeStyle {
     pub fn new(is_text: bool) -> Self {
-        let mut layout = StyleRefinement::default();
-        layout.flex_shrink = Some(0.);
-        layout.position = Some(Position::Relative);
+        let mut layout = StyleRefinement {
+            flex_shrink: Some(0.),
+            position: Some(Position::Relative),
+            ..StyleRefinement::default()
+        };
         if is_text {
             layout.display = Some(Display::Block);
         } else {
@@ -315,13 +317,9 @@ fn set(name: &str, value: &Value, to: &mut NodeStyle) -> Option<()> {
                 .and_then(|name| name.strip_suffix("Color"))
             {
                 sides(border_colors, side, color(value)?)?;
-            } else if let Some(side) = name
-                .strip_prefix("border")
-                .and_then(|name| name.strip_suffix("Width"))
-            {
-                sides(&mut layout.border_widths, side, px(number(value)?).into())?;
             } else {
-                return None;
+                let side = name.strip_prefix("border")?.strip_suffix("Width")?;
+                sides(&mut layout.border_widths, side, px(number(value)?).into())?;
             }
         }
     }

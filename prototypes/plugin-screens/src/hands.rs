@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use gpui::{
-    Bounds, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, WindowHandle, point, px,
-};
 use gpui::{AppContext as _, AsyncApp};
+use gpui::{
+    Bounds, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, PlatformInput, Point, WindowHandle, point, px,
+};
 
 use crate::desk::Desk;
 use crate::plugin::{Places, Plugin};
@@ -69,9 +69,9 @@ impl Hands {
 
     fn send(&mut self, input: PlatformInput) {
         let window = self.window;
-        let sent = self
-            .cx
-            .update_window(window.into(), |_, window, cx| window.dispatch_event(input, cx));
+        let sent = self.cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(input, cx)
+        });
         sent.expect("the window is open");
     }
 

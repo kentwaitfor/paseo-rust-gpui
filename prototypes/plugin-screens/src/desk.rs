@@ -3,7 +3,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, Pixels, Point, SharedString, Task, Window, deferred, div, point, px, svg};
+use gpui::{
+    App, Context, Entity, Pixels, Point, SharedString, Task, Window, deferred, div, point, px, svg,
+};
 use paseo_ui::theme::ActiveTheme;
 use serde_json::{Map, Value, json};
 
@@ -33,7 +35,11 @@ impl Place {
             Some((kind, id)) => Self::Screen {
                 kind: kind.into(),
                 id: id.into(),
-                top: if kind == "addWorkspacePanel" { 72. } else { 36. },
+                top: if kind == "addWorkspacePanel" {
+                    72.
+                } else {
+                    36.
+                },
             },
             None if name == "chat" => Self::Chat,
             None => Self::Composer,
@@ -149,7 +155,13 @@ impl Desk {
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
-        let state = state(self.is_focused, &self.prompt, &self.metadata, self.screen.as_deref(), cx);
+        let state = state(
+            self.is_focused,
+            &self.prompt,
+            &self.metadata,
+            self.screen.as_deref(),
+            cx,
+        );
         self.plugin.read(cx).ask(Ask::Update(state));
         cx.notify();
     }
@@ -177,7 +189,13 @@ impl Desk {
 }
 
 /// What a plugin knows about the app, as JSON.
-pub fn state(is_focused: bool, prompt: &str, metadata: &Map<String, Value>, screen: Option<&str>, cx: &App) -> String {
+pub fn state(
+    is_focused: bool,
+    prompt: &str,
+    metadata: &Map<String, Value>,
+    screen: Option<&str>,
+    cx: &App,
+) -> String {
     let theme = cx.theme();
     let (colors, sizes) = (&theme.colors, &theme.font_sizes);
     let signals = &colors.signals;
@@ -229,12 +247,7 @@ pub fn state(is_focused: bool, prompt: &str, metadata: &Map<String, Value>, scre
 }
 
 impl Host for Desk {
-    fn call(
-        &mut self,
-        name: &str,
-        input: &Value,
-        cx: &mut Context<Self>,
-    ) -> Result<Value, String> {
+    fn call(&mut self, name: &str, input: &Value, cx: &mut Context<Self>) -> Result<Value, String> {
         let text = input["text"].as_str().unwrap_or_default();
         match name {
             "toast" => {
@@ -300,8 +313,16 @@ impl Render for Desk {
             .border_r_1()
             .border_color(colors.border)
             .child(self.sidebar.clone())
-            .when(self.frames.is_some(), |sidebar| sidebar.child(self.button(cx)));
-        let main = div().relative().flex_1().min_w_0().h_full().flex().flex_col();
+            .when(self.frames.is_some(), |sidebar| {
+                sidebar.child(self.button(cx))
+            });
+        let main = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col();
         let main = match &self.place {
             _ if self.has_panel => main
                 .child(div().h(TABS).flex_none())
@@ -352,8 +373,14 @@ impl Desk {
                 cx.notify();
             }))
             .child("Count");
-        let button = div().child(button).child(format!("Counted {}", self.presses));
-        button.absolute().left(px(20.)).top(BUTTON.y - px(18.)).w(px(200.))
+        let button = div()
+            .child(button)
+            .child(format!("Counted {}", self.presses));
+        button
+            .absolute()
+            .left(px(20.))
+            .top(BUTTON.y - px(18.))
+            .w(px(200.))
     }
 
     /// The controls of the app itself are left out.

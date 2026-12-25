@@ -20,7 +20,10 @@ pub enum Row {
     Prompt(String),
     Reply(String),
     /// A list of tasks as the agent Pi keeps it, with how far each is.
-    Tasks { tasks: Vec<(String, Progress)>, is_running: bool },
+    Tasks {
+        tasks: Vec<(String, Progress)>,
+        is_running: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,7 +183,10 @@ impl Chat {
 fn card(tasks: &[(String, Progress)], cx: &Context<Chat>) -> gpui::Div {
     let colors = &cx.theme().colors;
     let is_done = |progress: &Progress| *progress == Progress::Completed;
-    let done = tasks.iter().filter(|(_, progress)| is_done(progress)).count();
+    let done = tasks
+        .iter()
+        .filter(|(_, progress)| is_done(progress))
+        .count();
     let line = |div: gpui::Div| div.line_height(px(16.));
     div()
         .flex()
@@ -195,7 +201,11 @@ fn card(tasks: &[(String, Progress)], cx: &Context<Chat>) -> gpui::Div {
             div()
                 .flex()
                 .justify_between()
-                .child(line(div()).font_weight(FontWeight::SEMIBOLD).child("Pi tasks"))
+                .child(
+                    line(div())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Pi tasks"),
+                )
                 .child(
                     line(div())
                         .text_color(colors.foreground_muted)

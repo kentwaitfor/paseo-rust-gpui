@@ -44,9 +44,8 @@ impl Part {
 
 /// The font of the interface. `FONT` names another one, so that pictures of both sides have the same.
 pub fn family() -> SharedString {
-    static FAMILY: LazyLock<SharedString> = LazyLock::new(|| {
-        std::env::var("FONT").map_or(".SystemUIFont".into(), SharedString::from)
-    });
+    static FAMILY: LazyLock<SharedString> =
+        LazyLock::new(|| std::env::var("FONT").map_or(".SystemUIFont".into(), SharedString::from));
     FAMILY.clone()
 }
 

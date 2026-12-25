@@ -71,11 +71,16 @@ fn show_tasks(chat: &mut Chat, done: usize, cx: &mut gpui::Context<Chat>) {
     };
     let tasks = texts.iter().enumerate();
     let row = Row::Tasks {
-        tasks: tasks.map(|(at, text)| ((*text).into(), progress(at))).collect(),
+        tasks: tasks
+            .map(|(at, text)| ((*text).into(), progress(at)))
+            .collect(),
         is_running: done < texts.len(),
     };
     if chat.is_empty() {
-        chat.push(Row::Prompt("Hold a running shell tool call for 4000ms".into()), cx);
+        chat.push(
+            Row::Prompt("Hold a running shell tool call for 4000ms".into()),
+            cx,
+        );
         chat.push(row, cx);
     } else {
         chat.change(1, |before| *before = row, cx);

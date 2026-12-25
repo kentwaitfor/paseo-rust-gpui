@@ -8,8 +8,8 @@ use std::time::Instant;
 use futures::StreamExt;
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point, ScrollHandle, Size,
-    Subscription, WeakEntity, Window, point, px,
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, Point,
+    ScrollHandle, Size, Subscription, WeakEntity, Window, point, px,
 };
 use paseo_ui::names::Name;
 use paseo_ui::text_field::{Kind as FieldKind, TextField, TextFieldEvent};
@@ -21,12 +21,7 @@ use crate::tree::{Change, Input, Kind, NodeId, Props, Tree};
 /// What a plugin asks of the app around it.
 pub trait Host: 'static {
     /// The plugin gets the answer as a promise.
-    fn call(
-        &mut self,
-        name: &str,
-        input: &Value,
-        cx: &mut Context<Self>,
-    ) -> Result<Value, String>
+    fn call(&mut self, name: &str, input: &Value, cx: &mut Context<Self>) -> Result<Value, String>
     where
         Self: Sized;
 }
@@ -143,7 +138,10 @@ impl Plugin {
                 took,
                 memory,
             } => {
-                eprintln!("loaded in {took:?}, with {} KB in use: {added}", memory / 1024);
+                eprintln!(
+                    "loaded in {took:?}, with {} KB in use: {added}",
+                    memory / 1024
+                );
                 self.is_loaded = true;
             }
             Tell::Commit(changes) => {
@@ -186,7 +184,7 @@ impl Plugin {
                 input,
             } => return self.command(node, &command, &input, window, cx),
             Change::Set(id, ref kind) if !self.kept.contains_key(&id) => {
-                let kept = match kind {
+                let kept = match &**kind {
                     Kind::Input(props, input) => {
                         Some(Kept::Field(Self::field(id, props, input, window, cx)))
                     }
@@ -198,8 +196,10 @@ impl Plugin {
                     self.kept.insert(id, kept);
                 }
             }
-            Change::Set(id, Kind::Input(ref props, ref input)) => {
-                if let Some(Kept::Field(kept)) = self.kept.get(&id) {
+            Change::Set(id, ref kind) => {
+                if let Kind::Input(props, input) = &**kind
+                    && let Some(Kept::Field(kept)) = self.kept.get(&id)
+                {
                     kept.field.update(cx, |field, cx| {
                         field.set_kind(field_kind(props, input), cx);
                         field.set_disabled(props.disabled, cx);
@@ -227,7 +227,10 @@ impl Plugin {
         let mut wanted = None;
         for id in new {
             self.told.insert(id, Told::default());
-            match (self.kept.get(&id), self.tree.node(id).map(|node| &node.kind)) {
+            match (
+                self.kept.get(&id),
+                self.tree.node(id).map(|node| &node.kind),
+            ) {
                 (Some(Kept::Overlay(focus)), _) if wanted.is_none() => {
                     wanted = Some(focus.clone());
                 }
@@ -319,7 +322,9 @@ impl Plugin {
                     }
                 });
             }
-            (Some(Kept::Field(kept)), "focus") => kept.field.read(cx).focus_handle(cx).focus(window, cx),
+            (Some(Kept::Field(kept)), "focus") => {
+                kept.field.read(cx).focus_handle(cx).focus(window, cx)
+            }
             (Some(Kept::Field(_)), "blur") => window.blur(cx),
             (Some(Kept::Scroll(scroll)), "scrollToEnd") => scroll.scroll_to_bottom(),
             (Some(Kept::Scroll(scroll)), "scrollTo") => {
@@ -347,7 +352,11 @@ impl Plugin {
         let events = props.events;
         let before = self.told.insert(id, now).unwrap_or_default();
         if events.layout && before.place != now.place {
-            self.send(id, "onLayout", json!({ "nativeEvent": { "layout": now.place.map(rect) } }));
+            self.send(
+                id,
+                "onLayout",
+                json!({ "nativeEvent": { "layout": now.place.map(rect) } }),
+            );
         }
         if events.content_size && before.content != now.content {
             self.send(id, "onContentSizeChange", area(now.content));

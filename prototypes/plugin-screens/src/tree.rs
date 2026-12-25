@@ -87,7 +87,7 @@ pub enum Kind {
 pub enum Change {
     Root(NodeId, String),
     /// Makes a node, or changes one that is there.
-    Set(NodeId, Kind),
+    Set(NodeId, Box<Kind>),
     Insert {
         parent: NodeId,
         child: NodeId,
@@ -140,7 +140,11 @@ impl Tree {
         };
         match &node.kind {
             Some(Kind::Words(words)) => words.to_string(),
-            _ => node.children.iter().map(|child| self.words(*child)).collect(),
+            _ => node
+                .children
+                .iter()
+                .map(|child| self.words(*child))
+                .collect(),
         }
     }
 
@@ -150,7 +154,7 @@ impl Tree {
                 self.nodes.insert(id, Node::default());
                 self.roots.insert(surface, id);
             }
-            Change::Set(id, kind) => self.nodes.entry(id).or_default().kind = Some(kind),
+            Change::Set(id, kind) => self.nodes.entry(id).or_default().kind = Some(*kind),
             Change::Insert {
                 parent,
                 child,
@@ -222,9 +226,13 @@ impl Change {
             "root" => Self::Root(id(1)?, text(2)?.into()),
             "set" => Self::Set(
                 id(1)?,
-                Kind::read(text(2)?, change.get(3)?.as_object()?, unsupported),
+                Box::new(Kind::read(
+                    text(2)?,
+                    change.get(3)?.as_object()?,
+                    unsupported,
+                )),
             ),
-            "text" => Self::Set(id(1)?, Kind::Words(text(2)?.to_owned().into())),
+            "text" => Self::Set(id(1)?, Box::new(Kind::Words(text(2)?.to_owned().into()))),
             "insert" => Self::Insert {
                 parent: id(1)?,
                 child: id(2)?,
@@ -277,11 +285,17 @@ impl Kind {
                 name: word(props, "name").unwrap_or_default(),
                 size: size(props, "size"),
                 stroke: size(props, "strokeWidth"),
-                color: props.get("color").and_then(style::color).unwrap_or_default(),
+                color: props
+                    .get("color")
+                    .and_then(style::color)
+                    .unwrap_or_default(),
             },
             "Spinner" => Self::Spinner {
                 size: size(props, "size"),
-                color: props.get("color").and_then(style::color).unwrap_or_default(),
+                color: props
+                    .get("color")
+                    .and_then(style::color)
+                    .unwrap_or_default(),
             },
             "Overlay" => Self::Overlay,
             "Floating" => Self::Floating(size(props, "distance")),
@@ -367,8 +381,14 @@ impl Props {
                 // They only name the element for tests, or make a finger's target larger.
                 "testID" | "hitSlop" => {}
                 // Read above.
-                "horizontal" | "initialText" | "placeholder" | "placeholderTextColor" | "multiline"
-                | "secret" | "autoFocus" | "keys"
+                "horizontal"
+                | "initialText"
+                | "placeholder"
+                | "placeholderTextColor"
+                | "multiline"
+                | "secret"
+                | "autoFocus"
+                | "keys"
                     if kind != "View" && kind != "Text" => {}
                 _ => unsupported(format!("{kind}: {name}")),
             }
