@@ -13,12 +13,12 @@ pub enum DropPlace {
 
 impl DropPlace {
     /// How far to the right and down it is, of a place with this width and height.
-    pub fn at((x, y): (f32, f32), (width, height): (f32, f32)) -> Self {
+    pub fn at((x, y): (f64, f64), (width, height): (f64, f64)) -> Self {
         /// How much of the width and of the height the middle takes.
-        const MIDDLE: f32 = 0.4;
+        const MIDDLE: f64 = 0.4;
         /// Closer than this to the left or the right end, that side wins in the corners.
-        const EDGE: f32 = 0.15;
-        let is_middle = |at: f32, size: f32| {
+        const EDGE: f64 = 0.15;
+        let is_middle = |at: f64, size: f64| {
             let before = size * ((1. - MIDDLE) / 2.);
             (before..=size - before).contains(&at)
         };
