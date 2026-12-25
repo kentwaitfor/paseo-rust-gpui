@@ -18,6 +18,8 @@ use paseo_protocol::{
     CheckoutWorktreesListResponsePayload, SessionInboundMessage as Request, SessionOutboundMessage,
 };
 
+mod actions;
+mod branches;
 mod diffs;
 
 use super::Reply;
@@ -56,7 +58,7 @@ pub async fn answer(
                 diffs::of_checkout(daemon, *request).await,
             ))
         }
-        other => return Err(other),
+        other => return branches::answer(daemon, other).await,
     };
     Ok(answer.into())
 }

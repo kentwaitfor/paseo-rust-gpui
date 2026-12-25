@@ -8,6 +8,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 const LIMIT: Duration = Duration::from_secs(30);
+/// For a command that changes something. It can take a while, for example because of the user's hooks.
+const LONG_LIMIT: Duration = Duration::from_secs(120);
 /// How much a command may print, in bytes.
 pub const LONGEST: usize = 20 * 1024 * 1024;
 const LONGEST_ERROR: usize = 2048;
@@ -34,8 +36,8 @@ pub enum Failure {
         signal: String,
         said: String,
     },
-    #[error("Git command timed out after {limit}ms: git {command}", limit = LIMIT.as_millis())]
-    TookTooLong { command: String },
+    #[error("Git command timed out after {}ms: git {command}", limit.as_millis())]
+    TookTooLong { command: String, limit: Duration },
     #[error("{0} exceeded the git output limit")]
     TooLong(&'static str),
     /// The folder is gone, or there is no Git.
@@ -65,7 +67,7 @@ impl Printed {
     }
 }
 
-/// A command that only reads what the user has.
+/// A command, which only reads unless it [`Call::changes`].
 pub struct Call<'a> {
     folder: &'a str,
     args: Vec<String>,
@@ -73,6 +75,8 @@ pub struct Call<'a> {
     input: String,
     also_fine: Option<i32>,
     longest: usize,
+    limit: Duration,
+    changes: bool,
 }
 
 /// Runs a command as it is.
@@ -89,6 +93,8 @@ impl<'a> Call<'a> {
             input: String::new(),
             also_fine: None,
             longest: LONGEST,
+            limit: LIMIT,
+            changes: false,
         }
     }
 
@@ -122,6 +128,13 @@ impl<'a> Call<'a> {
         self
     }
 
+    /// The command changes something for the user.
+    pub fn changes(mut self) -> Self {
+        self.changes = true;
+        self.limit = LONG_LIMIT;
+        self
+    }
+
     /// Stops the command after so many bytes.
     pub fn at_most(mut self, bytes: usize) -> Self {
         self.longest = bytes;
@@ -129,10 +142,11 @@ impl<'a> Call<'a> {
     }
 
     pub async fn run(self) -> Result<Printed, Failure> {
-        let done = tokio::time::timeout(LIMIT, self.read()).await;
+        let done = tokio::time::timeout(self.limit, self.read()).await;
         done.unwrap_or_else(|_| {
             Err(Failure::TookTooLong {
                 command: self.args.join(" "),
+                limit: self.limit,
             })
         })
     }
@@ -143,8 +157,6 @@ impl<'a> Call<'a> {
             .args(SETTINGS)
             .args(&self.args)
             .current_dir(self.folder)
-            // Without this, reading can take a lock that the user's own Git command needs.
-            .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_TERMINAL_PROMPT", "0")
             // With this, the mark for a plain path would be part of the path.
             .env_remove("GIT_LITERAL_PATHSPECS")
@@ -155,6 +167,10 @@ impl<'a> Call<'a> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        if !self.changes {
+            // Without this, reading can take a lock that the user's own Git command needs.
+            command.env("GIT_OPTIONAL_LOCKS", "0");
+        }
         if let Some(index) = self.index {
             command.env("GIT_INDEX_FILE", index);
         }
