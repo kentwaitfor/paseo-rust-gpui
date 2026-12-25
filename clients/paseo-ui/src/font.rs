@@ -16,13 +16,15 @@ const FAMILY: &str = "Inter";
 const FILES: [&[u8]; 0] = [];
 
 #[cfg(target_family = "wasm")]
-const FILES: [&[u8]; 2] = [
+const FILES: [&[u8]; 3] = [
     include_bytes!("../assets/fonts/Inter-Regular.ttf"),
     include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/JetBrainsMonoNL-Regular.ttf"),
 ];
 
-/// What Paseo asks a browser for, and then what a browser takes if none of them is there.
-const CODE_FAMILIES: [&str; 8] = [
+/// What Paseo asks a browser for, and then what a browser takes if none of them is there. The page
+/// brings the last one, because text in a family that is missing would stop the app.
+const CODE_FAMILIES: [&str; 9] = [
     "SFMono-Regular",
     "Menlo",
     "Monaco",
@@ -31,6 +33,7 @@ const CODE_FAMILIES: [&str; 8] = [
     "Courier New",
     "DejaVu Sans Mono",
     "Noto Sans Mono",
+    "JetBrains Mono NL",
 ];
 
 struct Code(SharedString);
