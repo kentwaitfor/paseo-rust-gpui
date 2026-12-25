@@ -3,11 +3,12 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, Context, PromptButton, PromptLevel, Task, Window};
+use gpui::{App, Context, Task, Window};
 use paseo_files::Draft;
 use paseo_files::draft::{
     Contents, News, NotRead, NotWritten, Over, PAUSE, Status, Version, Wish, Write,
 };
+use paseo_ui::question::{self, Question};
 
 use super::{Body, FileEvent, FileView, Text};
 
@@ -190,16 +191,11 @@ impl FileView {
             self.change(Draft::reload, cx);
             return;
         }
-        let answers = [PromptButton::ok("Reload"), PromptButton::cancel("Cancel")];
-        let answer = window.prompt(
-            PromptLevel::Warning,
-            "Reload from disk?",
-            Some("Your local changes will be lost."),
-            &answers,
-            cx,
-        );
+        let text = "Your local changes will be lost.";
+        let question = Question::new("Reload from disk?", text, "Reload");
+        let answer = question::ask(question, window, cx);
         cx.spawn(async move |view, cx| {
-            if answer.await == Ok(0) {
+            if answer.await {
                 let _ = view.update(cx, |view, cx| view.change(Draft::reload, cx));
             }
         })

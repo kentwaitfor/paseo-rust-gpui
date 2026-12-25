@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight, Pixels, Point, PromptButton,
-    PromptLevel, Role, ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FontWeight, Pixels, Point, Role,
+    ScrollHandle, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 use paseo_files::{
     Answer, Change, Folders, Found, Kind, Link, Matches, Preferences, ROOT, Request, Row, Search,
@@ -23,6 +23,7 @@ use paseo_ui::loader::{SpinnerSize, spinner, spinner_of};
 use paseo_ui::menu::{AsksForMenu, Menu, MenuEvent};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::sizing;
+use paseo_ui::question::{self, Question};
 use paseo_ui::search_field::{Changed, SearchField};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_ui::toolbar::{End, busy, controls, lead, toolbar, toolbar_button, toolbar_button_in};
@@ -352,11 +353,9 @@ impl Files {
         let owner = cx.weak_entity();
         // While the menu tells what was chosen, the window can't ask.
         window.defer(cx, move |window, cx| {
-            let answers = [PromptButton::ok("Delete"), PromptButton::cancel("Cancel")];
-            let level = PromptLevel::Warning;
-            let answer = window.prompt(level, title, Some(&message), &answers, cx);
+            let answer = question::ask(Question::new(title, message, "Delete"), window, cx);
             let deletes = async move |cx: &mut gpui::AsyncWindowContext| {
-                if answer.await == Ok(0) {
+                if answer.await {
                     let delete = |files: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
                         files.tree.delete(&path);
                         files.follow(window, cx);

@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, Entity, EventEmitter, SharedString, Window, div, px};
 use paseo_changes::Comparison;
-use paseo_ui::button::text_button;
+use paseo_ui::button::ghost_button;
 use paseo_ui::content::Diffs;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -127,7 +127,7 @@ impl Render for Body {
                         Comparison::Base | Comparison::All => "See committed changes",
                     };
                     let press = cx.listener(move |_, _, _, cx| cx.emit(Switched(other)));
-                    text_button((names::SWITCH, label), sizing(window, cx), window, theme)
+                    ghost_button((names::SWITCH, label), sizing(window, cx), window, theme)
                         .on_click(Box::new(press))
                 });
                 page()

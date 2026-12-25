@@ -14,6 +14,7 @@ use paseo_files_view::{Files, FilesEvent, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::names::Name;
+use paseo_ui::question;
 use paseo_ui::theme::Preference;
 use paseo_ui::tree::pressed;
 
@@ -150,6 +151,11 @@ impl Person {
         self.driver.wait(Duration::from_millis(400));
     }
 
+    fn answer(&mut self, button: &Name) {
+        self.driver.click(button);
+        self.driver.wait(Duration::from_millis(20));
+    }
+
     fn write(&mut self, text: &str) {
         self.driver.type_text(text);
         self.driver.wait(Duration::from_millis(20));
@@ -232,12 +238,10 @@ fn a_name_is_finished_when_a_person_goes_elsewhere() {
 fn deleting_is_asked_about_first() {
     let mut person = Person::with(&PATHS);
     person.choose(&names::row(1), "delete");
-    assert!(person.driver.is_asked());
-    person.driver.answer("Cancel");
+    person.answer(&question::NO);
     assert_eq!(person.rows().len(), 3);
     person.choose(&names::row(1), "delete");
-    person.driver.answer("Delete");
-    person.driver.wait(Duration::from_millis(20));
+    person.answer(&question::YES);
     assert_eq!(person.rows(), ["src", "readme.md"]);
 }
 

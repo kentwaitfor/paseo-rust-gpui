@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{Context, EventEmitter, Role, SharedString, Window, div, px};
-use paseo_ui::button::text_button;
+use paseo_ui::button::ghost_button;
 use paseo_ui::font::line_height;
 use paseo_ui::loader::spinner_of;
 use paseo_ui::names::{Name, Named};
@@ -70,7 +70,7 @@ impl Render for Below {
                 .child(problem)
         });
         let retry = self.can_retry.then(|| {
-            text_button(
+            ghost_button(
                 (names::BASES_AGAIN, "Retry"),
                 sizing(window, cx),
                 window,

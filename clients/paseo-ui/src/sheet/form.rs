@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, FocusHandle, KeyBinding, Pixels,
-    Role, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, canvas, div, px,
-    relative,
+    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, KeyBinding,
+    Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, Window, actions, canvas, div,
+    px, relative,
 };
 
 use super::{Gone, Leave, Panel, Stops, header, panel};
@@ -16,7 +16,7 @@ use crate::control::Press;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::pointer::sizing;
-use crate::popup::is_compact;
+use crate::popup::{focus_beside, is_compact};
 use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
 use crate::slide::{ease, ease_out};
 use crate::theme::{ActiveTheme, radius};
@@ -37,6 +37,8 @@ pub(crate) fn init(cx: &mut App) {
 pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// How much of a phone the sheet covers at first, and at most.
     const COVERS: [f32; 2] = [0.65, 0.9];
+    /// Whether there is something at the bottom, below a line.
+    const HAS_FOOTER: bool = true;
 
     fn title(&self) -> SharedString;
 
@@ -49,12 +51,9 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     ) -> impl IntoElement;
 
     /// The row of buttons at the bottom.
-    fn footer(
-        &mut self,
-        sizing: Sizing,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement;
+    fn footer(&mut self, _: Sizing, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 
     /// Whether the user may close it now.
     fn may_close(&self) -> bool {
@@ -209,32 +208,7 @@ impl<F: Filling> Form<F> {
     fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.is_new) && !is_compact(window) && self.focus.is_focused(window)
         {
-            self.focus_beside(false, window, cx);
-        }
-    }
-
-    /// Goes to what is next in the sheet, and never leaves it.
-    fn focus_beside(&self, backwards: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let start = window.focused(cx);
-        let mut first = None;
-        loop {
-            if backwards {
-                window.focus_prev(cx);
-            } else {
-                window.focus_next(cx);
-            }
-            let here = window.focused(cx);
-            if here != start && self.focus.contains_focused(window, cx) {
-                return;
-            }
-            // Nothing else is in the sheet.
-            if here == start || here == first {
-                break;
-            }
-            first = first.or(here);
-        }
-        if let Some(start) = start {
-            window.focus(&start, cx);
+            focus_beside(&self.focus, false, window, cx);
         }
     }
 
@@ -276,15 +250,15 @@ impl<F: Filling> Form<F> {
                     .track_scroll(&self.scroll)
                     .child(div().p_6().flex().flex_col().gap_4().child(body)),
             )
-            .child(
+            .children(F::HAS_FOOTER.then(|| {
                 div()
                     .flex_none()
                     .px_6()
                     .py_3()
                     .border_t_1()
                     .border_color(theme.colors.border)
-                    .child(footer),
-            )
+                    .child(footer)
+            }))
     }
 
     fn backdrop(&self) -> Name {
@@ -381,10 +355,10 @@ impl<F: Filling> Render for Form<F> {
                 sheet.close(window, cx);
             }))
             .on_action(cx.listener(|sheet, _: &FocusNext, window, cx| {
-                sheet.focus_beside(false, window, cx);
+                focus_beside(&sheet.focus, false, window, cx);
             }))
             .on_action(cx.listener(|sheet, _: &FocusPrevious, window, cx| {
-                sheet.focus_beside(true, window, cx);
+                focus_beside(&sheet.focus, true, window, cx);
             }))
             // What is behind it stays as it is.
             .on_action(|_: &ToggleSidebar, _, _| {})

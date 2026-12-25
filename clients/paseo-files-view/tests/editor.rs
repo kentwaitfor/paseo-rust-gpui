@@ -12,6 +12,7 @@ use paseo_files_view::{Bytes, Disk, FileState, FileView, Location, names};
 use paseo_ui::content::Choices;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
+use paseo_ui::question;
 use paseo_ui::shell::{FocusNext, FocusPrevious};
 use paseo_ui::theme::Preference;
 
@@ -377,7 +378,7 @@ fn the_person_chooses_between_two_texts() {
     person.driver.wait(PAUSE);
     assert_eq!(person.disk(), "other");
     person.click(&names::FILE_RELOAD);
-    person.driver.answer("Cancel");
+    person.driver.click(&question::NO);
     person.driver.wait(MOMENT);
     person.click(&names::EDITOR);
     assert_eq!(person.text(), "one mine");
@@ -389,7 +390,7 @@ fn the_person_chooses_between_two_texts() {
     person.types("!");
     person.others(Some("other again"));
     person.click(&names::FILE_RELOAD);
-    person.driver.answer("Reload");
+    person.driver.click(&question::YES);
     person.driver.wait(MOMENT);
     person.click(&names::EDITOR);
     assert_eq!(person.text(), "other again");
