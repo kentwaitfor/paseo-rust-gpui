@@ -3,17 +3,75 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use paseo_core::agents::news::End;
 use paseo_core::agents::{Agent, Status, Visibility};
 use uuid::Uuid;
 
-use super::{Agents, Message};
+use super::live::lock;
+use super::{AgentError, Agents, Message};
+use crate::adapters::storage::WaitingMessage;
 use crate::adapters::uploads::Content;
+use crate::updates::{Departure, Update};
 
 impl Agents {
+    /// Takes the messages that the agent must not get any more out of its queue, and returns the
+    /// others.
+    pub(super) fn wanted(
+        &self,
+        agent: &Agent,
+        messages: Vec<WaitingMessage>,
+    ) -> Result<Vec<WaitingMessage>, AgentError> {
+        let dropped = self.storage.records.dropped_messages(&agent.id);
+        let away = agent.archived_at.is_some();
+        let (gone, wanted): (Vec<_>, Vec<_>) = messages
+            .into_iter()
+            .partition(|message| dropped.contains(&message.id) || (away && !message.brings_back));
+        if gone.is_empty() {
+            return Ok(wanted);
+        }
+        let ids: Vec<_> = gone.iter().map(|message| &*message.id).collect();
+        self.storage.waiting.remove(&agent.id, &ids)?;
+        let ids: Vec<_> = ids.into_iter().map(str::to_owned).collect();
+        self.storage.records.forget_dropped(&agent.id, &ids)?;
+        // Whoever wrote the dropped ones knows that already.
+        let news = gone
+            .into_iter()
+            .filter(|message| !dropped.contains(&message.id));
+        self.stray(agent.id.clone(), agent.title.clone(), End::Archived, news);
+        Ok(wanted)
+    }
+
+    pub(super) fn stray(
+        &self,
+        agent: String,
+        title: Option<String>,
+        end: End,
+        messages: impl IntoIterator<Item = WaitingMessage>,
+    ) {
+        let missed = messages
+            .into_iter()
+            .map(|message| (message.id, message.sender));
+        lock(&self.strays).push(Departure {
+            agent,
+            title,
+            end,
+            by: None,
+            worked: false,
+            missed: missed.collect(),
+        });
+    }
+
+    fn tell_of_strays(&self) {
+        for stray in std::mem::take(&mut *lock(&self.strays)) {
+            self.updates.publish(Update::Missed(Box::new(stray)));
+        }
+    }
+
     /// Gives every agent whose turn was cut short one turn with `prompt`, or lets it be without
     /// one. Returns before their providers are open. `workspaces` are those that the user did not
     /// archive.
     pub async fn go_on(&self, prompt: Option<&str>, workspaces: &HashSet<String>) {
+        self.tell_of_strays();
         for live in self.live.read().await.values() {
             let agent = live.state.lock().await.agent.clone();
             let prompt = prompt.filter(|_| may_go_on(&agent, workspaces));
