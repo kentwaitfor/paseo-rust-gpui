@@ -2420,14 +2420,17 @@ mod tests {
         create(&agents, "k", "fake").await.unwrap();
         agents.send("k", "help", None, When::Instead).await.unwrap();
         agents.finish("k", None).await.unwrap();
+        // Sorted, because both can start in the same millisecond.
         let ids = async |agents: &Agents, archived_too| -> Vec<_> {
             let found = agents.subagents("k", archived_too).await.unwrap();
             let shown = |one: Subagent| format!("{} {:?}", one.id, one.status);
-            found.into_iter().map(shown).collect()
+            let mut found: Vec<_> = found.into_iter().map(shown).collect();
+            found.sort();
+            found
         };
         assert_eq!(
             ids(&agents, false).await,
-            ["done Completed", "busy Running"]
+            ["busy Running", "done Completed"]
         );
         assert!(
             agents
@@ -2465,7 +2468,7 @@ mod tests {
             .await
             .unwrap();
         agents.finish("k", None).await.unwrap();
-        assert_eq!(ids(&agents, false).await, ["done Running", "busy Canceled"]);
+        assert_eq!(ids(&agents, false).await, ["busy Canceled", "done Running"]);
         let missing = agents.read_subagent("k", "other", Part::Latest, None, 0);
         assert!(matches!(missing.await, Err(AgentError::NoSubagent)));
     }
