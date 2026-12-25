@@ -126,6 +126,16 @@ impl Rows {
         self.settled.append(&mut new);
     }
 
+    /// The task list that the agent wrote last.
+    pub(crate) fn last_tasks(&self) -> Vec<Task> {
+        let mut rows = self.live.iter().rev().chain(self.settled.iter().rev());
+        let list = rows.find_map(|row| match &row.content {
+            Content::Tasks(list) => Some(list.tasks.clone()),
+            _ => None,
+        });
+        list.unwrap_or_default()
+    }
+
     /// Shows what the user sends before the daemon has it.
     pub fn send(&mut self, prompt: Row, switch: Option<Row>) {
         let lane = if self.live.is_empty() {

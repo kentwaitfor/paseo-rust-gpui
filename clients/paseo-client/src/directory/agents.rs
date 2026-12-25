@@ -109,20 +109,28 @@ impl Agents {
             AgentUpdateMessagePayload::Remove(gone) => return self.remove(&gone.agent_id),
             AgentUpdateMessagePayload::Upsert(update) => *update,
         };
-        let id = update.agent.id.clone();
+        self.accept(update.agent, update.project, keeps_workspace);
+    }
+
+    /// `project` is `None` if the daemon did not say it.
+    pub(super) fn accept(
+        &mut self,
+        said: AgentSnapshotPayload,
+        project: Option<Option<ProjectPlacementPayload>>,
+        keeps_workspace: bool,
+    ) {
+        let id = said.id.clone();
         let agent = match self.get(&id) {
-            Some(known) if is_older(&update.agent, &known.said) => {
-                match with_numbers_of(known, update.agent) {
-                    Some(agent) => agent,
-                    None => return,
-                }
-            }
+            Some(known) if is_older(&said, &known.said) => match with_numbers_of(known, said) {
+                Some(agent) => agent,
+                None => return,
+            },
             known => {
-                let mut said = update.agent;
+                let mut said = said;
                 if keeps_workspace && said.workspace_id.is_none() {
                     said.workspace_id = known.and_then(|known| known.said.workspace_id.clone());
                 }
-                let placement = match (update.project, known) {
+                let placement = match (project, known) {
                     (Some(said), _) => said.into(),
                     (None, Some(known)) => known.placement.clone(),
                     (None, None) => Placement::Unsaid,

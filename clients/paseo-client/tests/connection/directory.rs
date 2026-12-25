@@ -12,7 +12,7 @@ use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayloa
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::support::{Pong, Rig, ms, settings};
+use crate::support::{Pong, Requests, Rig, ms, settings};
 
 #[derive(Deserialize)]
 struct Story {
@@ -74,7 +74,7 @@ enum Act {
 
 struct Player {
     rig: Rig,
-    requests: Vec<String>,
+    requests: Requests,
     intents: Vec<IntentId>,
     /// What the last archive of each workspace hid.
     hidden: HashMap<String, Box<CreationSnapshotWorkspace>>,
@@ -118,27 +118,11 @@ impl Player {
                 code,
                 reason,
             } => rig.close(socket, Some(code), &reason),
-            Act::Say { socket, mut text } => {
-                // From the last one, because the first is also the start of the tenth.
-                for (number, id) in self.requests.iter().enumerate().rev() {
-                    text = text.replace(&format!("request-{number}"), id);
-                }
+            Act::Say { socket, text } => {
+                let text = self.requests.name_in(text);
                 rig.receive(socket, Frame::Text(text));
             }
         }
-    }
-
-    fn sent(&mut self) -> Vec<Value> {
-        let sent = std::mem::take(&mut self.rig.sent).into_iter();
-        let requests = sent.filter(|(_, message)| message["type"] == "session");
-        requests
-            .map(|(_, mut message)| {
-                let mut request = message["message"].take();
-                let id = request.as_object_mut().unwrap().remove("requestId");
-                self.requests.push(id.unwrap().as_str().unwrap().to_owned());
-                request
-            })
-            .collect()
     }
 }
 
@@ -239,7 +223,7 @@ fn compare(stories: &str) {
         settings.checks_regularly = false;
         let mut player = Player {
             rig: Rig::new(settings),
-            requests: vec![],
+            requests: Requests::default(),
             intents: vec![],
             hidden: HashMap::new(),
         };
@@ -248,7 +232,7 @@ fn compare(stories: &str) {
             let act = format!("{:.200}", format!("{:?}", step.act));
             player.act(step.act);
             player.rig.advance(1);
-            let sent = player.sent();
+            let sent = player.requests.take(&mut player.rig);
             let known = known(player.rig.directory.shown());
             let progress = match &player.rig.directory.shown().agents_progress {
                 // The original only says what the last refresh came to.

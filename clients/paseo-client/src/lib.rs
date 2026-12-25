@@ -6,6 +6,7 @@
 
 pub mod address;
 pub mod chat;
+pub mod chats;
 pub mod connection;
 pub mod directory;
 pub mod frames;

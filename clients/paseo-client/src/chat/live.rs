@@ -76,12 +76,13 @@ impl Chat {
             Event::Timeline(own) => Some(&own.item),
             _ => None,
         };
+        let mut old = Rows::default();
         let place = live.place.as_ref().filter(|_| item.is_some());
         if let Some(place) = place.filter(|_| is_synced) {
             match order_of(self.coverage.as_ref(), place) {
                 Order::First => self.start_at(place),
                 Order::OtherEpoch if place.seq == 1 => {
-                    self.rows = Rows::default();
+                    old = std::mem::take(&mut self.rows);
                     self.start_at(place);
                 }
                 Order::Next => self.end_at(place),
@@ -113,6 +114,14 @@ impl Chat {
         } else {
             self.rows.overlay(step)
         };
+        // The original only draws the part that the event changed, so the other one stays from
+        // the chat before.
+        if self.rows.settled.is_empty() {
+            self.rows.settled.append(&mut old.settled);
+        }
+        if self.rows.live.is_empty() {
+            self.rows.live.append(&mut old.live);
+        }
         if let (Some(Item::ProviderSwitch(_)), Some(place)) = (item, place) {
             let own = self.coverage.take().filter(|own| own.epoch == place.epoch);
             let mut own = own.unwrap_or_else(|| Coverage::new(&place.epoch, place.seq, place.seq));

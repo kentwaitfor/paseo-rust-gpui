@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use paseo_client::chats::{Around, Chats};
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
 use paseo_client::directory::Directory;
 use paseo_client::frames::Frame;
@@ -41,6 +42,7 @@ pub struct Rig {
     pub connection: Connection,
     pub lists: Lists,
     pub directory: Directory,
+    pub chats: Chats,
     /// Where those who watch lists write what they are told.
     pub told: Arc<Mutex<Vec<String>>>,
     pub now: Moment,
@@ -77,6 +79,7 @@ impl Rig {
             connection: Connection::new(settings),
             lists: Lists::default(),
             directory: Directory::default(),
+            chats: Chats::default(),
             told: Arc::default(),
             now: Moment {
                 steady: ms(0),
@@ -135,6 +138,16 @@ impl Rig {
         self.run();
     }
 
+    pub fn does_with_chats(&mut self, act: impl FnOnce(&mut Chats, &mut Around<'_>)) {
+        let mut around = Around {
+            now: self.now,
+            connection: &mut self.connection,
+            directory: &mut self.directory,
+        };
+        act(&mut self.chats, &mut around);
+        self.run();
+    }
+
     pub fn connect(&mut self) {
         self.does(Connection::connect);
     }
@@ -147,10 +160,17 @@ impl Rig {
     pub fn run(&mut self) {
         while let Some(effect) = self.connection.next_effect() {
             let (now, connection) = (self.now, &mut self.connection);
-            let Some(effect) = self
+            let effect = self
                 .lists
                 .hear(now, connection, effect)
-                .and_then(|effect| self.directory.hear(now, connection, effect))
+                .and_then(|effect| self.directory.hear(now, connection, effect));
+            let mut around = Around {
+                now,
+                connection,
+                directory: &mut self.directory,
+            };
+            self.chats.follow_directory(&mut around);
+            let Some(effect) = effect.and_then(|effect| self.chats.hear(&mut around, effect))
             else {
                 continue;
             };
@@ -216,7 +236,8 @@ impl Rig {
             let pong = self.coming.iter().map(|(due, _)| *due).min();
             let wake = self.connection.wake_at();
             let lists = self.lists.wake_at();
-            let next = [wake, lists, pong].into_iter().flatten().min();
+            let chats = self.chats.wake_at();
+            let next = [wake, lists, chats, pong].into_iter().flatten().min();
             let Some(next) = next.filter(|next| *next <= end) else {
                 break;
             };
@@ -227,8 +248,10 @@ impl Rig {
                 self.say_pong(daemon);
             } else if wake == Some(next) {
                 self.does(Connection::tick);
-            } else {
+            } else if lists == Some(next) {
                 self.does_with_lists(|lists, connection, now| lists.tick(now, connection));
+            } else {
+                self.chats.tick(self.now);
             }
         }
         self.go_to(end);
@@ -338,4 +361,43 @@ pub fn server_info(features: &Value) -> Value {
             "hostname": null, "version": null, "features": features,
         },
     })
+}
+
+/// The requests that the client made in a story. Their IDs are random, so a story has numbers.
+#[derive(Default)]
+pub struct Requests(Vec<String>);
+
+impl Requests {
+    /// Puts the IDs into what a daemon says.
+    pub fn name_in(&self, mut text: String) -> String {
+        // From the last one, because the first is also the start of the tenth.
+        for (number, id) in self.0.iter().enumerate().rev() {
+            text = text.replace(&format!("request-{number}"), id);
+        }
+        text
+    }
+
+    /// What the client asked for since the last time. Nobody waits for the order between what it
+    /// asks at once: first for lists, then for chats, and then for pages of one after the other.
+    pub fn take(&mut self, rig: &mut Rig) -> Vec<Value> {
+        let mut sent = std::mem::take(&mut rig.sent);
+        sent.retain(|(_, message)| message["type"] == "session");
+        sent.sort_by_key(|(_, message)| {
+            let text = |name: &str| {
+                message["message"][name]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            (text("type").contains("timeline"), text("agentId"))
+        });
+        sent.into_iter()
+            .map(|(_, mut message)| {
+                let mut request = message["message"].take();
+                let id = request.as_object_mut().unwrap().remove("requestId");
+                self.0.push(id.unwrap().as_str().unwrap().to_owned());
+                request
+            })
+            .collect()
+    }
 }

@@ -1,6 +1,6 @@
 //! What an app uses.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::address::Address;
+use paseo_client::chat::{Place, Row};
+use paseo_client::chats::{self, Around, Chats};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::directory::{self, Directory, Intent, IntentId};
 use paseo_client::hello::{Introduction, ServerInfo};
@@ -29,6 +31,7 @@ pub struct Client {
     orders: UnboundedSender<Order>,
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
+    chats: watch::Receiver<chats::Shown>,
 }
 
 /// How the connection is right now.
@@ -54,6 +57,7 @@ pub enum News {
 
 type ListWork = Box<dyn FnOnce(&mut Lists, &mut Connection, Moment) + Send>;
 type DirectoryWork = Box<dyn FnOnce(&mut Directory, &mut Connection, Moment) + Send>;
+type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
 enum Order {
@@ -75,6 +79,7 @@ enum Order {
     /// Somebody wants the directory, or does not any more.
     WantDirectory(bool),
     WithDirectory(DirectoryWork),
+    WithChats(ChatWork),
 }
 
 /// Names a subscription before the connection knows of it.
@@ -251,6 +256,70 @@ impl Client {
             id,
             orders: self.orders.downgrade(),
         }
+    }
+
+    /// The chats that somebody opened, and the directory that they need.
+    pub fn chats(&self) -> FollowedChats {
+        FollowedChats {
+            shown: self.chats.clone(),
+            _directory: self.directory(),
+        }
+    }
+
+    /// For a part of the interface that shows chats.
+    pub fn viewer(&self) -> Viewer {
+        Viewer {
+            name: new_id(),
+            directory: self.directory(),
+        }
+    }
+
+    /// Closes every chat that has no tab any more. It opens none.
+    pub fn keep_open(&self, tabs: impl IntoIterator<Item = String>) {
+        let tabs: BTreeSet<_> = tabs.into_iter().collect();
+        self.with_chats(move |chats, around| chats.keep_open(around, &tabs));
+    }
+
+    /// Whether the user can see the app. Until this is called, it counts as seen.
+    pub fn set_in_front(&self, is_in_front: bool) {
+        self.with_chats(move |chats, around| chats.set_in_front(around, is_in_front));
+    }
+
+    /// Tries again to bring a chat up to date, after it failed.
+    pub fn retry_chat(&self, agent: &str) {
+        let agent = agent.to_owned();
+        self.with_chats(move |chats, around| chats.retry(around, &agent));
+    }
+
+    /// Asks for older rows, unless there are none or that runs already.
+    pub fn load_older(&self, agent: &str) {
+        let agent = agent.to_owned();
+        self.with_chats(move |chats, around| {
+            chats.load_older(around, &agent);
+        });
+    }
+
+    /// Asks for the rows around an old prompt, which can leave a gap after them.
+    pub fn jump(&self, agent: &str, to: Place) {
+        let agent = agent.to_owned();
+        self.with_chats(move |chats, around| chats.jump(around, &agent, to));
+    }
+
+    /// Shows a prompt before the daemon has it. `switch` tells that it also changes the provider.
+    /// This sends nothing.
+    pub fn show_prompt(&self, agent: &str, client_id: &str, prompt: Row, switch: Option<Row>) {
+        let (agent, client_id) = (agent.to_owned(), client_id.to_owned());
+        self.with_chats(move |chats, _| chats.send(&agent, &client_id, prompt, switch));
+    }
+
+    /// Takes back a prompt that could not be sent.
+    pub fn take_back_prompt(&self, agent: &str, client_id: &str) {
+        let (agent, client_id) = (agent.to_owned(), client_id.to_owned());
+        self.with_chats(move |chats, _| chats.unsend(&agent, &client_id));
+    }
+
+    fn with_chats(&self, act: impl FnOnce(&mut Chats, &mut Around<'_>) + Send + 'static) {
+        let _ = self.orders.send(Order::WithChats(Box::new(act)));
     }
 
     fn with_lists(&self, act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static) {
@@ -446,6 +515,50 @@ impl Drop for Followed {
     }
 }
 
+/// The chats that somebody opened.
+pub struct FollowedChats {
+    shown: watch::Receiver<chats::Shown>,
+    /// It says which agents are archived and which turns run.
+    _directory: Followed,
+}
+
+impl FollowedChats {
+    pub fn shown(&self) -> chats::Shown {
+        self.shown.borrow().clone()
+    }
+
+    /// Waits until there is something else to see. `None` if the client is closed.
+    pub async fn changed(&mut self) -> Option<chats::Shown> {
+        self.shown.changed().await.ok()?;
+        Some(self.shown.borrow_and_update().clone())
+    }
+}
+
+/// A part of the interface that shows chats. Dropping it hides them. They stay up to date until
+/// [`Client::keep_open`] closes them.
+pub struct Viewer {
+    name: String,
+    directory: Followed,
+}
+
+impl Viewer {
+    /// Opens these chats, and hides the others that it showed.
+    pub fn show(&self, agents: impl IntoIterator<Item = String>) {
+        let Some(orders) = self.directory.orders.upgrade() else {
+            return;
+        };
+        let (name, agents) = (self.name.clone(), agents.into_iter().collect::<Vec<_>>());
+        let act: ChatWork = Box::new(move |chats, around| chats.show(around, &name, agents));
+        let _ = orders.send(Order::WithChats(act));
+    }
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.show([]);
+    }
+}
+
 /// Something the user wants of a workspace. It counts until one of these is called.
 #[must_use = "tell it what the daemon said"]
 pub struct Intended {
@@ -495,9 +608,11 @@ struct Driver<N: Network> {
     connection: Connection,
     lists: Lists,
     directory: Directory,
+    chats: Chats,
     /// How many want the directory.
     wanting: usize,
     shown: watch::Sender<directory::Shown>,
+    shown_chats: watch::Sender<chats::Shown>,
     network: N,
     started: Instant,
     socket: Option<(SocketId, N::Socket)>,
@@ -524,12 +639,15 @@ impl<N: Network> Driver<N> {
             round_trip: None,
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
+        let (shown_chats, chats) = watch::channel(chats::Shown::default());
         let driver = Self {
             connection: Connection::new(settings),
             lists: Lists::default(),
             directory: Directory::default(),
+            chats: Chats::default(),
             wanting: 0,
             shown,
+            shown_chats,
             network,
             started: Instant::now(),
             socket: None,
@@ -548,6 +666,7 @@ impl<N: Network> Driver<N> {
             orders: sender,
             status: watched,
             directory,
+            chats,
         };
         (client, driver)
     }
@@ -564,7 +683,10 @@ impl<N: Network> Driver<N> {
     async fn run(mut self) {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
-            let wake = own.into_iter().chain(lists).min();
+            let wake = [own, lists, self.chats.wake_at()]
+                .into_iter()
+                .flatten()
+                .min();
             let sleep = async {
                 match wake {
                     Some(at) => {
@@ -586,8 +708,10 @@ impl<N: Network> Driver<N> {
                     let now = self.now();
                     if wake == own {
                         self.connection.tick(now);
-                    } else {
+                    } else if wake == lists {
                         self.lists.tick(now, &mut self.connection);
+                    } else {
+                        self.chats.tick(now);
                     }
                 }
             }
@@ -646,6 +770,14 @@ impl<N: Network> Driver<N> {
                 self.directory.set_wanted(now, &mut self.connection, wanted);
             }
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
+            Order::WithChats(act) => {
+                let mut around = Around {
+                    now,
+                    connection: &mut self.connection,
+                    directory: &mut self.directory,
+                };
+                act(&mut self.chats, &mut around);
+            }
         }
     }
 
@@ -663,10 +795,17 @@ impl<N: Network> Driver<N> {
         while let Some(effect) = self.connection.next_effect() {
             let now = self.now();
             let connection = &mut self.connection;
-            let Some(effect) = self
+            let effect = self
                 .lists
                 .hear(now, connection, effect)
-                .and_then(|effect| self.directory.hear(now, connection, effect))
+                .and_then(|effect| self.directory.hear(now, connection, effect));
+            let mut around = Around {
+                now,
+                connection,
+                directory: &mut self.directory,
+            };
+            self.chats.follow_directory(&mut around);
+            let Some(effect) = effect.and_then(|effect| self.chats.hear(&mut around, effect))
             else {
                 continue;
             };
@@ -724,7 +863,7 @@ impl<N: Network> Driver<N> {
                     self.subscribed.remove(&id);
                     self.tickets.retain(|_, one| *one != id);
                 }
-                // Only the lists and the directory care, and they heard it above.
+                // Only the lists, the directory and the chats care, and they heard it above.
                 Effect::Interrupted => {}
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
@@ -732,6 +871,10 @@ impl<N: Network> Driver<N> {
         self.publish();
         if self.directory.take_changed() {
             self.shown.send_replace(self.directory.shown().clone());
+        }
+        if self.chats.take_changed() {
+            self.shown_chats
+                .send_replace(self.chats.shown(&self.connection));
         }
     }
 

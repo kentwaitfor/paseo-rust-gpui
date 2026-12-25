@@ -11,19 +11,22 @@ mod turn;
 mod workspaces;
 
 pub use agents::{Agent, Agents, Placement};
+pub(crate) use turn::TurnNews;
 pub use turn::{OpenTurn, Turn};
 pub use workspaces::{Intent, IntentId, Workspaces};
 
+use std::collections::{HashMap, HashSet};
+
 use paseo_protocol::{
-    AgentUpdateMessagePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessagePage,
-    FetchAgentsRequestMessageScope, FetchAgentsRequestMessageSortItem,
-    FetchAgentsRequestMessageSortItemDirection, FetchAgentsRequestMessageSortItemKey,
-    FetchAgentsRequestMessageSubscribe, FetchAgentsRequestMessageSync,
-    FetchWorkspacesRequestMessage, FetchWorkspacesRequestMessagePage,
-    FetchWorkspacesRequestMessageSortItem, FetchWorkspacesRequestMessageSortItemDirection,
-    FetchWorkspacesRequestMessageSortItemKey, FetchWorkspacesRequestMessageSubscribe,
-    ProjectListRequestMessage, SessionEventSubscription, SessionEventsSetSubscriptionRequest,
-    SessionOutboundMessage,
+    AgentSnapshotPayload, AgentUpdateMessagePayload, FetchAgentsRequestMessage,
+    FetchAgentsRequestMessagePage, FetchAgentsRequestMessageScope,
+    FetchAgentsRequestMessageSortItem, FetchAgentsRequestMessageSortItemDirection,
+    FetchAgentsRequestMessageSortItemKey, FetchAgentsRequestMessageSubscribe,
+    FetchAgentsRequestMessageSync, FetchWorkspacesRequestMessage,
+    FetchWorkspacesRequestMessagePage, FetchWorkspacesRequestMessageSortItem,
+    FetchWorkspacesRequestMessageSortItemDirection, FetchWorkspacesRequestMessageSortItemKey,
+    FetchWorkspacesRequestMessageSubscribe, ProjectListRequestMessage, SessionEventSubscription,
+    SessionEventsSetSubscriptionRequest, SessionOutboundMessage,
 };
 
 use crate::connection::{Connection, Effect, QuestionId, State, SubscriptionId};
@@ -65,6 +68,13 @@ pub struct Directory {
     places: Places,
     wanted: bool,
     session: Option<Session>,
+    /// How often each agent came or went.
+    versions: HashMap<String, u64>,
+    /// The agents that went since somebody asked.
+    gone: HashSet<String>,
+    /// All agents were there once. Before that, a missing one says nothing.
+    had_agents: bool,
+    had_workspaces: bool,
 }
 
 /// Up to where each kind is known without a gap.
@@ -119,6 +129,68 @@ impl Directory {
     /// Whether anything is different since the last call.
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.has_changed)
+    }
+
+    /// Whether an agent or its workspace is archived, as far as that is known.
+    pub fn is_archived(&self, agent: &str) -> bool {
+        if !self.had_agents {
+            return false;
+        }
+        let Some(agent) = self.shown.agents.get(agent) else {
+            return true;
+        };
+        let workspace = agent.said.workspace_id.as_deref();
+        agent.said.archived_at.iter().flatten().next().is_some()
+            || self.had_workspaces
+                && workspace.is_some_and(|id| self.shown.workspaces.get(id).is_none())
+    }
+
+    pub(crate) fn turn(&self, agent: &str) -> Option<&Turn> {
+        self.shown.agents.get(agent).map(|agent| &agent.turn)
+    }
+
+    pub(crate) fn waits_for_permission(&self, agent: &str) -> bool {
+        let agent = self.shown.agents.get(agent);
+        agent.is_some_and(|agent| !agent.said.pending_permissions.is_empty())
+    }
+
+    pub(crate) fn hear_turn(&mut self, agent: &str, news: TurnNews) {
+        self.has_changed |= self.shown.agents.hear_turn(agent, news);
+    }
+
+    /// The agents that went since the last call.
+    pub(crate) fn take_gone(&mut self) -> HashSet<String> {
+        std::mem::take(&mut self.gone)
+    }
+
+    /// Changes whenever the agent comes or goes.
+    pub(crate) fn version(&self, agent: &str) -> u64 {
+        self.versions.get(agent).copied().unwrap_or_default()
+    }
+
+    /// Takes what came with a chat, unless the agent came or went since it had this version.
+    pub(crate) fn take_agent(&mut self, version: u64, said: &AgentSnapshotPayload) {
+        if self.version(&said.id) == version {
+            self.shown.agents.accept(said.clone(), None, false);
+            self.has_changed = true;
+        }
+    }
+
+    fn apply_agent(&mut self, update: AgentUpdateMessagePayload) {
+        let moved = match &update {
+            AgentUpdateMessagePayload::Remove(gone) => {
+                self.gone.insert(gone.agent_id.clone());
+                Some(&gone.agent_id)
+            }
+            AgentUpdateMessagePayload::Upsert(update) => {
+                let id = &update.agent.id;
+                self.shown.agents.get(id).is_none().then_some(id)
+            }
+        };
+        if let Some(id) = moved {
+            *self.versions.entry(id.clone()).or_default() += 1;
+        }
+        self.shown.agents.apply(update);
     }
 
     pub fn set_wanted(&mut self, now: Moment, connection: &mut Connection, wanted: bool) {
@@ -352,7 +424,7 @@ impl Directory {
             connection.forget(question);
         }
         for update in session.agents.into_iter().flat_map(|one| one.refresh.held) {
-            self.shown.agents.apply(update);
+            self.apply_agent(update);
         }
         for change in session
             .workspaces
@@ -390,9 +462,19 @@ impl Directory {
             return;
         }
         if let Some(running) = session.agents.take() {
+            let ids = |agents: &Agents| -> HashSet<String> {
+                agents.iter().map(|agent| agent.said.id.clone()).collect()
+            };
+            let before = ids(&self.shown.agents);
             running
                 .refresh
                 .finish(&mut self.shown.agents, &mut self.places.agents);
+            let after = ids(&self.shown.agents);
+            for id in before.symmetric_difference(&after) {
+                *self.versions.entry(id.clone()).or_default() += 1;
+            }
+            self.gone.extend(before.difference(&after).cloned());
+            self.had_agents = true;
             session.finished_one();
             self.shown.agents_progress = Progress::Ready;
             self.has_changed = true;
@@ -448,6 +530,7 @@ impl Directory {
             running
                 .refresh
                 .finish(&mut self.shown.workspaces, &mut self.places);
+            self.had_workspaces = true;
             session.finished_one();
             self.shown.workspaces_progress = Progress::Ready;
             self.has_changed = true;
@@ -460,7 +543,7 @@ impl Directory {
         {
             session.has_failed = true;
             for update in running.refresh.held {
-                self.shown.agents.apply(update);
+                self.apply_agent(update);
             }
             self.shown.agents_progress = Progress::Failed(failure);
             self.has_changed = true;
@@ -508,7 +591,7 @@ impl Directory {
         if session.is_complete {
             advance(&mut self.places.agents, Place::of_agent(&update));
         }
-        self.shown.agents.apply(update);
+        self.apply_agent(update);
         self.has_changed = true;
     }
 
