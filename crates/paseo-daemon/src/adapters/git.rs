@@ -9,7 +9,9 @@ mod branches;
 mod command;
 mod commits;
 pub mod diffs;
+mod merging;
 mod report;
+mod sending;
 mod worktrees;
 
 pub use branches::{
@@ -18,7 +20,9 @@ pub use branches::{
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
+pub use merging::{Merge, merge_from, merge_into};
 pub use report::{Report, Unreadable, report};
+pub use sending::{pull, send};
 pub use worktrees::worktrees;
 
 /// Runs a command that only reads. `None` if it fails.

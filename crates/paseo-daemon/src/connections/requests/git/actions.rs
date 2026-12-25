@@ -39,8 +39,12 @@ pub async fn act<T: Send + 'static>(
 
 pub fn describe(error: &NotDone) -> WireError {
     let mut described = unknown(error);
-    if matches!(error, NotDone::NoRepository(_)) {
-        described.code = Code::NOTGITREPO;
+    match error {
+        NotDone::NoRepository(_) => described.code = Code::NOTGITREPO,
+        NotDone::ConflictInBase(..) | NotDone::ConflictHere(..) => {
+            described.code = Code::MERGECONFLICT;
+        }
+        _ => {}
     }
     described
 }

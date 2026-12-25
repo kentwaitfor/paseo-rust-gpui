@@ -21,6 +21,7 @@ use paseo_protocol::{
 mod actions;
 mod branches;
 mod diffs;
+mod merges;
 
 use super::Reply;
 use crate::adapters::git::{self, Report};
@@ -58,7 +59,12 @@ pub async fn answer(
                 diffs::of_checkout(daemon, *request).await,
             ))
         }
-        other => return branches::answer(daemon, other).await,
+        other => {
+            return match branches::answer(daemon, other).await {
+                Err(other) => merges::answer(daemon, other).await,
+                answered => answered,
+            };
+        }
     };
     Ok(answer.into())
 }

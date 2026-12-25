@@ -1,0 +1,128 @@
+//! Requests that bring commits from one branch to another.
+
+use std::sync::Arc;
+
+use paseo_protocol::{
+    CheckoutDiffGetResponsePayloadError as WireError, CheckoutMergeFromBaseRequest,
+    CheckoutMergeFromBaseResponse, CheckoutMergeFromBaseResponsePayload, CheckoutMergeRequest,
+    CheckoutMergeRequestStrategy, CheckoutMergeResponse, CheckoutMergeResponsePayload,
+    CheckoutPullRequest, CheckoutPullResponse, CheckoutPullResponsePayload, CheckoutPushRequest,
+    CheckoutPushResponse, CheckoutPushResponsePayload, SessionInboundMessage as Request,
+    SessionOutboundMessage as Answer,
+};
+
+use super::actions::act;
+use super::{Reply, unknown};
+use crate::adapters::git::{self, Merge, NotDone};
+use crate::connections::Daemon;
+
+/// Gives the request back if it is about something else.
+pub async fn answer(daemon: &Arc<Daemon>, request: Request) -> Result<Reply, Request> {
+    let answer = match request {
+        Request::CheckoutMergeRequest(request) => {
+            Answer::CheckoutMergeResponse(Box::new(merge_into(daemon, *request).await))
+        }
+        Request::CheckoutMergeFromBaseRequest(request) => {
+            Answer::CheckoutMergeFromBaseResponse(Box::new(merge_from(daemon, *request).await))
+        }
+        Request::CheckoutPullRequest(request) => {
+            Answer::CheckoutPullResponse(Box::new(pull(daemon, *request).await))
+        }
+        Request::CheckoutPushRequest(request) => {
+            Answer::CheckoutPushResponse(Box::new(send(daemon, *request).await))
+        }
+        other => return Err(other),
+    };
+    Ok(answer.into())
+}
+
+async fn pull(daemon: &Arc<Daemon>, request: CheckoutPullRequest) -> CheckoutPullResponse {
+    let folder = request.cwd.clone();
+    let work = async move { git::pull(&folder).await };
+    let error = act(daemon, &request.cwd, work).await.err();
+    CheckoutPullResponse {
+        r#type: Default::default(),
+        payload: CheckoutPullResponsePayload {
+            cwd: request.cwd,
+            success: error.is_none(),
+            error,
+            request_id: request.request_id,
+        },
+    }
+}
+
+async fn send(daemon: &Arc<Daemon>, request: CheckoutPushRequest) -> CheckoutPushResponse {
+    let folder = request.cwd.clone();
+    let work = async move { git::send(&folder).await };
+    let error = act(daemon, &request.cwd, work).await.err();
+    CheckoutPushResponse {
+        r#type: Default::default(),
+        payload: CheckoutPushResponsePayload {
+            cwd: request.cwd,
+            success: error.is_none(),
+            error,
+            request_id: request.request_id,
+        },
+    }
+}
+
+async fn merge_from(
+    daemon: &Arc<Daemon>,
+    request: CheckoutMergeFromBaseRequest,
+) -> CheckoutMergeFromBaseResponse {
+    let folder = request.cwd.clone();
+    let base = request.base_ref;
+    let only_clean = request.require_clean_target != Some(false);
+    let work = async move { git::merge_from(&folder, base.as_deref(), only_clean).await };
+    let error = act(daemon, &request.cwd, work).await.err();
+    CheckoutMergeFromBaseResponse {
+        r#type: Default::default(),
+        payload: CheckoutMergeFromBaseResponsePayload {
+            cwd: request.cwd,
+            success: error.is_none(),
+            error,
+            request_id: request.request_id,
+        },
+    }
+}
+
+async fn merge_into(daemon: &Arc<Daemon>, request: CheckoutMergeRequest) -> CheckoutMergeResponse {
+    let error = try_merge_into(daemon, &request).await.err();
+    CheckoutMergeResponse {
+        r#type: Default::default(),
+        payload: CheckoutMergeResponsePayload {
+            cwd: request.cwd,
+            success: error.is_none(),
+            error,
+            request_id: request.request_id,
+        },
+    }
+}
+
+async fn try_merge_into(
+    daemon: &Arc<Daemon>,
+    request: &CheckoutMergeRequest,
+) -> Result<(), WireError> {
+    let folder = request.cwd.clone();
+    let state = daemon.workspaces.repository(&folder).await;
+    let state = state.map_err(|error| unknown(&error))?;
+    let state = state.ok_or_else(|| unknown(&NotDone::NoRepository(folder.clone())))?;
+    if request.require_clean_target == Some(true) && state.dirty {
+        return Err(unknown(&NotDone::Dirty));
+    }
+    let base = state.base.map(|base| base.branch);
+    let base = request.base_ref.clone().or(base);
+    let base = base.filter(|base| !base.is_empty());
+    let base = base.ok_or_else(|| unknown(&"Base branch is required for merge"))?;
+    let base = base.strip_prefix("origin/").unwrap_or(&base).to_owned();
+    let how = match request.strategy {
+        Some(CheckoutMergeRequestStrategy::Squash) => Merge::Squashed,
+        _ => Merge::Whole,
+    };
+    let work = async move { git::merge_into(&folder, &base, how).await };
+    let place = act(daemon, &request.cwd, work).await?;
+    if place != request.cwd {
+        daemon.workspaces.read_again(&place).await;
+    }
+    Ok(())
+}

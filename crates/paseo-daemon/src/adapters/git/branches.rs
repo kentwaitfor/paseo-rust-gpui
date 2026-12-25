@@ -1,9 +1,10 @@
 //! The branches and the stashes of a repository.
 
 use futures_util::future::join_all;
-use paseo_core::git::{NewName, Search, Stash, Suggestion, plain_name};
+use paseo_core::git::{NewName, Refusal, Search, Stash, Suggestion, plain_name};
 
 use super::command::{Call, Failure, run};
+use super::diffs::Unread;
 use super::report::{distance, report};
 use super::{Places, branch, git};
 
@@ -24,6 +25,25 @@ pub enum NotDone {
     NotSaved,
     #[error("Unable to inspect git status for {folder}: {reason}")]
     Unreadable { folder: String, reason: String },
+    /// What was to be done is named here.
+    #[error("Unable to determine current branch for {0}")]
+    NoCurrentBranch(&'static str),
+    #[error("Working directory has uncommitted changes.")]
+    Dirty,
+    #[error("Unable to determine base branch for merge")]
+    NoBase,
+    #[error("No local merge target is recorded for base ref {0}")]
+    NoTarget(String),
+    #[error("Cannot merge a branch into itself")]
+    IntoItself,
+    #[error("Merge conflict while merging {0} into {1}")]
+    ConflictInBase(String, String),
+    #[error("Merge conflict while merging {0} into {1}. Please merge manually.")]
+    ConflictHere(String, String),
+    #[error("{0}")]
+    NotSent(Refusal),
+    #[error(transparent)]
+    NotCompared(#[from] Unread),
     #[error(transparent)]
     Git(#[from] Failure),
 }
@@ -77,7 +97,7 @@ async fn check_name(folder: &str, name: &str) -> Result<(), NotDone> {
     }
 }
 
-async fn need_repository(folder: &str) -> Result<(), NotDone> {
+pub(super) async fn need_repository(folder: &str) -> Result<(), NotDone> {
     let there = git(folder, &["rev-parse", "--git-dir"]).await;
     let missing = || NotDone::NoRepository(folder.to_owned());
     there.map(drop).ok_or_else(missing)

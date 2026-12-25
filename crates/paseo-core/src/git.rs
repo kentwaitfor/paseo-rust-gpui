@@ -18,7 +18,7 @@ pub use commits::{Change, ChangedFile, Commit, History, OF_BASE};
 pub use config::Config;
 pub use patch::{Hunk, Line, LineKind, Side, Span, path_of, sections};
 pub use push::{Place, Push, Refusal, pull_remote, push};
-pub use refs::{Base, BaseBranch, Compared, From, Named, Refs};
+pub use refs::{Base, BaseBranch, Compared, From, Named, Refs, Update};
 pub use stashes::{Maker, Stash};
 pub use status::{Status, Tracking, Upstream};
 pub use worktrees::Worktree;
