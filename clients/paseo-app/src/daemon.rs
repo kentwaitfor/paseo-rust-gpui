@@ -1,6 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
 use std::cell::{OnceCell, RefCell};
+use std::pin::Pin;
 use std::rc::Rc;
 
 use gpui::{App, AsyncWindowContext, Entity, Task, WeakEntity, Window};
@@ -9,13 +10,15 @@ use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{ClientId, Introduction};
-use paseo_client::prompts::{Draft, When};
-use paseo_network::{Client, News, Queue, Shows, Viewer};
+use paseo_client::prompts::{Draft, Switch, When};
+use paseo_network::{Client, Delivered, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
     ClearAgentAttentionMessageAgentId, SessionInboundMessage, WSClientType,
 };
-use paseo_screens::{Answer, Daemon, Screens, Told, Withdrawn};
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, Screens, Setup, Switched, Told, Withdrawn,
+};
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Storage;
 
@@ -187,21 +190,45 @@ impl Daemon for Shared {
             .detach();
     }
 
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         let draft = Draft {
             text,
+            switch,
             ..Draft::default()
         };
+        let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
-                When::Now(if_working) => {
-                    let sent = client.send_prompt(&agent, draft, if_working).await;
-                    sent.map(drop)
+                When::Now(if_working) => client.send_prompt(&agent, draft, if_working).await,
+                When::Later => {
+                    let queued = client.queue_prompt(&agent, draft).await;
+                    queued.map(|()| Delivered {
+                        waits: true,
+                        agent: None,
+                    })
                 }
-                When::Later => client.queue_prompt(&agent, draft).await,
             };
-            sent.map_err(|undelivered| undelivered.failure)
+            let (result, switched) = match sent {
+                Ok(sent) if sent.waits => (Ok(()), Switched::Later),
+                Ok(sent) => {
+                    let provider = sent.agent.map(|agent| agent.provider).or(wanted);
+                    (Ok(()), provider.map_or(Switched::No, Switched::To))
+                }
+                Err(undelivered) => {
+                    let agent = undelivered.agent;
+                    let provider = agent.map(|agent| agent.provider);
+                    let switched = provider.map_or(Switched::No, Switched::To);
+                    (Err(undelivered.failure), switched)
+                }
+            };
+            Delivery { result, switched }
         })
     }
 
@@ -231,7 +258,10 @@ impl Daemon for Shared {
                 return Ok(Withdrawn::Busy);
             };
             Ok(match result? {
-                Ok(item) => Withdrawn::Text(item.text),
+                Ok(item) => Withdrawn::Message {
+                    text: item.text,
+                    switch: item.provider_switch,
+                },
                 Err(_) => Withdrawn::TooLate,
             })
         })
@@ -264,6 +294,17 @@ impl Daemon for Shared {
         Box::pin(async move { client.retry_provider(&folder, provider).await })
     }
 
+    fn options(&self, setup: Setup) -> Answer<Available> {
+        let client = self.client.clone();
+        Box::pin(async move {
+            let said = client.provider_controls(setup).await?;
+            Ok(Available {
+                controls: said.controls.unwrap_or_default(),
+                options: said.options.into_iter().flatten().collect(),
+            })
+        })
+    }
+
     fn retry_queue(&self, agent: &str) {
         if let Some(queue) = self.queue(agent) {
             queue.retry();
@@ -285,6 +326,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         is_connected: status.state == State::Connected,
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
+        switches_providers: can("providerSwitching"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         directory,

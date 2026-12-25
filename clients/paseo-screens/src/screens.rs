@@ -1,6 +1,6 @@
 //! The list of workspaces with the open one beside it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, AnyView, App, Context, Entity, Subscription, WeakEntity, Window, div};
 use jiff::Zoned;
 use paseo_chat::approval;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, Provider};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
 use paseo_client::providers::Catalog;
@@ -48,6 +48,8 @@ pub struct Screens {
     pub(crate) boxes: Boxes,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
+    /// What they are called, by the same folders.
+    pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     attention: Attention,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -101,6 +103,7 @@ impl Screens {
                 chats: BTreeMap::new(),
                 boxes: Boxes::new(&*storage(cx)),
                 providers: BTreeMap::new(),
+                labels: BTreeMap::new(),
                 attention: Attention::default(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
@@ -251,14 +254,16 @@ impl Screens {
             Some((agent.said.id.clone(), title))
         });
         let asked = agent.map_or(&[][..], |agent| &agent.said.pending_permissions);
+        let folder = agent.map(|agent| agent.said.cwd.clone());
+        let labels = folder.as_ref().and_then(|folder| self.labels.get(folder));
         Feed {
             activity: Activity::of(agent, Some(&open)).in_chat(Some(&open)),
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
             known: Arc::new(Known {
-                folder: agent.map(|agent| agent.said.cwd.clone()),
+                providers: labels.cloned().unwrap_or_default(),
+                folder,
                 agents: agents.collect(),
-                ..Known::default()
             }),
             open,
         }
@@ -266,7 +271,7 @@ impl Screens {
 
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
     /// comes back to them.
-    fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
