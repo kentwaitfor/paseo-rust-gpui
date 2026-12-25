@@ -119,6 +119,10 @@ impl Provider for Equipped {
         self.provider.program()
     }
 
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        self.provider.is_there()
+    }
+
     fn open(&self, mut opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
         Box::pin(async move {
             let key = self.equip(&mut opening);
