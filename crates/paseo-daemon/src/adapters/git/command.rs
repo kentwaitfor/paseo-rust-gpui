@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use super::notes::UnreadNote;
+use super::turns::turn;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -195,6 +196,8 @@ impl<'a> Call<'a> {
     }
 
     pub async fn run(self) -> Result<Printed, Failure> {
+        // The time only counts from when the command starts.
+        let _turn = turn().await;
         let done = tokio::time::timeout(self.limit, self.read()).await;
         done.unwrap_or_else(|_| {
             Err(Failure::TookTooLong {
