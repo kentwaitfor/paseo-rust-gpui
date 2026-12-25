@@ -1,7 +1,7 @@
 //! What somebody notices of a page of changes. `preparation.rs` compares all its places with the original's.
 
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paseo_content::changes::Kind;
 use paseo_content::diff::{
@@ -21,7 +21,7 @@ impl Ruler for Even {
     }
 }
 
-fn file(path: &str, lines: &[(Kind, &str)]) -> Rc<File> {
+fn file(path: &str, lines: &[(Kind, &str)]) -> Arc<File> {
     let span = Span { start: 1, count: 1 };
     let line = |(kind, text): &(Kind, &str)| Line {
         kind: *kind,
@@ -33,8 +33,9 @@ fn file(path: &str, lines: &[(Kind, &str)]) -> Rc<File> {
         new: span,
         lines: lines.iter().map(line).collect(),
     };
-    Rc::new(File {
+    Arc::new(File {
         path: path.to_owned(),
+        old_path: None,
         change: Change::Modified,
         additions: 0,
         deletions: 0,
@@ -42,7 +43,7 @@ fn file(path: &str, lines: &[(Kind, &str)]) -> Rc<File> {
     })
 }
 
-fn files() -> [Rc<File>; 2] {
+fn files() -> [Arc<File>; 2] {
     let context = (Kind::Context, "same");
     let changed = [
         (Kind::Header, "@@ -1 +1 @@"),

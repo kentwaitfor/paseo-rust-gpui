@@ -18,7 +18,7 @@ pub use finding::Finder;
 pub use grouping::{Grouping, WINDOW};
 pub use handing_over::{Handover, Summary, hand_over};
 pub use history::{
-    Appended, Entry, History, Metric, Page, Part, Range, Retired, Retirement, epoch_for,
+    Appended, Entry, History, Metric, Page, Part, Places, Range, Retired, Retirement, epoch_for,
 };
 pub use reload::Difference;
 pub use retelling::{End, activity, items_until, retell};
