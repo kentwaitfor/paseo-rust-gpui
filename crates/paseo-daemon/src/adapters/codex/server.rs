@@ -101,6 +101,11 @@ impl Server {
         self.0.send(&json!({ "id": id, "error": error }))
     }
 
+    /// See [`Program::is_asked`].
+    pub fn is_asked(&self) -> bool {
+        self.0.is_asked()
+    }
+
     /// See [`Program::has_ended`].
     pub fn has_ended(&self) -> bool {
         self.0.has_ended()

@@ -70,6 +70,7 @@ impl Found {
             is_draft: self.is_draft,
             base: self.base_ref_name,
             head,
+            commit: self.head_ref_oid.filter(|id| !id.is_empty()),
             mergeable: match self.mergeable.as_deref() {
                 Some("MERGEABLE") => Mergeable::Yes,
                 Some("CONFLICTING") => Mergeable::Conflicts,
@@ -87,7 +88,6 @@ impl Found {
         };
         Some(Candidate {
             pull_request,
-            commit: self.head_ref_oid.filter(|id| !id.is_empty()),
             owner: self
                 .head_repository_owner
                 .and_then(|owner| owner.login)

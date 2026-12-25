@@ -31,6 +31,8 @@ mod browser;
 mod indexed;
 #[cfg(not(target_family = "wasm"))]
 mod native;
+#[cfg(target_family = "wasm")]
+mod pictures;
 
 pub use archiving::Archiving;
 pub use background_work::FollowedBackgroundWork;
@@ -42,6 +44,8 @@ pub use client::{
 pub use files::{FileNews, OpenFile, WritesHeld};
 pub use folders::WorkspaceFolders;
 pub use labels::{LookAgain, WorkspaceLabels};
+#[cfg(target_family = "wasm")]
+pub use pictures::Pictures;
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
 pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};

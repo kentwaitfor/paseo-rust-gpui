@@ -16,16 +16,17 @@ use super::face::Fonts;
 use super::page::{Area, Page};
 use super::paint::Painter;
 use super::picture::Pictures;
-use super::rows::{Layout, Rows};
+use super::rows::{Layout, Rows, Wrapped};
 use super::selection::{Place, Seen, Selection};
 use super::style::{Choices, Density, Style};
 use crate::theme::ActiveTheme;
 
-/// Shows lines that don't wrap. It is as wide as the widest one, or as the room that it has, and leaves scrolling to
-/// what it is in. Only the lines in sight are drawn, so there can be many.
+/// Shows lines that don't wrap, except after [`Listing::wrapped`]. It is as wide as the widest one, or as the room that
+/// it has, and leaves scrolling to what it is in. Only the lines in sight are drawn, so there can be many.
 pub struct Listing {
     rows: Rc<Rows>,
     choices: Choices,
+    wrapped: Option<Wrapped>,
     layout: Option<Rc<Layout>>,
     place: Place,
     selection: Option<(Entity<Selection>, Subscription)>,
@@ -36,6 +37,7 @@ impl Listing {
         Self {
             rows: Rc::new(rows),
             choices,
+            wrapped: None,
             layout: None,
             place: Place::default(),
             selection: None,
@@ -67,6 +69,21 @@ impl Listing {
         }
     }
 
+    /// Its lines go on in the next one where the room ends, and look like this.
+    #[must_use]
+    pub const fn wrapped(mut self, wrapped: Wrapped) -> Self {
+        self.wrapped = Some(wrapped);
+        self
+    }
+
+    /// As [`Self::wrapped`], later. It changes nothing if the lines don't wrap.
+    pub fn set_wrapped(&mut self, wrapped: Wrapped, cx: &mut Context<Self>) {
+        if self.wrapped.is_some_and(|before| before != wrapped) {
+            self.wrapped = Some(wrapped);
+            cx.notify();
+        }
+    }
+
     /// Lets people select in it, together with the other texts of the selection.
     #[must_use]
     pub fn selected_in(
@@ -92,15 +109,17 @@ impl Listing {
         Style::new(cx.theme(), self.choices.clone(), Density::default())
     }
 
-    fn laid(&mut self, style: &Style, window: &Window) -> Rc<Layout> {
+    /// `room` is how wide it can be, which matters only if its lines wrap.
+    fn laid(&mut self, style: &Style, room: Pixels, window: &Window) -> Rc<Layout> {
+        let wrapped = self.wrapped.map(|wrapped| (wrapped, room.into()));
         let scale = window.scale_factor();
         if let Some(layout) = &self.layout
-            && layout.is_for(&self.rows, style, scale)
+            && layout.is_for(&self.rows, style, wrapped, scale)
         {
             return layout.clone();
         }
         let layout = with_fonts(style, window, |fonts| {
-            Layout::new(self.rows.clone(), style, fonts)
+            Layout::new(self.rows.clone(), style, wrapped, fonts)
         });
         self.layout.insert(Rc::new(layout)).clone()
     }
@@ -152,19 +171,30 @@ impl Element for Lines {
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         window: &mut Window,
-        cx: &mut App,
+        _: &mut App,
     ) -> (LayoutId, ()) {
-        let layout = self
-            .listing
-            .update(cx, |listing, _| listing.laid(&self.style, window));
+        let (listing, style) = (self.listing.clone(), self.style.clone());
         let id = window.request_measured_layout(
             LayoutStyle::default(),
-            move |known, available, _, _| {
+            move |known, available, window, cx| {
                 let room = match available.width {
                     AvailableSpace::Definite(room) => room,
                     AvailableSpace::MinContent | AvailableSpace::MaxContent => px(0.),
                 };
-                let width = known.width.unwrap_or(px(layout.width).max(room));
+                let (layout, wraps) = listing.update(cx, |listing, _| {
+                    // Without a known width, each line is as long as it is.
+                    let most = known.width.unwrap_or(room);
+                    let most = if most > px(0.) { most } else { Pixels::MAX };
+                    (
+                        listing.laid(&style, most, window),
+                        listing.wrapped.is_some(),
+                    )
+                });
+                let width = if wraps && room > px(0.) {
+                    known.width.unwrap_or(room)
+                } else {
+                    known.width.unwrap_or(px(layout.width).max(room))
+                };
                 size(width, px(layout.height()))
             },
         );
@@ -180,9 +210,9 @@ impl Element for Lines {
         window: &mut Window,
         cx: &mut App,
     ) -> Laid {
-        let layout = self
-            .listing
-            .update(cx, |listing, _| listing.laid(&self.style, window));
+        let layout = self.listing.update(cx, |listing, _| {
+            listing.laid(&self.style, bounds.size.width, window)
+        });
         let visible = bounds.intersect(&window.content_mask().bounds);
         let height = |y: Pixels| f32::from(y - bounds.top());
         let seen = height(visible.top())..height(visible.bottom());
@@ -253,7 +283,9 @@ impl Listing {
     /// left, top, width and height.
     pub fn places(&mut self, window: &Window, cx: &App) -> ([f32; 2], Vec<(String, [f32; 4])>) {
         let style = self.style(cx);
-        let layout = self.laid(&style, window);
+        let room = self.layout.as_ref();
+        let room = room.map_or(Pixels::MAX, |layout| px(layout.room()));
+        let layout = self.laid(&style, room, window);
         let page = with_fonts(&style, window, |fonts| {
             layout.page(0. ..f32::MAX, layout.width, fonts)
         });

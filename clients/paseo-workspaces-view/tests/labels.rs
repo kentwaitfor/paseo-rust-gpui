@@ -96,7 +96,7 @@ impl Labels {
 
     fn is_chosen(&mut self, name: &str) -> bool {
         let heard = self.driver.heard(&row(name)).expect(name);
-        heard.toggled.expect("it can be chosen") == "True"
+        heard.is_on.expect("it can be chosen")
     }
 
     fn problem(&mut self) -> Option<String> {

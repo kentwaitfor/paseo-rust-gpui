@@ -368,6 +368,11 @@ impl Shell {
         self.front.is_some()
     }
 
+    /// Whether the sidebar or the explorer lies over the main area, or is on its way there.
+    pub fn is_covered(&self) -> bool {
+        self.slide.goal() != Overlay::None
+    }
+
     pub fn room(&self, window: &Window) -> Room {
         let viewport = viewport(window);
         let layout = arrange(&viewport, &self.intent);

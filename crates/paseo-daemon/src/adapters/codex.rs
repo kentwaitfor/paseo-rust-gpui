@@ -889,6 +889,23 @@ impl Handle for Talk {
         Box::pin(self.background.stop(&self.server, id))
     }
 
+    fn can_stop(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async {
+            if self.server.has_ended() {
+                return Ok(true);
+            }
+            let is_used = || {
+                let conversation = lock(&self.conversation);
+                conversation.has_turn() || !conversation.waiting().is_empty()
+            };
+            if is_used() || self.server.is_asked() {
+                return Ok(false);
+            }
+            let rests = background::rests(&self.server, &self.thread()).await?;
+            Ok(rests && !is_used() && !self.server.is_asked())
+        })
+    }
+
     fn is_over(&self) -> bool {
         self.server.has_ended()
     }

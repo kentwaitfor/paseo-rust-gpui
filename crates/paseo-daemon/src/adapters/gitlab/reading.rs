@@ -156,6 +156,7 @@ impl MergeRequest {
             is_draft: self.draft.or(self.work_in_progress).unwrap_or(false),
             base: self.target_branch,
             head: self.source_branch,
+            commit: self.sha,
             repository,
             mergeable: facts.mergeable(),
             checks: pipeline.map(Pipeline::checks).unwrap_or_default(),

@@ -39,7 +39,7 @@ impl App {
             let is_picked = |id: &&str| {
                 let heard = self.driver.heard(&row(id)).unwrap();
                 assert_eq!(heard.role, "CheckBox");
-                heard.toggled.as_deref() == Some("True")
+                heard.is_on == Some(true)
             };
             ALL.into_iter().filter(is_picked).collect()
         })
