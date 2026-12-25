@@ -1,8 +1,8 @@
 # Paseo's browser tests
 
 These are Paseo 0.22.4's own Playwright tests of its web app, run against another daemon. The tests come from Paseo's
-source and are not copied here. Two lines of the helper that starts a daemon for each test are changed, so that the
-daemon can come from outside. `prepare.ts` shows them.
+source and are not copied here. The helper that starts a daemon for each test is changed in three places, so that the
+daemon can come from outside and real providers are off. `prepare.ts` shows them.
 
 ## Run
 
@@ -36,6 +36,7 @@ you trust a failure, run its file alone.
 
 - Each daemon gets folders and a port of its own, all temporary. Your own Paseo is not touched.
 - The `PATH` has `node`, `npm`, `npx` and the system's folders. Unless `claude` or `codex` are in one of those, no test can use them.
+- Every real provider is off, unless a test sets it up itself. Paseo's own `mock` provider does the work.
 - On a Mac, everything runs in [`sandbox.mjs`](../daemon-tests/sandbox.mjs): it reaches nothing but localhost, and not your own
   Paseo or provider sign-ins. On Linux there is no sandbox, so do not run the tests where such sign-ins are.
 

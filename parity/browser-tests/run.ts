@@ -22,6 +22,9 @@ const USAGE = `Usage: npm test -- [--phase <number>] [--daemon <program>] [--ori
   --workers <number>   how many test files run at a time. 3 if nothing is said
   name                 run only these files, whatever their phase: composer-focus`;
 
+/** The providers that would start a real program, or fetch one with `npx`. */
+const REAL_PROVIDERS = ["claude", "codex", "copilot", "opencode", "pi", "omp", "antigravity", "mistral-vibe", "muse"];
+
 interface Run {
   paseo: string;
   workers: string;
@@ -61,6 +64,7 @@ async function run(name: string, daemon: string[], { paseo, workers, names, fold
       E2E_WEB_DIST_DIR: "packages/app/dist",
       E2E_WORKERS: workers,
       SUITE_DAEMON: JSON.stringify(daemon),
+      SUITE_PROVIDERS_OFF: REAL_PROVIDERS.join(","),
       SUITE_CLI: path.join(INSTALLED, "cli", "dist", "index.js"),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: "test",
