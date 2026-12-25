@@ -16,10 +16,11 @@ use paseo_protocol::{
 use paseo_screen::Palette;
 use paseo_terminals::Id;
 
-use super::{Reply, not_done};
+use super::{Reply, failed, not_done};
 use crate::connections::outbox::{NoSlot, Outbox};
 use crate::connections::terminal_streams::{Received, Slot, show, size};
 use crate::connections::{Daemon, lists};
+use crate::terminal_worker::Newer;
 use crate::terminals::{Intent, Shown, Wish};
 
 /// The longest title, in UTF-16 units.
@@ -47,9 +48,14 @@ pub async fn answer(
                 outbox.log(&format!("Error: {NOT_WHOLE}")).await;
                 return Ok(Reply::Nothing);
             }
+            if let Some(newer) = daemon.terminals.newer() {
+                return Ok(held(text, newer));
+            }
             lists::terminals_once(daemon, *request).await
         }
-        Request::CreateTerminalRequest(request) => create(daemon, *request, outbox).await,
+        Request::CreateTerminalRequest(request) => {
+            return Ok(create(daemon, *request, text, outbox).await);
+        }
         Request::SubscribeTerminalRequest(request) => {
             subscribe(daemon, *request, outbox).await;
             return Ok(Reply::Nothing);
@@ -66,31 +72,40 @@ pub async fn answer(
             input(daemon, *request, outbox);
             return Ok(Reply::Nothing);
         }
-        Request::TerminalRenameRequest(request) => rename(daemon, *request),
+        Request::TerminalRenameRequest(request) => rename(daemon, *request).await,
         Request::KillTerminalRequest(request) => {
             let id = Id::new(&request.terminal_id);
-            daemon.terminals.end(&id, &outbox.session.id).await;
+            let ended = daemon.terminals.end(&id, &outbox.session.id).await;
+            if let Err(error) = &ended {
+                tracing::error!(%error, terminal = %id, "cannot end a terminal");
+            }
             let response = KillTerminalResponse {
                 r#type: Default::default(),
                 payload: KillTerminalResponsePayload {
                     terminal_id: request.terminal_id,
-                    success: true,
+                    success: ended.is_ok(),
                     request_id: request.request_id,
                 },
             };
             SessionOutboundMessage::KillTerminalResponse(Box::new(response))
         }
-        Request::CaptureTerminalRequest(request) => capture(daemon, *request),
+        Request::CaptureTerminalRequest(request) => capture(daemon, *request).await,
         other => return Err(other),
     };
     Ok(answer.into())
 }
 
+/// The client has to know that there are terminals, and why it does not see them.
+fn held(text: &str, by: &Newer) -> Reply {
+    failed(text, Newer::CODE, by.to_string()).into()
+}
+
 async fn create(
     daemon: &Daemon,
     request: CreateTerminalRequest,
+    text: &str,
     outbox: &Outbox,
-) -> SessionOutboundMessage {
+) -> Reply {
     let request_id = request.request_id.clone();
     let (terminal, error) = match open(daemon, request, outbox).await {
         Ok(Shown { opened, title, .. }) => {
@@ -106,7 +121,8 @@ async fn create(
             };
             (Some(terminal), None)
         }
-        Err(error) => (None, Some(error)),
+        Err(NotOpened::Newer(newer)) => return held(text, &newer),
+        Err(NotOpened::Because(error)) => (None, Some(error)),
     };
     let response = CreateTerminalResponse {
         r#type: Default::default(),
@@ -116,18 +132,35 @@ async fn create(
             request_id,
         },
     };
-    SessionOutboundMessage::CreateTerminalResponse(Box::new(response))
+    SessionOutboundMessage::CreateTerminalResponse(Box::new(response)).into()
+}
+
+enum NotOpened {
+    Newer(Newer),
+    Because(String),
+}
+
+impl From<String> for NotOpened {
+    fn from(why: String) -> Self {
+        Self::Because(why)
+    }
+}
+
+impl From<&str> for NotOpened {
+    fn from(why: &str) -> Self {
+        Self::Because(why.into())
+    }
 }
 
 async fn open(
     daemon: &Daemon,
     request: CreateTerminalRequest,
     outbox: &Outbox,
-) -> Result<Shown, String> {
+) -> Result<Shown, NotOpened> {
     if let Some(agent) = request.agent_id.filter(|agent| !agent.is_empty()) {
-        return Err(format!(
-            "Agent-backed terminals are no longer supported for agent {agent}"
-        ));
+        return Err(
+            format!("Agent-backed terminals are no longer supported for agent {agent}").into(),
+        );
     }
     let places = daemon.workspaces.places().await;
     let workspace = match request.workspace_id {
@@ -142,9 +175,10 @@ async fn open(
         return Err("workspaceId is required".into());
     }
     if !places.has(&workspace) {
-        return Err(format!(
-            "Workspace {workspace} is not active or does not exist"
-        ));
+        return Err(format!("Workspace {workspace} is not active or does not exist").into());
+    }
+    if let Some(newer) = daemon.terminals.newer() {
+        return Err(NotOpened::Newer(newer.clone()));
     }
     if !request.cwd.starts_with('/') {
         return Err(NOT_WHOLE.into());
@@ -154,6 +188,8 @@ async fn open(
         cwd: request.cwd,
         workspace,
         name: request.name,
+        title: None,
+        environment: Default::default(),
         command: command.map(|command| (command, request.args.unwrap_or_default())),
         palette: request.default_colors.as_ref().map(palette),
         size: request
@@ -163,7 +199,7 @@ async fn open(
     let opened = daemon.terminals.open(wish, outbox.id).await;
     opened.map_err(|error| {
         tracing::error!(%error, "cannot open a terminal");
-        error.to_string()
+        error.to_string().into()
     })
 }
 
@@ -269,7 +305,7 @@ pub fn typed(daemon: &Daemon, slot: Slot, received: Received, outbox: &Outbox) {
     }
 }
 
-fn rename(daemon: &Daemon, request: RenameTerminalRequest) -> SessionOutboundMessage {
+async fn rename(daemon: &Daemon, request: RenameTerminalRequest) -> SessionOutboundMessage {
     let title = request.title.trim();
     let id = Id::new(&request.terminal_id);
     let error = if title.is_empty() {
@@ -277,7 +313,14 @@ fn rename(daemon: &Daemon, request: RenameTerminalRequest) -> SessionOutboundMes
     } else if title.encode_utf16().count() > LONGEST_TITLE {
         Some("Title is too long")
     } else {
-        (!daemon.terminals.rename(&id, title)).then_some("Terminal not found")
+        match daemon.terminals.rename(&id, title).await {
+            Ok(true) => None,
+            Ok(false) => Some("Terminal not found"),
+            Err(error) => {
+                tracing::warn!(%error, terminal = %id, "cannot rename a terminal");
+                Some("Unable to rename terminal")
+            }
+        }
     };
     let response = RenameTerminalResponse {
         r#type: Default::default(),
@@ -291,9 +334,16 @@ fn rename(daemon: &Daemon, request: RenameTerminalRequest) -> SessionOutboundMes
 }
 
 /// An unknown terminal has no lines.
-fn capture(daemon: &Daemon, request: CaptureTerminalRequest) -> SessionOutboundMessage {
+async fn capture(daemon: &Daemon, request: CaptureTerminalRequest) -> SessionOutboundMessage {
     let id = Id::new(&request.terminal_id);
-    let found = daemon.terminals.lines(&id, request.start, request.end);
+    let found = daemon
+        .terminals
+        .lines(&id, request.start, request.end)
+        .await;
+    let found = found.unwrap_or_else(|error| {
+        tracing::error!(%error, terminal = %id, "cannot read a terminal");
+        Default::default()
+    });
     let response = CaptureTerminalResponse {
         r#type: Default::default(),
         payload: CaptureTerminalResponsePayload {

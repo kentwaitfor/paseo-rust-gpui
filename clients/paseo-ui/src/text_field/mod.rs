@@ -101,6 +101,9 @@ pub struct TextField {
     help: Help,
     is_disabled: bool,
     selects_all_on_focus: bool,
+    /// In the units of UTF-16.
+    most: Option<usize>,
+    has_pale_placeholder: bool,
     on_key: Option<OnKey>,
     edited: Edited,
     /// What is drawn of the text.
@@ -158,6 +161,8 @@ impl TextField {
             help: Help::default(),
             is_disabled: false,
             selects_all_on_focus: false,
+            most: None,
+            has_pale_placeholder: true,
             on_key: None,
             edited: Edited::default(),
             shown: SharedString::default(),
@@ -185,6 +190,21 @@ impl TextField {
     #[must_use]
     pub fn select_all_on_focus(mut self) -> Self {
         self.selects_all_on_focus = true;
+        self
+    }
+
+    /// The user can't write more than this, counted as browsers do. The rest is left out.
+    #[must_use]
+    pub const fn at_most(mut self, units: usize) -> Self {
+        self.most = Some(units);
+        self
+    }
+
+    /// Makes what it says while it is empty easier to read, as Paseo does everywhere but in the box
+    /// for messages.
+    #[must_use]
+    pub fn clear_placeholder(mut self) -> Self {
+        self.has_pale_placeholder = false;
         self
     }
 
@@ -286,6 +306,24 @@ impl TextField {
         } else {
             text.replace('\n', " ")
         }
+    }
+
+    /// What the user can write there, or in place of what is selected.
+    fn with_room(&self, range: Option<&Range<usize>>, text: &str) -> String {
+        let text = self.fitting(text);
+        let Some(most) = self.most else {
+            return text;
+        };
+        let units = |text: &str| text.encode_utf16().count();
+        let gone = self.edited.meant(range.cloned());
+        let own = self.edited.text();
+        let mut room = most.saturating_sub(units(own) - units(&own[gone]));
+        let fits = |letter: &char| {
+            let fits = letter.len_utf16() <= room;
+            room = room.saturating_sub(letter.len_utf16());
+            fits
+        };
+        text.chars().take_while(fits).collect()
     }
 
     fn show(&mut self, cx: &mut Context<Self>) {

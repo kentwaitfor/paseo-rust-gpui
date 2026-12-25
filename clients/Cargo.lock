@@ -3939,6 +3939,8 @@ dependencies = [
  "gpui_platform_web",
  "jiff",
  "paseo-client",
+ "paseo-hosts",
+ "paseo-hosts-view",
  "paseo-network",
  "paseo-protocol",
  "paseo-screens",
@@ -4007,8 +4009,32 @@ dependencies = [
 name = "paseo-content"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "icu_segmenter",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "paseo-highlight"
+version = "0.22.4-alpha.1"
+
+[[package]]
+name = "paseo-hosts"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "url",
+]
+
+[[package]]
+name = "paseo-hosts-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-hosts",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4073,6 +4099,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-settings"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-terminal"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4098,6 +4131,10 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "icu_segmenter",
+ "image",
+ "paseo-content",
+ "paseo-highlight",
  "paseo-ui",
  "serde",
  "serde_json",

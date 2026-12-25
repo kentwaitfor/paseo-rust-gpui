@@ -103,6 +103,10 @@ impl<T: Clone + PartialEq> Tracked<T> {
         self.last
     }
 
+    pub fn has(&self, id: &str) -> bool {
+        self.entries.contains_key(id)
+    }
+
     /// Everything after a number, or the whole list and why.
     pub fn read(&self, after: Result<u64, Whole>) -> Update<T> {
         let known = after.and_then(|after| {

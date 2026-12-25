@@ -1,14 +1,18 @@
-//! Buttons that are only an icon.
+//! Buttons, those that are only an icon and those with a text.
 
 use gpui::prelude::*;
-use gpui::{Div, MouseButton, Pixels, Role, Stateful, div, px};
+use gpui::{
+    App, Div, FontWeight, MouseButton, Pixels, Role, SharedString, Stateful, Window, div, px,
+};
 
 use crate::color::Color;
 use crate::control::{Control, Ring};
+use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::theme::{Theme, icon, radius};
+use crate::shortcut::{Keyboard, Shortcut};
+use crate::theme::{ActiveTheme, Theme, icon, radius};
 
 /// Where a button is, which decides its size and shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,20 +27,22 @@ pub enum Place {
     Row,
     /// Among others in a round bar that floats over a list.
     Capsule,
+    /// At the top of a sheet. Its icon keeps its color.
+    Sheet,
+    /// In the corner of a block of text.
+    Block,
 }
 
 impl Place {
     /// The size of the button and of its icon.
     fn sizes(self, sizing: Sizing) -> (Pixels, Pixels) {
         match (self, sizing) {
-            (Self::Header, Sizing::Pointer) => (px(26.), icon::MD),
+            (Self::Header | Self::Sheet, Sizing::Pointer) => (px(26.), icon::MD),
             (Self::Footer, Sizing::Pointer) => (px(28.), icon::MD),
             (Self::Section, Sizing::Pointer) => (px(28.), icon::SM),
-            (Self::Row, Sizing::Pointer) => (px(20.), icon::SM),
-            (Self::Header | Self::Footer | Self::Section | Self::Row, Sizing::Touch) => {
-                (px(44.), icon::TOUCH_MD)
-            }
+            (Self::Row | Self::Block, Sizing::Pointer) => (px(20.), icon::SM),
             (Self::Capsule, _) => (px(40.), icon::TOUCH_LG),
+            (_, Sizing::Touch) => (px(44.), icon::TOUCH_MD),
         }
     }
 
@@ -64,17 +70,19 @@ pub fn icon_button(
         (Icon::Server, Place::Footer) => glyph - px(1.),
         _ => glyph,
     };
-    let drawing = drawing
-        .draw(glyph, sizing)
-        .text_color(color)
-        .group_hover(name.as_str().to_owned(), |style| {
-            style.text_color(theme.colors.foreground)
-        });
+    let drawing = drawing.draw(glyph, sizing).text_color(color).when(
+        !matches!(place, Place::Block | Place::Sheet),
+        |drawing| {
+            drawing.group_hover(name.as_str().to_owned(), |style| {
+                style.text_color(theme.colors.foreground)
+            })
+        },
+    );
     let ring = match place {
-        Place::Header | Place::Row => Ring::Inside(radius::MD),
+        Place::Header | Place::Row | Place::Block => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
-        Place::Capsule => Ring::Inside(radius::FULL),
+        Place::Capsule | Place::Sheet => Ring::Inside(radius::FULL),
     };
     let button = frame((name.clone(), label), place, size, theme).child(drawing);
     Control::new(name, button, ring)
@@ -106,12 +114,68 @@ fn frame(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .active(move |style| style.bg(highlight));
     match place {
-        Place::Header | Place::Section | Place::Row => button
+        Place::Header | Place::Section | Place::Row | Place::Block => button
             .rounded(radius::MD)
             .hover(move |style| style.bg(highlight)),
         Place::Footer => button.rounded(radius::FULL),
-        Place::Capsule => button
+        Place::Capsule | Place::Sheet => button
             .rounded(radius::FULL)
             .hover(move |style| style.bg(highlight)),
     }
+}
+
+/// How large a button with a text is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Look {
+    /// In a row or a short message.
+    Small,
+}
+
+impl Look {
+    pub(crate) fn height(self, sizing: Sizing) -> Pixels {
+        match (self, sizing) {
+            (Self::Small, Sizing::Touch) => px(32.),
+            (Self::Small, Sizing::Pointer) => px(28.),
+        }
+    }
+}
+
+/// A button for something that is not the first choice.
+pub(crate) fn text_button(
+    (name, label): (Name, SharedString),
+    look: Look,
+    shortcut: Option<Shortcut>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Control {
+    let theme = cx.theme();
+    let size = theme.font_sizes.sm;
+    let line = line_height(size, window);
+    let button = div()
+        .named(name.clone())
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .min_h(look.height(sizing))
+        .px_3()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(theme.colors.surface3)
+        .bg(theme.colors.surface3)
+        .text_size(size)
+        .line_height(line)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.colors.foreground)
+        .active(|style| style.opacity(0.85))
+        .child(label)
+        .children(shortcut.map(|shortcut| {
+            // The badge has room around it, which would come on top of the gap.
+            shortcut.badge(Keyboard::of(cx), line, theme).ml(px(-4.))
+        }));
+    Control::new(name, button, Ring::Around(radius::FULL))
 }
