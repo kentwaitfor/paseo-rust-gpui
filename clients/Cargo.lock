@@ -3946,6 +3946,8 @@ dependencies = [
  "paseo-screens",
  "paseo-settings",
  "paseo-settings-view",
+ "paseo-setup",
+ "paseo-setup-view",
  "paseo-terminal",
  "paseo-ui",
  "paseo-workspaces",
@@ -4223,6 +4225,26 @@ dependencies = [
  "paseo-ui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-setup"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-setup-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-settings",
+ "paseo-settings-view",
+ "paseo-setup",
+ "paseo-ui",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@ mod daemon;
 mod hosts;
 mod project_config;
 mod settings;
+mod setup;
 mod storage;
 
 use gpui::prelude::*;
@@ -14,6 +15,8 @@ use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{self, Shell};
 use paseo_ui::shortcut::Keyboard;
+
+use crate::setup::Guide;
 
 fn main() {
     #[cfg(target_family = "wasm")]
@@ -44,8 +47,9 @@ fn main() {
             #[cfg(target_os = "ios")]
             status_bar(window);
             let shell = cx.new(|cx| Shell::new(window, cx));
+            let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
             let settings = settings::follow(&shell, choices, window, cx);
-            daemon::connect(&shell, settings, &storage, window, cx);
+            daemon::connect(&shell, settings, guide, &storage, window, cx);
             shell
         })
         .detach_and_log_err(cx);

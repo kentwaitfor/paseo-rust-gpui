@@ -312,6 +312,15 @@ impl Icon {
             Sizing::Touch => r#"stroke-width="1.75""#,
             Sizing::Pointer => r#"stroke-width="1.5""#,
         };
+        self.draw_lines(stroke, size)
+    }
+
+    /// With the thickest lines that Paseo has, for a small mark on a color.
+    pub fn draw_thick(self, size: Pixels) -> Svg {
+        self.draw_lines(r#"stroke-width="3""#, size)
+    }
+
+    fn draw_lines(self, stroke: &str, size: Pixels) -> Svg {
         let file = self.file().replace(r#"stroke-width="2""#, stroke);
         svg().data(file.as_bytes()).size(size).flex_none()
     }

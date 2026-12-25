@@ -157,6 +157,18 @@ pub enum Room {
 
 /// Something that can be chosen. Its control goes below the text if there is no room beside it.
 pub fn row(
+    texts: (SharedString, Option<SharedString>),
+    control: (AnyElement, Room),
+    sizing: Sizing,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    row_with(None, texts, control, sizing, theme, window)
+}
+
+/// A row with an icon before the text.
+pub fn row_with(
+    icon: Option<AnyElement>,
     (title, hint): (SharedString, Option<SharedString>),
     (control, room): (AnyElement, Room),
     sizing: Sizing,
@@ -183,9 +195,11 @@ pub fn row(
     let mut text = div()
         .flex()
         .items_center()
+        .gap_3()
         .flex_shrink(1.)
         .flex_basis(px(least))
         .min_w_0()
+        .children(icon.map(|icon| div().flex_none().child(icon)))
         .child(div().flex_1().min_w_0().child(title).children(hint));
     text.style().flex_grow = Some(999.);
     let control = div()

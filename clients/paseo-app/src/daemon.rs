@@ -44,6 +44,7 @@ use paseo_ui::storage::Storage;
 use crate::hosts::Hosts;
 use crate::project_config::{Remote, projects};
 use crate::say;
+use crate::setup::Guide;
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -574,6 +575,9 @@ const PATIENCE: Duration = Duration::from_secs(6);
 pub(crate) struct Daemons {
     shell: WeakEntity<Shell>,
     settings: Entity<SettingsScreen>,
+    guide: Entity<Guide>,
+    /// The link to the daemon that the setup is for.
+    set_up: Option<LinkId>,
     storage: Rc<dyn Storage>,
     hosts: Hosts,
     /// The host of the workspace that was open last. At the start, only this one is shown.
@@ -589,11 +593,12 @@ pub(crate) struct Daemons {
 pub(crate) fn connect(
     shell: &Entity<Shell>,
     settings: Entity<SettingsScreen>,
+    guide: Entity<Guide>,
     storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), storage, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, window, cx));
     let changing = daemons.clone();
     window
         .subscribe(&settings, cx, move |_, change: &HostChange, window, cx| {
@@ -615,6 +620,7 @@ impl Daemons {
     fn new(
         shell: &Entity<Shell>,
         settings: Entity<SettingsScreen>,
+        guide: Entity<Guide>,
         storage: &Rc<dyn Storage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -631,6 +637,8 @@ impl Daemons {
         let mut daemons = Self {
             shell: shell.downgrade(),
             settings,
+            guide,
+            set_up: None,
             hosts: Hosts::open(storage.clone()),
             storage: storage.clone(),
             links: BTreeMap::new(),
@@ -716,6 +724,7 @@ impl Daemons {
         match state {
             State::Connected => {
                 self.keep(id);
+                self.set_up(id, cx);
                 if may_show {
                     self.show(id, window, cx);
                 }
@@ -723,6 +732,10 @@ impl Daemons {
             // It goes on trying, and leaves the welcome behind when it connects.
             State::Disconnected { .. } if may_show => {
                 let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+            }
+            // The setup can't be decided then.
+            State::Disconnected { .. } if self.waits_for_setup(id, cx) => {
+                let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
             }
             State::Idle | State::Connecting { .. } | State::Disconnected { .. } | State::Closed => {
             }
@@ -922,8 +935,29 @@ impl Daemons {
             return;
         };
         self.shown = Some((id, show_screens(&shell, &link.client, window, cx)));
-        shell.update(cx, |shell, cx| shell.start(cx));
+        if !self.waits_for_setup(id, cx) {
+            shell.update(cx, |shell, cx| shell.start(cx));
+        }
         self.tell_settings(cx);
+    }
+
+    /// The setup is for the first known host.
+    fn set_up(&mut self, id: LinkId, cx: &mut Context<Self>) {
+        let Some(link) = self.links.get(&id) else {
+            return;
+        };
+        let host = self.hosts.at(&link.connection);
+        let is_first = host.is_some() && host == self.hosts.all().first();
+        if is_first && self.set_up != Some(id) {
+            self.set_up = Some(id);
+            let client = link.client.clone();
+            self.guide.update(cx, |guide, cx| guide.follow(client, cx));
+        }
+    }
+
+    /// Whether the logo stays until it is known if the setup opens.
+    fn waits_for_setup(&self, id: LinkId, cx: &App) -> bool {
+        self.set_up == Some(id) && self.guide.read(cx).is_deciding(cx)
     }
 
     /// Opens the form for a direct connection.
@@ -979,6 +1013,7 @@ impl Daemons {
                     client.set_reconnects(true);
                     let id = daemons.follow(client, connection, password, window, cx);
                     daemons.keep(id);
+                    daemons.set_up(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
                     daemons.show(id, window, cx);
                 }
