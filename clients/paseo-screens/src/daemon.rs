@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui::{App, Task};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::prompts::When;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::{Failure, directory, terminals};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
@@ -42,6 +43,10 @@ pub trait Daemon {
     /// These have a tab. The chats of all others can go.
     fn keep_open(&self, agents: Vec<String>);
     fn load_older(&self, agent: &str);
+    /// The user looks at the chat of this subagent of a provider, and at no other. What is in it
+    /// comes to [`Screens::follow_subagents`](crate::Screens::follow_subagents).
+    fn view_subagent(&self, subagent: Option<&SubagentKey>);
+    fn load_older_of_subagent(&self, subagent: &SubagentKey);
     /// Tries again to load a chat.
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
@@ -87,7 +92,10 @@ pub trait Daemon {
     fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>>;
     /// Archives what the provider of an agent started, but for what still runs. They are gone at
     /// once, and come back if the daemon says no.
-    fn archive_subagents(&self, agent: &str, ids: Vec<String>) -> Answer<()>;
+    ///
+    /// `starter` is the subagent whose list they are in, if all that are done there are archived.
+    fn archive_subagents(&self, agent: &str, ids: Vec<String>, starter: Option<&str>)
+    -> Answer<()>;
     /// Makes an agent that another one started stand for itself.
     fn detach(&self, agent: &str) -> Answer<()>;
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
@@ -134,6 +142,8 @@ pub struct Told {
     pub adds_loose_workspaces: bool,
     /// Whether it can make a subagent stand for itself.
     pub detaches: bool,
+    /// Whether it tells what the subagents of a provider say and do.
+    pub shows_subagents: bool,
     /// What it can do with terminals.
     pub terminals: Abilities,
     pub directory: directory::Shown,

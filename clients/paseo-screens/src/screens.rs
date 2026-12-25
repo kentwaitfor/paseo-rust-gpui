@@ -41,7 +41,7 @@ type Clock = Rc<dyn Fn(&App) -> Zoned>;
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
-    clock: Clock,
+    pub(crate) clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
@@ -247,7 +247,7 @@ impl Screens {
     pub(crate) fn shown_agent(&self) -> Option<String> {
         match self.shown_tab()? {
             Subject::Agent(id) => Some(id.clone()),
-            Subject::Terminal(_) => None,
+            Subject::Terminal(_) | Subject::Subagent(_) => None,
         }
     }
 
@@ -270,7 +270,8 @@ impl Screens {
         let none = terminals::List::default();
         let tabs = self.selected.as_ref().and_then(|key| {
             let terminals = self.lists.get(key).unwrap_or(&none);
-            Some(self.tabs.get(key)?.shown(|id| self.agent(id), terminals))
+            let tabs = self.tabs.get(key)?;
+            Some(tabs.shown(|id| self.agent(id), terminals, &self.subagents.shown))
         });
         self.row
             .update(cx, |view, cx| view.show(tabs.unwrap_or_default(), cx));
@@ -278,6 +279,7 @@ impl Screens {
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
         self.show_track(window, cx);
+        self.show_subagent(window, cx);
         self.tell_daemon();
         self.clear_attention(window);
         cx.notify();
@@ -375,22 +377,26 @@ impl Screens {
 
     fn feed(&self, id: &str, open: Arc<OpenChat>) -> Feed {
         let agent = self.agent(id);
-        let agents = self.told.directory.agents.iter().filter_map(|agent| {
-            let title = agent.said.title.clone()?;
-            Some((agent.said.id.clone(), title))
-        });
         let asked = agent.map_or(&[][..], |agent| &agent.said.pending_permissions);
         Feed {
             activity: Activity::of(agent, Some(&open)).in_chat(Some(&open)),
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
-            known: Arc::new(Known {
-                folder: agent.map(|agent| agent.said.cwd.clone()),
-                agents: agents.collect(),
-                ..Known::default()
-            }),
+            known: self.known(agent.map(|agent| agent.said.cwd.clone())),
             open,
         }
+    }
+
+    pub(crate) fn known(&self, folder: Option<String>) -> Arc<Known> {
+        let agents = self.told.directory.agents.iter().filter_map(|agent| {
+            let title = agent.said.title.clone()?;
+            Some((agent.said.id.clone(), title))
+        });
+        Arc::new(Known {
+            folder,
+            agents: agents.collect(),
+            ..Known::default()
+        })
     }
 
     /// The open chat gets what is new, and those without a tab go. The others wait until the user
@@ -533,7 +539,7 @@ impl Screens {
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
             // It is still to come.
-            TabsEvent::Rename(Subject::Agent(_)) => {}
+            TabsEvent::Rename(Subject::Agent(_) | Subject::Subagent(_)) => {}
         }
     }
 
@@ -573,6 +579,9 @@ impl Screens {
         if let Some(Subject::Terminal(id)) = self.shown_tab() {
             let pane = self.terminals.get(id).cloned();
             return pane.map_or_else(|| div().into_any_element(), IntoElement::into_any_element);
+        }
+        if let Some(Subject::Subagent(key)) = self.shown_tab() {
+            return self.draw_subagent(key, window, cx);
         }
         let Some(agent) = self.shown_agent() else {
             // A workspace without tabs has nothing to show yet.

@@ -168,3 +168,77 @@ fn all_that_are_done_are_archived_together() {
     assert!(!app.is_there(&list::NOT_ARCHIVED));
     assert!(app.is_there(&list::ARCHIVE_FINISHED));
 }
+
+fn key(id: &str) -> SubagentKey {
+    let (agent, id) = ("a".into(), id.into());
+    SubagentKey { agent, id }
+}
+
+fn tab_of(id: &str) -> Name {
+    list::tab(&Subject::Subagent(key(id)))
+}
+
+#[test]
+fn what_a_provider_runs_opens_in_a_pane_of_its_own() {
+    let mut inner = inside("inner", "completed");
+    inner.said.parent_subagent_id = Some(Some("in".into()));
+    let mut own = inside("in", "running");
+    own.said.subtitle = Some(Some(" fast · 3k tokens ".into()));
+    let mut app = App::with_children(vec![], vec![own, inner]);
+    assert_eq!(app.summary().as_deref(), Some("1 working"));
+    app.driver.click(&list::SUBAGENTS);
+    app.driver.click(&of(list::SUBAGENT, "in"));
+    assert_eq!(app.asked.take(), ["view inside in", "view nothing"]);
+    assert!(app.is_there(&tab_of("in")));
+    for part in [
+        names::SUBAGENT,
+        chat::CHAT,
+        chat::WORKING,
+        list::PANE_SUBTITLE,
+    ] {
+        assert!(app.is_there(&part), "{part:?}");
+    }
+    assert!(!app.is_there(&composer::BOX), "nobody writes to it");
+    assert!(!app.is_there(&list::STARTER));
+
+    // Those that it started itself are above the way back.
+    assert_eq!(app.summary().as_deref(), Some("1 subagent"));
+    app.driver.click(&list::SUBAGENTS);
+    app.driver.click(&list::ARCHIVE_FINISHED);
+    assert_eq!(
+        app.asked.take(),
+        ["archive all ", "archive of a in in: inner"]
+    );
+    // All of them were done, so the list closed.
+    app.driver.click(&list::SUBAGENTS);
+    app.driver.click(&of(list::SUBAGENT, "inner"));
+    assert_eq!(app.asked.take(), ["view inside inner"]);
+    assert_eq!(app.summary(), None);
+
+    app.driver.click(&list::OPEN_PARENT);
+    assert_eq!(app.asked.take(), ["view inside nothing", "view a"]);
+    assert!(!app.is_there(&names::SUBAGENT));
+    // Its tab closes without a question.
+    app.driver.click(&tab_of("in"));
+    app.asked.take();
+    app.driver.hover(&tab_of("in"));
+    app.driver
+        .click(&list::close_tab(&Subject::Subagent(key("in"))));
+    assert!(!app.is_there(&tab_of("in")));
+}
+
+#[test]
+fn an_older_daemon_shows_no_subagents() {
+    let mut app = App::with_children(vec![], vec![inside("in", "running")]);
+    app.follow(Told {
+        host: Some("host".into()),
+        is_connected: true,
+        directory: directory(vec![agent("a", "one", &json!({}))]),
+        ..Told::default()
+    });
+    app.driver.click(&list::SUBAGENTS);
+    app.asked.take();
+    app.driver.click(&of(list::SUBAGENT, "in"));
+    assert!(app.is_there(&names::SUBAGENT_UNSUPPORTED));
+    assert_eq!(app.asked.take(), ["view nothing"]);
+}

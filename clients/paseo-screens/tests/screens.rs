@@ -17,6 +17,7 @@ use paseo_client::directory::{
 };
 use paseo_client::prompts::When;
 use paseo_client::questions::Failure;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_composer_view::names as composer;
@@ -132,6 +133,15 @@ impl Daemon for Asked {
         self.note(format!("older {agent}"));
     }
 
+    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
+        let id = subagent.map_or("nothing", |subagent| &subagent.id);
+        self.note(format!("view inside {id}"));
+    }
+
+    fn load_older_of_subagent(&self, subagent: &SubagentKey) {
+        self.note(format!("older inside {}", subagent.id));
+    }
+
     fn retry(&self, agent: &str) {
         self.note(format!("retry {agent}"));
     }
@@ -230,8 +240,15 @@ impl Daemon for Asked {
         wishes.iter().map(|_| self.answer(History::Same)).collect()
     }
 
-    fn archive_subagents(&self, agent: &str, ids: Vec<String>) -> Answer<()> {
-        self.note(format!("archive of {agent}: {}", ids.join(" ")));
+    fn archive_subagents(
+        &self,
+        agent: &str,
+        ids: Vec<String>,
+        starter: Option<&str>,
+    ) -> Answer<()> {
+        let starter = starter.map(|starter| format!(" in {starter}"));
+        let starter = starter.unwrap_or_default();
+        self.note(format!("archive of {agent}{starter}: {}", ids.join(" ")));
         self.answer(())
     }
 
@@ -313,6 +330,7 @@ impl App {
             },
             has_queue: true,
             detaches: true,
+            shows_subagents: true,
             directory: directory(agents),
             ..Told::default()
         });

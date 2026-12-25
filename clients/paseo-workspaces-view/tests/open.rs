@@ -96,6 +96,7 @@ fn tab(id: &str, title: Option<&str>, state: State) -> Tab {
         title: title.map(Into::into),
         state: Some(state),
         is_selected: false,
+        provider: None,
         last_activity: Some(Time(5 * MINUTE)),
     }
 }

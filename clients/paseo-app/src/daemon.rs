@@ -17,6 +17,7 @@ use paseo_client::connection::State;
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
@@ -103,6 +104,8 @@ struct Connected {
     waiting: RefCell<Option<Waiting>>,
     /// Follows the providers for the agent whose chat is to see.
     providers: RefCell<Option<Task<()>>>,
+    /// The one of a provider whose chat is to see.
+    subagent: RefCell<Option<SubagentKey>>,
 }
 
 /// The prompts that wait for the agent whose chat is to see.
@@ -216,6 +219,20 @@ impl Daemon for Shared {
         self.client.load_older(agent);
     }
 
+    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
+        let left = self.subagent.replace(subagent.cloned());
+        if let Some(left) = left {
+            self.client.close_subagent(left);
+        }
+        if let Some(subagent) = subagent {
+            self.client.open_subagent(subagent.clone());
+        }
+    }
+
+    fn load_older_of_subagent(&self, subagent: &SubagentKey) {
+        self.client.load_older_of_subagent(subagent.clone());
+    }
+
     fn retry(&self, agent: &str) {
         self.client.retry_chat(agent);
     }
@@ -309,9 +326,18 @@ impl Daemon for Shared {
         all.map(archived).collect()
     }
 
-    fn archive_subagents(&self, agent: &str, ids: Vec<String>) -> Answer<()> {
+    fn archive_subagents(
+        &self,
+        agent: &str,
+        ids: Vec<String>,
+        starter: Option<&str>,
+    ) -> Answer<()> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
-        Box::pin(async move { client.archive_subagents(&agent, ids, None).await })
+        let starter = starter.map(str::to_owned);
+        Box::pin(async move {
+            let starter = starter.as_deref();
+            client.archive_subagents(&agent, ids, starter).await
+        })
     }
 
     fn detach(&self, agent: &str) -> Answer<()> {
@@ -456,6 +482,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         detaches: can("agentDetach"),
+        shows_subagents: can("projectedSubagentTimeline"),
         terminals: Abilities {
             restores: can("terminal-restore-modes"),
             owns_sizes: can("terminal-size-ownership"),
@@ -480,6 +507,7 @@ fn show_screens(
         screens: OnceCell::new(),
         waiting: RefCell::default(),
         providers: RefCell::default(),
+        subagent: RefCell::default(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {

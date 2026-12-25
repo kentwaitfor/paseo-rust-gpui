@@ -9,6 +9,7 @@ mod closing;
 mod daemon;
 mod last;
 pub mod names;
+mod provider_subagent;
 mod screens;
 mod subagents;
 mod terminal;

@@ -213,6 +213,14 @@ impl ChatView {
         self
     }
 
+    /// Says whether something floats over the end of the chat now. See [`Self::below_a_bar`].
+    pub fn set_bar(&mut self, has_bar: bool, cx: &mut Context<Self>) {
+        if self.has_bar != has_bar {
+            self.has_bar = has_bar;
+            self.end_changed(cx);
+        }
+    }
+
     /// Shows what is new.
     pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
         let had = self.reach().first;
