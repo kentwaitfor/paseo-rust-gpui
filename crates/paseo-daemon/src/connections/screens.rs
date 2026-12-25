@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use paseo_core::agents::notices::{self, Presence, Subject};
 use uuid::Uuid;
 
-use super::outbox::Outbox;
+use super::outbox::{Looks, Outbox};
 use crate::terminals::Places;
 use crate::updates::{Notice, TerminalNotice};
 
@@ -26,6 +26,15 @@ impl Screens {
             id: outbox.id,
             all: Arc::clone(&self.0),
         }
+    }
+
+    /// What all clients show together.
+    pub fn looks(&self) -> Looks {
+        let mut looks = Looks::default();
+        for outbox in lock(&self.0).iter() {
+            outbox.add_looks(&mut looks);
+        }
+        looks
     }
 
     /// The connection that notifies the user, which is decided once.
@@ -58,7 +67,13 @@ impl Screens {
 
 impl Drop for Screen {
     fn drop(&mut self) {
-        lock(&self.all).retain(|outbox| outbox.id != self.id);
+        let mut all = lock(&self.all);
+        let index = all.iter().position(|outbox| outbox.id == self.id);
+        let gone = index.map(|index| all.remove(index));
+        drop(all);
+        if let Some(gone) = gone {
+            gone.looks_elsewhere();
+        }
     }
 }
 

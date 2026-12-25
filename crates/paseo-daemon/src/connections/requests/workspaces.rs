@@ -1,6 +1,5 @@
 //! Projects and workspaces.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use paseo_protocol::{
@@ -181,14 +180,11 @@ pub async fn fetch_workspaces(
     let terminals = daemon.terminals.all();
     let standings = &outbox.session.standings;
     standings.keep_only(&daemon.workspaces.active().await);
-    let mut places = HashMap::new();
     let mut rows = vec![];
     for entry in daemon.workspaces.list(&wanted).await {
         let Some(closeness) = wanted.closeness(&entry) else {
             continue;
         };
-        let id = entry.workspace.workspace_id.clone();
-        places.insert(id, entry.workspace.clone());
         let row = describe::listed(entry, &agents, &terminals, standings);
         rows.push((Rank::of_workspace(&row, closeness), row));
     }
@@ -204,9 +200,6 @@ pub async fn fetch_workspaces(
         let sorting = Sorting::new(sort.iter().map(By::from));
         sorting.page(rows.into_iter().map(|(_, row)| row).collect(), &window)?
     };
-    let shown = page.rows.iter();
-    let shown = shown.filter_map(|row| places.remove(&row.id));
-    daemon.workspaces.look_at(shown.collect());
     let empty = match window.cursor {
         None => daemon.workspaces.empty_projects(&wanted).await,
         Some(_) => vec![],

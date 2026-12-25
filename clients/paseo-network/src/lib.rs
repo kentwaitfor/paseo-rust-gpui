@@ -6,6 +6,13 @@
 mod client;
 mod network;
 mod prompts;
+#[cfg_attr(
+    target_family = "wasm",
+    expect(dead_code, reason = "browsers have no store yet")
+)]
+mod shelf;
+#[cfg(not(target_family = "wasm"))]
+mod sqlite;
 
 #[cfg(target_family = "wasm")]
 mod browser;
@@ -17,3 +24,4 @@ pub use client::{
     Synced, Viewer,
 };
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};
+pub use shelf::{Kept, Shelf, StoreError};

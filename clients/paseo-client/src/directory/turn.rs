@@ -4,6 +4,7 @@
 //! any order, so one that is late must not open a turn again that has ended.
 
 use paseo_protocol::{AgentSnapshotPayload, AgentStatus};
+use serde::{Deserialize, Serialize};
 
 use crate::chat::Time;
 
@@ -20,7 +21,8 @@ pub enum Turn {
     Open(OpenTurn),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OpenTurn {
     /// Daemons before 0.2.6 do not say it.
     pub id: Option<String>,

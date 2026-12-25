@@ -1,9 +1,10 @@
 //! A connection whose daemons and clock the test plays.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use paseo_client::cache::{self, Cache, KeptDirectory, Key, Kind};
 use paseo_client::chats::{Around, Chats};
 use paseo_client::connection::{Connection, Effect, QuestionId, Settings, SocketId, State};
 use paseo_client::directory::Directory;
@@ -56,6 +57,36 @@ pub struct Rig {
     pongs: HashMap<usize, Pong>,
     /// Pongs on their way, by when they arrive.
     coming: Vec<(Duration, usize)>,
+    disk: Option<Disk>,
+}
+
+/// What the app keeps, and gets back when it starts again.
+pub struct Disk {
+    host: Arc<str>,
+    cache: Cache,
+    rows: BTreeMap<Key, String>,
+}
+
+impl Default for Disk {
+    fn default() -> Self {
+        let host: Arc<str> = "srv_test".into();
+        let mut cache = Cache::new(cache::LIMIT, []);
+        cache.set_hosts([host.clone()].into());
+        Self {
+            host,
+            cache,
+            rows: BTreeMap::new(),
+        }
+    }
+}
+
+impl Disk {
+    fn write(&mut self) {
+        let write = self.cache.next_write();
+        self.rows.retain(|key, _| !write.deletes.contains(key));
+        self.rows.extend(write.puts.iter().cloned());
+        self.cache.written(write);
+    }
 }
 
 pub fn settings() -> Settings {
@@ -93,6 +124,58 @@ impl Rig {
             pings: vec![],
             pongs: HashMap::new(),
             coming: vec![],
+            disk: None,
+        }
+    }
+
+    /// Starts the app with what was kept. It has to be read first, see [`Self::read_disk`].
+    pub fn with_disk(settings: Settings, disk: Disk) -> Self {
+        let mut rig = Self::new(settings);
+        rig.disk = Some(disk);
+        rig.directory.await_kept();
+        rig.chats.read_from_disk();
+        rig
+    }
+
+    pub fn take_disk(&mut self) -> Option<Disk> {
+        self.keep();
+        self.disk.take()
+    }
+
+    fn keep(&mut self) {
+        if let Some(disk) = &mut self.disk {
+            if let Some(news) = self.directory.take_unkept() {
+                disk.cache.follow(&disk.host, news);
+            }
+            for (agent, content) in self.chats.take_unkept(&self.directory) {
+                disk.cache
+                    .put(Key::new(&disk.host, Kind::Chat, &agent), content);
+            }
+            disk.write();
+        }
+    }
+
+    /// All that waits for the disk gets its answer.
+    pub fn read_disk(&mut self) {
+        self.keep();
+        let rows = self.disk.as_ref().unwrap().rows.clone();
+        let rows: Vec<_> = rows.into_iter().collect();
+        let (kept, broken) = KeptDirectory::read(&rows);
+        assert_eq!(broken, []);
+        self.does_with_directory(|directory, connection, now| {
+            directory.restore(now, connection, kept);
+        });
+        loop {
+            let reads = self.chats.take_reads();
+            if reads.is_empty() {
+                break;
+            }
+            for agent in reads {
+                let own = |(key, _): &&(Key, String)| key.kind == Kind::Chat && key.id == agent;
+                let row = rows.iter().find(own);
+                let kept = row.map(|(_, text)| serde_json::from_str(text).unwrap());
+                self.does_with_chats(|chats, around| chats.restore(around, &agent, kept.as_ref()));
+            }
         }
     }
 
@@ -224,6 +307,7 @@ impl Rig {
         for line in self.told.lock().unwrap().drain(..) {
             self.did.push((self.now, Did::Told(line)));
         }
+        self.keep();
     }
 
     fn place(&self, socket: SocketId) -> usize {

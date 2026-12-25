@@ -1,6 +1,7 @@
 //! Which chats the daemon tells about, and what each of them still misses.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_protocol::{
@@ -9,10 +10,10 @@ use paseo_protocol::{
 };
 
 use super::asking::{Asked, For};
-use super::{Around, Chats, Outcome};
-use crate::chat::{Page, Place};
+use super::{Around, Chats, FirstPage, Outcome};
+use crate::chat::{KeptChat, Page, Place, Row};
 use crate::connection::{Connection, SubscriptionId};
-use crate::directory::Turn;
+use crate::directory::{Directory, Turn};
 use crate::questions::Failure;
 use crate::time::{Moment, Timers};
 
@@ -126,6 +127,28 @@ pub(super) struct Following {
     owes_check: bool,
     /// The daemon has to hear of a change once all of it is known.
     is_due: bool,
+    disk: Disk,
+}
+
+/// What of the chats was read from the disk. A chat first shows what is there, and then only asks
+/// for the rest.
+#[derive(Default)]
+struct Disk {
+    is_used: bool,
+    /// Asked for with [`Chats::take_reads`].
+    reads: Vec<String>,
+    reading: HashMap<String, Reading>,
+    read: HashSet<String>,
+    /// The daemon hears of the chats once all of them are read.
+    is_awaited: bool,
+}
+
+/// A chat that is being read from the disk.
+struct Reading {
+    /// The rows that were there before, if there were any.
+    before: Vec<Arc<Row>>,
+    /// The chat was brought up to date meanwhile. A turn that the disk still has is over.
+    is_settled: bool,
 }
 
 fn can_check(connection: &Connection) -> bool {
@@ -274,6 +297,91 @@ impl Chats {
         self.start_granted(around);
         self.release_unwanted(around.directory);
         self.reconcile_if_due(around);
+    }
+
+    /// From now on, every chat is first read from the disk. Ask [`Self::take_reads`] for which.
+    pub fn read_from_disk(&mut self) {
+        self.following.disk.is_used = true;
+    }
+
+    /// The chats to read from the disk. Give each to [`Self::restore`], also if nothing is there.
+    pub fn take_reads(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.following.disk.reads)
+    }
+
+    /// Whether the chat has to wait for the disk.
+    fn read_first(&mut self, agent: &str, directory: &mut Directory) -> bool {
+        let disk = &mut self.following.disk;
+        if !disk.is_used || disk.read.contains(agent) {
+            return false;
+        }
+        if disk.reading.contains_key(agent) {
+            return true;
+        }
+        let open = self.open.get(agent);
+        if open.is_some_and(|open| open.is_synced) {
+            disk.read.insert(agent.into());
+            return false;
+        }
+        directory.seek(agent);
+        let settled = open.map(|open| open.chat.rows.settled.clone());
+        let reading = Reading {
+            before: settled.unwrap_or_default(),
+            is_settled: false,
+        };
+        disk.reading.insert(agent.into(), reading);
+        disk.reads.push(agent.into());
+        true
+    }
+
+    /// Shows what the disk has of a chat, and then asks the daemon for the rest.
+    pub fn restore(&mut self, around: &mut Around<'_>, agent: &str, kept: Option<&KeptChat>) {
+        let Some(reading) = self.following.disk.reading.remove(agent) else {
+            // The user left the chat before it was read.
+            if kept.is_some() && !self.is_wanted(around.directory, agent) {
+                self.has_changed |= self.open.remove(agent).is_some();
+            }
+            return;
+        };
+        if let Some(kept) = kept {
+            self.show_kept(agent, kept, &reading);
+        }
+        self.release_unwanted(around.directory);
+        self.following.disk.read.insert(agent.into());
+        let request = self.following.waiting.get(agent).cloned();
+        let replaces = request.is_some();
+        self.start(around, agent, request, replaces);
+        let own = &mut self.following;
+        let is_reading = |agent| own.disk.reading.contains_key(agent);
+        if own.disk.is_awaited && !own.desired.iter().any(is_reading) {
+            own.disk.is_awaited = false;
+            self.reconcile(around);
+        }
+    }
+
+    fn show_kept(&mut self, agent: &str, kept: &KeptChat, reading: &Reading) {
+        if let Some(open) = self.open.get(agent) {
+            let rows = &open.chat.rows.settled;
+            let is_same = rows.len() == reading.before.len()
+                && rows
+                    .iter()
+                    .zip(&reading.before)
+                    .all(|(now, before)| Arc::ptr_eq(now, before));
+            // Without a place, nobody knows how the kept rows go with those that came since.
+            if open.is_synced || open.kept.is_some() || kept.stretch.is_none() && !is_same {
+                return;
+            }
+        }
+        let open = self.change(agent);
+        let confirmed = open.chat.put_before(kept, &open.sending);
+        open.sending.retain(|id| !confirmed.contains(id));
+        open.kept.clone_from(&open.chat.coverage);
+        open.has_older = kept.has_older;
+        open.has_newer = false;
+        open.tasks = open.chat.rows.last_tasks();
+        if kept.unsettled.is_some() && !reading.is_settled {
+            open.unsettled.clone_from(&kept.unsettled);
+        }
     }
 
     /// Closes every chat that has no tab any more. It opens none, because tabs come back when the
@@ -443,8 +551,15 @@ impl Chats {
     pub(super) fn publish(&mut self, around: &mut Around<'_>) {
         let visible = self.following.visible();
         let own = &mut self.following;
-        own.opened
-            .retain(|agent| visible.contains(agent) || !around.directory.is_archived(agent));
+        let disk = &mut own.disk;
+        own.opened.retain(|agent| {
+            let stays = visible.contains(agent) || !around.directory.is_archived(agent);
+            if !stays {
+                disk.read.remove(agent);
+                disk.reading.remove(agent);
+            }
+            stays
+        });
         let next: BTreeSet<_> = own.opened.union(&visible).cloned().collect();
         if next == own.desired {
             return;
@@ -468,6 +583,7 @@ impl Chats {
             if own.is_connected && can_check(around.connection) {
                 own.start_check(agent, Reason::Open);
             }
+            self.read_first(agent, around.directory);
         }
         self.following.generation += 1;
         self.has_changed = true;
@@ -476,6 +592,9 @@ impl Chats {
 
     fn owe(&mut self, around: &Around<'_>, agent: &str) {
         self.following.owed.insert(agent.into());
+        if let Some(reading) = self.following.disk.reading.get_mut(agent) {
+            reading.is_settled = false;
+        }
         self.hold_turn(around, agent);
         self.has_changed = true;
     }
@@ -488,6 +607,9 @@ impl Chats {
     }
 
     fn settle_turn(&mut self, agent: &str) {
+        if let Some(reading) = self.following.disk.reading.get_mut(agent) {
+            reading.is_settled = true;
+        }
         let held = self.open.get(agent).filter(|one| one.unsettled.is_some());
         if held.is_some() {
             self.change(agent).unsettled = None;
@@ -535,9 +657,15 @@ impl Chats {
         if !self.following.is_connected || self.following.is_covered() {
             return;
         }
-        self.following.was_refused = false;
-        self.following.owes_check = false;
-        let agents = self.following.desired.clone();
+        let own = &mut self.following;
+        let is_reading = |agent| own.disk.reading.contains_key(agent);
+        if can_check(around.connection) && own.desired.iter().any(is_reading) {
+            own.disk.is_awaited = true;
+            return;
+        }
+        own.was_refused = false;
+        own.owes_check = false;
+        let agents = own.desired.clone();
         let ends: Option<Vec<_>> = can_check(around.connection).then(|| {
             let is_unknown = |agent: &&String| {
                 !self.following.catch_ups.contains_key(*agent)
@@ -695,10 +823,11 @@ impl Chats {
         }
     }
 
-    /// Up to where the chat is there, once it had its first page.
+    /// Up to where the chat is there, once it had its first page or was read from the disk.
     fn end_of(&self, agent: &str) -> Option<Place> {
-        let open = self.open.get(agent).filter(|open| open.is_synced)?;
-        Some(open.chat.coverage.as_ref()?.end_place())
+        let open = self.open.get(agent)?;
+        let own = open.chat.coverage.as_ref().filter(|_| open.is_synced);
+        Some(open.kept.as_ref().or(own)?.end_place())
     }
 
     /// A number is missing. Asks for everything after this place.
@@ -759,6 +888,13 @@ impl Chats {
                 .extend(request.map(|request| (agent.into(), request)));
             return;
         }
+        if self.read_first(agent, around.directory) {
+            self.following
+                .waiting
+                .extend(request.map(|request| (agent.into(), request)));
+            return;
+        }
+        let own = &mut self.following;
         let has_request = request.is_some();
         let next = match request {
             Some(Request { asked, is_gap }) => Request {
@@ -807,10 +943,14 @@ impl Chats {
         may_overflow: bool,
     ) {
         let is_first = self.open.get(agent).is_none_or(|open| !open.is_synced);
-        if is_first {
-            self.loading.insert(agent.into());
-        }
         let asked = request.asked.clone();
+        if is_first {
+            let first = match asked {
+                Asked::After(_) => FirstPage::After,
+                _ => FirstPage::Newest,
+            };
+            self.loading.entry(agent.into()).or_insert(first);
+        }
         let may_overflow = may_overflow && matches!(asked, Asked::After(_));
         let reason = For::CatchUp {
             number,
