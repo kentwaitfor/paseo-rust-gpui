@@ -5,6 +5,7 @@
 
 pub mod button;
 pub mod color;
+pub mod content;
 pub mod control;
 pub mod device;
 pub mod floating;

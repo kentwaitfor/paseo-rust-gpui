@@ -68,7 +68,7 @@ pub struct Context<'a> {
     pub is_address: bool,
 }
 
-fn starts_with_drive(path: &str) -> bool {
+pub(super) fn starts_with_drive(path: &str) -> bool {
     matches!(path.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic())
 }
 
@@ -247,7 +247,7 @@ fn url_fragment(url: &Url) -> String {
         .unwrap_or_default()
 }
 
-fn file_url(value: &str) -> Option<FileTarget> {
+pub(super) fn file_url(value: &str) -> Option<FileTarget> {
     let url = Url::parse(trim(value))
         .ok()
         .filter(|url| url.scheme() == "file")?;
