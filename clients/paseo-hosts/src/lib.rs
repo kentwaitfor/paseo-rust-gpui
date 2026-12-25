@@ -30,6 +30,11 @@ impl Password {
         (!text.is_empty()).then_some(Self(text))
     }
 
+    /// Paseo leaves out the space around a password that goes with a direct connection.
+    pub fn trimmed(&self) -> Option<Self> {
+        Self::new(javascript::trim(&self.0))
+    }
+
     pub fn reveal(&self) -> &str {
         &self.0
     }

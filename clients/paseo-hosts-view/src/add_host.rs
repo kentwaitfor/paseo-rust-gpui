@@ -296,7 +296,6 @@ impl Filling for AddHost {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme();
-        let size = theme.font_sizes.base;
         let failure = self.failure.as_ref().map(|failure| match failure {
             Failure::Said(what) => div()
                 .named(names::FAILURE)
