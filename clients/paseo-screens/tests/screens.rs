@@ -138,6 +138,8 @@ struct Asked {
     /// It refuses to archive agents or to make them active again, for this reason.
     keeps_agents: RefCell<Option<&'static str>>,
     has_diverged: Cell<bool>,
+    /// The agent takes its time to go back, until this is taken away.
+    rewinds_later: Rc<RefCell<Option<Waker>>>,
     /// What is in every file now.
     revision: RefCell<Option<String>>,
     started: Rc<RefCell<Option<Started>>>,
@@ -166,6 +168,7 @@ impl Default for Asked {
             started: Rc::default(),
             keeps_agents: RefCell::default(),
             has_diverged: Cell::default(),
+            rewinds_later: Rc::default(),
             revision: RefCell::default(),
         }
     }
@@ -572,7 +575,19 @@ impl Daemon for Asked {
         mode: paseo_protocol::AgentRewindMode,
     ) -> Answer<()> {
         self.note(format!("rewind {agent} to {message} with {mode:?}"));
-        self.answer(())
+        let answer = self.answer(());
+        let waits = self.rewinds_later.clone();
+        Box::pin(async move {
+            poll_fn(|cx| match &mut *waits.borrow_mut() {
+                Some(waker) => {
+                    waker.clone_from(cx.waker());
+                    Poll::Pending
+                }
+                None => Poll::Ready(()),
+            })
+            .await;
+            answer.await
+        })
     }
 
     fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {

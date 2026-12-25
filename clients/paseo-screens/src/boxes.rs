@@ -283,6 +283,7 @@ impl Screens {
             controls: self.controls(id),
             is_connected: self.told.is_connected,
             is_locked: false,
+            is_blocked: self.rewinding.contains(id),
             is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
             situation: Situation {
                 behavior: self.sending.behavior,
