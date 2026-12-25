@@ -98,18 +98,20 @@ pub(crate) fn top_of_list(
     has_mouse: bool,
     close: Press,
     display: Press,
+    is_display_open: bool,
     theme: &Theme,
 ) -> Div {
     let inset = layout.sidebar.region.insets.right;
     div()
         .w_full()
         .flex_none()
-        .child(
-            div()
-                .pt_2()
-                .mb(px(2.))
-                .child(logo_line(inset, has_mouse, close, display, theme)),
-        )
+        .child(div().pt_2().mb(px(2.)).child(logo_line(
+            (inset, has_mouse),
+            close,
+            display,
+            is_display_open,
+            theme,
+        )))
         .child(
             div()
                 .px_2()
@@ -355,7 +357,13 @@ fn footer(layout: &Layout, theme: &Theme) -> Div {
     )
 }
 
-fn logo_line(inset: f32, has_mouse: bool, close: Press, display: Press, theme: &Theme) -> Div {
+fn logo_line(
+    (inset, has_mouse): (f32, bool),
+    close: Press,
+    display: Press,
+    is_display_open: bool,
+    theme: &Theme,
+) -> Div {
     let button = |named, icon| floating_button(named, icon, theme);
     div()
         .h(px(48.))
@@ -385,6 +393,7 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, display: Press, theme: &
                         (names::SIDEBAR_DISPLAY, "Display preferences"),
                         Icon::ListFilter,
                     )
+                    .highlighted(is_display_open, theme)
                     .on_click(display),
                 )
                 .child(button((names::SIDEBAR_HOSTS, "Hosts"), Icon::Server))

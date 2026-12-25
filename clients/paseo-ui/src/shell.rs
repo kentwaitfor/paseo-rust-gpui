@@ -122,6 +122,7 @@ pub struct Shell {
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    is_display_open: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -218,6 +219,7 @@ impl Shell {
             sheet: None,
             toasts: Toasts::of_app(cx),
             has_tabs: false,
+            is_display_open: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -294,6 +296,19 @@ impl Shell {
             self.has_tabs = has_tabs;
             cx.notify();
         }
+    }
+
+    /// Tells whether the menu that [`Asked::DisplayPreferences`] asks for is open, which its button shows
+    /// on a phone.
+    pub fn show_display_open(&mut self, is_open: bool, cx: &mut Context<Self>) {
+        if self.is_display_open != is_open {
+            self.is_display_open = is_open;
+            cx.notify();
+        }
+    }
+
+    pub const fn is_display_open(&self) -> bool {
+        self.is_display_open
     }
 
     /// Shows something over everything else, until the user or `filling` itself is done with it.
@@ -834,6 +849,7 @@ impl Shell {
                         !self.intent.touch,
                         close,
                         Self::press_display(cx.weak_entity()),
+                        self.is_display_open,
                         theme,
                     )
                 },
@@ -985,11 +1001,10 @@ struct TopOfList {
 
 impl Render for TopOfList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let intent = self
-            .shell
-            .upgrade()
-            .map(|shell| shell.read(cx).intent.clone());
-        let intent = intent.unwrap_or_default();
+        let shell = self.shell.upgrade();
+        let shell = shell.as_ref().map(|shell| shell.read(cx));
+        let is_display_open = shell.is_some_and(|shell| shell.is_display_open);
+        let intent = shell.map(|shell| shell.intent.clone()).unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
@@ -999,6 +1014,7 @@ impl Render for TopOfList {
                 !intent.touch,
                 close,
                 display,
+                is_display_open,
                 cx.theme(),
             ))
         })

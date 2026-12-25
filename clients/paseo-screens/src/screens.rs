@@ -92,7 +92,7 @@ pub struct Screens {
     viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl Screens {
@@ -119,6 +119,7 @@ impl Screens {
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
+                    cx.observe(&list, Self::follow_display),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),

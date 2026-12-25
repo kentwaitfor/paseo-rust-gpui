@@ -236,6 +236,10 @@ impl ListView {
         cx.notify();
     }
 
+    pub fn is_display_open(&self, cx: &App) -> bool {
+        self.display_menu.read(cx).is_open()
+    }
+
     fn hear_display_menu(
         &mut self,
         _: Entity<Menu<ListEvent>>,
@@ -726,6 +730,7 @@ impl ListView {
             theme,
         )
         .tooltip(Tooltip::new(label, Side::Bottom))
+        .takes_focus()
         .on_click(Box::new(cx.listener(|view, _, window, cx| {
             // The header behind it would close the section.
             cx.stop_propagation();

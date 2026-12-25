@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
+    MouseButton, Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -272,6 +272,7 @@ pub struct Control {
     ring: Ring,
     hint: Option<Hint>,
     is_disabled: bool,
+    takes_focus: bool,
 }
 
 impl Control {
@@ -282,7 +283,16 @@ impl Control {
             ring,
             hint: None,
             is_disabled: false,
+            takes_focus: false,
         }
+    }
+
+    /// The mouse gives it the focus too, even if the button keeps the press from what is behind it. For
+    /// one that opens something: once that closes, the keyboard is here again.
+    #[must_use]
+    pub const fn takes_focus(mut self) -> Self {
+        self.takes_focus = true;
+        self
     }
 
     /// It is pale, and a press does nothing. Set this before what a press does.
@@ -353,6 +363,7 @@ impl RenderOnce for Control {
             ring,
             hint,
             is_disabled,
+            takes_focus,
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
@@ -370,7 +381,13 @@ impl RenderOnce for Control {
         let button = if is_disabled {
             button
         } else {
-            button.track_focus(focus).cursor_pointer().children(ring)
+            let own = focus.clone();
+            let button = button.track_focus(focus).cursor_pointer().children(ring);
+            button.when(takes_focus, |button| {
+                button.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    own.focus(window, cx)
+                })
+            })
         };
         let Some(hint) = hint else {
             return button;
