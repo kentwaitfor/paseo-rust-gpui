@@ -21,6 +21,7 @@ mod live_choices;
 pub mod names;
 mod new_agent;
 mod new_workspace;
+mod notified;
 mod offers;
 mod profile_sheet;
 mod profiles;

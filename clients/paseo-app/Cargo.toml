@@ -18,6 +18,7 @@ paseo-help-view = { path = "../paseo-help-view" }
 paseo-hosts = { path = "../paseo-hosts" }
 paseo-hosts-view = { path = "../paseo-hosts-view" }
 paseo-network = { path = "../paseo-network" }
+paseo-notifications = { path = "../paseo-notifications" }
 paseo-profiles-view = { path = "../paseo-profiles-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-screens = { path = "../paseo-screens" }
@@ -35,7 +36,6 @@ uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["rt-multi-thread", "signal", "sync"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
-paseo-notifications = { path = "../paseo-notifications" }
 paseo-system-notifications = { path = "../paseo-system-notifications" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]

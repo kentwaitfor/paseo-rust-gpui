@@ -1,5 +1,6 @@
 //! The daemon that the app connects to when it starts.
 
+mod notices;
 pub(crate) mod report;
 mod ways;
 
@@ -48,7 +49,8 @@ use paseo_screens::{
     Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
-    Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
+    Choices, Host, HostChange, Known, Notices, Problem, Reach, SettingsScreen, SetupAgain, Speed,
+    Updates, Way,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
@@ -721,7 +723,7 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 7] {
+) -> (WeakEntity<Screens>, [Task<()>; 7]) {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -777,13 +779,13 @@ fn show_screens(
         }
     });
 
-    let mut chats = client.chats();
+    let (mut chats, view) = (client.chats(), screens.clone());
     let chats = window.spawn(cx, async move |cx| {
         while let Some(shown) = chats.changed().await {
-            let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
+            let _ = view.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [
+    let follow = [
         directories,
         states,
         kept,
@@ -791,7 +793,8 @@ fn show_screens(
         background_work,
         subagents,
         chats,
-    ]
+    ];
+    (screens, follow)
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -803,6 +806,7 @@ struct Link {
     online: Option<String>,
     /// The list of hosts had it once. When it is no longer there, the link ends.
     is_known: bool,
+    told: notices::Told,
     _listen: [Task<()>; 2],
 }
 
@@ -835,6 +839,12 @@ pub(crate) struct Daemons {
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 7])>,
+    /// Those of the shown one.
+    screens: WeakEntity<Screens>,
+    choices: Entity<Choices>,
+    notices: Option<Entity<Notices>>,
+    /// Goes to what a clicked notice is about, as soon as the daemon has told of it.
+    opening: Option<Task<()>>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
 }
@@ -926,6 +936,10 @@ impl Daemons {
             links: BTreeMap::new(),
             next: LinkId(0),
             shown: None,
+            screens: WeakEntity::new_invalid(),
+            choices: kept.choices.clone(),
+            notices: kept.notices.clone(),
+            opening: None,
             pages: None,
             last: None,
         };
@@ -968,6 +982,11 @@ impl Daemons {
                         say("The daemon sent something that can't be read.");
                         crate::say_aside(&what);
                     }
+                    News::Message(message) if notices::may_tell(&message) => {
+                        let _ = daemons.update_in(cx, |daemons, window, cx| {
+                            daemons.tell(id, &message, window, cx);
+                        });
+                    }
                     News::Message(_) | News::Bytes(_) => {}
                 }
             }
@@ -988,10 +1007,11 @@ impl Daemons {
         });
         let link = Link {
             is_known: self.hosts.read(cx).at(&connection).is_some(),
-            client,
             connection,
             password,
             online: None,
+            told: self.count_waiting(id, &client, cx),
+            client,
             _listen: [listen, measure],
         };
         self.links.insert(id, link);
@@ -1210,6 +1230,7 @@ impl Daemons {
             }
         }
         self.leave(window, cx);
+        self.show_waiting(cx);
         self.tell_settings(cx);
     }
 
@@ -1294,10 +1315,13 @@ impl Daemons {
         );
         let is_near = is_near(&link.connection);
         let screens = show_screens(&shell, &link.client, is_near, machine, window, cx);
-        self.shown = Some((id, screens));
+        let (screens, follow) = screens;
+        self.shown = Some((id, follow));
+        self.screens = screens;
         if !self.waits_for_setup(id, cx) {
             shell.update(cx, |shell, cx| shell.start(cx));
         }
+        self.open_clicked(window, cx);
         self.tell_settings(cx);
     }
 

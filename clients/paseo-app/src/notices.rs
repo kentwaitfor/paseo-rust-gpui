@@ -12,7 +12,7 @@ use paseo_settings_view::{Choices, Notices};
 use paseo_system_notifications::Event;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-use crate::front;
+use crate::{Kept, Windows, front};
 
 /// Whether the last click brought a window to the front. The system asks for it while it can't
 /// reach the windows, so the app does it before.
@@ -20,12 +20,18 @@ type InFront = Rc<Cell<bool>>;
 
 /// `None` if this system has no notices for the app. On macOS, this asks the person for the
 /// permission, once and only in a real app.
-pub(crate) fn start(choices: &Entity<Choices>, cx: &mut App) -> Option<Entity<Notices>> {
+pub(crate) fn start(kept: &Kept, cx: &mut App) -> Option<Entity<Notices>> {
     let (tell, events) = unbounded_channel();
     let in_front = InFront::default();
     let brought = in_front.clone();
     let system = system(move || brought.get(), move |event| drop(tell.send(event)))?;
-    Some(follow(system, events, in_front, choices, cx))
+    Some(follow(
+        system,
+        events,
+        in_front,
+        (&kept.choices, kept.windows.clone()),
+        cx,
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -55,7 +61,7 @@ fn follow(
     system: Box<dyn System>,
     mut events: UnboundedReceiver<Event>,
     in_front: InFront,
-    choices: &Entity<Choices>,
+    (choices, windows): (&Entity<Choices>, Windows),
     cx: &mut App,
 ) -> Entity<Notices> {
     let plays_sound = choices.read(cx).plays_sound();
@@ -66,23 +72,32 @@ fn follow(
             let Some(notices) = hears.upgrade() else {
                 return;
             };
-            cx.update(|cx| hear(event, &notices, &in_front, cx));
+            cx.update(|cx| hear(event, &notices, &in_front, &windows, cx));
         }
     })
     .detach();
     notices
 }
 
-fn hear(event: Event, notices: &Entity<Notices>, in_front: &InFront, cx: &mut App) {
+fn hear(
+    event: Event,
+    notices: &Entity<Notices>,
+    in_front: &InFront,
+    windows: &Windows,
+    cx: &mut App,
+) {
     match event {
         Event::Answered(is_granted) => notices.update(cx, |notices, cx| {
             notices.answered(is_granted);
             cx.notify();
         }),
         Event::Clicked(id) => {
-            in_front.set(front::bring(None, cx).is_some());
-            // Only the notices for trying them out are there yet, and those open nothing.
-            let _ = notices.update(cx, |notices, _| notices.clicked(id));
+            let window = front::bring(None, cx);
+            in_front.set(window.is_some());
+            let opens = notices.update(cx, |notices, _| notices.clicked(id));
+            if let (Some(window), Some(opens)) = (window, opens) {
+                windows.open(window, opens, cx);
+            }
         }
         Event::Closed(id) => notices.update(cx, |notices, _| notices.closed(id)),
         Event::Failed(_, why) => crate::say(&format!("A notice was not shown: {why}")),
@@ -90,7 +105,7 @@ fn hear(event: Event, notices: &Entity<Notices>, in_front: &InFront, cx: &mut Ap
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::RefCell;
     use std::num::NonZeroUsize;
 
@@ -102,10 +117,11 @@ mod tests {
     use crate::tests::{open, start as before};
 
     #[derive(Default)]
-    struct Seen {
-        is_granted: bool,
-        shown: Vec<(NoticeId, bool)>,
+    pub(crate) struct Seen {
+        pub(crate) is_granted: bool,
+        pub(crate) shown: Vec<(NoticeId, Shown)>,
         clicks: Vec<bool>,
+        pub(crate) numbers: Vec<Option<NonZeroUsize>>,
     }
 
     /// Asks nobody and shows nothing.
@@ -126,7 +142,7 @@ mod tests {
         fn ask(&mut self) {}
 
         fn show(&mut self, id: NoticeId, notice: Shown) {
-            self.seen.borrow_mut().shown.push((id, notice.is_silent));
+            self.seen.borrow_mut().shown.push((id, notice));
         }
 
         fn bring_to_front(&mut self) -> bool {
@@ -134,11 +150,14 @@ mod tests {
             self.in_front.get()
         }
 
-        fn count(&mut self, _: Option<NonZeroUsize>) {}
+        fn count(&mut self, number: Option<NonZeroUsize>) {
+            self.seen.borrow_mut().numbers.push(number);
+        }
     }
 
-    fn desk(
-        choices: &Entity<Choices>,
+    /// Gives the notices to the app.
+    pub(crate) fn desk(
+        kept: &mut Kept,
         app: &mut TestAppContext,
     ) -> (Entity<Notices>, UnboundedSender<Event>, Rc<RefCell<Seen>>) {
         let (tell, events) = unbounded_channel();
@@ -147,7 +166,16 @@ mod tests {
             seen: seen.clone(),
             in_front: in_front.clone(),
         });
-        let notices = app.update(|cx| follow(desk, events, in_front, choices, cx));
+        let notices = app.update(|cx| {
+            follow(
+                desk,
+                events,
+                in_front,
+                (&kept.choices, kept.windows.clone()),
+                cx,
+            )
+        });
+        kept.notices = Some(notices.clone());
         (notices, tell, seen)
     }
 
@@ -159,8 +187,7 @@ mod tests {
             kept.choices
                 .update(cx, |choices, cx| choices.play_sound(false, cx));
         });
-        let (notices, tell, seen) = desk(&kept.choices, &mut app);
-        kept.notices = Some(notices.clone());
+        let (notices, tell, seen) = desk(&mut kept, &mut app);
         let sent = app.update(|cx| notices.update(cx, |all, _| all.tell(Notice::for_trying())));
         assert_eq!(sent, Sent::Waits);
         assert!(seen.borrow().shown.is_empty());
@@ -168,8 +195,8 @@ mod tests {
         seen.borrow_mut().is_granted = true;
         tell.send(Event::Answered(true)).unwrap();
         app.run_until_parked();
-        let (id, is_silent) = seen.borrow().shown[0];
-        assert!(is_silent);
+        let (id, notice) = seen.borrow().shown[0].clone();
+        assert!(notice.is_silent);
 
         tell.send(Event::Clicked(id)).unwrap();
         app.run_until_parked();

@@ -27,14 +27,17 @@ mod signals;
 mod storage;
 mod workspaces;
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Entity, Global, TitlebarOptions, WeakEntity, Window, WindowDecorations, WindowOptions,
-    point, px,
+    AnyWindowHandle, App, Entity, Global, TitlebarOptions, WeakEntity, Window, WindowDecorations,
+    WindowOptions, point, px,
 };
 use paseo_hosts::Direct;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+use paseo_notifications::Destination;
 use paseo_settings_view::{Choices, Notices};
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
@@ -104,7 +107,7 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     let kept = Kept::new(storage, choices, cx);
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     let kept = Kept {
-        notices: notices::start(&kept.choices, cx),
+        notices: notices::start(&kept, cx),
         ..kept
     };
     cx.set_global(kept.clone());
@@ -120,6 +123,37 @@ struct Kept {
     hosts: Entity<Hosts>,
     /// Only a desktop has them.
     notices: Option<Entity<Notices>>,
+    windows: Windows,
+}
+
+type Own = (AnyWindowHandle, WeakEntity<Daemons>);
+
+/// The daemons of each window.
+#[derive(Clone, Default)]
+struct Windows(Rc<RefCell<Vec<Own>>>);
+
+impl Windows {
+    fn add(&self, window: AnyWindowHandle, daemons: WeakEntity<Daemons>) {
+        let mut all = self.0.borrow_mut();
+        all.retain(|(_, daemons)| daemons.upgrade().is_some());
+        all.push((window, daemons));
+    }
+
+    /// Goes to what a notice is about.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    fn open(&self, wanted: AnyWindowHandle, opens: Destination, cx: &mut App) {
+        let own = self
+            .0
+            .borrow()
+            .iter()
+            .find(|(own, _)| *own == wanted)
+            .cloned();
+        let Some((window, daemons)) = own else { return };
+        // The window may just be closing.
+        let _ = window.update(cx, |_, window, cx| {
+            let _ = daemons.update(cx, |daemons, cx| daemons.open_notified(opens, window, cx));
+        });
+    }
 }
 
 impl Kept {
@@ -129,6 +163,7 @@ impl Kept {
             storage,
             choices,
             notices: None,
+            windows: Windows::default(),
         }
     }
 }
@@ -170,6 +205,8 @@ fn fill(
     let guide = Guide::new(&shell, choices.clone(), providers, storage, window, cx);
     let daemons = daemon::connect(&shell, settings, guide, kept, near, window, cx);
     help::follow(&shell, &choices, &daemons, window, cx);
+    kept.windows
+        .add(window.window_handle(), daemons.downgrade());
     (shell, daemons.downgrade())
 }
 
@@ -300,7 +337,7 @@ fn say_aside(what: &str) {
 mod tests {
     use std::cell::OnceCell;
 
-    use gpui::{AnyWindowHandle, TestAppContext};
+    use gpui::TestAppContext;
     use paseo_ui::theme::Preference;
 
     use super::*;
