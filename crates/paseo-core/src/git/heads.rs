@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     const REMOTES: [&str; 2] = [
-        "remote.origin.url\ngit@github.com:Team/app.git",
+        "remote.origin.url\nhttps://github.com/Team/app.git",
         "remote.kim.url\nhttps://github.com/Kim/app",
     ];
 
