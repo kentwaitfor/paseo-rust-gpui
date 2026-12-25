@@ -11,4 +11,4 @@ mod browser;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 
-pub use client::{Client, Event, News, Reply, Status, Subscription};
+pub use client::{Client, Early, Event, News, Reply, Status, Subscription, Synced};

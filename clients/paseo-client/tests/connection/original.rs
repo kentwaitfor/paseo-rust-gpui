@@ -1,6 +1,6 @@
 //! Lives through random stories that Paseo's own client lived through, and has to do the same.
 //!
-//! `clients/compare/record.mjs` made them. `PASEO_STORIES` names another file of them.
+//! `clients/compare/record.mjs` made them.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -10,8 +10,14 @@ use paseo_client::frames::Frame;
 
 use paseo_client::hello::Password;
 use paseo_client::questions::{Failure, Question};
+use paseo_client::synced::{AgentQueue, Collection, Overlay, OverlayId, Shown, Status, WatchId};
 use paseo_client::time::Moment;
-use paseo_protocol::{HostsListRequest, HostsListRequestType, SessionOutboundMessage};
+use paseo_protocol::{
+    AgentQueueSyncResponseMessagePayloadSnapshotMeta as Held, HostsListRequest,
+    HostsListRequestType, QueuedAgentMessagePayload, QueuedAgentMessagePayloadState,
+    QueuedMessageSender, QueuedMessageSenderUser, QueuedMessageSenderUserKind,
+    SessionOutboundMessage,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -57,6 +63,31 @@ enum Act {
     Measure {
         time: u64,
     },
+    Follow {
+        agent: String,
+    },
+    Unfollow {
+        number: usize,
+    },
+    Retry {
+        agent: String,
+    },
+    Read {
+        number: usize,
+        agent: String,
+    },
+    Overlay {
+        agent: String,
+        adds: bool,
+        id: String,
+        settles: bool,
+    },
+    Agree {
+        number: usize,
+    },
+    Undo {
+        number: usize,
+    },
     Opened {
         socket: usize,
     },
@@ -83,6 +114,8 @@ struct Player {
     subscriptions: Vec<SubscriptionId>,
     measurements: BTreeMap<usize, MeasurementId>,
     requests: Vec<String>,
+    watches: Vec<WatchId>,
+    overlays: Vec<(AgentQueue, OverlayId)>,
 }
 
 impl Player {
@@ -118,6 +151,64 @@ impl Player {
                 let measurements = &mut self.measurements;
                 rig.does(|connection, now| {
                     measurements.insert(number, connection.measure(now, time).unwrap());
+                });
+            }
+            Act::Follow { agent } => {
+                let name = format!("list {}", self.watches.len());
+                let (told, mut last) = (rig.told.clone(), String::new());
+                let watcher = move |shown: &Shown<AgentQueue>| {
+                    let line = format!("{name} {}", describe(shown));
+                    if line != last {
+                        told.lock().unwrap().push(line.clone());
+                        last = line;
+                    }
+                };
+                let watches = &mut self.watches;
+                rig.does_with_lists(|lists, connection, now| {
+                    watches.push(lists.watch(now, connection, queue(agent), watcher));
+                });
+            }
+            Act::Unfollow { number } => {
+                let id = self.watches[*number];
+                rig.does_with_lists(|lists, connection, now| lists.unwatch(now, connection, id));
+            }
+            Act::Retry { agent } => {
+                rig.does_with_lists(|lists, connection, now| {
+                    lists.retry(now, connection, queue(agent));
+                });
+            }
+            Act::Read { number, agent } => {
+                let (told, number) = (rig.told.clone(), *number);
+                rig.does_with_lists(|lists, connection, now| {
+                    lists.read(now, connection, queue(agent), move |result| {
+                        let result = result.map_or("failed".into(), |list| items(&list));
+                        told.lock().unwrap().push(format!("read {number} {result}"));
+                    });
+                });
+            }
+            Act::Overlay {
+                agent,
+                adds,
+                id,
+                settles,
+            } => {
+                let (queue, overlays) = (queue(agent), &mut self.overlays);
+                let overlay = overlay(*adds, id, *settles);
+                rig.does_with_lists(|lists, connection, now| {
+                    let id = lists.overlay(now, connection, queue.clone(), overlay);
+                    overlays.push((queue, id));
+                });
+            }
+            Act::Agree { number } => {
+                let (queue, id) = self.overlays[*number].clone();
+                rig.does_with_lists(|lists, connection, now| {
+                    lists.agreed(now, connection, queue, id);
+                });
+            }
+            Act::Undo { number } => {
+                let (queue, id) = self.overlays[*number].clone();
+                rig.does_with_lists(|lists, connection, now| {
+                    lists.undo(now, connection, queue, id);
                 });
             }
             Act::Opened { socket } => rig.open(*socket),
@@ -173,11 +264,22 @@ impl Player {
                     if let Some(name) = message["subscriptionId"].as_str() {
                         write!(line, " {name}").unwrap();
                     }
+                    if let Some(agent) = message["args"]["agentId"].as_str() {
+                        write!(line, " {agent}").unwrap();
+                    }
+                    if message.get("subscribe").is_some() {
+                        line += " subscribes";
+                    }
+                    if let Some(sync) = message.get("sync") {
+                        let epoch = sync["epoch"].as_str().unwrap();
+                        write!(line, " {epoch}/{}", sync["afterSeq"]).unwrap();
+                    }
                 } else {
                     line += message["type"].as_str().unwrap();
                 }
                 line
             }
+            Did::Told(line) => line,
             Did::Effect(effect) => match effect {
                 Effect::State(State::Connecting { failures }) => {
                     format!("state connecting {failures}")
@@ -237,6 +339,78 @@ fn question(observe: Option<bool>) -> Question {
     .into()
 }
 
+fn queue(agent: &str) -> AgentQueue {
+    AgentQueue {
+        agent: agent.into(),
+    }
+}
+
+fn items(list: &Collection<AgentQueue>) -> String {
+    let items = list.items().iter();
+    let items: Vec<_> = items
+        .map(|item| format!("{}:{}", item.id, item.seq))
+        .collect();
+    format!("{};{}", items.join(","), list.about().held)
+}
+
+fn describe(shown: &Shown<AgentQueue>) -> String {
+    let status = match shown.status {
+        Status::Loading => "loading",
+        Status::Stale => "stale",
+        Status::Ready => "ready",
+        Status::Retrying => "retrying",
+        Status::Failed => "error",
+    };
+    let list = shown
+        .list
+        .as_ref()
+        .map_or("nothing".into(), |list| items(list));
+    let failed = if shown.error.is_some() { "failed" } else { "" };
+    let pending: Vec<_> = shown.pending.iter().cloned().collect();
+    format!("{status} {list} {failed} {}", pending.join(","))
+}
+
+/// What an app shows while it adds or removes a message.
+fn overlay(adds: bool, id: &str, settles: bool) -> Overlay<AgentQueue> {
+    let own = id.to_owned();
+    let overlay = if adds {
+        Overlay::new(move |list: Option<Collection<AgentQueue>>| {
+            let list = list.unwrap_or_else(|| Collection::empty(Held { held: false }));
+            if list.get(&own).is_some() {
+                return Some(list);
+            }
+            let last = list.items().iter().map(|item| item.seq).max();
+            let message = QueuedAgentMessagePayload {
+                id: own.clone(),
+                seq: last.unwrap_or(0) + 1,
+                enqueued_at: String::new(),
+                text: String::new(),
+                attachments: None,
+                sender: QueuedMessageSender::User(Box::new(QueuedMessageSenderUser {
+                    kind: QueuedMessageSenderUserKind::User,
+                })),
+                held: false,
+                state: QueuedAgentMessagePayloadState::Queued,
+                provider_switch: None,
+            };
+            Some(list.with(|items, about| {
+                items.push(message);
+                about.held = false;
+            }))
+        })
+        .key(id)
+    } else {
+        Overlay::new(move |list: Option<Collection<AgentQueue>>| {
+            Some(list?.with(|items, _| items.retain(|item| item.id != own)))
+        })
+    };
+    if !settles {
+        return overlay;
+    }
+    let id = id.to_owned();
+    overlay.settled(move |list| list.get(&id).is_some() == adds)
+}
+
 /// The order counts for what a socket gets. Promises settle a little later than the original's
 /// other news, so there it does not.
 fn sorted(mut lines: Vec<String>) -> (Vec<String>, Vec<String>) {
@@ -247,16 +421,33 @@ fn sorted(mut lines: Vec<String>) -> (Vec<String>, Vec<String>) {
         let after_time = line.split(' ').nth(1).unwrap();
         after_time.parse::<usize>().is_ok()
     };
-    let (sockets, mut news): (Vec<_>, Vec<_>) = lines.into_iter().partition(is_socket);
+    // Pings and lists have clocks of their own, so at the same moment either can come first.
+    let is_ping = |line: &String| line.ends_with(" send ping");
+    let (sockets, mut news): (Vec<_>, Vec<_>) = lines
+        .into_iter()
+        .partition(|line| is_socket(line) && !is_ping(line));
     news.sort();
     (sockets, news)
 }
 
 #[test]
 fn it_does_what_the_original_did() {
-    let file = std::env::var("PASEO_STORIES")
-        .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/original.jsonl").into());
-    let stories = std::fs::read_to_string(file).unwrap();
+    compare(include_str!("../original.jsonl"));
+}
+
+#[test]
+fn lists_do_what_the_original_did() {
+    compare(include_str!("../original-lists.jsonl"));
+}
+
+#[test]
+#[ignore = "clients/compare/check.mjs records new stories for it"]
+fn new_stories_go_the_same_way() {
+    let file = std::env::var("PASEO_STORIES").unwrap();
+    compare(&std::fs::read_to_string(file).unwrap());
+}
+
+fn compare(stories: &str) {
     let mut failed = String::new();
     let mut failures = 0;
     for story in stories.lines().skip(1) {
@@ -270,6 +461,8 @@ fn it_does_what_the_original_did() {
             subscriptions: vec![],
             measurements: BTreeMap::new(),
             requests: vec![],
+            watches: vec![],
+            overlays: vec![],
         };
         player.rig.pong_by_default(Pong::Never);
         for (number, step) in story.steps.into_iter().enumerate() {
@@ -287,7 +480,7 @@ fn it_does_what_the_original_did() {
             let same = did == expected && error == step.error && rtt == step.rtt.map(u128::from);
             if !same {
                 failures += 1;
-                if failures <= 5 {
+                if failures <= 3 {
                     writeln!(
                         failed,
                         "story {}, step {number}: {:?}\n  original {expected:?} {:?} {:?}\n  port     {did:?} {error:?} {rtt:?}",

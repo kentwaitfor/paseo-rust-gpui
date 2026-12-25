@@ -91,6 +91,7 @@ fn an_answer_goes_to_its_request() {
         error: "not now".into(),
         code: Some("busy".into()),
         request: Some("hosts.list.request".into()),
+        in_answer: false,
     };
     assert_eq!(rig.answer(first), Some(&Err(refused)));
 }
