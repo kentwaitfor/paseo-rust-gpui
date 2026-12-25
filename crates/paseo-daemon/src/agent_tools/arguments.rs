@@ -22,6 +22,14 @@ pub fn check(tool: &str, schema: &Value, arguments: &mut Map<String, Value>) -> 
     }
 }
 
+/// Where the first mistake is, and what it is.
+pub fn first_mistake(schema: &Value, given: &Map<String, Value>) -> Option<(String, String)> {
+    let mut mistakes = vec![];
+    object(schema, &mut given.clone(), "", None, &mut mistakes);
+    let (path, problem) = mistakes.first()?.split_once(": ")?;
+    Some((path.to_owned(), problem.to_owned()))
+}
+
 fn object(
     schema: &Value,
     given: &mut Map<String, Value>,
