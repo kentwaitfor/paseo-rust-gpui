@@ -139,6 +139,14 @@ impl Windows {
         all.push((window, daemons));
     }
 
+    /// All that are open, the oldest first.
+    fn all(&self) -> Vec<(AnyWindowHandle, Entity<Daemons>)> {
+        let all = self.0.borrow();
+        all.iter()
+            .filter_map(|(window, daemons)| Some((*window, daemons.upgrade()?)))
+            .collect()
+    }
+
     /// Goes to what a notice is about.
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     fn open(&self, wanted: AnyWindowHandle, opens: Destination, cx: &mut App) {

@@ -2,7 +2,8 @@
 
 use std::num::NonZeroUsize;
 
-use gpui::{Context, Task, Window};
+use gpui::{App, Context, Task, Window};
+use paseo_client::connection::State;
 use paseo_client::directory::{Progress, Shown};
 use paseo_network::Client;
 use paseo_notifications::{Destination, Listed, PluginOpens, Sight, Teller, waiting};
@@ -104,6 +105,25 @@ impl Daemons {
         }
     }
 
+    fn host_of(&self, id: LinkId, cx: &App) -> Option<HostId> {
+        let host = self.hosts.read(cx).at(&self.links.get(&id)?.connection)?;
+        Some(HostId(host.server_id().as_str().into()))
+    }
+
+    /// Whether this window is connected to the host.
+    fn hears(&self, host: &HostId, cx: &App) -> bool {
+        self.links.iter().any(|(id, link)| {
+            link.client.status().state == State::Connected
+                && self.host_of(*id, cx).as_ref() == Some(host)
+        })
+    }
+
+    /// The agent of this host that the window shows.
+    fn seen_agent(&self, host: &HostId, cx: &App) -> Option<String> {
+        let (at, agent) = self.screens.upgrade()?.read(cx).seen_agent()?;
+        (at == *host).then_some(agent)
+    }
+
     pub(super) fn tell(
         &mut self,
         id: LinkId,
@@ -111,23 +131,35 @@ impl Daemons {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(notices), Some(link)) = (self.notices.clone(), self.links.get_mut(&id)) else {
+        let (Some(notices), Some(host)) = (self.notices.clone(), self.host_of(id, cx)) else {
             return;
         };
-        let Some(host) = self.hosts.read(cx).at(&link.connection) else {
+        let own = cx.entity_id();
+        let others = self.windows.all();
+        // Every window hears it, and the oldest one tells it for all.
+        let teller = others
+            .iter()
+            .find(|(_, one)| one.entity_id() == own || one.read(cx).hears(&host, cx));
+        if teller.is_some_and(|(_, one)| one.entity_id() != own) {
             return;
-        };
-        let host = host.server_id().as_str();
-        let seen = self.screens.upgrade();
-        let seen = seen.and_then(|screens| screens.read(cx).seen_agent());
-        let seen = seen.filter(|(at, _)| at.0 == host);
-        let sight = if window.is_window_active() {
-            Sight::App(seen.as_ref().map(|(_, agent)| &**agent))
+        }
+        let seen = if window.is_window_active() {
+            Some(self.seen_agent(&host, cx))
         } else {
-            Sight::Elsewhere
+            let in_front = cx.active_window();
+            let front = others
+                .iter()
+                .find(|(at, one)| Some(*at) == in_front && one.entity_id() != own);
+            front.map(|(_, one)| one.read(cx).seen_agent(&host, cx))
+        };
+        let sight = seen
+            .as_ref()
+            .map_or(Sight::Elsewhere, |agent| Sight::App(agent.as_deref()));
+        let Some(link) = self.links.get_mut(&id) else {
+            return;
         };
         let wanted = &self.choices.read(cx).settings().notifications;
-        let teller = link.told.teller.get_or_insert_with(|| Teller::new(host));
+        let teller = link.told.teller.get_or_insert_with(|| Teller::new(host.0));
         let notice = match message {
             Message::AgentAttentionRequired(said) => teller.agent(&said.payload, sight, wanted),
             Message::TerminalAttentionRequired(said) => teller.terminal(&said.payload, wanted),
@@ -227,11 +259,16 @@ impl Daemons {
 
 #[cfg(all(test, not(target_os = "ios")))]
 mod tests {
+    use std::time::{Duration, Instant};
+
+    use futures_util::{SinkExt, StreamExt};
     use gpui::{AppContext as _, TestAppContext};
     use paseo_hosts::{Direct, Endpoint, Reached, ServerId};
     use paseo_notifications::PluginDestination;
     use paseo_system_notifications::Event;
     use serde_json::{Value, from_value, json};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::accept_async;
 
     use super::*;
     use crate::notices::tests::desk;
@@ -341,6 +378,69 @@ mod tests {
             daemons.show(one, window, cx);
             assert!(daemons.opening.is_some());
         });
+    }
+
+    /// A made-up daemon that says the same to each of two clients, after both are there.
+    async fn talk(listener: TcpListener) {
+        let mut sockets = Vec::new();
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_async(stream).await.unwrap();
+            socket.next().await.unwrap().unwrap();
+            let info = json!({ "status": "server_info", "serverId": "one", "features": {} });
+            sockets.push((socket, info));
+        }
+        let terminal = json!({
+            "terminalId": "t", "workspaceId": "w", "cwd": "/w", "reason": "needs_input",
+            "shouldNotify": true, "title": "Terminal needs input", "body": "Go on?",
+        });
+        for (kind, own) in [
+            ("status", None),
+            ("terminal_attention_required", Some(terminal)),
+        ] {
+            for (socket, info) in &mut sockets {
+                let payload = own.as_ref().unwrap_or(info);
+                let message = json!({ "type": kind, "payload": payload });
+                let sent = json!({ "type": "session", "message": message }).to_string();
+                socket.send(sent.into()).await.unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        // Keeps the connections.
+        std::future::pending().await
+    }
+
+    #[test]
+    fn two_windows_tell_it_once() {
+        let network = tokio::runtime::Runtime::new().unwrap();
+        let _guard = network.enter();
+        let listener = network.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        network.spawn(talk(listener));
+
+        let mut app = TestAppContext::single();
+        app.executor().allow_parking();
+        let mut kept = start(&mut app);
+        let (_, _tell, seen) = desk(&mut kept, &mut app);
+        seen.borrow_mut().is_granted = true;
+        let windows = [(); 2].map(|()| open(&kept, &mut app));
+        kept.hosts.update(&mut app, |hosts, cx| {
+            hosts.change(|hosts, now| hosts.keep(found("one", port), now), cx);
+        });
+        let start = Instant::now();
+        while seen.borrow().shown.is_empty() {
+            assert!(start.elapsed() < Duration::from_secs(20), "nothing came");
+            app.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The second one had as much time as the first.
+        std::thread::sleep(Duration::from_millis(300));
+        app.run_until_parked();
+        assert_eq!(seen.borrow().shown.len(), 1);
+        for (_, daemons) in windows {
+            let hears = daemons.read_with(&app, |one, cx| one.hears(&HostId("one".into()), cx));
+            assert!(hears.unwrap(), "both windows are connected");
+        }
     }
 
     #[test]

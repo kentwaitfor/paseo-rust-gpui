@@ -64,7 +64,7 @@ use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
-use crate::{Kept, background_work};
+use crate::{Kept, Windows, background_work};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -843,6 +843,7 @@ pub(crate) struct Daemons {
     screens: WeakEntity<Screens>,
     choices: Entity<Choices>,
     notices: Option<Entity<Notices>>,
+    windows: Windows,
     /// Goes to what a clicked notice is about, as soon as the daemon has told of it.
     opening: Option<Task<()>>,
     /// Whose projects and own settings the settings show, and what follows them.
@@ -939,6 +940,7 @@ impl Daemons {
             screens: WeakEntity::new_invalid(),
             choices: kept.choices.clone(),
             notices: kept.notices.clone(),
+            windows: kept.windows.clone(),
             opening: None,
             pages: None,
             last: None,
