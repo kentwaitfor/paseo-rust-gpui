@@ -95,6 +95,22 @@ Copyright (C) 2018-2021 by Marijn Haverbeke and others
 in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
 License, with the same text as above.
 
+## Grammars for C#, Nix, HCL and Elixir
+
+Paseo reads these languages with grammars for Lezer from others. The `grammar.rs` files in
+`crates/paseo-highlight/src/languages` have their tables, and the `tokens.rs` files next to them were written in Rust
+after them.
+
+| Folder | Package | Copyright and license |
+| --- | --- | --- |
+| `csharp` | [@replit/codemirror-lang-csharp](https://github.com/replit/codemirror-lang-csharp) 6.2.0 | By Replit, under the MIT License, with the same text as above |
+| `nix` | [@replit/codemirror-lang-nix](https://github.com/replit/codemirror-lang-nix) 6.0.1 | By Replit, under the MIT License, with the same text as above |
+| `hcl` | codemirror-lang-hcl 0.2.0 | Copyright (C) 2021 by Marijn Haverbeke and others, under the MIT License, with the same text as above |
+| `elixir` | [lezer-elixir](https://github.com/livebook-dev/lezer-elixir) 1.1.3 | By the Livebook developers, under the [Apache License, Version 2.0](LICENSE) |
+
+`crates/paseo-highlight/src/languages/letters/table.rs` has the kinds of letters that names in HCL and Elixir can have, written by
+`crates/paseo-highlight/compare/letters.mjs` from the version of Unicode that Node.js has.
+
 ## Packages in the plugin for OpenCode
 
 Paseo's plugin for OpenCode, `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, contains these npm packages.
