@@ -182,6 +182,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     /// Opens it at a point of the window, as after a right click. As in the original, nothing has the
     /// keyboard once it has closed.
     pub fn open_at(&mut self, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        // A browser tells where a mouse was pressed in whole points.
+        let place = place.map(|side| side.floor());
         self.open_from(Some(place), window, cx);
     }
 

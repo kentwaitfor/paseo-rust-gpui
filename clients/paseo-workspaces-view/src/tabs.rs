@@ -368,7 +368,8 @@ impl TabsView {
         let theme = cx.theme();
         let titles = self.tabs.iter().map(|tab| {
             let letters = text_width(title(tab), theme.font_sizes.base, window);
-            f32::from(letters.ceil()) + SPARE
+            // A browser tells the width in whole points, the nearest ones.
+            f32::from(letters.round()) + SPARE
         });
         let room = f32::from(room) - FOR_BUTTONS;
         let is_scrolling = row_scrolls(room, self.tabs.len());
