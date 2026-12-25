@@ -57,6 +57,8 @@ pub(super) struct Parts<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Offer {
     pub providers: Vec<Provider>,
+    /// Whether it may be a model of another provider.
+    pub can_switch: bool,
     pub provider: String,
     pub model: String,
 }
@@ -158,10 +160,14 @@ impl Offer {
         let all = providers.into_iter().flatten().filter(works);
         let all: Vec<_> = all.map(Provider::of).collect();
         if all.is_empty() {
-            return Self::own(providers, provider, model);
+            return Self {
+                can_switch: true,
+                ..Self::own(providers, provider, model)
+            };
         }
         Self {
             providers: all,
+            can_switch: true,
             provider: provider.into(),
             model: model.unwrap_or_default().into(),
         }
@@ -185,6 +191,7 @@ impl Offer {
         });
         Self {
             providers: vec![own],
+            can_switch: false,
             provider: provider.into(),
             model: model.unwrap_or_default().into(),
         }

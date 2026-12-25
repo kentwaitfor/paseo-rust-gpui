@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["paseo-app", "paseo-attachments", "paseo-attachments-view", "paseo-chat", "paseo-chat-view", "paseo-client", "paseo-composer", "paseo-composer-view", "paseo-content", "paseo-network", "paseo-screens", "paseo-search", "paseo-terminal", "paseo-terminal-view", "paseo-ui", "paseo-workspaces", "paseo-workspaces-view"]
+members = ["paseo-*"]
 
 [workspace.package]
 version = "0.22.4-alpha.1"

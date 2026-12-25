@@ -15,3 +15,4 @@ mod waiting;
 
 pub use attach::Wanted;
 pub use message_box::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
+pub use sizes::BESIDE_BOX;

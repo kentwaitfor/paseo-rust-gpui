@@ -11,7 +11,7 @@ use paseo_protocol::{
     CheckoutDiffGetResponsePayloadError, CheckoutDiffGetResponsePayloadErrorCode,
     CheckoutStatusRequest, CheckoutStatusResponse, CheckoutStatusResponsePayload,
     CheckoutStatusResponsePayloadOption, CheckoutStatusResponsePayloadOption2,
-    CheckoutStatusResponsePayloadOption2AheadBehind,
+    CheckoutStatusResponsePayloadOption2AheadBehind, CheckoutStatusResponsePayloadOption3,
     CheckoutStatusResponsePayloadOptionBaseRefBranch,
     CheckoutStatusResponsePayloadOptionUpstreamState as UpstreamState, CheckoutWorktree,
     CheckoutWorktreesListRequest, CheckoutWorktreesListResponse,
@@ -20,17 +20,25 @@ use paseo_protocol::{
 
 mod actions;
 mod branches;
+mod committing;
 mod diffs;
 mod live;
 mod merges;
+mod pull_request_actions;
+mod pull_request_details;
+mod pull_requests;
+mod searches;
 mod worktrees;
 
+pub use pull_requests::describe as describe_pull_request;
 pub use worktrees::source as worktree;
 
 use super::{Reply, unless_missing};
 use crate::adapters::git::{self, Report};
-use crate::connections::Daemon;
+use crate::code_hosts::Web;
+use crate::connections::describe::forge_web;
 use crate::connections::outbox::Outbox;
+use crate::connections::{Daemon, worktree_archives};
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -42,6 +50,11 @@ pub async fn answer(
     let answer = match request {
         Request::CheckoutStatusRequest(request) => {
             SessionOutboundMessage::CheckoutStatusResponse(Box::new(status(daemon, *request).await))
+        }
+        Request::CheckoutPrStatusRequest(request) => {
+            SessionOutboundMessage::CheckoutPrStatusResponse(Box::new(
+                pull_requests::status(daemon, *request).await,
+            ))
         }
         Request::CheckoutCommitsListRequest(request) => {
             SessionOutboundMessage::CheckoutCommitsListResponse(Box::new(
@@ -56,6 +69,16 @@ pub async fn answer(
         Request::PaseoWorktreeListRequest(request) => {
             SessionOutboundMessage::PaseoWorktreeListResponse(Box::new(
                 worktrees::list(daemon, *request).await,
+            ))
+        }
+        Request::PaseoWorktreeArchiveRequest(request) => {
+            SessionOutboundMessage::PaseoWorktreeArchiveResponse(Box::new(
+                worktree_archives::archive(daemon, *request, outbox).await,
+            ))
+        }
+        Request::WorkspaceBaseBranchSetRequest(request) => {
+            SessionOutboundMessage::WorkspaceBaseBranchSetResponse(Box::new(
+                worktrees::set_base(daemon, *request).await,
             ))
         }
         Request::CreatePaseoWorktreeRequest(request) => {
@@ -83,6 +106,22 @@ pub async fn answer(
                 Err(other) => other,
                 answered => return answered,
             };
+            let other = match committing::answer(daemon, other, outbox).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            let other = match pull_request_actions::answer(daemon, other, outbox).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            let other = match pull_request_details::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
+            };
+            let other = match searches::answer(daemon, other).await {
+                Err(other) => other,
+                answered => return answered,
+            };
             return live::answer(daemon, other, text, outbox).await;
         }
     };
@@ -92,15 +131,17 @@ pub async fn answer(
 async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
     daemon.workspaces.look(&folder);
+    let shown = |report: Option<Report>, request| {
+        let web = report
+            .as_ref()
+            .and_then(|report| daemon.code_hosts.shown(&folder, report).1);
+        status_of(report, web, request)
+    };
     let payload = match daemon.workspaces.repository(&folder).await {
-        Ok(Some(report)) => {
-            CheckoutStatusResponsePayload::Option_(Box::new(describe(report, request)))
-        }
-        Ok(None) => {
-            let mut none = no_repository(request);
-            none.upstream_ref = Some(None);
-            none.worktree_relative_cwd = Some(None);
-            CheckoutStatusResponsePayload::Option(Box::new(none))
+        Ok(report) => shown(report, request),
+        // What was known before still counts.
+        Err(_) if let Some(before) = daemon.workspaces.state_of(&folder) => {
+            shown(Some(before), request)
         }
         Err(error) => {
             let mut none = no_repository(request);
@@ -114,17 +155,33 @@ async fn status(daemon: &Daemon, request: CheckoutStatusRequest) -> CheckoutStat
     }
 }
 
+/// `None` if there is no repository.
+pub fn status_of(
+    report: Option<Report>,
+    web: Option<Web>,
+    request: CheckoutStatusRequest,
+) -> CheckoutStatusResponsePayload {
+    let Some(report) = report else {
+        let mut none = no_repository(request);
+        none.upstream_ref = Some(None);
+        none.worktree_relative_cwd = Some(None);
+        return CheckoutStatusResponsePayload::Option(Box::new(none));
+    };
+    describe(report, web, request)
+}
+
 fn describe(
     report: Report,
+    web: Option<Web>,
     request: CheckoutStatusRequest,
-) -> CheckoutStatusResponsePayloadOption2 {
+) -> CheckoutStatusResponsePayload {
+    let is_ours = report.is_ours;
     let count = |count: u32| f64::from(count).into();
     let base = report.base;
-    let on = base
-        .as_ref()
-        .map(|base| base.branch(report.branch.as_deref()));
-    let name = base.as_ref().map(|base| base.branch.clone());
-    let reference = base.map(|base| base.reference);
+    let (name, on, reference) = match base {
+        Some(base) => (Some(base.name), base.branch, base.reference),
+        None => (None, None, None),
+    };
     let (state, followed) = match report.upstream {
         Upstream::Tracked {
             reference,
@@ -135,7 +192,7 @@ fn describe(
         Upstream::Unknown => (UpstreamState::Unknown, None),
     };
     let (upstream, distance): (_, Option<Distance>) = followed.unzip();
-    CheckoutStatusResponsePayloadOption2 {
+    let status = CheckoutStatusResponsePayloadOption2 {
         cwd: request.cwd,
         request_id: request.request_id,
         error: None,
@@ -143,8 +200,8 @@ fn describe(
             .as_deref()
             .map(|name| paseo_core::git::branch_name(name).to_owned()),
         base_ref_exact: Some(name),
-        comparison_base_ref: Some(reference.clone()),
-        default_base_ref: Some(reference),
+        comparison_base_ref: Some(reference),
+        default_base_ref: Some(report.main),
         base_ref_branch: Some(
             on.map(|on| CheckoutStatusResponsePayloadOptionBaseRefBranch {
                 branch: on.branch,
@@ -172,7 +229,7 @@ fn describe(
         ),
         push_remote: Some(report.push_remote),
         worktree_relative_cwd: Some(report.below_root),
-        forge_web: None,
+        forge_web: web.map(forge_web),
         is_git: Default::default(),
         is_paseo_owned_worktree: Default::default(),
         repo_root: report.root,
@@ -181,6 +238,45 @@ fn describe(
         is_dirty: report.dirty,
         has_remote: report.remote.is_some(),
         remote_url: report.remote,
+    };
+    match is_ours {
+        true => CheckoutStatusResponsePayload::Option__(Box::new(of_our_worktree(status))),
+        false => CheckoutStatusResponsePayload::Option_(Box::new(status)),
+    }
+}
+
+/// The same for a worktree that Paseo made. There is always a base for it, and another first folder.
+fn of_our_worktree(
+    status: CheckoutStatusResponsePayloadOption2,
+) -> CheckoutStatusResponsePayloadOption3 {
+    let main_root = status.main_repo_root.flatten();
+    CheckoutStatusResponsePayloadOption3 {
+        cwd: status.cwd,
+        error: status.error,
+        request_id: status.request_id,
+        base_ref_exact: status.base_ref_exact,
+        comparison_base_ref: status.comparison_base_ref,
+        default_base_ref: status.default_base_ref,
+        base_ref_branch: status.base_ref_branch,
+        upstream_ref: status.upstream_ref,
+        upstream_state: status.upstream_state,
+        pull_remote: status.pull_remote,
+        push_remote: status.push_remote,
+        first_push_remote: status.first_push_remote,
+        worktree_relative_cwd: status.worktree_relative_cwd,
+        forge_web: status.forge_web,
+        is_git: Default::default(),
+        is_paseo_owned_worktree: Default::default(),
+        main_repo_root: main_root.unwrap_or_else(|| status.repo_root.clone()),
+        repo_root: status.repo_root,
+        current_branch: status.current_branch,
+        is_dirty: status.is_dirty,
+        base_ref: status.base_ref.unwrap_or_default(),
+        ahead_behind: status.ahead_behind,
+        ahead_of_origin: status.ahead_of_origin,
+        behind_of_origin: status.behind_of_origin,
+        has_remote: status.has_remote,
+        remote_url: status.remote_url,
     }
 }
 
@@ -195,7 +291,11 @@ async fn commits(
     daemon: &Daemon,
     request: CheckoutCommitsListRequest,
 ) -> CheckoutCommitsListResponse {
-    let found = git::commits(&daemon.workspaces.absolute(&request.cwd)).await;
+    let found = git::commits(
+        &daemon.workspaces.absolute(&request.cwd),
+        daemon.workspaces.all_worktrees(),
+    )
+    .await;
     let error = found.as_ref().err().map(unknown);
     let found = found.unwrap_or_default();
     let is_new = |commit: &Commit| found.unpushed.contains(&commit.id);

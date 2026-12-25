@@ -109,7 +109,8 @@ async fn switch(
     request: CheckoutSwitchBranchRequest,
 ) -> CheckoutSwitchBranchResponse {
     let (folder, branch) = (request.cwd.clone(), request.branch.clone());
-    let switch = async move { git::switch(&folder, &branch).await };
+    let all = daemon.workspaces.all_worktrees().to_owned();
+    let switch = async move { git::switch(&folder, &branch, &all).await };
     let done = act(daemon, &request.cwd, switch).await;
     CheckoutSwitchBranchResponse {
         r#type: Default::default(),
@@ -213,8 +214,10 @@ async fn refresh(daemon: &Daemon, request: CheckoutRefreshRequest) -> CheckoutRe
     daemon.workspaces.read_again(&request.cwd).await;
     let folder = daemon.workspaces.absolute(&request.cwd);
     let state = daemon.workspaces.repository(&folder).await;
+    daemon.code_hosts.forget(&folder);
     if let Ok(Some(state)) = &state {
         daemon.diffs.read_again(&state.root);
+        daemon.code_hosts.ask_again(&folder, state).await;
     }
     let error = match state {
         Err(error) => Some(unknown(&error)),
