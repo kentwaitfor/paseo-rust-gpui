@@ -1509,6 +1509,21 @@ async fn the_settings_of_the_daemon_follow_each_change() {
     writer.ask(change(false)).await.unwrap();
     until(&mut settings, |shown| archives(shown) == Some(false)).await;
 
+    // Neither of two changes at once undoes the other.
+    let add = |name: &'static str| {
+        client.change_daemon_config(move |config| {
+            let profiles = config.terminal_profiles.iter().flatten();
+            let mut all: Vec<_> = profiles.map(|one| json!(one)).collect();
+            all.push(json!({ "id": name, "name": name, "command": name }));
+            serde_json::from_value(json!({ "terminalProfiles": all })).ok()
+        })
+    };
+    let (one, two) = tokio::join!(add("one"), add("two"));
+    assert_eq!((one.unwrap(), two.unwrap()), (true, true));
+    let shown = settings.shown().config.unwrap();
+    let names = shown.terminal_profiles.iter().flatten().map(|one| &*one.id);
+    assert_eq!(names.rev().take(2).collect::<Vec<_>>(), ["two", "one"]);
+
     drop((settings, client, writer));
     daemon.end().await;
 }
