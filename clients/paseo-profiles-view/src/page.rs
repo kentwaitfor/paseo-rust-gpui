@@ -532,12 +532,7 @@ impl ProfilesPage {
         cx.spawn(async move |_, cx| match changed.await {
             Ok(is_changed) => is_changed,
             Err(why) => {
-                let text = if why.is_empty() {
-                    "Unable to save".to_owned()
-                } else {
-                    format!("Unable to save: {why}")
-                };
-                cx.update(|cx| toast::show(Toast::error(text), cx));
+                cx.update(|cx| unable_to_save(&why, cx));
                 false
             }
         })
@@ -573,8 +568,7 @@ impl ProfilesPage {
         let Some(profile) = self.kept().iter().find(|profile| profile.id == id) else {
             return;
         };
-        let text = format!("Remove \"{}\"?", profile.name);
-        let answer = ask(Question::new("Remove profile?", text, "Remove"), window, cx);
+        let answer = ask(remove_question(&profile.name), window, cx);
         cx.spawn_in(window, async move |page, cx| {
             if !answer.await {
                 return;
@@ -849,6 +843,22 @@ impl Render for ProfilesPage {
             .children(drawer.flatten())
             .into_any_element()
     }
+}
+
+/// Asks before a profile goes.
+pub fn remove_question(name: &str) -> Question {
+    let text = format!("Remove \"{name}\"?");
+    Question::new("Remove profile?", text, "Remove")
+}
+
+/// Tells why a change of the profiles did not work.
+pub fn unable_to_save(why: &str, cx: &mut App) {
+    let text = if why.is_empty() {
+        "Unable to save".to_owned()
+    } else {
+        format!("Unable to save: {why}")
+    };
+    toast::show(Toast::error(text), cx);
 }
 
 #[cfg(test)]

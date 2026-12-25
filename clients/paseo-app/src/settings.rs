@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{App, Entity, Window};
 use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows};
 use paseo_settings::{self as settings, Device, Settings};
-use paseo_settings_view::{Choices, Leave, SettingsScreen};
+use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
@@ -89,8 +89,13 @@ pub(crate) fn follow(
                 Asked::ToggleSettings if is_open => {
                     settings.update(cx, |settings, cx| settings.go_back(window, cx));
                 }
-                Asked::ToggleSettings | Asked::OpenSettings => {
-                    settings.update(cx, SettingsScreen::start_over);
+                Asked::ToggleSettings | Asked::OpenSettings | Asked::AgentProfiles => {
+                    settings.update(cx, |settings, cx| {
+                        settings.start_over(cx);
+                        if matches!(asked, Asked::AgentProfiles) {
+                            settings.open(Page::Host(HostPage::AgentProfiles), cx);
+                        }
+                    });
                     let settings = settings.clone().into();
                     shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
                 }
