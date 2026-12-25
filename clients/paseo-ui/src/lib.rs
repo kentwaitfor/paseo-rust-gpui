@@ -37,6 +37,7 @@ mod swipe;
 pub mod text_button;
 pub mod text_field;
 pub mod theme;
+pub mod toast;
 mod welcome;
 pub mod window_buttons;
 
