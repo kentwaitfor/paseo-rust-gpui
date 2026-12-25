@@ -14,8 +14,41 @@ pub struct Held {
 }
 
 impl Held {
-    fn any(self) -> bool {
+    pub(crate) fn any(self) -> bool {
         self != Self::default()
+    }
+
+    /// Together with those of the key itself.
+    fn and(self, modifiers: Modifiers) -> Modifiers {
+        Modifiers {
+            shift: modifiers.shift || self.shift,
+            alt: modifiers.alt || self.alt,
+            control: modifiers.control || self.control,
+            meta: modifiers.meta,
+        }
+    }
+
+    /// What a button for a key over the keyboard sends.
+    pub fn send(self, key: Key, modes: InputModes) -> String {
+        encode(key, self.and(Modifiers::NONE), modes)
+    }
+
+    /// What becomes of input that did not come as a key. More than one character stays as it is.
+    pub fn send_text(self, text: String, modes: InputModes) -> String {
+        let mut characters = text.chars();
+        let (Some(only), None) = (characters.next(), characters.next()) else {
+            return text;
+        };
+        let key = match only {
+            _ if !self.any() => return text,
+            '\r' | '\n' => Key::Enter,
+            '\t' => Key::Tab,
+            '\x7f' | '\x08' => Key::Backspace,
+            '\x1b' => Key::Escape,
+            ' '..='~' => Key::Char(only.to_ascii_lowercase()),
+            _ => return text,
+        };
+        self.send(key, modes)
     }
 }
 
@@ -81,13 +114,7 @@ pub fn react(press: Press, situation: Situation) -> Reaction {
             return Reaction::Send(edits.into());
         }
         if held.any() {
-            let modifiers = Modifiers {
-                shift: modifiers.shift || held.shift,
-                alt: modifiers.alt || held.alt,
-                control: modifiers.control || held.control,
-                meta: modifiers.meta,
-            };
-            return Reaction::SendHeld(encode(typed_key(press), modifiers, modes));
+            return Reaction::SendHeld(encode(typed_key(press), held.and(modifiers), modes));
         }
         if key == Key::Enter && modifiers.any() && modes.tells_enters_apart() {
             return Reaction::Send(encode(key, modifiers, modes));
@@ -396,5 +423,25 @@ mod tests {
             ..press(Key::Char('b'), SHIFT)
         };
         assert_eq!(react(typed, situation), Reaction::SendHeld("\x02".into()));
+    }
+
+    #[test]
+    fn a_held_modifier_goes_with_one_character_of_other_input() {
+        let modes = InputModes::default();
+        let control = Held {
+            control: true,
+            ..Held::default()
+        };
+        let sent = |held: Held, text: &str| held.send_text(text.into(), modes);
+        assert_eq!(sent(control, "B"), "\x02");
+        assert_eq!(sent(control, "ls"), "ls");
+        assert_eq!(sent(control, "é"), "é");
+        assert_eq!(sent(Held::default(), "B"), "B");
+        let shift = Held {
+            shift: true,
+            ..Held::default()
+        };
+        assert_eq!(sent(shift, "\t"), "\x1b[Z");
+        assert_eq!(control.send(Key::Left, modes), "\x1b[1;5D");
     }
 }

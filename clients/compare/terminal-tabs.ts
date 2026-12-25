@@ -83,7 +83,7 @@ try {
   x("xdotool", "windowfocus", window);
   /** Moves both mice to an element of the original, and presses a button there if one is given. */
   const point = async (testId: string, button?: "left" | "right"): Promise<void> => {
-    const { x: left, y: top, width, height } = await page.getByTestId(testId).first().boundingBox();
+    const { x: left, y: top, width, height } = await page.getByTestId(testId).filter({ visible: true }).first().boundingBox();
     const place: [number, number] = [left + width / 2, top + height / 2];
     const press = button ? ["click", button === "left" ? "1" : "3"] : [];
     const move = () => (button ? page.mouse.click(...place, { button }) : page.mouse.move(...place));
@@ -158,6 +158,27 @@ try {
   await type("Escape");
   await look("search-closed");
   await client.killTerminal(long);
+  // It shows what it gets. A narrow window has more keys below a terminal.
+  const keys = await terminal("Keys", "stty raw -echo; exec cat -v");
+  await page.getByTestId(`workspace-tab-terminal_${keys}`).waitFor();
+  await point(`workspace-tab-terminal_${keys}`, "left");
+  await delay(1_000);
+  for (const width of [390, 310]) {
+    x("xdotool", "windowsize", window, String(width * SCALE), String(700 * SCALE));
+    await page.setViewportSize({ width, height: 700 });
+    await delay(1_000);
+    await look(`keys-${width}`);
+    for (const key of ["esc", "ctrl", "left", "alt", "shift", "up", "enter", "ctrl"]) await point(`terminal-key-${key}`, "left");
+    await both(() => page.keyboard.type("cd"), "type", "cd");
+    await point("terminal-key-alt", "left");
+    await point("terminal-keyboard-toggle", "left");
+    await look(`keys-${width}-pressed`);
+    await type("Tab");
+    await look(`keys-${width}-tab`);
+    await point("terminal-keyboard-toggle", "left");
+    await point("terminal-key-alt", "left");
+  }
+  await client.killTerminal(keys);
   x("xdotool", "windowsize", window, String(1000 * SCALE), String(600 * SCALE));
   await page.setViewportSize({ width: 1000, height: 600 });
   await look("smaller");

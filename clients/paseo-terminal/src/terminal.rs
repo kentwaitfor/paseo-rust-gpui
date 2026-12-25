@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::blinking::Blinking;
 use crate::drawing;
 use crate::engine::{Engine, Modes};
-use crate::keyboard::{self, Held, Modifiers, Press, Reaction, System};
+use crate::keyboard::{self, Held, Key, Modifiers, Press, Reaction, System};
 use crate::links::Link;
 use crate::modes::{InputModes, ModeTracker};
 use crate::mouse::{Action, Button, Event, Place, Reporter, Tracking, Wheel, wheel_as_arrow};
@@ -432,6 +432,16 @@ impl<E: Engine> Terminal<E> {
             }
             Reaction::Nothing => return None,
         })
+    }
+
+    /// What a button for a key over the keyboard sends. Nothing changes in the view.
+    pub fn press_button(&self, key: Key, held: Held) -> String {
+        held.send(key, self.input_modes())
+    }
+
+    /// See [`Held::send_text`].
+    pub fn with_held(&self, text: String, held: Held) -> String {
+        held.send_text(text, self.input_modes())
     }
 
     /// Text that a person typed.

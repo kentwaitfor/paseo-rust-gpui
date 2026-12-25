@@ -7,6 +7,7 @@ mod attention;
 mod closing;
 mod daemon;
 mod files;
+mod key_bar;
 mod last;
 pub mod names;
 mod screens;

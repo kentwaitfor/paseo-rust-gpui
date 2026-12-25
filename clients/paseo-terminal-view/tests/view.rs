@@ -11,7 +11,7 @@ use gpui::{
 };
 use paseo_terminal::colors::{Palette, Selection};
 use paseo_terminal::engine::{Engine, Modes};
-use paseo_terminal::keyboard::Held;
+use paseo_terminal::keyboard::{Held, Key};
 use paseo_terminal::mouse::{Encoding, Tracking};
 use paseo_terminal::screen::{Cell, Cursor, Rgb, Row, Text};
 use paseo_terminal::size::{Resize, Size};
@@ -255,6 +255,18 @@ fn held_modifiers_go_with_the_next_letter(cx: &mut TestAppContext) {
     ));
     used.cx.simulate_input("c");
     assert_eq!(used.sent(), "c");
+
+    // More text at once does not go with them, but uses them up.
+    used.view.update(used.cx, |view, _| view.hold(control));
+    used.cx.simulate_input("c");
+    used.view.update(used.cx, |view, cx| {
+        view.hold(control);
+        view.paste_text("ls", cx);
+        view.press_button(Key::Up, cx);
+        view.hold(control);
+        view.press_button(Key::Up, cx);
+    });
+    assert_eq!(used.sent(), "\x03ls\x1b[A\x1b[1;5A");
 }
 
 #[gpui::test]
