@@ -118,7 +118,7 @@ pub(super) fn distance(counts: &str) -> Option<Distance> {
 
 /// Whether a plain `git push` sends the branch to the one it follows. The remote counts too,
 /// because two remotes can have the same branches.
-async fn goes_up(folder: &str, branch: &str, remote: &str) -> bool {
+pub(super) async fn goes_up(folder: &str, branch: &str, remote: &str) -> bool {
     let format = "--format=%(push:remotename)%00%(push)%00%(upstream)";
     let branch = format!("refs/heads/{branch}");
     let printed = git(folder, &["for-each-ref", format, &branch]).await;

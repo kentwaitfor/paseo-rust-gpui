@@ -7,11 +7,13 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, Pixels, Point, Render, Size, TestAppContext, VisualTestContext, Window, px,
+    MouseButton, Pixels, Point, Render, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
+    VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
 use crate::names::Name;
+use crate::pointer::Pointer;
 use crate::shell;
 use crate::shortcut::Keyboard;
 use crate::theme::Preference;
@@ -19,6 +21,7 @@ use crate::theme::Preference;
 /// An open view and the hands to use it. Text has made-up widths, the same on every machine.
 pub struct Driver {
     window: VisualTestContext,
+    finger_at: Point<Pixels>,
 }
 
 impl Driver {
@@ -27,8 +30,18 @@ impl Driver {
         preference: Preference,
         view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> Self {
+        Self::open_with(Pointer::NATIVE, size, preference, view)
+    }
+
+    /// As on a device where people point with something else than here.
+    pub fn open_with<V: Render + 'static>(
+        pointer: Pointer,
+        size: Size<Pixels>,
+        preference: Preference,
+        view: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> Self {
         let mut app = TestAppContext::single();
-        app.update(|cx| shell::init(preference, Keyboard::NATIVE, cx));
+        app.update(|cx| shell::init(preference, Keyboard::NATIVE, pointer, cx));
         let window = app.open_window(size, view);
         let mut window = VisualTestContext::from_window(window.into(), &app);
         // Then the window also tells what a screen reader would hear.
@@ -39,7 +52,10 @@ impl Driver {
             window.refresh();
         });
         window.run_until_parked();
-        Self { window }
+        Self {
+            window,
+            finger_at: Point::default(),
+        }
     }
 
     /// Where an element is, or `None` if it is not there.
@@ -86,6 +102,39 @@ impl Driver {
             self.window.simulate_mouse_move(end, button, none);
         }
         self.window.simulate_mouse_up(end, button, none);
+    }
+
+    /// Puts a finger down, moves it by each of `steps` with some time between them, and leaves it
+    /// there.
+    pub fn touch(&mut self, from: Point<Pixels>, steps: &[(f32, f32)], every: Duration) {
+        let mut position = from;
+        self.finger(TouchPhase::Started, position);
+        for (x, y) in steps {
+            self.wait(every);
+            position.x += px(*x);
+            position.y += px(*y);
+            self.finger(TouchPhase::Moved, position);
+        }
+        self.finger_at = position;
+    }
+
+    /// Lifts the finger, or lets the system take it away.
+    pub fn lift(&mut self, cancelled: bool) {
+        let phase = if cancelled {
+            TouchPhase::Cancelled
+        } else {
+            TouchPhase::Ended
+        };
+        self.finger(phase, self.finger_at);
+    }
+
+    fn finger(&mut self, phase: TouchPhase, position: Point<Pixels>) {
+        self.window.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position,
+            ..TouchEvent::default()
+        });
     }
 
     /// Lets time pass, so that whatever moves gets on.
@@ -175,7 +224,7 @@ pub fn picture<V: Render + 'static>(
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
-    app.update(|cx| shell::init(preference, Keyboard::NATIVE, cx));
+    app.update(|cx| shell::init(preference, Keyboard::NATIVE, Pointer::NATIVE, cx));
     let window = app
         .open_window(size, |window, cx| {
             gpui::AppContext::new(cx, |cx| view(window, cx))

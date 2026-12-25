@@ -8,17 +8,21 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use paseo_client::Failure;
-use paseo_client::chat::Content;
-use paseo_client::chats::{self, OpenChat};
+use paseo_client::chat::{Content, Picture};
+use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::connection::State;
 use paseo_client::directory::{self, Intent, Placement, Progress};
 use paseo_client::hello::{ClientId, Introduction, Password};
+use paseo_client::prompts::Draft;
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
-use paseo_network::{Client, Event, Followed, FollowedChats, News, Subscription, Synced};
+use paseo_client::upload::File;
+use paseo_network::{
+    Client, Event, Followed, FollowedChats, News, Queue, Shows, Subscription, Synced,
+};
 use paseo_protocol::{
-    ArchiveWorkspaceRequest, CreateTerminalRequest, FetchWorkspacesRequestMessage,
-    OpenProjectRequest, SendAgentMessageRequest, SessionOutboundMessage, SubscribeTerminalRequest,
-    WSClientType, WorkspaceUpdateMessagePayload,
+    ActiveTurnBehavior, ArchiveWorkspaceRequest, CreateTerminalRequest,
+    FetchWorkspacesRequestMessage, OpenProjectRequest, SendAgentMessageRequest,
+    SessionOutboundMessage, SubscribeTerminalRequest, WSClientType, WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, Attachment, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
@@ -256,14 +260,7 @@ async fn the_directory_follows_the_daemon() {
     })
     .await;
 
-    let create = json!({
-        "type": "create_agent_request", "requestId": "create", "workspaceId": workspace,
-        "config": { "provider": "echo", "cwd": folder },
-    });
-    writer
-        .tell(serde_json::from_value(create).unwrap())
-        .await
-        .unwrap();
+    create_agent(&writer, &workspace, "echo", &folder).await;
     let is_placed = |shown: &directory::Shown| {
         let mut agents = shown.agents.iter();
         let agent = agents.next().filter(|_| agents.next().is_none());
@@ -317,13 +314,26 @@ async fn tells(chats: &mut FollowedChats, agent: &str, prompts: &[&str]) {
         let open = ready.and_then(|chat| chat.open.as_deref());
         open.is_some_and(|open| open.is_synced && said(open) == wanted)
     };
+    chats_look(chats, is_there).await;
+}
+
+async fn chats_look(chats: &mut FollowedChats, looks: impl Fn(&chats::Shown) -> bool) {
     let done = async {
-        while !is_there(&chats.shown()) {
+        while !looks(&chats.shown()) {
             chats.changed().await.expect("an open client");
         }
     };
     let done = tokio::time::timeout(PATIENCE, done).await;
     done.unwrap_or_else(|_| panic!("{:?}", chats.shown()));
+}
+
+async fn create_agent(client: &Client, workspace: &str, provider: &str, folder: &Path) {
+    let create = json!({
+        "type": "create_agent_request", "requestId": "create", "workspaceId": workspace,
+        "config": { "provider": provider, "cwd": folder },
+    });
+    let create = serde_json::from_value(create).unwrap();
+    client.tell(create).await.unwrap();
 }
 
 async fn prompt(client: &Client, agent: &str, text: &str) {
@@ -351,14 +361,7 @@ async fn a_chat_stays_up_to_date() {
     let writer = daemon.client("writer", None);
     writer.connect().await.unwrap();
     let workspace = open_project(&writer, &folder).await;
-    let create = json!({
-        "type": "create_agent_request", "requestId": "create", "workspaceId": workspace,
-        "config": { "provider": "echo", "cwd": folder },
-    });
-    writer
-        .tell(serde_json::from_value(create).unwrap())
-        .await
-        .unwrap();
+    create_agent(&writer, &workspace, "echo", &folder).await;
     looks(&mut directory, |shown| shown.agents.iter().count() == 1).await;
     let shown = directory.shown();
     let agent = shown.agents.iter().next().unwrap().said.id.clone();
@@ -388,6 +391,140 @@ async fn a_chat_stays_up_to_date() {
     tells(&mut chats, &agent, &["one", "two", "three", "four"]).await;
 
     drop((client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// Waits until the queue has these prompts, and says whether they are held back.
+async fn waits(queue: &mut Queue, prompts: &[&str]) -> bool {
+    let done = async {
+        loop {
+            let shown = queue.shown();
+            if let Some(list) = shown.list.filter(|_| shown.status == Status::Ready)
+                && list.items().iter().map(|item| &item.text).eq(prompts)
+            {
+                return list.about().held;
+            }
+            queue.changed().await.expect("an open client");
+        }
+    };
+    let done = tokio::time::timeout(PATIENCE, done).await;
+    done.unwrap_or_else(|_| panic!("{:?}", queue.shown()))
+}
+
+fn draft(text: &str) -> Draft {
+    Draft {
+        text: text.into(),
+        ..Draft::default()
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn prompts_go_now_or_later() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("writer", None);
+    let mut directory = client.directory();
+    let mut chats = client.chats();
+    let viewer = client.viewer();
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-prompts-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let workspace = open_project(&client, &folder).await;
+    create_agent(&client, &workspace, "patient", &folder).await;
+    looks(&mut directory, |shown| shown.agents.iter().count() == 1).await;
+    let shown = directory.shown();
+    let agent = shown.agents.iter().next().unwrap().said.id.clone();
+    viewer.show([agent.clone()]);
+    let is_working = |shown: &directory::Shown| {
+        let agent = shown.agents.get(&agent);
+        Activity::of(agent, None).is_working
+    };
+
+    // The agent works until somebody stops it. Meanwhile, other prompts wait.
+    let interrupt = ActiveTurnBehavior::Interrupt;
+    let sent = client.send_prompt(&agent, draft("wait"), interrupt).await;
+    assert_eq!(sent.map(|sent| sent.waits), Ok(false));
+    looks(&mut directory, is_working).await;
+    let mut queue = client.queue(&agent);
+    waits(&mut queue, &[]).await;
+    for text in ["one", " two ", "three", "  "] {
+        client.queue_prompt(&agent, draft(text)).await.unwrap();
+    }
+    assert!(!waits(&mut queue, &["one", "two", "three"]).await);
+    let ids: Vec<_> = {
+        let list = queue.shown().list.unwrap();
+        list.items().iter().map(|item| item.id.clone()).collect()
+    };
+    let back = queue.withdraw(&ids[1], Shows::AtOnce).await;
+    assert_eq!(back.unwrap().unwrap().unwrap().text, "two");
+    waits(&mut queue, &["one", "three"]).await;
+    assert_eq!(queue.withdraw(&ids[1], Shows::AtOnce).await, None);
+
+    // After a stop, the others are held back until the user sends something.
+    client.stop_agent(&agent).await.unwrap();
+    looks(&mut directory, |shown| !is_working(shown)).await;
+    assert!(waits(&mut queue, &["one", "three"]).await);
+    let sent = queue.promote(&ids[2], interrupt).await;
+    assert_eq!(sent, Some(Ok(Ok(()))));
+    // The daemon joins those that wait into one turn, in their order.
+    let texts = |shown: &chats::Shown, who: char| -> Vec<String> {
+        let open = shown.get(&agent).and_then(|chat| chat.open.clone());
+        let said = open.map(|open| said(&open)).unwrap_or_default();
+        let by = said.into_iter().filter(|(by, _)| *by == who);
+        by.map(|(_, text)| text).collect()
+    };
+    let is_joined = |shown: &chats::Shown| {
+        let replies = texts(shown, '<');
+        texts(shown, '>') == ["wait", "one", "three"]
+            && replies.len() == 2
+            && replies[1].starts_with("echo: one")
+            && replies[1].contains("three")
+    };
+    chats_look(&mut chats, is_joined).await;
+    waits(&mut queue, &[]).await;
+
+    // Pictures and files go first, in pieces.
+    let picture = Picture {
+        id: "picture".into(),
+        name: None,
+        mime: "image/png".into(),
+        bytes: vec![7; 300_000].into(),
+    };
+    let notes = File {
+        name: "notes.txt".into(),
+        mime: "text/plain".into(),
+        bytes: vec![].into(),
+    };
+    let notes = client.attach_files(vec![notes]).await.unwrap();
+    assert_eq!((notes[0].size, &*notes[0].file_name), (0, "notes.txt"));
+    let seen = Draft {
+        pictures: vec![picture],
+        ..draft("look")
+    };
+    client.send_prompt(&agent, seen, interrupt).await.unwrap();
+    let is_seen = |shown: &chats::Shown| {
+        let replies = texts(shown, '<');
+        let last = replies.last().map_or("", String::as_str);
+        last.contains("look") && last.contains("[image/png, 300000 bytes]")
+    };
+    chats_look(&mut chats, is_seen).await;
+
+    // What the daemon does not take goes from the chat again.
+    let sent = client.send_prompt("nobody", draft("hi"), interrupt).await;
+    assert!(matches!(sent.unwrap_err().failure, Failure::Refused { .. }));
+    client
+        .queue_prompt("nobody", draft("hi"))
+        .await
+        .unwrap_err();
+    let gone = chats
+        .shown()
+        .get("nobody")
+        .and_then(|chat| chat.open.clone());
+    assert!(gone.is_none_or(|open| said(&open).is_empty()));
+
+    drop((queue, viewer, client));
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }

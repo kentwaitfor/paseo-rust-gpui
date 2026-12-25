@@ -8,13 +8,15 @@ use paseo_protocol::{
     ProjectPlacementPayload,
 };
 
-use super::turn::{Turn, TurnNews};
+use super::turn::{StopId, Turn, TurnNews};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Agent {
     pub said: AgentSnapshotPayload,
     pub placement: Placement,
     pub turn: Turn,
+    /// The user asked it to stop, and it has not yet.
+    pub stopping: Option<StopId>,
 }
 
 /// Where an agent belongs.
@@ -56,6 +58,7 @@ impl Agents {
             said: entry.agent.clone(),
             placement: entry.project.clone().into(),
             turn: Turn::said(&entry.agent),
+            stopping: None,
         };
         Arc::make_mut(&mut self.0).insert(entry.agent.id.clone(), Arc::new(agent));
     }
@@ -70,12 +73,10 @@ impl Agents {
     pub(super) fn follow_turns_of(&mut self, before: &Self) {
         for (id, agent) in Arc::make_mut(&mut self.0) {
             let said = Turn::said(&agent.said);
-            let turn = match before.get(id) {
-                Some(known) => known.turn.clone().follow(said),
-                None => said,
-            };
-            if agent.turn != turn {
-                Arc::make_mut(agent).turn = turn;
+            let (turn, stopping) = follow(before.get(id), said);
+            if agent.turn != turn || agent.stopping != stopping {
+                let agent = Arc::make_mut(agent);
+                (agent.turn, agent.stopping) = (turn, stopping);
             }
         }
     }
@@ -85,14 +86,34 @@ impl Agents {
         let Some(known) = self.get(id) else {
             return false;
         };
+        let stopping = known
+            .stopping
+            .filter(|_| known.turn.still_stops_with(&news));
         let turn = known.turn.clone().hear(news);
-        if turn == known.turn {
+        if turn == known.turn && stopping == known.stopping {
             return false;
         }
         if let Some(agent) = Arc::make_mut(&mut self.0).get_mut(id) {
-            Arc::make_mut(agent).turn = turn;
+            let agent = Arc::make_mut(agent);
+            (agent.turn, agent.stopping) = (turn, stopping);
         }
         true
+    }
+
+    /// The user wants an agent to stop.
+    pub(super) fn stop(&mut self, id: &str, stop: StopId) {
+        if let Some(agent) = Arc::make_mut(&mut self.0).get_mut(id) {
+            Arc::make_mut(agent).stopping = Some(stop);
+        }
+    }
+
+    /// The daemon answered that, whatever it said.
+    pub(super) fn stopped(&mut self, id: &str, stop: StopId) {
+        if let Some(agent) = Arc::make_mut(&mut self.0).get_mut(id)
+            && agent.stopping == Some(stop)
+        {
+            Arc::make_mut(agent).stopping = None;
+        }
     }
 
     /// A change that waited for a page. Unlike a later one, it has the last word on the workspace.
@@ -135,17 +156,27 @@ impl Agents {
                     (None, Some(known)) => known.placement.clone(),
                     (None, None) => Placement::Unsaid,
                 };
-                let turn = Turn::said(&said);
-                let turn = known.map_or(turn.clone(), |known| known.turn.clone().follow(turn));
+                let (turn, stopping) = follow(known, Turn::said(&said));
                 Agent {
                     said,
                     placement,
                     turn,
+                    stopping,
                 }
             }
         };
         Arc::make_mut(&mut self.0).insert(id, Arc::new(agent));
     }
+}
+
+/// The turn of an agent, now that the daemon says this of it, and whether it is still being stopped.
+fn follow(known: Option<&Agent>, said: Turn) -> (Turn, Option<StopId>) {
+    let Some(known) = known else {
+        return (said, None);
+    };
+    let stopping = known.stopping;
+    let stopping = stopping.filter(|_| known.turn.still_stops_after(&said));
+    (known.turn.clone().follow(said), stopping)
 }
 
 /// The daemon writes all times alike, so they compare as text.

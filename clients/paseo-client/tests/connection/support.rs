@@ -277,7 +277,7 @@ impl Rig {
         self.open(daemon);
         self.say(
             daemon,
-            &server_info(&json!({ "binaryChunkingV1": true, "ownedSubscriptions": true })),
+            &server_info(&json!({ "binaryChunkingV1": true, "ownedSubscriptions": true, "canonicalSubmittedPrompts": true })),
         );
     }
 

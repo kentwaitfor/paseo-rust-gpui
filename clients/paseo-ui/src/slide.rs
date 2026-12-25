@@ -38,6 +38,32 @@ impl Slide {
         }
     }
 
+    /// Where a finger holds it.
+    pub(crate) const fn held(self, place: f32) -> Self {
+        Self {
+            from: place,
+            to: self.to,
+            age: Duration::ZERO,
+        }
+    }
+
+    /// Goes on from where the finger let go of it, which takes as long as the whole way.
+    pub(crate) fn released(self, open: bool) -> Self {
+        Self {
+            to: if open { 1. } else { 0. },
+            ..self.held(self.place())
+        }
+    }
+
+    /// Arrives at once.
+    pub(crate) const fn arrived(self) -> Self {
+        Self::at(self.to)
+    }
+
+    pub(crate) fn is_opening(self) -> bool {
+        self.to > 0.
+    }
+
     pub(crate) fn after(self, time: Duration) -> Self {
         Self {
             age: (self.age + time).min(DURATION),

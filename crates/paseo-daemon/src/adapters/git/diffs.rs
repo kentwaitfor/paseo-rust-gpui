@@ -15,7 +15,7 @@ mod colors;
 mod index;
 mod sources;
 
-pub use base::base;
+pub use base::{base, commit as named_commit};
 pub use colors::Runs;
 use index::PrivateIndex;
 use sources::{Places, Sources};

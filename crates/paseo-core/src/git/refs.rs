@@ -64,6 +64,21 @@ pub enum From {
     Missing(String),
 }
 
+/// What to bring into a checkout to have it up to date.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Update {
+    Branch(Compared),
+    /// No branch has this name, but it can be a tag or a commit.
+    Commit(String),
+    Missing(String),
+}
+
+/// Whether a name stands for a commit for good.
+fn is_commit(name: &str) -> bool {
+    let is_hex = name.bytes().all(|byte| byte.is_ascii_hexdigit());
+    name.starts_with("refs/tags/") || (is_hex && (40..=64).contains(&name.len()))
+}
+
 impl Refs {
     /// What to ask `git for-each-ref` for, about `refs/heads/` and `refs/remotes/`.
     pub const FORMAT: &str = "%(refname)%00%(symref)%00%(upstream)%00%(upstream:remoteref)%00%(objectname)%00%(upstream:track,nobracket)";
@@ -132,8 +147,50 @@ impl Refs {
         })
     }
 
+    /// What to bring into a checkout to have it up to date with `named`, or else with the main branch. `None`
+    /// if there is none.
+    pub fn update_from(&self, named: Option<&str>) -> Option<Update> {
+        let main = self.base(None);
+        let main = main.filter(|main| named.is_none_or(|named| named == main.branch));
+        let name = match (main, named) {
+            // The local branch can be newer than the one of `origin`, so the name alone counts there.
+            (Some(main), _) if main.reference.starts_with("refs/remotes/origin/") => main.branch,
+            (Some(main), _) => main.reference,
+            (None, named) => named?.to_owned(),
+        };
+        if is_commit(&name) {
+            return Some(Update::Commit(name));
+        }
+        if name.starts_with(HEADS) || name.starts_with(REMOTES) {
+            return Some(match self.known.contains(&name) {
+                true => Update::Branch(Compared::With(Named {
+                    reference: name.clone(),
+                    name,
+                })),
+                false => Update::Missing(name),
+            });
+        }
+        let found = self.compared(name.trim());
+        Some(found.map_or(Update::Commit(name), Update::Branch))
+    }
+
+    /// The local branch that gets the commits of another one if they are merged into `base`. `None` if `base`
+    /// is no branch of this repository or of `origin`.
+    pub fn target<'a>(&self, base: &'a str) -> Option<&'a str> {
+        if is_commit(base) {
+            return None;
+        }
+        match self.on_remote(base) {
+            Some((remote, branch)) => (remote == "origin").then_some(branch),
+            None => (!base.starts_with(REMOTES)).then(|| branch_name(base)),
+        }
+    }
+
     /// What commits are compared with if somebody names `branch`. `None` if no branch has that name.
-    pub fn compared(&self, branch: &str) -> Option<Compared> {
+    pub fn compared(&self, name: &str) -> Option<Compared> {
+        // With `origin/` in front, it is not about the local branch.
+        let branch = branch_name(name);
+        let twin = self.twin(branch).filter(|_| branch == name);
         let known = |reference: String, name: String| {
             let is_known = self.known.contains(&reference);
             is_known.then_some(Named { reference, name })
@@ -145,7 +202,7 @@ impl Refs {
             })
         };
         let of_origin = format!("{REMOTES}origin/{branch}");
-        if let Some(twin) = self.twin(branch).filter(|twin| *twin != of_origin) {
+        if let Some(twin) = twin.filter(|twin| *twin != of_origin) {
             return Some(itself(twin.to_owned()));
         }
         let local = known(format!("{HEADS}{branch}"), branch.to_owned());
@@ -155,11 +212,11 @@ impl Refs {
             (Some(only), None) | (None, Some(only)) => Some(Compared::With(only)),
             (None, None) => {
                 let mut remotes = self.remotes.iter();
-                let is_full = remotes.any(|remote| branch.starts_with(&format!("{remote}/")));
-                let full = format!("{REMOTES}{branch}");
+                let is_full = remotes.any(|remote| name.starts_with(&format!("{remote}/")));
+                let full = format!("{REMOTES}{name}");
                 match is_full && self.known.contains(&full) {
                     true => Some(itself(full)),
-                    false => self.remote(branch).map(itself),
+                    false => self.remote(name).map(itself),
                 }
             }
         }
@@ -174,8 +231,7 @@ impl Refs {
             (Some(main), _) => main.reference,
             (None, named) => named?.to_owned(),
         };
-        let hex = name.bytes().all(|byte| byte.is_ascii_hexdigit());
-        if name.starts_with("refs/tags/") || (hex && (40..=64).contains(&name.len())) {
+        if is_commit(&name) {
             return Some(From::Commit(name));
         }
         let known = |name: String| self.known.contains(&name).then_some(name);
@@ -432,6 +488,52 @@ mod tests {
         let only = "refs/remotes/up/only";
         assert_eq!(refs.compared("only"), with(only, only));
         assert_eq!(refs.compared("nowhere"), None);
+    }
+
+    #[test]
+    fn an_update_comes_from_the_newer_copy_of_a_branch() {
+        let lines = [
+            ("refs/heads/main", "", ""),
+            ("refs/remotes/origin/main", "", ""),
+            ("refs/heads/local", "", ""),
+            ("refs/remotes/up/only", "", ""),
+        ];
+        let refs = refs(&lines, "origin\nup");
+        let shown = |named| match refs.update_from(named) {
+            Some(Update::Branch(Compared::With(one))) => one.name,
+            Some(Update::Branch(Compared::Newest { local, origin })) => {
+                format!("{} or {}", local.name, origin.name)
+            }
+            other => format!("{other:?}"),
+        };
+        for named in [None, Some("main"), Some("origin/main")] {
+            assert_eq!(shown(named), "main or origin/main");
+        }
+        assert_eq!(shown(Some("refs/heads/main")), "refs/heads/main");
+        assert_eq!(shown(Some("local")), "local");
+        assert_eq!(shown(Some("up/only")), "refs/remotes/up/only");
+        assert_eq!(shown(Some("v1")), "Some(Commit(\"v1\"))");
+        let gone = "refs/heads/gone";
+        assert_eq!(
+            refs.update_from(Some(gone)),
+            Some(Update::Missing(gone.into()))
+        );
+        assert_eq!(Refs::default().update_from(None), None);
+    }
+
+    #[test]
+    fn only_own_branches_get_the_commits_of_others() {
+        let refs = refs(&[], "origin\nup");
+        let targets = [
+            ("main", Some("main")),
+            ("refs/heads/a/b", Some("a/b")),
+            ("refs/remotes/origin/a/b", Some("a/b")),
+            ("refs/remotes/up/main", None),
+            ("refs/tags/v1", None),
+        ];
+        for (base, target) in targets {
+            assert_eq!(refs.target(base), target, "{base}");
+        }
     }
 
     #[test]

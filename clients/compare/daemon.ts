@@ -3,7 +3,8 @@
 //
 //   node daemon.ts [password]
 //
-// Its provider "echo" is a stand-in that says what it is told, so nobody's account is used.
+// Its providers "echo" and "patient" are stand-ins that say what they are told, so nobody's account is
+// used.
 
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -14,8 +15,10 @@ import { Daemon, originalDaemon } from "../../parity/src/daemon.ts";
 const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
 const standIn = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-ins/acp-echo-fixture.cjs");
 const echo = { extends: "acp", label: "Echo", command: [process.execPath, standIn, path.join(home, "echo-pids")] };
+const agent = path.join(import.meta.dirname, "patient-agent.cjs");
+const patient = { extends: "acp", label: "Patient", command: [process.execPath, agent] };
 await mkdir(path.join(home, ".paseo"));
-await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers: { echo } } }));
+await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers: { echo, patient } } }));
 const password = process.argv[2];
 const daemon = await Daemon.start(originalDaemon(), {
   userHome: home,

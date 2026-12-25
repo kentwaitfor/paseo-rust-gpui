@@ -11,6 +11,7 @@ use gpui::{
 
 use crate::floating::{Side, beside};
 use crate::names::{Name, Named};
+use crate::pointer::Pointer;
 use crate::shortcut::{Keyboard, Shortcut};
 use crate::theme::{ActiveTheme, Theme, radius};
 
@@ -210,8 +211,7 @@ impl Control {
     }
 
     pub(crate) fn tooltip(mut self, tooltip: Tooltip) -> Self {
-        // Nothing rests over a screen that is touched.
-        self.tooltip = (!cfg!(target_os = "ios")).then_some(tooltip);
+        self.tooltip = Some(tooltip);
         self
     }
 
@@ -235,6 +235,8 @@ impl RenderOnce for Control {
             ring,
             tooltip,
         } = self;
+        // A finger does not rest over anything.
+        let tooltip = tooltip.filter(|_| !Pointer::of(cx).is_finger());
         let id = Name::of(name.as_str(), "control").shared();
         let state = window.use_keyed_state(id, cx, |window, cx| {
             State::new(tooltip.is_some(), window, cx)

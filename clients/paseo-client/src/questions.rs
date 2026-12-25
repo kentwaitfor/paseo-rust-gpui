@@ -45,9 +45,11 @@ macro_rules! pairs {
                 $(const PATIENCE: Option<Duration> = Some(Duration::from_secs($seconds));)?
                 $(const PATIENCE: Option<Duration> = pairs!(@$it_takes);)?
 
+                #[allow(clippy::useless_conversion, reason = "some take an option")]
                 fn message(&self, id: &RequestId) -> SessionInboundMessage {
                     let mut message = self.clone();
-                    message.request_id = id.0.clone();
+                    // Some requests can go without one.
+                    message.request_id = id.0.clone().into();
                     SessionInboundMessage::$request(Box::new(message))
                 }
 
@@ -147,6 +149,9 @@ pub enum Failure {
     /// Each page of this chat was from before a rewind.
     #[error("Timeline page for {0} stayed behind a rewind")]
     Rewound(String),
+    /// The client did not even ask. It says why.
+    #[error("{0}")]
+    NotAsked(String),
     #[error("Message is too large to send ({:.1} MiB). The limit is {:.1} MiB, so send fewer or smaller attachments.", mib(*.0), mib(crate::frames::LARGEST))]
     TooLarge(usize),
     #[error(transparent)]

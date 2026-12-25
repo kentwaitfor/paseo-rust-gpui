@@ -108,6 +108,11 @@ impl Socket for BrowserSocket {
         };
     }
 
+    fn waiting(&self) -> usize {
+        let socket = self.0.as_ref();
+        socket.map_or(0, |one| one.socket.buffered_amount() as usize)
+    }
+
     fn close(self, code: u16, reason: &str) {
         if let Some(Listening { socket, .. }) = &self.0 {
             let _ = socket.close_with_code_and_reason(code_to_send(code), reason);
