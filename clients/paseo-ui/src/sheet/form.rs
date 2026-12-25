@@ -15,6 +15,7 @@ use super::header::{Heading, close_button, heading};
 use super::{Gone, Leave, Panel, Stops, panel};
 use crate::control::{Control, Press};
 use crate::curve::{ease, ease_out};
+use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{self, Name, Named};
 use crate::overlay::Overlay;
@@ -57,6 +58,11 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     const SCROLLS_INSIDE: bool = false;
 
     fn title(&self) -> SharedString;
+
+    /// Before the title.
+    fn icon(&self) -> Option<Icon> {
+        None
+    }
 
     /// A line below the title.
     fn subtitle(&self) -> Option<SharedString> {
@@ -323,7 +329,7 @@ impl<F: Filling> Form<F> {
             (None, Some(div().absolute().top_4().right_4().child(close)))
         } else {
             let words = Heading {
-                icon: None,
+                icon: (filling.icon()).map(|icon| (icon, cx.theme().colors.foreground)),
                 has_logo: F::IS_BARE,
                 title: filling.title(),
                 subtitle: filling.subtitle(),

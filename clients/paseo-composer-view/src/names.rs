@@ -33,6 +33,11 @@ pub const MODEL_RAIL: Name = Name::new("model-picker-rail");
 pub const MODEL_ROWS: Name = Name::new("model-picker-model-list");
 pub const RAIL_PROFILES: Name = Name::new("model-picker-rail-profiles");
 pub const EDIT_PROFILES: Name = Name::new("model-profiles-edit");
+
+/// Opens the settings of a provider.
+pub fn provider_settings(id: &str) -> Name {
+    Name::of("selector-header-settings", id)
+}
 pub const CREATE_PROFILE: Name = Name::new("model-profiles-empty");
 pub const PROFILES_CARD: Name = Name::new("agent-controls-profiles-card");
 pub const PROFILES_HEADER: Name = Name::new("agent-controls-profiles");

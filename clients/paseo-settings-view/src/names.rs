@@ -140,6 +140,8 @@ pub const RESET_SHOWN: Name = Name::new("provider-shown-models-reset");
 pub const RESET_TOAST: Name = Name::new("provider-shown-reset-toast");
 pub const UNDO_RESET: Name = Name::new("provider-shown-reset-undo");
 pub const ADD_MODEL: Name = Name::new("provider-add-model");
+/// The page of a provider over what is open.
+pub const PROVIDER_SHEET: Name = Name::new("provider-settings-sheet");
 pub const ADD_MODEL_SHEET: Name = Name::new("add-custom-model-sheet");
 pub const MODEL_ID: Name = Name::new("add-custom-model-input");
 // Paseo has no names for these.

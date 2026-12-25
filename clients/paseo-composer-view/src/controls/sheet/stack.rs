@@ -17,7 +17,9 @@ use super::super::Asked;
 use super::super::models::{
     draw_fold, draw_model, loading, nothing, nothing_found, retry_button, sign,
 };
-use super::super::profiles::{Act, ModelRow, ProfileAct, draw_create, draw_heading, draw_profile};
+use super::super::profiles::{
+    Act, ModelRow, ProfileAct, draw_create, draw_heading, draw_profile, draw_provider_pencil,
+};
 use super::Sheet;
 use crate::names;
 use crate::sizes::is_compact;
@@ -55,7 +57,9 @@ impl Sheet {
             Some(pane) if stack.is_alone() => {
                 let (label, mark) = labelled(&stack.providers[0], theme);
                 let label = label.named(names::open_provider(&stack.providers[0].id));
-                let header = draw_header(label, mark, window, cx);
+                let own = &stack.providers[0];
+                let pencil = draw_provider_pencil(&own.id, &own.label, window, cx);
+                let header = draw_header(label, mark, window, cx).child(pencil);
                 let content = self.draw_content(pane, Fit::Page, window, cx);
                 let page = fill(Some(header.into_any_element()), content, cx);
                 page.named(names::STACK).into_any_element()
@@ -113,11 +117,13 @@ impl Sheet {
             own.models.toggle(&provider);
             own.changed(cx);
         });
+        let pencil = is_open.then(|| draw_provider_pencil(&railed.id, &railed.label, window, cx));
         let (label, mark) = labelled(railed, theme);
         let header = draw_header(label, mark, window, cx)
             .named(name.clone())
             .aria_label(railed.label.clone())
-            .children(state);
+            .children(state)
+            .children(pencil);
         folding(name, header, is_open, cx.theme()).on_click(Box::new(press))
     }
 
@@ -162,7 +168,7 @@ impl Sheet {
             names::STACK_ROWS,
             pane,
             |at| self.draw_item(pane, at, &act, window, cx),
-            |heading| draw_heading(heading, None, window, cx),
+            |heading| draw_heading(heading, None, None, window, cx),
             div().pb_1(),
             window,
         );
