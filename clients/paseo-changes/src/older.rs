@@ -3,6 +3,8 @@
 use paseo_content::changes::Kind;
 use paseo_content::diff::{Body, Change, File, Hunk, Line, Piece, Span};
 use paseo_protocol::{
+    CheckoutCommitsListResponsePayloadCommitsItemFilesItem as AboutFile,
+    CheckoutCommitsListResponsePayloadCommitsItemFilesItemStatus as FileStatus,
     CheckoutDiffGetResponsePayloadError, CheckoutDiffGetResponsePayloadErrorCode,
     CheckoutDiffGetResponsePayloadFilesItem as WireFile,
     CheckoutDiffGetResponsePayloadFilesItemHunksItem as WireHunk,
@@ -63,6 +65,22 @@ pub fn file(wire: &WireFile) -> File {
             Some(WireStatus::TooLarge) => Body::TooLarge,
             Some(WireStatus::Ok) | None => Body::Hunks(wire.hunks.iter().map(hunk).collect()),
         },
+    }
+}
+
+/// What to show of a file in a commit when the daemon has no text of it.
+pub fn file_without_text(about: &AboutFile) -> File {
+    File {
+        path: about.path.clone(),
+        old_path: None,
+        change: match about.status {
+            Some(FileStatus::Added) => Change::Added,
+            Some(FileStatus::Deleted) => Change::Deleted,
+            Some(FileStatus::Modified | FileStatus::Renamed) | None => Change::Modified,
+        },
+        additions: about.additions.0 as u64,
+        deletions: about.deletions.0 as u64,
+        body: Body::Binary,
     }
 }
 

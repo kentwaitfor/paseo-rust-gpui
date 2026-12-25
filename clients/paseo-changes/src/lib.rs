@@ -16,6 +16,8 @@ pub use changes::{Changes, Diff, Problem, WatchId, Wish};
 pub use checkout::{Checkout, Git};
 pub use commits::{Commit, Commits};
 pub use comparison::Comparison;
-pub use older::file;
+pub use paseo_content::diff::{Body, Change, File};
+
+pub use older::{file, file_without_text};
 pub use revision::{Broken, Revisions, Told};
 pub use tree::{Row, Tree};

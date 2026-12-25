@@ -15,6 +15,7 @@ use paseo_changes::{Checkout, Commits, Diff, Git, Tree, file};
 use paseo_changes_view::{
     GitButton, GitButtonStyle, Layout, Panel, Preferences, Shows, Status, Told,
 };
+use paseo_client::checkouts;
 use paseo_git_actions::{
     Actions, Archiving, Base, Hosting, Progress, Repository, Ship, Situation, Upstream,
 };
@@ -199,6 +200,7 @@ fn main() {
         // As fresh as in the original.
         commit.author_date = Timestamp::now().to_string();
     }
+    let commits = checkouts::Commits::try_from(&commits).expect("commits");
     let commits = Commits::from(&commits);
     let look = Choices {
         ui: UI.into(),
