@@ -311,6 +311,7 @@ impl Codex {
             config,
             resume,
             passing,
+            title,
             ..
         } = opening;
         // A saved agent goes on in the mode that its user saw, chosen or not.
@@ -369,7 +370,7 @@ impl Codex {
         let mut metadata = json!({
             "provider": ID,
             "cwd": cwd,
-            "title": null,
+            "title": title,
             "threadId": thread,
             "model": model,
             "thinkingOptionId": effort,

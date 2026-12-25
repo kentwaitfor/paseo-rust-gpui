@@ -114,7 +114,8 @@ pub struct Opening {
     pub workspace: Option<String>,
     pub cwd: String,
     pub config: Config,
-    /// The agent's name, if it has one already.
+    /// The title that somebody chose for a new conversation, or any title that the agent has when it
+    /// moves here. A later one does not change it, as in Paseo.
     pub title: Option<String>,
     /// An earlier conversation to go on with.
     pub resume: Option<Session>,

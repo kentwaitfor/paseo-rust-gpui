@@ -85,6 +85,7 @@ impl Agent {
             cwd: std::mem::take(&mut self.cwd),
             workspace_id: self.workspace_id.take(),
             title: self.title.take(),
+            passing_title: None,
             labels: std::mem::take(&mut self.labels),
             metadata: std::mem::take(&mut self.metadata),
             config,

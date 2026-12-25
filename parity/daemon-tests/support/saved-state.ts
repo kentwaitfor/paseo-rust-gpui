@@ -8,7 +8,7 @@ export interface SavedAgent {
   title?: string | null;
   lastStatus: string;
   resumeOnStartup?: boolean;
-  persistence?: { sessionId: string } | null;
+  persistence?: { sessionId: string; metadata?: Record<string, unknown> } | null;
   provider?: string;
   config?: { model?: string | null } | null;
 }

@@ -264,13 +264,14 @@ impl Live {
                 .clone_from(&model);
             agent.config.model = model;
         }
+        let title = agent.session.metadata.get("title").and_then(Value::as_str);
         let opening = Opening {
             agent: agent.id,
             workspace: agent.workspace_id,
+            title: title.map(str::to_owned),
             cwd: agent.cwd,
             config: agent.config,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
-            title: agent.title,
             passing: false,
         };
         let Opened {

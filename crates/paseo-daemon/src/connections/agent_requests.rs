@@ -597,7 +597,7 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
     let text = request.initial_prompt.unwrap_or_default().trim().to_owned();
     let named = config.title.flatten().map(|title| title.trim().to_owned());
     let title = named.filter(|title| !title.is_empty());
-    let title = title.or_else(|| title_from(&text));
+    let passing_title = title_from(&text);
     let words = words(text, request.images, request.attachments);
     let refused = if request.git.is_some() || request.worktree_name.is_some() {
         Some(OLD_PLACEMENT)
@@ -612,6 +612,7 @@ fn new_agent(request: AgentCreateRequest) -> NewAgent {
             cwd: config.cwd,
             workspace_id: request.workspace_id,
             title,
+            passing_title,
             labels: request
                 .labels
                 .into_iter()
