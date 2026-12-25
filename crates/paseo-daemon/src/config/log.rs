@@ -8,7 +8,7 @@ use serde::de::{DeserializeOwned, Error};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
-use super::{FILE, open_file};
+use super::{FILE, file};
 
 const NAME: &str = "daemon.log";
 /// Ten megabytes.
@@ -133,11 +133,6 @@ fn read(saved: &Value) -> anyhow::Result<Saved> {
     Ok(log.context("config.json: log")?.unwrap_or_default())
 }
 
-/// Refuses settings that make no sense.
-pub fn check(saved: &Value) -> anyhow::Result<()> {
-    read(saved).map(drop)
-}
-
 /// A mistake in a variable counts as nothing.
 fn from_variable<T: for<'de> Deserialize<'de>>(text: Option<String>) -> Option<T> {
     serde_json::from_value(text?.trim().to_lowercase().into()).ok()
@@ -146,7 +141,7 @@ fn from_variable<T: for<'de> Deserialize<'de>>(text: Option<String>) -> Option<T
 impl LogStyle {
     /// Without a `config.json` that can be read it is the usual one, and somebody else tells the user.
     pub fn find(home: &Path, variable: impl Fn(&str) -> Option<String>) -> Self {
-        let saved = open_file(&home.join(FILE)).ok().flatten();
+        let saved = file::open(&home.join(FILE)).ok().flatten();
         let saved = saved.and_then(|saved| read(&saved).ok());
         Self::of(&saved.unwrap_or_default(), variable)
     }
@@ -185,7 +180,7 @@ impl LogPlace {
 
     /// Without a `config.json` that can be read it is the usual one. The worker then says what is wrong.
     pub fn find(home: &Path, variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
-        let saved = open_file(&home.join(FILE)).ok().flatten();
+        let saved = file::open(&home.join(FILE)).ok().flatten();
         let saved = saved.and_then(|saved| read(&saved).ok());
         Self::of(home, saved.unwrap_or_default(), variable)
     }
@@ -309,20 +304,6 @@ mod tests {
         // The newer name counts, also with a mistake.
         let mistake = ("PASEO_LOG_LEVEL", "loud");
         assert_eq!(style(json!({}), &[old, mistake]), (Info, Json));
-    }
-
-    #[test]
-    fn wrong_settings_are_refused() {
-        let wrong = |log: Value| format!("{:#}", check(&json!({ "log": log })).unwrap_err());
-        assert!(wrong(json!({ "level": "loud" })).starts_with("config.json: log: unknown variant"));
-        assert!(wrong(json!({ "colour": 1 })).contains("unknown field"));
-        assert!(wrong(json!({ "file": { "path": "" } })).contains("it is empty"));
-        wrong(json!({ "level": null }));
-        wrong(json!({ "file": { "rotate": { "maxFiles": 0 } } }));
-        wrong(json!([]));
-        wrong(json!({ "console": [] }));
-        check(&json!({})).unwrap();
-        check(&json!({ "log": { "file": { "level": "fatal", "rotate": {} } } })).unwrap();
     }
 
     fn place(file: Value, set: &[(&str, &str)]) -> anyhow::Result<LogPlace> {
