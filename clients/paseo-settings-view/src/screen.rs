@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Task, WeakEntity, Window,
-    div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, ScrollHandle, Task,
+    WeakEntity, Window, div, px,
 };
 use paseo_hosts::{Direct, Look, Route, ServerId, address};
 use paseo_settings::host::HostSettings;
@@ -114,6 +114,7 @@ impl SettingsScreen {
         let providers = cx.new(|_| ProvidersPage::new(shell));
         cx.observe(&providers, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
+        cx.observe_keystrokes(Self::hear_key).detach();
         Self {
             shell: shell.downgrade(),
             appearance,
@@ -387,6 +388,19 @@ impl SettingsScreen {
         } else {
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
             cx.emit(Leave);
+        }
+    }
+
+    /// Escape goes back to the workspace, unless something over the settings needs it. In a narrow
+    /// window the original leaves it alone.
+    fn hear_key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let is_escape = event.keystroke.key == "escape" && !event.keystroke.modifiers.modified();
+        let covers = self.shell.upgrade().is_some_and(|shell| {
+            let shell = shell.read(cx);
+            shell.has_front() && !shell.room(window).is_compact
+        });
+        if is_escape && event.action.is_none() && covers {
+            self.go_back(window, cx);
         }
     }
 

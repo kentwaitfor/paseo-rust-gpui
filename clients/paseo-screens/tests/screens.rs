@@ -54,6 +54,8 @@ mod adding;
 mod pictures;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/settings.rs"]
+mod settings;
 #[path = "screens/subagents.rs"]
 mod subagents;
 
