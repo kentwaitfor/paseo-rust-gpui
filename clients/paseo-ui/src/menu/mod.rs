@@ -24,7 +24,7 @@ use gpui::{
     ScrollHandle, SharedString, Size, Stateful, Subscription, Task, Toggled, Window, div, px,
 };
 
-use self::entries::{Does, Mark, Path, Status};
+use self::entries::{Does, Front, Mark, Path, Status};
 pub use self::entries::{Entry, Item};
 pub use self::row::{Draw, Row};
 use crate::color::Color;
@@ -39,7 +39,7 @@ pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
-use crate::theme::{ActiveTheme, icon, radius};
+use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::tight::tight;
 
 pub const BACK: Name = Name::new("menu-sheet-back");
@@ -59,6 +59,17 @@ const OPEN_AFTER: Duration = Duration::from_millis(90);
 const CLOSE_AFTER: Duration = Duration::from_millis(260);
 /// iOS may still take the sheet away, and something else could not come up before that is over.
 const ACT_AFTER: Duration = Duration::from_millis(250);
+
+/// A disc in a color that can be chosen, or an empty one.
+pub fn swatch(color: Option<Color>, theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .size(icon::MD)
+        .rounded_full()
+        .border_1()
+        .border_color(theme.colors.border)
+        .when_some(color, |disc, color| disc.bg(color))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuEvent<A> {
@@ -491,15 +502,19 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => item.icon.map(|(drawing, size)| {
-                let drawing = drawing.draw(size, sizing);
-                let usual = if item.has_bright_icon {
-                    colors.foreground
-                } else {
-                    colors.foreground_muted
-                };
-                let color = item.icon_color.unwrap_or(usual);
-                drawing.text_color(color).into_any_element()
+            Status::Idle => item.front.map(|front| match front {
+                Front::Icon(drawing, size, color) => {
+                    let usual = if item.has_bright_icon {
+                        colors.foreground
+                    } else {
+                        colors.foreground_muted
+                    };
+                    let drawing = drawing.draw(size, sizing);
+                    drawing
+                        .text_color(color.unwrap_or(usual))
+                        .into_any_element()
+                }
+                Front::Swatch(color) => swatch(color, theme).into_any_element(),
             }),
         };
         let (label, is_idle) = match &item.status {

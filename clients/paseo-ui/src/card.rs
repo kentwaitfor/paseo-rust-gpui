@@ -3,13 +3,18 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Pixels, Role, SharedString, Toggled, Window, div, px, relative};
+use gpui::{
+    AnyElement, App, Div, MouseButton, Pixels, Role, SharedString, Stateful, Toggled, Window, div,
+    px, relative,
+};
 
+use crate::color::Color;
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::floating::Side;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
+use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::switch::switch;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -157,13 +162,49 @@ pub enum Room {
 
 /// Something that can be chosen. Its control goes below the text if there is no room beside it.
 pub fn row(
-    (title, hint): (SharedString, Option<SharedString>),
-    (control, room): (AnyElement, Room),
+    texts: (SharedString, Option<SharedString>),
+    control: (AnyElement, Room),
     sizing: Sizing,
     theme: &Theme,
     window: &Window,
 ) -> Div {
-    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
+    // As tall as one with a switch.
+    let switch = match sizing {
+        Sizing::Pointer => px(20.),
+        Sizing::Touch => px(26.),
+    };
+    beside(texts, control, theme.font_sizes.base, theme, window)
+        .p_4()
+        .min_h(switch + px(32.))
+}
+
+/// A [`row`] among those that another row opens. It is one step smaller, as its control should be.
+pub fn nested_row(
+    texts: (SharedString, Option<SharedString>),
+    control: AnyElement,
+    sizing: Sizing,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let button = match sizing {
+        Sizing::Pointer => px(28.),
+        Sizing::Touch => px(32.),
+    };
+    let control = (control, Room::Own);
+    beside(texts, control, theme.font_sizes.sm, theme, window)
+        .px_4()
+        .py_2()
+        .min_h(button + px(16.))
+}
+
+fn beside(
+    (title, hint): (SharedString, Option<SharedString>),
+    (control, room): (AnyElement, Room),
+    base: Pixels,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let small = theme.font_sizes.sm;
     let title = div()
         .named(text_name(&title))
         .text_size(base)
@@ -197,11 +238,6 @@ pub fn row(
             Room::Fill => around.flex_grow(1.).flex_basis(px(240.)),
         })
         .child(control);
-    // As tall as one with a switch.
-    let switch = match sizing {
-        Sizing::Pointer => px(20.),
-        Sizing::Touch => px(26.),
-    };
     div()
         .flex()
         .flex_wrap()
@@ -210,10 +246,120 @@ pub fn row(
         .content_start()
         .justify_between()
         .gap_3()
-        .p_4()
-        .min_h(switch + px(32.))
         .child(text)
         .child(control)
+}
+
+/// What the line under the title of a [`folding_row`] says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Hint {
+    Usual(SharedString),
+    /// Something is being done.
+    Busy(SharedString),
+    /// What went wrong.
+    Wrong(SharedString),
+}
+
+/// A row that shows and hides others below it, and has a control of its own.
+pub struct Folding {
+    pub name: Name,
+    pub title: SharedString,
+    pub hint: Hint,
+    pub control: AnyElement,
+    /// The rows below it, while they are to see.
+    pub nested: Option<Vec<AnyElement>>,
+    /// Shows or hides them.
+    pub turn: Press,
+}
+
+pub fn folding_row(row: Folding, sizing: Sizing, theme: &Theme, window: &Window) -> Div {
+    let Folding {
+        name,
+        title,
+        hint,
+        control,
+        nested,
+        turn,
+    } = row;
+    let colors = &theme.colors;
+    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
+    let (foreground, muted) = (colors.foreground, colors.foreground_muted);
+    let wrong = colors.signals.status_danger;
+    let text = |text: SharedString, color: Color| {
+        div()
+            .named(text_name(&text))
+            .text_size(small)
+            .line_height(line(small, window))
+            .text_color(color)
+            .child(text)
+    };
+    let marked = |mark: AnyElement, text: Stateful<Div>| {
+        div()
+            .mt_1()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .child(div().flex_none().child(mark))
+            .child(text.min_w_0().truncate())
+    };
+    let hint = match hint {
+        Hint::Usual(hint) => div().mt_1().child(text(hint, muted)),
+        Hint::Busy(hint) => {
+            let name = Name::of(name.as_str(), "busy");
+            let turning = spinner_of(name, px(14.), muted).into_any_element();
+            marked(turning, text(hint, muted))
+        }
+        Hint::Wrong(hint) => {
+            let dot = div().size_2().rounded(radius::FULL).bg(wrong);
+            marked(dot.into_any_element(), text(hint, wrong))
+        }
+    };
+    let texts = div()
+        .flex_1()
+        .min_w_0()
+        .mr_3()
+        .child(
+            div()
+                .named(text_name(&title))
+                .text_size(base)
+                .line_height(line(base, window))
+                .text_color(foreground)
+                .child(title.clone()),
+        )
+        .child(hint);
+    // A press there is not one on the row.
+    let control = div()
+        .flex_none()
+        .mr_3()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(control);
+    let arrow = if nested.is_some() {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    let arrow = div().flex_none().mr(px(-4.)).child(
+        arrow
+            .draw(icon::SM, Sizing::Pointer)
+            .text_color(muted)
+            .group_hover(OPENING, move |icon| icon.text_color(foreground)),
+    );
+    let row = opening_row(name, title, None, Some(turn), Density::Page(sizing), theme);
+    let row = row(vec![
+        texts.into_any_element(),
+        control.into_any_element(),
+        arrow.into_any_element(),
+    ]);
+    let row = round(row, (true, nested.is_none()));
+    let line = colors.border;
+    let nested = nested.map(|nested| {
+        let nested = nested.into_iter();
+        div()
+            .map(|nested| round(nested, (false, true)))
+            .bg(colors.surface0)
+            .children(nested.map(|row| div().border_t_1().border_color(line).child(row)))
+    });
+    div().child(row).children(nested)
 }
 
 /// How tall the rows are and how much room is around what they hold.
