@@ -43,6 +43,8 @@ fn is_reduced() -> bool {
 /// The desktop answers later. One that doesn't know the question changes nothing.
 #[cfg(target_os = "linux")]
 fn read(cx: &mut Context<Shell>) {
+    use gpui::AppContext as _;
+
     let asked = cx.background_spawn(is_reduced());
     cx.spawn(async move |_, cx| {
         if let Some(is_reduced) = asked.await {
