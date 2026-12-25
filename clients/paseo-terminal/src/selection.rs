@@ -209,7 +209,7 @@ impl Selection {
             if row > start.row && (rectangle || !content.continues) {
                 text.push('\n');
             }
-            let last = columns.end.min(written(&content));
+            let last = columns.end.min(content.written());
             text.push_str(&content.text(columns.start..last));
         }
         text.replace('\u{a0}', " ")
@@ -324,7 +324,7 @@ fn word_at(
         return None;
     }
     let row = engine.row(at.row)?;
-    let units = |column: usize| cell(&row, column).map_or(0, |cell| units(&cell.text));
+    let units = |column: usize| cell(&row, column).map_or(0, |cell| cell.text.units());
     let is_wide = |column| cell(&row, column).is_some_and(|cell| cell.width == Width::Wide);
     // What is not there counts as the rest of a wide character.
     let is_rest = |column| column >= columns || is_rest(&row, column);
@@ -450,15 +450,6 @@ fn word_at(
     Some((start, cells))
 }
 
-/// How long JavaScript says that a text is.
-fn units(text: &Text) -> usize {
-    match text {
-        Text::Empty => 0,
-        Text::One(one) => one.len_utf16(),
-        Text::Many(all) => all.encode_utf16().count(),
-    }
-}
-
 /// The rows that one line takes.
 fn line(engine: &impl Engine, row: usize) -> Range<usize> {
     let continues = |row| engine.row(row).is_some_and(|row| row.continues);
@@ -498,10 +489,4 @@ fn is_rest(row: &Row, column: usize) -> bool {
 /// Not if nothing was written there, as in xterm.js.
 fn is_space(row: &Row, column: usize) -> bool {
     cell(row, column).is_some_and(|cell| cell.text == Text::One(' '))
-}
-
-/// The column after the last character.
-fn written(row: &Row) -> usize {
-    let last = row.cells.iter().rposition(|cell| cell.text != Text::Empty);
-    last.map_or(0, |last| last + row.cells[last].width.cells().max(1))
 }
