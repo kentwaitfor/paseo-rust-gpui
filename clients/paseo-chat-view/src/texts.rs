@@ -1,0 +1,447 @@
+//! The texts of a chat: what agents wrote, code and output. Each is a view that stays while it is out of sight, so that
+//! people can select across all of them.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window};
+use paseo_content::markdown::prepare::{Growth, Options};
+use paseo_content::markdown::reveal::Reveal;
+use paseo_ui::content::{
+    Choices, Density, Followed, Listing, Markdown, Picture, Place, Press, Rows, Selection,
+};
+use paseo_ui::layout::Viewport;
+
+use crate::order::Order;
+
+/// Which text it is of what row.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Key {
+    pub(crate) row: SharedString,
+    pub(crate) part: usize,
+}
+
+pub(crate) enum TextsEvent {
+    /// This row has another height now.
+    Resized(SharedString),
+    Followed(Followed, Press),
+}
+
+pub(crate) struct Texts {
+    selection: Entity<Selection>,
+    order: Order,
+    /// Where the agent works.
+    folder: Option<String>,
+    written: HashMap<Key, Written>,
+    listed: HashMap<Key, Listed>,
+    paced: HashMap<Key, Entity<Paced>>,
+}
+
+struct Written {
+    view: Entity<Markdown>,
+    /// How much of it was there at the last look, while it grows.
+    growing: Option<usize>,
+    _heard: [Subscription; 2],
+}
+
+struct Listed {
+    view: Entity<Listing>,
+    /// What it was made of. To color code takes a while.
+    lines: Lines,
+}
+
+/// What to show in a [`Listing`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Lines {
+    Text(String),
+    Error(String),
+    Command {
+        command: String,
+        output: Option<String>,
+    },
+    File {
+        text: String,
+        path: String,
+        first_line: Option<i64>,
+    },
+    Change {
+        path: String,
+        unified: Option<String>,
+        before: String,
+        after: String,
+    },
+}
+
+impl Lines {
+    fn rows(&self) -> Rows {
+        use paseo_content::changes::{compare, parse};
+        use paseo_ui::content::Tone;
+        match self {
+            Self::Text(text) => Rows::text(&[(text, Tone::Plain)]),
+            Self::Error(text) => Rows::text(&[(text, Tone::Error)]),
+            Self::Command { command, output } => {
+                let mut pieces = vec![("$ ", Tone::Muted), (command.as_str(), Tone::Plain)];
+                if let Some(output) = output {
+                    pieces.extend([("\n\n", Tone::Plain), (output, Tone::Plain)]);
+                }
+                Rows::text(&pieces)
+            }
+            Self::File {
+                text,
+                path,
+                first_line,
+            } => Rows::file(text, path, *first_line),
+            Self::Change {
+                path,
+                unified,
+                before,
+                after,
+            } => {
+                let lines = match unified {
+                    Some(unified) => parse(unified),
+                    None => compare(before, after),
+                };
+                Rows::change(&lines, path)
+            }
+        }
+    }
+}
+
+impl EventEmitter<TextsEvent> for Texts {}
+
+impl Texts {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            selection: cx.new(Selection::new),
+            order: Order::default(),
+            folder: None,
+            written: HashMap::new(),
+            listed: HashMap::new(),
+            paced: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn selection(&self) -> &Entity<Selection> {
+        &self.selection
+    }
+
+    pub(crate) fn set_folder(&mut self, folder: Option<&str>) {
+        if self.folder.as_deref() != folder {
+            self.folder = folder.map(String::from);
+        }
+    }
+
+    /// Takes the rows that there are now, from the first to the last, each of them once.
+    pub(crate) fn arrange<'a>(&mut self, rows: impl Iterator<Item = &'a str> + Clone) {
+        if self.order.is_of(rows.clone()) {
+            return;
+        }
+        let gone = self.order.set(rows.map(String::from).collect());
+        let stays = |key: &Key| !gone.iter().any(|row| *row == key.row);
+        self.written.retain(|key, _| stays(key));
+        self.listed.retain(|key, _| stays(key));
+        self.paced.retain(|key, _| stays(key));
+    }
+
+    fn place(&self, key: &Key) -> Option<Place> {
+        let message = self.order.number(&key.row)?;
+        let part = key.part;
+        Some(Place { message, part })
+    }
+
+    fn write(
+        &mut self,
+        what: Prose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Markdown> {
+        let size = window.viewport_size();
+        let density = Density {
+            is_narrow: Viewport::new(size.width.into(), size.height.into()).is_compact(),
+            ..what.density
+        };
+        let choices = Choices::of(cx);
+        let view = match self.written.get(&what.key) {
+            Some(written) => written.view.clone(),
+            None => self.start(&what, choices.clone(), density, cx),
+        };
+        let options = Options {
+            workspace: self.folder.as_deref(),
+            ..Options::default()
+        };
+        let shown = view.update(cx, |view, cx| {
+            view.set_look(choices, density, cx);
+            view.grow(&what.text, what.growth, options, window, cx);
+            // There is no way yet to get them.
+            for source in view.missing_pictures() {
+                view.set_picture(&source, Picture::Unavailable, cx);
+            }
+            (what.growth == Growth::Growing).then(|| view.shown_length())
+        });
+        if let Some(written) = self.written.get_mut(&what.key) {
+            written.growing = shown;
+        }
+        view
+    }
+
+    fn start(
+        &mut self,
+        what: &Prose,
+        choices: Choices,
+        density: Density,
+        cx: &mut Context<Self>,
+    ) -> Entity<Markdown> {
+        let place = self.place(&what.key).filter(|_| what.is_selectable);
+        let options = Options {
+            workspace: self.folder.as_deref(),
+            ..Options::default()
+        };
+        let view = cx.new(|cx| {
+            let view = Markdown::new(&what.text, options, choices, density);
+            match place {
+                Some(place) => view.selected_in(&self.selection, place, cx),
+                None => view,
+            }
+        });
+        let key = what.key.clone();
+        let heard = [
+            cx.observe(&view, move |texts, view, cx| texts.look(&key, &view, cx)),
+            cx.subscribe(&view, |_, _, (followed, press): &(Followed, Press), cx| {
+                cx.emit(TextsEvent::Followed(followed.clone(), *press));
+            }),
+        ];
+        let written = Written {
+            view: view.clone(),
+            growing: None,
+            _heard: heard,
+        };
+        self.written.insert(what.key.clone(), written);
+        view
+    }
+
+    /// Something about a text is new. It has another height only if there is more of it.
+    fn look(&mut self, key: &Key, view: &Entity<Markdown>, cx: &mut Context<Self>) {
+        let written = self.written.get_mut(key);
+        let Some(length) = written.and_then(|written| written.growing.as_mut()) else {
+            return;
+        };
+        let now = view.read(cx).shown_length();
+        if std::mem::replace(length, now) != now {
+            cx.emit(TextsEvent::Resized(key.row.clone()));
+        }
+    }
+
+    fn list(&mut self, key: Key, lines: Lines, cx: &mut Context<Self>) -> Entity<Listing> {
+        let choices = Choices::of(cx);
+        if let Some(listed) = self.listed.get_mut(&key) {
+            listed.view.update(cx, |view, cx| {
+                view.set_look(choices, cx);
+                if listed.lines != lines {
+                    view.set_rows(lines.rows(), cx);
+                }
+            });
+            listed.lines = lines;
+            return listed.view.clone();
+        }
+        let place = self.place(&key);
+        let view = cx.new(|cx| {
+            let view = Listing::new(lines.rows(), choices);
+            match place {
+                Some(place) => view.selected_in(&self.selection, place, cx),
+                None => view,
+            }
+        });
+        let listed = Listed {
+            view: view.clone(),
+            lines,
+        };
+        self.listed.insert(key, listed);
+        view
+    }
+
+    fn pace(
+        &mut self,
+        key: Key,
+        text: &str,
+        growth: Growth,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Paced> {
+        let view = self.paced.entry(key.clone()).or_insert_with(|| {
+            let view = cx.new(|cx| Paced::new(text, cx));
+            cx.observe(&view, move |_, _, cx| {
+                cx.emit(TextsEvent::Resized(key.row.clone()));
+            })
+            .detach();
+            view
+        });
+        view.update(cx, |view, cx| view.set_text(text, growth, window, cx));
+        view.clone()
+    }
+}
+
+/// The texts of one row.
+#[derive(Clone)]
+pub(crate) struct Shelf {
+    pub(crate) texts: Entity<Texts>,
+    pub(crate) row: SharedString,
+}
+
+impl Shelf {
+    fn key(&self, part: usize) -> Key {
+        let row = self.row.clone();
+        Key { row, part }
+    }
+
+    /// What an agent wrote.
+    pub(crate) fn prose(&self, part: usize, text: &str) -> Prose {
+        Prose {
+            texts: self.texts.clone(),
+            key: self.key(part),
+            text: SharedString::from(text),
+            growth: Growth::Complete,
+            density: Density::default(),
+            is_selectable: true,
+        }
+    }
+
+    pub(crate) fn code(&self, part: usize, lines: Lines) -> Code {
+        Code {
+            texts: self.texts.clone(),
+            key: self.key(part),
+            lines,
+        }
+    }
+
+    pub(crate) fn thinking(&self, part: usize, text: &str, growth: Growth) -> Thinking {
+        Thinking {
+            texts: self.texts.clone(),
+            key: self.key(part),
+            text: SharedString::from(text),
+            growth,
+        }
+    }
+}
+
+/// Text with Markdown in it.
+#[derive(IntoElement)]
+pub(crate) struct Prose {
+    pub(crate) texts: Entity<Texts>,
+    pub(crate) key: Key,
+    pub(crate) text: SharedString,
+    pub(crate) growth: Growth,
+    pub(crate) density: Density,
+    pub(crate) is_selectable: bool,
+}
+
+impl Prose {
+    pub(crate) fn growing(mut self, growth: Growth) -> Self {
+        self.growth = growth;
+        self
+    }
+
+    /// For one of the cards that wait for the user.
+    pub(crate) fn small(mut self, is_muted: bool) -> Self {
+        self.density.is_small = true;
+        self.density.is_muted = is_muted;
+        self
+    }
+
+    /// For what is pressed itself.
+    pub(crate) fn not_selectable(mut self) -> Self {
+        self.is_selectable = false;
+        self
+    }
+}
+
+impl RenderOnce for Prose {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let texts = self.texts.clone();
+        texts.update(cx, |texts, cx| texts.write(self, window, cx))
+    }
+}
+
+/// Lines that keep their width.
+#[derive(IntoElement)]
+pub(crate) struct Code {
+    pub(crate) texts: Entity<Texts>,
+    pub(crate) key: Key,
+    pub(crate) lines: Lines,
+}
+
+impl RenderOnce for Code {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { texts, key, lines } = self;
+        texts.update(cx, |texts, cx| texts.list(key, lines, cx))
+    }
+}
+
+/// Text without Markdown that comes at an even pace while it grows.
+#[derive(IntoElement)]
+pub(crate) struct Thinking {
+    pub(crate) texts: Entity<Texts>,
+    pub(crate) key: Key,
+    pub(crate) text: SharedString,
+    pub(crate) growth: Growth,
+}
+
+impl RenderOnce for Thinking {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let texts = self.texts.clone();
+        texts.update(cx, |texts, cx| {
+            texts.pace(self.key, &self.text, self.growth, window, cx)
+        })
+    }
+}
+
+struct Paced {
+    reveal: Reveal,
+    clock: Rc<dyn Fn(&App) -> Duration>,
+    /// Whether the next frame will show more.
+    is_waiting: bool,
+}
+
+impl Paced {
+    fn new(text: &str, cx: &App) -> Self {
+        let start = cx.background_executor().now();
+        Self {
+            reveal: Reveal::new(text),
+            clock: Rc::new(move |cx| cx.background_executor().now() - start),
+            is_waiting: false,
+        }
+    }
+
+    fn set_text(
+        &mut self,
+        text: &str,
+        growth: Growth,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal.set_text(text, growth);
+        self.go_on(window, cx);
+    }
+
+    fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reveal.is_settled() || self.is_waiting {
+            return;
+        }
+        self.is_waiting = true;
+        cx.on_next_frame(window, |paced, window, cx| {
+            paced.is_waiting = false;
+            if !paced.reveal.is_settled() {
+                paced.reveal.advance((paced.clock)(cx));
+                cx.notify();
+            }
+            paced.go_on(window, cx);
+        });
+    }
+}
+
+impl Render for Paced {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        gpui::div().child(SharedString::from(self.reveal.shown().trim_end()))
+    }
+}

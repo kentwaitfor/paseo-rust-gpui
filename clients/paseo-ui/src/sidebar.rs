@@ -137,12 +137,9 @@ pub(crate) fn toggle(
 }
 
 /// On Linux, Paseo writes another key here than the one that works.
-const fn toggle_tooltip(side: Side) -> Tooltip {
+fn toggle_tooltip(side: Side) -> Tooltip {
     Tooltip::new("Toggle sidebar", side)
-        .shortcut(Shortcut {
-            mac: "B",
-            other: ".",
-        })
+        .shortcut(Shortcut::new("B", "."))
         .at_once()
 }
 

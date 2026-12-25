@@ -4,12 +4,14 @@ mod sample;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, Pixels, PlatformInput, ScrollDelta, ScrollEvent, Size, point, px, size,
+    Bounds, Entity, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    ScrollDelta, ScrollEvent, Size, point, px, size,
 };
-use paseo_chat_view::{ChatEvent, ChatView, Feed, names};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
 use paseo_client::chats::Load;
@@ -42,6 +44,8 @@ impl Chat {
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
+                ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
+                ChatEvent::Answer { .. } => {}
             })
             .detach();
             entity = Some(cx.entity());
@@ -154,7 +158,7 @@ fn who_reads_above_is_not_moved_by_what_comes_in() {
     let button = chat.place(&names::TO_END);
     assert_eq!(
         button,
-        Bounds::new(point(px(426.), px(636.)), size(px(48.), px(48.)))
+        Bounds::new(point(px(426.), px(600.)), size(px(48.), px(48.)))
     );
     chat.driver.click(&names::TO_END);
     chat.settle();
@@ -468,4 +472,78 @@ fn notes_stand_between_the_messages() {
     chat.driver.click(&row_name(names::switch_toggle, 25));
     chat.settle();
     assert!(chat.has(&details));
+}
+
+#[test]
+fn a_growing_reply_comes_bit_by_bit_and_pushes_what_is_below() {
+    let short = "One line.";
+    let long = "One line.\n\nAnother one.\n\nAnd one more.\n\nAnd the last.";
+    let live = |text: &str| {
+        let mut feed = working(feed(turns(1..9)), 9, RUNS);
+        let open = Arc::make_mut(&mut feed.open);
+        open.chat.rows.live = vec![prompt(18, 9, "Do it.").into(), reply(19, 9, text).into()];
+        feed
+    };
+    let mut chat = Chat::open(DESKTOP, live(short));
+    let height = |chat: &mut Chat| chat.place(&names::reply("row-19")).size.height;
+    let first = height(&mut chat);
+    chat.show(live(long));
+    let some = height(&mut chat);
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+    }
+    let all = height(&mut chat);
+    assert!(first <= some && some < all, "{first:?} {some:?} {all:?}");
+    let working = chat.place(&names::WORKING);
+    assert!(working.bottom() <= px(700.), "it stays at the end");
+}
+
+#[test]
+fn a_very_long_reply_says_that_it_was_capped() {
+    let long = "word ".repeat(7_000);
+    let mut chat = Chat::open(DESKTOP, feed(vec![prompt(2, 1, "Go"), reply(3, 1, &long)]));
+    assert!(chat.has(&names::capped("row-3")));
+}
+
+fn click_at(chat: &mut Chat, position: Point<Pixels>) {
+    let (button, click_count) = (MouseButton::Left, 1);
+    let down = MouseDownEvent {
+        button,
+        position,
+        click_count,
+        ..MouseDownEvent::default()
+    };
+    let up = MouseUpEvent {
+        button,
+        position,
+        click_count,
+        ..MouseUpEvent::default()
+    };
+    chat.driver.move_mouse(position);
+    chat.driver.update(|window, cx| {
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    });
+    chat.driver.update(|window, cx| {
+        window.dispatch_event(PlatformInput::MouseUp(up), cx);
+    });
+}
+
+#[test]
+fn links_open_pages_and_files() {
+    let text = "[page](https://example.com/a) [file](src/main.rs)";
+    let mut own = feed(vec![prompt(2, 1, "Go"), reply(3, 1, text)]);
+    let folder = Some("/work".into());
+    own.known = Arc::new(Known {
+        folder,
+        ..Known::default()
+    });
+    let mut chat = Chat::open(DESKTOP, own);
+    let reply = chat.place(&names::reply("row-3"));
+    for x in (0..200).step_by(4) {
+        let place = point(reply.left() + px(x as f32), reply.top() + px(22.));
+        click_at(&mut chat, place);
+    }
+    let mut files = chat.files.borrow().clone();
+    files.dedup();
+    assert_eq!(files, ["https://example.com/a", "/work/src/main.rs"]);
 }

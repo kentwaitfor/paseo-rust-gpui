@@ -1,4 +1,4 @@
-//! The text of messages. Markdown will be drawn here.
+//! Text without Markdown, such as what the user wrote.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Pixels, SharedString, Window, div, px};
@@ -33,9 +33,4 @@ pub(crate) fn plain_height(text: &str, width: Pixels, window: &Window, cx: &App)
         let line = line_height(size);
         lines.iter().map(|part| part.size(line).height).sum()
     })
-}
-
-/// What an agent wrote.
-pub(crate) fn reply(text: &str, cx: &App) -> AnyElement {
-    plain(text, cx)
 }

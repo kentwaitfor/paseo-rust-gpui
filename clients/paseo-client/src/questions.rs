@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_protocol::{
-    ClientFrame, SessionInboundMessage, SessionOutboundMessage, WSSessionInbound,
-    WSSessionInboundType,
+    AgentPermissionResolvedMessage, AgentPermissionResponseMessage, ClientFrame,
+    SessionInboundMessage, SessionOutboundMessage, WSSessionInbound, WSSessionInboundType,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -23,7 +23,11 @@ pub trait Ask: Send + Sync + 'static {
     /// How long the client waits for the answer. `None` for as long as the connection lasts.
     const PATIENCE: Option<Duration> = Some(Duration::from_secs(60));
 
-    /// The request under a new ID. A subscription asks again after each lost connection.
+    /// The ID, if what it asks for has one already. `None` for a new one.
+    fn own_id(&self) -> Option<RequestId> {
+        None
+    }
+    /// The request under this ID. A subscription asks again after each lost connection.
     fn message(&self, id: &RequestId) -> SessionInboundMessage;
     /// `None` if it is a message of another kind.
     fn answer(message: &SessionOutboundMessage) -> Option<&Self::Answer>;
@@ -71,6 +75,30 @@ macro_rules! pairs {
 
 mod pairs;
 
+/// It goes under the ID of what the agent asked, and there is no response to it as to the others.
+/// The daemon tells everybody that the matter is settled.
+impl Ask for AgentPermissionResponseMessage {
+    type Answer = AgentPermissionResolvedMessage;
+    const NAME: &'static str = "agent_permission_response";
+    const ANSWER: &'static str = "agent_permission_resolved";
+    const PATIENCE: Option<Duration> = Some(Duration::from_secs(15));
+
+    fn own_id(&self) -> Option<RequestId> {
+        Some(RequestId(self.request_id.clone()))
+    }
+
+    fn message(&self, _: &RequestId) -> SessionInboundMessage {
+        SessionInboundMessage::AgentPermissionResponse(Box::new(self.clone()))
+    }
+
+    fn answer(message: &SessionOutboundMessage) -> Option<&Self::Answer> {
+        match message {
+            SessionOutboundMessage::AgentPermissionResolved(answer) => Some(answer),
+            _ => None,
+        }
+    }
+}
+
 /// What ties an answer to its request.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RequestId(pub(crate) String);
@@ -88,6 +116,8 @@ pub struct Question {
     pub(crate) answer: &'static str,
     /// `None` to wait as long as the connection lasts.
     pub patience: Option<Duration>,
+    /// `None` for a new one.
+    pub(crate) id: Option<RequestId>,
     make: Arc<dyn Fn(&RequestId) -> SessionInboundMessage + Send + Sync>,
 }
 
@@ -97,6 +127,7 @@ impl<A: Ask> From<A> for Question {
             name: A::NAME,
             answer: A::ANSWER,
             patience: A::PATIENCE,
+            id: asked.own_id(),
             make: Arc::new(move |id| asked.message(id)),
         }
     }
@@ -131,7 +162,7 @@ pub enum Failure {
     #[error("{0}")]
     TimedOut(String),
     /// The daemon said no.
-    #[error("{}", describe_refusal(error, request.as_deref(), code.as_deref()))]
+    #[error("{}", describe_refusal(error, request.as_deref(), code.as_deref(), *in_answer))]
     Refused {
         /// Fit to show the user.
         error: String,
@@ -163,8 +194,16 @@ pub enum Failure {
     Closed,
 }
 
-/// For logs, with what helps to find the cause.
-fn describe_refusal(error: &str, request: Option<&str>, code: Option<&str>) -> String {
+/// As in Paseo, an error in place of the answer names the request, also where the user reads it.
+fn describe_refusal(
+    error: &str,
+    request: Option<&str>,
+    code: Option<&str>,
+    in_answer: bool,
+) -> String {
+    if in_answer {
+        return error.into();
+    }
     let request = request.map(|request| format!(" requestType={request}"));
     let code = code.map(|code| format!(" code={code}"));
     format!(
