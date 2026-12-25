@@ -44,7 +44,7 @@ pub fn answer(
     let relay = settings.relay.filter(|relay| relay.enabled);
     let link = relay.as_ref().map(|relay| {
         let protected = relay.require_protected_security != Some(false);
-        let app = &daemon.settings.app;
+        let app = &daemon.settings.app();
         daemon
             .pairing
             .link(&daemon.identity.server_id, app, protected)
