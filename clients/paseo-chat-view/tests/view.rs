@@ -1,10 +1,16 @@
 //! The chat, used without a window.
 
+#[path = "view/groups.rs"]
+mod groups;
 #[path = "view/paging.rs"]
 mod paging;
 mod sample;
 #[path = "view/senders.rs"]
 mod senders;
+#[path = "view/thoughts.rs"]
+mod thoughts;
+#[path = "view/turn_end.rs"]
+mod turn_end;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
