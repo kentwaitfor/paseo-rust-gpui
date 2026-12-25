@@ -8,7 +8,7 @@ use paseo_client::creation::NewAgent;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::prompts::Draft;
 use paseo_client::{Failure, Settings};
-use paseo_network::{Client, News};
+use paseo_network::{Client, FollowedSubagents, News};
 use paseo_protocol::WSClientType;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
@@ -317,4 +317,139 @@ async fn an_older_daemon_is_not_asked_for_an_agent_twice() {
         matches!(lost, Err(Failure::Lost { sent: true, .. })),
         "{lost:?}"
     );
+}
+
+fn subagent(id: &str, status: &str) -> Value {
+    json!({
+        "id": id, "parentAgentId": "agent", "provider": "echo", "title": null,
+        "description": id, "status": status, "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z", "toolCallId": null,
+    })
+}
+
+/// Waits until these are in the list of the agent.
+async fn lists(subagents: &mut FollowedSubagents, wanted: &[&str]) {
+    let listed = |subagents: &FollowedSubagents| {
+        let shown = subagents.shown();
+        let ids = shown
+            .started_by("agent", None)
+            .map(|own| own.said.id.clone());
+        ids.collect::<Vec<_>>() == wanted
+    };
+    let wait = async {
+        while !listed(subagents) {
+            subagents.changed().await.unwrap();
+        }
+    };
+    let waited = tokio::time::timeout(PATIENCE, wait).await;
+    waited.unwrap_or_else(|_| panic!("{wanted:?} never came"));
+}
+
+/// Agrees to tell of changes, and answers what there is.
+async fn tells_of_subagents(socket: &mut WebSocketStream<TcpStream>, all: Value) {
+    let asked = hears(socket, "session.events.set_subscription.request").await;
+    assert_eq!(asked["events"], json!(["agent.provider_subagents.update"]));
+    let agreed = json!({ "requestId": asked["requestId"], "subscriptionId": "s" });
+    says(socket, "session.events.set_subscription.response", agreed).await;
+    let asked = hears(socket, "agent.provider_subagents.list.request").await;
+    assert_eq!(asked["parentAgentId"], "agent");
+    let list = json!({
+        "requestId": asked["requestId"], "parentAgentId": "agent", "subagents": all, "error": null,
+    });
+    says(socket, "agent.provider_subagents.list.response", list).await;
+}
+
+#[tokio::test]
+async fn subagents_of_a_provider_are_followed_and_archived() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    client.set_reconnects(true);
+    // This waits for the connection.
+    client.follow_subagents("agent");
+    let mut subagents = client.subagents();
+    let features = json!({
+        "providerSubagents": true, "providerSubagentNesting": true,
+        "providerSubagentArchive": true,
+    });
+    let welcomed = welcome_with(&listener, features.clone());
+    let (connected, mut socket) = tokio::join!(client.connect(), welcomed);
+    connected.unwrap();
+    let both = json!([subagent("a", "running"), subagent("b", "completed")]);
+    tells_of_subagents(&mut socket, both).await;
+    lists(&mut subagents, &["a", "b"]).await;
+
+    const UPDATE: &str = "agent.provider_subagents.update";
+    let news = |id: &str, status: &str| json!({ "subscriptionId": "s", "kind": "upsert", "subagent": subagent(id, status) });
+    says(&mut socket, UPDATE, news("a", "completed")).await;
+    says(&mut socket, UPDATE, news("c", "completed")).await;
+    lists(&mut subagents, &["a", "b", "c"]).await;
+
+    let ids = vec!["a".into(), "b".into()];
+    let archived = client.archive_subagents("agent", ids, None);
+    let answer = async {
+        let asked = hears(&mut socket, "agent.provider_subagents.archive.request").await;
+        assert_eq!(asked["subagentIds"], json!(["a", "b"]));
+        assert!(asked.get("parentSubagentId").is_none());
+        // They are gone before the daemon answers.
+        lists(&mut subagents, &["c"]).await;
+        let one = json!({ "subagentId": "a", "archivedAt": "2026-01-02T00:00:00.000Z" });
+        let answer = json!({
+            "requestId": asked["requestId"], "parentAgentId": "agent", "archived": [one],
+            "skippedIds": ["b"], "error": null,
+        });
+        says(
+            &mut socket,
+            "agent.provider_subagents.archive.response",
+            answer,
+        )
+        .await;
+    };
+    let (archived, ()) = tokio::join!(archived, answer);
+    archived.unwrap();
+    lists(&mut subagents, &["b", "c"]).await;
+
+    // What is new meanwhile is asked for.
+    drop(socket);
+    let mut socket = welcome_with(&listener, features).await;
+    tells_of_subagents(&mut socket, json!([subagent("d", "running")])).await;
+    lists(&mut subagents, &["d"]).await;
+}
+
+#[tokio::test]
+async fn an_older_daemon_only_hides_subagents() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let features = json!({ "providerSubagents": true });
+    let welcomed = welcome_with(&listener, features);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcomed);
+    connected.unwrap();
+    let mut subagents = client.subagents();
+    client.follow_subagents("agent");
+    let both = json!([subagent("a", "completed"), subagent("b", "completed")]);
+    tells_of_subagents(&mut socket, both).await;
+    lists(&mut subagents, &["a", "b"]).await;
+    let hidden = client.archive_subagents("agent", vec!["a".into()], None);
+    hidden.await.unwrap();
+    lists(&mut subagents, &["b"]).await;
+}
+
+#[tokio::test]
+async fn the_daemon_can_refuse_to_detach_an_agent() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome(&listener));
+    connected.unwrap();
+    for (accepted, error) in [(true, Value::Null), (false, json!("No such agent"))] {
+        let answer = async {
+            let asked = hears(&mut socket, "agent.detach.request").await;
+            assert_eq!(asked["agentId"], "child");
+            let answer = json!({
+                "requestId": asked["requestId"], "agentId": "child", "accepted": accepted,
+                "error": error,
+            });
+            says(&mut socket, "agent.detach.response", answer).await;
+        };
+        let (detached, ()) = tokio::join!(client.detach_agent("child"), answer);
+        assert_eq!(detached.is_ok(), accepted, "{detached:?}");
+    }
 }
