@@ -47,6 +47,7 @@ pub mod rename;
 pub mod reorder;
 pub mod scrollbar;
 pub mod scroller;
+pub mod search_field;
 pub mod segments;
 pub mod sheet;
 pub mod shell;
@@ -71,6 +72,7 @@ pub mod toolbar;
 pub mod tree;
 mod welcome;
 pub mod window_buttons;
+pub mod zoom;
 
 #[cfg(feature = "driver")]
 pub mod driver;

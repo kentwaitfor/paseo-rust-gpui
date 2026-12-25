@@ -205,6 +205,18 @@ impl Driver {
         self.finger_at = to;
     }
 
+    /// Rests a finger on something for longer than a press takes, and lifts it.
+    pub fn rest(&mut self, name: &Name) {
+        let place = self.find(name).expect("nothing has this name").center();
+        self.rest_at(place);
+    }
+
+    pub fn rest_at(&mut self, place: Point<Pixels>) {
+        self.touch(place, &[], Duration::ZERO);
+        self.wait(Duration::from_millis(501));
+        self.lift(false);
+    }
+
     /// Lifts the finger, or lets the system take it away.
     pub fn lift(&mut self, cancelled: bool) {
         let phase = if cancelled {
@@ -362,6 +374,8 @@ pub enum Step {
     Scroll(Point<Pixels>, Point<Pixels>),
     /// Keys that are pressed one after the other, written as in `p i n cmd-b`.
     Press(&'static str),
+    /// Written into what has the focus.
+    Write(&'static str),
     Wait(Duration),
 }
 
@@ -376,7 +390,7 @@ impl Step {
             })
         };
         match self {
-            Self::Wait(_) | Self::Press(_) => Vec::new(),
+            Self::Wait(_) | Self::Press(_) | Self::Write(_) => Vec::new(),
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {
@@ -497,8 +511,24 @@ pub fn picture_after<V: Render + 'static>(
             .expect("the window is still there");
             app.run_until_parked();
         }
-        if let Step::Wait(time) = step {
-            app.advance_clock(*time);
+        match step {
+            Step::Wait(time) => app.advance_clock(*time),
+            Step::Write(text) => {
+                for letter in text.chars() {
+                    let key = Keystroke {
+                        key: letter.to_string(),
+                        key_char: Some(letter.to_string()),
+                        ..Keystroke::default()
+                    };
+                    let write = |_, window: &mut Window, cx: &mut App| {
+                        window.dispatch_keystroke(key, cx);
+                    };
+                    app.update_window(window.into(), write)
+                        .expect("the window is still there");
+                    app.run_until_parked();
+                }
+            }
+            _ => {}
         }
         app.update_window(window.into(), |_, window, _| window.refresh())
             .expect("the window is still there");

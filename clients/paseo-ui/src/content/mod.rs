@@ -1,11 +1,11 @@
 //! Draws Markdown, code and diffs.
 
 mod blocks;
-mod breaks;
 mod code;
 mod diffs;
 mod document;
 mod face;
+mod glyphs;
 mod listing;
 mod markdown;
 mod page;
@@ -16,6 +16,7 @@ mod plain;
 mod rows;
 mod selection;
 mod sheet;
+mod source;
 mod style;
 
 pub use diffs::{Diffs, DiffsEvent};
@@ -25,6 +26,7 @@ pub use picture::{Bitmap, Picture, thumbnail};
 pub use plain::{Lettering, Plain};
 pub use rows::{Rows, Tone, Wrapped};
 pub use selection::{Match, Place, Selection, selectable};
+pub use source::{Cursor, Form, Source};
 pub use style::{Choices, Density};
 
 pub(crate) fn init(keyboard: crate::shortcut::Keyboard, cx: &mut gpui::App) {

@@ -1,4 +1,4 @@
-//! Menus that open from a button or from a right click, with menus in them.
+//! Menus that open from a button, a right click or a finger that rests somewhere, with menus in them.
 //!
 //! ```ignore
 //! let menu = cx.new(|cx| Menu::new(names::OPTIONS, Opens::BelowAtEnd, cx).width(px(240.)));
@@ -7,11 +7,12 @@
 //! cx.subscribe(&menu, |own, _, event, cx| match event { MenuEvent::Chosen(action) => …, _ => … });
 //! // To draw it. The button stays highlighted while `menu.read(cx).is_open()`.
 //! button.relative().on_click(…menu.toggle(window, cx)…).child(menu.clone())
-//! // For a right click, it can be anywhere in the window.
-//! .on_mouse_down(MouseButton::Right, …menu.open_at(event.position, window, cx)…)
+//! // For a right click or a finger that rests there, it can be anywhere in the window.
+//! .on_menu(…menu.open_at(at, window, cx)…)
 //! ```
 
 mod entries;
+mod opening;
 mod row;
 
 use std::rc::Rc;
@@ -26,6 +27,8 @@ use gpui::{
 
 use self::entries::{Does, Front, Mark, Path, Status};
 pub use self::entries::{Entry, Fact, Item};
+pub use self::opening::AsksForMenu;
+pub(crate) use self::opening::on_long_press;
 pub use self::row::{Draw, Row};
 use crate::color::Color;
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
