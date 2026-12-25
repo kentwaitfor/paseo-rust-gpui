@@ -202,6 +202,7 @@ impl Live {
             workspace: agent.workspace_id,
             cwd: agent.cwd,
             config: config.clone(),
+            variables: agent.variables,
             title: agent.title,
             resume: None,
             waiting: vec![],

@@ -337,6 +337,7 @@ impl Live {
             title,
             cwd: agent.cwd,
             config: agent.config,
+            variables: agent.variables,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
             passing: false,
         };

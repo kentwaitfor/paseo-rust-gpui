@@ -7,6 +7,8 @@ export interface CodexRequest {
   pid: number;
   /** The workspace that the daemon told the program about. */
   workspaceId?: string;
+  /** What the program was started with, as far as the names begin with TEST_. */
+  variables: Record<string, string>;
   method: string;
   params: Record<string, unknown>;
 }

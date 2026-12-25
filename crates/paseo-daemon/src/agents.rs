@@ -550,6 +550,7 @@ impl Agents {
             workspace: plan.workspace_id.clone(),
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
+            variables: plan.variables.clone(),
             title: plan.title.clone(),
             resume,
             waiting: vec![],
