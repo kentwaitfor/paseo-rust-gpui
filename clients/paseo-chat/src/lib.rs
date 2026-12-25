@@ -18,7 +18,7 @@ mod timing;
 mod window;
 mod work;
 
-pub use call::{Outcome, Place, Section, Sign, Told, outcome, target, tell, thinking};
+pub use call::{Outcome, Place, Section, Sign, Told, outcome, spoken, target, tell, thinking};
 pub use folding::LiveTurn;
 pub use item::{Folded, Group, Item, Message};
 pub use layout::{Footer, Indent, Placed};
