@@ -22,6 +22,7 @@ pub mod mock;
 pub mod opencode;
 pub mod owner_socket;
 pub mod program;
+pub mod project_command;
 pub mod project_files;
 pub mod registry;
 pub mod service_ports;
