@@ -21,6 +21,10 @@ pub enum TerminalFate {
 }
 
 impl TerminalFate {
+    pub fn stay(self) -> bool {
+        self == Self::Stay
+    }
+
     /// The line that asks the worker to end.
     pub fn stop(self) -> &'static str {
         match self {

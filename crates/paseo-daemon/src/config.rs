@@ -1,5 +1,6 @@
 //! Settings from the environment and `config.json`.
 
+mod log;
 mod profiles;
 mod providers;
 mod proxies;
@@ -15,6 +16,7 @@ use paseo_core::git::Limits;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use self::log::{LogFormat, LogLevel, LogPlace, LogStyle};
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
 pub use self::relay::{RelayPlace, RelaySettings};
@@ -160,6 +162,7 @@ impl Resolved {
         saved: &Value,
         variable: impl Fn(&str) -> Option<String>,
     ) -> anyhow::Result<Self> {
+        log::check(saved)?;
         providers::read(saved.pointer("/agents/providers"))
             .context("config.json: agents.providers")?;
         let app = variable("PASEO_APP_BASE_URL")
