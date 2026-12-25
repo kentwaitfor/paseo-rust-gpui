@@ -1,6 +1,7 @@
 //! The names of what is drawn here. They are Paseo's test IDs.
 
 use paseo_ui::names::Name;
+use paseo_workspaces::importing::SessionKey;
 use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
 
 /// Not Paseo's. There, the grouping decides what it is called.
@@ -225,6 +226,40 @@ pub const ADDING_LOCATIONS: Name = Name::new("add-project-flow-locations");
 pub const ADDING_PROBLEM: Name = Name::new("add-project-flow-error");
 pub const ADDING_SUBMIT: Name = Name::new("add-project-flow-submit");
 pub const ADDING_ADD_HOST: Name = Name::new("add-project-flow-add-host");
+
+pub const IMPORTING: Name = Name::new("import-session-sheet");
+pub const IMPORTING_SCOPE: Name = Name::new("import-session-scope");
+pub const IMPORTING_SHOW_ALL: Name = Name::new("import-session-show-all");
+pub const IMPORTING_SEARCH: Name = Name::new("import-session-search");
+pub const IMPORTING_REFRESH: Name = Name::new("import-session-refresh");
+pub const IMPORTING_FILTER: Name = Name::new("import-session-filter-trigger");
+/// Not in Paseo, where it has none.
+pub const IMPORTING_FILTERS: Name = Name::new("import-session-filters");
+/// Not in Paseo, where it has none.
+pub const IMPORTING_WAITS: Name = Name::new("import-session-spinner");
+pub const IMPORTING_PROBLEMS: Name = Name::new("import-session-provider-errors");
+pub const IMPORTING_LIST: Name = Name::new("import-session-list");
+pub const IMPORTING_MORE: Name = Name::new("import-session-load-more");
+pub const IMPORTING_NOTHING: Name = Name::new("import-session-empty-state");
+
+/// Asks a provider again that did not tell its sessions.
+pub fn importing_retry(provider: &str) -> Name {
+    Name::of("import-session-retry", provider)
+}
+
+pub fn importing_session(key: &SessionKey) -> Name {
+    Name::of(
+        "import-session-session",
+        format_args!("{}-{}", key.provider, key.handle),
+    )
+}
+
+pub fn importing_folder(key: &SessionKey) -> Name {
+    Name::of(
+        "import-session-row-folder",
+        format_args!("{}-{}", key.provider, key.handle),
+    )
+}
 
 /// The frame around [`ADDING_FIELD`].
 pub fn adding_field_frame() -> Name {

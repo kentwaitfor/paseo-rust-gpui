@@ -5,8 +5,8 @@
 //
 // PASEO_CORS_ORIGINS names a page that may connect from a browser.
 //
-// Its providers "echo" and "patient" are stand-ins that say what they are told, and Paseo's own test
-// providers stay. The real ones are off, or a question for the providers would start their programs, and
+// Its providers "echo" and "patient" are stand-ins that say what they are told, "importing" is one with a
+// made-up session, and Paseo's own test providers stay. The real ones are off, or a question for the providers would start their programs, and
 // nobody's account may be used.
 
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
@@ -20,9 +20,16 @@ const standIn = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-
 const echo = { extends: "acp", label: "Echo", command: [process.execPath, standIn, path.join(home, "echo-pids")] };
 const agent = path.join(import.meta.dirname, "patient-agent.cjs");
 const patient = { extends: "acp", label: "Patient", command: [process.execPath, agent] };
+const importing = {
+  extends: "acp",
+  label: "Importing",
+  command: [process.execPath, path.join(import.meta.dirname, "importing-agent.cjs"), path.join(home, "sessions.json")],
+};
+const session = { sessionId: "one", cwd: home, title: "Sort", updatedAt: "2026-01-01T00:00:00.000Z", prompts: ["Sort it", "Again"] };
+await writeFile(path.join(home, "sessions.json"), JSON.stringify([session]));
 const real = ["claude", "codex", "copilot", "opencode", "pi", "omp", "antigravity", "mistral-vibe", "muse"];
 const off = Object.fromEntries(real.map((id) => [id, { enabled: false }]));
-const providers = { ...off, echo, patient };
+const providers = { ...off, echo, patient, importing };
 await mkdir(path.join(home, ".paseo"));
 await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers } }));
 const password = process.argv[2];

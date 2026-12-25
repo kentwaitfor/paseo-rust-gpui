@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{App, FontWeight, Pixels, Role, SharedString, Window, div, px};
 
+use crate::color::Color;
 use crate::control::{Control, PALE, Ring};
 use crate::font::lines;
 use crate::form;
@@ -18,6 +19,8 @@ pub enum Look {
     Main,
     /// Everything else.
     Second,
+    /// Its text alone.
+    Bare,
 }
 
 /// Of what turns in a button without an icon.
@@ -79,9 +82,12 @@ impl TextButton {
         let (back, front) = match look {
             Look::Main => (theme.colors.accent, theme.colors.accent_foreground),
             Look::Second => (theme.colors.surface3, theme.colors.foreground),
+            Look::Bare => (Color::TRANSPARENT, theme.colors.foreground_muted),
         };
+        let hovered = (look == Look::Bare && !is_disabled).then_some(theme.colors.foreground);
         // A browser fades the button as a whole. GPUI would fade the letters once more than what is behind them.
         let (back, front) = match is_disabled {
+            true if back == Color::TRANSPARENT => (back, front.over(theme.colors.surface0, PALE)),
             true => (back.alpha(PALE), front.over(theme.colors.surface0, PALE)),
             false => (back, front),
         };
@@ -105,6 +111,9 @@ impl TextButton {
             .line_height(lines(window).0)
             .font_weight(FontWeight::MEDIUM)
             .text_color(front)
+            .when_some(hovered, |button, color| {
+                button.hover(move |style| style.text_color(color))
+            })
             .when(!is_disabled, |button| {
                 button.active(|style| style.opacity(0.85))
             })

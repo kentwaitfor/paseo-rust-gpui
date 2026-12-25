@@ -11,6 +11,7 @@ mod archiving;
 mod arrangement;
 mod change;
 mod collation;
+pub mod importing;
 mod key;
 mod list;
 mod project;

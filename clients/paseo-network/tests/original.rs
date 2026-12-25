@@ -23,6 +23,7 @@ use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
+use paseo_client::sessions::{Import, Wanted as WantedSessions};
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
 use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
@@ -1038,7 +1039,7 @@ async fn ready(providers: &mut Providers, id: &str) -> ProviderSnapshotEntry {
         loop {
             let catalog = providers.changed().await.expect("an open client").unwrap();
             for entry in catalog.iter().filter(|entry| entry.enabled != Some(false)) {
-                let stand_ins = ["mock", "mock-slow", "echo", "patient"];
+                let stand_ins = ["mock", "mock-slow", "echo", "patient", "importing"];
                 assert!(
                     stand_ins.contains(&&*entry.provider),
                     "{} is on",
@@ -1680,6 +1681,62 @@ async fn an_agent_starts_once_whatever_happens() {
 
     drop((client, watcher));
     std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_session_becomes_an_agent() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("writer", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    let wanted = |text: &str| WantedSessions {
+        provider: "importing".into(),
+        folder: None,
+        text: text.into(),
+        limit: 15,
+    };
+    let listed = client.recent_sessions(&wanted("")).await.unwrap();
+    assert_eq!(listed.provider_errors.unwrap_or_default(), []);
+    let [session] = &listed.entries[..] else {
+        panic!("{:?}", listed.entries);
+    };
+    assert_eq!(session.title.as_deref(), Some("Sort"));
+    assert_eq!(session.last_prompt_preview.as_deref(), Some("Again"));
+    let nothing = client.recent_sessions(&wanted("other")).await.unwrap();
+    assert_eq!(nothing.entries, []);
+
+    let import = Import {
+        provider: session.provider_id.clone(),
+        handle: session.provider_handle_id.clone(),
+        folder: session.cwd.clone(),
+        workspace: None,
+    };
+    let unknown = Import {
+        provider: "nobody".into(),
+        ..import.clone()
+    };
+    let refused = client.import_session(&unknown).await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { .. })),
+        "{refused:?}"
+    );
+    let agent = client.import_session(&import).await.unwrap();
+    assert_eq!(
+        (&agent.provider, &agent.cwd),
+        (&import.provider, &import.folder)
+    );
+    let workspace = agent.workspace_id.expect("a workspace");
+    looks(&mut directory, |shown| {
+        shown.agents.get(&agent.id).is_some() && shown.workspaces.get(&workspace).is_some()
+    })
+    .await;
+    let listed = client.recent_sessions(&wanted("")).await.unwrap();
+    assert_eq!(listed.entries, []);
+    assert_eq!(listed.filtered_already_imported_count, Some(1));
+
+    drop(client);
     daemon.end().await;
 }
 

@@ -12,10 +12,11 @@ use paseo_protocol::{
     SubscribeTerminalResponsePayload, TerminalStreamExitPayload,
 };
 use paseo_terminal::session::Abilities;
-use paseo_workspaces::{Abilities as WorkspaceAbilities, adding};
+use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 
 use crate::adding::AddsProjects;
 use crate::archiving::ArchivesWorkspaces;
+use crate::importing::ImportsSessions;
 use crate::removing::RemovesProjects;
 use crate::workspaces::ChangesWorkspaces;
 
@@ -33,7 +34,9 @@ pub enum Withdrawn {
     Busy,
 }
 
-pub trait Daemon: AddsProjects + ArchivesWorkspaces + ChangesWorkspaces + RemovesProjects {
+pub trait Daemon:
+    AddsProjects + ArchivesWorkspaces + ChangesWorkspaces + ImportsSessions + RemovesProjects
+{
     /// The user looks at the chat with this agent, and at no other.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
@@ -112,6 +115,8 @@ pub struct Told {
     pub terminals: Abilities,
     /// What it can do for new projects.
     pub projects: adding::Abilities,
+    /// And with the sessions of its providers.
+    pub sessions: importing::Abilities,
     pub workspaces: WorkspaceAbilities,
     pub directory: directory::Shown,
 }

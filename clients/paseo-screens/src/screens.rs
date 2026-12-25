@@ -33,6 +33,7 @@ use crate::archiving::Archives;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::importing::Sessions;
 use crate::removing::Removals;
 use crate::terminal::TerminalPane;
 use crate::{last, names, waiting};
@@ -42,7 +43,7 @@ type Clock = Rc<dyn Fn(&App) -> Zoned>;
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
-    clock: Clock,
+    pub(crate) clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
@@ -65,6 +66,7 @@ pub struct Screens {
     pub(crate) providers: BTreeMap<String, Catalog>,
     pub(crate) attention: Attention,
     pub(crate) projects: Projects,
+    pub(crate) sessions: Sessions,
     /// The daemon was asked to pin these, or not to.
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
@@ -126,6 +128,7 @@ impl Screens {
                 providers: BTreeMap::new(),
                 attention: Attention::default(),
                 projects: Projects::default(),
+                sessions: Sessions::default(),
                 pinning: BTreeSet::new(),
                 archives: Archives::default(),
                 removals: Removals::new(),
@@ -167,6 +170,7 @@ impl Screens {
             self.show_in_shell(None, cx);
         }
         self.follow_sheet(window, cx);
+        self.follow_import(window, cx);
         self.show(window, cx);
     }
 
@@ -261,6 +265,7 @@ impl Screens {
 
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_arrival(window, cx);
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
@@ -511,7 +516,10 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::Open(key) => self.go_to(key.clone(), window, cx),
+            ListEvent::Open(key) => {
+                self.await_no_agent();
+                self.go_to(key.clone(), window, cx);
+            }
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
@@ -521,10 +529,9 @@ impl Screens {
                 self.remove_project(project, name, |_, _, _| {}, window, cx);
             }
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
+            ListEvent::ImportSession => self.ask_for_session(None, window, cx),
             // These have no screens yet.
-            ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {
-                return;
-            }
+            ListEvent::NewWorkspace(_) | ListEvent::ClearFilters => return,
         }
         self.show(window, cx);
     }
@@ -537,6 +544,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let TabsEvent::Select(tab) = event;
+        self.await_no_agent();
         self.attention.look_back();
         if let Some(tabs) = self.open_tabs() {
             tabs.select(tab);
@@ -545,7 +553,7 @@ impl Screens {
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
-    fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
         self.attention.look_back();
         self.select(key);

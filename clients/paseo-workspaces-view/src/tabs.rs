@@ -19,7 +19,7 @@ use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
 use paseo_workspaces::{Subject, Tab, tab_widths};
 
-use crate::ago::ago;
+use crate::ago::{ago, in_words};
 use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::sizes::Sizes;
@@ -273,15 +273,6 @@ fn shortened(title: String) -> String {
     };
     let start: String = title.chars().take_while(fits).collect();
     format!("{}…", start.trim_end())
-}
-
-/// Dates stay as they are.
-fn in_words(ago: String) -> String {
-    match &*ago {
-        "now" => "just now".into(),
-        _ if ago.starts_with(|first: char| first.is_ascii_digit()) => format!("{ago} ago"),
-        _ => ago,
-    }
 }
 
 #[cfg(test)]

@@ -17,6 +17,7 @@ use paseo_client::connection::State;
 use paseo_client::directory::{self, Choice, Notice};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
@@ -33,7 +34,7 @@ use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
-use paseo_workspaces::adding;
+use paseo_workspaces::{adding, importing};
 
 use crate::hosts::Hosts;
 use crate::say;
@@ -103,6 +104,8 @@ pub(crate) struct Connected {
     waiting: RefCell<Option<Waiting>>,
     /// Follows the providers for the agent whose chat is to see.
     providers: RefCell<Option<Task<()>>>,
+    /// And those for the sheet for importing a session.
+    importable: RefCell<Option<Task<()>>>,
 }
 
 /// The prompts that wait for the agent whose chat is to see.
@@ -139,9 +142,32 @@ impl Connected {
     }
 
     fn follow_providers(self: &Rc<Self>, folder: &str) {
-        let mut providers = self.client.providers(Some(folder));
-        let (own, folder) = (Rc::downgrade(self), folder.to_owned());
-        let follow = self.cx.spawn(async move |cx| {
+        let own = folder.to_owned();
+        let follow = self.follow_catalog(Some(folder), move |screens, catalog, window, cx| {
+            screens.follow_providers(&own, catalog, window, cx);
+        });
+        self.providers.replace(Some(follow));
+    }
+
+    pub(crate) fn follow_importable(self: &Rc<Self>, folder: Option<Option<&str>>) {
+        let follow = folder.map(|folder| {
+            let own = folder.map(str::to_owned);
+            self.follow_catalog(folder, move |screens, catalog, window, cx| {
+                screens.follow_session_providers(own.clone(), &catalog, window, cx);
+            })
+        });
+        self.importable.replace(follow);
+    }
+
+    /// Tells the screens the providers for a folder, until the task is dropped.
+    fn follow_catalog(
+        self: &Rc<Self>,
+        folder: Option<&str>,
+        tell: impl Fn(&mut Screens, Catalog, &mut Window, &mut Context<Screens>) + 'static,
+    ) -> Task<()> {
+        let mut providers = self.client.providers(folder);
+        let own = Rc::downgrade(self);
+        self.cx.spawn(async move |cx| {
             while let Some(told) = providers.changed().await {
                 let Some(own) = own.upgrade() else { break };
                 match told {
@@ -149,15 +175,14 @@ impl Connected {
                         if let Some(screens) = own.screens.get() {
                             // There may be no window any more.
                             let _ = screens.update_in(cx, |screens, window, cx| {
-                                screens.follow_providers(&folder, catalog, window, cx);
+                                tell(screens, catalog, window, cx);
                             });
                         }
                     }
                     Err(why) => say(&format!("The daemon did not tell its providers: {why}")),
                 }
             }
-        });
-        self.providers.replace(Some(follow));
+        })
     }
 
     fn queue(&self, agent: &str) -> Option<Queue> {
@@ -168,7 +193,7 @@ impl Connected {
 }
 
 /// The screens and the task that follows the queue both need the same one.
-pub(crate) struct Shared(Rc<Connected>);
+pub(crate) struct Shared(pub(crate) Rc<Connected>);
 
 impl std::ops::Deref for Shared {
     type Target = Connected;
@@ -379,6 +404,11 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
             searches_repositories: can("workspaceGithubRepositorySearch"),
             creates_folders: can("projectCreateDirectory"),
         },
+        sessions: importing::Abilities {
+            lists: can("providersSnapshot"),
+            searches: can("importSessionSearch"),
+            fills_workspaces: can("importSessionWorkspaceTarget"),
+        },
         workspaces: paseo_workspaces::Abilities {
             pins: can("workspacePinning"),
             marks_unread: can("workspaceMarkUnread"),
@@ -406,6 +436,7 @@ fn show_screens(
         screens: OnceCell::new(),
         waiting: RefCell::default(),
         providers: RefCell::default(),
+        importable: RefCell::default(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {

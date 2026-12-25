@@ -9,6 +9,7 @@ mod card;
 mod empty;
 mod group;
 mod header;
+mod importing;
 mod mark;
 mod menu;
 mod meta;
@@ -22,5 +23,6 @@ mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use header::HeaderView;
+pub use importing::{ImportSession, ImportSessionEvent};
 pub use tabs::{TabsEvent, TabsView};
 pub use view::{ListEvent, ListView};
