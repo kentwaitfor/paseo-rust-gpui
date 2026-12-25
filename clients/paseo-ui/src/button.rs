@@ -14,6 +14,7 @@ use crate::loader::{SpinnerSize, spinner, spinner_of};
 use crate::names::{Name, Named};
 use crate::shortcuts::KeyHint;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
+use crate::tight::tight;
 
 /// Where a button is, which decides its size and shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +204,7 @@ pub fn running_ghost_button(
                 .active(|button| button.opacity(0.85))
         })
         .children(ring)
-        .child(label);
+        .child(tight(label));
     Control::new(name, button, Ring::Around(radius::FULL)).disabled(is_running)
 }
 

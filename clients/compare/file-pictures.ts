@@ -69,6 +69,12 @@ const source = (page: any) => seen(page, "file-mode-source").click();
 /** The caret is not seen when the picture would be taken, but it is this much later. */
 const blink = (page: any) => page.waitForTimeout(500);
 
+async function find(page: any, text: string) {
+  await seen(page, "file-source-editor").locator(".cm-content").click({ position: { x: 100, y: 25 } });
+  await page.keyboard.press("Control+f");
+  await page.keyboard.type(text);
+}
+
 /** The file, and what is done with it. */
 const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
   source: ["long.rs"],
@@ -122,12 +128,15 @@ const cases: Record<string, [string, ((page: any) => Promise<void>)?]> = {
       await blink(page);
     },
   ],
-  find: [
+  find: ["long.rs", (page) => find(page, "value_4")],
+  // Through several colors.
+  "find-pieces": ["long.rs", (page) => find(page, ' = "t')],
+  replace: [
     "long.rs",
     async (page) => {
-      await seen(page, "file-source-editor").locator(".cm-content").click();
-      await page.keyboard.press("Control+f");
-      await page.keyboard.type("value_4");
+      await find(page, "value_4");
+      await page.getByLabel("Toggle replace").click();
+      await page.getByLabel("Replace with").fill("other");
     },
   ],
 };
@@ -160,11 +169,11 @@ async function take(openChat: any) {
       await page.screenshot({ path: path.join(folder!, `file-${name}-${theme}-original.png`) });
       const boxes = await page.evaluate(() => {
         const wanted =
-          '[data-testid*="file"], [data-testid*="zoom"], [data-testid*="image"], .cm-gutters, .cm-content, .cm-line, .cm-gutterElement, iframe, [data-testid="workspace-file-pane"] *';
+          '[data-testid*="file"], [data-testid*="zoom"], [data-testid*="image"], .cm-gutters, .cm-content, .cm-line, .cm-gutterElement, iframe, [aria-label="Find"] *, [data-testid="workspace-file-pane"] *';
         return [...document.querySelectorAll(wanted)]
           .map((element) => [element, element.getBoundingClientRect()] as const)
           .filter(([, box]) => box.width > 0)
-          .slice(0, 400)
+          .slice(0, 2000)
           .map(([element, box]) => {
             const name = element.getAttribute("data-testid") ?? element.className.toString().slice(0, 40);
             const text = element.children.length ? "" : (element.textContent ?? "").slice(0, 40);

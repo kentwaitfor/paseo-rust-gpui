@@ -54,6 +54,8 @@ pub(super) enum Command {
     Undo,
     Redo,
     Save,
+    /// Goes to the next match, or to the one before.
+    Find(Direction),
 }
 
 /// `None` for a key that writes something or that the editor has no use for.
@@ -170,6 +172,8 @@ fn anywhere(key: &str, held: Held, shift: bool) -> Option<Command> {
         (Held::Main, "k", true) => Command::DeleteLines,
         (Held::Main, "a", false) => Command::SelectAll,
         (Held::Main, "s", false) => Command::Save,
+        (Held::Nothing, "f3", false) | (Held::Main, "g", false) => Command::Find(Ahead),
+        (Held::Nothing, "f3", true) | (Held::Main, "g", true) => Command::Find(Back),
         (Held::Main, "c", false) => Command::Copy,
         (Held::Main, "x", false) => Command::Cut,
         (Held::Main, "v", _) => Command::Paste,
@@ -254,6 +258,12 @@ mod tests {
             ("ctrl-y", None, Some(Command::Redo)),
             // The window's own action for it is asked instead.
             ("tab", None, None),
+            (
+                "shift-f3",
+                Some(Command::Find(Back)),
+                Some(Command::Find(Back)),
+            ),
+            ("cmd-g", Some(Command::Find(Ahead)), None),
             ("a", None, None),
             ("shift-a", None, None),
             ("f5", None, None),

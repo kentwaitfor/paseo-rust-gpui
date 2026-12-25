@@ -142,6 +142,13 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
     // The middle of the picture, and the button that makes it larger.
     let hover = Step::MoveTo(at(600., 436.));
     let larger = Step::Click(at(817., 95.), 1);
+    let find = |text| {
+        vec![
+            Step::Click(at(450., 133.), 1),
+            Step::Press("ctrl-f"),
+            Step::Write(text),
+        ]
+    };
     vec![
         ("source", "long.rs", vec![]),
         ("markdown", "notes.md", vec![]),
@@ -194,6 +201,21 @@ fn cases() -> Vec<(&'static str, &'static str, Vec<Step>)> {
                 blink,
                 blink,
             ],
+        ),
+        ("find", "long.rs", find("value_4")),
+        ("find-pieces", "long.rs", find(" = \"t")),
+        (
+            "replace",
+            "long.rs",
+            [
+                find("value_4"),
+                vec![
+                    Step::Click(at(545., 136.), 1),
+                    Step::Click(at(600., 168.), 1),
+                    Step::Write("other"),
+                ],
+            ]
+            .concat(),
         ),
         ("phone-source", "long.rs", vec![]),
         ("phone-markdown", "notes.md", vec![]),

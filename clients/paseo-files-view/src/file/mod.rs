@@ -1,6 +1,7 @@
 //! What is in a file: its text, the page that it describes, or a picture.
 
 mod editing;
+mod finding;
 mod page;
 mod states;
 
@@ -34,6 +35,7 @@ use paseo_ui::zoom::Zoom;
 use crate::names;
 pub use editing::Disk;
 use editing::Editing;
+use finding::Finding;
 use page::Preview;
 
 /// Which file it is.
@@ -136,6 +138,9 @@ pub struct FileView {
     asked: BTreeSet<String>,
     is_compact: bool,
     known: Option<KnownPlace>,
+    finding: Option<Finding>,
+    /// The editor asked for the bar to find a text.
+    wants_find: bool,
 }
 
 impl EventEmitter<FileEvent> for FileView {}
@@ -156,6 +161,8 @@ impl FileView {
             asked: BTreeSet::new(),
             is_compact: false,
             known: None,
+            finding: None,
+            wants_find: false,
         }
     }
 
@@ -431,10 +438,18 @@ impl FileView {
                     source
                 }
             });
-            let changes = cx.observe(&source, |_, _, cx| cx.notify());
+            let changes = cx.observe(&source, |file, source, cx| {
+                file.show_found(&source, cx);
+                cx.notify();
+            });
             let events = cx.subscribe(&source, |file, _, event, cx| match event {
                 SourceEvent::Edited => file.typed(cx),
                 SourceEvent::Saves => file.change(paseo_files::Draft::save, cx),
+                SourceEvent::Finds => {
+                    file.wants_find = true;
+                    cx.notify();
+                }
+                SourceEvent::StopsFinding => file.stop_finding(cx),
             });
             (source, [changes, events])
         });
@@ -470,6 +485,8 @@ impl FileView {
 
     fn choose(&mut self, view: View, cx: &mut Context<Self>) {
         self.view = view;
+        // The original starts another editor each time.
+        self.stop_finding(cx);
         self.fill(cx);
         cx.notify();
     }
@@ -670,7 +687,15 @@ impl FileView {
             .flex_col()
             .child(self.bar(text, window, cx))
             .children(self.conflict(window, cx))
-            .child(div().flex_1().min_h_0().w_full().child(shown))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(shown)
+                    .children(self.find_bar(cx)),
+            )
             .into_any_element()
     }
 }
@@ -725,6 +750,13 @@ impl Render for FileView {
         {
             preview.set_look(self.choices.clone(), self.is_compact, cx);
         }
+        if std::mem::take(&mut self.wants_find) {
+            let view = cx.weak_entity();
+            // Not while it is drawn. It may be closed by then.
+            window.defer(cx, move |window, cx| {
+                let _ = view.update(cx, |view, cx| view.find(window, cx));
+            });
+        }
         let background = cx.theme().colors.surface0;
         let body = self.body(window, cx);
         div()
@@ -733,6 +765,7 @@ impl Render for FileView {
             .size_full()
             .overflow_hidden()
             .bg(background)
+            .on_key_down(cx.listener(Self::hear_find_key))
             .child(body)
     }
 }

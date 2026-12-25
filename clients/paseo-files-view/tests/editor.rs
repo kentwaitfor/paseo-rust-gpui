@@ -11,6 +11,7 @@ use paseo_files::{Content, Reader};
 use paseo_files_view::{Bytes, Disk, FileState, FileView, Location, names};
 use paseo_ui::content::Choices;
 use paseo_ui::driver::Driver;
+use paseo_ui::find_bar::Names;
 use paseo_ui::names::Name;
 use paseo_ui::question;
 use paseo_ui::shell::{FocusNext, FocusPrevious};
@@ -176,14 +177,16 @@ impl Person {
         self.driver.wait(MOMENT);
     }
 
-    /// The keys as Linux has them. A Mac has Command in the place of Control.
+    /// The keys as Linux has them. A Mac has Command in the place of Control, and Option to go by words.
     fn presses(&mut self, keys: &str) {
-        let main = if cfg!(target_os = "macos") {
-            "cmd-"
-        } else {
-            "ctrl-"
-        };
-        self.driver.press(&keys.replace("ctrl-", main));
+        let mut keys = keys.to_owned();
+        if cfg!(target_os = "macos") {
+            for sideways in ["left", "right", "shift-left", "shift-right"] {
+                keys = keys.replace(&format!("ctrl-{sideways}"), &format!("alt-{sideways}"));
+            }
+            keys = keys.replace("ctrl-", "cmd-");
+        }
+        self.driver.press(&keys);
         self.driver.wait(MOMENT);
     }
 
@@ -580,4 +583,135 @@ fn the_preview_shows_what_was_typed() {
     person.click(&names::EDITOR);
     person.presses("ctrl-z");
     assert_eq!(person.text(), "", "what was typed can still be undone");
+}
+
+fn find_field() -> Name {
+    Names::field(&names::FILE_FIND)
+}
+
+impl Person {
+    /// What the bar says about the matches.
+    fn found(&mut self) -> String {
+        let heard = self.driver.heard(&Names::found(&names::FILE_FIND));
+        heard.expect("the bar").value.unwrap_or_default()
+    }
+}
+
+#[test]
+fn matches_are_found_and_replaced() {
+    let mut person = Person::writes("one two\nOne\nthree one\n");
+    person.presses("ctrl-home ctrl-f");
+    assert!(person.driver.has_focus(&find_field()));
+    assert_eq!(person.found(), "");
+    person.types("one");
+    assert_eq!(person.found(), "1 of 3");
+    assert_eq!(person.cursor(), "1:4");
+    person.presses("enter");
+    assert_eq!(
+        (person.found(), person.cursor()),
+        ("2 of 3".into(), "2:4".into())
+    );
+    person.presses("shift-enter shift-enter");
+    assert_eq!(
+        (person.found(), person.cursor()),
+        ("3 of 3".into(), "3:10".into())
+    );
+    person.click(&Names::next(&names::FILE_FIND));
+    assert_eq!(person.found(), "1 of 3");
+
+    let more = Names::more(&names::FILE_FIND);
+    let [replacement, replace, all] = [Names::replacement, Names::replace, Names::replace_all]
+        .map(|name| name(&names::FILE_FIND));
+    assert!(!person.sees(&replacement));
+    person.click(&more);
+    person.click(&replacement);
+    person.types("1");
+    person.click(&replace);
+    assert_eq!(
+        (person.found(), person.cursor()),
+        ("1 of 2".into(), "2:4".into())
+    );
+    person.click(&all);
+    assert_eq!(person.found(), "No matches");
+    person.driver.wait(PAUSE);
+    assert_eq!(person.disk(), "1 two\n1\nthree 1\n");
+
+    // Escape goes back to the text, where all of them are taken back at once.
+    person.presses("escape");
+    assert!(!person.sees(&names::FILE_FIND));
+    assert!(person.driver.has_focus(&names::EDITOR));
+    person.presses("ctrl-z");
+    assert_eq!(person.text(), "1 two\nOne\nthree one\n");
+}
+
+#[test]
+fn what_is_selected_is_looked_for() {
+    let mut person = Person::writes("one two\none");
+    person.presses("ctrl-home ctrl-shift-right ctrl-f");
+    assert_eq!(person.found(), "1 of 2");
+    let field = |person: &mut Person| person.driver.heard(&find_field()).unwrap().value;
+    assert_eq!(field(&mut person).as_deref(), Some("one"));
+    // It is kept, and F3 needs no bar.
+    person.presses("escape f3");
+    assert_eq!(person.cursor(), "2:4");
+    assert!(!person.sees(&names::FILE_FIND));
+    person.presses("ctrl-a ctrl-f");
+    assert_eq!(
+        field(&mut person).as_deref(),
+        Some("one"),
+        "several lines don't fit"
+    );
+    // In the text, Escape closes the bar first.
+    person.click(&names::EDITOR);
+    person.presses("escape");
+    assert!(!person.sees(&names::FILE_FIND));
+}
+
+#[test]
+fn looking_for_nothing_opens_the_bar() {
+    let mut person = Person::writes("one");
+    person.presses("f3");
+    assert!(person.driver.has_focus(&find_field()));
+    // Typing in the text counts again.
+    person.types("one");
+    assert_eq!(person.found(), "1 of 1");
+    person.click(&names::EDITOR);
+    person.presses("ctrl-end");
+    person.types(" one");
+    assert_eq!(person.found(), "2 matches");
+}
+
+#[test]
+fn the_bar_does_not_hide_the_match() {
+    let long = "x".repeat(200);
+    let mut person = Person::writes(&format!("{long} one\n\n\n"));
+    person.presses("ctrl-home ctrl-f");
+    let top = |person: &mut Person| person.driver.find(&names::FILE_FIND).unwrap().top();
+    let before = top(&mut person);
+    person.types("one");
+    person.driver.wait(MOMENT);
+    assert!(
+        top(&mut person) > before + px(300.),
+        "it goes to the bottom"
+    );
+    // A long page is scrolled instead.
+    let mut person = Person::writes(&format!("{}{long} one", "\n".repeat(100)));
+    person.presses("ctrl-home ctrl-f");
+    person.types("one");
+    person.driver.wait(MOMENT);
+    assert_eq!(top(&mut person), before);
+}
+
+#[test]
+fn the_preview_has_no_bar() {
+    let mut person = Person::opens("a.md", "one");
+    person.presses("ctrl-f");
+    assert!(!person.sees(&names::FILE_FIND));
+    person.click(&names::FILE_SOURCE);
+    person.click(&names::EDITOR);
+    person.presses("ctrl-f");
+    assert!(person.sees(&names::FILE_FIND));
+    person.click(&names::FILE_PREVIEW);
+    person.click(&names::FILE_SOURCE);
+    assert!(!person.sees(&names::FILE_FIND));
 }
