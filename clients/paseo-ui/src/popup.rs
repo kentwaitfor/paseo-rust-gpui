@@ -2,9 +2,7 @@
 //! keyboard, and give it back.
 
 use gpui::prelude::*;
-use gpui::{
-    App, BoxShadow, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, point, px,
-};
+use gpui::{App, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, px};
 
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot};
@@ -142,13 +140,7 @@ pub(crate) fn frame(name: Name, background: Color, theme: &Theme) -> Stateful<Di
         .border_1()
         .border_color(theme.colors.border_accent)
         .bg(background)
-        .shadow(vec![BoxShadow {
-            color: shadow.color.into(),
-            offset: point(px(0.), shadow.drop),
-            blur_radius: shadow.blur,
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .shadow(vec![shadow.cast()])
 }
 
 /// The radius of what lies in a corner of the frame, inside its border.

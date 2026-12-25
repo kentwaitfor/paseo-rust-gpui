@@ -3,7 +3,7 @@
 // tests also push the new commit on main. Without that they fail with Paseo 0.22.4 too, which writes down that the
 // worktree comes from origin's main and then compares and merges only that one.
 // Paseo runs the first one only with an account on GitHub, and its last lines are older than Paseo 0.22.4, which also
-// deletes the worktree when it is archived.
+// deletes the worktree when it is archived. Issue 393 lists the changed lines.
 import { beforeEach, afterEach, describe, expect, test } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync, existsSync, realpathSync } from "fs";
 import { tmpdir } from "os";
