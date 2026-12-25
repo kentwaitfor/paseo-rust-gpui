@@ -76,14 +76,43 @@ struct Target {
 
 /// Somebody else's repository, from which the code comes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Source {
-    #[serde(rename_all = "camelCase")]
-    ChangeRequest {
-        forge: Text,
-        number: NonZeroU64,
-        head_repository: Text,
-    },
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    kind: SourceKind,
+    forge: Text,
+    number: NonZeroU64,
+    head_repository: Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceKind {
+    ChangeRequest,
+}
+
+impl Source {
+    /// The kind of code host.
+    pub fn forge(&self) -> &str {
+        &self.forge.0
+    }
+
+    /// The number of the pull request.
+    pub fn number(&self) -> u64 {
+        self.number.get()
+    }
+
+    pub fn head_repository(&self) -> &str {
+        &self.head_repository.0
+    }
+
+    /// Why nothing of a project runs before the user allows it. Clients show this text.
+    pub fn warning(&self) -> String {
+        let request = if self.forge() == "gitlab" { "MR" } else { "PR" };
+        let (number, repository) = (self.number, self.head_repository());
+        format!(
+            "Scripts are blocked for {request} #{number} from {repository}. Run setup to allow them."
+        )
+    }
 }
 
 /// Whether the branch got its name from the first agent.
@@ -209,6 +238,22 @@ impl Note {
         self
     }
 
+    /// The port that is kept for the programs of the worktree.
+    pub fn port(&self) -> Option<NonZeroU64> {
+        self.newer.runtime.as_ref().map(|kept| kept.worktree_port)
+    }
+
+    pub fn with_port(mut self, worktree_port: NonZeroU64) -> Self {
+        self.version = 2;
+        self.newer.runtime = Some(Runtime { worktree_port });
+        self
+    }
+
+    /// The note after the user allowed the code to run. `None` if that was so before.
+    pub fn trusted(mut self) -> Option<Self> {
+        self.more.untrusted_source.take().map(|_| self)
+    }
+
     /// The note after the branch got another name. `None` if it says nothing about this branch.
     pub fn renamed(mut self, before: &str, now: &str) -> Option<Self> {
         let target = self.more.change_request_lookup_target.as_mut()?;
@@ -294,6 +339,20 @@ mod tests {
 }
 "#;
         assert_eq!(Note::read(text).unwrap().to_string(), text);
+    }
+
+    #[test]
+    fn a_port_and_the_users_trust_are_noted() {
+        let source =
+            r#"{"kind":"change_request","forge":"github","number":4,"headRepository":"a/b"}"#;
+        let text = format!(r#"{{"version":1,"baseRefName":"main","untrustedSource":{source}}}"#);
+        let port = NonZeroU64::new(4000).unwrap();
+        let note = Note::read(&text).unwrap();
+        assert_eq!(note.port(), None);
+        let note = Note::read(&note.with_port(port).to_string()).unwrap();
+        assert_eq!((note.version, note.port()), (2, Some(port)));
+        let note = note.trusted().unwrap();
+        assert_eq!(note.trusted(), None);
     }
 
     #[test]
