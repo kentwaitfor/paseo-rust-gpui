@@ -1,5 +1,7 @@
 //! Which workspace a terminal belongs to.
 
+use std::collections::BTreeSet;
+
 use paseo_core::suggestions::resolved;
 
 /// The folders of all active workspaces.
@@ -15,6 +17,17 @@ pub struct Place {
 impl Places {
     pub fn new(places: Vec<Place>) -> Self {
         Self(places)
+    }
+
+    /// Every folder once.
+    pub fn folders(&self) -> BTreeSet<String> {
+        self.0.iter().map(|place| place.folder.clone()).collect()
+    }
+
+    /// The workspaces in exactly this folder.
+    pub fn in_folder(&self, folder: &str) -> impl Iterator<Item = &str> {
+        let here = self.0.iter().filter(move |place| place.folder == folder);
+        here.map(|place| place.workspace.as_str())
     }
 
     pub fn has(&self, workspace: &str) -> bool {

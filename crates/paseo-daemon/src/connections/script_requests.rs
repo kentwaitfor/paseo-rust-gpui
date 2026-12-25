@@ -1,0 +1,201 @@
+//! Answers to requests about the scripts and services of a workspace.
+
+use std::net::SocketAddr;
+
+use paseo_core::workspaces::Workspace;
+use paseo_protocol::{
+    SessionOutboundMessage as Answer, StartWorkspaceScriptRequest,
+    StartWorkspaceScriptResponseMessage, StartWorkspaceScriptResponseMessagePayload,
+    WorkspaceScriptListRequest, WorkspaceScriptListResponseMessage,
+    WorkspaceScriptListResponseMessagePayload as Payload, WorkspaceScriptPayload,
+    WorkspaceScriptStartRequest, WorkspaceScriptStartResponseMessage, WorkspaceScriptStopRequest,
+    WorkspaceScriptStopResponseMessage, WorkspaceScriptTunnelCloseRequest,
+    WorkspaceScriptTunnelCloseResponseMessage, WorkspaceScriptTunnelOpenRequest,
+    WorkspaceScriptTunnelOpenResponseMessage,
+};
+
+use super::{Daemon, describe};
+use crate::scripts::{Home, ScriptError, usual_ports};
+use crate::workspaces::Entry;
+
+#[derive(Debug, thiserror::Error)]
+enum Refusal {
+    #[error("Workspace not found: {0}")]
+    NoWorkspace(String),
+    #[error("Script '{0}' did not produce a status record")]
+    NotShown(String),
+    #[error("Tunnel providers are not available on this daemon")]
+    NoTunnels,
+    #[error(transparent)]
+    Script(#[from] ScriptError),
+}
+
+async fn find(daemon: &Daemon, id: &str) -> Result<Entry, Refusal> {
+    let entry = daemon.workspaces.find(id).await;
+    entry.ok_or_else(|| Refusal::NoWorkspace(id.into()))
+}
+
+pub async fn list(daemon: &Daemon, request: WorkspaceScriptListRequest) -> Answer {
+    let found = async {
+        let entry = find(daemon, &request.workspace_id).await?;
+        let scripts = daemon.scripts.of(&entry.workspace).await;
+        Ok::<_, Refusal>(describe::scripts(scripts))
+    };
+    let (scripts, error) = match found.await {
+        Ok(scripts) => (scripts, None),
+        Err(error) => (vec![], Some(error.to_string())),
+    };
+    Answer::WorkspaceScriptListResponse(Box::new(WorkspaceScriptListResponseMessage {
+        r#type: Default::default(),
+        payload: Payload {
+            request_id: request.request_id,
+            workspace_id: request.workspace_id,
+            script_name: None,
+            script: None,
+            scripts: Some(scripts),
+            error,
+        },
+    }))
+}
+
+/// Returns the script's terminal.
+async fn launch(
+    daemon: &Daemon,
+    workspace: &str,
+    name: &str,
+) -> Result<(Workspace, String), Refusal> {
+    let Entry { workspace, git, .. } = find(daemon, workspace).await?;
+    let home = Home {
+        workspace: workspace.workspace_id.clone(),
+        folder: workspace.cwd.clone(),
+        branch: git
+            .and_then(|git| git.branch)
+            .or_else(|| workspace.branch.clone()),
+    };
+    let listen = daemon.listen.parse::<SocketAddr>();
+    let alone = listen.is_ok_and(|listen| listen.ip().is_loopback());
+    let usual = || {
+        let settings = daemon.settings.saved();
+        usual_ports(&settings.map_err(|error| format!("{error:#}"))?)
+    };
+    let started = daemon
+        .scripts
+        .start(&daemon.terminals, &home, name, alone, usual)
+        .await;
+    let terminal = started.inspect_err(|error| {
+        tracing::error!(%error, script = name, "a script did not start");
+    })?;
+    Ok((workspace, terminal))
+}
+
+async fn one(
+    daemon: &Daemon,
+    workspace: &Workspace,
+    name: &str,
+) -> Result<WorkspaceScriptPayload, Refusal> {
+    let scripts = daemon.scripts.of(workspace).await;
+    let mut scripts = describe::scripts(scripts).into_iter();
+    let script = scripts.find(|script| script.script_name == name);
+    script.ok_or_else(|| Refusal::NotShown(name.into()))
+}
+
+/// The answer of older daemons, which only says where the script runs.
+pub async fn start_old(daemon: &Daemon, request: StartWorkspaceScriptRequest) -> Answer {
+    let started = launch(daemon, &request.workspace_id, &request.script_name).await;
+    let (terminal_id, error) = match started {
+        Ok((_, terminal)) => (Some(terminal), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    Answer::StartWorkspaceScriptResponse(Box::new(StartWorkspaceScriptResponseMessage {
+        r#type: Default::default(),
+        payload: StartWorkspaceScriptResponseMessagePayload {
+            request_id: request.request_id,
+            workspace_id: request.workspace_id,
+            script_name: request.script_name,
+            terminal_id,
+            error,
+        },
+    }))
+}
+
+pub async fn start(daemon: &Daemon, request: WorkspaceScriptStartRequest) -> Answer {
+    let started = async {
+        let (workspace, _) = launch(daemon, &request.workspace_id, &request.script_name).await?;
+        one(daemon, &workspace, &request.script_name).await
+    };
+    let started = started.await;
+    Answer::WorkspaceScriptStartResponse(Box::new(WorkspaceScriptStartResponseMessage {
+        r#type: Default::default(),
+        payload: about_one(
+            request.request_id,
+            request.workspace_id,
+            request.script_name,
+            started,
+        ),
+    }))
+}
+
+pub async fn stop(daemon: &Daemon, request: WorkspaceScriptStopRequest) -> Answer {
+    let (id, name) = (&request.workspace_id, &request.script_name);
+    let stopped = async {
+        let entry = find(daemon, id).await?;
+        daemon.scripts.stop(&daemon.terminals, id, name).await?;
+        one(daemon, &entry.workspace, name).await
+    };
+    let stopped = stopped.await;
+    Answer::WorkspaceScriptStopResponse(Box::new(WorkspaceScriptStopResponseMessage {
+        r#type: Default::default(),
+        payload: about_one(
+            request.request_id,
+            request.workspace_id,
+            request.script_name,
+            stopped,
+        ),
+    }))
+}
+
+pub fn open_tunnel(request: WorkspaceScriptTunnelOpenRequest) -> Answer {
+    Answer::WorkspaceScriptTunnelOpenResponse(Box::new(WorkspaceScriptTunnelOpenResponseMessage {
+        r#type: Default::default(),
+        payload: about_one(
+            request.request_id,
+            request.workspace_id,
+            request.script_name,
+            Err(Refusal::NoTunnels),
+        ),
+    }))
+}
+
+pub fn close_tunnel(request: WorkspaceScriptTunnelCloseRequest) -> Answer {
+    Answer::WorkspaceScriptTunnelCloseResponse(Box::new(
+        WorkspaceScriptTunnelCloseResponseMessage {
+            r#type: Default::default(),
+            payload: about_one(
+                request.request_id,
+                request.workspace_id,
+                request.script_name,
+                Err(Refusal::NoTunnels),
+            ),
+        },
+    ))
+}
+
+fn about_one(
+    request_id: String,
+    workspace_id: String,
+    name: String,
+    script: Result<WorkspaceScriptPayload, Refusal>,
+) -> Payload {
+    let (script, error) = match script {
+        Ok(script) => (Some(script), None),
+        Err(error) => (None, Some(error.to_string())),
+    };
+    Payload {
+        request_id,
+        workspace_id,
+        script_name: Some(name),
+        script: Some(script),
+        scripts: None,
+        error,
+    }
+}

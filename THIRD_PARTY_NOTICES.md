@@ -37,12 +37,14 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-terminals` | Written in Rust after the terminals of Paseo's server |
 | `crates/paseo-daemon/src/terminals.rs`, `crates/paseo-daemon/src/terminals`, `crates/paseo-daemon/src/connections/terminal_streams.rs`, `crates/paseo-daemon/src/connections/terminal_streams`, `crates/paseo-daemon/src/connections/terminal_reports.rs` | Written in Rust after the way Paseo's server shows terminals to its clients |
 | `crates/paseo-daemon/src/terminal_worker.rs`, `crates/paseo-daemon/src/terminal_worker` | Written in Rust after the terminal worker of Paseo's server, with its texts and the form of its records |
+| `crates/paseo-core/src/project_config.rs`, `crates/paseo-core/src/scripts.rs`, `crates/paseo-core/src/scripts`, `crates/paseo-daemon/src/project_configs.rs`, `crates/paseo-daemon/src/scripts.rs`, `crates/paseo-daemon/src/adapters/project_files.rs`, `crates/paseo-daemon/src/adapters/service_ports.rs` | Written in Rust after the way Paseo's server reads `paseo.json` and runs the scripts and services in it, with its texts |
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
 | `clients/paseo-client/tests/original-kept.jsonl` | What Paseo's app kept on the disk and showed of it, recorded for tests |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents and make the rows of a chat, with their texts |
 | `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl` and `original-lists.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl` and `original-following.jsonl` what the app did |
 | `clients/paseo-chat/src` | Written in Rust after the part of Paseo's app that decides which rows a chat shows, with its texts |
 | `clients/paseo-chat/tests/original-shown.jsonl` | What Paseo's app showed of 60 random chats, recorded from its source |
+| `clients/paseo-chat/tests/original-calls.jsonl` | What Paseo's app told of 200 random tool calls, recorded from its source |
 | `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown and finds links in it |
@@ -198,6 +200,107 @@ brings them along. Their license:
 > writer or other person who contributed to the Font Software.
 >
 > PERMISSION AND CONDITIONS
+> Permission is hereby granted, free of charge, to any person obtaining
+> a copy of the Font Software, to use, study, copy, merge, embed, modify,
+> redistribute, and sell modified and unmodified copies of the Font
+> Software, subject to the following conditions:
+>
+> 1) Neither the Font Software nor any of its individual components,
+> in Original or Modified Versions, may be sold by itself.
+>
+> 2) Original or Modified Versions of the Font Software may be bundled,
+> redistributed and/or sold with any software, provided that each copy
+> contains the above copyright notice and this license. These can be
+> included either as stand-alone text files, human-readable headers or
+> in the appropriate machine-readable metadata fields within text or
+> binary files as long as those fields can be easily viewed by the user.
+>
+> 3) No Modified Version of the Font Software may use the Reserved Font
+> Name(s) unless explicit written permission is granted by the corresponding
+> Copyright Holder. This restriction only applies to the primary font name as
+> presented to the users.
+>
+> 4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+> Software shall not be used to promote, endorse or advertise any
+> Modified Version, except to acknowledge the contribution(s) of the
+> Copyright Holder(s) and the Author(s) or with their explicit written
+> permission.
+>
+> 5) The Font Software, modified or unmodified, in part or in whole,
+> must be distributed entirely under this license, and must not be
+> distributed under any other license. The requirement for fonts to
+> remain under this license does not apply to any document created
+> using the Font Software.
+>
+> TERMINATION
+> This license becomes null and void if any of the above conditions are
+> not met.
+>
+> DISCLAIMER
+> THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+> EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+> MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+> OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+> COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+> INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+> DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+> FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+> OTHER DEALINGS IN THE FONT SOFTWARE.
+
+## JetBrains Mono
+
+<https://www.jetbrains.com/lp/mono>, version 2.304
+
+`JetBrainsMonoNL-Regular.ttf` in `clients/paseo-ui/assets/fonts` is copied without changes. The web app brings it along
+for code. Its license:
+
+> Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+>
+> This Font Software is licensed under the SIL Open Font License, Version 1.1.
+> This license is copied below, and is also available with a FAQ at:
+> https://scripts.sil.org/OFL
+>
+>
+> -----------------------------------------------------------
+> SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+> -----------------------------------------------------------
+>
+> PREAMBLE
+> The goals of the Open Font License (OFL) are to stimulate worldwide
+> development of collaborative font projects, to support the font creation
+> efforts of academic and linguistic communities, and to provide a free and
+> open framework in which fonts may be shared and improved in partnership
+> with others.
+>
+> The OFL allows the licensed fonts to be used, studied, modified and
+> redistributed freely as long as they are not sold by themselves. The
+> fonts, including any derivative works, can be bundled, embedded,
+> redistributed and/or sold with any software provided that any reserved
+> names are not used by derivative works. The fonts and derivatives,
+> however, cannot be released under any other type of license. The
+> requirement for fonts to remain under this license does not apply
+> to any document created using the fonts or their derivatives.
+>
+> DEFINITIONS
+> "Font Software" refers to the set of files released by the Copyright
+> Holder(s) under this license and clearly marked as such. This may
+> include source files, build scripts and documentation.
+>
+> "Reserved Font Name" refers to any names specified as such after the
+> copyright statement(s).
+>
+> "Original Version" refers to the collection of Font Software components as
+> distributed by the Copyright Holder(s).
+>
+> "Modified Version" refers to any derivative made by adding to, deleting,
+> or substituting -- in part or in whole -- any of the components of the
+> Original Version, by changing formats or by porting the Font Software to a
+> new environment.
+>
+> "Author" refers to any designer, engineer, programmer, technical
+> writer or other person who contributed to the Font Software.
+>
+> PERMISSION & CONDITIONS
 > Permission is hereby granted, free of charge, to any person obtaining
 > a copy of the Font Software, to use, study, copy, merge, embed, modify,
 > redistribute, and sell modified and unmodified copies of the Font
