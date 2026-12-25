@@ -1100,3 +1100,22 @@ fn return_can_be_for_new_lines_only() {
     });
     assert_eq!(writer.heard(), [send("Hello", NOW)]);
 }
+
+#[test]
+fn a_message_waits_while_nothing_can_be_sent() {
+    let blocked = Feed {
+        is_blocked: true,
+        ..feed()
+    };
+    let mut writer = Writer::at_desk(blocked);
+    writer.driver.type_text("Go");
+    writer.driver.click(&names::SEND);
+    assert!(writer.heard().is_empty());
+    assert_eq!(writer.text(), "Go");
+    let own = writer.own.clone();
+    writer
+        .driver
+        .update(|_, cx| own.update(cx, |own, cx| own.show(feed(), cx)));
+    writer.driver.click(&names::SEND);
+    assert_eq!(writer.heard(), [send("Go", NOW)]);
+}
