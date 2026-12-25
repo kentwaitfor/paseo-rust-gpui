@@ -40,6 +40,8 @@ pub(crate) struct Extras {
     pub(crate) has_open_menu: bool,
     /// In place of its title.
     pub(crate) field: Option<Entity<TitleField>>,
+    /// Beside it, and those that just leave.
+    pub(crate) cards: Vec<gpui::AnyElement>,
 }
 
 pub(crate) fn row(
@@ -100,6 +102,8 @@ pub(crate) fn row(
         .flex()
         .items_center()
         .rounded(radius::LG)
+        .relative()
+        .children(extras.cards)
         .map(|row| match (is_selected, is_editing) {
             (true, _) => row.bg(selected),
             (false, true) => row,

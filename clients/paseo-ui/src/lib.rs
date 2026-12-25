@@ -36,6 +36,7 @@ pub mod segments;
 pub mod sheet;
 pub mod shell;
 pub mod shortcut;
+pub mod side_card;
 mod sidebar;
 mod slide;
 mod speed;

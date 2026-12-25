@@ -24,7 +24,7 @@ pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity};
 pub use archiving::{describe_loss, question_before_archiving};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
-pub use change::{ChangeRequest, ChangeState, Checks};
+pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};

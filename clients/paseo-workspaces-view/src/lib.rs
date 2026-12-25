@@ -5,6 +5,7 @@
 
 mod adding;
 mod ago;
+mod card;
 mod empty;
 mod group;
 mod header;

@@ -38,6 +38,8 @@ pub struct Look {
     pub size: [f32; 2],
     /// What was pressed, one after the other.
     pub press: Vec<String>,
+    /// Where the mouse is then.
+    pub hover: Option<String>,
     pub grouping: String,
     pub is_empty: bool,
     /// From the name of an element to its x, y, width and height.
@@ -98,6 +100,7 @@ impl App {
         };
         let host = Host {
             id: &id,
+            name: "parity-host",
             told: Some(told),
             activities: &Activities::default(),
             is_connected: true,

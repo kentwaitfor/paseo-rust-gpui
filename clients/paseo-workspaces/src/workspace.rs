@@ -23,6 +23,12 @@ pub struct Workspace {
     /// The one that the user gave it. Its name is the same then.
     pub title: Option<String>,
     pub folder: Option<String>,
+    /// Its folder in few words.
+    pub folder_label: Option<String>,
+    /// What its daemon is called.
+    pub host_name: String,
+    /// How many lines are new and gone since the last commit.
+    pub diff: Option<(u64, u64)>,
     pub kind: Kind,
     pub branch: Option<String>,
     pub state: State,
@@ -136,6 +142,20 @@ impl Workspace {
                 .workspace_directory
                 .clone()
                 .filter(|folder| !folder.trim().is_empty()),
+            folder_label: said
+                .worktree_slug
+                .clone()
+                .or_else(|| said.workspace_directory.as_deref().map(from_home))
+                .filter(|label| !label.is_empty()),
+            host_name: host.name.into(),
+            diff: said
+                .diff_stat
+                .as_ref()
+                .and_then(Option::as_ref)
+                .map(|diff| {
+                    let count = |number: &paseo_protocol::Number| number.0.max(0.) as u64;
+                    (count(&diff.additions), count(&diff.deletions))
+                }),
             kind: said.workspace_kind.into(),
             branch: branch
                 .map(|branch| branch.trim().to_owned())
@@ -144,7 +164,7 @@ impl Workspace {
             since,
             waits_for: said.waiting_on.unwrap_or_default(),
             heartbeats: said.heartbeat_count.unwrap_or_default(),
-            change: request.and_then(ChangeRequest::read),
+            change: request.and_then(|own| ChangeRequest::read(own, said.forge.as_deref())),
             service: Service::of(said.scripts.as_deref().unwrap_or_default()),
             is_archiving: flat(&said.archiving_at).is_some() || host.archiving.contains(&said.id),
             can: host.can,
@@ -184,6 +204,16 @@ impl Service {
     }
 }
 
+/// The folder of a person is `~`, whoever it is.
+fn from_home(path: &str) -> String {
+    let homes = ["/Users/", "/home/"];
+    let rest = homes.iter().find_map(|home| path.strip_prefix(home));
+    match rest.filter(|rest| !rest.is_empty() && !rest.starts_with('/')) {
+        Some(rest) => format!("~{}", rest.find('/').map_or("", |at| &rest[at..])),
+        None => path.into(),
+    }
+}
+
 /// What a project is called that has no name.
 fn name_from_id(id: &str) -> &str {
     let last = || id.split(['\\', '/']).rfind(|part| !part.is_empty());
@@ -197,6 +227,18 @@ fn name_from_id(id: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_of_a_person_is_short() {
+        for (path, label) in [
+            ("/home/user/a/b", "~/a/b"),
+            ("/Users/user", "~"),
+            ("/home/", "/home/"),
+            ("/src/home/user", "/src/home/user"),
+        ] {
+            assert_eq!(from_home(path), label);
+        }
+    }
 
     #[test]
     fn a_project_that_repeats_the_title_is_no_news() {

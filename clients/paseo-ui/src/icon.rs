@@ -44,6 +44,7 @@ pub enum Icon {
     ExternalLink,
     Eye,
     EyeOff,
+    FileDiff,
     FilePlus,
     FileSymlink,
     FileText,
@@ -133,6 +134,18 @@ impl Icon {
         ProviderIcon::named(id).map_or(Self::Bot, Self::Provider)
     }
 
+    /// The mark of a place that keeps repositories, by the id that daemons have for it.
+    pub fn of_forge(id: &str) -> Self {
+        match id {
+            "github" => Self::GitHub,
+            "gitlab" => Self::GitLab,
+            "gitea" => Self::Gitea,
+            "forgejo" => Self::Forgejo,
+            "codeberg" => Self::Codeberg,
+            _ => Self::GitPullRequest,
+        }
+    }
+
     const fn file(self) -> &'static str {
         match self {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
@@ -173,6 +186,7 @@ impl Icon {
             Self::Eye => include_str!("../assets/icons/eye.svg"),
             Self::EyeOff => include_str!("../assets/icons/eye-off.svg"),
             Self::Form => include_str!("../assets/icons/form.svg"),
+            Self::FileDiff => include_str!("../assets/icons/file-diff.svg"),
             Self::FilePlus => include_str!("../assets/icons/file-plus.svg"),
             Self::FileSymlink => include_str!("../assets/icons/file-symlink.svg"),
             Self::FileText => include_str!("../assets/icons/file-text.svg"),

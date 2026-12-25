@@ -53,24 +53,22 @@ fn item() -> Div {
     div().flex().items_center().gap(px(3.)).flex_none()
 }
 
+pub(crate) fn change_icon(state: ChangeState, theme: &Theme) -> (Icon, Color) {
+    let signals = &theme.colors.signals;
+    match state {
+        ChangeState::Open => (Icon::GitPullRequest, signals.status_success),
+        ChangeState::Merged => (Icon::GitMerge, signals.status_merged),
+        ChangeState::Closed => (Icon::GitPullRequestClosed, signals.status_danger),
+    }
+}
+
 /// The only one to press. The mouse makes its icon say that it leads out of the app.
 fn change(change: &ChangeRequest, open: Press, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
-    let (drawing, color, word) = match change.state {
-        ChangeState::Open => (
-            Icon::GitPullRequest,
-            theme.colors.signals.status_success,
-            "",
-        ),
-        ChangeState::Merged => (
-            Icon::GitMerge,
-            theme.colors.signals.status_merged,
-            " Merged",
-        ),
-        ChangeState::Closed => (
-            Icon::GitPullRequestClosed,
-            theme.colors.signals.status_danger,
-            " Closed",
-        ),
+    let (drawing, color) = change_icon(change.state, theme);
+    let word = match change.state {
+        ChangeState::Open => "",
+        ChangeState::Merged => " Merged",
+        ChangeState::Closed => " Closed",
     };
     let foreground = theme.colors.foreground;
     let group = SharedString::from("change-request");
