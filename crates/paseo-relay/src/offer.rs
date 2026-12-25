@@ -21,6 +21,18 @@ const FORGIVING: GeneralPurpose = GeneralPurpose::new(
         .with_decode_allow_trailing_bits(true),
 );
 
+/// Reads either kind of base64.
+pub(crate) fn forgiving(text: &str) -> Option<Vec<u8>> {
+    let standard = |letter| match letter {
+        '-' => '+',
+        '_' => '/',
+        letter => letter,
+    };
+    let text = text.chars().filter(|letter| !letter.is_ascii_whitespace());
+    let text: String = text.map(standard).collect();
+    FORGIVING.decode(text).ok()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum OfferError {
     #[error("Invalid connection offer payload")]
@@ -130,14 +142,7 @@ impl Offer {
         if offer.is_empty() {
             return Ok(None);
         }
-        let standard = |letter| match letter {
-            '-' => '+',
-            '_' => '/',
-            letter => letter,
-        };
-        let offer = offer.chars().filter(|letter| !letter.is_ascii_whitespace());
-        let offer: String = offer.map(standard).collect();
-        let offer = FORGIVING.decode(offer).map_err(|_| OfferError::Payload)?;
+        let offer = forgiving(offer).ok_or(OfferError::Payload)?;
         let offer = serde_json::from_slice(&offer).map_err(|_| OfferError::Payload)?;
         Self::read(&offer).map(Some)
     }

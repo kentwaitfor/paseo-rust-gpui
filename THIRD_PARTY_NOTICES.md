@@ -31,7 +31,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
 | `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs`, `crates/paseo-daemon/src/adapters/opencode/plugin/version-1.mjs` | Paseo's plugins for OpenCode 2 and OpenCode 1, copied without changes from its published server, because both daemons keep the same files |
-| `crates/paseo-relay/src`, `crates/paseo-daemon/src/config/relay.rs`, `crates/paseo-daemon/src/connections/pairing.rs` | Written in Rust after Paseo's pairing links and addresses for its relay |
+| `crates/paseo-relay/src`, `crates/paseo-daemon/src/config/relay.rs`, `crates/paseo-daemon/src/connections/pairing.rs` | Written in Rust after Paseo's pairing links, addresses and encryption for its relay |
+| `crates/paseo-relay/tests/original/talks.json` | What the published `@getpaseo/relay` package sent and received, recorded for tests |
 | `crates/paseo-daemon/src/connections/pairing/original.json` | QR codes that the published `@getpaseo/server` package made, recorded for tests |
 | `crates/paseo-highlight/src` | Written in Rust after Paseo's package for coloring code, with its file extensions and color themes |
 | `crates/paseo-highlight/tests/original-*.json` | What the published `@getpaseo/highlight` package did, recorded for tests |
@@ -53,7 +54,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-chat/tests/original-older.jsonl` | When Paseo's app loaded older messages in 30 random stories, recorded from its source |
 | `clients/paseo-chat-view/src` | Written in Rust after the chat screen of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the list of workspaces shows |
+| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
+| `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown and finds links in it |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
