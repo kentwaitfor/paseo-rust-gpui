@@ -39,6 +39,7 @@ mod receiving;
 mod recoveries;
 mod relay;
 mod requests;
+mod retiring;
 mod rights;
 mod rows;
 mod screens;
