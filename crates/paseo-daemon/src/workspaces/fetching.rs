@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use paseo_core::git::{Fetched, Fetching, Next};
+use paseo_core::git::{Fetched, Fetching, Next, Urgency};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep_until};
 
@@ -124,7 +124,7 @@ impl Work {
         while let Some((next, folder)) = self.begin() {
             match next {
                 Next::Fetch => {
-                    let how = fetch(&folder).await;
+                    let how = git::with_urgency(Urgency::Background, fetch(&folder)).await;
                     ended = Instant::now();
                     self.note(|fetching| fetching.ended(how));
                 }
