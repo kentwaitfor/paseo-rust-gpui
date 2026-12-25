@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, KeystrokeEvent, Pixels, Task, Window, div, px};
+use gpui::{Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
-use paseo_chat_view::{Provider, reported};
+use paseo_chat_view::{Provider, Sides, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::{Agents, Choice, Notice, Tone};
@@ -53,6 +53,8 @@ pub(crate) struct Boxes {
     queue: Option<(String, Shown<AgentQueue>)>,
     /// The tab whose box got the caret when the user came to it.
     greeted: Option<Subject>,
+    /// Beside the box below a chat, where it was last drawn.
+    sides: Sides,
 }
 
 impl Boxes {
@@ -64,6 +66,7 @@ impl Boxes {
             switching: BTreeMap::new(),
             queue: None,
             greeted: None,
+            sides: Sides::PLAIN,
         }
     }
 
@@ -656,14 +659,37 @@ impl Screens {
     }
 
     /// The box, at its place below the chat.
-    pub(crate) fn draw_box(&self, agent: &str, window: &Window) -> Option<impl IntoElement> {
+    pub(crate) fn draw_box(
+        &self,
+        agent: &str,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement> {
         let own = self.boxes.all.get(agent)?;
-        Some(dock(own.clone(), window))
+        let has_outline = self.has_outline();
+        let screens = cx.weak_entity();
+        // The next frame uses the width. This one is drawn already.
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let sides = Sides::beside_outline(bounds.size.width, has_outline);
+                cx.defer(move |cx| {
+                    let _ = screens.update(cx, |screens, cx| {
+                        if screens.boxes.sides != sides {
+                            screens.boxes.sides = sides;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        );
+        let dock = dock(own.clone(), self.boxes.sides, window);
+        Some(dock.relative().child(measure.absolute().size_full()))
     }
 }
 
 /// The box at the bottom, with its space around it.
-pub(crate) fn dock(own: Entity<MessageBox>, window: &Window) -> impl IntoElement + use<> {
+pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
     let insets = window.insets();
     let below = if insets.ime.bottom > px(0.) {
         insets.ime.bottom + SPACE
@@ -673,7 +699,8 @@ pub(crate) fn dock(own: Entity<MessageBox>, window: &Window) -> impl IntoElement
     div()
         .w_full()
         .min_h_0()
-        .px(SPACE)
+        .pl(sides.left)
+        .pr(sides.right)
         .pb(below)
         .flex()
         .justify_center()

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gpui::{App, Task};
 use paseo_chat::find::Page;
+use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
@@ -96,6 +97,8 @@ pub trait Daemon {
     fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
     /// Looks for a text in all of an agent's chat. The next page starts at the cursor.
     fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page>;
+    /// All prompts of an agent's chat, also those that are not loaded.
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts>;
     /// Gets the part of a chat around this place. The chat itself tells when that is over.
     fn jump(&self, agent: &str, to: Place);
     /// Archives an agent, or makes it active again. It shows in the directory at once, and is as
@@ -183,6 +186,8 @@ pub struct Told {
     pub switches_providers: bool,
     /// Whether it forks a chat after any row, and not only after a reply with an ID.
     pub forks_by_row: bool,
+    /// Whether it lists the prompts of a chat, for the outline beside it.
+    pub lists_prompts: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,

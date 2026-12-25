@@ -8,6 +8,7 @@ pub mod button;
 pub mod color;
 pub mod content;
 pub mod control;
+pub mod curve;
 pub mod device;
 pub mod drop_zone;
 pub mod find_bar;

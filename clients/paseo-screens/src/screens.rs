@@ -454,9 +454,15 @@ impl Screens {
                 agents: agents.collect(),
             }),
             forks_by_row: self.told.forks_by_row,
+            has_outline: self.has_outline(),
             rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
+    }
+
+    /// Paseo's phone app has none.
+    pub(crate) fn has_outline(&self) -> bool {
+        self.told.lists_prompts && !cfg!(target_os = "ios")
     }
 
     /// Shows a picture of the chat that is to see as large as the window allows.
@@ -480,12 +486,12 @@ impl Screens {
         }
     }
 
-    /// Looking for a text ends when the chat is not to see any more.
-    fn stop_finding_elsewhere(&self, cx: &mut Context<Self>) {
+    /// They forget what belongs to a chat that somebody sees.
+    fn hide_others(&self, cx: &mut Context<Self>) {
         let shown = self.shown_agent();
         let others = self.chats.iter();
         for (_, chat) in others.filter(|(agent, _)| Some(*agent) != shown.as_ref()) {
-            chat.update(cx, ChatView::stop_finding);
+            chat.update(cx, ChatView::hide);
         }
     }
 
@@ -493,7 +499,7 @@ impl Screens {
     /// comes back to them.
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_picture_of_others(window, cx);
-        self.stop_finding_elsewhere(cx);
+        self.hide_others(cx);
         let open = self.open_agents();
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
@@ -581,6 +587,16 @@ impl Screens {
                     let page = answer.await.ok();
                     // The chat may be closed by then.
                     let _ = view.update(cx, |view, cx| view.found(run, page, cx));
+                })
+                .detach();
+            }
+            ChatEvent::ListPrompts(question) => {
+                let answer = self.daemon.list_prompts(agent);
+                let (view, question) = (view.downgrade(), *question);
+                cx.spawn(async move |_, cx| {
+                    let prompts = answer.await.ok();
+                    // The chat may be closed by then.
+                    let _ = view.update(cx, |view, cx| view.listed(question, prompts, cx));
                 })
                 .detach();
             }
@@ -755,7 +771,7 @@ impl Screens {
                 .flex()
                 .flex_col()
                 .child(div().flex_1().min_h_0().child(chat.clone()))
-                .children(self.draw_box(&agent, window));
+                .children(self.draw_box(&agent, window, cx));
             let own = self.boxes.of(&agent).cloned();
             return self.with_drops(&agent, own, whole, cx).into_any_element();
         }

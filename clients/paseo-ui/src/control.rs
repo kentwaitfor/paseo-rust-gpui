@@ -216,8 +216,14 @@ struct State {
 }
 
 impl State {
-    fn new(has_tooltip: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle().tab_index(0).tab_stop(true);
+    fn new(
+        focus: Option<FocusHandle>,
+        has_tooltip: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = focus.unwrap_or_else(|| cx.focus_handle());
+        let focus = focus.tab_index(0).tab_stop(true);
         let stage = cx.new(|_| Stage::Hidden);
         Self {
             // They run while the window draws, when a change would not be noticed.
@@ -276,6 +282,7 @@ pub struct Control {
     ring: Ring,
     hint: Option<Hint>,
     is_disabled: bool,
+    focus: Option<FocusHandle>,
 }
 
 impl Control {
@@ -286,7 +293,14 @@ impl Control {
             ring,
             hint: None,
             is_disabled: false,
+            focus: None,
         }
+    }
+
+    /// For an owner that has to know when the keyboard is on it. It has to be the same one each time.
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
     }
 
     /// It is pale, and a press does nothing. Set this before what a press does.
@@ -342,12 +356,14 @@ impl RenderOnce for Control {
             ring,
             hint,
             is_disabled,
+            focus,
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
         let id = Name::of(name.as_str(), "control").shared();
-        let state =
-            window.use_keyed_state(id, cx, |window, cx| State::new(hint.is_some(), window, cx));
+        let state = window.use_keyed_state(id, cx, |window, cx| {
+            State::new(focus, hint.is_some(), window, cx)
+        });
         let State {
             focus,
             has_keyboard,

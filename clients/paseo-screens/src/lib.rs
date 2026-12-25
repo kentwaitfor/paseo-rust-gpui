@@ -26,6 +26,7 @@ pub use daemon::{
 pub use paseo_attachments::There;
 pub use paseo_attachments_view::Fetched;
 pub use paseo_chat::find::Page;
+pub use paseo_chat::outline::Prompts;
 pub use paseo_composer::{Available, Setup};
 pub use screens::Screens;
 pub use terminals::{CloseTab, Find, NewAgent, NewTerminal, ReopenTab, init};

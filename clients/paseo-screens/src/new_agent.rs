@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Subscription, Window, div};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
-use paseo_chat_view::ChatView;
+use paseo_chat_view::{ChatView, Sides};
 use paseo_client::chat::{Row, Time};
 use paseo_client::chats::OpenChat;
 use paseo_client::creation::NewAgent;
@@ -398,7 +398,7 @@ impl Screens {
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().children(chat))
-            .child(dock(new.own.clone(), window));
+            .child(dock(new.own.clone(), Sides::PLAIN, window));
         self.with_drops(draft, Some(new.own.clone()), whole, cx)
             .into_any_element()
     }

@@ -14,11 +14,13 @@ use paseo_protocol::{
     AgentQueuePromoteRequestMessage, AgentQueuePromoteRequestMessageType,
     AgentQueueWithdrawRequestMessage, AgentQueueWithdrawRequestMessageType, AgentRewindMode,
     AgentRewindRequestMessage, AgentRewindRequestMessageType, AgentSnapshotPayload,
-    AgentTimelineSearchRequestMessage, AgentTimelineSearchRequestMessageType,
-    AgentTimelineSearchResponseMessagePayload, CancelAgentRequestMessage,
-    CancelAgentRequestMessageType, QueuedAgentMessagePayload, QueuedAgentMessagePayloadState,
-    SendAgentMessageRequest, SendAgentMessageResponseMessagePayloadDeliveryStatus,
-    UploadedFileAttachment, UploadedFileAttachmentRole,
+    AgentTimelineListPromptsRequestMessage, AgentTimelineListPromptsRequestMessageType,
+    AgentTimelineListPromptsResponseMessagePayload, AgentTimelineSearchRequestMessage,
+    AgentTimelineSearchRequestMessageType, AgentTimelineSearchResponseMessagePayload,
+    CancelAgentRequestMessage, CancelAgentRequestMessageType, QueuedAgentMessagePayload,
+    QueuedAgentMessagePayloadState, SendAgentMessageRequest,
+    SendAgentMessageResponseMessagePayloadDeliveryStatus, UploadedFileAttachment,
+    UploadedFileAttachmentRole,
 };
 use tokio::sync::watch;
 
@@ -231,6 +233,27 @@ impl Client {
             .await?;
         match &answer.payload.error {
             Some(why) => Err(refused::<AgentTimelineSearchRequestMessage>(why.clone())),
+            None => Ok(answer.payload.clone()),
+        }
+    }
+
+    /// All prompts of an agent's chat, also those that are not loaded. Only a daemon that can do
+    /// `agentTimelinePromptIndex` tells them.
+    pub async fn list_prompts(
+        &self,
+        agent: &str,
+    ) -> Result<AgentTimelineListPromptsResponseMessagePayload, Failure> {
+        let answer = self
+            .ask(AgentTimelineListPromptsRequestMessage {
+                r#type: AgentTimelineListPromptsRequestMessageType::default(),
+                agent_id: agent.into(),
+                request_id: new_id(),
+            })
+            .await?;
+        match &answer.payload.error {
+            Some(why) => Err(refused::<AgentTimelineListPromptsRequestMessage>(
+                why.clone(),
+            )),
             None => Ok(answer.payload.clone()),
         }
     }

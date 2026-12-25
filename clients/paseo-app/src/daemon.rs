@@ -26,8 +26,8 @@ use paseo_protocol::{
     UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Screens,
-    Setup, Switched, Told, Waited, Web, Withdrawn,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
+    Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::Shell;
@@ -294,6 +294,11 @@ impl Daemon for Shared {
         })
     }
 
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
+    }
+
     fn jump(&self, agent: &str, to: Place) {
         self.client.jump(agent, to);
     }
@@ -519,6 +524,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
         forks_by_row: can("agentForkContextCursor"),
+        lists_prompts: can("agentTimelinePromptIndex"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         terminals: Abilities {

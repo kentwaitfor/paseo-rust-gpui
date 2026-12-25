@@ -240,6 +240,7 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         known: Arc::default(),
         rewinds: Rc::default(),
         forks_by_row: true,
+        has_outline: false,
     }
 }
 

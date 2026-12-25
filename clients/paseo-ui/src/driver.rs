@@ -220,6 +220,7 @@ impl Driver {
             role: text("role")?,
             label: text("label"),
             value: text("value"),
+            is_selected: node["aria"]["selected"] == true,
         })
     }
 
@@ -281,6 +282,7 @@ pub struct Heard {
     pub role: String,
     pub label: Option<String>,
     pub value: Option<String>,
+    pub is_selected: bool,
 }
 
 /// Something done with the mouse before a picture is taken.

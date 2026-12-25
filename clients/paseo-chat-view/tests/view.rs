@@ -52,7 +52,10 @@ impl Chat {
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
                 ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
-                ChatEvent::Answer { .. } | ChatEvent::Search { .. } | ChatEvent::Jump(_) => {}
+                ChatEvent::Answer { .. }
+                | ChatEvent::Search { .. }
+                | ChatEvent::ListPrompts(_)
+                | ChatEvent::Jump(_) => {}
                 ChatEvent::Rewind { message, mode, .. } => {
                     wanted.borrow_mut().push(format!("{mode:?} {message}"));
                 }

@@ -46,8 +46,11 @@ use crate::fork::{Fork, TurnEnd};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
+use crate::outline::Outline;
 use crate::question_form::QuestionForm;
+use crate::reveal::Reveal;
 use crate::rewind::Rewind;
+use crate::row::Sides;
 use crate::scrollbar::{Bar, track};
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
@@ -80,6 +83,8 @@ pub struct Feed {
     pub rewinds: Rc<[AgentRewindMode]>,
     /// Whether the daemon forks a chat after any row, and not only after a reply with an ID.
     pub forks_by_row: bool,
+    /// Whether there is an outline beside the chat. The daemon has to know all prompts for it.
+    pub has_outline: bool,
 }
 
 /// What the user wants.
@@ -114,6 +119,8 @@ pub enum ChatEvent {
         /// Where the page starts, if it is not the first one.
         cursor: Option<i64>,
     },
+    /// All prompts of the chat are needed, also those that are not loaded. Tell them with [`ChatView::listed`].
+    ListPrompts(u64),
     /// The rows around this place are needed.
     Jump(Place),
 }
@@ -123,6 +130,8 @@ pub struct ChatView {
     pub(crate) rewind: Rewind,
     pub(crate) fork: Fork,
     pub(crate) search: Search,
+    pub(crate) reveal: Option<Reveal>,
+    pub(crate) outline: Outline,
     display: Display,
     pub(crate) opened: Opened,
     /// Long prompts that show all of their text.
@@ -145,6 +154,8 @@ pub struct ChatView {
     to_end: ToEnd,
     /// How wide the rows were when they were last drawn.
     width: Pixels,
+    /// What was beside them.
+    sides: Sides,
     /// By the approvals.
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
@@ -229,6 +240,8 @@ impl ChatView {
             rewind: Rewind::new(cx),
             fork: Fork::new(cx),
             search: Search::new(),
+            reveal: None,
+            outline: Outline::new(cx),
             display: Display::default(),
             opened: Opened::default(),
             long: HashSet::new(),
@@ -244,6 +257,7 @@ impl ChatView {
             kept_down: None,
             to_end: ToEnd::Hidden,
             width: px(0.),
+            sides: Sides::of(px(0.), false, false),
             progress: HashMap::new(),
             forms: HashMap::new(),
             texts,
@@ -280,6 +294,8 @@ impl ChatView {
             self.follow_older(asks, cx);
         }
         self.find_in_new(cx);
+        self.outline.is_stale = true;
+        self.go_on_with_jump(cx);
         cx.notify();
     }
 
@@ -599,6 +615,7 @@ impl ChatView {
         }
         self.look_for_end(cx);
         self.follow_reveal(cx);
+        self.follow_outline(cx);
     }
 
     fn look_for_end(&mut self, cx: &mut Context<Self>) {
@@ -827,7 +844,7 @@ impl ChatView {
         let content = self.draw_item(placed, growth, view, window, cx);
         let footer = placed.footer.as_ref();
         let footer = footer.map(|footer| self.draw_footer(footer, view, cx).into_any_element());
-        row::place(content, placed, footer, is_compact, cx)
+        row::place(content, placed, footer, self.sides, cx)
     }
 
     fn draw_item(
@@ -1003,7 +1020,7 @@ impl ChatView {
             let footer = self.shown.footer.as_ref();
             footer.map(|footer| self.draw_footer(footer, view, cx))
         };
-        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), is_compact));
+        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides));
         // The footer has some of the space below it already.
         let below = if footer.is_some() && self.feed.approvals.is_empty() {
             footer::SPACE_BELOW
@@ -1012,7 +1029,7 @@ impl ChatView {
         };
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
-            approvals.map(|cards| row::place_plain(cards.into_any_element(), is_compact));
+            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides));
         div()
             .w_full()
             .pb(PADDING + space_for_pills(is_compact) - below)
@@ -1025,9 +1042,9 @@ impl ChatView {
 
     fn draw_list(view: Entity<Self>, is_compact: bool, state: ListState) -> impl IntoElement {
         container_query(move |size, window, cx| {
-            let width = row::content_width(size.width, is_compact);
             let kept_down = view.update(cx, |view, _| {
-                view.width = width;
+                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact);
+                view.width = view.sides.content_width(size.width);
                 view.kept_down.take()
             });
             if let Some(kept_down) = kept_down {
@@ -1286,6 +1303,7 @@ impl Render for ChatView {
             .relative()
             .size_full()
             .child(chat)
+            .children(is_visible.then(|| self.outline.rail.clone()))
             .children(self.draw_find_bar(window, cx))
     }
 }

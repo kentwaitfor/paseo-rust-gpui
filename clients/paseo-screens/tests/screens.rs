@@ -15,9 +15,10 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_attachments_view::names as attached;
 use paseo_chat::find::{Hit, Role};
+use paseo_chat::outline::Prompt as Listed;
 use paseo_chat_view::names as chat;
-use paseo_client::chat::{Content, Image, Position, Prompt, Reply, Row, Time};
-use paseo_client::chats::{self, OpenChat, ShownChat, Status};
+use paseo_client::chat::{Content, Coverage, Image, Position, Prompt, Reply, Row, Time};
+use paseo_client::chats::{self, Load, OpenChat, ShownChat, Status};
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{
     Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Tone, Turn,
@@ -36,8 +37,8 @@ use paseo_protocol::{
     TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Screens,
-    Setup, Switched, Told, Waited, Web, Withdrawn, names,
+    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
+    Screens, Setup, Switched, Told, Waited, Web, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::Device;
@@ -304,6 +305,18 @@ impl Daemon for Asked {
             epoch: "epoch".into(),
             hits: vec![hit(1), hit(9)],
             next: None,
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
+        self.note(format!("prompts of {agent}"));
+        let prompt = |seq| Listed {
+            seq,
+            preview: format!("Prompt {seq}").into(),
+        };
+        self.answer(Prompts {
+            epoch: "epoch".into(),
+            prompts: [prompt(1), prompt(9)].into(),
         })
     }
 
@@ -1234,9 +1247,9 @@ fn open_rewindable() -> App {
     app
 }
 
-/// Fills the chat with `a` with this alone.
-fn show_row(app: &mut App, content: Content) {
-    let said = Row {
+/// The first row of a chat.
+fn said(content: Content) -> Row {
+    Row {
         id: ROW.into(),
         position: Some(Position {
             epoch: "epoch".into(),
@@ -1247,10 +1260,14 @@ fn show_row(app: &mut App, content: Content) {
         time: Time(0),
         metrics: vec![],
         content,
-    };
+    }
+}
+
+/// Fills the chat with `a` with this alone.
+fn show_row(app: &mut App, content: Content) {
     let mut open = OpenChat::default();
     open.is_synced = true;
-    open.chat.rows.settled = [Arc::new(said)].into_iter().collect();
+    open.chat.rows.settled = [Arc::new(said(content))].into_iter().collect();
     app.follow_open("a", Status::Ready, open);
     app.driver.wait(Duration::from_millis(16));
 }
@@ -1326,6 +1343,50 @@ fn looking_for_a_text_ends_with_another_tab() {
     app.driver.click(&agent_tab("b"));
     app.driver.click(&agent_tab("a"));
     assert!(!app.is_there(&chat::FIND));
+}
+
+#[test]
+fn an_old_prompt_is_loaded_from_the_outline() {
+    let mut app = App::open(size(px(1500.), px(800.)));
+    app.follow(Told {
+        host: Some("host".into()),
+        is_connected: true,
+        lists_prompts: true,
+        directory: directory(vec![agent("a", "one", &json!({}))]),
+        ..Told::default()
+    });
+    app.driver.click(&row("one"));
+    let open = |jumps: u64, jump: Load| {
+        let mut open = OpenChat::default();
+        let prompt = Prompt {
+            text: "Before".into(),
+            ..Prompt::default()
+        };
+        open.is_synced = true;
+        open.chat.coverage = Some(Coverage {
+            epoch: "epoch".into(),
+            start: 1,
+            end: 1,
+            segment: None,
+            islands: vec![],
+        });
+        open.chat.rows.settled = [Arc::new(said(Content::Prompt(prompt)))]
+            .into_iter()
+            .collect();
+        (open.ended_jumps, open.jump) = (jumps, jump);
+        open
+    };
+    app.follow_open("a", Status::Ready, open(0, Load::Idle));
+    app.driver.wait(FRAME);
+    app.driver.wait(FRAME);
+    assert!(app.asked.take().contains(&"prompts of a".into()));
+    app.driver.wait(WHILE);
+    app.driver.wait(FRAME);
+    app.driver.click(&chat::outline_tick(9));
+    assert_eq!(app.asked.take(), ["jump a to 9"]);
+    let failure = Load::Failed(Failure::TimedOut("Too late".into()));
+    app.follow_open("a", Status::Ready, open(1, failure));
+    assert_eq!(app.said(), "Couldn't load agent history");
 }
 
 fn rewind(app: &mut App, with: &Name) {
