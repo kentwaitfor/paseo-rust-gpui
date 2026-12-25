@@ -24,6 +24,7 @@ use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
+use paseo_client::references::Found as Reference;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::File;
@@ -64,6 +65,9 @@ struct Asked {
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
+    /// By the folders, who wants to know about their repositories.
+    remotes: Heard<Option<String>>,
+    forges: Heard<Option<String>>,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
@@ -86,6 +90,8 @@ impl Default for Asked {
             folders: RefCell::default(),
             lists: Heard::default(),
             terminals: Heard::default(),
+            remotes: Heard::default(),
+            forges: Heard::default(),
             is_broken: Cell::default(),
             notice: Cell::default(),
             profile: RefCell::default(),
@@ -308,6 +314,32 @@ impl Daemon for Asked {
             { "path": "docs/best.md", "kind": "file" },
             { "path": "docs", "kind": "directory" },
         ])))
+    }
+
+    fn follow_remote(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.remotes, folder.into(), hear, cx)
+    }
+
+    fn follow_forge(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.forges, folder.into(), hear, cx)
+    }
+
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>> {
+        self.note(format!("references in {folder} for {text:?}"));
+        self.answer(from(json!([{
+            "kind": "issue", "number": 7, "title": "Fix it", "body": null,
+            "url": "https://example.com/a/b/issues/7",
+        }])))
     }
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
@@ -1843,4 +1875,31 @@ fn a_daemon_that_keeps_no_profiles_offers_none() {
     app.driver.click(&composer::MODEL);
     assert!(app.is_there(&composer::provider("other")));
     assert!(!app.is_there(&composer::RAIL_PROFILES));
+}
+
+impl App {
+    /// The daemon tells where the repository comes from.
+    fn comes_from(&mut self, remote: &str) {
+        let (remotes, remote) = (self.asked.remotes.clone(), remote.to_owned());
+        self.driver
+            .update(|_, cx| cx.defer(move |cx| tell(&remotes, "/", Some(remote), cx)));
+    }
+}
+
+#[test]
+fn a_link_to_an_issue_goes_with_the_message() {
+    let mut app = App::open_chat(Turn::default());
+    app.comes_from("https://github.com/a/b.git");
+    assert!(
+        app.asked.forges.borrow().is_empty(),
+        "nothing depends on it"
+    );
+    app.driver.type_text("Do https://github.com/a/b/issues/7");
+    app.driver.wait(Duration::from_millis(310));
+    assert_eq!(app.asked.take(), [r#"references in / for "7""#]);
+    let chip = paseo_attachments_view::names::remove("composer-a", "issue:7");
+    assert!(app.is_there(&chip));
+    assert!(app.asked.forges.borrow().contains_key("/"));
+    app.driver.click(&chip);
+    assert!(app.asked.forges.borrow().is_empty());
 }

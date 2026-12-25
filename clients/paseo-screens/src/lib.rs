@@ -12,6 +12,7 @@ mod last;
 pub mod names;
 mod offers;
 mod profiles;
+mod references;
 mod rewind;
 mod screens;
 mod terminal;

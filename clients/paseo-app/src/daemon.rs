@@ -21,6 +21,7 @@ use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::references::{Found as Reference, readable};
 use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_hosts::{
@@ -39,6 +40,7 @@ use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, Page, Prompts, Screens,
     Setup, Switched, Told, Waited, Web, Withdrawn,
 };
+use paseo_settings_view::{Host, Machine, Reach, SettingsScreen};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -261,10 +263,14 @@ impl Daemon for Shared {
     fn send(
         &self,
         agent: &str,
-        draft: Draft,
+        mut draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
+        let server = client.status().server;
+        let attachments = draft.attachments.into_iter();
+        let attachments = attachments.map(|one| readable(one, server.as_deref()));
+        draft.attachments = attachments.collect();
         let wanted = draft.switch.as_ref().map(|switch| switch.provider.clone());
         Box::pin(async move {
             let sent = match when {
@@ -411,6 +417,45 @@ impl Daemon for Shared {
         const MOST: u32 = 50;
         let (folders, text) = (self.client.folders(folder), text.to_owned());
         Box::pin(async move { folders.search(&text, MOST).await })
+    }
+
+    fn follow_remote(
+        &self,
+        folder: &str,
+        mut hear: Hear<Option<String>>,
+        cx: &mut App,
+    ) -> Task<()> {
+        let mut status = self.client.checkout(folder).status();
+        cx.spawn(async move |cx| {
+            let mut next = Some(status.shown());
+            while let Some(shown) = next {
+                if let Some(status) = shown.value {
+                    let git = status.git.as_ref();
+                    let remote = git.and_then(|git| git.remote_url.clone());
+                    cx.update(|cx| hear(remote, cx));
+                }
+                next = status.changed().await;
+            }
+        })
+    }
+
+    fn follow_forge(&self, folder: &str, mut hear: Hear<Option<String>>, cx: &mut App) -> Task<()> {
+        let mut pull = self.client.checkout(folder).pull_request();
+        cx.spawn(async move |cx| {
+            let mut next = Some(pull.shown());
+            while let Some(shown) = next {
+                if let Some(pull) = shown.value {
+                    cx.update(|cx| hear(pull.forge.clone(), cx));
+                }
+                next = pull.changed().await;
+            }
+        })
+    }
+
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>> {
+        let client = self.client.clone();
+        let (folder, text) = (folder.to_owned(), text.to_owned());
+        Box::pin(async move { client.search_references(&folder, &text).await })
     }
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
@@ -633,6 +678,7 @@ const PATIENCE: Duration = Duration::from_secs(6);
 /// the user adds takes its place.
 pub(crate) struct Daemons {
     shell: WeakEntity<Shell>,
+    settings: Entity<SettingsScreen>,
     storage: Rc<dyn Storage>,
     hosts: Hosts,
     links: BTreeMap<LinkId, Link>,
@@ -643,17 +689,19 @@ pub(crate) struct Daemons {
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
 pub(crate) fn connect(
     shell: &Entity<Shell>,
+    settings: Entity<SettingsScreen>,
     storage: &Rc<dyn Storage>,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let daemons = cx.new(|cx| Daemons::new(shell, storage, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings, storage, window, cx));
     // The shell keeps them.
     window
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
+            Asked::OpenSettings | Asked::ToggleSettings => {}
         })
         .detach();
 }
@@ -661,6 +709,7 @@ pub(crate) fn connect(
 impl Daemons {
     fn new(
         shell: &Entity<Shell>,
+        settings: Entity<SettingsScreen>,
         storage: &Rc<dyn Storage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -676,6 +725,7 @@ impl Daemons {
         .detach();
         let mut daemons = Self {
             shell: shell.downgrade(),
+            settings,
             hosts: Hosts::open(storage.clone()),
             storage: storage.clone(),
             links: BTreeMap::new(),
@@ -695,6 +745,7 @@ impl Daemons {
                 client.came_to_front();
             }
         }
+        daemons.tell_settings(cx);
         daemons
     }
 
@@ -756,6 +807,19 @@ impl Daemons {
             }
             State::Idle | State::Connecting { .. } | State::Closed => {}
         }
+        self.tell_settings(cx);
+    }
+
+    /// Tells the settings about the daemon that the screens show, or about the first known one.
+    fn tell_settings(&self, cx: &mut Context<Self>) {
+        let shown = self.shown.as_ref().and_then(|(id, _)| self.links.get(id));
+        let mut known = shown.into_iter().chain(self.links.values());
+        let host = known.find_map(|link| {
+            let label = self.hosts.label(&link.connection)?;
+            Some(host(label, &link.client))
+        });
+        self.settings
+            .update(cx, |settings, cx| settings.set_host(host, cx));
     }
 
     /// Keeps where the daemon is for the next start.
@@ -784,6 +848,7 @@ impl Daemons {
         };
         self.shown = Some((id, show_screens(&shell, &link.client, window, cx)));
         shell.update(cx, |shell, cx| shell.start(cx));
+        self.tell_settings(cx);
     }
 
     /// Opens the form for a direct connection.
@@ -860,6 +925,22 @@ impl Daemons {
             });
         })
         .detach();
+    }
+}
+
+fn host(label: &str, client: &Client) -> Host {
+    let status = client.status();
+    let server = status.server.as_ref();
+    let machine = server.and_then(|server| server.all.get("machineKind")?.as_str());
+    Host {
+        label: label.to_owned().into(),
+        machine: machine.map(Machine::named).unwrap_or_default(),
+        reach: match status.state {
+            State::Connected => Reach::Online,
+            State::Idle | State::Connecting { .. } => Reach::Connecting,
+            State::Disconnected { .. } | State::Closed => Reach::Offline,
+        },
+        has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
     }
 }
 

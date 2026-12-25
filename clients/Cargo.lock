@@ -3991,6 +3991,8 @@ dependencies = [
  "paseo-network",
  "paseo-protocol",
  "paseo-screens",
+ "paseo-settings",
+ "paseo-settings-view",
  "paseo-terminal",
  "paseo-ui",
  "tokio",
@@ -4115,7 +4117,9 @@ dependencies = [
  "paseo-client",
  "paseo-completion",
  "paseo-composer",
+ "paseo-git-actions",
  "paseo-protocol",
+ "paseo-references",
  "paseo-ui",
  "serde_json",
  "web-time",
@@ -4202,6 +4206,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-references"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "paseo-screen"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4241,6 +4254,17 @@ version = "0.22.4-alpha.1"
 name = "paseo-settings"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-settings-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-settings",
+ "paseo-ui",
+ "serde",
  "serde_json",
 ]
 

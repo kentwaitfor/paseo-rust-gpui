@@ -11,6 +11,7 @@ use paseo_client::directory::{Choice, Notice};
 use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
+use paseo_client::references::Found as Reference;
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
@@ -139,6 +140,13 @@ pub trait Daemon {
     fn list_commands(&self, agent: &str) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
     /// Files and folders in a folder that fit a text, best first.
     fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
+    /// Tells the address that the repository of a folder comes from, now and after each change, until
+    /// the task is dropped. `None` if there is none.
+    fn follow_remote(&self, folder: &str, hear: Hear<Option<String>>, cx: &mut App) -> Task<()>;
+    /// As above, where it is hosted, such as "gitlab". `None` if the daemon does not say it.
+    fn follow_forge(&self, folder: &str, hear: Hear<Option<String>>, cx: &mut App) -> Task<()>;
+    /// Issues and change requests in the repository of a folder that fit a text.
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>>;
     /// Keeps files on its machine, so that they can go with a message.
     fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
     /// Gets a file from its machine.

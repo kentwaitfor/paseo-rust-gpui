@@ -22,6 +22,8 @@ pub struct Choice<T> {
     pub also_found_by: Option<SharedString>,
     /// It stays above the others, behind a line.
     pub is_pinned: bool,
+    /// It has a check mark, also if it is not what is picked now.
+    pub is_checked: bool,
 }
 
 impl<T> Choice<T> {
@@ -35,6 +37,7 @@ impl<T> Choice<T> {
             id: None,
             also_found_by: None,
             is_pinned: false,
+            is_checked: false,
         }
     }
 
@@ -74,6 +77,12 @@ impl<T> Choice<T> {
         self
     }
 
+    #[must_use]
+    pub const fn checked(mut self, is_checked: bool) -> Self {
+        self.is_checked = is_checked;
+        self
+    }
+
     fn score(&self, search: &str) -> Option<Score> {
         let own = || std::iter::once(self.label.as_ref()).chain(self.id.as_deref());
         score(search, own()).or_else(|| {
@@ -94,6 +103,8 @@ pub enum Finds {
     BestFirst,
     /// Only labels that contain the text, and they keep their order. Paseo does this for modes.
     InOrder,
+    /// Whoever hears of [`Searched`](super::Searched) searches, and shows other choices then.
+    Elsewhere,
 }
 
 impl Finds {
@@ -105,6 +116,7 @@ impl Finds {
         }
         let choices = choices.iter().enumerate();
         match self {
+            Self::Elsewhere => choices.map(|(index, _)| index).collect(),
             Self::InOrder => {
                 let search = search.to_lowercase();
                 let fits = |choice: &Choice<T>| choice.label.to_lowercase().contains(&search);

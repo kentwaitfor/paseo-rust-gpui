@@ -9,6 +9,7 @@ pub const ATTACH: Name = Name::new("message-input-attach-button");
 pub const ATTACH_MENU: Name = Name::new("message-input-attachment-menu");
 pub const ADD_PICTURE: Name = Name::new("message-input-attachment-menu-item-image");
 pub const PASTE_PICTURE: Name = Name::new("message-input-attachment-menu-item-paste-image");
+pub const ADD_REFERENCE: Name = Name::new("message-input-attachment-menu-item-github");
 pub const ADD_FILE: Name = Name::new("message-input-attachment-menu-item-file");
 pub const METER: Name = Name::new("context-window-meter");
 pub const METER_DETAILS: Name = Name::new("context-window-details");
@@ -46,6 +47,8 @@ pub const FOUND: Name = Name::new("mobile-model-search-results");
 pub const NO_PROVIDERS: Name = Name::new("model-browser-no-providers");
 
 // Not in Paseo, where they have no names.
+/// The list of issues and pull requests.
+pub const REFERENCES: Name = Name::new("composer-reference-list");
 pub const MODEL_BOX: Name = Name::new("model-picker-box");
 pub const MODELS_LOADING: Name = Name::new("model-picker-spinner");
 pub const MODELS_RETRY: Name = Name::new("model-picker-retry");

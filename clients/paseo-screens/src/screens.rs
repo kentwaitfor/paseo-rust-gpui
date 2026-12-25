@@ -84,7 +84,7 @@ pub struct Screens {
     pub(crate) labels: BTreeMap<String, Arc<HashMap<String, Provider>>>,
     pub(crate) profiles: Profiles,
     attention: Attention,
-    window: AnyWindowHandle,
+    pub(crate) window: AnyWindowHandle,
     list: Entity<ListView>,
     header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,

@@ -1,5 +1,7 @@
 //! The box where people write to an agent.
 
+mod linked;
+
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -26,6 +28,7 @@ use paseo_ui::font::line_height;
 use paseo_ui::menu::{Menu, MenuEvent};
 use paseo_ui::metrics::Metric;
 use paseo_ui::names::Named;
+use paseo_ui::picker::PickerEvent;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::popover::Opens;
 use paseo_ui::shell::{FocusNext, FocusPrevious};
@@ -37,6 +40,7 @@ use paseo_ui::toast::{self, Toast};
 use crate::attach::{self, Wanted};
 use crate::completion::{Completion, CompletionEvent, Offers};
 use crate::controls::{ProfileAct, Row, RowEvent, is_toggle};
+use crate::references::{References, Repository};
 use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
 use crate::{disc, meter, names, quiet};
@@ -75,6 +79,8 @@ pub struct Feed {
     pub sent: Rc<[String]>,
     /// The commands and files that it offers.
     pub offers: Offers,
+    /// Where its issues and pull requests come from.
+    pub repository: Repository,
 }
 
 /// What the user wants.
@@ -115,6 +121,11 @@ pub enum BoxEvent {
     SearchFiles(String),
     /// Ask for the commands of the provider again.
     RetryCommands,
+    /// Look for issues and pull requests with this text. [`MessageBox::found_references`] tells what
+    /// came of it.
+    SearchReferences(String),
+    /// [`MessageBox::wants_forge`] can be something else now.
+    ListedReferences,
     /// Do this instead of sending something. [`MessageBox::sent`] ends it.
     Run(Own),
 }
@@ -147,9 +158,10 @@ pub struct MessageBox {
     fades: usize,
     row: Entity<Row>,
     completion: Entity<Completion>,
+    references: Entity<References>,
     /// How wide it was drawn.
     width: Option<Pixels>,
-    _heard: [Subscription; 5],
+    _heard: [Subscription; 7],
 }
 
 impl EventEmitter<BoxEvent> for MessageBox {}
@@ -198,18 +210,29 @@ impl MessageBox {
             completion.offer(offers, cx);
             completion
         });
-        Self {
+        let references = cx.new(References::new);
+        let picker = references.read(cx).picker().clone();
+        let repository = feed.repository.clone();
+        let mut own = Self {
             _heard: [
                 cx.subscribe(&field, Self::hear_field),
                 cx.subscribe_in(&row, window, Self::hear_row),
                 cx.subscribe(&line, Self::hear_line),
-                cx.subscribe(&attach, Self::hear_menu),
+                cx.subscribe_in(&attach, window, Self::hear_menu),
                 cx.subscribe_in(&completion, window, Self::hear_completion),
+                cx.subscribe(&references, Self::hear_references),
+                cx.subscribe(&picker, |_, _, _: &PickerEvent<_>, cx| {
+                    cx.emit(BoxEvent::ListedReferences);
+                }),
             ],
             basket: Basket::new(items),
             line,
             attach,
-            feed,
+            feed: Feed {
+                // It comes right after this.
+                repository: Repository::default(),
+                ..feed
+            },
             field,
             revision: 0,
             sending: None,
@@ -219,8 +242,13 @@ impl MessageBox {
             fades: 0,
             row,
             completion,
+            references,
             width: None,
-        }
+        };
+        own.show_repository(&repository, cx);
+        own.follow_links(cx);
+        own.feed.repository = repository;
+        own
     }
 
     /// Shows what is new.
@@ -230,6 +258,7 @@ impl MessageBox {
         });
         let offers = feed.offers.clone();
         self.completion.update(cx, |own, cx| own.offer(offers, cx));
+        self.show_repository(&feed.repository, cx);
         self.feed = feed;
         cx.notify();
     }
@@ -410,6 +439,7 @@ impl MessageBox {
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.revision += 1;
         self.follow_typed(cx);
+        self.follow_links(cx);
         cx.emit(BoxEvent::Changed);
         cx.notify();
     }
@@ -434,22 +464,32 @@ impl MessageBox {
         match event {
             LineEvent::View(picture) => cx.emit(Enlarge(picture.clone())),
             LineEvent::Remove(key) => {
-                self.basket.remove(key);
+                let gone = self.basket.remove(key);
+                if let Some(reference) = gone.as_ref().and_then(Item::reference) {
+                    self.references.update(cx, |own, _| own.refuse(reference));
+                }
                 self.changed(cx);
             }
-            // Nothing else that can be added has a place to open.
-            LineEvent::Open(_) => {}
+            LineEvent::Open(key) => {
+                if let Some(address) = self.basket.address(key) {
+                    cx.open_url(address);
+                }
+            }
         }
     }
 
     fn hear_menu(
         &mut self,
-        _: Entity<Menu<Wanted>>,
+        _: &Entity<Menu<Wanted>>,
         event: &MenuEvent<Wanted>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
             MenuEvent::Chosen(Wanted::Copied) => self.paste_picture(cx),
+            MenuEvent::Chosen(Wanted::References) => {
+                self.references.update(cx, |own, cx| own.open(window, cx));
+            }
             MenuEvent::Chosen(wanted) => cx.emit(BoxEvent::Attach(*wanted)),
             MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
         }
@@ -663,7 +703,10 @@ impl MessageBox {
                     .flex()
                     .items_center()
                     .gap(sizes.gap)
-                    .child(attach::button(&self.attach, feed.is_connected, sizes, cx))
+                    .child(
+                        attach::button(&self.attach, feed.is_connected, sizes, cx)
+                            .child(self.references.read(cx).picker().clone()),
+                    )
                     .child(self.row.clone()),
             )
             .child(
