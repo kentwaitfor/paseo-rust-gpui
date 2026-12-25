@@ -6,6 +6,8 @@ mod help;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod log;
 #[cfg(target_os = "macos")]
 mod menus;
 mod motion;
@@ -49,6 +51,11 @@ fn main() {
         .expect("a thread for the network");
     #[cfg(not(target_family = "wasm"))]
     let _guard = runtime.enter();
+
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    if let Some(folder) = storage::folder() {
+        log::start(&folder);
+    }
 
     let app = application();
     // macOS keeps the app without a window. A click on it in the Dock asks for one again.
@@ -231,8 +238,16 @@ fn status_bar(window: &mut gpui::Window) {
         .detach();
 }
 
-/// Tells developers something. People who use the app don't see it.
+/// Tells developers something. People who use the app only see it in the log and the report about
+/// the app, so it says nothing that somebody wrote and no secret.
 fn say(what: &str) {
+    say_aside(what);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    log::write(what);
+}
+
+/// What may hold parts of a message does not go into the log.
+fn say_aside(what: &str) {
     #[cfg(not(target_family = "wasm"))]
     eprintln!("{what}");
     #[cfg(target_family = "wasm")]

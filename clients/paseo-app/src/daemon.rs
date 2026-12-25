@@ -945,7 +945,10 @@ impl Daemons {
                             daemons.hear(id, &state, window, cx);
                         });
                     }
-                    News::Unreadable(what) => say(&what),
+                    News::Unreadable(what) => {
+                        say("The daemon sent something that can't be read.");
+                        crate::say_aside(&what);
+                    }
                     News::Message(_) | News::Bytes(_) => {}
                 }
             }

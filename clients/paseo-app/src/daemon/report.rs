@@ -65,6 +65,18 @@ async fn run(
         hosts: hosts.len(),
     });
     tell("client", "Client", Stage::Done, cx)?;
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    {
+        tell("desktop", "Desktop", Stage::Running, cx)?;
+        let lines = crate::log::tail().map_err(|why| why.to_string());
+        let stage = if lines.is_ok() {
+            Stage::Done
+        } else {
+            Stage::Failed
+        };
+        report.app_log(lines.as_deref().map_err(String::as_str));
+        tell("desktop", "Desktop", stage, cx)?;
+    }
     for (host, label) in &hosts {
         let id = format!("host:{}", host.as_str());
         tell(&id, label, Stage::Running, cx)?;
