@@ -7,37 +7,21 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Size, Window, px, size};
 use jiff::{Timestamp, tz::TimeZone};
-use paseo_command_center::{
-    self as center, Agent, Archived, Entry, Group, Hit, Look, Rank, Shown, Sublist, SublistName,
-    Tab, Task, Workspace, sort,
-};
-use paseo_command_center_view::{CenterEvent, CenterView, Contents, Glyph, Looks, Waits};
+use paseo_command_center::{Agent, Archived, Entry, Hit, Tab, Workspace, sort};
+use paseo_command_center_entries::{Paseo, Root, agent, root};
+use paseo_command_center_view::{CenterEvent, CenterView, Contents, Waits};
+use paseo_composer::controls::Controls;
+use paseo_composer::models::{Models, Offer, Provider, Row};
 use paseo_protocol::CreationSnapshotWorkspace;
-use paseo_shortcuts::{Action, Changes, Platform, Shortcuts};
-use paseo_ui::icon::Icon;
+use paseo_settings::ThemeChoice;
+use paseo_shortcuts::{Changes, Platform, Shortcuts};
 use paseo_ui::shell::Shell;
-use paseo_workspaces::{HostId, ProjectKey, State, WorkspaceKey};
+use paseo_workspaces::{Grouping, HostId, ProjectKey, State, WorkspaceKey};
 use paseo_workspaces_view::Picture;
 use serde::Deserialize;
 
 /// The other tests of the workspaces use them too.
 const PLACES: &str = include_str!("../../../paseo-workspaces-view/tests/original-places.json");
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Made;
-
-impl center::App for Made {
-    type Key = WorkspaceKey;
-    /// Those without one do not matter here.
-    type Action = Option<Action>;
-    type Icon = Glyph;
-}
-
-impl Looks for Made {
-    fn shortcut(action: &Option<Action>) -> Option<Action> {
-        *action
-    }
-}
 
 #[derive(Deserialize)]
 struct Places {
@@ -126,7 +110,7 @@ fn picture(project: Option<(&str, &str)>, state: Option<State>) -> Picture {
     Picture { project, state }
 }
 
-fn contents() -> Contents<Made> {
+fn contents() -> Contents<Paseo> {
     let places: Places = serde_json::from_str(PLACES).expect("a measurement");
     let shows = shows();
     let mut made = Contents {
@@ -181,7 +165,7 @@ fn contents() -> Contents<Made> {
 }
 
 /// What a daemon would answer, for one plain word.
-fn find(archive: &[Rc<Workspace<Made>>], typed: &str) -> Vec<Archived<Made>> {
+fn find(archive: &[Rc<Workspace<Paseo>>], typed: &str) -> Vec<Archived<Paseo>> {
     let has = |text: &str| text.to_lowercase().contains(typed);
     let found = archive.iter().filter_map(|own| {
         let through = own.agents.iter().find(|agent| has(&agent.title));
@@ -196,165 +180,44 @@ fn find(archive: &[Rc<Workspace<Made>>], typed: &str) -> Vec<Archived<Made>> {
     found.collect()
 }
 
-/// Its section, its rank, its ID, its title and what else one finds it by.
-struct Named(&'static str, i32, &'static str, &'static str, &'static str);
-
-fn entry(named: Named, shown: Shown, icon: Glyph, task: Task<Made>) -> Rc<Entry<Made>> {
-    let Named(section, tenths, id, title, keywords) = named;
-    let look = Look::Action {
-        section: Some(section.into()),
-        title: title.into(),
-        subtitle: None,
-        value: (id == "change-theme").then(|| "Light".into()),
+/// Those that the original has when no workspace is open, and no model is chosen.
+fn entries() -> Vec<Rc<Entry<Paseo>>> {
+    let mut entries = root(Root {
+        theme: ThemeChoice::Light,
+        grouping: Grouping::Project,
+        has_keyboard: true,
+    });
+    let model = Row {
+        provider: "claude".into(),
+        provider_label: "Claude".into(),
+        model: "fast".into(),
+        label: "Fast".into(),
+        description: None,
+        is_older: false,
     };
-    Rc::new(Entry {
-        id: id.into(),
-        group: Group {
-            rank: Rank::tenths(if section == "Agent" { -5 } else { 0 }),
-            name: section.to_lowercase(),
+    entries.extend(agent(&Controls {
+        models: Offer {
+            providers: vec![Provider {
+                id: "claude".into(),
+                label: "Claude".into(),
+                models: Models::Ready(vec![model]),
+                picked: vec![],
+            }],
+            ..Offer::default()
         },
-        rank: Rank::tenths(tenths),
-        keywords: keywords.split(' ').map(Into::into).collect(),
-        shown,
-        look,
-        icon: Some(icon),
-        task,
-    })
-}
-
-fn sublist(
-    name: SublistName,
-    title: &str,
-    placeholder: &str,
-    entries: Vec<Rc<Entry<Made>>>,
-) -> Task<Made> {
-    Task::Open(Rc::new(Sublist {
-        name,
-        title: title.into(),
-        placeholder: placeholder.into(),
-        entries,
-    }))
-}
-
-/// Those that the original has when no workspace is open.
-fn entries() -> Vec<Rc<Entry<Made>>> {
-    use Glyph::{Bold, Bolder, Usual};
-    use Shown::{Always, WhenTyped};
-    let run = |action: Action| Task::Run(Some(action));
-    let nothing = || Task::Run(None);
-    let themes = sublist(
-        SublistName::Themes,
-        "Change theme",
-        "Search themes...",
-        themes(),
-    );
-    let models = sublist(
-        SublistName::Models,
-        "Switch model",
-        "Search models...",
-        vec![],
-    );
-    let action = |rank, id, title, keywords| Named("Actions", rank, id, title, keywords);
-    let add = action(0, "add-project", "Add project", "open project folder");
-    let new = action(10, "new-workspace", "New workspace", "worktree branch");
-    let recent = "switch-recent-workspace";
-    let switch = action(15, recent, "Switch recent workspace", "mru previous");
-    let import = action(20, "import-session", "Import session", "terminal");
-    let home = action(30, "home", "Home", "start pair device providers");
-    let schedules = action(50, "schedules", "Schedules", "schedules");
-    let settings = action(60, "settings", "Settings", "preferences config");
-    let words = "theme change theme switch theme appearance color";
-    let theme = action(65, "change-theme", "Change theme", words);
-    let keys = action(70, "keyboard-shortcuts", "Keyboard shortcuts", "keys");
-    let words = "group grouping sort sidebar project status";
-    let grouping = action(80, "sidebar-grouping", "Group by status", words);
-    let sidebar = "toggle-left-sidebar";
-    let sidebar = action(80, sidebar, "Toggle left sidebar", "panel workspaces");
-    let model = Named("Agent", 10, "switch-model", "Switch model", "select model");
-    let mut all = vec![
-        entry(
-            add,
-            WhenTyped,
-            Bold(Icon::FolderPlus),
-            run(Action::OpenProject),
-        ),
-        entry(new, Always, Bolder(Icon::Plus), run(Action::NewWorkspace)),
-        entry(
-            switch,
-            WhenTyped,
-            Bold(Icon::ArrowLeftRight),
-            run(Action::SwitchWorkspace),
-        ),
-        entry(import, Always, Bold(Icon::Import), nothing()),
-        entry(home, WhenTyped, Bold(Icon::House), nothing()),
-        entry(schedules, Always, Bold(Icon::CalendarClock), nothing()),
-        entry(
-            settings,
-            Always,
-            Bold(Icon::Settings),
-            run(Action::ToggleSettings),
-        ),
-        entry(theme, Always, Usual(Icon::Palette), themes),
-        entry(
-            keys,
-            Always,
-            Bold(Icon::Keyboard),
-            run(Action::ToggleShortcuts),
-        ),
-        entry(grouping, WhenTyped, Bold(Icon::CircleDashed), nothing()),
-        entry(
-            sidebar,
-            WhenTyped,
-            Bold(Icon::PanelLeft),
-            run(Action::ToggleSidebar),
-        ),
-        entry(model, Always, Usual(Icon::Bot), models),
-    ];
-    sort(&mut all);
-    all
-}
-
-fn themes() -> Vec<Rc<Entry<Made>>> {
-    let swatches = [
-        ("System", None),
-        ("Light", Some(0xffffff)),
-        ("Dark", Some(0x2d8b62)),
-        ("Zinc", Some(0x808080)),
-        ("Midnight", Some(0x4a6ba8)),
-        ("Claude", Some(0xd97757)),
-        ("Ghostty", Some(0x8caaee)),
-        ("Nikus", Some(0xe1cd81)),
-        ("Pure black", Some(0x000000)),
-    ];
-    let theme = |(rank, (name, color)): (i32, (&str, Option<u32>))| {
-        let icon = color.map_or(Glyph::Usual(Icon::Monitor), Glyph::Swatch);
-        Rc::new(Entry {
-            id: format!("themes:built-in:{name}"),
-            group: Group {
-                rank: Rank::from(0),
-                name: "themes".into(),
-            },
-            rank: Rank::from(rank),
-            keywords: vec![],
-            shown: Shown::Always,
-            look: Look::Choice {
-                path: vec![name.into()],
-                chosen: name == "Light",
-            },
-            icon: Some(icon),
-            task: Task::Run(None),
-        })
-    };
-    (0..).zip(swatches).map(theme).collect()
+        ..Controls::default()
+    }));
+    sort(&mut entries);
+    entries
 }
 
 /// The app, and the command center over it.
 pub struct App {
     shell: Entity<Shell>,
-    pub center: Entity<CenterView<Made>>,
-    contents: Contents<Made>,
+    pub center: Entity<CenterView<Paseo>>,
+    contents: Contents<Paseo>,
     /// What the user wanted, but not that something changed.
-    pub events: Vec<CenterEvent<Made>>,
+    pub events: Vec<CenterEvent<Paseo>>,
 }
 
 impl App {
@@ -401,7 +264,7 @@ impl App {
     /// Changes what there is.
     pub fn change(
         &mut self,
-        change: impl FnOnce(&mut Contents<Made>),
+        change: impl FnOnce(&mut Contents<Paseo>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

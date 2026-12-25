@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use gpui::{Bounds, Entity, Pixels, point, px, size};
 use paseo_command_center::{Archived, Row, SublistName, Tab};
+use paseo_command_center_entries::Paseo;
 use paseo_command_center_view::{CenterEvent, CenterView, Waits, names};
 use paseo_shortcuts::Platform;
 use paseo_ui::driver::Driver;
@@ -15,7 +16,7 @@ use paseo_ui::names::Name;
 use paseo_ui::overlay;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
-use sample::{App, Made, shows, workspace};
+use sample::{App, shows, workspace};
 
 /// These are on more than one row in the original, or are not named here.
 const NOT_COMPARED: [&str; 11] = [
@@ -68,9 +69,9 @@ impl Try {
     fn center<R>(
         &mut self,
         act: impl FnOnce(
-            &mut CenterView<Made>,
+            &mut CenterView<Paseo>,
             &mut gpui::Window,
-            &mut gpui::Context<CenterView<Made>>,
+            &mut gpui::Context<CenterView<Paseo>>,
         ) -> R,
     ) -> R {
         let app = self.app.clone();
@@ -96,7 +97,7 @@ impl Try {
     }
 
     /// What the user wanted since the last time, without what comes by itself.
-    fn events(&mut self) -> Vec<CenterEvent<Made>> {
+    fn events(&mut self) -> Vec<CenterEvent<Paseo>> {
         let app = self.app.clone();
         let events = self
             .driver
@@ -127,8 +128,8 @@ fn unarchive(id: &str) -> Name {
 }
 
 /// What was chosen, in short.
-fn taken(events: &[CenterEvent<Made>]) -> Vec<String> {
-    let short = |event: &CenterEvent<Made>| match event {
+fn taken(events: &[CenterEvent<Paseo>]) -> Vec<String> {
+    let short = |event: &CenterEvent<Paseo>| match event {
         CenterEvent::Takes(Row::Workspace(hit)) => format!("open {}", hit.workspace.key.id),
         CenterEvent::Takes(Row::Entry(entry)) => format!("do {}", entry.id),
         CenterEvent::Unarchive(Archived::Workspace(hit)) => {
@@ -160,10 +161,11 @@ fn it_is_where_the_original_has_it() {
             }
             let theme = short.strip_prefix("theme-");
             let name = match short {
-                "switch-model" | "change-theme" => action(short),
+                "switch-model" => action("agent:switch-model"),
+                "change-theme" => action("root:change-theme"),
                 _ => match theme {
                     // Theirs have other names, and the order is the same.
-                    Some(theme) => action(&format!("themes:built-in:{}", theme_name(theme))),
+                    Some(theme) => action(&format!("root:themes:built-in:{theme}")),
                     None => named(&id),
                 },
             };
@@ -194,14 +196,6 @@ fn it_is_where_the_original_has_it() {
 fn named(id: &str) -> Name {
     let (kind, rest) = id.split_once('-').expect("a longer name");
     Name::of(kind, rest)
-}
-
-fn theme_name(id: &str) -> String {
-    match id {
-        "auto" => "System".into(),
-        "pureBlack" => "Pure black".into(),
-        other => other[..1].to_uppercase() + &other[1..],
-    }
 }
 
 #[test]
@@ -263,7 +257,7 @@ fn a_list_of_its_own_opens_and_goes_back() {
     this.driver.press("c h a n g e space t h e m e enter");
     this.driver.press("d a r k enter");
     assert!(!this.is_open());
-    assert_eq!(taken(&this.events()), ["do themes:built-in:Dark"]);
+    assert_eq!(taken(&this.events()), ["do root:themes:built-in:dark"]);
 }
 
 #[test]
@@ -319,7 +313,7 @@ fn what_opens_gets_the_keyboard_but_an_action_gives_it_back() {
     this.center(|center, window, cx| center.show_tab(Tab::Actions, window, cx));
     assert_ne!(focused(&mut this), before);
     this.driver.press("h o m e enter");
-    assert_eq!(taken(&this.events()), ["do home"]);
+    assert_eq!(taken(&this.events()), ["do root:home"]);
     assert_eq!(focused(&mut this), before);
 
     this.center(|center, window, cx| center.show_tab(Tab::Workspaces, window, cx));
@@ -385,7 +379,7 @@ fn a_list_that_waits_says_nothing_about_no_matches() {
     let app = this.app.clone();
     this.driver.update(|window, cx| {
         app.update(cx, |app, cx| {
-            let fail = |contents: &mut paseo_command_center_view::Contents<Made>| {
+            let fail = |contents: &mut paseo_command_center_view::Contents<Paseo>| {
                 contents.error = Some("the daemon is gone".into());
             };
             app.change(fail, window, cx);

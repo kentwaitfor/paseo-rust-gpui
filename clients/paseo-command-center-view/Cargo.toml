@@ -20,7 +20,11 @@ paseo-workspaces-view = { path = "../paseo-workspaces-view" }
 [dev-dependencies]
 # On Linux there is only a font system together with a kind of window.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+# The real ones. That crate needs this one, but only its library, so this is no circle.
+paseo-command-center-entries = { path = "../paseo-command-center-entries" }
+paseo-composer = { path = "../paseo-composer" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-settings = { path = "../paseo-settings" }
 paseo-ui = { path = "../paseo-ui", features = ["driver"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
