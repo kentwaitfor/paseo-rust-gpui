@@ -1,18 +1,21 @@
 //! Paints a page.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::{
-    App, BorderStyle, Bounds, ContentMask, Hsla, PathBuilder, Pixels, Point, TransformationMatrix,
-    Window, fill, outline, point, px, quad, size, white,
+    App, BorderStyle, Bounds, ContentMask, DevicePixels, Hsla, PathBuilder, Pixels, Point,
+    TransformationMatrix, Window, fill, outline, point, px, quad, size, white,
 };
 use paseo_content::markdown::Admonition;
 use paseo_content::markdown::copy::Spot;
 
 use super::blocks::Bullet;
-use super::page::{Area, Corners, Page, Placed, SetText, Shape};
-use super::passage::{Line, ObjectKind, Stretch};
-use super::style::Style;
+use super::blocks::Figure;
+use super::page::{Area, Corners, Page, Placed, PlacedPicture, SetText, Shape};
+use super::passage::{Line, Stretch};
+use super::picture::{Picture, Pictures};
+use super::style::{Marking, PICTURE_RADIUS, Style};
 use crate::color::Color;
 
 /// Everything that a picture of a page depends on.
@@ -23,8 +26,13 @@ pub(crate) struct Painter<'a> {
     /// How far each wide table is scrolled.
     pub scrolls: &'a [f32],
     pub selected: Option<Range<Spot>>,
+    pub marking: Marking,
     /// The link that the mouse is on.
     pub hovered: Option<usize>,
+    pub figures: &'a [Figure],
+    pub pictures: &'a Pictures,
+    /// How long moving pictures have been seen.
+    pub elapsed: Duration,
 }
 
 impl Painter<'_> {
@@ -80,9 +88,24 @@ impl Painter<'_> {
                     self.underline(text, link, window);
                 }
             }
-            for (kind, area) in items(&self.page.objects, part) {
-                if let ObjectKind::Checkbox { is_checked } = kind {
-                    self.checkbox(*area, *is_checked, window);
+            for checkbox in items(&self.page.checkboxes, part) {
+                self.checkbox(checkbox.area, checkbox.is_checked, window);
+            }
+        });
+        window.paint_layer(|window| {
+            for picture in items(&self.page.pictures, part) {
+                self.picture(picture, window, cx);
+            }
+        });
+        window.paint_layer(|window| {
+            for picture in items(&self.page.pictures, part) {
+                if self.is_selected(picture) {
+                    self.fill(
+                        picture.area,
+                        self.marking.ground,
+                        Corners::default(),
+                        window,
+                    );
                 }
             }
         });
@@ -104,9 +127,59 @@ impl Painter<'_> {
                     width: end - start,
                     height: line.height,
                 };
-                self.fill(area, self.style.selection, Corners::default(), window);
+                self.fill(area, self.marking.ground, Corners::default(), window);
             }
         }
+    }
+
+    fn is_selected(&self, picture: &PlacedPicture) -> bool {
+        let start = picture.origin;
+        let end = Spot { at: 1, ..start };
+        let selected = self.selected.as_ref();
+        selected.is_some_and(|selected| selected.start <= start && selected.end >= end)
+    }
+
+    fn picture(&self, picture: &PlacedPicture, window: &mut Window, cx: &App) {
+        let source = &self.figures[picture.figure].source;
+        let picture_there = self.pictures.get(source).unwrap_or(&Picture::Pending);
+        let Some(bitmap) = picture_there.bitmap(cx) else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let area = picture.area;
+        let (inner, radius) = if picture.is_inline {
+            (area, 0.)
+        } else {
+            let width = area.width.min(area.height * bitmap.aspect());
+            let height = area.height.min(area.width / bitmap.aspect());
+            let (beside, above) = ((area.width - width) / 2., (area.height - height) / 2.);
+            let inner = Area {
+                x: area.x + beside,
+                y: area.y + above,
+                width,
+                height,
+            };
+            // The corners of the area are round, and a narrow picture does not reach them.
+            let is_full = beside.max(above) < 1. / scale;
+            (inner, if is_full { PICTURE_RADIUS } else { 0. })
+        };
+        let bounds = self.snapped(inner, scale);
+        if bounds.is_empty() || !bounds.intersects(&window.content_mask().bounds) {
+            return;
+        }
+        let pixels = bounds
+            .size
+            .map(|length| DevicePixels((f32::from(length) * scale).round() as i32));
+        let frame = bitmap.frame(self.elapsed).map_or(0, |(frame, _)| frame);
+        // One that can't be painted is left out.
+        let _ = window.paint_image(
+            bounds,
+            bounds,
+            gpui::Corners::all(px(radius)),
+            bitmap.at(pixels),
+            frame,
+            false,
+        );
     }
 
     fn shape(&self, shape: &Shape, window: &mut Window, cx: &App) {
@@ -274,13 +347,22 @@ impl Painter<'_> {
         let start = line.range.start.max(stretch.range.start) - stretch.range.start;
         let end = line.range.end.min(stretch.range.end) - stretch.range.start;
         let size = stretch.glyphs.font_size;
+        let marked = self.selected.as_ref().zip(self.marking.letters);
+        let marked = marked.filter(|_| !text.is_marker).map(|(selected, color)| {
+            let range = passage.place_of(selected.start)..passage.place_of(selected.end);
+            (range, color)
+        });
         for run in &stretch.glyphs.runs {
             let glyphs = run.glyphs.iter();
             for glyph in glyphs.skip_while(|glyph| glyph.index < start) {
                 if glyph.index >= end {
                     break;
                 }
-                let color = passage.look(stretch.range.start + glyph.index).color;
+                let at = stretch.range.start + glyph.index;
+                let color = match &marked {
+                    Some((range, color)) if range.contains(&at) => *color,
+                    _ => passage.look(at).color,
+                };
                 let x = self.origin.x + px(line_x) + glyph.position.x;
                 let place = point(x, baseline + glyph.position.y);
                 // A letter that can't be drawn is left out.

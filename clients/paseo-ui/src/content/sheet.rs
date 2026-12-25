@@ -10,81 +10,14 @@ use gpui::{
     MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent,
     Style as LayoutStyle, Window, div, point, px, relative, size,
 };
-use paseo_content::markdown::{Kind, Node};
 
-use super::blocks::{self, Blocks};
-use super::face::Fonts;
-use super::markdown::{Hover, Markdown, Press};
-use super::page::{Area, Page, SetText, lay};
+use super::document::Document;
+use super::markdown::{Hover, Markdown, Press, Pressable};
+use super::page::{Area, Page, PlacedPicture, SetText};
 use super::paint::Painter;
 use super::passage::Line;
 use super::selection::Seen;
 use super::style::Style;
-
-/// A document, and what is known of how to show it.
-pub(crate) struct Document {
-    node: Node,
-    blocks: Option<(Style, f32, Rc<Blocks>)>,
-    page: Option<(f32, Rc<Page>)>,
-}
-
-impl Document {
-    pub fn new(node: Node) -> Self {
-        Self {
-            node,
-            blocks: None,
-            page: None,
-        }
-    }
-
-    pub fn node(&self) -> &Node {
-        &self.node
-    }
-
-    /// What the page consists of that was made last.
-    pub fn blocks(&self) -> Option<&Rc<Blocks>> {
-        self.blocks.as_ref().map(|(_, _, blocks)| blocks)
-    }
-
-    /// One of the quotes, in the order in which they start.
-    pub fn quote(&self, number: usize) -> Option<&Node> {
-        fn find<'n>(node: &'n Node, left: &mut usize) -> Option<&'n Node> {
-            if node.kind == Kind::Quote {
-                if *left == 0 {
-                    return Some(node);
-                }
-                *left -= 1;
-            }
-            node.children.iter().find_map(|child| find(child, left))
-        }
-        find(&self.node, &mut { number })
-    }
-
-    pub fn page(&mut self, style: &Style, width: f32, window: &Window) -> Rc<Page> {
-        let scale = window.scale_factor();
-        let fonts = Fonts {
-            system: window.text_system(),
-            ui: &style.choices.ui,
-            mono: &style.choices.mono,
-            scale,
-        };
-        let is_current = |(of, at, _): &(Style, f32, Rc<Blocks>)| of == style && *at == scale;
-        if !self.blocks.as_ref().is_some_and(is_current) {
-            let blocks = Rc::new(blocks::read(&self.node, style, &fonts));
-            self.blocks = Some((style.clone(), scale, blocks));
-            self.page = None;
-        }
-        let (_, _, blocks) = self.blocks.as_ref().expect("they were read above");
-        match &self.page {
-            Some((of, page)) if *of == width => page.clone(),
-            _ => {
-                let page = Rc::new(lay(blocks, width, &fonts));
-                self.page = Some((width, page.clone()));
-                page
-            }
-        }
-    }
-}
 
 /// It is as wide as it can be.
 pub(crate) struct Sheet {
@@ -100,6 +33,8 @@ pub(crate) struct Laid {
     /// Text that can be selected.
     texts: Vec<Hitbox>,
     links: Vec<(usize, Hitbox)>,
+    /// The figures that open when they are pressed.
+    pictures: Vec<(usize, Hitbox)>,
     /// The blocks with a button.
     blocks: Vec<Hitbox>,
     tables: Vec<Hitbox>,
@@ -152,10 +87,12 @@ impl Element for Sheet {
     ) -> Laid {
         let width = f32::from(bounds.size.width);
         let page = self.document.borrow_mut().page(&self.style, width, window);
+        let visible = bounds.intersect(&window.content_mask().bounds);
         let scrolls = self.markdown.update(cx, |markdown, cx| {
             let scrolls = markdown.scrolls(&page);
             let seen = Seen {
                 bounds,
+                visible,
                 page: page.clone(),
                 scrolls: scrolls.clone(),
             };
@@ -166,6 +103,7 @@ impl Element for Sheet {
             scrolls,
             texts: Vec::new(),
             links: Vec::new(),
+            pictures: Vec::new(),
             blocks: Vec::new(),
             tables: Vec::new(),
             floating: Vec::new(),
@@ -187,20 +125,41 @@ impl Element for Sheet {
         cx: &mut App,
     ) {
         let markdown = self.markdown.read(cx);
+        let document = self.document.borrow();
+        let Some(blocks) = document.blocks() else {
+            return;
+        };
+        let elapsed = markdown.elapsed();
         let painter = Painter {
             origin: bounds.origin,
             page: &laid.page,
             style: &self.style,
             scrolls: &laid.scrolls,
             selected: markdown.selected(cx),
+            marking: self.style.selected,
             hovered: markdown.hovered_link(),
+            figures: &blocks.figures,
+            pictures: document.pictures(),
+            elapsed,
         };
         painter.paint(window, cx);
+        let seen = window.content_mask().bounds;
+        let pictures = laid.page.pictures.iter().map(|picture| picture.item);
+        let in_sight =
+            pictures.filter(|picture| (picture.area.bounds() + bounds.origin).intersects(&seen));
+        let rest = document.rest(in_sight.map(|picture| picture.figure), elapsed);
+        drop(document);
+        self.markdown
+            .update(cx, |markdown, cx| markdown.rest(rest, cx));
         for text in &laid.texts {
             window.set_cursor_style(CursorStyle::IBeam, text);
         }
         for (_, link) in &laid.links {
             window.set_cursor_style(CursorStyle::PointingHand, link);
+        }
+        // The original shows a magnifying glass, which GPUI doesn't have.
+        for (_, picture) in &laid.pictures {
+            window.set_cursor_style(CursorStyle::PointingHand, picture);
         }
         self.listen(laid, window);
         for element in &mut laid.floating {
@@ -226,12 +185,16 @@ impl Sheet {
         let Some(blocks) = document.blocks() else {
             return;
         };
-        for text in page.texts.iter().filter(|text| !text.item.is_marker) {
-            let table = text
-                .scrolled
-                .map(|at| page.scrolled[at].area.bounds() + origin);
+        // Where a part of the page is, and how much of it can be seen.
+        let scrolls = laid.scrolls.clone();
+        let within = |scrolled: Option<usize>| {
+            let table = scrolled.map(|at| page.scrolled[at].area.bounds() + origin);
+            let scroll = Page::scroll(&scrolls, scrolled);
             let mask = table.map(|bounds| ContentMask { bounds });
-            let origin = origin - point(px(Page::scroll(&laid.scrolls, text.scrolled)), px(0.));
+            (mask, origin - point(px(scroll), px(0.)))
+        };
+        for text in page.texts.iter().filter(|text| !text.item.is_marker) {
+            let (mask, origin) = within(text.scrolled);
             window.with_content_mask(mask, |window| {
                 let seen = window.content_mask().bounds;
                 let text = &text.item;
@@ -255,6 +218,18 @@ impl Sheet {
                     }
                 }
             });
+        }
+        for picture in &page.pictures {
+            let (mask, origin) = within(picture.scrolled);
+            let PlacedPicture { figure, area, .. } = picture.item;
+            let hitbox = window.with_content_mask(mask, |window| {
+                window.insert_hitbox(area.bounds() + origin, normal)
+            });
+            match blocks.figures[figure].link {
+                Some(link) if blocks.links[link].is_inert() => {}
+                Some(link) => laid.links.push((link, hitbox)),
+                None => laid.pictures.push((figure, hitbox)),
+            }
         }
     }
 
@@ -295,6 +270,7 @@ impl Sheet {
 
     fn listen(&self, laid: &Laid, window: &mut Window) {
         let (links, blocks) = (Rc::new(laid.links.clone()), laid.blocks.clone());
+        let pictures = Rc::new(laid.pictures.clone());
         let link_at = {
             let links = links.clone();
             move |window: &Window| {
@@ -324,22 +300,41 @@ impl Sheet {
             }
         });
 
-        let (markdown, at) = (self.markdown.clone(), link_at.clone());
+        let pressable_at = move |window: &Window| {
+            let picture = || {
+                let hovered = pictures
+                    .iter()
+                    .find(|(_, hitbox)| hitbox.is_hovered(window));
+                hovered.map(|(figure, _)| Pressable::Picture(*figure))
+            };
+            link_at(window).map(Pressable::Link).or_else(picture)
+        };
+
+        let (markdown, at) = (self.markdown.clone(), pressable_at.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if let (true, Some(link)) = (phase.bubble(), at(window)) {
-                cx.stop_propagation();
-                window.prevent_default();
-                markdown.update(cx, |markdown, cx| match event.button {
-                    MouseButton::Right => markdown.follow(link, Press::Menu(event.position), cx),
-                    button => markdown.press(link, button),
-                });
+            let Some(pressed) = at(window).filter(|_| phase.bubble()) else {
+                return;
+            };
+            match (pressed, event.button) {
+                (Pressable::Link(link), MouseButton::Right) => {
+                    markdown.update(cx, |markdown, cx| {
+                        markdown.follow(link, Press::Menu(event.position), cx);
+                    });
+                }
+                (Pressable::Link(_), button)
+                | (Pressable::Picture(_), button @ MouseButton::Left) => {
+                    markdown.update(cx, |markdown, _| markdown.press(pressed, button));
+                }
+                (Pressable::Picture(_), _) => return,
             }
+            cx.stop_propagation();
+            window.prevent_default();
         });
         let markdown = self.markdown.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
             if phase.bubble() {
-                let link = link_at(window);
-                markdown.update(cx, |markdown, cx| markdown.release(link, event, cx));
+                let on = pressable_at(window);
+                markdown.update(cx, |markdown, cx| markdown.release(on, event, cx));
             }
         });
 

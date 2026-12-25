@@ -5,6 +5,7 @@ pub mod copy;
 mod parser;
 pub mod prepare;
 mod recognize;
+pub mod reveal;
 pub mod syntax;
 
 pub use parser::tree::{Admonition, Align, Kind, Node, Target, Task};

@@ -18,6 +18,8 @@ function findSources(checkout, packages) {
   };
   const find = (name, parent) => {
     if (name === "@/assistant-file-links") return file(path.join(app, "assistant-file-links/parse"));
+    // Only for a name that no step needs, and it needs most of the app.
+    if (name === "@/types/stream") return "data:text/javascript,export const generateMessageId = null;";
     if (name.startsWith("@/")) return file(path.join(app, name.slice(2)));
     if (name.startsWith("@getpaseo/protocol/")) return file(path.join(inPaseo, "protocol/src", name.slice(19)));
     if (name.startsWith(".")) return file(fileURLToPath(new URL(name.replace(/\.js$/, ""), parent)));
@@ -60,6 +62,13 @@ function outline(node) {
   return value;
 }
 
+/** A line of a change, and which parts of it are marked. */
+function changedLine({ type, content, segments }) {
+  let at = 1;
+  const parts = (segments ?? []).map(({ text, changed }) => [changed, at, (at += text.length)]);
+  return [type, content, parts.filter(([changed]) => changed).map(([, ...range]) => range)];
+}
+
 /** What Paseo's `forgeReferencePattern` is for a host with these signs, such as `#12` or `team/project!3`. */
 function forgeReferences(sigils) {
   if (!sigils) return undefined;
@@ -71,13 +80,17 @@ function forgeReferences(sigils) {
 export async function originalPreparation(checkout, packages = checkout) {
   const load = findSources(path.resolve(checkout), path.resolve(packages));
   const markdown = "app/src/components/markdown";
-  const [math, html, source, streaming, links, { recognizeTextLinks }] = await Promise.all([
+  const [math, html, source, streaming, reveal, links, preview, assistant, { recognizeTextLinks }, changes] = await Promise.all([
     load(`${markdown}/math`),
     load(`${markdown}/html`),
     load(`${markdown}/source`),
     load(`${markdown}/streaming`),
+    load("app/src/agent-stream/text-reveal"),
     load("app/src/assistant-file-links/parse"),
+    load(`${markdown}/image-source`),
+    load("app/src/utils/assistant-image-source"),
     load("react-native-enriched-markdown/src/web/recognizeTextLinks"),
+    load("app/src/utils/tool-call-parsers"),
   ]);
   const [{ fromMarkdown }, { gfmTable }, { gfmTableFromMarkdown }] = await Promise.all([
     import("package:mdast-util-from-markdown"),
@@ -130,6 +143,12 @@ export async function originalPreparation(checkout, packages = checkout) {
         links.isFileLookingAssistantToken(text),
       ];
     },
+    picture(text, { workspace, folder }) {
+      const workspaceRoot = workspace ?? undefined;
+      const source = preview.resolveMarkdownPreviewImageSource({ source: text, markdownPath: folder ?? "", workspaceRoot });
+      const found = source && assistant.resolveAssistantImageSource({ source, workspaceRoot });
+      return !found ? null : found.kind === "direct" ? found.uri : [found.cwd, found.path];
+    },
     source(text, options) {
       const prepared = prepare(text, options);
       return [render(prepared), prepared.images.map((image) => [image.source, image.alt, image.title || null])];
@@ -139,6 +158,35 @@ export async function originalPreparation(checkout, packages = checkout) {
       const { text: inText, inlineCode } = prepared.linkRecognition;
       return short(recognizeTextLinks(read(render(prepared), "soft"), inText, inlineCode));
     },
+    // As `useRevealedText` does it, with frames at given times.
+    reveal(text, { lumps }) {
+      const characters = [...text];
+      const shown = [];
+      let state = reveal.beginTextReveal("");
+      let lastFrame = null;
+      let [count, now] = [0, 0];
+      const show = () => shown.push(reveal.visibleRevealedText(state, { streaming: true }));
+      for (const [lump, frames] of lumps) {
+        count += lump;
+        const next = characters.slice(0, count).join("");
+        const isNew = next !== state.target;
+        state = reveal.retargetTextReveal(state, next);
+        if (isNew && reveal.isTextRevealSettled(state)) lastFrame = null;
+        show();
+        for (const wait of frames) {
+          now += wait;
+          const frame = !reveal.isTextRevealSettled(state) && reveal.nextTextRevealFrame(lastFrame, now);
+          if (frame) {
+            lastFrame = frame.frameAtMs;
+            state = reveal.advanceTextReveal(state, frame.elapsedMs);
+          }
+          show();
+        }
+      }
+      return [...shown, text];
+    },
+    unified: (text) => changes.parseUnifiedDiff(text).map(changedLine),
+    compared: (text) => changes.buildLineDiff(...text.split("\0")).map(changedLine),
     stream(text) {
       const split = streaming.createStreamingMarkdownSplitter();
       const [whole, tail] = [streaming.createStreamingMarkdownStabilizer(), streaming.createStreamingMarkdownStabilizer()];

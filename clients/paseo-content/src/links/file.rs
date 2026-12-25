@@ -80,12 +80,12 @@ pub fn is_absolute(path: &str) -> bool {
     path.starts_with('/') || path.starts_with("\\\\") || starts_with_drive(path)
 }
 
-fn is_in_home(path: &str) -> bool {
+pub(super) fn is_in_home(path: &str) -> bool {
     path == "~" || path.starts_with("~/") || path.starts_with("~\\")
 }
 
 /// Replaces `%20` and the like. A text with an error in it stays as it is.
-fn unescape(text: &str) -> String {
+pub(super) fn unescape(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let [first, after @ ..] = rest {

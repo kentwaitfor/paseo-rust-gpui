@@ -51,7 +51,10 @@ pub(crate) struct Style {
     pub accent: Hsla,
     /// The mark in a checkbox.
     pub check: Hsla,
-    pub selection: Hsla,
+    pub error: Hsla,
+    /// How selected text looks, and how it does where the original leaves this to the system.
+    pub selected: Marking,
+    pub selected_plainly: Marking,
     admonitions: [Hsla; 5],
 }
 
@@ -67,10 +70,37 @@ pub(crate) const CELL_PADDING: [f32; 2] = [12., 8.];
 pub(crate) const TABLE_RADIUS: f32 = 6.;
 pub(crate) const TABLE_BORDER: f32 = 1.;
 pub(crate) const PICTURE_HEIGHT: f32 = 320.;
+pub(crate) const PICTURE_RADIUS: f32 = 8.;
+/// How wide a video is if it is one high.
+pub(crate) const VIDEO_ASPECT: f32 = 16. / 9.;
 pub(crate) const CHECKBOX: f32 = 14.;
 const STRIKE: u32 = 0x9ca3af;
 /// Chromium marks a checkbox with this where white would be hard to see.
 const DARK_CHECK: u32 = 0x3b3b3b;
+
+/// How selected text looks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Marking {
+    pub ground: Hsla,
+    /// The color of the letters, if it is another one then.
+    pub letters: Option<Hsla>,
+}
+
+impl Marking {
+    /// As Chromium draws it. On a Mac this is for the blue accent, because GPUI doesn't tell which one the user chose.
+    fn of_the_system(scheme: Scheme) -> Self {
+        let is_apple = cfg!(any(target_os = "macos", target_os = "ios"));
+        let ground = match scheme {
+            _ if !is_apple => Color::hex(0x0041c6).alpha(0.8),
+            Scheme::Light => Color::hex(0x80bcfe).alpha(0.6),
+            Scheme::Dark => Color::hex(0x0f3c6e).alpha(0.8),
+        };
+        Self {
+            ground: ground.into(),
+            letters: (!is_apple).then(|| Color::WHITE.into()),
+        }
+    }
+}
 
 impl Style {
     pub fn new(theme: &Theme, choices: Choices, density: Density) -> Self {
@@ -113,7 +143,12 @@ impl Style {
                 Color::WHITE
             }
             .into(),
-            selection: colors.terminal.selection_background.into(),
+            error: colors.destructive.into(),
+            selected: Marking {
+                ground: colors.terminal.selection_background.into(),
+                letters: None,
+            },
+            selected_plainly: Marking::of_the_system(theme.scheme),
             admonitions: [
                 colors.accent_bright.into(),
                 colors.signals.status_success.into(),
