@@ -12,7 +12,7 @@ mod workspaces;
 
 pub use agents::{Agent, Agents, Placement};
 pub(crate) use turn::TurnNews;
-pub use turn::{OpenTurn, Turn};
+pub use turn::{OpenTurn, StopId, Turn};
 pub use workspaces::{Intent, IntentId, Workspaces};
 
 use std::collections::{HashMap, HashSet};
@@ -75,6 +75,7 @@ pub struct Directory {
     /// All agents were there once. Before that, a missing one says nothing.
     had_agents: bool,
     had_workspaces: bool,
+    stops: u64,
 }
 
 /// Up to where each kind is known without a gap.
@@ -254,6 +255,27 @@ impl Directory {
     pub fn refused(&mut self, id: &IntentId) {
         self.has_changed = true;
         self.shown.workspaces.refused(id);
+    }
+
+    /// Shows that the user wants an agent to stop, until the daemon answers or the turn is over.
+    pub fn stop_agent(&mut self, agent: &str) -> StopId {
+        self.has_changed = true;
+        self.stops += 1;
+        let stop = StopId(self.stops);
+        self.shown.agents.stop(agent, stop);
+        stop
+    }
+
+    /// The daemon answered that, whatever it said.
+    pub fn agent_stopped(&mut self, agent: &str, stop: StopId) {
+        self.has_changed = true;
+        self.shown.agents.stopped(agent, stop);
+    }
+
+    /// Takes what the daemon says of an agent in the answer to something else.
+    pub fn accept_agent(&mut self, said: AgentSnapshotPayload) {
+        self.has_changed = true;
+        self.shown.agents.accept(said, None, false);
     }
 
     /// Takes what is for the directory, and gives back everything else.

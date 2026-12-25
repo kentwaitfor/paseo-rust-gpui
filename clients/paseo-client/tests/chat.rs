@@ -7,9 +7,10 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use paseo_client::chat::{
-    Chat, Content, Coverage, Level, Live, LiveEvent, Page, PageContext, Place, Row, Running,
+    Chat, Content, Coverage, Image, Level, Live, LiveEvent, Page, PageContext, Place, Row, Running,
     Switched, Time, ToolStatus,
 };
+use paseo_client::prompts::Draft;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -155,7 +156,11 @@ fn act(chat: &mut Chat, act: Act) -> Option<Came> {
                 };
                 Row::asked_switch(&id, switched, Time(time))
             });
-            chat.rows.send(Row::sent(&id, text, Time(time)), switch);
+            let draft = Draft {
+                text,
+                ..Draft::default()
+            };
+            chat.rows.send(Row::sent(&id, &draft, Time(time)), switch);
             None
         }
         Act::Unsend { id } => {
@@ -169,9 +174,14 @@ fn act(chat: &mut Chat, act: Act) -> Option<Came> {
 fn plain(row: &Arc<Row>) -> Value {
     let (kind, content) = match &row.content {
         Content::Prompt(prompt) => {
+            let images = prompt.images.iter().map(|image| match image {
+                Image::Uploaded(image) => image,
+                Image::Own(_) => panic!("the recording has no pictures from this device"),
+            });
+            let images: Vec<_> = images.collect();
             let content = json!({
                 "text": prompt.text, "clientMessageId": prompt.client_id, "messageId": prompt.message_id,
-                "images": (!prompt.images.is_empty()).then_some(&prompt.images),
+                "images": (!images.is_empty()).then_some(images),
             });
             ("user_message", content)
         }

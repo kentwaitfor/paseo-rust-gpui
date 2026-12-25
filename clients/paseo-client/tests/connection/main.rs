@@ -5,5 +5,6 @@ mod connecting;
 mod directory;
 mod liveness;
 mod original;
+mod prompts;
 mod questions;
 mod support;

@@ -8,15 +8,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::address::Address;
-use paseo_client::chat::{Place, Row};
+use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
-use paseo_client::directory::{self, Directory, Intent, IntentId};
+use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
 use paseo_client::hello::{Introduction, ServerInfo};
+use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
 use paseo_client::time::Moment;
+use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
-use paseo_protocol::{SessionInboundMessage, SessionOutboundMessage};
+use paseo_protocol::{
+    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, SessionInboundMessage,
+    SessionOutboundMessage, UploadedFileAttachment,
+};
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
 };
@@ -24,6 +29,12 @@ use tokio::sync::{oneshot, watch};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::network::{Network, Report, Reports, Socket};
+use crate::prompts::refused;
+
+/// How many bytes may wait in the socket before a file has to.
+const ENOUGH_WAITS: usize = 1024 * 1024;
+/// How long until the next look whether the socket has room again.
+const ROOM_AGAIN: Duration = Duration::from_millis(10);
 
 /// A connection to one daemon. Copies share it, and it closes when the last one is gone.
 #[derive(Clone)]
@@ -66,6 +77,7 @@ enum Order {
     SetReconnects(bool),
     Close,
     Ask(Question, Answered),
+    Upload(File, Answered),
     Tell(
         Box<SessionInboundMessage>,
         oneshot::Sender<Result<(), Failure>>,
@@ -305,17 +317,55 @@ impl Client {
         self.with_chats(move |chats, around| chats.jump(around, &agent, to));
     }
 
-    /// Shows a prompt before the daemon has it. `switch` tells that it also changes the provider.
-    /// This sends nothing.
-    pub fn show_prompt(&self, agent: &str, client_id: &str, prompt: Row, switch: Option<Row>) {
-        let (agent, client_id) = (agent.to_owned(), client_id.to_owned());
-        self.with_chats(move |chats, _| chats.send(&agent, &client_id, prompt, switch));
+    /// Shows a prompt before the daemon has it. This sends nothing.
+    pub(crate) fn show_prompt(&self, agent: &str, id: &str, draft: Draft) {
+        let (agent, id) = (agent.to_owned(), id.to_owned());
+        self.with_chats(move |chats, around| chats.send(around, &agent, &id, &draft));
     }
 
-    /// Takes back a prompt that could not be sent.
-    pub fn take_back_prompt(&self, agent: &str, client_id: &str) {
-        let (agent, client_id) = (agent.to_owned(), client_id.to_owned());
-        self.with_chats(move |chats, _| chats.unsend(&agent, &client_id));
+    /// Takes back a prompt that the daemon did not take.
+    pub(crate) fn take_back_prompt(&self, agent: &str, id: &str) {
+        let (agent, id) = (agent.to_owned(), id.to_owned());
+        self.with_chats(move |chats, _| chats.unsend(&agent, &id));
+    }
+
+    /// Shows an agent as stopping until this is dropped.
+    pub(crate) fn show_stop(&self, agent: &str) -> Stopping {
+        let (tell_id, id) = oneshot::channel();
+        let stopped = agent.to_owned();
+        self.with_directory(move |directory| {
+            let _ = tell_id.send(directory.stop_agent(&stopped));
+        });
+        Stopping {
+            agent: agent.into(),
+            id: Some(id),
+            client: self.clone(),
+        }
+    }
+
+    pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
+        self.with_directory(move |directory| directory.accept_agent(said));
+    }
+
+    /// Sends a file, which the daemon keeps for a prompt. Fails if it is too large.
+    pub(crate) async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
+        check_size(&file)?;
+        let answer = self.order(|answered| Order::Upload(file, answered)).await;
+        let answer = Reply::<FileUploadRequest>::new(answer?);
+        let FileUploadResponsePayload { file, error, .. } = &answer.payload;
+        match (file, error.as_deref()) {
+            (Some(file), None | Some("")) => Ok(file.clone()),
+            (_, error) => {
+                let error = error.filter(|error| !error.is_empty());
+                let error = error.unwrap_or("Upload failed.").to_owned();
+                Err(refused::<FileUploadRequest>(error))
+            }
+        }
+    }
+
+    fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
+        let act: DirectoryWork = Box::new(move |directory, _, _| act(directory));
+        let _ = self.orders.send(Order::WithDirectory(act));
     }
 
     fn with_chats(&self, act: impl FnOnce(&mut Chats, &mut Around<'_>) + Send + 'static) {
@@ -590,6 +640,28 @@ impl Intended {
     }
 }
 
+/// An agent shows as stopping until this is dropped.
+pub(crate) struct Stopping {
+    agent: String,
+    id: Option<oneshot::Receiver<StopId>>,
+    client: Client,
+}
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        let Some(mut id) = self.id.take() else {
+            return;
+        };
+        let agent = std::mem::take(&mut self.agent);
+        self.client.with_directory(move |directory| {
+            // Orders keep their order, so the one that sends it is done.
+            if let Ok(id) = id.try_recv() {
+                directory.agent_stopped(&agent, id);
+            }
+        });
+    }
+}
+
 fn order_later(
     orders: &WeakUnboundedSender<Order>,
     act: impl FnOnce(&mut Lists, &mut Connection, Moment) + Send + 'static,
@@ -599,7 +671,13 @@ fn order_later(
     }
 }
 
-fn new_id() -> String {
+/// Since 1970.
+pub(crate) fn wall_time() -> Duration {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default()
+}
+
+pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
@@ -674,9 +752,7 @@ impl<N: Network> Driver<N> {
     fn now(&self) -> Moment {
         Moment {
             steady: self.started.elapsed(),
-            wall: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default(),
+            wall: wall_time(),
         }
     }
 
@@ -694,6 +770,18 @@ impl<N: Network> Driver<N> {
                         self.network.sleep(wait).await;
                     }
                     None => std::future::pending().await,
+                }
+            };
+            let has_piece = self.connection.has_piece();
+            let (socket, network) = (&self.socket, &self.network);
+            let room = async move {
+                match socket {
+                    Some((_, socket)) if has_piece => {
+                        while socket.waiting() > ENOUGH_WAITS {
+                            network.sleep(ROOM_AGAIN).await;
+                        }
+                    }
+                    _ => std::future::pending().await,
                 }
             };
             tokio::select! {
@@ -714,6 +802,11 @@ impl<N: Network> Driver<N> {
                         self.chats.tick(now);
                     }
                 }
+                // Last, so that a file does not hold up anything else.
+                () = room => {
+                    let now = self.now();
+                    self.connection.send_piece(now);
+                }
             }
             self.carry_out();
         }
@@ -731,6 +824,10 @@ impl<N: Network> Driver<N> {
             Order::Close => self.connection.close(),
             Order::Ask(question, answered) => {
                 let id = self.connection.ask(now, question);
+                self.asked.insert(id, answered);
+            }
+            Order::Upload(file, answered) => {
+                let id = self.connection.upload(now, &file);
                 self.asked.insert(id, answered);
             }
             Order::Tell(message, done) => {

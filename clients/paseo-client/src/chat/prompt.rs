@@ -6,7 +6,7 @@ use paseo_protocol::AgentTimelineItemPayloadUserMessage;
 
 use super::Rows;
 use super::reduce::{Lane, Step, new_id};
-use super::row::{Content, Prompt, Row};
+use super::row::{Content, Image, Prompt, Row};
 use super::text::{has_content, piece, trim};
 
 /// `None` if there is nothing in it.
@@ -44,7 +44,8 @@ fn row_and_content(
         text,
         client_id,
         message_id,
-        images,
+        images: images.into_iter().map(Image::Uploaded).collect(),
+        attachments: vec![],
     });
     let mut row = Row::new(id, step.time, step.position, content);
     row.turn = turn.map(Into::into);

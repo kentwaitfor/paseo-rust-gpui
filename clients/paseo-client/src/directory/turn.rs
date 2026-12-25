@@ -41,6 +41,10 @@ pub(crate) enum TurnNews {
     },
 }
 
+/// An attempt of the user to stop a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StopId(pub(super) u64);
+
 impl Default for Turn {
     fn default() -> Self {
         Self::Idle { ended: None }
@@ -98,6 +102,29 @@ impl Turn {
                 }
             }
         }
+    }
+
+    /// Whether an attempt to stop this turn goes on when the daemon says this.
+    pub(super) fn still_stops_after(&self, said: &Self) -> bool {
+        match said {
+            Self::Idle { .. } => false,
+            Self::Next { .. } => true,
+            Self::Open(turn) => !self.gives_way_to(turn),
+        }
+    }
+
+    /// Whether an attempt to stop this turn goes on after this.
+    pub(super) fn still_stops_with(&self, news: &TurnNews) -> bool {
+        match news {
+            TurnNews::Closed { id, .. } => self.is_other(id.as_deref()),
+            TurnNews::Opened { turn, by_prompt } => {
+                *by_prompt && self.is_other(turn.id.as_deref()) || !self.gives_way_to(turn)
+            }
+        }
+    }
+
+    fn gives_way_to(&self, turn: &OpenTurn) -> bool {
+        matches!(self, Self::Open(own) if own.id != turn.id)
     }
 
     /// Whether a turn is open that surely is not this one.
@@ -182,5 +209,24 @@ mod tests {
         );
         assert_eq!(next.clone().follow(Turn::Next { ended: None }), next);
         assert_eq!(next.follow(Turn::default()), Turn::default());
+    }
+
+    #[test]
+    fn stopping_goes_on_until_the_turn_ends_or_another_one_runs() {
+        let opened = |id, by_prompt| TurnNews::Opened {
+            turn: open(id),
+            by_prompt,
+        };
+        let running = Turn::Open(open("one"));
+        assert!(running.still_stops_after(&running));
+        assert!(running.still_stops_after(&Turn::Next { ended: None }));
+        assert!(!running.still_stops_after(&Turn::Open(open("two"))));
+        assert!(!running.still_stops_after(&Turn::default()));
+        assert!(running.still_stops_with(&closed("zero", false)));
+        assert!(!running.still_stops_with(&closed("one", true)));
+        assert!(running.still_stops_with(&opened("two", true)));
+        assert!(!running.still_stops_with(&opened("two", false)));
+        // A prompt that is on its way can be stopped before its turn opens.
+        assert!(Turn::default().still_stops_with(&opened("one", false)));
     }
 }

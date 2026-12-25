@@ -116,6 +116,8 @@ pairs! {
         => WorkspaceArchiveInspectResponse(WorkspaceArchiveInspectResponse) = "workspace.archive.inspect.response",
     SendAgentMessageRequest(SendAgentMessageRequest) = "send_agent_message_request"
         => SendAgentMessageResponse(SendAgentMessageResponseMessage) = "send_agent_message_response" within 150,
+    CancelAgentRequest(CancelAgentRequestMessage) = "cancel_agent_request"
+        => CancelAgentResponse(CancelAgentResponseMessage) = "cancel_agent_response",
     AgentProviderSwitchRequest(AgentProviderSwitchRequest) = "agent.provider.switch.request"
         => AgentProviderSwitchResponse(AgentProviderSwitchResponseMessage) = "agent.provider.switch.response",
     WaitForFinishRequest(WaitForFinishRequest) = "wait_for_finish_request"

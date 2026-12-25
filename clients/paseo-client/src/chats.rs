@@ -18,9 +18,12 @@ use paseo_protocol::{
     SessionOutboundMessage,
 };
 
-use crate::chat::{Chat, Live, LiveEvent, Page, PageContext, Place, Row, Running, Task, Time};
+use crate::chat::{
+    Chat, Live, LiveEvent, Page, PageContext, Place, Row, Running, Switched, Task, Time,
+};
 use crate::connection::{Connection, Effect, QuestionId, State};
-use crate::directory::{Directory, OpenTurn, Turn, TurnNews};
+use crate::directory::{Agent, Directory, OpenTurn, Turn, TurnNews};
+use crate::prompts::Draft;
 use crate::questions::Failure;
 use crate::time::Moment;
 use asking::{Asked, Fetch, For, Waiter};
@@ -52,6 +55,45 @@ pub struct OpenChat {
     pub sending: Vec<String>,
     /// It took a page, which can be one without any use for it.
     had_page: bool,
+}
+
+/// What an agent does right now, for the interface.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub is_working: bool,
+    /// The user asked it to stop.
+    pub is_stopping: bool,
+    /// The turn that runs, if it is known.
+    pub turn: Option<OpenTurn>,
+}
+
+impl Activity {
+    /// An agent also works while a prompt is on its way to it.
+    pub fn of(agent: Option<&Agent>, open: Option<&OpenChat>) -> Self {
+        let turn = agent.map(|agent| &agent.turn);
+        let is_sending = open.is_some_and(|open| !open.sending.is_empty());
+        Self {
+            is_working: is_sending || !matches!(turn, None | Some(Turn::Idle { .. })),
+            is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
+            turn: match turn {
+                Some(Turn::Open(turn)) => Some(turn.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// The same for the rows of its chat, which may still miss the end of a turn that is over.
+    #[must_use]
+    pub fn in_chat(self, open: Option<&OpenChat>) -> Self {
+        match open.and_then(|open| open.unsettled.as_ref()) {
+            Some(turn) if !self.is_working => Self {
+                is_working: true,
+                is_stopping: false,
+                turn: Some(turn.clone()),
+            },
+            _ => self,
+        }
+    }
 }
 
 /// How far something is that the user asked for.
@@ -164,18 +206,36 @@ impl Chats {
         self.fetch(around, agent, Asked::Around(to), jump);
     }
 
-    /// Shows what the user sends, before the daemon has it.
-    pub fn send(&mut self, agent: &str, client_id: &str, prompt: Row, switch: Option<Row>) {
+    /// Shows what the user sends, before the daemon has it. `id` is the client's name for it.
+    pub fn send(&mut self, around: &Around<'_>, agent: &str, id: &str, draft: &Draft) {
+        let time = Time::from(around.now.wall);
+        let known = around.directory.shown().agents.get(agent);
+        let switch = draft.switch.as_ref().zip(known);
+        let switch = switch.filter(|(to, from)| to.provider != from.said.provider);
+        let switch = switch.map(|(to, from)| {
+            let switched = Switched::Asked {
+                from_provider: from.said.provider.clone(),
+                to_provider: to.provider.clone(),
+                from_model: from.said.model.clone(),
+                to_model: to.model.clone(),
+            };
+            Row::asked_switch(id, switched, time)
+        });
+        // Daemons before 0.2.6 do not surely tell of it again.
+        let server = around.connection.server();
+        let is_told = server.is_some_and(|server| server.can("canonicalSubmittedPrompts"));
         let open = self.change(agent);
-        open.chat.rows.send(prompt, switch);
-        open.sending.push(client_id.into());
+        open.chat.rows.send(Row::sent(id, draft, time), switch);
+        if is_told {
+            open.sending.push(id.into());
+        }
     }
 
     /// Takes back what could not be sent.
-    pub fn unsend(&mut self, agent: &str, client_id: &str) {
+    pub fn unsend(&mut self, agent: &str, id: &str) {
         let open = self.change(agent);
-        open.chat.rows.unsend(client_id);
-        open.sending.retain(|id| id != client_id);
+        open.chat.rows.unsend(id);
+        open.sending.retain(|own| own != id);
     }
 
     /// Takes what is for the chats, and gives back everything else.
