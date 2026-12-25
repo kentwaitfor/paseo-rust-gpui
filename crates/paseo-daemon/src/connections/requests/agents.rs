@@ -8,7 +8,7 @@ use super::{Reply, broken, failed, refused, unless_missing};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, change_requests, import_requests, keeping_requests, queue_requests,
-    subagent_requests,
+    subagent_requests, timeline_requests,
 };
 
 /// Gives the request back if it is about something else.
@@ -159,8 +159,8 @@ pub async fn answer(
             }
         }
         Request::FetchAgentTimelineRequest(request) => {
-            let timeline = agent_requests::timeline(daemon, *request, outbox.form.rewinds).await;
-            unless_missing(text, timeline)
+            timeline_requests::answer(daemon, *request, outbox).await;
+            Reply::Nothing
         }
         other => return Err(other),
     })

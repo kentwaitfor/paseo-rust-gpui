@@ -46,6 +46,7 @@ mod subscription_id;
 pub mod terminal_reports;
 mod terminal_streams;
 mod terminal_tools;
+mod timeline_requests;
 mod tool_requests;
 mod voice;
 pub mod watching;
