@@ -9,6 +9,7 @@ pub mod plain_text;
 mod reload;
 mod retelling;
 mod rewind;
+mod shelf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -17,11 +18,12 @@ pub use finding::Finder;
 pub use grouping::{Grouping, WINDOW};
 pub use handing_over::{Handover, Summary, hand_over};
 pub use history::{
-    Appended, Entry, History, Metric, Page, Part, Range, Retired, Retirement, epoch_for,
+    Appended, Entry, History, Metric, Page, Part, Places, Range, Retired, Retirement, epoch_for,
 };
 pub use reload::Difference;
 pub use retelling::{End, activity, items_until, retell};
 pub use rewind::{Cut, Intent, Verdict};
+pub use shelf::{Outline, Shelf, Unsaved};
 
 /// One thing in a conversation, in the form that Paseo saves and sends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

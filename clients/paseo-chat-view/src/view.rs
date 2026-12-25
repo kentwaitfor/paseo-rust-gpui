@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, BoxShadow, Context, Entity,
+    Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, Context, Entity,
     EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset,
     ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
     ScrollEvent, SharedString, Subscription, Task, Window, canvas, container_query, div, list,
@@ -33,6 +33,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
+use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::approval::{Card, Move, Progress};
@@ -43,7 +44,6 @@ use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
 use crate::question_form::QuestionForm;
-use crate::scrollbar::{Bar, track};
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
@@ -1071,13 +1071,7 @@ impl ChatView {
             .items_center()
             .justify_center()
             .bg(theme.colors.surface2)
-            .shadow(vec![BoxShadow {
-                color: shadow.color.into(),
-                offset: point(px(0.), shadow.drop),
-                blur_radius: shadow.blur,
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .shadow(vec![shadow.cast()])
             .child(
                 Icon::ChevronDown
                     .draw(px(24.), Sizing::Pointer)

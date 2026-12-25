@@ -114,7 +114,7 @@ fn system_family() -> Option<SharedString> {
 
 /// The height of a line of the base size and of the small one, where Paseo leaves it to the browser.
 /// Browsers round it to whole pixels. Measured on a Mac.
-pub(crate) fn lines(window: &Window) -> (Pixels, Pixels) {
+pub fn lines(window: &Window) -> (Pixels, Pixels) {
     if window.scale_factor() < 2. {
         (px(17.), px(15.))
     } else {

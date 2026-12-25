@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    ScrollDelta, ScrollEvent, Size, point, px, size,
+    Bounds, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
 use paseo_attachments_view::names as attachments;
 use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, names};
@@ -551,6 +551,66 @@ fn links_open_pages_and_files() {
     let mut files = chat.files.borrow().clone();
     files.dedup();
     assert_eq!(files, ["https://example.com/a", "/work/src/main.rs"]);
+}
+
+#[test]
+fn a_selection_goes_across_replies() {
+    let rows = [
+        prompt(2, 1, "Go"),
+        reply(3, 1, "First **one**."),
+        prompt(4, 2, "Go on"),
+        reply(5, 2, "Second one."),
+    ];
+    let mut chat = Chat::open(DESKTOP, feed(rows.into()));
+    let first = chat.place(&names::reply("row-3"));
+    let second = chat.place(&names::reply("row-5"));
+    let start = point(first.left() + px(1.), first.center().y);
+    let end = point(second.right() - px(1.), second.center().y);
+    let left = Some(MouseButton::Left);
+    chat.driver.update(|window, cx| {
+        let down = MouseDownEvent {
+            button: MouseButton::Left,
+            position: start,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        window.dispatch_event(PlatformInput::MouseDown(down), cx);
+    });
+    for position in [second.origin, end] {
+        chat.driver.update(|window, cx| {
+            let to = MouseMoveEvent {
+                position,
+                pressed_button: left,
+                ..MouseMoveEvent::default()
+            };
+            window.dispatch_event(PlatformInput::MouseMove(to), cx);
+        });
+        chat.settle();
+    }
+    chat.driver.press("secondary-c");
+    let copied = chat.driver.update(|_, cx| cx.read_from_clipboard());
+    let copied = copied.and_then(|item| item.text()).unwrap_or_default();
+    assert!(copied.starts_with("First **one**."), "{copied:?}");
+    assert!(copied.ends_with("Second one."), "{copied:?}");
+}
+
+#[test]
+fn who_reads_above_is_not_moved_by_a_growing_reply() {
+    let live = |text: &str| {
+        let mut feed = working(feed(turns(1..9)), 9, RUNS);
+        let open = Arc::make_mut(&mut feed.open);
+        open.chat.rows.live = vec![prompt(18, 9, "Do it.").into(), reply(19, 9, text).into()];
+        feed
+    };
+    let mut chat = Chat::open(DESKTOP, live("One line."));
+    chat.scroll(400.);
+    let before = chat.place(&question(6));
+    chat.show(live(&"Another line.\n\n".repeat(20)));
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+        assert_eq!(chat.place(&question(6)), before);
+    }
+    assert!(chat.has(&names::TO_END));
 }
 
 #[test]

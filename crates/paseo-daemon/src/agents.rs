@@ -14,6 +14,7 @@ mod restart;
 mod subagents;
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -26,7 +27,7 @@ use paseo_core::agents::{
     Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     Target, ToolPolicy, Visibility, parent_in,
 };
-use paseo_core::timeline::{Entry, History, Item, Part, Retirement};
+use paseo_core::timeline::{Entry, Item, Part, Retirement};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, RwLock};
@@ -35,7 +36,7 @@ use uuid::Uuid;
 pub use self::callers::ambiguous;
 use self::live::{Live, RewindError};
 pub use self::live::{Refreshed, SwitchError};
-use crate::adapters::storage::{Listed, Moving, Storage, digest};
+use crate::adapters::storage::{Conversation, Listed, Moving, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::catalogs::{Catalogs, Known, Offered, Providers};
 use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
@@ -361,6 +362,7 @@ pub struct Page {
     pub stale: bool,
     /// The reader's place is ahead of the conversation, so this is the latest part instead.
     pub gap: bool,
+    /// None if the reader took them one by one.
     pub entries: Vec<Entry>,
     pub start_seq: Option<u64>,
     pub end_seq: Option<u64>,
@@ -374,30 +376,51 @@ pub struct Page {
 impl Page {
     /// `epoch` is the numbering that the reader's place belongs to.
     fn of(
-        history: &History,
+        history: &Conversation,
         part: Part,
         epoch: Option<&str>,
         limit: usize,
         whole_turns: bool,
         rewinds: bool,
-    ) -> Self {
+    ) -> rusqlite::Result<Self> {
+        let mut entries = vec![];
+        let page = Self::read_out(history, part, epoch, limit, whole_turns, rewinds, |entry| {
+            entries.push(entry);
+            ControlFlow::Continue(())
+        })?;
+        Ok(Self { entries, ..page })
+    }
+
+    /// The same, but gives the entries to `take` until it breaks off. The page has none.
+    fn read_out(
+        history: &Conversation,
+        part: Part,
+        epoch: Option<&str>,
+        limit: usize,
+        whole_turns: bool,
+        rewinds: bool,
+        mut take: impl FnMut(Entry) -> ControlFlow<()>,
+    ) -> rusqlite::Result<Self> {
         let stale = epoch.is_some_and(|epoch| epoch != history.epoch_for(rewinds));
         let gap = !stale && matches!(part, Part::After(seq) if seq >= history.next_seq());
         let part = if stale || gap { Part::Latest } else { part };
-        let page = history.page(part, limit, whole_turns);
-        Self {
+        let page = history.find_page(part, limit, whole_turns);
+        history.read_places(&page.entries, |some| {
+            some.into_iter().map(limited).try_for_each(&mut take)
+        })?;
+        Ok(Self {
             epoch: history.epoch_for(rewinds),
             next_seq: history.next_seq(),
             stale,
             gap,
-            entries: page.entries.into_iter().map(limited).collect(),
+            entries: vec![],
             start_seq: page.start_seq,
             end_seq: page.end_seq,
             has_older: page.has_older,
             has_newer: page.has_newer,
             retirements: page.retirements,
             segment_start: history.segment_start(),
-        }
+        })
     }
 }
 
@@ -465,7 +488,7 @@ impl Agents {
         Ok(self.storage.conversations.set_moving(&agent.id, None)?)
     }
 
-    fn watch(&self, agent: Agent, history: Option<History>) -> Arc<Live> {
+    fn watch(&self, agent: Agent, history: Option<Conversation>) -> Arc<Live> {
         let catalogs = Arc::clone(&self.catalogs);
         let (storage, updates) = (Arc::clone(&self.storage), Arc::clone(&self.updates));
         Arc::new(Live::new(agent, history, catalogs, storage, updates))
@@ -546,9 +569,9 @@ impl Agents {
         let mut agent = Agent::new(plan, session, &now());
         agent.options = provider.options(std::mem::take(&mut agent.options));
         let id = agent.id.clone();
-        let mut history = History::new(Uuid::new_v4().to_string());
         let conversations = &self.storage.conversations;
-        conversations.create(&id, &history.epoch)?;
+        let epoch = Uuid::new_v4().to_string();
+        let mut history = conversations.create(&id, &agent.provider, &epoch)?;
         if let Some(past) = past {
             let (now, rows) = (now(), past.rows.into_iter());
             let rows = rows.map(|row| (row.item, row.at.unwrap_or_else(|| now.clone())));
@@ -791,7 +814,7 @@ impl Agents {
         by: Option<Uuid>,
     ) -> Result<(), AgentError> {
         let live = self.find(id).await?;
-        if live.state.lock().await.history()?.is_from_before(message) {
+        if live.state.lock().await.history()?.is_from_before(message)? {
             return Err(SwitchError::EarlierProvider.into());
         }
         live.rewind(message, extent, by).await
@@ -870,7 +893,7 @@ impl Agents {
         let mut state = live.state.lock().await;
         Ok(Finish {
             agent: state.agent.clone(),
-            last_message: state.history()?.last_message().map(str::to_owned),
+            last_message: state.history()?.last_message()?,
             timed_out,
         })
     }
@@ -943,15 +966,37 @@ impl Agents {
     pub async fn look<T>(
         &self,
         id: &str,
-        read: impl FnOnce(&Agent, &History) -> T,
+        read: impl FnOnce(&Agent, &Conversation) -> rusqlite::Result<T>,
     ) -> Result<T, AgentError> {
         let live = self.find(id).await?;
         live.state.lock().await.look(read)
     }
 
-    /// `epoch` is the numbering that the reader's place belongs to. `rewinds` tells whether the
-    /// reader knows that a conversation can lose its end.
-    pub async fn read(
+    /// Gives a part of a conversation to `take`, entry by entry, until it breaks off. A page can be
+    /// too large to be in memory as a whole. `epoch` is the numbering that the reader's place
+    /// belongs to. `rewinds` tells whether the reader knows that a conversation can lose its end.
+    #[expect(clippy::too_many_arguments, reason = "they are one question")]
+    pub async fn read_out(
+        &self,
+        id: &str,
+        part: Part,
+        epoch: Option<&str>,
+        limit: usize,
+        whole_turns: bool,
+        rewinds: bool,
+        take: impl FnMut(Entry) -> ControlFlow<()>,
+    ) -> Result<Reading, AgentError> {
+        let live = self.find(id).await?;
+        let mut state = live.state.lock().await;
+        let agent = state.agent.clone();
+        let history = state.history()?;
+        let page = Page::read_out(history, part, epoch, limit, whole_turns, rewinds, take)?;
+        Ok(Reading { agent, page })
+    }
+
+    /// The same with all entries in the page.
+    #[cfg(test)]
+    async fn read(
         &self,
         id: &str,
         part: Part,
@@ -960,10 +1005,13 @@ impl Agents {
         whole_turns: bool,
         rewinds: bool,
     ) -> Result<Reading, AgentError> {
-        let live = self.find(id).await?;
-        let mut state = live.state.lock().await;
-        let agent = state.agent.clone();
-        let page = Page::of(state.history()?, part, epoch, limit, whole_turns, rewinds);
+        let mut entries = vec![];
+        let read = self.read_out(id, part, epoch, limit, whole_turns, rewinds, |entry| {
+            entries.push(entry);
+            ControlFlow::Continue(())
+        });
+        let Reading { agent, page } = read.await?;
+        let page = Page { entries, ..page };
         Ok(Reading { agent, page })
     }
 
@@ -1000,8 +1048,7 @@ async fn in_background<T: Send + 'static>(
 }
 
 /// A message that came in pieces can have grown too large to send.
-fn limited(entry: &Entry) -> Entry {
-    let mut entry = entry.clone();
+fn limited(mut entry: Entry) -> Entry {
     entry.item = entry.item.limited();
     entry
 }
