@@ -485,13 +485,17 @@ fn a_wide_window_leaves_from_any_page() {
     assert!(app.left.get().is_some());
 }
 
-fn type_text(driver: &mut Driver, field: &Name, text: &str) {
-    driver.click(field);
+fn select_all(driver: &mut Driver) {
     driver.press(if cfg!(target_os = "macos") {
         "cmd-a"
     } else {
         "ctrl-a"
     });
+}
+
+fn type_text(driver: &mut Driver, field: &Name, text: &str) {
+    driver.click(field);
+    select_all(driver);
     for letter in text.chars() {
         driver.press(&letter.to_string());
     }
@@ -702,4 +706,42 @@ fn the_first_setup_can_be_seen_again_once_there_is_a_host() {
     });
     driver.click(&names::SETUP_AGAIN);
     assert_eq!(asked.take(), 1);
+}
+
+#[test]
+fn a_font_with_an_open_quote_is_not_taken() {
+    let (mut driver, app) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Appearance));
+    for field in [names::INTERFACE_FONT, names::CODE_FONT] {
+        let kept = |driver: &mut Driver| {
+            driver.update(|_, cx| {
+                let settings = app.choices.read(cx).settings();
+                let font = if field == names::INTERFACE_FONT {
+                    settings.interface_font.as_str()
+                } else {
+                    settings.code_font.as_str()
+                };
+                font.to_owned()
+            })
+        };
+        driver.click(&field);
+        driver.type_text("'Fira Code', monospace");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace");
+        type_text(&mut driver, &field, "'foo");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace");
+        // The field shows what is kept: its end is typed on.
+        driver.click(&field);
+        select_all(&mut driver);
+        driver.press("right");
+        driver.type_text(", serif");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace, serif");
+        // Nothing means the font of the app.
+        type_text(&mut driver, &field, "x");
+        driver.press("backspace");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "");
+    }
 }
