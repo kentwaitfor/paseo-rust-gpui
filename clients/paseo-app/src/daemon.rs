@@ -1,5 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
+mod adding;
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::pin::Pin;
@@ -23,8 +25,7 @@ use paseo_client::upload::File;
 use paseo_hosts::{
     Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
 };
-use paseo_hosts_view::names::ADD_HOST;
-use paseo_hosts_view::{AddHost, Connect};
+use paseo_hosts_view::{AddHost, Connecting};
 use paseo_network::{Client, Delivered, Event, NewTerminal, News, Queue, Shows, Viewer};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, ClearAgentAttentionMessage,
@@ -589,6 +590,9 @@ pub(crate) fn connect(
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
+            Asked::PairingLink => daemons.update(cx, |daemons, cx| {
+                daemons.ask_for_link(window, cx);
+            }),
             Asked::OpenSettings | Asked::ToggleSettings => {}
         })
         .detach();
@@ -742,23 +746,13 @@ impl Daemons {
     /// Opens the form for a direct connection.
     fn ask_where(&self, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.new(|cx| AddHost::new(window, cx));
-        cx.subscribe_in(
-            &form,
-            window,
-            |daemons, form, Connect(target), window, cx| {
-                daemons.try_out(form, target.clone(), window, cx);
-            },
-        )
-        .detach();
-        let _ = self.shell.update(cx, |shell, cx| {
-            shell.open_sheet(ADD_HOST, form, window, cx);
-        });
+        self.open_form(form, window, cx);
     }
 
     /// Connects once. The form hears how that went.
-    fn try_out(
+    fn try_out<F: Connecting>(
         &self,
-        form: &Entity<AddHost>,
+        form: &Entity<F>,
         target: Target,
         window: &Window,
         cx: &mut Context<Self>,

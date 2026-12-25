@@ -11,7 +11,7 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::scroller;
-use paseo_ui::shell::{Explorer, ExplorerMoved, Screen, Shell, covered_end_of_list};
+use paseo_ui::shell::{Asked, Explorer, ExplorerMoved, Screen, Shell, covered_end_of_list};
 use paseo_ui::theme::{ActiveTheme, Preference, Scheme, ThemeName, prefer};
 use paseo_ui::window_buttons::WindowButtons;
 
@@ -658,6 +658,40 @@ fn without_a_daemon_there_are_the_ways_to_connect() {
         &mut short,
         &[(names::WELCOME_DIRECT, [90., 209., 420., 52.])],
     );
+}
+
+#[test]
+fn the_welcome_asks_for_the_way_that_was_pressed() {
+    let mut welcomed = None;
+    let mut driver = Driver::open(DESKTOP, Preference::Auto, |window, cx| {
+        welcomed = Some(cx.entity());
+        let mut shell = Shell::new(window, cx);
+        shell.welcome(cx);
+        shell
+    });
+    let asked = Rc::new(RefCell::new(vec![]));
+    let heard = asked.clone();
+    let shell = welcomed.unwrap();
+    driver.update(|_, cx| {
+        cx.subscribe(&shell, move |_, what: &Asked, _| {
+            heard.borrow_mut().push(*what);
+        })
+        .detach();
+    });
+    for name in [
+        names::WELCOME_PASTE,
+        names::WELCOME_SSH,
+        names::WELCOME_DIRECT,
+        names::WELCOME_SETTINGS,
+    ] {
+        driver.click(&name);
+    }
+    let expected = [
+        Asked::PairingLink,
+        Asked::DirectConnection,
+        Asked::OpenSettings,
+    ];
+    assert_eq!(*asked.borrow(), expected);
 }
 
 #[test]

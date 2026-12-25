@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Bounds, ClipboardItem, Entity, Pixels, Size, point, px, size};
 use paseo_hosts::{Refusal, Target};
-use paseo_hosts_view::{AddHost, Connect, names};
+use paseo_hosts_view::{AddHost, Connect, Connecting, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SHEET_CLOSE};
 use paseo_ui::shell::Shell;
