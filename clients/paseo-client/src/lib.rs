@@ -10,6 +10,7 @@ pub mod chat;
 pub mod chats;
 pub mod connection;
 pub mod directory;
+pub mod files;
 pub mod frames;
 pub mod hello;
 mod liveness;

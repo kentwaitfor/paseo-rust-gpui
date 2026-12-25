@@ -12,6 +12,7 @@ use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
+use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
@@ -81,6 +82,7 @@ enum Order {
     Close,
     Ask(Question, Answered),
     Upload(File, Answered),
+    ReadFile(ReadFile, oneshot::Sender<Result<Read, Failure>>),
     Tell(
         Box<SessionInboundMessage>,
         oneshot::Sender<Result<(), Failure>>,
@@ -367,6 +369,17 @@ impl Client {
                 Err(refused::<FileUploadRequest>(error))
             }
         }
+    }
+
+    /// Reads a file of a workspace.
+    pub async fn read_file(&self, wanted: ReadFile) -> Result<Read, Failure> {
+        self.order(|read| Order::ReadFile(wanted, read)).await
+    }
+
+    /// What is in a folder of a workspace.
+    pub async fn list_folder(&self, workspace: &str, path: &str) -> Result<Folder, Failure> {
+        let answer = self.ask(files::list(workspace, path)).await?;
+        files::listed(&answer.payload)
     }
 
     fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
@@ -717,6 +730,7 @@ struct Driver<N: Network> {
     status: watch::Sender<Status>,
     connecting: Vec<oneshot::Sender<Result<(), Failure>>>,
     asked: HashMap<QuestionId, Answered>,
+    reading: HashMap<QuestionId, oneshot::Sender<Result<Read, Failure>>>,
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
@@ -757,6 +771,7 @@ impl<N: Network> Driver<N> {
             status,
             connecting: vec![],
             asked: HashMap::new(),
+            reading: HashMap::new(),
             measuring: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
@@ -860,6 +875,10 @@ impl<N: Network> Driver<N> {
             Order::Ask(question, answered) => {
                 let id = self.connection.ask(now, question);
                 self.asked.insert(id, answered);
+            }
+            Order::ReadFile(wanted, read) => {
+                let id = self.connection.read_file(now, wanted);
+                self.reading.insert(id, read);
             }
             Order::Upload(file, answered) => {
                 let id = self.connection.upload(now, &file);
@@ -981,6 +1000,11 @@ impl<N: Network> Driver<N> {
                 Effect::Answer(id, answer) => {
                     if let Some(answered) = self.asked.remove(&id) {
                         let _ = answered.send(answer);
+                    }
+                }
+                Effect::File(id, file) => {
+                    if let Some(read) = self.reading.remove(&id) {
+                        let _ = read.send(file);
                     }
                 }
                 Effect::Measured(id, took) => {
