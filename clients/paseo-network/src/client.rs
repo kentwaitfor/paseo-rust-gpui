@@ -28,7 +28,7 @@ use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
     AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, MutableDaemonConfig,
     MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalResponsePayload, UploadedFileAttachment,
+    SubscribeTerminalResponsePayload, UploadedFileAttachment, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -424,6 +424,10 @@ impl Client {
             id: Some(id),
             client: self.clone(),
         }
+    }
+
+    pub(crate) fn accept_project(&self, said: WorkspaceProjectDescriptorPayload) {
+        self.with_directory(move |directory| directory.accept_project(said));
     }
 
     pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {

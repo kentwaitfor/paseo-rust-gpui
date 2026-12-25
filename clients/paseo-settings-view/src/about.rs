@@ -4,7 +4,7 @@
 
 use gpui::prelude::*;
 use gpui::{Context, Div, WeakEntity, Window, div};
-use paseo_ui::card::{Density, Detail, Room, detail_row, line, row, rows, section};
+use paseo_ui::card::{Density, Detail, Room, detail_row, line, round, row, rows, section};
 use paseo_ui::control::Press;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
@@ -91,7 +91,10 @@ impl About {
             theme,
             window,
         );
-        let own = [version.into_any_element(), news.into_any_element()];
+        let own = [
+            version.into_any_element(),
+            round(news, (false, true)).into_any_element(),
+        ];
         section("About", rows(own, theme), theme, window)
     }
 

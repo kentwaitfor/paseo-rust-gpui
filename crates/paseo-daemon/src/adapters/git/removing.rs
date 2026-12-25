@@ -162,11 +162,15 @@ async fn commit(root: &str) -> Option<String> {
     git(root, &["rev-parse", "--verify", "HEAD^{commit}"]).await
 }
 
+/// The branch of a checkout, also if it has no commit yet.
+pub async fn shown_branch(root: &str) -> Option<String> {
+    let branch = git(root, &["branch", "--show-current"]).await;
+    branch.filter(|branch| !branch.is_empty())
+}
+
 /// The branch of a worktree, or else the name of its folder.
 pub async fn branch_or_folder(root: &str) -> String {
-    let branch = git(root, &["branch", "--show-current"]).await;
-    let branch = branch.filter(|branch| !branch.is_empty());
-    branch.unwrap_or_else(|| {
+    shown_branch(root).await.unwrap_or_else(|| {
         let name = Path::new(root).file_name().unwrap_or_default();
         name.to_string_lossy().into_owned()
     })

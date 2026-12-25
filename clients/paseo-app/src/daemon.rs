@@ -42,7 +42,9 @@ use paseo_settings_view::{Host, HostChange, Known, Problem, Reach, SettingsScree
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
+use paseo_workspaces::adding;
 
+use crate::host_config::settings as host_settings;
 use crate::hosts::Hosts;
 use crate::project_config::{Remote, projects};
 use crate::say;
@@ -104,8 +106,8 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 }
 
 /// The daemon as the screens see it.
-struct Connected {
-    client: Client,
+pub(crate) struct Connected {
+    pub(crate) client: Client,
     viewer: Viewer,
     cx: AsyncWindowContext,
     /// They come right after this.
@@ -178,7 +180,7 @@ impl Connected {
 }
 
 /// The screens and the task that follows the queue both need the same one.
-struct Shared(Rc<Connected>);
+pub(crate) struct Shared(Rc<Connected>);
 
 impl std::ops::Deref for Shared {
     type Target = Connected;
@@ -466,18 +468,26 @@ fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Opt
     })
 }
 
+/// Whether the app can look at the daemon's folders by itself.
+fn is_near(connection: &Direct) -> bool {
+    let is_desktop = cfg!(not(any(target_family = "wasm", target_os = "ios")));
+    is_desktop && connection.endpoint.is_loopback()
+}
+
 /// The time zone is asked for each time, because people travel.
 fn now(_: &App) -> Zoned {
     Zoned::now()
 }
 
-fn told(client: &Client, directory: directory::Shown) -> Told {
+/// `is_near` if the daemon is on this machine.
+fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
     let status = client.status();
     let server = status.server.as_ref();
     let can = |feature| server.is_some_and(|server| server.can(feature));
     Told {
         host: server.map(|server| server.server_id.clone()),
         is_connected: status.state == State::Connected,
+        name: server.and_then(|server| server.hostname.clone()),
         has_times: can("workspaceSortTimes"),
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
@@ -488,6 +498,13 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
             owns_sizes: can("terminal-size-ownership"),
             owns_colors: can("terminal-palette-ownership"),
         },
+        projects: adding::Abilities {
+            adds: can("projectAdd") && can("stableProjectIdentity"),
+            browses: is_near,
+            clones: can("projectGithubClone"),
+            searches_repositories: can("workspaceGithubRepositorySearch"),
+            creates_folders: can("projectCreateDirectory"),
+        },
         directory,
     }
 }
@@ -497,6 +514,7 @@ fn told(client: &Client, directory: directory::Shown) -> Told {
 fn show_screens(
     shell: &Entity<Shell>,
     client: &Client,
+    is_near: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> [Task<()>; 3] {
@@ -519,7 +537,7 @@ fn show_screens(
     let mut directory = client.directory();
     let directories = window.spawn(cx, async move |cx| {
         while let Some(shown) = directory.changed().await {
-            let told = told(&own, shown);
+            let told = told(&own, is_near, shown);
             // There may be no window any more.
             let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
         }
@@ -532,7 +550,7 @@ fn show_screens(
         let mut has_changed = true;
         loop {
             if has_changed {
-                let told = told(&own, directory.shown());
+                let told = told(&own, is_near, directory.shown());
                 let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
             }
             let Some(news) = news.recv().await else {
@@ -589,8 +607,8 @@ pub(crate) struct Daemons {
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 3])>,
-    /// Whose projects the settings show, and what follows them.
-    projects: Option<(LinkId, Task<()>)>,
+    /// Whose projects and own settings the settings show, and what follows them.
+    pages: Option<(LinkId, [Task<()>; 2])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -616,7 +634,11 @@ pub(crate) fn connect(
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
-            Asked::OpenSettings | Asked::ToggleSettings | Asked::Diagnostics => {}
+            // The screens, the settings or the menu for help hear it.
+            Asked::AddProject
+            | Asked::OpenSettings
+            | Asked::ToggleSettings
+            | Asked::Diagnostics => {}
         })
         .detach();
     own
@@ -650,7 +672,7 @@ impl Daemons {
             links: BTreeMap::new(),
             next: LinkId(0),
             shown: None,
-            projects: None,
+            pages: None,
             last: None,
         };
         let last = paseo_screens::last_host(&**storage);
@@ -781,16 +803,45 @@ impl Daemons {
         });
         // The menu for help shows them too.
         cx.notify();
-        let followed = self.projects.as_ref().map(|(id, _)| *id);
+        let followed = self.pages.as_ref().map(|(id, _)| *id);
         if followed != of.as_ref().map(|(id, ..)| *id) {
-            self.projects = of.map(|(id, client, server, name)| {
-                (id, self.follow_projects(client, server, name, cx))
+            self.pages = of.map(|(id, client, server, name)| {
+                let config = self.follow_config(client.clone(), cx);
+                let projects = self.follow_projects(client, server, name, cx);
+                (id, [config, projects])
             });
-            if self.projects.is_none() {
-                self.settings
-                    .update(cx, |settings, cx| settings.set_project_store(None, cx));
+            if self.pages.is_none() {
+                self.settings.update(cx, |settings, cx| {
+                    settings.set_host_store(None, cx);
+                    settings.set_project_store(None, cx);
+                });
             }
         }
+    }
+
+    /// Shows the daemon's own settings, as long as the task is kept.
+    fn follow_config(&self, client: Client, cx: &mut Context<Self>) -> Task<()> {
+        let mut config = client.daemon_config();
+        let store = Rc::new(Remote(client.clone()));
+        self.settings.update(cx, |settings, cx| {
+            settings.set_host_store(Some(store), cx);
+        });
+        let settings = self.settings.downgrade();
+        cx.spawn(async move |_, cx| {
+            let mut next = Some(config.shown());
+            while let Some(shown) = next {
+                if let Some(config) = shown.config {
+                    let own = host_settings(&config, client.status().server.as_deref());
+                    let told = settings.update(cx, |settings, cx| {
+                        settings.set_host_settings(own, cx);
+                    });
+                    if told.is_err() {
+                        break;
+                    }
+                }
+                next = config.changed().await;
+            }
+        })
     }
 
     /// Shows the projects of this daemon in the settings, as long as the task is kept.
@@ -946,7 +997,10 @@ impl Daemons {
         let (Some(link), Some(shell)) = (self.links.get(&id), self.shell.upgrade()) else {
             return;
         };
-        self.shown = Some((id, show_screens(&shell, &link.client, window, cx)));
+        self.shown = Some((
+            id,
+            show_screens(&shell, &link.client, is_near(&link.connection), window, cx),
+        ));
         if !self.waits_for_setup(id, cx) {
             shell.update(cx, |shell, cx| shell.start(cx));
         }
@@ -1128,6 +1182,7 @@ fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
         machine: known.appearance().machine_or(machine(&status)),
         reach: reach_of(&status.state),
         has_mcp_server: server.is_some_and(|server| server.can("mcpServer")),
+        has_skills: server.is_some_and(|server| server.can("skillManagement")),
     }
 }
 

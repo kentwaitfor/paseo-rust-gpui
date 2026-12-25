@@ -13,6 +13,7 @@ use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
+use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
 use crate::theme::{Theme, icon, radius};
 
@@ -344,9 +345,16 @@ fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, them
             shortcut: key.map(Shortcut::same),
             ..Tooltip::new(label, Side::Top)
         };
-        let is_settings = name == names::SIDEBAR_SETTINGS;
+        let press: Option<Press> = if name == names::SIDEBAR_ADD_PROJECT {
+            Some(Box::new(|_, window, cx| {
+                window.dispatch_action(Box::new(AddProject), cx);
+            }))
+        } else if name == names::SIDEBAR_SETTINGS {
+            settings.take()
+        } else {
+            None
+        };
         let button = icon_button((name, label), icon, color, Place::Footer, sizing, theme);
-        let press = is_settings.then(|| settings.take()).flatten();
         let button = button.tooltip(tooltip);
         match press {
             Some(press) => button.on_click(press).into_any_element(),

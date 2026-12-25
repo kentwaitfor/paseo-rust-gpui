@@ -4071,6 +4071,7 @@ dependencies = [
  "paseo-client",
  "paseo-protocol",
  "paseo-search",
+ "serde",
  "serde_json",
 ]
 
@@ -4329,6 +4330,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]

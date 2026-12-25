@@ -49,7 +49,10 @@ pub(crate) fn follow(
     window
         .subscribe(shell, cx, move |shell, asked, window, cx| match asked {
             Asked::Diagnostics => open_report(&shell, &daemons, window, cx),
-            Asked::DirectConnection | Asked::OpenSettings | Asked::ToggleSettings => {}
+            Asked::AddProject
+            | Asked::DirectConnection
+            | Asked::OpenSettings
+            | Asked::ToggleSettings => {}
         })
         .detach();
 }
@@ -68,9 +71,11 @@ fn hear(
                     open_report(&shell, &daemons, window, cx);
                 }
             }
-            // There is nothing yet that could open.
-            Wish::Shortcuts | Wish::Usage | Wish::Archived | Wish::Schedules | Wish::AddProject => {
+            Wish::AddProject => {
+                let _ = shell.update(cx, |_, cx| cx.emit(Asked::AddProject));
             }
+            // There is nothing yet that could open.
+            Wish::Shortcuts | Wish::Usage | Wish::Archived | Wish::Schedules => {}
         })
         .detach();
 }

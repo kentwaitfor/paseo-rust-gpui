@@ -21,7 +21,7 @@ use crate::{names, steps};
 pub enum SetupEvent {
     /// To be shown in a sheet with the name [`names::SETUP`].
     Opened,
-    /// The user wants to choose a folder. The sheet has to come back after that.
+    /// The user wants to add a project, in a sheet over this one.
     AddProject,
     /// Agents should get Paseo's tools, or not. [`FirstSetup::applied`] hears how that went.
     UseTools { is_on: bool, visit: Visit },
@@ -242,7 +242,10 @@ fn is_compact(window: &Window) -> bool {
 impl Filling for FirstSetup {
     const COVERS: [f32; 2] = [0.92, 0.92];
     const WIDTH: Pixels = px(880.);
-    const BARE: Option<Pixels> = Some(px(640.));
+    const HEIGHT: Option<Pixels> = Some(px(640.));
+    const IS_BARE: bool = true;
+    /// Behind the one that adds a project.
+    const STAYS_BEHIND: bool = true;
 
     fn title(&self) -> SharedString {
         "Paseo".into()

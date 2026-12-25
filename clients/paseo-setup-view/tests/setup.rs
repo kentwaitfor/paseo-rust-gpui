@@ -6,13 +6,17 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Entity, Pixels, Size, point, px, size};
+use gpui::{
+    Bounds, Entity, EventEmitter, Pixels, SharedString, Size, Window, div, point, px, size,
+};
 use paseo_settings::{Device, ThemeChoice};
 use paseo_settings_view::Choices;
 use paseo_setup::{Host, Step};
 use paseo_setup_view::{FirstSetup, SetupEvent, names};
 use paseo_ui::driver::Driver;
+use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, SHEET_CLOSE};
+use paseo_ui::sheet::{Done, Filling};
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Memory;
 use paseo_ui::theme::Preference;
@@ -21,8 +25,26 @@ use paseo_ui::window_buttons::WindowButtons;
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
 const DESKTOP: Size<Pixels> = size(px(1200.), px(800.));
 
+const OTHER: Name = Name::new("other");
+
+/// In place of the sheet that adds a project.
+struct Other;
+
+impl EventEmitter<Done> for Other {}
+
+impl Filling for Other {
+    fn title(&self) -> SharedString {
+        "Other".into()
+    }
+
+    fn body(&mut self, _: Sizing, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 struct Try {
     driver: Driver,
+    shell: Entity<Shell>,
     setup: Entity<FirstSetup>,
     choices: Entity<Choices>,
     heard: Rc<RefCell<Vec<SetupEvent>>>,
@@ -43,13 +65,13 @@ impl Try {
         });
         let (shell, setup, choices) = made.expect("it was made");
         let heard = Rc::new(RefCell::new(vec![]));
-        let events = heard.clone();
+        let (events, own) = (heard.clone(), shell.clone());
         driver.update(|window, cx| {
             window
                 .subscribe(&setup, cx, move |setup, event, window, cx| {
                     events.borrow_mut().push(*event);
                     if *event == SetupEvent::Opened {
-                        shell.update(cx, |shell, cx| {
+                        own.update(cx, |shell, cx| {
                             shell.open_sheet(names::SETUP, setup, window, cx);
                         });
                     }
@@ -58,6 +80,7 @@ impl Try {
         });
         let mut this = Self {
             driver,
+            shell,
             setup,
             choices,
             heard,
@@ -179,6 +202,35 @@ fn the_user_goes_through_the_steps_and_back() {
     assert!(setup.has(&names::TOOLS));
     assert!(!setup.has(&names::SKIP));
     assert!(setup.take_heard().is_empty());
+}
+
+#[test]
+fn it_waits_behind_the_sheet_that_adds_a_project() {
+    for window in [DESKTOP, PHONE] {
+        let mut setup = Try::open(window);
+        setup.click(&names::CONTINUE);
+        setup.click(&names::ADD_PROJECT);
+        let shell = setup.shell.clone();
+        setup.driver.update(|window, cx| {
+            let other = cx.new(|_| Other);
+            shell.update(cx, |shell, cx| shell.open_sheet(OTHER, other, window, cx));
+        });
+        setup.settle();
+        assert!(setup.has(&OTHER));
+        assert!(setup.has(&names::ADD_PROJECT), "it can be seen behind it");
+        setup.update(|setup, cx| setup.set_projects(vec!["/work/app".into()], cx));
+        setup.driver.press("escape");
+        for _ in 0..5 {
+            setup.settle();
+        }
+        assert!(!setup.has(&OTHER));
+        // It is on the same step, and can be used again.
+        assert_eq!(setup.take_heard(), [SetupEvent::AddProject]);
+        setup.click(&names::BACK);
+        assert!(!setup.has(&names::ADD_PROJECT));
+        setup.driver.press("escape");
+        assert_eq!(setup.take_heard(), [SetupEvent::Completed]);
+    }
 }
 
 #[test]

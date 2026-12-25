@@ -37,6 +37,11 @@ impl Endpoint {
         })
     }
 
+    /// Whether it leads to this machine itself.
+    pub fn is_loopback(&self) -> bool {
+        self.clone().with_loopback_named().host == "localhost"
+    }
+
     pub(crate) fn host(&self) -> &str {
         &self.host
     }

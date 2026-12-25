@@ -47,6 +47,7 @@ actions!(
         ToggleSidebar,
         ToggleExplorer,
         ToggleSidebars,
+        AddProject,
         ToggleSettings,
         FocusNext,
         FocusPrevious
@@ -74,6 +75,11 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
         KeyBinding::new(sidebar, ToggleSidebar, None),
         KeyBinding::new(explorer, ToggleExplorer, None),
         KeyBinding::new("ctrl-`", ToggleExplorer, None),
+        match keyboard {
+            Keyboard::Mac => KeyBinding::new("cmd-o", AddProject, None),
+            // In a terminal it belongs to the program.
+            Keyboard::Other => KeyBinding::new("ctrl-o", AddProject, Some("!Terminal")),
+        },
         KeyBinding::new(both, ToggleSidebars, None),
     ]);
     cx.bind_keys([
@@ -124,7 +130,8 @@ pub struct Shell {
     front: Option<AnyView>,
     workspaces: Option<AnyView>,
     explorer: Option<Explorer>,
-    sheet: Option<OpenSheet>,
+    /// From the one behind all others to the one in front.
+    sheets: Vec<OpenSheet>,
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
@@ -155,6 +162,7 @@ pub struct Shell {
 struct OpenSheet {
     view: AnyView,
     focus: FocusHandle,
+    stays_behind: bool,
     _gone: Subscription,
 }
 
@@ -163,6 +171,7 @@ struct OpenSheet {
 pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
+    AddProject,
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
@@ -222,7 +231,7 @@ impl Shell {
             front: None,
             workspaces: None,
             explorer: None,
-            sheet: None,
+            sheets: vec![],
             toasts: Toasts::of(cx),
             has_tabs: false,
             has_usage: true,
@@ -259,7 +268,7 @@ impl Shell {
                 }),
                 // Otherwise no key would reach the shell after a pressed button went away.
                 cx.on_focus_lost(window, |shell, window, cx| {
-                    let sheet = shell.sheet.as_ref().map(|sheet| &sheet.focus);
+                    let sheet = shell.sheets.last().map(|sheet| &sheet.focus);
                     window.focus(sheet.unwrap_or(&shell.focus), cx);
                 }),
             ],
@@ -361,12 +370,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let sheet = cx.new(|cx| Form::new(name, filling, window, cx));
-        self.sheet = Some(OpenSheet {
+        self.sheets.pop_if(|sheet| !sheet.stays_behind);
+        self.sheets.push(OpenSheet {
             focus: sheet.read(cx).focus().clone(),
-            _gone: cx.subscribe(&sheet, |shell, _, Gone, cx| {
-                shell.sheet = None;
+            _gone: cx.subscribe(&sheet, |shell, sheet, Gone, cx| {
+                let id = sheet.entity_id();
+                shell.sheets.retain(|sheet| sheet.view.entity_id() != id);
                 cx.notify();
             }),
+            stays_behind: F::STAYS_BEHIND,
             view: sheet.into(),
         });
         // A finger that holds the sidebar has something else below it now.
@@ -1045,6 +1057,20 @@ impl Shell {
     }
 }
 
+/// The header that the main area of this window has room for.
+pub fn header_in(window: &Window, cx: &App) -> Header {
+    match window.root::<Shell>().flatten() {
+        Some(shell) => {
+            arrange(&viewport(window), &shell.read(cx).intent)
+                .center
+                .header
+        }
+        // A screen that stands alone, as in a test of only this screen.
+        None if viewport(window).is_compact() => Header::Compact,
+        None => Header::Full,
+    }
+}
+
 /// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
 /// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
 /// it.
@@ -1120,6 +1146,8 @@ impl Render for Shell {
         let has_grips = drawn && !window.is_maximized();
         let theme = cx.theme();
         let root = div()
+            // A shortcut that leaves out the terminal needs some context to be heard in.
+            .key_context("Shell")
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -1128,7 +1156,7 @@ impl Render for Shell {
             .font_family(font::interface(cx))
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
-        let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());
+        let sheets: Vec<_> = self.sheets.iter().map(|sheet| sheet.view.clone()).collect();
         let toasts =
             toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
@@ -1156,7 +1184,7 @@ impl Render for Shell {
                     cx.emit(Asked::ToggleSettings);
                 }))
                 .child(front)
-                .children(sheet)
+                .children(sheets)
                 .child(toasts)
                 .children(window_buttons)
                 .children(grips)
@@ -1164,7 +1192,8 @@ impl Render for Shell {
         }
         let docked = layout.sidebar.region.placement == Placement::Docked;
         // A finger on a sheet moves that.
-        let can_swipe = self.sheet.is_none() && layout.sidebar.region.placement == Placement::Over;
+        let can_swipe =
+            self.sheets.is_empty() && layout.sidebar.region.placement == Placement::Over;
         let covering = !docked && self.slide.how_far(Overlay::Sidebar) > 0.;
         let explorer = self.covering_explorer(&layout, buttons, cx);
         let corner_toggle = Self::keeps_toggle_at_corner(&layout, buttons)
@@ -1179,6 +1208,7 @@ impl Render for Shell {
         .on_action(cx.listener(|shell, _: &ToggleSidebars, window, cx| {
             shell.toggle_sidebars(window, cx);
         }))
+        .on_action(cx.listener(|_, _: &AddProject, _, cx| cx.emit(Asked::AddProject)))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
         .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| cx.emit(Asked::ToggleSettings)))
@@ -1226,7 +1256,7 @@ impl Render for Shell {
             root.cursor(CursorStyle::ResizeColumn)
                 .child(Self::follow_pointer(cx))
         })
-        .children(sheet)
+        .children(sheets)
         .child(toasts)
         .children(window_buttons)
         .children(grips)
