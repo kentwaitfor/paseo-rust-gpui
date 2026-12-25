@@ -223,6 +223,7 @@ impl Driver {
             label: text("label"),
             value: text("value"),
             is_selected: node["aria"]["selected"] == true,
+            is_on: text("toggled").map(|state| state == "True"),
         })
     }
 
@@ -285,6 +286,8 @@ pub struct Heard {
     pub label: Option<String>,
     pub value: Option<String>,
     pub is_selected: bool,
+    /// Of what can be on or off.
+    pub is_on: Option<bool>,
 }
 
 /// Something done with the mouse before a picture is taken.
