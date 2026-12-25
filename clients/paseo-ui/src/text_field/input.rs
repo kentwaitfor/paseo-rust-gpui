@@ -60,7 +60,7 @@ impl EntityInputHandler for TextField {
             return;
         }
         if let Some(text) = item.text() {
-            let text = self.fitting(&text);
+            let text = self.with_room(None, &text);
             self.edited.put(None, &text);
             self.changed(window, cx);
         }
@@ -89,7 +89,7 @@ impl EntityInputHandler for TextField {
             return;
         }
         let range = range.map(|range| utf16::range_to(self.edited.text(), &range));
-        let text = self.fitting(text);
+        let text = self.with_room(range.as_ref(), text);
         self.edited.type_text(range, &text);
         self.changed(window, cx);
     }
@@ -106,7 +106,7 @@ impl EntityInputHandler for TextField {
             return;
         }
         let range = range.map(|range| utf16::range_to(self.edited.text(), &range));
-        let text = self.fitting(text);
+        let text = self.with_room(range.as_ref(), text);
         let selected = selected.map(|selected| utf16::range_to(&text, &selected));
         self.edited.compose(range, &text, selected);
         self.changed(window, cx);

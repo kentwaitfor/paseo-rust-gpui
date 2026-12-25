@@ -13,6 +13,7 @@ use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
+use paseo_client::creation::{Boundary, NewAgent, made_at_once};
 use paseo_client::directory::{self, ArchiveWish, Intent, Placement, Progress, Wanted, WishNews};
 use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
@@ -27,9 +28,9 @@ use paseo_network::{
     Subscription, Synced, Watched, WorkspaceTerminals,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, FetchWorkspacesRequestMessage,
-    OpenProjectRequest, SendAgentMessageRequest, SessionOutboundMessage, SubscribeTerminalRequest,
-    WSClientType, WorkspaceUpdateMessagePayload,
+    ActiveTurnBehavior, AgentStatus, ArchiveWorkspaceRequest, CreateAgentRequestMessage,
+    FetchWorkspacesRequestMessage, OpenProjectRequest, SendAgentMessageRequest,
+    SessionOutboundMessage, SubscribeTerminalRequest, WSClientType, WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
@@ -39,8 +40,11 @@ use paseo_terminal::session::{self, Abilities, Order, Session};
 use paseo_terminal::size::Size;
 use paseo_terminal::stream::Event as Screen;
 use serde_json::json;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::watch;
 
 const PATIENCE: Duration = Duration::from_secs(40);
 
@@ -1304,6 +1308,226 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     lists(&mut terminals, |list| names(list).contains(&"new")).await;
 
     drop((terminals, client, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+/// A connection to the daemon that breaks when the test wants it.
+struct Line {
+    address: String,
+    breaks: watch::Sender<Option<Breaks>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Breaks {
+    /// Before the next word of the client arrives.
+    BeforeRequest,
+    /// Before the next word of the daemon arrives, so it has done what it was asked.
+    BeforeAnswer,
+}
+
+impl Line {
+    async fn to(daemon: &Daemon) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let target = daemon.address.split('/').nth(2).unwrap().to_owned();
+        let address = daemon
+            .address
+            .replace(&target, &format!("127.0.0.1:{port}"));
+        let (breaks, _) = watch::channel(None);
+        let shared = breaks.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let daemon = TcpStream::connect(&target).await.unwrap();
+                tokio::spawn(carry(client, daemon, shared.clone()));
+            }
+        });
+        Self { address, breaks }
+    }
+
+    fn break_once(&self, when: Breaks) {
+        self.breaks.send_replace(Some(when));
+    }
+
+    fn is_broken(&self) -> bool {
+        self.breaks.borrow().is_none()
+    }
+}
+
+async fn carry(client: TcpStream, daemon: TcpStream, breaks: watch::Sender<Option<Breaks>>) {
+    let (from_client, to_client) = client.into_split();
+    let (from_daemon, to_daemon) = daemon.into_split();
+    // The end of one drops both, which ends the connection on both sides.
+    tokio::select! {
+        () = carry_until(from_client, to_daemon, Breaks::BeforeRequest, &breaks) => {}
+        () = carry_until(from_daemon, to_client, Breaks::BeforeAnswer, &breaks) => {}
+    }
+}
+
+async fn carry_until(
+    mut from: OwnedReadHalf,
+    mut to: OwnedWriteHalf,
+    end: Breaks,
+    breaks: &watch::Sender<Option<Breaks>>,
+) {
+    let mut bytes = vec![0; 65536];
+    while let Ok(count @ 1..) = from.read(&mut bytes).await {
+        let ends = breaks.send_if_modified(|breaks| {
+            let ends = *breaks == Some(end);
+            if ends {
+                *breaks = None;
+            }
+            ends
+        });
+        if ends || to.write_all(&bytes[..count]).await.is_err() {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn an_agent_starts_once_whatever_happens() {
+    let daemon = Daemon::start(None).await;
+    let line = Line::to(&daemon).await;
+    let watcher = daemon.client("watcher", None);
+    let mut directory = watcher.directory();
+    watcher.connect().await.unwrap();
+    let mut settings = daemon.settings("starter", None);
+    settings.address = line.address.parse().unwrap();
+    let client = Client::start_with(settings);
+    let mut chats = client.chats();
+    let viewer = client.viewer();
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-start-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let new = |id: &str, workspace: &str, text: &str| NewAgent {
+        draft: id.into(),
+        workspace: workspace.into(),
+        folder: folder.to_str().unwrap().into(),
+        provider: "echo".into(),
+        prompt: draft(text),
+        ..NewAgent::default()
+    };
+    let workspace = open_project(&client, &folder).await;
+    let start = async |new: NewAgent| {
+        let started = tokio::time::timeout(PATIENCE, client.start_agent(new)).await;
+        started.expect("an answer")
+    };
+
+    // Its prompt shows before the daemon tells of it, and once afterwards.
+    let first = start(new("draft_1", &workspace, "one")).await.unwrap();
+    let shown = chats.shown();
+    let open = shown.get(&first.id).unwrap().open.clone().unwrap();
+    assert_eq!(said(&open), [('>', "one".to_owned())]);
+    viewer.show([first.id.clone()]);
+    tells(&mut chats, &first.id, &["one"]).await;
+
+    // Twice the same is one agent. Anything else is another one.
+    let same = start(new("draft_1", &workspace, "one")).await.unwrap();
+    assert_eq!(same.id, first.id);
+    let other = start(new("draft_1", &workspace, "other")).await.unwrap();
+    assert_ne!(other.id, first.id);
+    let both = tokio::join!(
+        start(new("draft_2", &workspace, "both")),
+        start(new("draft_2", &workspace, "both")),
+    );
+    assert_eq!(both.0.unwrap().id, both.1.unwrap().id);
+
+    let mut agents = 3;
+    for breaks in [Breaks::BeforeRequest, Breaks::BeforeAnswer] {
+        line.break_once(breaks);
+        let id = format!("draft_{breaks:?}");
+        let agent = start(new(&id, &workspace, "again")).await.unwrap();
+        assert!(line.is_broken(), "{breaks:?}");
+        viewer.show([agent.id.clone()]);
+        tells(&mut chats, &agent.id, &["again"]).await;
+        agents += 1;
+        looks(&mut directory, |shown| {
+            shown.agents.iter().count() == agents
+        })
+        .await;
+    }
+
+    let mut unknown = new("draft_3", &workspace, "one");
+    unknown.provider = "nobody".into();
+    let refused = start(unknown).await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { .. })),
+        "{refused:?}"
+    );
+
+    // What clients say to daemons before 0.8.
+    let old = json!({
+        "type": "create_agent_request", "requestId": "", "workspaceId": workspace,
+        "config": { "provider": "echo", "cwd": folder },
+    });
+    let mut old: CreateAgentRequestMessage = serde_json::from_value(old).unwrap();
+    let answer = client.ask(old.clone()).await.unwrap();
+    assert_eq!(made_at_once(&answer).unwrap().provider, "echo");
+    old.config.provider = "nobody".into();
+    let answer = client.ask(old).await.unwrap();
+    let refused = made_at_once(&answer);
+    assert!(
+        matches!(refused, Err(Failure::Refused { .. })),
+        "{refused:?}"
+    );
+    agents += 1;
+    looks(&mut directory, |shown| {
+        shown.agents.iter().count() == agents
+    })
+    .await;
+
+    drop((client, watcher));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_fork_knows_the_chat_up_to_a_row() {
+    let daemon = Daemon::start(None).await;
+    let client = daemon.client("writer", None);
+    let mut chats = client.chats();
+    let viewer = client.viewer();
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-fork-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let new = NewAgent {
+        draft: "draft_1".into(),
+        workspace: open_project(&client, &folder).await,
+        folder: folder.to_str().unwrap().into(),
+        provider: "echo".into(),
+        prompt: draft("one"),
+        ..NewAgent::default()
+    };
+    let agent = client.start_agent(new).await.unwrap().id;
+    viewer.show([agent.clone()]);
+    tells(&mut chats, &agent, &["one"]).await;
+    let shown = chats.shown();
+    let open = shown.get(&agent).unwrap().open.clone().unwrap();
+    let rows = open.chat.rows.settled.iter().chain(&open.chat.rows.live);
+    let mut replies = rows.filter(|row| matches!(row.content, Content::Reply(_)));
+    let reply = replies.next_back().unwrap().position.clone().unwrap();
+    prompt(&client, &agent, "two").await;
+    tells(&mut chats, &agent, &["one", "two"]).await;
+
+    let up_to = client.fork_context(&agent, Boundary::Row(reply)).await;
+    let up_to = up_to.unwrap();
+    assert!(up_to.attachment.text.contains("echo: one"), "{up_to:?}");
+    assert!(!up_to.attachment.text.contains("two"), "{up_to:?}");
+    let all = client.fork_context(&agent, Boundary::Now).await.unwrap();
+    assert!(all.attachment.text.contains("echo: two"), "{all:?}");
+    assert!(all.count > up_to.count);
+    let missing = client.fork_context("nobody", Boundary::Now).await;
+    assert!(
+        matches!(missing, Err(Failure::Refused { .. })),
+        "{missing:?}"
+    );
+
+    drop(client);
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
