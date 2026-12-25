@@ -15,7 +15,6 @@ mod notes;
 mod opened;
 mod row;
 mod scroll;
-mod scrollbar;
 mod shimmer;
 mod tasks;
 mod text;

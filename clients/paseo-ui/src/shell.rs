@@ -698,7 +698,6 @@ impl Shell {
             .flex()
             .items_center()
             .gap_2()
-            .border_b_1()
             .children(toggle)
             .children(
                 self.screen
@@ -706,10 +705,14 @@ impl Shell {
                     .and_then(|screen| screen.header.clone())
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             );
+        // A wide window without a header keeps its place.
+        let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());
         div().child(
             moves_window(div())
                 .named(names::HEADER)
                 .w_full()
+                .when(!compact, gpui::Styled::border_b_1)
+                .when(has_line, |header| header.border_color(theme.colors.border))
                 .h(px(layout.center.header_height))
                 .pt(px(insets.top + if compact { 8. } else { 0. }))
                 .pl(px(insets.left + left + 12.))

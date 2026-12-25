@@ -25,6 +25,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
+use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::edits::edits;
@@ -32,7 +33,6 @@ use crate::footer::{self, Clock};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
-use crate::scrollbar::{Bar, track};
 use crate::when::when;
 use crate::work::{Wish, Work};
 use crate::{names, notes, row, tasks};

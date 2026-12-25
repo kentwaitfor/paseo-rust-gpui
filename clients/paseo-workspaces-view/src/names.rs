@@ -1,4 +1,4 @@
-//! The names of what is in the list. They are Paseo's test IDs.
+//! The names of what is drawn here. They are Paseo's test IDs.
 
 use paseo_ui::names::Name;
 use paseo_workspaces::{GroupKey, ProjectKey, State, WorkspaceKey};
@@ -29,6 +29,19 @@ pub const ARCHIVING_SPINNER: Name = Name::new("workspace-archive-pending-spinner
 pub const CHANGE_REQUEST: Name = Name::new("sidebar-workspace-change-request");
 pub const SERVICE: Name = Name::new("workspace-service");
 pub const UNHEALTHY_SERVICE: Name = Name::new("workspace-service-unhealthy");
+
+pub const HEADER_TITLE: Name = Name::new("workspace-header-title");
+pub const HEADER_PROJECT: Name = Name::new("workspace-header-subtitle");
+/// Not in Paseo, where it has no name.
+pub const HEADER_LOADING: Name = Name::new("workspace-header-skeleton");
+pub const TABS: Name = Name::new("workspace-tabs-row");
+pub const TABS_SCROLL: Name = Name::new("workspace-tabs-scroll");
+/// How its agent is. Not in Paseo either.
+pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
+
+pub fn tab(agent: &str) -> Name {
+    Name::of("workspace-tab", format_args!("agent_{agent}"))
+}
 
 pub fn row(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-row", key)

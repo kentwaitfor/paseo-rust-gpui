@@ -19,6 +19,8 @@ const TRIES: usize = 3;
 
 /// What a helper is asked.
 pub struct Question<'a, T> {
+    /// The name of the conversation, for providers that keep one.
+    pub title: &'static str,
     pub text: String,
     /// Takes an answer, or says what is wrong with it.
     pub read: &'a (dyn Fn(&str) -> Result<T, Vec<String>> + Sync),
@@ -81,7 +83,7 @@ impl Agents {
         let provider = provider.map_err(|error| ProviderError(error.to_string()))?;
         let opening = Opening {
             agent: Uuid::new_v4().to_string(),
-            title: Some("Branch name generator".into()),
+            title: Some(question.title.into()),
             cwd: cwd.into(),
             config: Config {
                 model: helper.model.clone(),

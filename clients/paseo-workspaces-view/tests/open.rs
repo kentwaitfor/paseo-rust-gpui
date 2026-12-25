@@ -1,0 +1,220 @@
+//! What stands above the chat of an open workspace. The places are those that Paseo's own interface
+//! test has on its screens with an answer of an agent.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{Bounds, Context, Entity, Pixels, Size, Window, div, point, px, size};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use paseo_client::chat::Time;
+use paseo_ui::driver::Driver;
+use paseo_ui::names::Name;
+use paseo_ui::shell::{Screen, Shell};
+use paseo_ui::theme::Preference;
+use paseo_ui::window_buttons::WindowButtons;
+use paseo_workspaces::{Heading, State, Tab};
+use paseo_workspaces_view::{HeaderView, TabsEvent, TabsView, names};
+
+const WIDE: Size<Pixels> = size(px(1440.), px(900.));
+const PHONE: Size<Pixels> = size(px(390.), px(844.));
+const MINUTE: i64 = 60_000;
+
+#[derive(Default)]
+struct Views {
+    header: Option<Entity<HeaderView>>,
+    tabs: Option<Entity<TabsView>>,
+    events: Vec<TabsEvent>,
+}
+
+type Handle = Rc<RefCell<Views>>;
+
+struct Body(Entity<TabsView>);
+
+impl Render for Body {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driver, Handle) {
+    let handle = Handle::default();
+    let views = handle.clone();
+    let driver = Driver::open(size, Preference::Auto, move |window, cx| {
+        let header = cx.new(|cx| {
+            let mut header = HeaderView::default();
+            header.show(heading, cx);
+            header
+        });
+        let row = cx.new(|cx| {
+            let mut row = TabsView::new(|_| {
+                let now = Timestamp::from_millisecond(10 * MINUTE).expect("a time");
+                now.to_zoned(TimeZone::UTC)
+            });
+            row.show(tabs, cx);
+            row
+        });
+        let heard = views.clone();
+        cx.subscribe(&row, move |_, _, event: &TabsEvent, _| {
+            heard.borrow_mut().events.push(event.clone());
+        })
+        .detach();
+        let body = cx.new(|_| Body(row.clone()));
+        let mut shell = Shell::new(window, cx);
+        shell.set_window_buttons(WindowButtons::Outside, cx);
+        let screen = Screen {
+            header: Some(header.clone().into()),
+            body: body.into(),
+        };
+        shell.show(screen, cx);
+        shell.start(cx);
+        let mut views = views.borrow_mut();
+        views.header = Some(header);
+        views.tabs = Some(row);
+        shell
+    });
+    (driver, handle)
+}
+
+fn heading(title: &str, project: Option<&str>) -> Option<Heading> {
+    Some(Heading {
+        title: title.into(),
+        project: project.map(Into::into),
+    })
+}
+
+fn tab(agent: &str, title: Option<&str>, state: State) -> Tab {
+    Tab {
+        agent: agent.into(),
+        title: title.map(Into::into),
+        provider: Some("mock".into()),
+        state: Some(state),
+        is_selected: false,
+        last_activity: Some(Time(5 * MINUTE)),
+    }
+}
+
+fn tabs(count: usize, selected: usize) -> Vec<Tab> {
+    let tab = |at: usize| Tab {
+        is_selected: at == selected,
+        ..tab(
+            &format!("agent-{at}"),
+            Some("A title of some length"),
+            State::Done,
+        )
+    };
+    (0..count).map(tab).collect()
+}
+
+fn place(driver: &mut Driver, name: &Name) -> Bounds<Pixels> {
+    driver.find(name).unwrap_or_else(|| panic!("no {name:?}"))
+}
+
+#[test]
+fn the_title_stands_beside_its_project_in_a_wide_window() {
+    let (mut driver, _) = opened(WIDE, heading("main", Some("repo")), vec![]);
+    let title = place(&mut driver, &names::HEADER_TITLE);
+    let project = place(&mut driver, &names::HEADER_PROJECT);
+    assert_eq!(title.left(), px(332.));
+    assert_eq!(project.left() - title.right(), px(8.));
+    // Fonts differ in how high they are, but not in where their middle is.
+    assert!((title.center().y - px(17.5)).abs() <= px(0.5), "{title:?}");
+    assert_eq!(title.center().y, project.center().y);
+
+    let (mut driver, _) = opened(WIDE, heading("Repo", Some("repo")), vec![]);
+    assert!(driver.find(&names::HEADER_PROJECT).is_none());
+}
+
+#[test]
+fn the_title_stands_above_its_project_on_a_phone() {
+    let (mut driver, _) = opened(PHONE, heading("Repo", Some("repo")), tabs(2, 0));
+    let title = place(&mut driver, &names::HEADER_TITLE);
+    let project = place(&mut driver, &names::HEADER_PROJECT);
+    assert_eq!((title.left(), project.left()), (px(64.), px(64.)));
+    assert_eq!(title.bottom(), project.top());
+    let middle = (title.top() + project.bottom()) / 2.;
+    assert!((middle - px(35.5)).abs() <= px(1.), "{title:?} {project:?}");
+    assert!(driver.find(&names::TABS).is_none());
+}
+
+#[test]
+fn a_place_is_kept_for_the_title_until_it_is_known() {
+    for (window, width) in [(WIDE, 220.), (PHONE, 140.)] {
+        let (mut driver, _) = opened(window, None, vec![]);
+        let missing = place(&mut driver, &names::HEADER_LOADING);
+        assert_eq!(missing.size, size(px(width), px(22.)));
+    }
+}
+
+#[test]
+fn tabs_are_where_they_are_in_the_original() {
+    let (mut driver, _) = opened(WIDE, None, tabs(3, 0));
+    let row = place(&mut driver, &names::TABS);
+    assert_eq!(
+        row,
+        Bounds::new(point(px(320.), px(36.)), size(px(1120.), px(36.)))
+    );
+    let first = place(&mut driver, &names::tab("agent-0"));
+    let second = place(&mut driver, &names::tab("agent-1"));
+    assert_eq!(first.origin, point(px(326.), px(39.5)));
+    assert_eq!(first.size.height, px(28.));
+    assert_eq!(second.left() - first.right(), px(4.));
+}
+
+#[test]
+fn a_press_on_a_tab_selects_it() {
+    let (mut driver, views) = opened(WIDE, None, tabs(3, 0));
+    driver.click(&names::tab("agent-2"));
+    let wanted = [TabsEvent::Select("agent-2".into())];
+    assert_eq!(views.borrow().events, wanted);
+}
+
+#[test]
+fn the_row_scrolls_to_the_selected_tab() {
+    let (mut driver, views) = opened(WIDE, None, tabs(30, 0));
+    let last = names::tab("agent-29");
+    let row = place(&mut driver, &names::TABS);
+    assert!(place(&mut driver, &last).left() > row.right());
+    let view = views.borrow().tabs.clone().expect("the tabs");
+    driver.update(|_, cx| view.update(cx, |view, cx| view.show(tabs(30, 29), cx)));
+    let last = place(&mut driver, &last);
+    assert!(last.right() <= row.right(), "{last:?}");
+}
+
+#[test]
+fn a_tab_tells_more_after_the_mouse_rested_on_it() {
+    let mut all = tabs(1, 0);
+    all[0].agent = "0123456789".into();
+    let (mut driver, _) = opened(WIDE, None, all);
+    let tab = names::tab("0123456789");
+    let tooltip = Name::of(tab.as_str(), "tooltip");
+    driver.hover(&tab);
+    driver.wait(Duration::from_millis(350));
+    assert!(driver.find(&tooltip).is_none());
+    driver.wait(Duration::from_millis(100));
+    let (tab, tooltip) = (place(&mut driver, &tab), place(&mut driver, &tooltip));
+    assert_eq!(tooltip.top() - tab.bottom(), px(8.));
+}
+
+#[test]
+fn a_mark_tells_how_the_agent_is() {
+    // How far from the right and the bottom of the tab's icon, and how large.
+    for (state, beyond, width) in [
+        (State::Running, 5., 14.),
+        (State::Waiting, 5., 14.),
+        (State::NeedsInput, 3., 12.),
+        (State::Failed, 2., 8.),
+        (State::Attention, 2., 8.),
+    ] {
+        let (mut driver, _) = opened(WIDE, None, vec![tab("a", Some("Title"), state)]);
+        let own = place(&mut driver, &names::tab("a"));
+        let badge = place(&mut driver, &names::TAB_BADGE);
+        let icon = own.origin + point(px(8. + 14.), px(7. + 14.));
+        assert_eq!(badge.bottom_right() - icon, point(px(beyond), px(beyond)));
+        assert_eq!(badge.size, size(px(width), px(width)), "{state:?}");
+    }
+    let (mut driver, _) = opened(WIDE, None, vec![tab("a", None, State::Done)]);
+    assert!(driver.find(&names::TAB_BADGE).is_none());
+}
