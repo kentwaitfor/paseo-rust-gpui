@@ -372,6 +372,9 @@ pairs! {
         => WorkspaceCreateResponse(WorkspaceCreateResponse) = "workspace.create.response" as_long_as it_takes,
     AgentCreateRequest(AgentCreateRequest) = "agent.create.request"
         => AgentCreateResponse(AgentCreateResponse) = "agent.create.response" as_long_as it_takes,
+    // How agents were started before 0.8.
+    CreateAgentRequest(CreateAgentRequestMessage) = "create_agent_request"
+        => Status(StatusMessage) = "status" as_long_as it_takes,
     CreationSubscribeRequest(CreationSubscribeRequest) = "creation.subscribe.request"
         => CreationSubscribeResponse(CreationSubscribeResponse) = "creation.subscribe.response",
     WorkspaceClearAttentionRequest(WorkspaceClearAttentionRequest) = "workspace.clear_attention.request"
