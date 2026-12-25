@@ -52,6 +52,7 @@ pub(crate) fn follow(
         .subscribe(shell, cx, move |shell, asked, window, cx| match asked {
             Asked::Diagnostics => open_report(&shell, &daemons, window, cx),
             Asked::AddProject
+            | Asked::NewWorkspace
             | Asked::DirectConnection
             | Asked::PairingLink
             | Asked::OpenSettings

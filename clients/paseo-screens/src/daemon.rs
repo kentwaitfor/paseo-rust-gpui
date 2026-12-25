@@ -28,6 +28,8 @@ use paseo_workspaces::adding;
 
 use crate::adding::AddsProjects;
 
+use crate::workspaces::{Machine, Workspaces};
+
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
 
@@ -75,7 +77,7 @@ pub enum History {
     Diverged,
 }
 
-pub trait Daemon: AddsProjects {
+pub trait Daemon: AddsProjects + Workspaces {
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
     fn view(&self, agent: Option<&str>);
@@ -221,6 +223,7 @@ pub struct Told {
     /// The id that it gives itself. `None` as long as it is away. What it said about itself before
     /// still counts then.
     pub host: Option<String>,
+    pub machine: Machine,
     pub is_connected: bool,
     /// What its machine is called.
     pub name: Option<String>,
@@ -239,6 +242,10 @@ pub struct Told {
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,
+    /// Whether it lists the worktrees of a repository.
+    pub lists_worktrees: bool,
+    /// Whether it can both start a new branch from a base and work on the base itself.
+    pub chooses_actions: bool,
     /// Whether it can make a subagent stand for itself.
     pub detaches: bool,
     /// Whether it tells what the subagents of a provider say and do.

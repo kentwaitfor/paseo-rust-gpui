@@ -1,5 +1,6 @@
 //! The box where people write to an agent.
 
+mod creating;
 mod linked;
 
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ use paseo_attachments::{Basket, Item, Upload, picture_type};
 use paseo_attachments_view::{Album, Line, LineEvent, Room};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
+use paseo_client::references::Found;
 use paseo_completion::{File, Key, Own, Pick, Typed};
 use paseo_composer::controls::Controls;
 use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
@@ -60,9 +62,22 @@ const FADE: Duration = Duration::from_millis(200);
 pub const FOCUS_KEY: &str = "l";
 const FOCUS: Shortcut = Shortcut::same("L");
 
+/// What the round button does with what is written.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Purpose {
+    #[default]
+    Send,
+    /// Makes a workspace, also without a message. What is written stays until it is there.
+    Create {
+        /// The message is on its way already, from a page that the user left.
+        is_blocked: bool,
+    },
+}
+
 /// All that the box shows of an agent.
 #[derive(Debug, Clone, Default)]
 pub struct Feed {
+    pub purpose: Purpose,
     /// `None` as long as the agent is not known.
     pub controls: Option<Controls>,
     pub is_connected: bool,
@@ -138,6 +153,10 @@ pub enum BoxEvent {
     SearchReferences(String),
     /// [`MessageBox::wants_forge`] can be something else now.
     ListedReferences,
+    /// The text of the first agent of a workspace has a link to one more change request.
+    LinkedChange,
+    /// It was found, and goes with the message now.
+    FoundChange(Box<Found>),
     /// Do this instead of sending something. [`MessageBox::sent`] ends it.
     Run(Own),
 }
@@ -151,6 +170,8 @@ struct Sending {
     items: Vec<Item>,
     /// The number of the text that was left behind.
     revision: u64,
+    /// It is still to see in the box.
+    is_shown: bool,
 }
 
 pub struct MessageBox {
@@ -173,7 +194,7 @@ pub struct MessageBox {
     references: Entity<References>,
     /// How wide it was drawn.
     width: Option<Pixels>,
-    _heard: [Subscription; 7],
+    _heard: [Subscription; 8],
 }
 
 impl EventEmitter<BoxEvent> for MessageBox {}
@@ -233,6 +254,8 @@ impl MessageBox {
                 cx.subscribe_in(&attach, window, Self::hear_menu),
                 cx.subscribe_in(&completion, window, Self::hear_completion),
                 cx.subscribe(&references, Self::hear_references),
+                // It may have been the last that the message waits for.
+                cx.observe(&references, |_, _, cx| cx.notify()),
                 cx.subscribe(&picker, |_, _, _: &PickerEvent<_>, cx| {
                     cx.emit(BoxEvent::ListedReferences);
                 }),
@@ -423,7 +446,8 @@ impl MessageBox {
     ) {
         let sending = self.sending.take();
         if let Err(why) = result {
-            if let Some(sending) = sending.filter(|sending| sending.revision == self.revision) {
+            let is_gone = |own: &Sending| !own.is_shown && own.revision == self.revision;
+            if let Some(sending) = sending.filter(is_gone) {
                 self.put_back(&sending.text, sending.items, window, cx);
             }
             self.fail(why, cx);
@@ -563,10 +587,10 @@ impl MessageBox {
             "down" => Arrow::Down,
             // The keyboard of a phone has no other key for a new line. While a message is on its
             // way, there is a new line too, as in Paseo.
-            "enter" if !keys.shift && !Pointer::of(cx).is_finger() && !self.is_busy() => {
+            "enter" if !keys.shift && !Pointer::of(cx).is_finger() && !self.is_blocked(cx) => {
                 let when = self.feed.situation.press(keys.control || keys.platform);
                 if let Some(when) = when {
-                    self.send(when, window, cx);
+                    self.submit(when, window, cx);
                 }
                 return when.is_some();
             }
@@ -615,11 +639,15 @@ impl MessageBox {
             text: text.clone(),
             items: items.clone(),
             revision: self.revision,
+            is_shown: false,
         });
         cx.emit(BoxEvent::Send { text, items, when });
     }
 
     fn button(&self, cx: &App) -> Button {
+        if let Purpose::Create { .. } = self.feed.purpose {
+            return self.create_button(cx);
+        }
         let has_any = !self.text(cx).trim().is_empty() || self.basket.has_items();
         let situation = self.feed.situation;
         situation.button(has_any, self.is_busy())
@@ -632,9 +660,10 @@ impl MessageBox {
             let _ = own.update(cx, |own, cx| match own.button(cx) {
                 Button::Send => {
                     let when = own.feed.situation.send();
-                    own.send(when, window, cx);
+                    own.submit(when, window, cx);
+                    let stays = own.feed.purpose == Purpose::Send;
                     // On a phone, this would only bring the keyboard back.
-                    if !Pointer::of(cx).is_finger() {
+                    if stays && !Pointer::of(cx).is_finger() {
                         own.focus(window, cx);
                     }
                 }
@@ -691,15 +720,19 @@ impl MessageBox {
 
     fn draw_buttons(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let feed = &self.feed;
-        let button = disc::draw(
-            self.button(cx),
-            feed.situation,
-            feed.is_connected,
-            feed.is_stopping,
-            self.press(cx),
-            sizes,
-            cx,
-        );
+        let (button, press) = (self.button(cx), self.press(cx));
+        let button = match feed.purpose {
+            Purpose::Create { .. } => disc::create(button, press, sizes, cx),
+            Purpose::Send => disc::draw(
+                button,
+                feed.situation,
+                feed.is_connected,
+                feed.is_stopping,
+                press,
+                sizes,
+                cx,
+            ),
+        };
         div()
             .flex_none()
             .min_h(sizes.row)
