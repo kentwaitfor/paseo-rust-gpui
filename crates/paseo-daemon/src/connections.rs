@@ -41,6 +41,7 @@ mod subagent_requests;
 mod subscription_id;
 pub mod terminal_reports;
 mod terminal_streams;
+mod terminal_tools;
 mod tool_requests;
 mod voice;
 pub mod watching;
