@@ -2,7 +2,12 @@
 
 use std::sync::Arc;
 
-use paseo_protocol::{DaemonFrame, SessionInboundMessage as Request, SessionOutboundMessage};
+use paseo_protocol::{
+    DaemonFrame, LegacyListAvailableEditorsResponseMessage,
+    LegacyListAvailableEditorsResponseMessagePayload, LegacyOpenInEditorResponseMessage,
+    LegacyOpenInEditorResponseMessagePayload, SessionInboundMessage as Request,
+    SessionOutboundMessage,
+};
 use paseo_terminals::Id;
 use serde_json::json;
 
@@ -12,6 +17,10 @@ use crate::connections::outbox::Outbox;
 use crate::connections::server_info::{self, session, status};
 use crate::connections::{Daemon, diagnostics, pairing, password_requests, settings, voice};
 use crate::lifecycle::{Notice, TerminalFate};
+
+/// For clients from before the desktop app opened files itself.
+const NO_EDITORS: &str =
+    "Editor opening moved to the desktop app and is no longer supported by the daemon";
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -73,6 +82,29 @@ pub async fn answer(
             let answer = pairing::answer(daemon, *request).map(session);
             answer.unwrap_or_else(|error| not_done(text, &error)).into()
         }
+        Request::ListAvailableEditorsRequest(request) => {
+            SessionOutboundMessage::ListAvailableEditorsResponse(Box::new(
+                LegacyListAvailableEditorsResponseMessage {
+                    r#type: Default::default(),
+                    payload: LegacyListAvailableEditorsResponseMessagePayload {
+                        request_id: request.request_id,
+                        editors: vec![],
+                        error: Some(NO_EDITORS.into()),
+                    },
+                },
+            ))
+            .into()
+        }
+        Request::OpenInEditorRequest(request) => SessionOutboundMessage::OpenInEditorResponse(
+            Box::new(LegacyOpenInEditorResponseMessage {
+                r#type: Default::default(),
+                payload: LegacyOpenInEditorResponseMessagePayload {
+                    request_id: request.request_id,
+                    error: Some(NO_EDITORS.into()),
+                },
+            }),
+        )
+        .into(),
         Request::RestartServerRequest(request) => {
             let reason = request.reason.filter(|reason| !reason.trim().is_empty());
             let reason = reason.map(|reason| ("reason", reason));

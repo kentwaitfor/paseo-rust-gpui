@@ -122,22 +122,37 @@ impl Installations {
     pub async fn present(&self, catalogs: &Catalogs, again: bool) -> Vec<Presence> {
         let providers = catalogs.providers();
         let used = providers.iter().filter(|(_, one)| !one.about().disabled);
-        let all = used.map(|(id, provider)| {
-            let own = Arc::clone(provider);
-            let look = async move { own.is_there().await.map_err(|error| error.to_string()) };
-            let fresh = |answer: &Result<bool, String>| match answer {
-                Ok(_) => PRESENT_FRESH,
-                Err(_) => FAILURE_FRESH,
-            };
-            let look = self.present.look(id, provider, again, look, fresh);
-            async move {
-                Presence {
-                    provider: id.clone(),
-                    is_there: look.await,
-                }
+        let all = used.map(|(id, provider)| async move {
+            Presence {
+                provider: id.clone(),
+                is_there: self.is_present(id, provider, again).await,
             }
         });
         join_all(all).await
+    }
+
+    /// Refuses a provider whose program is not there.
+    pub async fn need(&self, catalogs: &Catalogs, id: &str) -> Result<(), String> {
+        let provider = catalogs.provider(id);
+        let provider = provider.filter(|provider| !provider.about().disabled);
+        let provider =
+            provider.ok_or_else(|| format!("No client registered for provider '{id}'"))?;
+        match self.is_present(id, &provider, false).await {
+            Ok(true) => Ok(()),
+            _ => Err(format!(
+                "Provider '{id}' is not available. Please ensure the CLI is installed."
+            )),
+        }
+    }
+
+    fn is_present(&self, id: &str, provider: &Arc<dyn Provider>, again: bool) -> Answer<bool> {
+        let own = Arc::clone(provider);
+        let look = async move { own.is_there().await.map_err(|error| error.to_string()) };
+        let fresh = |answer: &Result<bool, String>| match answer {
+            Ok(_) => PRESENT_FRESH,
+            Err(_) => FAILURE_FRESH,
+        };
+        self.present.look(id, provider, again, look, fresh)
     }
 }
 
