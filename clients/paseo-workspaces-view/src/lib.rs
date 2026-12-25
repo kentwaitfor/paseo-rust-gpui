@@ -28,5 +28,5 @@ pub use header::HeaderView;
 pub use setup_panel::{Observed, SetupEvent, SetupPanel};
 pub use switcher::SwitcherView;
 pub use tabs::{NewTab, REOPEN_CLOSED, TabsEvent, TabsView};
-pub use track::{Starter, Track, TrackEvent, TrackRow, TrackView};
+pub use track::{Background, Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};
