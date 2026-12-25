@@ -1,20 +1,23 @@
 //! The tabs of each workspace as they are kept for the next start, in Paseo's shape.
 //!
-//! Paseo can put several panes beside each other. Here all tabs are in the main one, and those of
-//! other panes move there. The pane with the files and the changes stays as it was.
+//! The pane with the files and the changes stays as it was.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 
 use crate::key::WorkspaceKey;
+use crate::paned_tabs::PanedTabs;
+use crate::panes::PaneId;
 use crate::tabs::{FileSpot, Lines, Subject, Tabs};
+use crate::tree;
 
 const VERSION: u32 = 2;
 const LAYOUTS: &str = "layoutByWorkspace";
 /// The agents that the user asked for.
 const PINNED: &str = "pinnedAgentIdsByWorkspace";
-const MAIN: &str = "main";
+/// What the user made of the sizes of panes.
+const SIZES: &str = "splitSizesByWorkspace";
 const EXPLORER: &str = "explorer";
 /// Which pane is the one with the files, by its present and its old name.
 const EXPLORERS: [&str; 2] = [
@@ -57,37 +60,30 @@ impl Layouts {
     /// The tabs of a workspace as the user left them, or none.
     pub fn tabs(&mut self, workspace: &WorkspaceKey) -> Tabs {
         let id = workspace.to_string();
-        let panes = self.panes(&id);
-        let layout = &self.of(LAYOUTS, &id);
-        let is_seen = |pane: &&Value| pane["hidden"] != true;
-        let focused = panes
-            .iter()
-            .filter(is_seen)
-            .find(|pane| pane["id"] == layout["focusedPaneId"])
-            .or_else(|| panes.iter().find(is_seen))
-            .or(panes.first());
-        let selected = focused.and_then(|pane| {
-            let tabs = pane["tabs"].as_array()?;
-            let own = tabs.iter().find(|tab| tab["tabId"] == pane["focusedTabId"]);
-            own.and_then(subject)
-                .or_else(|| tabs.iter().rev().find_map(subject))
-        });
-        let mut open: Vec<Subject> = Vec::new();
-        let mut lines = BTreeMap::new();
-        for tab in panes.iter().flat_map(|pane| items(&pane["tabs"])) {
-            let Some(subject) = subject(tab).filter(|subject| !open.contains(subject)) else {
-                continue;
+        let kept = self.panes(&id);
+        let docked = self.explorer(&id).and_then(|pane| text_of(&pane["id"]));
+        let layout = self.of(LAYOUTS, &id);
+        let panes = tree::read(layout, docked.map(PaneId), self.of(SIZES, &id)).unwrap_or_default();
+        let paned = PanedTabs::kept(panes, |id| {
+            let Some(pane) = kept.iter().find(|pane| pane["id"] == *id.0) else {
+                return (Vec::new(), None);
             };
+            let tabs = items(&pane["tabs"]);
+            let selected = tabs.iter().find(|tab| tab["tabId"] == pane["focusedTabId"]);
+            let open = tabs.iter().filter_map(subject).collect();
+            (open, selected.and_then(subject))
+        });
+        let mut lines = BTreeMap::new();
+        for tab in kept.iter().flat_map(|pane| items(&pane["tabs"])) {
             if let Some(file) = file(&tab["target"])
                 && let Some(own) = file.lines()
             {
-                lines.insert(file.path().to_owned(), own);
+                lines.entry(file.path().to_owned()).or_insert(own);
             }
-            open.push(subject);
         }
         let asked = items(self.of(PINNED, &id));
         let asked: BTreeSet<_> = asked.iter().filter_map(text_of).collect();
-        let tabs = Tabs::kept(workspace.clone(), open, selected, asked, lines);
+        let tabs = Tabs::kept(workspace.clone(), paned, asked, lines);
         self.known.insert(workspace.clone(), tabs.clone());
         tabs
     }
@@ -125,26 +121,24 @@ impl Layouts {
             tab["tabId"] = tab_id(subject).into();
             tab
         };
-        let open: Vec<_> = tabs.open().iter().map(kept).collect();
+        let paned = tabs.paned();
         let explorer = self.explorer(&id).unwrap_or_else(|| new_explorer(now));
-        let layout = json!({
-            "root": { "kind": "group", "group": {
-                "id": "workspace-root",
-                "direction": "horizontal",
-                "children": [
-                    { "kind": "pane", "pane": {
-                        "id": MAIN,
-                        "tabIds": tabs.open().iter().map(tab_id).collect::<Vec<_>>(),
-                        "tabs": open,
-                        "focusedTabId": tabs.selected().map(tab_id),
-                    } },
-                    { "kind": "pane", "pane": explorer },
-                ],
-                "sizes": [0.78, 0.22],
-            } },
-            "focusedPaneId": MAIN,
+        let root = tree::write(paned.panes().root(), &|pane| {
+            if Some(pane) == paned.panes().docked() {
+                return explorer.clone();
+            }
+            let row = paned.row(pane);
+            json!({
+                "id": pane.0,
+                "tabIds": row.iter().map(tab_id).collect::<Vec<_>>(),
+                "tabs": row.iter().map(kept).collect::<Vec<_>>(),
+                "focusedTabId": paned.selected_in(pane).map(tab_id),
+            })
         });
+        let layout = json!({ "root": root, "focusedPaneId": paned.panes().focused().0 });
         self.set(LAYOUTS, &id, Some(layout));
+        let sizes = tree::sizes(paned.panes());
+        self.set(SIZES, &id, sizes);
         let asked: Vec<_> = tabs.asked().cloned().collect();
         self.set(PINNED, &id, (!asked.is_empty()).then(|| asked.into()));
         true

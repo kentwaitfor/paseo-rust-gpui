@@ -386,9 +386,8 @@ impl Screens {
     /// comes to it.
     fn show_files(&mut self, window: &Window, cx: &mut Context<Self>) {
         let is_alive = |(key, path): &(WorkspaceKey, String)| {
-            let alive = self.tabs.get(key).map(Tabs::alive).unwrap_or_default();
-            let is_own = |tab: &Subject| matches!(tab, Subject::File(own) if own == path);
-            alive.iter().any(is_own)
+            let mut alive = self.tabs.get(key).into_iter().flat_map(Tabs::alive);
+            alive.any(|tab| matches!(tab, Subject::File(own) if own == path))
         };
         self.files.retain(|file, _| is_alive(file));
         let shown = self.shown_file();

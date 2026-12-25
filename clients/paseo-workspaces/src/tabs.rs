@@ -1,7 +1,8 @@
 //! The tabs of an open workspace: one for each of its agents and terminals, and those of files that
 //! the user opened.
 //!
-//! The original also has tabs for changes and more, and can put several beside each other.
+//! The original also has tabs for changes and more. How tabs are in panes beside each other is in
+//! `paned_tabs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +13,7 @@ use paseo_protocol::WorkspaceScriptPayload;
 
 use crate::activity::{Agents, counts_for, workspace_of};
 use crate::key::WorkspaceKey;
+use crate::paned_tabs::PanedTabs;
 use crate::state::State;
 
 /// What a tab is about: the daemon's ID of it, or the path of a file.
@@ -58,14 +60,11 @@ impl FileSpot {
     }
 }
 
-/// What has a tab, from left to right, and which of them is to see.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What has a tab, in which pane, and which of them are to see.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Tabs {
     workspace: WorkspaceKey,
-    open: Vec<Subject>,
-    selected: Option<Subject>,
-    /// What was to see last comes first.
-    recent: Vec<Subject>,
+    pub(crate) paned: PanedTabs,
     /// The agents that the user asked for. They stay until the daemon knows better.
     asked: BTreeSet<String>,
     /// Where the user went last in the open files.
@@ -85,15 +84,10 @@ pub struct Tab {
 }
 
 impl Tabs {
-    /// How many tabs stay as they are while another one is to see, with that one.
-    const ALIVE: usize = 3;
-
     pub fn new(workspace: WorkspaceKey) -> Self {
         Self {
             workspace,
-            open: Vec::new(),
-            selected: None,
-            recent: Vec::new(),
+            paned: PanedTabs::default(),
             asked: BTreeSet::new(),
             lines: BTreeMap::new(),
         }
@@ -102,16 +96,13 @@ impl Tabs {
     /// As they were when the app ran last.
     pub(crate) fn kept(
         workspace: WorkspaceKey,
-        open: Vec<Subject>,
-        selected: Option<Subject>,
+        paned: PanedTabs,
         asked: BTreeSet<String>,
         lines: BTreeMap<String, Lines>,
     ) -> Self {
         Self {
             workspace,
-            open,
-            recent: selected.iter().cloned().collect(),
-            selected,
+            paned,
             asked,
             lines,
         }
@@ -119,8 +110,8 @@ impl Tabs {
 
     /// Whether there is no difference that lasts until the next start.
     pub(crate) fn is_kept_as(&self, other: &Self) -> bool {
-        (&self.open, &self.selected, &self.asked, &self.lines)
-            == (&other.open, &other.selected, &other.asked, &other.lines)
+        self.paned.is_kept_as(&other.paned)
+            && (&self.asked, &self.lines) == (&other.asked, &other.lines)
     }
 
     /// The agents that the user asked for.
@@ -132,32 +123,32 @@ impl Tabs {
         &self.workspace
     }
 
+    /// What the pane with the focus shows.
     pub fn selected(&self) -> Option<&Subject> {
-        self.selected.as_ref()
+        self.paned.selected()
     }
 
-    pub fn open(&self) -> &[Subject] {
-        &self.open
+    /// Those of all panes.
+    pub fn open(&self) -> Vec<Subject> {
+        self.paned.all().cloned().collect()
     }
 
     /// The agents that have a tab.
     pub fn agents(&self) -> impl Iterator<Item = &String> {
-        self.open.iter().filter_map(|open| match open {
+        self.paned.all().filter_map(|open| match open {
             Subject::Agent(id) => Some(id),
             Subject::Terminal(_) | Subject::File(_) => None,
         })
     }
 
-    /// The tab that is to see and those that were before it. All others start anew when the user
+    /// The tabs that are to see and those that were before them. All others start anew when the user
     /// comes back to them.
-    pub fn alive(&self) -> &[Subject] {
-        &self.recent
+    pub fn alive(&self) -> impl Iterator<Item = &Subject> {
+        self.paned.alive()
     }
 
     pub fn select(&mut self, subject: &Subject) {
-        if self.open.contains(subject) {
-            self.show(Some(subject.clone()));
-        }
+        self.paned.select(subject);
     }
 
     /// Goes to it. It gets a tab if it has none, whatever is known of it.
@@ -165,8 +156,8 @@ impl Tabs {
         if let Subject::Agent(id) = &subject {
             self.asked.insert(id.clone());
         }
-        self.add(subject.clone());
-        self.show(Some(subject));
+        self.paned.add(subject.clone());
+        self.paned.select(&subject);
     }
 
     /// Goes to a file, which has one tab whatever lines of it the user wants to see.
@@ -218,7 +209,7 @@ impl Tabs {
             .collect();
         news.sort_by_key(|agent| (Time::parse(&agent.said.created_at), &agent.said.id));
         for agent in news {
-            self.add(Subject::Agent(agent.said.id.clone()));
+            self.paned.add(Subject::Agent(agent.said.id.clone()));
         }
     }
 
@@ -239,7 +230,7 @@ impl Tabs {
         let mut news: Vec<_> = all.filter(|id| !runs_script(id)).collect();
         news.sort();
         for id in news {
-            self.add(Subject::Terminal(id.clone()));
+            self.paned.add(Subject::Terminal(id.clone()));
         }
     }
 
@@ -250,7 +241,7 @@ impl Tabs {
         terminals: &terminals::List,
     ) -> Vec<Tab> {
         let tab = |subject: &Subject| {
-            let is_selected = self.selected.as_ref() == Some(subject);
+            let is_selected = self.selected() == Some(subject);
             let subject = subject.clone();
             match &subject {
                 Subject::Agent(id) => {
@@ -285,51 +276,22 @@ impl Tabs {
                 },
             }
         };
-        self.open.iter().map(tab).collect()
-    }
-
-    /// The first tab is to see until the user selects another one.
-    fn add(&mut self, subject: Subject) {
-        if self.open.contains(&subject) {
-            return;
-        }
-        self.open.push(subject.clone());
-        if self.selected.is_none() {
-            self.show(Some(subject));
-        }
+        self.paned.all().map(tab).collect()
     }
 
     fn close_unless(&mut self, stays: impl Fn(&Subject) -> bool) {
-        for subject in self.open.clone() {
+        for subject in self.open() {
             if !stays(&subject) {
                 self.remove(&subject);
             }
         }
     }
 
-    /// The tab to the right takes its place, or the one to the left if it was the last.
     fn remove(&mut self, subject: &Subject) {
-        let Some(at) = self.open.iter().position(|open| open == subject) else {
-            return;
-        };
-        self.open.remove(at);
-        self.recent.retain(|recent| recent != subject);
+        self.paned.remove(subject);
         if let Subject::File(path) = subject {
             self.lines.remove(path);
         }
-        if self.selected.as_ref() == Some(subject) {
-            let next = self.open.get(at).or(self.open.last());
-            self.show(next.cloned());
-        }
-    }
-
-    fn show(&mut self, subject: Option<Subject>) {
-        if let Some(subject) = &subject {
-            self.recent.retain(|recent| recent != subject);
-            self.recent.insert(0, subject.clone());
-            self.recent.truncate(Self::ALIVE);
-        }
-        self.selected = subject;
     }
 }
 
@@ -608,13 +570,14 @@ mod tests {
 
     #[test]
     fn only_the_last_tabs_stay_as_they_are() {
+        let alive = |tabs: &Tabs| tabs.alive().cloned().collect::<Vec<_>>();
         let mut tabs = tabs();
         for id in ["a", "b", "c", "d"] {
             tabs.go_to(of(id));
         }
-        assert_eq!(tabs.alive(), own(&["d", "c", "b"]));
+        assert_eq!(alive(&tabs), own(&["d", "c", "b"]));
         tabs.select(&of("b"));
-        assert_eq!(tabs.alive(), own(&["b", "d", "c"]));
+        assert_eq!(alive(&tabs), own(&["b", "d", "c"]));
         tabs.follow([].iter(), true);
         assert_eq!(tabs.open().len(), 4, "the user asked for them");
     }

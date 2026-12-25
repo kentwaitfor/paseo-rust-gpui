@@ -131,7 +131,7 @@ fn tabs_are_kept_as_in_the_original() {
 }
 
 #[test]
-fn panes_beside_each_other_become_one() {
+fn panes_beside_each_other_are_read() {
     let stories = include_str!("original-layouts.jsonl").lines();
     for (at, story) in stories.enumerate() {
         let story: Story = serde_json::from_str(story).unwrap();
@@ -186,9 +186,9 @@ fn what_the_port_does_not_use_stays() {
     let layouts = &now["layoutByWorkspace"];
     assert_eq!(layouts["host:other"], json!({ "newer": true }));
     let panes = &layouts["host:here"]["root"]["group"]["children"];
-    assert_eq!(panes[0]["pane"]["tabs"][0], agent);
-    assert_eq!(panes[0]["pane"]["tabs"][1]["createdAt"], 9);
-    assert_eq!(panes[1]["pane"], explorer);
+    assert_eq!(panes[1]["pane"]["tabs"][0], agent);
+    assert_eq!(panes[1]["pane"]["tabs"][1]["createdAt"], 9);
+    assert_eq!(panes[0]["pane"], explorer);
 }
 
 #[test]
