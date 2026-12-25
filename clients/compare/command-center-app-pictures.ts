@@ -24,7 +24,8 @@ try {
   if (!workspace) throw new Error("The test project did not open");
   const other = path.join(world.root, "other");
   await mkdir(other);
-  await client.openProject(other);
+  const plain = (await client.openProject(other)).workspace;
+  if (!plain) throw new Error("The project without Git did not open");
   const old = path.join(world.root, "old");
   await mkdir(old);
   const archived = (await client.openProject(old)).workspace;
@@ -52,6 +53,38 @@ try {
     await look("unarchived");
     await both.press("Escape", "Escape");
     await both.look("closed", '[data-testid^="sidebar-workspace-"]');
+
+    for (const [name, color] of [["Needs review", "sky"], ["Urgent", "red"]] as const) {
+      await client.setWorkspaceLabel({ workspaceId: plain.id, label: { name, color }, assigned: name === "Urgent" });
+    }
+    await both.click(`sidebar-workspace-row-srv_parity:${plain.id}`);
+    await both.press("Control+k", "ctrl+k");
+    await both.type("label");
+    await look("labels");
+    await both.press("Escape", "Escape");
+    await both.press("Control+k", "ctrl+k");
+    await both.type("archive");
+    await look("archive");
+    await both.press("Escape", "Escape");
+    await both.press("Control+k", "ctrl+k");
+    await both.type("change theme");
+    await look("theme");
+    await both.press("Enter", "Return");
+    await look("themes");
+    await both.type("nikus");
+    await both.press("Enter", "Return");
+    await both.look("nikus", '[data-testid^="sidebar-workspace-"]');
+    await both.press("Control+Alt+t", "ctrl+alt+t");
+    await both.look("next-theme", '[data-testid^="sidebar-workspace-"]');
+    await both.press("Control+k", "ctrl+k");
+    await both.type("import");
+    await both.press("Enter", "Return");
+    await both.look("import", '[role="dialog"]');
+    await both.press("Escape", "Escape");
+    await both.press("Control+k", "ctrl+k");
+    await both.type("home");
+    await both.press("Enter", "Return");
+    await both.look("home", '[data-testid^="new-workspace"]');
   } finally {
     await both.close();
   }
