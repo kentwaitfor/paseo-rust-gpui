@@ -745,3 +745,37 @@ fn a_font_with_an_open_quote_is_not_taken() {
         assert_eq!(kept(&mut driver), "");
     }
 }
+
+#[test]
+fn the_size_of_the_interface_counts_for_the_settings_too() {
+    let (mut driver, _) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Appearance));
+    let title = |driver: &mut Driver| {
+        let title = names::text("Theme");
+        place(driver, &title).expect("a title")[3]
+    };
+    let before = title(&mut driver);
+    let mut heights = Vec::new();
+    for size in ["21", "10"] {
+        type_text(&mut driver, &names::INTERFACE_SIZE, size);
+        driver.press("tab");
+        heights.push(title(&mut driver));
+    }
+    assert!(
+        heights[0] > before && before > heights[1],
+        "{before} {heights:?}"
+    );
+}
+
+/// As in Paseo, a phone has other places in its sidebar. Without plugins there are none to choose.
+#[test]
+fn the_places_of_the_sidebar_follow_the_width_of_the_window() {
+    let (mut driver, _) = started(WIDE);
+    driver.click(&names::app_page(AppPage::Sidebar));
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_some());
+    driver.resize(size(px(354.), px(760.)));
+    assert!(driver.find(&names::text("Sidebar view")).is_some());
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_none());
+    driver.resize(size(px(1280.), px(900.)));
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_some());
+}
