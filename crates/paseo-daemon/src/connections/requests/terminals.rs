@@ -188,6 +188,8 @@ async fn open(
         cwd: request.cwd,
         workspace,
         name: request.name,
+        title: None,
+        environment: Default::default(),
         command: command.map(|command| (command, request.args.unwrap_or_default())),
         palette: request.default_colors.as_ref().map(palette),
         size: request

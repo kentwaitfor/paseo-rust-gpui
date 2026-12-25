@@ -34,7 +34,7 @@ use crate::names::{Name, Named};
 use crate::pointer::Pointer;
 pub use crate::popup::Opens;
 use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
-use crate::sheet::{Gone, Leave, Sheet, Stops, close_button, sheet};
+use crate::sheet::{Gone, Leave, Panel, Stops, header, panel};
 use crate::text_field::{Kind, TextField, TextFieldEvent};
 use crate::theme::{ActiveTheme, icon};
 
@@ -92,7 +92,7 @@ pub struct Picker<T> {
     scroll: ScrollHandle,
     opening: Opening,
     /// In a narrow window it is in this.
-    sheet: Entity<Sheet>,
+    sheet: Entity<Panel>,
     has_header: bool,
     _sheet: [Subscription; 2],
 }
@@ -107,7 +107,7 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         opens: Opens,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sheet = cx.new(|cx| Sheet::new(STOPS, cx));
+        let sheet = cx.new(|cx| Panel::new(STOPS, cx));
         Self {
             _sheet: [
                 cx.observe(&sheet, |_, _, cx| cx.notify()),
@@ -233,9 +233,9 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.opening.close(window, cx) {
             if is_compact(window) {
-                self.sheet.update(cx, Sheet::close);
+                self.sheet.update(cx, Panel::close);
             } else {
-                self.sheet.update(cx, Sheet::hide);
+                self.sheet.update(cx, Panel::hide);
                 self.searching = None;
             }
             cx.emit(PickerEvent::Closed);
@@ -375,22 +375,12 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
                     .pb_3()
                     .child(search_field(field, icon::MD, px(8.), window, cx))
             });
-        let row = div()
-            .min_h(px(64.))
-            .px_6()
-            .py_4()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(title.flex_1())
-            // Its icon ends where the title's line does.
-            .child(div().m(px(-12.)).child(close_button(leave, theme)));
-        div()
-            .flex_none()
-            .border_b_1()
-            .border_color(theme.colors.border)
-            .child(row)
-            .children(search)
+        let close = Box::new(
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                leave(window, cx);
+            },
+        );
+        header(self.title.clone(), close, sizing(window, cx), window, cx).children(search)
     }
 
     fn draw_choice(&self, place: usize, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
@@ -615,9 +605,12 @@ impl<T: Clone + PartialEq + 'static> Render for Picker<T> {
             closing.update(cx, |own, cx| own.close(window, cx));
         };
         if is_compact {
-            let leave: Leave = Rc::new(close);
+            let leave: Leave = Rc::new(move |window, cx| {
+                close(window, cx);
+                true
+            });
             let from_button = leave.clone();
-            return sheet(self.sheet.clone(), SHEET, leave, move |window, cx| {
+            return panel(self.sheet.clone(), SHEET, leave, move |window, cx| {
                 own.update(cx, |own, cx| {
                     own.draw_in_sheet(from_button.clone(), window, cx)
                 })

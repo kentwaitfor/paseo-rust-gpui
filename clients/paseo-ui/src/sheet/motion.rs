@@ -37,10 +37,12 @@ impl Motion {
         self.thrown(to, 0.)
     }
 
-    /// Goes on from where a finger let go of it.
+    /// Goes on from where a finger let go of it. A speed away from `to` is lost.
     pub(super) fn thrown(self, to: f32, speed: f32) -> Self {
+        let from = self.place();
+        let speed = if speed * (to - from) < 0. { 0. } else { speed };
         Self {
-            from: self.place(),
+            from,
             speed,
             to,
             age: Duration::ZERO,
@@ -184,6 +186,42 @@ mod tests {
             let place = motion.after(Duration::from_millis(time * 10)).place();
             assert!((400. ..=506.4).contains(&place), "{place}");
         }
+    }
+
+    /// Measured with the original's form for a direct connection: how far it still had to go to
+    /// 80 %, and 101 and 260 milliseconds later.
+    #[test]
+    fn a_form_opens_as_in_the_original() {
+        let opening = Motion::at(0.).towards(675.2);
+        let left = |millis| 675.2 - opening.after(Duration::from_millis(millis)).place();
+        // The first picture came when it had 615.4 to go.
+        let first = (0..100).find(|millis| left(*millis) <= 615.4);
+        let first = first.expect("it moves");
+        assert!((left(first + 101) - 202.6).abs() < 20.);
+        assert!((left(first + 260) - 20.4).abs() < 4.);
+    }
+
+    /// The original stops the spring before it starts another one.
+    #[test]
+    fn it_turns_around_from_where_it_is() {
+        let opening = Motion::at(0.).towards(700.);
+        let opening = opening.after(Duration::from_millis(80));
+        for turned in [opening.towards(0.), opening.thrown(0., 900.)] {
+            assert_eq!(turned.place(), opening.place());
+            let next = turned.after(Duration::from_millis(5)).place();
+            assert!(next < turned.place());
+            let end = turned.after(Duration::from_secs(2));
+            assert_eq!((end.place(), end.is_moving()), (0., false));
+        }
+    }
+
+    /// Measured in the original: 64 points above the highest stop it moved by 20.
+    #[test]
+    fn it_resists_above_the_highest_stop() {
+        let mut hold = Hold::new();
+        hold.step(10., 776.5, 776.5, 0., false);
+        let place = hold.step(64., 776.5, 776.5, 0., false);
+        assert!((place.expect("it follows") - 776.5 - 20.16).abs() < 0.01);
     }
 
     #[test]

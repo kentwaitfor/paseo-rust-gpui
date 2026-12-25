@@ -168,7 +168,7 @@ pub(crate) struct Beside {
 
 impl Beside {
     /// Beside a point in the window.
-    pub(crate) fn from_point(self, place: Option<Point<Pixels>>) -> Self {
+    pub(crate) fn opened_at(self, place: Option<Point<Pixels>>) -> Self {
         Self {
             anchor: place.map(|place| Bounds::new(place, Size::default())),
             ..self
@@ -303,6 +303,7 @@ mod tests {
             distance: px(5.),
             margin: px(16.),
             turns: false,
+            uncounted: px(0.),
         };
         let content = size(px(260.), px(202.));
         let place = |x| {

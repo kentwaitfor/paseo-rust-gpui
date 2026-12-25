@@ -227,6 +227,9 @@ impl<A> Item<A> {
     }
 }
 
+/// The item that opened a menu, if it is not the first one, and what is in it.
+pub(super) type Opened<'a, A> = (Option<&'a Item<A>>, &'a [Entry<A>]);
+
 /// The menus that are open, from the first one on. Each is a submenu of the one before.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Path(Vec<Name>);
@@ -260,7 +263,7 @@ impl Path {
         &self,
         depth: usize,
         entries: &'a [Entry<A>],
-    ) -> Option<(Option<&'a Item<A>>, &'a [Entry<A>])> {
+    ) -> Option<Opened<'a, A>> {
         let mut menu = (None, entries);
         for name in self.0.get(..depth)? {
             menu = menu.1.iter().find_map(|entry| match entry {

@@ -1,9 +1,8 @@
 //! A finger that pulls the sidebar over the main area, or pushes it away again.
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
-use gpui::{App, PlatformInput, TouchEvent, TouchId, TouchPhase, Window, point, px};
+use crate::speed::Movements;
 
 /// How far a finger goes before the sidebar follows it.
 const FOLLOW_AFTER: f32 = 15.;
@@ -14,11 +13,6 @@ const FLING: f32 = 500.;
 /// Where a finger must start in the app for phones on the web.
 pub(crate) const EDGE: f32 = 32.;
 
-/// How long the finger's speed looks back.
-const SPEED_WINDOW: Duration = Duration::from_millis(100);
-/// A finger that rests this long before it lifts has no speed.
-const RESTED: Duration = Duration::from_millis(40);
-
 /// Goes from the first movement of a finger to its last. It looks only at sideways movement.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Swipe {
@@ -27,47 +21,7 @@ pub(crate) struct Swipe {
     /// Since the finger came down, and then since the sidebar began to follow.
     moved: f32,
     follow: Option<Follow>,
-    speed: Speed,
-}
-
-/// How fast a finger moves in one direction.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Speed {
-    /// How far it moved, and when.
-    recent: VecDeque<(Duration, f32)>,
-}
-
-impl Speed {
-    pub(crate) const fn new() -> Self {
-        Self {
-            recent: VecDeque::new(),
-        }
-    }
-
-    pub(crate) fn add(&mut self, by: f32, now: Duration) {
-        self.recent.push_back((now, by));
-        while self
-            .recent
-            .front()
-            .is_some_and(|(at, _)| now.saturating_sub(*at) > SPEED_WINDOW)
-        {
-            self.recent.pop_front();
-        }
-    }
-
-    /// In points per second.
-    pub(crate) fn at(&self, now: Duration) -> f32 {
-        let (Some((first, by)), Some((last, _))) = (self.recent.front(), self.recent.back()) else {
-            return 0.;
-        };
-        let time = last.saturating_sub(*first);
-        if time.is_zero() || now.saturating_sub(*last) > RESTED {
-            return 0.;
-        }
-        // The first movement was over when the time began.
-        let way: f32 = self.recent.iter().map(|(_, by)| by).sum::<f32>() - by;
-        way / time.as_secs_f32()
-    }
+    recent: Movements,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,7 +46,7 @@ impl Swipe {
             first: None,
             moved: 0.,
             follow: None,
-            speed: Speed::new(),
+            recent: Movements::new(),
         }
     }
 
@@ -115,7 +69,7 @@ impl Swipe {
     /// The finger moved. `place` is where the sidebar is, and `width` how wide it is.
     pub(crate) fn step(&mut self, by: f32, now: Duration, place: f32, width: f32) -> Step {
         self.moved += by;
-        self.speed.add(by, now);
+        self.recent.add(by, now);
         if self.follow.is_some() {
             return Step::Follow(self.place(place));
         }
@@ -146,7 +100,7 @@ impl Swipe {
         let Some(Follow { width, .. }) = self.follow else {
             return !self.opening;
         };
-        let speed = self.speed.at(now);
+        let speed = self.recent.speed(now);
         if speed.abs() > FLING {
             return speed > 0.;
         }
@@ -156,21 +110,6 @@ impl Swipe {
         } else {
             !(self.moved < -width / 3. || place < 0.5)
         }
-    }
-}
-
-/// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
-/// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
-/// it.
-pub(crate) fn end_momentum(window: &mut Window, cx: &mut App) {
-    for phase in [TouchPhase::Started, TouchPhase::Cancelled] {
-        let finger = TouchEvent {
-            id: TouchId(u64::MAX),
-            phase,
-            position: point(px(-1.), px(-1.)),
-            ..TouchEvent::default()
-        };
-        window.dispatch_event(PlatformInput::Touch(finger), cx);
     }
 }
 

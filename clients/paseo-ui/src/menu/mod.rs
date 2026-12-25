@@ -35,7 +35,7 @@ use crate::names::{Name, Named};
 use crate::pointer::Pointer;
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
-use crate::sheet::{Gone, Leave, Sheet, Stops, sheet};
+use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, icon, radius};
 
@@ -88,7 +88,7 @@ pub struct Menu<A> {
     /// Where it was opened, if not by its button.
     at: Option<Point<Pixels>>,
     opening: Opening,
-    sheet: Entity<Sheet>,
+    sheet: Entity<Panel>,
     opens_soon: Option<Task<()>>,
     closes_soon: Option<Task<()>>,
     _sheet: [Subscription; 2],
@@ -98,7 +98,7 @@ impl<A: 'static> EventEmitter<MenuEvent<A>> for Menu<A> {}
 
 impl<A: Clone + PartialEq + 'static> Menu<A> {
     pub fn new(name: Name, opens: Opens, cx: &mut Context<Self>) -> Self {
-        let sheet = cx.new(|cx| Sheet::new(Stops::Content(0.8), cx));
+        let sheet = cx.new(|cx| Panel::new(Stops::Content(0.8), cx));
         Self {
             _sheet: [
                 cx.observe(&sheet, |_, _, cx| cx.notify()),
@@ -204,9 +204,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self.opens_soon = None;
         self.closes_soon = None;
         if self.is_sheet(window) {
-            self.sheet.update(cx, Sheet::close);
+            self.sheet.update(cx, Panel::close);
         } else {
-            self.sheet.update(cx, Sheet::hide);
+            self.sheet.update(cx, Panel::hide);
         }
         cx.emit(MenuEvent::Closed);
         cx.notify();
@@ -816,17 +816,20 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         let closing = own.clone();
         let close: Leave = Rc::new(move |window, cx| {
             closing.update(cx, |menu, cx| menu.close(window, cx));
+            true
         });
         if is_sheet {
             let name = Name::of(self.name.as_str(), "sheet");
-            return sheet(self.sheet.clone(), name, close, move |window, cx| {
+            return panel(self.sheet.clone(), name, close, move |window, cx| {
                 own.update(cx, |menu, cx| menu.draw_in_sheet(window, cx))
             })
             .into_any_element();
         }
         let by_right = close.clone();
         let name = Name::of(self.name.as_str(), "backdrop");
-        let behind = backdrop(name, move |window, cx| close(window, cx));
+        let behind = backdrop(name, move |window, cx| {
+            close(window, cx);
+        });
         let behind = behind.on_mouse_down(MouseButton::Right, move |_, window, cx| {
             by_right(window, cx);
         });
@@ -840,7 +843,7 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         over(spot, behind, move |_, window, cx| {
             own.update(cx, |menu, cx| menu.draw(window, cx))
         })
-        .from_point(self.at)
+        .opened_at(self.at)
         .into_any_element()
     }
 }
