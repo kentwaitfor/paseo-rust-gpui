@@ -9,7 +9,7 @@ use paseo_content::markdown::prepare::Growth;
 use paseo_ui::color::Color;
 use paseo_ui::content::Lettering;
 use paseo_ui::font;
-use paseo_ui::names::Name;
+use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::names;
@@ -27,22 +27,32 @@ const TEXTS: usize = 1 << 8;
 /// Where they are.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Room {
-    /// They get no higher and scroll then.
-    pub(crate) most: Pixels,
+    /// They get no higher and scroll then. If this is not set, what they are in scrolls.
+    pub(crate) most: Option<Pixels>,
     /// Of the card whose lower end they fill.
     pub(crate) corner: Pixels,
+    /// Whether they are all of a sheet. Sections have a line around them then.
+    pub(crate) is_sheet: bool,
 }
 
 impl Room {
     /// In the card of a call.
     pub(crate) const CARD: Self = Self {
-        most: px(400.),
+        most: Some(px(400.)),
         corner: px(7.),
+        is_sheet: false,
     };
     /// Among other things that the user reads before saying yes.
     pub(crate) const APPROVAL: Self = Self {
-        most: px(200.),
+        most: Some(px(200.)),
         corner: px(0.),
+        is_sheet: false,
+    };
+    /// In a sheet of their own.
+    pub(crate) const SHEET: Self = Self {
+        most: None,
+        corner: px(0.),
+        is_sheet: true,
     };
 }
 
@@ -77,10 +87,14 @@ pub(crate) fn details(of: &Of, told: &Told, room: Room, window: &Window, cx: &Ap
         // GPUI does not cut the corners of what is inside.
         let is_last = at + 1 == told.sections.len();
         let corner = if is_last { room.corner } else { px(0.) };
-        let drawn = draw(section, at, of, corner, window, cx);
+        let drawn = draw(section, at, of, Room { corner, ..room }, window, cx);
+        let lined = line_around(section, cx).filter(|_| room.is_sheet);
         div()
             .when_some(background(section, cx), |own, color| own.bg(color))
             .rounded_b(corner)
+            .when_some(lined, |own, color| {
+                own.border_1().border_color(color).rounded(radius::BASE)
+            })
             .child(drawn)
     });
     let content = div()
@@ -88,13 +102,27 @@ pub(crate) fn details(of: &Of, told: &Told, room: Room, window: &Window, cx: &Ap
         .flex_col()
         .gap(if is_close { px(8.) } else { px(16.) })
         .children(sections);
+    let content = content.into_any_element();
+    let name = names::details(&of.name);
+    let Some(most) = room.most else {
+        return div().named(name).child(content).into_any_element();
+    };
     Capped {
-        name: names::details(&of.name),
-        most: room.most,
+        name,
+        most,
         latest: None,
-        content: content.into_any_element(),
+        content,
     }
     .into_any_element()
+}
+
+/// Around a section that stands for itself.
+fn line_around(section: &Section, cx: &App) -> Option<Color> {
+    let colors = &cx.theme().colors;
+    match section {
+        Section::File { .. } | Section::Code(_) | Section::Text(_) => Some(colors.border),
+        _ => None,
+    }
 }
 
 /// What lies behind all of a section.
@@ -111,11 +139,12 @@ fn draw(
     section: &Section,
     at: usize,
     of: &Of,
-    corner: Pixels,
+    room: Room,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
     let colors = &cx.theme().colors;
+    let lined = |color| room.is_sheet.then_some(color);
     let Of {
         name,
         shelf,
@@ -147,7 +176,10 @@ fn draw(
                 after: there(&edit.new_string),
             };
             let content = div().p(PADDING).mr(EXTRA_AFTER).child(code(lines));
-            sideways(name, content).into_any_element()
+            div()
+                .when(room.is_sheet, |own| own.pb(EXTRA_BELOW))
+                .child(sideways(name, content))
+                .into_any_element()
         }
         Section::File {
             text,
@@ -193,7 +225,13 @@ fn draw(
                     .text_color(colors.foreground_muted)
                     .child(*title),
             )
-            .child(framed(name, code(plain(text)), corner, cx))
+            .child(framed(
+                name,
+                code(plain(text)),
+                room.corner,
+                lined(colors.border),
+                cx,
+            ))
             .into_any_element(),
         Section::Prose { title, text } => {
             let size = cx.theme().font_sizes.content;
@@ -233,7 +271,13 @@ fn draw(
                 .flex_col()
                 .gap_2()
                 .child(title)
-                .child(framed(name, text, corner, cx))
+                .child(framed(
+                    name,
+                    text,
+                    room.corner,
+                    lined(colors.destructive),
+                    cx,
+                ))
                 .into_any_element()
         }
     }
@@ -245,10 +289,19 @@ fn sideways(name: Name, content: impl IntoElement) -> Sideways {
 }
 
 /// On a background of its own.
-fn framed(name: Name, content: impl IntoElement, corner: Pixels, cx: &App) -> AnyElement {
+fn framed(
+    name: Name,
+    content: impl IntoElement,
+    corner: Pixels,
+    line: Option<Color>,
+    cx: &App,
+) -> AnyElement {
     div()
         .bg(cx.theme().colors.surface2)
         .rounded_b(corner)
+        .when_some(line, |own, color| {
+            own.border_1().border_color(color).rounded(radius::BASE)
+        })
         .child(padded(name, content))
         .into_any_element()
 }
