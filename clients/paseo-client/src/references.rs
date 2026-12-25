@@ -1,13 +1,14 @@
 //! Issues and change requests of the repository that a folder belongs to.
 
 use paseo_protocol::{
-    AgentAttachment, ForgeChangeRequestAttachment, ForgeIssueAttachment, ForgeSearchRequest,
-    ForgeSearchResponse, GitHubIssueAttachment, GitHubPrAttachment, GitHubSearchRequest,
-    GitHubSearchResponse,
+    AgentAttachment, ChangeRequestCheckoutSource, ForgeChangeRequestAttachment,
+    ForgeIssueAttachment, ForgeSearchRequest, ForgeSearchResponse, GitHubIssueAttachment,
+    GitHubPrAttachment, GitHubSearchRequest, GitHubSearchResponse,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::chat::Time;
 use crate::hello::ServerInfo;
 
 const AT_MOST: i64 = 20;
@@ -59,9 +60,36 @@ pub struct Found {
     project_path: Option<String>,
     base_ref_name: Option<String>,
     head_ref_name: Option<String>,
+    /// Such as "open" or "merged". Each host has its own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    updated_at: Option<String>,
 }
 
 impl Found {
+    /// The branch with the changes. Without it, nobody can work on them.
+    pub fn branch(&self) -> Option<&str> {
+        self.head_ref_name
+            .as_deref()
+            .filter(|name| !name.is_empty())
+    }
+
+    pub fn last_change(&self) -> Option<Time> {
+        Time::parse(self.updated_at.as_deref()?)
+    }
+
+    /// What the daemon needs to work on a change request.
+    pub fn checkout(&self) -> ChangeRequestCheckoutSource {
+        let path = self.project_path.clone();
+        ChangeRequestCheckoutSource {
+            kind: Default::default(),
+            forge: Some(self.forge.clone().unwrap_or_else(|| GITHUB.into())),
+            number: self.number,
+            project_path: path.filter(|path| !path.is_empty()),
+        }
+    }
+
     pub const fn reference(&self) -> Reference {
         Reference {
             kind: self.kind,
