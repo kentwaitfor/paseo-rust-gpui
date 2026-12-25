@@ -36,8 +36,10 @@ const ends = (child: ChildProcess) => child.exitCode !== null || child.signalCod
 
 /** Writes the record that a daemon keeps while its server runs. */
 function record(id: string, { pid }: ChildProcess, startedAt?: string): string {
+  // `ps` writes the time in the local time zone, and that of the daemon under test is UTC.
+  const env = { ...process.env, LC_ALL: "C", TZ: "UTC" };
   const column = (name: string) =>
-    execFileSync("ps", ["-ww", "-p", String(pid), "-o", `${name}=`], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim();
+    execFileSync("ps", ["-ww", "-p", String(pid), "-o", `${name}=`], { encoding: "utf8", env }).trim();
   const folder = path.join(root, "home", ".paseo", "runtime", "managed-processes");
   mkdirSync(folder, { recursive: true });
   const file = path.join(folder, `${id}.json`);
