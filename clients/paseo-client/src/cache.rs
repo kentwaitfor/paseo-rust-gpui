@@ -131,6 +131,8 @@ pub struct Write {
     pub drops: BTreeSet<Arc<str>>,
     pub deletes: Vec<Key>,
     pub puts: Vec<(Key, String)>,
+    /// The puts have the whole directory of these daemons. Any other row of it goes.
+    pub whole: BTreeSet<Arc<str>>,
     evicted: BTreeSet<Arc<str>>,
     from: Waiting,
 }
@@ -328,6 +330,7 @@ impl Cache {
                 .collect(),
             deletes: deletes.into_iter().filter(stays).collect(),
             puts: puts.into_iter().filter(|(key, _)| stays(key)).collect(),
+            whole: from.whole.difference(&evicted).cloned().collect(),
             evicted,
             from,
         }
@@ -377,13 +380,13 @@ impl Cache {
         evicted
     }
 
-    /// The store has all of it.
+    /// The store has it. What it did not take has to be gone from the puts and the deletes.
     pub fn written(&mut self, write: Write) {
         for host in &write.drops {
             self.stored.remove(host);
             self.order.retain(|one| one != host);
         }
-        for host in write.from.whole.difference(&write.evicted) {
+        for host in &write.whole {
             self.evicted.remove(host);
         }
         self.evicted.extend(write.evicted);

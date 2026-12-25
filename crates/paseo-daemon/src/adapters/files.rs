@@ -75,8 +75,17 @@ pub struct TestFolder(pub std::path::PathBuf);
 #[cfg(test)]
 impl TestFolder {
     pub fn new() -> Self {
+        Self::below(&std::env::temp_dir())
+    }
+
+    /// For sockets: the path of one has to be short, and that of the temporary folder of macOS is not.
+    pub fn short() -> Self {
+        Self::below(std::path::Path::new("/tmp"))
+    }
+
+    fn below(parent: &std::path::Path) -> Self {
         let name = format!("paseo-test-{}", uuid::Uuid::new_v4());
-        let path = std::env::temp_dir().join(name);
+        let path = parent.join(name);
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

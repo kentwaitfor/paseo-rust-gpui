@@ -1,6 +1,7 @@
 //! A Paseo daemon in Rust. It speaks the protocol of Paseo 0.22.4.
 //!
-//! The program runs as two processes: a supervisor, and a worker that the supervisor starts.
+//! The program runs as three processes: a supervisor, a worker that the supervisor starts, and one
+//! that has the programs of all terminals and outlives both.
 
 mod adapters;
 mod agent_keys;
@@ -16,13 +17,17 @@ mod lifecycle;
 mod live_diffs;
 mod older_agents;
 mod passwords;
+mod project_configs;
 mod providers;
+mod scripts;
 mod supervisor;
+mod terminal_worker;
 mod terminals;
 mod updates;
 mod worker;
 mod workspaces;
 
+use std::ffi::OsStr;
 use std::process::ExitCode;
 
 use anyhow::bail;
@@ -41,8 +46,11 @@ const STARTER: &str = "terminal-starter";
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|first| first == STARTER) {
-        return paseo_terminals::become_program(arguments);
+    match arguments.next().as_deref().and_then(OsStr::to_str) {
+        Some(STARTER) => return paseo_terminals::become_program(arguments),
+        Some(terminal_worker::LAUNCHER) => return terminal_worker::run_launcher(arguments),
+        Some(terminal_worker::MARKER) => return terminal_worker::run_worker(arguments),
+        _ => {}
     }
     let mut options: Vec<String> = std::env::args().skip(1).collect();
     let is_worker = options

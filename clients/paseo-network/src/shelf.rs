@@ -33,8 +33,9 @@ pub(crate) trait Store {
         host: &Arc<str>,
         what: What<'_>,
     ) -> impl Future<Output = Result<Vec<(Key, String)>, StoreError>>;
-    /// All of it or nothing.
-    fn write(&mut self, write: &Write) -> impl Future<Output = Result<(), StoreError>>;
+    /// All of it or nothing. If somebody else changed the store meanwhile, it can take out what does
+    /// not fit any more.
+    fn write(&mut self, write: &mut Write) -> impl Future<Output = Result<(), StoreError>>;
     fn sleep(&self, time: Duration) -> impl Future<Output = ()>;
 }
 
@@ -273,11 +274,11 @@ impl<S: Store> Keeper<S> {
     }
 
     async fn write(&mut self) {
-        let write = self.cache.next_write();
+        let mut write = self.cache.next_write();
         self.last = if write.is_empty() {
             Ok(())
         } else {
-            self.store.write(&write).await
+            self.store.write(&mut write).await
         };
         match self.last {
             Ok(()) => self.cache.written(write),
@@ -471,7 +472,7 @@ mod tests {
             Ok(vec![])
         }
 
-        async fn write(&mut self, write: &Write) -> Result<(), StoreError> {
+        async fn write(&mut self, write: &mut Write) -> Result<(), StoreError> {
             let mut play = self.0.lock().unwrap();
             play.writes.push(write.puts.len());
             if play.fails {
