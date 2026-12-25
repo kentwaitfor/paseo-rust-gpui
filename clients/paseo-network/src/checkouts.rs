@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use paseo_client::checkouts::{
-    self, Action, ActionKind, CheckoutStatus, Checkouts, Commits, Fetched, Part, Progress,
-    PullRequestStatus, ShownCheckout,
+    self, Action, ActionKind, Activity, CheckoutStatus, Checkouts, Commits, Fetched, Part,
+    Progress, PullRequestStatus, ShownCheckout,
 };
 use paseo_client::time::Moment;
 use paseo_client::{Connection, Failure};
@@ -46,6 +46,12 @@ impl Checkout {
     /// [`lists_commits`](checkouts::lists_commits) does not hold.
     pub fn commits(&self) -> Watched<Commits> {
         self.watch(Part::Commits, |shown| &shown.commits)
+    }
+
+    /// What people wrote about the pull request. This also keeps [`Checkout::pull_request`] up to
+    /// date. [`Watched::to_show`] is what to draw.
+    pub fn activity(&self) -> Watched<Activity> {
+        self.watch(Part::Activity, |shown| &shown.activity)
     }
 
     /// How far its actions are, whoever started them.
@@ -128,6 +134,15 @@ impl<T: Clone + PartialEq> Watched<T> {
     pub async fn changed(&mut self) -> Option<Fetched<T>> {
         let of = self.of;
         self.checkout.changed(|shown| of(shown).clone()).await
+    }
+}
+
+impl Watched<Activity> {
+    /// See [`ShownCheckout::activity_to_show`].
+    pub fn to_show(&self) -> Option<Arc<Activity>> {
+        let all = self.checkout.shown.borrow();
+        let shown = all.get(&self.checkout.folder)?;
+        shown.activity_to_show().cloned()
     }
 }
 

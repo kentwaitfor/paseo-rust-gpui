@@ -6,7 +6,8 @@ use paseo_protocol::{
     CheckoutStatusResponsePayload, CheckoutStatusResponsePayloadOption2AheadBehind,
     CheckoutStatusResponsePayloadOptionBaseRefBranch,
     CheckoutStatusResponsePayloadOptionUpstreamState, CheckoutStatusUpdatePayloadMain, ForgeWeb,
-    Number,
+    Number, PullRequestTimelineResponsePayload, PullRequestTimelineResponsePayloadError,
+    PullRequestTimelineResponsePayloadItemsItem,
 };
 use serde_json::Value;
 
@@ -16,6 +17,8 @@ pub type CheckoutError = CheckoutDiffGetResponsePayloadError;
 pub type BaseBranch = CheckoutStatusResponsePayloadOptionBaseRefBranch;
 pub type UpstreamState = CheckoutStatusResponsePayloadOptionUpstreamState;
 pub type AheadBehind = CheckoutStatusResponsePayloadOption2AheadBehind;
+pub type ActivityItem = PullRequestTimelineResponsePayloadItemsItem;
+pub type ActivityError = PullRequestTimelineResponsePayloadError;
 
 /// `None` if the daemon is too old to say, and `Some(None)` if it says that there is none.
 pub type Told<T> = Option<Option<T>>;
@@ -203,6 +206,27 @@ impl TryFrom<&CheckoutCommitsListResponsePayload> for Commits {
                 .collect::<Option<_>>()
                 .ok_or_else(|| Failure::Broken("checkout.commits.list.response".into()))?,
         })
+    }
+}
+
+/// What people wrote about a pull request.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Activity {
+    /// The oldest first.
+    pub items: Vec<ActivityItem>,
+    /// There is more than the daemon sent.
+    pub is_cut: bool,
+    /// Why the forge did not tell everything.
+    pub error: Option<ActivityError>,
+}
+
+impl From<&PullRequestTimelineResponsePayload> for Activity {
+    fn from(sent: &PullRequestTimelineResponsePayload) -> Self {
+        Self {
+            items: sent.items.clone().unwrap_or_default(),
+            is_cut: sent.truncated.unwrap_or_default(),
+            error: sent.error.clone().flatten(),
+        }
     }
 }
 
