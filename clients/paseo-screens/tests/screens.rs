@@ -89,6 +89,8 @@ mod own_commands;
 mod pictures;
 #[path = "screens/profiles.rs"]
 mod profiles;
+#[path = "screens/reading.rs"]
+mod reading;
 #[path = "screens/rewind.rs"]
 mod rewind;
 #[path = "screens/senders.rs"]

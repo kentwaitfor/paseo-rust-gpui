@@ -85,6 +85,15 @@ pub struct Feed {
     /// Whether there is an outline beside the chat. The daemon has to know all prompts for it.
     pub has_outline: bool,
     pub forks: Forks,
+    pub shows: Shows,
+}
+
+/// What the user chose to see of the agent's work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Shows {
+    pub display: Display,
+    /// Thoughts stand for themselves then, and are open.
+    pub thoughts: bool,
 }
 
 /// What the user wants.
@@ -136,7 +145,6 @@ pub struct ChatView {
     pub(crate) reveal: Option<Reveal>,
     pub(crate) outline: Outline,
     pub(crate) fork: Fork,
-    display: Display,
     pub(crate) sheets: CallSheets,
     pub(crate) opened: Opened,
     /// Long prompts that show all of their text.
@@ -258,7 +266,6 @@ impl ChatView {
             reveal: None,
             outline: Outline::new(cx),
             fork: Fork::new(cx),
-            display: Display::default(),
             sheets: CallSheets::new(cx),
             opened: Opened::default(),
             long: HashSet::new(),
@@ -319,10 +326,15 @@ impl ChatView {
     /// Shows what is new.
     pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
         let had = self.reach().first;
+        let shows = self.feed.shows;
         self.feed = feed;
         self.forget_approvals();
         self.look_again();
         self.keep_open();
+        if self.feed.shows != shows {
+            // A thought that stays can have another height.
+            self.list.remeasure();
+        }
         let came = match (&self.feed.open.older, self.asked) {
             (_, Asked::Nothing) => None,
             (Load::Loading, _) => {
@@ -521,6 +533,7 @@ impl ChatView {
     /// Opens the row with this ID, if it is closed.
     pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
         let own = |fold: &Fold| self.rows().iter().any(|row| holds(&row.item, fold));
+        let starts_open = self.starts_open(id);
         let id = || id.to_owned();
         let folds = [
             Fold::Group(id()),
@@ -528,6 +541,7 @@ impl ChatView {
             Fold::Call {
                 id: id(),
                 is_alone: true,
+                starts_open,
             },
             Fold::Row(id()),
         ];
@@ -535,6 +549,12 @@ impl ChatView {
         if let Some(fold) = fold.filter(|fold| !self.opened.has(fold)) {
             self.toggle(fold, cx);
         }
+    }
+
+    /// Whether this is a thought, and the user wants to see all of them.
+    fn starts_open(&self, id: &str) -> bool {
+        let is_it = |row: &Placed| matches!(&row.item, Item::Row(row) if row.id == id && matches!(row.content, Content::Thought(_)));
+        self.feed.shows.thoughts && self.rows().iter().any(is_it)
     }
 
     pub(crate) fn rows(&self) -> &[Placed] {
@@ -625,8 +645,8 @@ impl ChatView {
 
     fn around<'a>(&'a self, turn: Option<&'a OpenTurn>) -> Around<'a> {
         Around {
-            display: self.display,
-            shows_thoughts: false,
+            display: self.feed.shows.display,
+            shows_thoughts: self.feed.shows.thoughts,
             turn,
             waits_for_permission: self.feed.waits_for_permission,
             opened: &self.opened.turns,
@@ -1041,6 +1061,7 @@ impl ChatView {
         Work {
             opened: &self.opened,
             known: &self.feed.known,
+            shows_thoughts: self.feed.shows.thoughts,
             wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
             texts: self.texts.clone(),
             is_compact,
