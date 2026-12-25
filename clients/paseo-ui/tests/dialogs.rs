@@ -145,7 +145,7 @@ fn the_old_name_and_none_are_not_saved() {
     renaming.driver.press("enter");
     assert!(renaming.driver.find(&ERROR).is_none());
     renaming.driver.click(&INPUT);
-    renaming.driver.press("ctrl-a backspace");
+    renaming.driver.press("secondary-a backspace");
     renaming.driver.click(&SUBMIT);
     assert!(renaming.driver.find(&ERROR).is_none());
     renaming.driver.click(&INPUT);
