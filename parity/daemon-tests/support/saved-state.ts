@@ -19,13 +19,25 @@ export interface SavedMessage {
   attachments: unknown[];
 }
 
-export function readSavedAgent(paseoHome: string, agentId: string): SavedAgent | undefined {
+function savedAgentFile(paseoHome: string, agentId: string): string | undefined {
   const folder = path.join(paseoHome, "agents");
   if (!existsSync(folder)) return undefined;
   const file = readdirSync(folder, { recursive: true, encoding: "utf8" }).find(
     (name) => path.basename(name) === `${agentId}.json`,
   );
-  return file ? (JSON.parse(readFileSync(path.join(folder, file), "utf8")) as SavedAgent) : undefined;
+  return file && path.join(folder, file);
+}
+
+export function readSavedAgent(paseoHome: string, agentId: string): SavedAgent | undefined {
+  const file = savedAgentFile(paseoHome, agentId);
+  return file ? (JSON.parse(readFileSync(file, "utf8")) as SavedAgent) : undefined;
+}
+
+/** Only for a daemon that does not run. */
+export function changeSavedAgent(paseoHome: string, agentId: string, changes: object): void {
+  const file = savedAgentFile(paseoHome, agentId);
+  if (!file) throw new Error(`No saved agent ${agentId}`);
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...changes }));
 }
 
 export function readSavedSubscriptions(paseoHome: string): { lastNotifiedTurnId: string | null }[] {

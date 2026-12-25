@@ -38,6 +38,7 @@ impl Directory {
             project: project.and_then(|id| known.project(id)).cloned(),
             git: self.repositories.of(workspace),
             active: known.is_active(workspace),
+            back_since: None,
             archiving_at: {
                 let archiving = self.archiving.lock();
                 let archiving = archiving.unwrap_or_else(PoisonError::into_inner);
@@ -132,6 +133,22 @@ impl Directory {
 
     pub async fn project_or_archived(&self, id: &str) -> Option<Project> {
         self.known.lock().await.project(id).cloned()
+    }
+
+    /// The archived workspaces that can come back, with the names of their projects. One whose
+    /// project was removed cannot.
+    pub async fn away(&self) -> Vec<(Workspace, Option<String>)> {
+        let known = self.known.lock().await;
+        let away = known.workspaces.iter();
+        away.filter(|one| one.archived_at.is_some())
+            .filter_map(|one| {
+                let project = match &one.project_id {
+                    Some(id) => Some(known.project(id)?.name().to_owned()),
+                    None => None,
+                };
+                Some((one.clone(), project))
+            })
+            .collect()
     }
 
     /// The projects that have no workspace which passes the filter's rule about the background.

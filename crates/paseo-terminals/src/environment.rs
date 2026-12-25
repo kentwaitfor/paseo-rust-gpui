@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use paseo_screen::ColorScheme;
+use serde::{Deserialize, Serialize};
 
 pub type Environment = BTreeMap<String, String>;
 
@@ -35,7 +36,8 @@ const APP_IMAGE_LISTS: [(&str, &[char]); 4] = [
 ];
 
 /// Where a terminal starts from.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Start {
     /// The daemon's own environment. A terminal can be started by a program that outlived the
     /// daemon that knew it.

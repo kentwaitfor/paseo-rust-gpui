@@ -118,6 +118,16 @@ impl Settings {
         self.lock().clone()
     }
 
+    /// Whether agents in terminals tell what they do, which needs changes to their own settings.
+    pub fn wants_agent_hooks(&self) -> bool {
+        self.lock().get("enableTerminalAgentHooks") == Some(&Value::Bool(true))
+    }
+
+    /// What the file has now, also what clients cannot change.
+    pub fn saved(&self) -> anyhow::Result<Value> {
+        Ok(open_file(&self.file)?.unwrap_or_default())
+    }
+
     /// What agents are told after a restart. `None` if they do not go on by themselves.
     pub fn resume_prompt(&self) -> Option<String> {
         let chosen = self.lock();

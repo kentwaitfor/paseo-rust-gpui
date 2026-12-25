@@ -28,6 +28,37 @@ pub fn by_language(a: &str, b: &str) -> Ordering {
         .then_with(|| capitals(a).cmp(&capitals(b)))
 }
 
+/// Compares two names as JavaScript does with `numeric` and the `base` sensitivity. A number in a name
+/// counts as a whole, and capitals and accents do not count.
+pub fn by_number(a: &str, b: &str) -> Ordering {
+    parts(a).cmp(&parts(b))
+}
+
+/// The place of each letter, and for a number also how long it is and its digits.
+fn parts(name: &str) -> Vec<(u32, usize, String)> {
+    let mut all: Vec<(u32, usize, String)> = vec![];
+    let mut is_number = false;
+    for letter in name.chars().flat_map(char::to_lowercase) {
+        let was_number = std::mem::replace(&mut is_number, letter.is_ascii_digit());
+        if !is_number {
+            all.extend(weigh(letter).letter.map(|place| (place, 0, String::new())));
+            continue;
+        }
+        if !was_number {
+            let place = weigh('0').letter.unwrap_or_default();
+            all.push((place, 0, String::new()));
+        }
+        // Zeros at the start say nothing.
+        if let Some((_, length, digits)) = all.last_mut()
+            && (letter != '0' || !digits.is_empty())
+        {
+            *length += 1;
+            digits.push(letter);
+        }
+    }
+    all
+}
+
 struct Weight {
     /// `None` for what does not count as a letter or sign, such as an accent that stands alone.
     letter: Option<u32>,
@@ -82,5 +113,19 @@ mod tests {
         assert_eq!(by_language("é", "é"), Ordering::Equal);
         assert_eq!(by_language("e\u{301}a", "eb"), Ordering::Less);
         assert_eq!(by_language("ä", "á"), Ordering::Greater);
+    }
+
+    #[test]
+    fn a_number_can_count_as_a_whole() {
+        let sorted = [
+            "", "-", "2", "10", "a", "A 2", "a 10", "a1", "a02", "a10", "ab", "É", "f",
+        ];
+        for pair in sorted.windows(2) {
+            assert_eq!(by_number(pair[0], pair[1]), Ordering::Less, "{pair:?}");
+            assert_eq!(by_number(pair[1], pair[0]), Ordering::Greater, "{pair:?}");
+        }
+        for (a, b) in [("Web", "web"), ("é", "E"), ("a01", "a1"), ("0", "00")] {
+            assert_eq!(by_number(a, b), Ordering::Equal, "{a} {b}");
+        }
     }
 }

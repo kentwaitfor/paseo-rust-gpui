@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Entry, History, Item};
+use super::{Entry, History, Item, Outline, Shelf};
 
 /// What the provider kept.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,76 +47,81 @@ struct Group<'a> {
     messages: Vec<&'a Entry>,
 }
 
-impl History {
+impl<S: Shelf> History<S> {
     /// The message with this id that the user can go back to.
-    pub fn message(&self, id: &str) -> Option<&Entry> {
-        self.messages().find(|entry| own_id(entry) == Some(id))
+    pub fn message(&self, id: &str) -> Result<Option<Entry>, S::Error> {
+        let mut messages = self.messages()?.into_iter();
+        Ok(messages.find(|entry| own_id(entry) == Some(id)))
     }
 
     /// Whether the message with this id went to a provider that the agent had before.
-    pub fn is_from_before(&self, id: &str) -> bool {
-        let earlier = self.entries().len() - self.segment().len();
-        let mut earlier = self.entries()[..earlier].iter();
-        self.message(id).is_none() && earlier.any(|entry| own_id(entry) == Some(id))
-    }
-
-    /// The messages that the agent's provider got.
-    fn messages(&self) -> impl Iterator<Item = &Entry> {
-        let entries = self.segment().iter();
-        entries.filter(|entry| matches!(entry.item, Item::UserMessage { .. }))
+    pub fn is_from_before(&self, id: &str) -> Result<bool, S::Error> {
+        let is_it = |entry: &Entry| own_id(entry) == Some(id);
+        let messages = self.select(Outline::is_message)?;
+        let start = self.segment_start();
+        let (earlier, now) = messages.split_at(messages.partition_point(|m| m.seq_start <= start));
+        Ok(!now.iter().any(is_it) && earlier.iter().any(is_it))
     }
 
     /// The row from which the conversation ends after this cut. `None` if the cut does not fit the
     /// conversation, or would keep the message.
-    pub fn cut_from(&self, target_seq: u64, cut: &Cut) -> Option<u64> {
-        let from = match cut {
-            Cut::AtTarget => target_seq,
-            Cut::After { retained: None } => self.messages().next()?.seq_start,
-            Cut::After { retained } => {
-                let groups = groups(self.messages());
-                let kept = groups
-                    .iter()
-                    .rev()
-                    .find(|group| group.id == retained.as_deref())?;
-                kept.next?.seq_start
-            }
-        };
-        (from <= target_seq).then_some(from)
+    pub fn cut_from(&self, target_seq: u64, cut: &Cut) -> Result<Option<u64>, S::Error> {
+        Ok(cut_from(&self.messages()?, target_seq, cut))
     }
 
     /// Finds out whether the provider went back, from the ids of all messages that it still has.
-    pub fn judge(&self, intent: &Intent, provider: &[String]) -> Verdict {
-        let known = self.messages().filter(|entry| {
-            !matches!(
-                &entry.item,
-                Item::UserMessage {
-                    client_message_id: Some(_),
-                    ..
-                }
-            ) || entry.provider_message_id.is_some()
-        });
-        let groups = groups(known);
-        let mut ids = groups.iter().map(|group| group.id);
-        // Without any message, the provider may only have failed to repeat them.
-        let Some(last) = provider.last() else {
-            return Verdict::Unknown;
-        };
-        if !provider.iter().all(|id| ids.next() == Some(Some(id))) {
-            return Verdict::Unknown;
+    pub fn judge(&self, intent: &Intent, provider: &[String]) -> Result<Verdict, S::Error> {
+        Ok(judge(&self.messages()?, intent, provider))
+    }
+}
+
+fn cut_from(messages: &[Entry], target_seq: u64, cut: &Cut) -> Option<u64> {
+    let from = match cut {
+        Cut::AtTarget => target_seq,
+        Cut::After { retained: None } => messages.first()?.seq_start,
+        Cut::After { retained } => {
+            let groups = groups(messages.iter());
+            let kept = groups
+                .iter()
+                .rev()
+                .find(|group| group.id == retained.as_deref())?;
+            kept.next?.seq_start
         }
-        if provider.len() == groups.len() {
-            return Verdict::Unchanged;
-        }
-        let target = groups.iter().position(|group| {
-            let mut messages = group.messages.iter();
-            messages.any(|entry| own_id(entry) == Some(&intent.message_id))
-        });
-        match target {
-            Some(target) if provider.len() <= target => Verdict::Applied(Cut::After {
-                retained: Some(last.clone()),
-            }),
-            _ => Verdict::Unknown,
-        }
+    };
+    (from <= target_seq).then_some(from)
+}
+
+fn judge(messages: &[Entry], intent: &Intent, provider: &[String]) -> Verdict {
+    let known = messages.iter().filter(|entry| {
+        !matches!(
+            &entry.item,
+            Item::UserMessage {
+                client_message_id: Some(_),
+                ..
+            }
+        ) || entry.provider_message_id.is_some()
+    });
+    let groups = groups(known);
+    let mut ids = groups.iter().map(|group| group.id);
+    // Without any message, the provider may only have failed to repeat them.
+    let Some(last) = provider.last() else {
+        return Verdict::Unknown;
+    };
+    if !provider.iter().all(|id| ids.next() == Some(Some(id))) {
+        return Verdict::Unknown;
+    }
+    if provider.len() == groups.len() {
+        return Verdict::Unchanged;
+    }
+    let target = groups.iter().position(|group| {
+        let mut messages = group.messages.iter();
+        messages.any(|entry| own_id(entry) == Some(&intent.message_id))
+    });
+    match target {
+        Some(target) if provider.len() <= target => Verdict::Applied(Cut::After {
+            retained: Some(last.clone()),
+        }),
+        _ => Verdict::Unknown,
     }
 }
 
@@ -162,10 +167,15 @@ mod tests {
                 client_message_id: Some(id.clone()),
                 images: vec![],
             };
-            history.append("p", message, Some(&id), "now");
-            assert!(history.name_message(&id, None, provider, &id).is_some());
+            history.append("p", message, Some(&id), "now").unwrap();
+            assert!(
+                history
+                    .name_message(&id, None, provider, &id)
+                    .unwrap()
+                    .is_some()
+            );
             let answer = Item::Reasoning { text: "…".into() };
-            history.append("p", answer, Some(&id), "now");
+            history.append("p", answer, Some(&id), "now").unwrap();
         }
         history
     }
@@ -178,15 +188,24 @@ mod tests {
     #[test]
     fn a_cut_ends_the_conversation_at_the_message_or_earlier() {
         let history = conversation();
-        let target = history.message("m3").unwrap().seq_start;
+        let target = history.message("m3").unwrap().unwrap().seq_start;
         assert_eq!(target, 7);
-        assert_eq!(history.cut_from(target, &Cut::AtTarget), Some(7));
-        assert_eq!(history.cut_from(target, &after(Some("B"))), Some(7));
-        assert_eq!(history.cut_from(target, &after(Some("A"))), Some(3));
-        assert_eq!(history.cut_from(target, &after(None)), Some(1));
-        assert_eq!(history.cut_from(target, &after(Some("C"))), None);
-        assert_eq!(history.cut_from(3, &after(Some("B"))), None);
-        assert_eq!(history.cut_from(target, &after(Some("other"))), None);
+        assert_eq!(history.cut_from(target, &Cut::AtTarget).unwrap(), Some(7));
+        assert_eq!(
+            history.cut_from(target, &after(Some("B"))).unwrap(),
+            Some(7)
+        );
+        assert_eq!(
+            history.cut_from(target, &after(Some("A"))).unwrap(),
+            Some(3)
+        );
+        assert_eq!(history.cut_from(target, &after(None)).unwrap(), Some(1));
+        assert_eq!(history.cut_from(target, &after(Some("C"))).unwrap(), None);
+        assert_eq!(history.cut_from(3, &after(Some("B"))).unwrap(), None);
+        assert_eq!(
+            history.cut_from(target, &after(Some("other"))).unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -200,7 +219,7 @@ mod tests {
         };
         let judge = |ids: &[&str]| {
             let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
-            history.judge(&intent, &ids)
+            history.judge(&intent, &ids).unwrap()
         };
         assert_eq!(judge(&["A", "B", "C"]), Verdict::Unchanged);
         assert_eq!(judge(&["A"]), Verdict::Applied(after(Some("A"))));
