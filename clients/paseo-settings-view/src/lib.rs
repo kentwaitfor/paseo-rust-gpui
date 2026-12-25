@@ -16,6 +16,7 @@ mod heading;
 mod host;
 mod host_look;
 mod hosts;
+mod instructions_sheet;
 mod list;
 pub mod names;
 mod notifications;
@@ -38,6 +39,7 @@ mod terminals;
 mod theme_tile;
 mod tools;
 mod typed;
+mod workspaces;
 
 pub use choices::Choices;
 pub use general::SetupAgain;
