@@ -70,7 +70,8 @@ impl State {
             .unwrap_or(Self::Done)
     }
 
-    pub(crate) fn of(agent: &Agent) -> Self {
+    /// How one agent is.
+    pub fn of(agent: &Agent) -> Self {
         let said = &agent.said;
         let reason = said.attention_reason.as_ref().and_then(Option::as_ref);
         let wants_attention = said.requires_attention == Some(true);

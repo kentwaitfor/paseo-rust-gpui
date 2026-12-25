@@ -1,4 +1,4 @@
-//! The Markdown samples, set as the original shows them on Linux.
+//! The Markdown samples, set as the original shows them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,17 +15,26 @@ pub fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/markdown")
 }
 
-pub fn markdown(source: &str, density: Density) -> Markdown {
-    let choices = Choices {
-        ui: "Liberation Sans".into(),
-        mono: "Liberation Mono".into(),
-        syntax: paseo_highlight::Theme::One,
+/// With the fonts that `compare/original-chat.ts` gives to the original.
+pub fn choices() -> Choices {
+    let (ui, mono) = if cfg!(target_os = "macos") {
+        (".SystemUIFont", "Menlo")
+    } else {
+        ("Liberation Sans", "Liberation Mono")
     };
+    Choices {
+        ui: ui.into(),
+        mono: mono.into(),
+        syntax: paseo_highlight::Theme::One,
+    }
+}
+
+pub fn markdown(source: &str, density: Density) -> Markdown {
     let options = Options {
         workspace: Some(WORKSPACE),
         ..Options::default()
     };
-    Markdown::new(source, options, choices, density)
+    Markdown::new(source, options, choices(), density)
 }
 
 /// Gets the pictures that a text shows.

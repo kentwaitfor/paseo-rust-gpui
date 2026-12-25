@@ -10,6 +10,7 @@ mod branches;
 mod command;
 mod commits;
 mod committed;
+mod committing;
 pub mod diffs;
 mod discarding;
 mod files;
@@ -24,12 +25,14 @@ mod worktrees;
 
 pub use arrivals::{Arrivals, Mark};
 pub use branches::{
-    Found, NotDone, Source, find, rename, save, stashes, suggest, switch, take_back,
+    Found, NotDone, Source, find, need_repository, rename, save, stashes, suggest, switch,
+    take_back,
 };
 pub use command::Failure;
 use command::run;
 pub use commits::commits;
 pub use committed::committed;
+pub use committing::commit;
 pub use discarding::discard;
 pub use files::rename_file;
 pub use making::{

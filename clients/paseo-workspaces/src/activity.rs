@@ -12,7 +12,7 @@ const PARENT: &str = "paseo.parent-agent-id";
 const PARENT_HOST: &str = "paseo.parent-server-id";
 
 /// By their id.
-type Agents<'a> = BTreeMap<&'a str, &'a Agent>;
+pub(crate) type Agents<'a> = BTreeMap<&'a str, &'a Agent>;
 
 /// What the busiest agent of a workspace does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,14 +89,23 @@ fn attention(agent: &Agent) -> Option<Time> {
     Time::parse(time)
 }
 
-/// The workspace that an agent counts for. One that another agent started there does not count.
-fn counts_for<'a>(agent: &'a Agent, agents: &Agents<'_>, host: &HostId) -> Option<&'a str> {
+/// The workspace that an agent works in, unless it is archived.
+pub(crate) fn workspace_of(agent: &Agent) -> Option<&str> {
     let said = &agent.said;
     let is_archived = said.archived_at.iter().flatten().next().is_some();
-    if is_archived || said.background == Some(true) {
-        return None;
-    }
-    let workspace = said.workspace_id.as_deref().filter(|id| !id.is_empty())?;
+    said.workspace_id
+        .as_deref()
+        .filter(|id| !is_archived && !id.is_empty())
+}
+
+/// The workspace that an agent counts for. One that another agent started there does not count.
+pub(crate) fn counts_for<'a>(
+    agent: &'a Agent,
+    agents: &Agents<'_>,
+    host: &HostId,
+) -> Option<&'a str> {
+    let said = &agent.said;
+    let workspace = workspace_of(agent).filter(|_| said.background != Some(true))?;
     let label = |name: &str| {
         let label = said.labels.as_ref()?.get(name)?.trim();
         (!label.is_empty()).then_some(label)

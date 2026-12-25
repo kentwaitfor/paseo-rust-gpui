@@ -97,7 +97,7 @@ pub(super) async fn check_name(folder: &str, name: &str) -> Result<(), NotDone> 
     }
 }
 
-pub(super) async fn need_repository(folder: &str) -> Result<(), NotDone> {
+pub async fn need_repository(folder: &str) -> Result<(), NotDone> {
     let there = git(folder, &["rev-parse", "--git-dir"]).await;
     let missing = || NotDone::NoRepository(folder.to_owned());
     there.map(drop).ok_or_else(missing)
