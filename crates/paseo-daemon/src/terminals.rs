@@ -1,7 +1,7 @@
 //! The terminals of this daemon, and the clients that watch what they show.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
@@ -34,6 +34,9 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const PATIENCE_WITH_FORCE: Duration = Duration::from_secs(1);
 /// The same for a workspace that is put away.
 const PATIENCE_FOR_WORKSPACE: Duration = Duration::from_millis(1500);
+
+/// How long a new shell has to show that it listens to what is typed.
+pub const FIRST_OUTPUT: Duration = Duration::from_millis(1500);
 
 const DEFAULT_SIZE: Size = Size::new(80, 24);
 
@@ -159,6 +162,8 @@ pub struct Terminals {
     owners: Mutex<HashMap<Id, Owners>>,
     /// Where programs report what they do.
     reports: Option<String>,
+    /// Variables for all terminals in a folder.
+    environments: Mutex<HashMap<PathBuf, Environment>>,
 }
 
 impl Terminals {
@@ -185,6 +190,7 @@ impl Terminals {
             start,
             hub,
             owners: Mutex::default(),
+            environments: Mutex::default(),
             reports,
         }
     }
@@ -194,12 +200,26 @@ impl Terminals {
         self.workers.newer()
     }
 
+    /// All terminals that open in a folder from now on have these variables.
+    pub fn remember_environment(&self, folder: &str, environment: Environment) {
+        lock(&self.environments).insert(folder.into(), environment);
+    }
+
+    /// The folder that is closest around the terminal counts.
+    fn environment_in(&self, folder: &str) -> Environment {
+        let environments = lock(&self.environments);
+        let mut around = Path::new(folder).ancestors();
+        let found = around.find_map(|folder| environments.get(folder));
+        found.cloned().unwrap_or_default()
+    }
+
     /// Opens a terminal for a client on the connection `by`.
     pub async fn open(&self, wish: Wish, by: Uuid) -> Result<Shown, Failed> {
         let member = self.workers.current().await?;
         let id = Uuid::new_v4().to_string();
         let token = BASE64_URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>());
-        let mut environment = wish.environment;
+        let mut environment = self.environment_in(&wish.cwd);
+        environment.extend(wish.environment);
         environment.extend([
             ("PASEO_TERMINAL_ID".into(), id.clone()),
             ("PASEO_WORKSPACE_ID".into(), wish.workspace.clone()),

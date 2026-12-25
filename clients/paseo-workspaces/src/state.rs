@@ -1,6 +1,7 @@
 //! How a workspace is, in one word.
 
 use paseo_client::directory::{Agent, Turn};
+use paseo_client::terminals::Mark;
 use paseo_protocol::{
     AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspaceStatus as Said,
 };
@@ -104,6 +105,16 @@ impl From<&Said> for State {
             Said::Waiting => Self::Waiting,
             Said::Attention => Self::Attention,
             Said::Done => Self::Done,
+        }
+    }
+}
+
+impl From<Mark> for State {
+    fn from(mark: Mark) -> Self {
+        match mark {
+            Mark::NeedsInput => Self::NeedsInput,
+            Mark::Finished => Self::Attention,
+            Mark::Working => Self::Running,
         }
     }
 }
