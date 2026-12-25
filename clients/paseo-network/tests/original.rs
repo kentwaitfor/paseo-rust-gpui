@@ -583,6 +583,21 @@ async fn prompts_go_now_or_later() {
     };
     chats_look(&mut chats, is_seen).await;
 
+    // The daemon gives them back.
+    let read = client.read_file(None, &notes[0].path).await.unwrap();
+    assert_eq!((&*read.name, read.bytes.len()), (&*notes[0].path, 0));
+    let large = File {
+        name: "large.png".into(),
+        mime: "image/png".into(),
+        bytes: vec![7; 300_000].into(),
+    };
+    let kept = client.attach_files(vec![large.clone()]).await.unwrap();
+    let read = client.read_file(None, &kept[0].path).await.unwrap();
+    assert_eq!((read.mime, read.bytes), (large.mime, large.bytes));
+    let gone = folder.join("gone.png");
+    let gone = client.read_file(None, gone.to_str().unwrap()).await;
+    assert!(matches!(gone, Err(Failure::Refused { .. })), "{gone:?}");
+
     // What the daemon does not take goes from the chat again.
     let sent = client.send_prompt("nobody", draft("hi"), interrupt).await;
     assert!(matches!(sent.unwrap_err().failure, Failure::Refused { .. }));

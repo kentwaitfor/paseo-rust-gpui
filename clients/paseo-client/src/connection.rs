@@ -16,6 +16,7 @@ use paseo_protocol::{
 
 use crate::address::Address;
 use crate::chat::Time;
+use crate::download::{self, Complete, Downloads, Piece};
 use crate::frames::{Agreed, Frame, TooLarge, Wire};
 use crate::hello::{Introduction, Rejection, ServerInfo};
 pub use crate::liveness::MeasurementId;
@@ -160,6 +161,9 @@ pub enum Effect {
     /// Bytes of a terminal, a file or a diff.
     Bytes(Vec<u8>),
     Answer(QuestionId, Result<Arc<SessionOutboundMessage>, Failure>),
+    /// The file that somebody asked for with a [`download::request`](crate::download::request).
+    /// Older daemons send an answer in its place.
+    File(QuestionId, File),
     /// The state from which the updates go on. It comes again after each lost connection.
     Snapshot(SubscriptionId, Arc<SessionOutboundMessage>),
     Update(SubscriptionId, Arc<SessionOutboundMessage>),
@@ -254,6 +258,7 @@ pub struct Connection {
     taken_in_at: Option<Moment>,
     queue: Vec<(QuestionId, SessionInboundMessage)>,
     uploads: Uploads,
+    downloads: Downloads,
     subscriptions: BTreeMap<SubscriptionId, Subscription>,
     next_subscription: u64,
     routes: HashMap<String, SubscriptionId>,
@@ -282,6 +287,7 @@ impl Connection {
             taken_in_at: None,
             queue: vec![],
             uploads: Uploads::default(),
+            downloads: Downloads::default(),
             subscriptions: BTreeMap::new(),
             next_subscription: 0,
             routes: HashMap::new(),
@@ -552,7 +558,7 @@ impl Connection {
                 self.liveness.heard();
                 match message {
                     Some(Frame::Text(json)) => self.read(now, &json),
-                    Some(Frame::Binary(bytes)) => self.effects.push_back(Effect::Bytes(bytes)),
+                    Some(Frame::Binary(bytes)) => self.read_bytes(bytes),
                     None => {}
                 }
             }
@@ -782,6 +788,7 @@ impl Connection {
     fn fail_all(&mut self, failure: impl Fn(bool) -> Failure) {
         self.taken_in_at = None;
         self.uploads.clear();
+        self.downloads.clear();
         for (id, _) in self.queue.drain(..) {
             self.timers.cancel(&Due::Queue(id));
         }
@@ -906,7 +913,9 @@ impl Connection {
     fn finish(&mut self, id: QuestionId) -> Option<Waiting> {
         self.timers.cancel(&Due::Answer(id));
         self.uploads.remove(id);
-        self.questions.remove(&id)
+        let waiting = self.questions.remove(&id)?;
+        self.downloads.remove(&waiting.request.0);
+        Some(waiting)
     }
 
     fn unanswered(&mut self, now: Moment, id: QuestionId, asker: Asker, failure: Failure) {
@@ -972,6 +981,30 @@ impl Connection {
 
 /// What the daemon says.
 impl Connection {
+    /// Pieces of a file that somebody waits for stay here until all have come.
+    fn read_bytes(&mut self, bytes: Vec<u8>) {
+        let asked = Piece::read(&bytes).and_then(|piece| {
+            let id = self.asked(Some(piece.request))?;
+            let waiting = self.questions.get(&id)?;
+            (waiting.answer == download::ANSWER).then_some((piece, id))
+        });
+        let Some((piece, id)) = asked else {
+            self.effects.push_back(Effect::Bytes(bytes));
+            return;
+        };
+        let Some(file) = self.downloads.take(&piece) else {
+            return;
+        };
+        self.finish(id);
+        self.effects.push_back(match file {
+            Ok(Complete { mime, bytes }) => {
+                let name = String::new();
+                Effect::File(id, File { name, mime, bytes })
+            }
+            Err(failure) => Effect::Answer(id, Err(failure)),
+        });
+    }
+
     fn read(&mut self, now: Moment, json: &str) {
         let json = from_wire(json);
         let decoded = match decode::<DaemonFrame>(&json) {
