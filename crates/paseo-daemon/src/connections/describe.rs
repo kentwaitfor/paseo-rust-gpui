@@ -9,7 +9,8 @@ use paseo_protocol::{
     CreationSnapshotWorkspaceGitRuntime, CreationSnapshotWorkspaceGitRuntimeAheadBehind,
     CreationSnapshotWorkspaceProjectKind, CreationSnapshotWorkspaceStatus,
     CreationSnapshotWorkspaceWorkspaceKind, ForgeWeb, Number, ProjectCheckoutLitePayload,
-    ProjectCheckoutLitePayloadOption, ProjectCheckoutLitePayloadOption2, ProjectPlacementPayload,
+    ProjectCheckoutLitePayloadOption, ProjectCheckoutLitePayloadOption2,
+    ProjectCheckoutLitePayloadOption3, ProjectPlacementPayload,
 };
 
 use crate::adapters::git;
@@ -66,6 +67,9 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         .or(workspace.branch.clone());
     let placement = project.as_ref().map(|project| place(&workspace, project));
     let project = project.as_ref();
+    let root = workspace.worktree_root.as_deref();
+    let root = root.filter(|_| workspace.is_paseo_owned_worktree);
+    let worktree_slug = root.and_then(folder_name);
     CreationSnapshotWorkspace {
         parent_workspace_id: workspace.parent_workspace_id,
         id: workspace.workspace_id,
@@ -78,7 +82,7 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
         project_root_path: project.map(|project| project.root_path.clone()),
         workspace_directory: Some(workspace.cwd),
         setup_status: Some(None),
-        worktree_slug: None,
+        worktree_slug,
         project_kind: project.map(|project| match project.kind {
             ProjectKind::Git => CreationSnapshotWorkspaceProjectKind::Git,
             ProjectKind::NonGit => CreationSnapshotWorkspaceProjectKind::NonGit,
@@ -119,11 +123,9 @@ fn alone(entry: Entry, own: Vec<Script>) -> CreationSnapshotWorkspace {
 
 /// A workspace in a worktree that was just made for it. Paseo shows no scripts here yet.
 pub fn new_worktree(entry: Entry) -> CreationSnapshotWorkspace {
-    let root = entry.workspace.worktree_root.clone().unwrap_or_default();
     let branch = entry.workspace.branch.clone();
     let mut described = alone(entry, vec![]);
     let nothing = || f64::from(0).into();
-    described.worktree_slug = folder_name(&root);
     // Paseo leaves these out here, and only here.
     described.branch = None;
     described.base_branch = None;
@@ -243,13 +245,23 @@ fn checkout(workspace: &Workspace) -> ProjectCheckoutLitePayload {
             main_repo_root: (),
         }));
     }
+    let root = workspace.worktree_root.clone();
+    let root = root.unwrap_or_else(|| cwd.clone());
+    if let Some(main) = &workspace.main_repo_root
+        && workspace.is_paseo_owned_worktree
+    {
+        return ProjectCheckoutLitePayload::Option__(Box::new(ProjectCheckoutLitePayloadOption3 {
+            cwd,
+            is_git: Default::default(),
+            current_branch: workspace.branch.clone(),
+            remote_url: None,
+            worktree_root: Some(root),
+            is_paseo_owned_worktree: Default::default(),
+            main_repo_root: main.clone(),
+        }));
+    }
     ProjectCheckoutLitePayload::Option_(Box::new(ProjectCheckoutLitePayloadOption2 {
-        worktree_root: Some(
-            workspace
-                .worktree_root
-                .clone()
-                .unwrap_or_else(|| cwd.clone()),
-        ),
+        worktree_root: Some(root),
         cwd,
         is_git: Default::default(),
         current_branch: workspace.branch.clone(),
@@ -277,7 +289,7 @@ fn git_runtime(git: git::Report) -> CreationSnapshotWorkspaceGitRuntime {
         ),
         current_branch: Some(git.branch),
         remote_url: Some(git.remote),
-        is_paseo_owned_worktree: Some(false),
+        is_paseo_owned_worktree: Some(git.is_ours),
         is_dirty: Some(Some(git.dirty)),
         ahead_of_origin: Some(ahead_of_origin),
         behind_of_origin: Some(behind_of_origin),

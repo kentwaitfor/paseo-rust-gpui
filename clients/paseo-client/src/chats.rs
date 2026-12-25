@@ -119,6 +119,12 @@ pub struct ShownChat {
     pub open: Option<Arc<OpenChat>>,
 }
 
+impl FromIterator<(String, ShownChat)> for Shown {
+    fn from_iter<I: IntoIterator<Item = (String, ShownChat)>>(chats: I) -> Self {
+        Self(chats.into_iter().collect())
+    }
+}
+
 impl Shown {
     /// `None` for a chat that was not opened.
     pub fn get(&self, agent: &str) -> Option<&ShownChat> {
