@@ -15,7 +15,7 @@ use paseo_ui::theme::{ActiveTheme, icon, radius};
 use crate::sizes::Sizes;
 
 /// The same in every theme.
-const fn color(highlight: Highlight) -> Color {
+pub(super) const fn highlighted(highlight: Highlight) -> Color {
     match highlight {
         Highlight::Blue => Color::hex(0x60a5fa),
         Highlight::Green => Color::hex(0x4ade80),
@@ -66,7 +66,7 @@ pub(super) struct Button {
 }
 
 /// Its tooltip comes at once.
-pub(super) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
+pub(crate) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
     Tooltip::new(label, Side::Top).at_once()
 }
 
@@ -87,7 +87,7 @@ impl Button {
             Sizing::Touch if !has_text => colors.foreground,
             _ => colors.foreground_muted,
         };
-        let shade = self.highlight.map_or(usual, color);
+        let shade = self.highlight.map_or(usual, highlighted);
         let size = theme.font_sizes.base;
         let line = |text: SharedString| {
             let line = div().text_size(size).line_height(line_height(size, window));

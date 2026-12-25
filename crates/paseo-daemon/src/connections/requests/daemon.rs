@@ -107,6 +107,8 @@ pub async fn answer(
         .into(),
         Request::RestartServerRequest(request) => {
             let reason = request.reason.filter(|reason| !reason.trim().is_empty());
+            let noticed = reason.as_deref().map_or("client_restart_rpc", str::trim);
+            let noticed = noticed.to_owned();
             let reason = reason.map(|reason| ("reason", reason));
             let heard = noted("restart_requested", request.request_id, reason, outbox);
             outbox.frame(heard).await;
@@ -114,7 +116,13 @@ pub async fn answer(
                 Some(true) => TerminalFate::End,
                 _ => TerminalFate::Stay,
             };
-            dispatch(daemon, &Notice::Restart { terminals });
+            dispatch(
+                daemon,
+                &Notice::Restart {
+                    terminals,
+                    reason: noticed,
+                },
+            );
             Reply::Nothing
         }
         Request::ShutdownServerRequest(request) => {
@@ -124,7 +132,13 @@ pub async fn answer(
                 Some(true) => TerminalFate::Stay,
                 _ => TerminalFate::End,
             };
-            dispatch(daemon, &Notice::Stop { terminals });
+            dispatch(
+                daemon,
+                &Notice::Stop {
+                    terminals,
+                    reason: "client_shutdown_rpc".into(),
+                },
+            );
             Reply::Nothing
         }
         other => return Err(other),

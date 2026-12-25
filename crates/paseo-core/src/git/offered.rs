@@ -1,6 +1,7 @@
 //! Branches that others offer in a pull request.
 
 use super::Source;
+use super::provenance::repository_in;
 
 /// What a pull request says about its branch, and where Git finds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -12,8 +13,12 @@ pub struct Offered {
     pub base: String,
     /// Where its commits can be, the likeliest first.
     pub at: Vec<OfferedAt>,
-    /// `None` if the branch is in the repository that it is offered to.
+    /// `None` if the commits are in the repository that they are offered to.
     pub fork: Option<Fork>,
+    /// The host has a branch with them. After it was deleted, there are only the commits.
+    pub has_branch: bool,
+    /// For the user, who did not say yet whether to trust it. That of a fork is never trusted.
+    pub untrusted: Option<Source>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,19 +34,22 @@ pub struct Fork {
     pub owner: Option<String>,
     /// Where commits for the pull request go.
     pub address: Option<String>,
-    /// For the user, who did not say yet whether to trust it.
-    pub source: Source,
+    /// The branch has the same name here. Paseo does that for the forks on GitLab.
+    pub keeps_name: bool,
 }
 
 impl Offered {
     /// The name for a local branch. That of a fork has its owner in front, because its own name can be `main`.
     pub fn local_name(&self) -> String {
-        let Some(fork) = &self.fork else {
-            return self.head.clone();
+        let number = format!("pr-{}", self.number);
+        let name = if self.has_branch { &self.head } else { &number };
+        let Some(fork) = self.fork.as_ref().filter(|fork| !fork.keeps_name) else {
+            return name.clone();
         };
         match fork.owner.as_deref().and_then(plain_owner) {
-            Some(owner) => format!("{owner}/{}", self.head),
-            None => format!("pr-{}/{}", self.number, self.head),
+            Some(owner) => format!("{owner}/{name}"),
+            None if !self.has_branch => number,
+            None => format!("{number}/{name}"),
         }
     }
 
@@ -52,9 +60,30 @@ impl Offered {
 
     /// The branch that a new one on top of this is compared with. That of a fork is not in this repository.
     pub fn next_base(&self) -> &str {
-        match self.fork {
-            Some(_) => &self.base,
-            None => &self.head,
+        match self.is_here() {
+            true => &self.head,
+            false => &self.base,
+        }
+    }
+
+    /// There is a branch for it in the repository that it is offered to.
+    pub fn is_here(&self) -> bool {
+        self.fork.is_none() && self.has_branch
+    }
+}
+
+impl Fork {
+    /// What the user sees as the name of a repository, which can be gone.
+    pub fn shown(owner: Option<&str>, address: Option<&str>) -> String {
+        let unknown = || "unknown repository".to_owned();
+        let Some(address) = address else {
+            return owner.map_or_else(unknown, str::to_owned);
+        };
+        let found = repository_in(address).unwrap_or_else(unknown);
+        match (owner, found.rsplit_once('/')) {
+            (Some(owner), Some((_, name))) => format!("{owner}/{name}"),
+            (Some(owner), None) => format!("{owner}/{found}"),
+            (None, _) => found,
         }
     }
 }
@@ -85,8 +114,10 @@ mod tests {
             fork: Some(Fork {
                 owner: owner.map(str::to_owned),
                 address: None,
-                source: Source::of_pull_request("github", 7, "ann/app").unwrap(),
+                keeps_name: false,
             }),
+            has_branch: true,
+            untrusted: Source::of_pull_request("github", 7, "ann/app"),
         }
     }
 
@@ -112,5 +143,13 @@ mod tests {
             ..offered(None)
         };
         assert_eq!((&*own.local_name(), own.next_base()), ("fix/it", "fix/it"));
+        let gone = |offered| Offered {
+            has_branch: false,
+            ..offered
+        };
+        let own = gone(own);
+        assert_eq!((&*own.local_name(), own.next_base()), ("pr-7", "main"));
+        assert_eq!(gone(offered(Some("ann"))).local_name(), "ann/pr-7");
+        assert_eq!(gone(offered(None)).local_name(), "pr-7");
     }
 }

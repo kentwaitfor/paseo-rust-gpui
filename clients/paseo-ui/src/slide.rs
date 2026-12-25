@@ -114,6 +114,11 @@ pub(crate) fn ease_out(time: f32) -> f32 {
     bezier([0., 0.], [0.58, 1.], time)
 }
 
+/// As `ease-in` in a browser.
+pub(crate) fn ease_in(time: f32) -> f32 {
+    bezier([0.42, 0.], [1., 1.], time)
+}
+
 /// A curve from (0, 0) to (1, 1) that is drawn towards two points.
 fn bezier([x1, y1]: [f32; 2], [x2, y2]: [f32; 2], time: f32) -> f32 {
     let curve = |one: f32, two: f32, at: f32| {

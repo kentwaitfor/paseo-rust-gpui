@@ -3,23 +3,30 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, Entity, Pixels, Size, Window, div, px, size};
+use gpui::{
+    Bounds, ClipboardItem, Context, Entity, Image, ImageFormat, Pixels, Size, Window, div, px, size,
+};
+use paseo_attachments::Item;
+use paseo_attachments_view::{Album, names as attached};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
 use paseo_composer::controls::{Chosen, Controls, Level, Mode, ModeSign, Shape, ToggleOption};
 use paseo_composer::models::{Models, Offer, Provider, Row as Model};
-use paseo_composer::{Queue, Situation, Waiting};
-use paseo_composer_view::{BoxEvent, Feed, MessageBox, names};
+use paseo_composer::{Context as Held, Queue, Situation, Waiting};
+use paseo_composer_view::{BoxEvent, Feed, MessageBox, Wanted, names};
 use paseo_protocol::ActiveTurnBehavior;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
+use paseo_ui::metrics::{Metric, Tone};
 use paseo_ui::names::Name;
 use paseo_ui::picker::PICKER;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
+use serde_json::json;
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -55,7 +62,8 @@ impl Writer {
             ..Device::forgetful()
         };
         let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
-            let own = cx.new(|cx| MessageBox::new(feed, "", window, cx));
+            let album = cx.new(|_| Album::new(Rc::new(|_| Box::pin(async { None }))));
+            let own = cx.new(|cx| MessageBox::new("a", feed, ("", vec![]), album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
                 if *event != BoxEvent::Changed {
                     events.borrow_mut().push(event.clone());
@@ -140,6 +148,7 @@ fn waiting(id: &str) -> Waiting {
 fn send(text: &str, when: When) -> BoxEvent {
     BoxEvent::Send {
         text: text.into(),
+        items: vec![],
         when,
     }
 }
@@ -356,6 +365,7 @@ fn model(id: &str, is_older: bool) -> Model {
 
 fn offer(models: Models) -> Offer {
     Offer {
+        can_switch: false,
         providers: vec![Provider {
             id: "somebody".into(),
             label: "Somebody".into(),
@@ -377,6 +387,7 @@ fn controls() -> Controls {
         label: id.into(),
         description: None,
         sign: ModeSign::Check,
+        is_unattended: false,
     };
     Controls {
         model: "somebody/Fast".into(),
@@ -413,8 +424,8 @@ fn choosing() -> Feed {
 fn what_can_be_chosen_is_in_a_row_below_the_text() {
     let mut writer = Writer::at_desk(choosing());
     let [left, top, width, height] = writer.at(&names::CONTROLS);
-    // Paseo has a button for attachments before it, and one for the voice behind the meter.
-    assert_eq!([left, top, left + width, height], [481., 843., 1219., 28.]);
+    // Paseo has a button for the voice behind the meter.
+    assert_eq!([left, top, left + width, height], [513., 843., 1219., 28.]);
     let label = writer.label(&names::MODEL);
     assert_eq!(label.as_deref(), Some("Select model (somebody/Fast)"));
     let label = writer.label(&names::THINKING);
@@ -644,4 +655,167 @@ fn a_provider_that_failed_can_be_tried_again() {
         .update(|_, cx| own.update(cx, |own, cx| own.retried(cx)));
     let label = writer.label(&names::MODELS_RETRY);
     assert_eq!(label.as_deref(), Some("Retry"));
+}
+
+fn file(id: &str) -> Item {
+    let file = json!({
+        "type": "uploaded_file", "id": id, "fileName": format!("{id}.csv"), "size": 1,
+        "mimeType": "text/csv", "path": "/there",
+    });
+    Item::File(serde_json::from_value(file).expect("a file"))
+}
+
+#[test]
+fn what_goes_with_a_message_is_above_the_text() {
+    let mut writer = Writer::open(WIDE, Pointer::Mouse, feed());
+    let own = writer.own.clone();
+    writer.driver.update(|_, cx| {
+        own.update(cx, |own, cx| own.add(vec![file("a"), file("b")], cx));
+    });
+    // As in the web app, but for the width of the text.
+    assert_eq!(writer.at(&names::BOX), [470., 728., 820., 156.]);
+    assert_eq!(writer.at(&names::TRAY), [487., 745., 786., 28.]);
+    assert_eq!(writer.at(&names::ATTACH), [481., 843., 28., 28.]);
+    writer
+        .driver
+        .click(&attached::remove("composer-a", "file:a"));
+    writer.driver.click(&names::SEND);
+    let sent = BoxEvent::Send {
+        text: String::new(),
+        items: vec![file("b")],
+        when: NOW,
+    };
+    assert_eq!(writer.heard(), [sent]);
+    assert!(!writer.is_there(&names::TRAY));
+    writer.sent(Err("No"));
+    assert!(writer.is_there(&names::TRAY), "it did not go");
+}
+
+#[test]
+fn a_message_waits_for_its_files() {
+    let mut writer = Writer::at_desk(feed());
+    writer.driver.type_text("Look");
+    let own = writer.own.clone();
+    let upload = writer
+        .driver
+        .update(|_, cx| own.update(cx, |own, cx| own.uploads(vec!["a.csv".into()], cx)));
+    assert!(writer.is_there(&names::SPINNER));
+    writer.driver.press("enter");
+    assert!(writer.heard().is_empty());
+    writer.driver.press("backspace");
+    let own = writer.own.clone();
+    writer.driver.update(|_, cx| {
+        own.update(cx, |own, cx| own.uploaded(&upload, vec![file("a")], cx));
+    });
+    writer.driver.press("enter");
+    let sent = BoxEvent::Send {
+        text: "Look".into(),
+        items: vec![file("a")],
+        when: NOW,
+    };
+    assert_eq!(writer.heard(), [sent]);
+}
+
+#[test]
+fn a_menu_adds_pictures_and_files() {
+    let mut writer = Writer::open(WIDE, Pointer::Mouse, feed());
+    writer.driver.click(&names::ATTACH);
+    let [left, top, width, height] = writer.at(&names::ATTACH_MENU);
+    // Paseo has a third row for issues, of 28 points.
+    assert_eq!([left, top, width, height], [481., 769., 220., 66.]);
+    writer.driver.click(&names::ADD_PICTURE);
+    writer.driver.click(&names::ATTACH);
+    writer.driver.click(&names::ADD_FILE);
+    let wanted = [Wanted::Pictures, Wanted::Files].map(BoxEvent::Attach);
+    assert_eq!(writer.heard(), wanted);
+
+    let mut feed = feed();
+    feed.is_connected = false;
+    let mut writer = Writer::open(PHONE, Pointer::Finger, feed);
+    let [left, top, width, height] = writer.at(&names::ATTACH);
+    assert_eq!([left.round(), top, width, height], [22., 783., 36., 36.]);
+    writer.driver.click(&names::ATTACH);
+    assert!(!writer.is_there(&names::ATTACH_MENU));
+}
+
+#[test]
+fn a_picture_can_be_pasted() {
+    let mut writer = Writer::at_desk(feed());
+    let paste = match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-v",
+        Keyboard::Other => "ctrl-v",
+    };
+    let mut pasted = |format| {
+        writer.driver.update(|_, cx| {
+            let image = Image::from_bytes(format, b"bytes".to_vec());
+            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+        });
+        writer.driver.press(paste);
+        writer.is_there(&names::TRAY)
+    };
+    assert!(!pasted(ImageFormat::Svg), "agents can't look at drawings");
+    assert!(pasted(ImageFormat::Png));
+    writer.driver.press("enter");
+    let heard = writer.heard();
+    let [BoxEvent::Send { items, .. }] = &heard[..] else {
+        panic!("one message: {heard:?}");
+    };
+    let [Item::Picture(picture)] = &items[..] else {
+        panic!("one picture: {items:?}");
+    };
+    assert_eq!(picture.name.as_deref(), Some("image.png"));
+    assert_eq!(&*picture.bytes, b"bytes");
+}
+
+fn session() -> Rc<[Metric]> {
+    let metric = |label: &'static str, value: &'static str| Metric {
+        label: label.into(),
+        value: value.into(),
+        tone: Tone::Plain,
+    };
+    Rc::from([metric("Turns", "3"), metric("Cost", "$1.20")])
+}
+
+fn used() -> Held {
+    let usage = json!({
+        "contextWindowUsedTokens": 12_400, "contextWindowMaxTokens": 200_000,
+        "totalCostUsd": 0.254,
+    });
+    Held::of(Some(&serde_json::from_value(usage).expect("a usage")))
+}
+
+#[test]
+fn the_meter_tells_more_if_the_provider_does() {
+    let feed = Feed {
+        context: used(),
+        ..feed()
+    };
+    let mut writer = Writer::at_desk(feed.clone());
+    writer.driver.hover(&names::METER);
+    let [_, _, width, height] = writer.at(&names::METER_DETAILS);
+    assert_eq!(width, 218.);
+
+    let mut writer = Writer::at_desk(Feed {
+        session: session(),
+        ..feed
+    });
+    writer.driver.hover(&names::METER);
+    let [_, _, width, more] = writer.at(&names::METER_DETAILS);
+    assert_eq!(width, 300.);
+    // Two lines and more space, but the session's cost is not told twice.
+    assert!(more > height, "{more} is not more than {height}");
+}
+
+#[test]
+fn a_phone_opens_the_details_of_the_meter_from_below() {
+    let mut writer = Writer::open(PHONE, Pointer::Finger, feed());
+    writer.driver.click(&names::METER);
+    for _ in 0..60 {
+        writer.driver.wait(Duration::from_millis(16));
+    }
+    let [left, top, width, height] = writer.at(&names::METER_DETAILS);
+    let whole = f32::from(PHONE.height);
+    assert_eq!((left, width), (0., f32::from(PHONE.width)));
+    assert_eq!(top + height, whole);
+    assert!(height < whole / 3.);
 }

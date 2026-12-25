@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use paseo_search::score;
+use paseo_text_match::{Leniency, Search, Text};
 
 use super::provider::{Fold, Models, Offer, Parts, Provider, Row};
 
@@ -164,14 +164,27 @@ impl Offer {
         row.provider == self.provider && row.model == self.model
     }
 
-    fn find(&self, id: &str) -> Option<&Provider> {
+    pub(super) fn find(&self, id: &str) -> Option<&Provider> {
         self.providers.iter().find(|provider| provider.id == id)
     }
 
+    /// The provider whose models are to see at first.
+    pub(super) fn opens_at(&self) -> Option<&Provider> {
+        let is_ready = |provider: &&Provider| matches!(provider.models, Models::Ready(_));
+        let chosen = self.find(&self.provider);
+        let ready = || self.providers.iter().find(is_ready);
+        chosen.or_else(ready).or(self.providers.first())
+    }
+
     fn rail(&self) -> Vec<Railed> {
-        if !self.has_rail() {
-            return Vec::new();
+        match self.has_rail() {
+            true => self.ordered(),
+            false => Vec::new(),
         }
+    }
+
+    /// All providers, and last those that failed.
+    pub(super) fn ordered(&self) -> Vec<Railed> {
         let (failed, working): (Vec<_>, Vec<_>) = self
             .providers
             .iter()
@@ -191,10 +204,7 @@ impl Offer {
 
 impl State {
     pub fn new(offer: &Offer) -> Self {
-        let is_ready = |provider: &&Provider| matches!(provider.models, Models::Ready(_));
-        let chosen = offer.find(&offer.provider);
-        let ready = || offer.providers.iter().find(is_ready);
-        let open = chosen.or_else(ready).or(offer.providers.first());
+        let open = offer.opens_at();
         Self {
             search: String::new(),
             open: open.map(|provider| provider.id.clone()).unwrap_or_default(),
@@ -231,7 +241,7 @@ impl State {
         let pane = if search.is_empty() {
             let shown = rail.get(open).and_then(|railed| offer.find(&railed.id));
             match shown.or(offer.providers.first()) {
-                Some(provider) => self.models(offer, provider),
+                Some(provider) => models(offer, provider, &self.folds),
                 None => Pane::Models(String::new(), Vec::new()),
             }
         } else {
@@ -256,52 +266,11 @@ impl State {
         }
     }
 
-    fn models(&self, offer: &Offer, provider: &Provider) -> Pane {
-        let label = provider.label.clone();
-        match &provider.models {
-            Models::Loading => return Pane::Loading(label),
-            Models::Failed(why) => {
-                return Pane::Failed {
-                    label,
-                    provider: provider.id.clone(),
-                    why: why.clone(),
-                };
-            }
-            Models::Ready(_) => {}
-        }
-        let Parts { first, folded } = provider.parts();
-        let model = |row: &Row| Item::Model {
-            row: row.clone(),
-            fold: None,
-        };
-        let mut items: Vec<_> = first.into_iter().map(model).collect();
-        if let Some((why, folded)) = folded {
-            // It is open from the start if the chosen model is in it.
-            let has_chosen = || folded.iter().any(|row| offer.is_chosen(row));
-            let is_open = self.folds.get(&provider.id).copied();
-            let is_open = is_open.unwrap_or_else(has_chosen);
-            items.push(Item::Fold {
-                provider: provider.id.clone(),
-                why,
-                count: folded.len(),
-                is_open,
-            });
-            if is_open {
-                items.extend(folded.into_iter().map(model));
-            }
-        }
-        Pane::Models(label, items)
-    }
-
     fn active(&self, offer: &Offer, pane: &Pane) -> Option<usize> {
         let items = pane.items();
         let place = |key: &Active| items.iter().position(|item| item.key() == *key);
-        let is_chosen = |item: &Item| match item {
-            Item::Model { row, .. } => offer.is_chosen(row),
-            Item::Fold { .. } => false,
-        };
         let chosen = || match pane {
-            Pane::Models(..) => items.iter().position(is_chosen),
+            Pane::Models(..) => place_of_chosen(offer, items),
             _ => None,
         };
         let first = (!items.is_empty()).then_some(0);
@@ -356,8 +325,53 @@ impl State {
     }
 }
 
+/// The models of one provider. `folds` has what the user opened or closed.
+pub(super) fn models(offer: &Offer, provider: &Provider, folds: &BTreeMap<String, bool>) -> Pane {
+    let label = provider.label.clone();
+    match &provider.models {
+        Models::Loading => return Pane::Loading(label),
+        Models::Failed(why) => {
+            return Pane::Failed {
+                label,
+                provider: provider.id.clone(),
+                why: why.clone(),
+            };
+        }
+        Models::Ready(_) => {}
+    }
+    let Parts { first, folded } = provider.parts();
+    let model = |row: &Row| Item::Model {
+        row: row.clone(),
+        fold: None,
+    };
+    let mut items: Vec<_> = first.into_iter().map(model).collect();
+    if let Some((why, folded)) = folded {
+        // It is open from the start if the chosen model is in it.
+        let has_chosen = || folded.iter().any(|row| offer.is_chosen(row));
+        let is_open = folds.get(&provider.id).copied();
+        let is_open = is_open.unwrap_or_else(has_chosen);
+        items.push(Item::Fold {
+            provider: provider.id.clone(),
+            why,
+            count: folded.len(),
+            is_open,
+        });
+        if is_open {
+            items.extend(folded.into_iter().map(model));
+        }
+    }
+    Pane::Models(label, items)
+}
+
+pub(super) fn place_of_chosen(offer: &Offer, items: &[Item]) -> Option<usize> {
+    items.iter().position(|item| match item {
+        Item::Model { row, .. } => offer.is_chosen(row),
+        Item::Fold { .. } => false,
+    })
+}
+
 /// The next place, and the first after the last.
-fn step(at: usize, count: usize, key: Move) -> usize {
+pub(super) fn step(at: usize, count: usize, key: Move) -> usize {
     match key {
         Move::Up => (at + count - 1) % count,
         _ => (at + 1) % count,
@@ -371,7 +385,8 @@ fn by_name(one: &str, other: &str) -> Ordering {
 }
 
 /// What fits best comes first, wherever it is. Of those that fit alike, the folded ones are last.
-fn find(offer: &Offer, search: &str) -> Pane {
+pub(super) fn find(offer: &Offer, search: &str) -> Pane {
+    let wanted = Search::new(search);
     let mut found = Vec::new();
     for provider in &offer.providers {
         let Parts { first, folded } = provider.parts();
@@ -381,7 +396,8 @@ fn find(offer: &Offer, search: &str) -> Pane {
         found.extend(first.chain(folded).filter_map(|(row, fold)| {
             let texts = [&*row.label, &*row.model, &*row.provider_label];
             let texts = texts.into_iter().chain(row.description.as_deref());
-            Some((score(search, texts)?, row, fold))
+            let texts: Vec<_> = texts.map(Text::new).collect();
+            Some((wanted.score(&texts, Leniency::SCATTERED)?, row, fold))
         }));
     }
     if found.is_empty() {

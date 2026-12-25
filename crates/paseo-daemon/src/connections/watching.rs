@@ -330,7 +330,8 @@ async fn follow(
                     .base
                     .as_ref()
                     .and_then(|base| base.reference.as_deref());
-                Followed::new(state.branch.as_deref(), base, &state.upstream)
+                let bases = base.into_iter().chain(state.main.as_deref());
+                Followed::new(state.branch.as_deref(), bases, &state.upstream)
             }
             None => Followed::default(),
         };

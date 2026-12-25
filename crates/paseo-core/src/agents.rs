@@ -509,8 +509,11 @@ impl Agent {
     /// Starts a turn that the provider began by itself, such as after a background command ended.
     pub fn start_unasked(&mut self, turn: String, now: &str) -> Result<(), Busy> {
         let asked = self.last_user_message_at.clone();
+        let unread = self.attention.clone();
         self.start(turn, now)?;
         self.last_user_message_at = asked;
+        // Nobody has looked at the agent since.
+        self.attention = unread.filter(|attention| attention.reason != Reason::Error);
         Ok(())
     }
 
@@ -595,9 +598,13 @@ impl Agent {
         } else {
             Status::Idle
         };
-        self.attention = (self.visibility == Visibility::Shown).then(|| Attention {
-            reason,
-            since: now.into(),
+        let unread = self.attention.take();
+        let same = unread.filter(|attention| attention.reason == reason);
+        self.attention = (self.visibility == Visibility::Shown).then(|| {
+            same.unwrap_or_else(|| Attention {
+                reason,
+                since: now.into(),
+            })
         });
         self.updated_at = now.into();
     }
@@ -661,6 +668,41 @@ mod tests {
         let mut agent = Agent::new(Plan::default(), session, "0");
         agent.ready("1");
         agent
+    }
+
+    #[test]
+    fn an_unread_result_stays_while_the_agent_works_on_by_itself() {
+        let unread = |agent: &Agent| {
+            let attention = agent.attention()?;
+            Some((attention.reason, attention.since.clone()))
+        };
+        let done = Outcome::Completed {
+            usage: None,
+            metrics: vec![],
+        };
+        let failed = Outcome::Failed {
+            error: "no".into(),
+            code: None,
+            details: None,
+        };
+        let mut agent = Agent::new(Plan::default(), Session::default(), "1");
+        agent.ready("1");
+        agent.start("a".into(), "2").unwrap();
+        agent.end("a", &done, "3");
+        let first = Some((Reason::Finished, "3".into()));
+        assert_eq!(unread(&agent), first);
+        agent.start_unasked("b".into(), "4").unwrap();
+        assert_eq!(unread(&agent), first);
+        agent.end("b", &done, "5");
+        assert_eq!(unread(&agent), first);
+
+        agent.start_unasked("c".into(), "6").unwrap();
+        agent.end("c", &failed, "7");
+        assert_eq!(unread(&agent), Some((Reason::Error, "7".into())));
+        agent.start_unasked("d".into(), "8").unwrap();
+        assert_eq!(unread(&agent), None);
+        agent.end("d", &done, "9");
+        assert_eq!(unread(&agent), Some((Reason::Finished, "9".into())));
     }
 
     #[test]

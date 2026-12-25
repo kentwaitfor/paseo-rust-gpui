@@ -8,12 +8,24 @@
 // Its providers "echo" and "patient" are stand-ins that say what they are told, and Paseo's own test
 // providers stay. The real ones are off, or a question for the providers would start their programs, and
 // nobody's account may be used.
+//
+// On a Mac, it runs in the sandbox of the daemon tests, and not at all without it.
 
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { Daemon, originalDaemon } from "../../parity/src/daemon.ts";
+import { isInSandbox } from "../../parity/src/sandbox.ts";
+
+if (process.platform === "darwin" && !isInSandbox()) {
+  if (process.env.PASEO_COMPARE_SANDBOX) throw new Error("The sandbox does not work, so the original does not start");
+  const sandbox = path.join(import.meta.dirname, "../../parity/daemon-tests/sandbox.mjs");
+  const args = [sandbox, process.execPath, import.meta.filename, ...process.argv.slice(2)];
+  const env = { ...process.env, PASEO_COMPARE_SANDBOX: "1" };
+  process.exit(spawnSync(process.execPath, args, { stdio: "inherit", env }).status ?? 1);
+}
 
 const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
 const standIn = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-ins/acp-echo-fixture.cjs");
@@ -30,7 +42,14 @@ const origins = process.env.PASEO_CORS_ORIGINS;
 const daemon = await Daemon.start(originalDaemon(), {
   userHome: home,
   logFile: path.join(home, "daemon.log"),
+  // Many start at once, which takes long on a busy machine.
+  startLimitMs: 90_000,
   env: { ...(password && { PASEO_PASSWORD: password }), ...(origins && { PASEO_CORS_ORIGINS: origins }) },
+}).catch(async (error) => {
+  const log = await readFile(path.join(home, "daemon.log"), "utf8").catch(() => "");
+  console.error(log.slice(-4_000));
+  await rm(home, { recursive: true, force: true });
+  throw error;
 });
 try {
   console.log(daemon.url);

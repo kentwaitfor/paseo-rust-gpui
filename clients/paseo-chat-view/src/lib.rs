@@ -4,6 +4,7 @@
 //! user wants. It does not know the connection to the daemon.
 
 mod approval;
+mod attached;
 mod badge;
 mod copy;
 mod details;
@@ -19,6 +20,7 @@ mod question_form;
 mod row;
 mod scroll;
 mod shimmer;
+mod stats;
 mod tasks;
 mod text;
 mod texts;
@@ -27,4 +29,5 @@ mod when;
 mod work;
 
 pub use known::{Known, Provider};
+pub use stats::reported;
 pub use view::{ChatEvent, ChatView, Feed};

@@ -1,15 +1,16 @@
 //! Uses the interface as a person would, for tests. It opens no window, so tests can run while
 //! somebody works on the same machine.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use gpui::KeyDownEvent;
 use gpui::{
-    App, Bounds, Context, ElementId, HeadlessAppContext, KeyUpEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
-    Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, Window, px,
+    App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent,
+    TouchId, TouchPhase, VisualTestContext, Window, px,
 };
 use serde_json::Value;
 
@@ -236,6 +237,39 @@ impl Driver {
         focused.is_some_and(|node| tree["nodes"][node]["element_id"] == id)
     }
 
+    /// Chooses files in the system's dialog that is open, or closes it with `None`.
+    pub fn choose_files(&mut self, paths: Option<Vec<PathBuf>>) {
+        self.window.simulate_path_prompt_response(|_| paths);
+        self.window.run_until_parked();
+    }
+
+    /// Drags files from another program over the window.
+    pub fn drag_files(&mut self, paths: Vec<PathBuf>, to: Point<Pixels>) {
+        let paths = ExternalPaths(paths.into_iter().collect());
+        let entered = FileDropEvent::Entered {
+            position: to,
+            paths,
+        };
+        self.window.simulate_event(entered);
+    }
+
+    /// Moves the files of [`Self::drag_files`] on.
+    pub fn move_files(&mut self, to: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Pending { position: to });
+    }
+
+    /// Lets go of them.
+    pub fn drop_files(&mut self, at: Point<Pixels>) {
+        self.window
+            .simulate_event(FileDropEvent::Submit { position: at });
+    }
+
+    /// Takes them out of the window again.
+    pub fn take_files_away(&mut self) {
+        self.window.simulate_event(FileDropEvent::Exited);
+    }
+
     /// For what the other methods can't do.
     pub fn update<R>(&mut self, change: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         let result = self.window.update(change);
@@ -263,6 +297,8 @@ pub enum Step {
     RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
+    /// A key with its modifiers, such as `cmd-b`.
+    Press(&'static str),
     Wait(Duration),
 }
 
@@ -278,6 +314,11 @@ impl Step {
         };
         match self {
             Self::Wait(_) => Vec::new(),
+            Self::Press(key) => vec![PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse(key).expect("a key"),
+                is_held: false,
+                prefer_character_input: false,
+            })],
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {

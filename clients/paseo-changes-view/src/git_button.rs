@@ -98,11 +98,11 @@ impl GitButton {
         let action = offer.action;
         let item = Item::new(names::git_item(action), offer.label.clone(), action);
         let (icon, color) = drawing(action, &self.actions.forge);
-        let item = item.icon(icon).disabled(offer.is_disabled);
         let item = match color {
-            Some(color) => item.icon_color(color),
-            None => item,
-        };
+            Some(color) => item.colored_icon(icon, icon::MD, color),
+            None => item.icon(icon),
+        }
+        .disabled(offer.is_disabled);
         let item = match offer.progress {
             Progress::Idle => item,
             Progress::Running => item.pending(offer.running.clone()),

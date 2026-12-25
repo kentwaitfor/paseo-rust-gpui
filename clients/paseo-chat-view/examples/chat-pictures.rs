@@ -14,7 +14,10 @@ use paseo_chat_view::{ChatView, Feed};
 use paseo_client::chat::ToolStatus;
 use paseo_ui::driver::picture;
 use paseo_ui::theme::{Preference, ThemeName};
-use sample::{at, call, feed, notes, prompt, read, reply, shell, thought, turns, working};
+use sample::{
+    album, at, attached, call, feed, file, notes, own_picture, prompt, read, reply, shell, thought,
+    turns, working,
+};
 use serde_json::json;
 
 fn main() {
@@ -55,7 +58,25 @@ fn main() {
     ]);
     let all_notes = [turns(1..2), notes(4, 2)].concat();
     let calls = working(feed(calls), 2, Duration::from_secs(5));
-    let chats: [(&str, Feed); 6] = [
+    let files = [
+        file("notes.csv"),
+        file("a/very/long/path/to/a/file/with/a/long/name/main.rs"),
+    ];
+    let many = ["plan.md", "data.csv", "more.csv", "rules.txt", "last.pdf"].map(file);
+    let attachments = vec![
+        attached(1, 1, "What is this?", &[own_picture("shot")], &[]),
+        attached(
+            2,
+            2,
+            "",
+            &[own_picture("one"), own_picture("two")],
+            &files[..1],
+        ),
+        attached(3, 3, "Read these.", &[own_picture("three")], &many),
+        attached(4, 4, "And this", &[], &files[1..]),
+    ];
+    let chats: [(&str, Feed); 7] = [
+        ("attachments", feed(attachments)),
         ("calls", calls.clone()),
         ("open", calls),
         ("notes", feed(all_notes)),
@@ -72,7 +93,7 @@ fn main() {
                 let file = folder.join(format!("{wide}-{theme:?}-{name}.png").to_lowercase());
                 let area = size(px(area.0), px(area.1));
                 picture(&file, area, Preference::Always(theme), |_, cx| {
-                    let mut chat = ChatView::new(feed.clone(), |_| at(137_000), cx);
+                    let mut chat = ChatView::new(feed.clone(), album(cx), |_| at(137_000), cx);
                     for id in opened(name) {
                         chat.open(id, cx);
                     }

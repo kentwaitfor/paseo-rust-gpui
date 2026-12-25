@@ -16,12 +16,15 @@ gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"], optional = true }
 paseo-content = { path = "../paseo-content" }
 paseo-highlight = { path = "../../crates/paseo-highlight" }
-paseo-search = { path = "../paseo-search" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
+paseo-text-match = { path = "../paseo-text-match" }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The version that GPUI reads pictures with.
 image = { version = "0.25", default-features = false }
 serde_json = "1"
 unicode-segmentation = "1"
+# The clock that GPUI uses, which also works in a browser.
+web-time = "1.1"
 
 [dev-dependencies]
 # On Linux there is only a font system together with a kind of window.

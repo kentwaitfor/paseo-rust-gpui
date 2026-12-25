@@ -14,6 +14,8 @@ use gpui::{
     point, px,
 };
 use jiff::Zoned;
+use paseo_attachments::Entry;
+use paseo_attachments_view::Album;
 use paseo_chat::{
     Approval, Around, Asks, Display, Item, LiveTurn, Older, Placed, Reach, Seen, Shown, Status,
     show,
@@ -25,16 +27,18 @@ use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
 use paseo_content::markdown::prepare::Growth;
 use paseo_protocol::AgentPermissionResponse;
-use paseo_ui::content::{Followed, Press, selectable};
+use paseo_ui::content::{Bitmap, Followed, Press, selectable};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
+use paseo_ui::pill;
 use paseo_ui::scrollbar::{Bar, track};
 use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::approval::{Card, Move, Progress};
+use crate::attached::{self, Attached};
 use crate::edits::edits;
 use crate::footer::{self, Clock};
 use crate::known::Known;
@@ -51,8 +55,6 @@ const NEAR_END: Pixels = px(64.);
 /// The space above the first row, where older ones are announced.
 const START_SLOT: Pixels = px(32.);
 const PADDING: Pixels = px(16.);
-/// Over the end of the chat, the message box shows what else goes on. This stays free for it, also while there is nothing.
-const PILL: Pixels = px(32.);
 /// How far beyond the view rows are measured.
 const OVERDRAW: Pixels = px(400.);
 const FADE: Duration = Duration::from_millis(200);
@@ -71,7 +73,7 @@ pub struct Feed {
 }
 
 /// What the user wants.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum ChatEvent {
     /// The rows before the first one are needed.
     LoadOlder,
@@ -79,6 +81,8 @@ pub enum ChatEvent {
     OpenFile(String),
     /// A page on the web.
     OpenPage(String),
+    /// A picture, larger than it is in the chat.
+    Enlarge(Arc<Bitmap>),
     /// The user answered an approval. Tell the result with [`ChatView::answered`].
     Answer {
         request: String,
@@ -114,9 +118,12 @@ pub struct ChatView {
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
     texts: Entity<Texts>,
+    album: Entity<Album>,
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
     focus: FocusHandle,
+    /// Something floats over its end.
+    has_bar: bool,
 }
 
 /// Older rows that the client was asked for.
@@ -173,16 +180,17 @@ impl Focusable for ChatView {
 }
 
 impl ChatView {
-    /// `clock` tells the time where the user is.
+    /// `album` has the pictures of the user, and `clock` tells the time where they are.
     pub fn new(
         feed: Feed,
+        album: Entity<Album>,
         clock: impl Fn(&App) -> Zoned + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         let list = ListState::new(2, ListAlignment::Top, OVERDRAW).measure_all();
         list.set_follow_mode(FollowMode::Tail);
         let opened = cx.background_executor().now();
-        let texts = cx.new(Texts::new);
+        let texts = cx.new(|cx| Texts::new(album.clone(), cx));
         cx.subscribe(&texts, Self::hear_texts).detach();
         let rows = &feed.open.chat.rows;
         let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
@@ -207,13 +215,29 @@ impl ChatView {
             progress: HashMap::new(),
             forms: HashMap::new(),
             texts,
+            album,
             clock: Rc::new(clock),
             steady: Box::new(move |cx| cx.background_executor().now() - opened),
             focus: cx.focus_handle(),
+            has_bar: false,
         };
         view.look_again();
         view.live = view.shown.live_turn.clone();
         view
+    }
+
+    /// Leaves room for what floats over the end of the chat, as high as one [pill].
+    pub fn below_a_bar(mut self) -> Self {
+        self.has_bar = true;
+        self
+    }
+
+    /// Says whether something floats over the end of the chat now. See [`Self::below_a_bar`].
+    pub fn set_bar(&mut self, has_bar: bool, cx: &mut Context<Self>) {
+        if self.has_bar != has_bar {
+            self.has_bar = has_bar;
+            self.end_changed(cx);
+        }
     }
 
     /// Shows what is new.
@@ -287,6 +311,7 @@ impl ChatView {
             TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
             // There is no menu yet.
             TextsEvent::Followed(_, Press::Menu(_)) => {}
+            TextsEvent::Enlarge(picture) => cx.emit(ChatEvent::Enlarge(picture.clone())),
         }
     }
 
@@ -688,7 +713,11 @@ impl ChatView {
         let Some(text) = prompt_text(&self.rows()[at].item) else {
             return;
         };
-        let grows = message::hidden_height(text, self.width, window, cx);
+        let above = attached::height(
+            attached_to(&self.rows()[at].item).is_some(),
+            !text.trim().is_empty(),
+        );
+        let grows = message::hidden_height(text, above, self.width, window, cx);
         let grows = if self.long.remove(id) {
             -grows
         } else {
@@ -789,10 +818,20 @@ impl ChatView {
     ) -> AnyElement {
         let id = placed.item.id();
         if let Some(text) = prompt_text(&placed.item) {
+            let width = row::width_in(self.width, placed.indent);
+            let attached = attached_to(&placed.item).map(|entries| Attached {
+                message: id.to_owned(),
+                entries,
+                has_text: !text.trim().is_empty(),
+                room: message::room(width),
+                album: self.album.clone(),
+                view: view.clone(),
+            });
             let (view, own) = (view.clone(), id.to_owned());
             let prompt = Prompt {
                 id,
                 text,
+                attached,
                 when: when(time_of(&placed.item), &(self.clock)(cx)),
                 is_sending: self.feed.open.sending.iter().any(|sent| sent == id),
                 is_open: self.long.contains(id),
@@ -800,7 +839,6 @@ impl ChatView {
                     view.update(cx, |view, cx| view.toggle_prompt(&own, window, cx));
                 }),
             };
-            let width = row::width_in(self.width, placed.indent);
             return prompt.draw(width, window, cx).into_any_element();
         }
         let view = view.clone();
@@ -942,9 +980,11 @@ impl ChatView {
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
             approvals.map(|cards| row::place_plain(cards.into_any_element(), is_compact));
+        let above = if is_compact { px(24.) } else { px(20.) };
+        let bar = above + pill::HEIGHT + pill::below(is_compact) - below;
         div()
             .w_full()
-            .pb(PADDING + space_for_pills(is_compact) - below)
+            .pb(PADDING + if self.has_bar { bar } else { px(0.) })
             .flex()
             .flex_col()
             .children(footer)
@@ -1068,11 +1108,12 @@ impl ChatView {
                 .with_animation(fade, Animation::new(FADE), move |button, part| {
                     button.opacity(if leaving { 1. - part } else { part })
                 });
+        let above_bar = pill::HEIGHT + pill::below(is_compact) * 2.;
         let place = div()
             .absolute()
             .left_0()
             .right_0()
-            .bottom(below_button(is_compact))
+            .bottom(if self.has_bar { above_bar } else { PADDING })
             .flex()
             .justify_center()
             .child(button);
@@ -1104,22 +1145,6 @@ impl ChatView {
     }
 }
 
-/// Between the last row and the message box.
-fn space_for_pills(is_compact: bool) -> Pixels {
-    let (above, below) = if is_compact {
-        (px(24.), px(8.))
-    } else {
-        (px(20.), px(10.))
-    };
-    above + PILL + below
-}
-
-/// From the button that goes to the end to the message box.
-fn below_button(is_compact: bool) -> Pixels {
-    let around = if is_compact { px(8.) } else { px(10.) };
-    around + PILL + around
-}
-
 /// Whether this is the row where it opens.
 fn holds(item: &Item, fold: &Fold) -> bool {
     match (item, fold) {
@@ -1132,6 +1157,15 @@ fn holds(item: &Item, fold: &Fold) -> bool {
         }
         _ => false,
     }
+}
+
+/// What went with a prompt, if there is anything.
+fn attached_to(item: &Item) -> Option<Vec<Entry>> {
+    let Item::Row(row) = item else { return None };
+    let Content::Prompt(prompt) = &row.content else {
+        return None;
+    };
+    Some(attached::entries(prompt)).filter(|entries| !entries.is_empty())
 }
 
 /// The text of a prompt, or of what looks like one.
