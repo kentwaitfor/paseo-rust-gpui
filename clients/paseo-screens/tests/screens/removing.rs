@@ -7,7 +7,7 @@ use paseo_workspaces::{HostId, ProjectHome};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::{App, Asked, agents, archiving::loss};
+use super::{App, Asked, agents, workspace_archives::loss};
 
 impl RemovesProjects for Asked {
     fn remove_project(&self, project: &str, force: bool) -> Answer<Removed> {
