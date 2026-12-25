@@ -707,16 +707,15 @@ impl Screens {
         self.write_drafts(cx);
     }
 
-    /// The new workspace has it now. All daemons share this one.
-    pub(crate) fn forget_workspace_draft(&mut self, cx: &mut Context<Self>) {
-        let whom = For::Workspace;
+    /// The new workspace has it now.
+    pub(crate) fn forget_workspace_draft(&mut self, whom: For<'_>, cx: &mut Context<Self>) {
         self.boxes.drafts.edit("", whom, "", &[], Duration::ZERO);
         self.write_drafts(cx);
     }
 
     /// Whether nothing else is kept for a new workspace.
-    pub(crate) fn has_workspace_draft(&self, text: &str) -> bool {
-        self.boxes.drafts.of("", For::Workspace).0 == text
+    pub(crate) fn has_workspace_draft(&self, whom: For<'_>, text: &str) -> bool {
+        self.boxes.drafts.of("", whom).0 == text
     }
 
     fn write_drafts(&mut self, cx: &mut Context<Self>) {
