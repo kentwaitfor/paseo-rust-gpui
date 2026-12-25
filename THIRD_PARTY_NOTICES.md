@@ -59,6 +59,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-composer/tests/original-new-agents.jsonl` | What Paseo's app chose for new agents in 80 random stories, recorded from its source |
 | `clients/paseo-composer-view/src` | Written in Rust after the message box of Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
+| `clients/paseo-references/src/pages.rs` and `paths.rs` | Written in Rust after the part of Paseo's app that finds the page of a branch or a file on the website of its host |
+| `clients/paseo-references/tests/original-pages.jsonl` | The pages that Paseo's app opens for 400 random branches and files, recorded from its source |
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents and the sheet for adding a project show, with their texts |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads, adds a project and shows a subagent, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its sheet for adding a project and its list of subagents, with their texts, sizes and test IDs |
@@ -85,8 +87,6 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
 | `clients/paseo-command-center/src` | Written in Rust after the part of Paseo's app that decides what its command center lists and what its keys do, with its texts |
 | `clients/paseo-command-center/tests/original-lists.jsonl` | What the command center of Paseo's app listed and marked in 25 random runs recorded from its source |
-| `clients/paseo-references/src/pages.rs` and `paths.rs` | Written in Rust after the part of Paseo's app that finds the page of a branch or a file on the website of its host |
-| `clients/paseo-references/tests/original-pages.jsonl` | The pages that Paseo's app opens for 400 random branches and files, recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-diagnostics/src`, `clients/paseo-app/src/daemon/report.rs` | Written in Rust after the report of Paseo's app about itself, with its texts |
