@@ -14,6 +14,7 @@ pub mod project;
 mod settings;
 mod sidebar;
 pub mod skills;
+pub mod terminals;
 
 pub use choice::{
     ChatDisplay, ContentWidth, PullRequestPlace, SendBehavior, SendShortcut, ServiceUrls,
