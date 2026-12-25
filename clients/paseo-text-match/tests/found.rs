@@ -19,6 +19,8 @@ struct Look {
     mistakes: bool,
     /// By word and then by field: the tier, the place and the spread.
     scores: Vec<Vec<Option<[usize; 3]>>>,
+    /// The same for the whole search.
+    together: Option<[usize; 3]>,
     closeness: Option<String>,
     /// Where marked letters begin and end, in UTF-16 units.
     marked: Vec<Vec<[usize; 2]>>,
@@ -71,6 +73,9 @@ fn play_all(stories: &str) {
             let ours: Vec<_> = ours.collect();
             found += ours.iter().flatten().flatten().count();
             assert_eq!(ours, look.scores, "{leniency:?} {story}");
+            let together = search.score(&texts, leniency);
+            let together = together.map(|score| [score.tier, score.at, score.spread]);
+            assert_eq!(together, look.together, "{leniency:?} {story}");
             let closeness = search.closeness(&texts, leniency).map(name);
             assert_eq!(closeness, look.closeness.as_deref(), "{leniency:?} {story}");
             let marked = fields.iter().map(|field| {

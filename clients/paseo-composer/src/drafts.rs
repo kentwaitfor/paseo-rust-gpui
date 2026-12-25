@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use paseo_attachments::Item;
+use paseo_client::references::Kind;
 use serde_json::{Map, Value, json};
 
 const VERSION: u32 = 5;
@@ -17,12 +18,46 @@ pub enum For<'a> {
     Agent(&'a str),
     /// An agent that is not there yet, by the client's name for it.
     New(&'a str),
+    /// The first agent of a new workspace. As in Paseo, all daemons share it.
+    Workspace,
+    /// The same for one that goes on from another chat, which has a name as in [`For::New`].
+    Fork(&'a str),
+}
+
+impl For<'_> {
+    /// Tells it from all others.
+    const WORKSPACE: &str = "new-workspace";
+
+    /// Its ID, which is the same for all new workspaces that are no forks.
+    pub const fn id(&self) -> &str {
+        match self {
+            Self::Agent(id) | Self::New(id) | Self::Fork(id) => id,
+            Self::Workspace => Self::WORKSPACE,
+        }
+    }
+}
+
+/// A name for an agent that is not there yet, in Paseo's shape. `now` is the time since 1970.
+pub fn new_draft(now: Duration) -> String {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    const LENGTH: usize = 9;
+
+    let mut random = uuid::Uuid::new_v4().as_u128();
+    let mut digit = || {
+        let digit = DIGITS[(random % 36) as usize];
+        random /= 36;
+        char::from(digit)
+    };
+    let end: String = (0..LENGTH).map(|_| digit()).collect();
+    format!("draft_msg_{}_{end}", now.as_millis())
 }
 
 fn key(host: &str, whom: For<'_>) -> String {
     match whom {
         For::Agent(agent) => format!("agent:{host}:{agent}"),
         For::New(draft) => format!("draft:{host}:{draft}"),
+        For::Workspace => For::WORKSPACE.into(),
+        For::Fork(draft) => format!("{}:draft:{draft}", For::WORKSPACE),
     }
 }
 
@@ -88,9 +123,18 @@ fn write(item: &Item) -> Option<Value> {
     match item {
         // Only its bytes would help, and there is no place for them yet.
         Item::Picture(_) => None,
+        // As in Paseo, it is gone after a restart.
+        Item::Chat(_) => None,
         Item::File(file) => Some(json!({ "kind": "file", "attachment": file })),
         Item::Returned(attachment) => {
             Some(json!({ "kind": "agent_attachment", "attachment": attachment }))
+        }
+        Item::Reference(found) => {
+            let kind = match found.kind {
+                Kind::Issue => "forge_issue",
+                Kind::ChangeRequest => "forge_change_request",
+            };
+            Some(json!({ "kind": kind, "item": found }))
         }
     }
 }
@@ -103,6 +147,11 @@ fn read(kept: &Value) -> Option<Item> {
         "agent_attachment" => {
             let attachment = serde_json::from_value(attachment);
             attachment.ok().map(Item::Returned)
+        }
+        // The last two are the names of older versions.
+        "forge_issue" | "forge_change_request" | "github_issue" | "github_pr" => {
+            let found = serde_json::from_value(kept["item"].clone());
+            found.ok().map(Item::Reference)
         }
         _ => None,
     }
@@ -127,14 +176,31 @@ mod tests {
     }
 
     #[test]
+    fn all_daemons_share_the_draft_for_a_new_workspace() {
+        let mut drafts = Drafts::default();
+        drafts.edit("host", For::Workspace, "hello", &[], Duration::ZERO);
+        assert_eq!(drafts.of("other", For::Workspace).0, "hello");
+        assert_eq!(drafts.of("host", For::New("new-workspace")).0, "");
+        assert_eq!(drafts.of("host", For::Fork("a")).0, "");
+        drafts.edit("host", For::Fork("a"), "on", &[], Duration::ZERO);
+        assert_eq!(drafts.of("other", For::Fork("a")).0, "on");
+        assert_eq!(drafts.of("other", For::Workspace).0, "hello");
+    }
+
+    #[test]
     fn files_stay_with_their_message() {
         let file = json!({
             "type": "uploaded_file", "id": "f", "fileName": "a.csv", "mimeType": "text/csv",
             "size": 1, "path": "/there/a.csv",
         });
+        let issue = json!({
+            "kind": "issue", "forge": "github", "number": 7, "title": "Fix it", "body": null,
+            "url": "https://github.com/a/b/issues/7",
+        });
         let items = [
             Item::File(serde_json::from_value(file.clone()).unwrap()),
             Item::Returned(serde_json::from_value(file).unwrap()),
+            Item::Reference(serde_json::from_value(issue).unwrap()),
         ];
         let mut drafts = Drafts::default();
         drafts.edit("host", For::Agent("a"), "", &items, Duration::ZERO);

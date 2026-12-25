@@ -49,6 +49,14 @@ pub enum Place {
     },
 }
 
+/// The tools for workspaces whose texts have no spaces around them.
+const WORKSPACES: [&str; 4] = [
+    "create_workspace",
+    "inspect_workspace",
+    "rename_workspace",
+    "update_workspace",
+];
+
 /// What Paseo's checker says about a text besides its schema. Spaces around these do not count.
 pub fn mistake(tool: &str, field: &str, text: &mut String) -> Option<&'static str> {
     match (tool, field) {
@@ -59,6 +67,19 @@ pub fn mistake(tool: &str, field: &str, text: &mut String) -> Option<&'static st
             return match text.is_empty() {
                 true => Some("provider is required"),
                 false => unclear.then_some(UNCLEAR),
+            };
+        }
+        (
+            tool,
+            "workspaceId" | "title" | "worktreeSlug" | "branchName" | "baseBranch" | "branch"
+            | "forge",
+        ) if WORKSPACES.contains(&tool) => {
+            *text = text.trim().to_owned();
+            return match (tool, field) {
+                _ if !text.is_empty() => None,
+                ("rename_workspace", "title") => Some("title is required"),
+                ("update_workspace", "title") => Some("title cannot be empty"),
+                _ => None,
             };
         }
         _ => return None,

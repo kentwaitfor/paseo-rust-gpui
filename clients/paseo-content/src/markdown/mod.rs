@@ -2,6 +2,7 @@
 //! where it differs from CommonMark.
 
 pub mod copy;
+pub mod find;
 mod parser;
 pub mod prepare;
 mod recognize;

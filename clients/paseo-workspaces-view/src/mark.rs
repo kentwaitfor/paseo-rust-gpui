@@ -3,14 +3,16 @@
 use std::f32::consts::TAU;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg};
+use gpui::{
+    AnyElement, Div, FontWeight, Pixels, SharedString, Stateful, StyleRefinement, Svg, div, px, svg,
+};
 use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
 use paseo_ui::project_tile::{initial_of_last, project_tile};
-use paseo_ui::theme::{Theme, radius};
+use paseo_ui::theme::{Theme, icon, radius};
 use paseo_workspaces::{Kind, ProjectKey, State, Workspace, WorkspaceKey};
 
 use crate::names;
@@ -41,7 +43,6 @@ enum Painter {
     Sidebar,
     Tabs,
     Switcher,
-    /// A list that opens over the chat.
     Panel,
 }
 
@@ -64,21 +65,21 @@ impl Backdrop {
         }
     }
 
+    pub(crate) fn of_choice(item: SharedString, is_active: bool) -> Self {
+        Self {
+            item,
+            is_selected: is_active,
+            of: Painter::Switcher,
+            is_lit: false,
+        }
+    }
+
     /// In a list that opens over the chat.
     pub(crate) fn of_panel(item: SharedString) -> Self {
         Self {
             item,
             is_selected: false,
             of: Painter::Panel,
-            is_lit: false,
-        }
-    }
-
-    pub(crate) fn of_choice(item: SharedString, is_active: bool) -> Self {
-        Self {
-            item,
-            is_selected: is_active,
-            of: Painter::Switcher,
             is_lit: false,
         }
     }
@@ -312,6 +313,15 @@ const fn kind(kind: Kind) -> Icon {
     }
 }
 
+/// The picture of a project in a list or a field.
+pub(crate) fn picture(key: &ProjectKey, name: &str) -> Div {
+    let letter = initial_of_last(name).unwrap_or_else(|| "?".into());
+    project_tile(&key.0, Some(letter), icon::MD)
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
 /// Whether the user has picked the workspace, while they pick out several.
 pub(crate) fn checkbox(
     key: &WorkspaceKey,
@@ -455,8 +465,10 @@ pub(crate) fn tab(
     });
     let icon = icon.draw(size, Sizing::Pointer).text_color(color_of_icon);
     let icon = match backdrop.of {
-        Painter::Switcher | Painter::Panel => icon,
-        _ => icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered)),
+        Painter::Tabs => {
+            icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
+        }
+        Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,
     };
     let place = div().relative().size(size).flex_none();
     place.child(icon).children(badge)

@@ -7,6 +7,7 @@
 mod sample;
 
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -20,10 +21,10 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_SETTINGS};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
-use sample::{App, Look, Place, host, looks, measured, shell, way};
+use sample::{App, Look, Place, host, keys, looks, measured, shell, way};
 
 /// What the port does not have yet, or what has another name in it.
-const MISSING: [&str; 17] = [
+const MISSING: [&str; 22] = [
     "compact-shell",
     "wide-shell",
     "leading-region-slot",
@@ -35,9 +36,15 @@ const MISSING: [&str; 17] = [
     "host-page-append-system-prompt-sheet",
     "host-page-append-system-prompt-sheet-layer",
     "skill-selection-sheet-layer",
+    "host-page-restart-recovery-sheet",
+    "host-page-restart-recovery-sheet-layer",
     // The part of the page with the row that has this name and "toggle".
     "host-page-tools-row",
     "settings-plugin-execution-bypass-row",
+    // Around a field that is compared.
+    "terminal-profile-name-field",
+    "terminal-profile-command-field",
+    "terminal-profile-args-field",
     // As wide as its text. See `beside`.
     "content-width-options",
     // It stands below what only the desktop app has.
@@ -50,14 +57,22 @@ const MISSING: [&str; 17] = [
 
 /// Texts in rows that open something and in buttons, on the pages of the hosts, of the projects and
 /// about the app. They have no name. What is around them is compared.
-const UNNAMED: [&str; 28] = [
+const UNNAMED: [&str; 35] = [
     "What's new",
+    // The button beside it is wider with made-up widths, so that it needs two lines.
+    "Restart and also close every terminal running on this host.",
+    "Online",
+    "Restart",
+    "Restart and close terminals",
+    "Resume prompt",
     "Release notes for every version",
     "Active",
     "Add host",
     "Add route",
     "Append system prompt",
     "Edit",
+    "Edit terminal profile",
+    "Space-separated arguments passed to the command",
     "Reset",
     "Skills",
     "Default",
@@ -81,8 +96,22 @@ const UNNAMED: [&str; 28] = [
     "shop",
 ];
 
+/// Whether it is about the keys of a shortcut. The rest of the row is compared.
+fn is_beside_shortcut(text: &str) -> bool {
+    let is_key = text.chars().count() <= 3 || text.starts_with(['⌘', '⌥', '⌃', '⇧']);
+    // Two shortcuts do the last one.
+    let others = [
+        "Rebind",
+        "Clear",
+        "Done",
+        "Cancel",
+        "Toggle Explorer sidebar",
+    ];
+    is_key || others.contains(&text)
+}
+
 /// These are as wide as their text, and some of them stand at the end of a line.
-const WIDE_AS_TEXT: [&str; 25] = [
+const WIDE_AS_TEXT: [&str; 29] = [
     "sidebar-nav-section-footer-info",
     "community-links-github-star",
     "community-links-sponsor",
@@ -105,6 +134,10 @@ const WIDE_AS_TEXT: [&str; 25] = [
     "invalid-callout-action-0",
     "script-edit-cancel",
     "script-edit-save",
+    "host-page-restart-recovery-edit",
+    "host-page-restart-recovery-save",
+    "host-page-restart-button",
+    "host-page-restart-close-terminals-button",
     "host-page-append-system-prompt-edit",
     "host-page-append-system-prompt-reset",
     "host-page-append-system-prompt-save",
@@ -181,7 +214,15 @@ fn has_own_width(look: &Look) -> bool {
     let page = look.page.as_deref();
     matches!(
         page,
-        Some("hosts" | "hosts/projects" | "hosts/tools" | "about")
+        Some(
+            "hosts"
+                | "hosts/projects"
+                | "hosts/tools"
+                | "hosts/terminals"
+                | "hosts/daemon"
+                | "about"
+                | "shortcuts"
+        )
     )
 }
 
@@ -190,8 +231,9 @@ fn is_level(ours: Place, theirs: Place) -> bool {
     (middle(ours) - middle(theirs)).abs() <= 0.5
 }
 
-/// Where the first text ends that needs a second line with made-up widths.
-fn too_long(look: &Look) -> Option<f32> {
+/// From the first text that needs another line with made-up widths down to the dialog, if one is
+/// open.
+fn too_long(look: &Look) -> Option<Range<f32>> {
     let long = [
         "Removes this ",
         "Fix the file",
@@ -199,17 +241,22 @@ fn too_long(look: &Look) -> Option<f32> {
         "When the agent",
         "When a terminal command is waiting",
         "Collect connection",
-        // The text below it is long.
+        "Free up memory",
+        "Switch recent workspace (reverse)",
+        // The texts below these are long.
         "System prompt",
+        "Codex",
     ];
     // Also in a wide window. The text about all skills moves the whole dialog.
-    let longer = ["Control Paseo", "All skills"];
+    let longer = ["Control Paseo", "All skills", "Get notifications"];
     let is_long = |text: &str| long.iter().any(|long| text.starts_with(long));
     let is_longer = |text: &str| longer.iter().any(|long| text.starts_with(long));
     let is_narrow = look.size[0] < 500.;
     let mut texts = look.texts.iter();
-    let (_, place) = texts.find(|(text, _)| is_longer(text) || is_narrow && is_long(text))?;
-    Some(place[1])
+    let (_, first) = texts.find(|(text, _)| is_longer(text) || is_narrow && is_long(text))?;
+    let dialog =
+        texts.find(|(text, _)| matches!(text.as_str(), "Edit terminal profile" | "Resume prompt"));
+    Some(first[1]..dialog.map_or(f32::MAX, |(_, place)| place[1]))
 }
 
 fn wrong(look: &Look) -> Vec<String> {
@@ -228,6 +275,10 @@ fn wrong(look: &Look) -> Vec<String> {
     }
     for step in way(&look.name) {
         driver.click(&step);
+        driver.wait(Duration::from_millis(400));
+    }
+    for key in keys(&look.name) {
+        driver.press(key);
     }
     // A sheet comes from below.
     driver.wait(Duration::from_secs(1));
@@ -244,7 +295,8 @@ fn wrong(look: &Look) -> Vec<String> {
         }
         let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
         let (kind, rest) = id.split_once('-').expect("a longer name");
-        let is_below = too_long(look).is_some_and(|end| theirs[1] + theirs[3] > end);
+        let is_below = too_long(look)
+            .is_some_and(|long| theirs[1] + theirs[3] > long.start && theirs[1] < long.end);
         let is_long = kind == "notifications" || has_own_width(look);
         if is_long && is_below {
             continue;
@@ -273,13 +325,23 @@ fn wrong(look: &Look) -> Vec<String> {
             "appearance"
                 | "sidebar"
                 | "chat"
+                | "shortcuts"
                 | "notifications"
                 | "hosts"
                 | "hosts/projects"
                 | "hosts/tools"
+                | "hosts/terminals"
+                | "hosts/daemon"
                 | "about"
         )
     );
+    let mut is_skipped = false;
+    let is_shown = |(_, place): &&(String, Place)| {
+        let long = too_long(look);
+        is_skipped |= long.as_ref().is_some_and(|long| place[1] >= long.start);
+        is_skipped &= long.is_none_or(|long| place[1] < long.end);
+        !is_skipped
+    };
     // Each piece of the code has its own there.
     let before_code = look
         .texts
@@ -287,7 +349,7 @@ fn wrong(look: &Look) -> Vec<String> {
         .take_while(|(text, _)| !text.starts_with("//"))
         // Above it, the desktop app also has where things open.
         .take_while(|(text, _)| text != "Editor")
-        .take_while(|(_, place)| too_long(look).is_none_or(|end| place[1] < end));
+        .filter(is_shown);
     let texts: Vec<_> = match is_done {
         true => before_code.collect(),
         false => look.texts.iter().filter(list).collect(),
@@ -299,7 +361,8 @@ fn wrong(look: &Look) -> Vec<String> {
         if *theirs == [0.; 4] {
             continue;
         }
-        let is_unnamed = has_unnamed && UNNAMED.contains(&&**text);
+        let is_unnamed = has_unnamed && UNNAMED.contains(&&**text)
+            || look.page.as_deref() == Some("shortcuts") && is_beside_shortcut(text);
         // The page says it once more, and only one of both can be found.
         let is_title = look.page.as_deref() == Some("about") && text == "This device";
         if is_unnamed || is_title || text.starts_with("When the agent is running") {

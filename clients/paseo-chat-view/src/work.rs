@@ -23,6 +23,11 @@ const MOST: Pixels = px(460.);
 /// What a click does.
 pub(crate) enum Wish {
     Toggle(Fold),
+    /// Shows the details of a call in a sheet.
+    Look {
+        id: String,
+        told: Box<Told>,
+    },
     OpenFile(String),
 }
 
@@ -34,9 +39,11 @@ pub(crate) struct Work<'a> {
     pub(crate) known: &'a Known,
     pub(crate) wish: Grant,
     pub(crate) texts: Entity<Texts>,
+    /// Calls and groups open in sheets.
+    pub(crate) is_compact: bool,
 }
 
-fn icon(sign: Sign) -> Icon {
+pub(crate) fn icon(sign: Sign) -> Icon {
     match sign {
         Sign::Wrench => Icon::Wrench,
         Sign::Terminal => Icon::SquareTerminal,
@@ -55,6 +62,15 @@ impl Work<'_> {
     pub(crate) fn toggle(&self, fold: Fold) -> Act {
         let wish = self.wish.clone();
         Rc::new(move |_, cx| wish(Wish::Toggle(fold.clone()), cx))
+    }
+
+    fn look(&self, id: &str, told: &Told) -> Act {
+        let wish = self.wish.clone();
+        let (id, told) = (id.to_owned(), Box::new(told.clone()));
+        Rc::new(move |_, cx| {
+            let (id, told) = (id.clone(), told.clone());
+            wish(Wish::Look { id, told }, cx);
+        })
     }
 
     pub(crate) fn shelf(&self, id: &str) -> Shelf {
@@ -76,7 +92,13 @@ impl Work<'_> {
             Content::Thought(thought) => thinking(thought),
             Content::ToolCall(call) => {
                 if let Some(said) = spoken(call) {
-                    return Some(notes::spoken(&row.id, &said, window, cx));
+                    return Some(notes::spoken(
+                        &row.id,
+                        &said,
+                        &self.shelf(&row.id),
+                        window,
+                        cx,
+                    ));
                 }
                 let agent = target(call).and_then(|id| self.known.agents.get(&id));
                 let place = Place {
@@ -111,8 +133,9 @@ impl Work<'_> {
             growth,
         };
         let id = id.to_owned();
+        let look = (self.is_compact && told.opens).then(|| self.look(&id, told));
         let fold = Fold::Call { id, is_alone };
-        let is_open = told.opens && self.opened.has(&fold);
+        let is_open = !self.is_compact && told.opens && self.opened.has(&fold);
         let open_file = told.file.clone().map(|file| -> Act {
             let wish = self.wish.clone();
             Rc::new(move |_, cx| wish(Wish::OpenFile(file.clone()), cx))
@@ -127,7 +150,7 @@ impl Work<'_> {
             has_failed: told.has_failed,
             is_open,
             shape: Shape::Card,
-            toggle: told.opens.then(|| self.toggle(fold)),
+            toggle: look.or_else(|| told.opens.then(|| self.toggle(fold))),
             open_file,
         }
         .into_any_element()
@@ -136,7 +159,7 @@ impl Work<'_> {
     pub(crate) fn group(&self, group: &Group, window: &Window, cx: &App) -> AnyElement {
         let name = names::group(&group.id);
         let fold = Fold::Group(group.id.clone());
-        let is_open = self.opened.has(&fold);
+        let is_open = !self.is_compact && self.opened.has(&fold);
         let calls = is_open.then(|| {
             let calls = group.calls.iter();
             let calls = calls.filter_map(|call| self.call(call, false, window, cx));

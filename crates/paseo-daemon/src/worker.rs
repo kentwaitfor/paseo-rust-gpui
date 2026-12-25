@@ -168,9 +168,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
     tokio::spawn(connections::host_looks::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::agent_commands::follow(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);
-    tokio::spawn(async move { followed.workspaces.follow_repositories().await });
+    tokio::spawn(async move {
+        let archived = |id: &str| followed.scripts.put_away(id);
+        followed.workspaces.follow_repositories(archived).await;
+    });
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),
@@ -234,6 +238,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     if ended.is_err() {
         bail!("the daemon did not end in time");
     }
+    tracing::info!("Server closed");
     Ok(())
 }
 

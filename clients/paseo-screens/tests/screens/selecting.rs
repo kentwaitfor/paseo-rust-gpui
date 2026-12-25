@@ -145,7 +145,7 @@ fn all_that_is_picked_is_archived_and_comes_back_together() {
     assert_eq!(app.picked(), None);
     let text = "2 workspaces archived";
     assert_eq!(app.message().as_deref(), Some(text));
-    app.driver.click(&names::UNDO_ARCHIVE);
+    app.driver.click(&names::UNDO_WORKSPACE_ARCHIVE);
     app.settle();
     assert_eq!(app.archived(), ["undo one", "undo three"]);
     assert_eq!(app.message(), None);
@@ -180,7 +180,7 @@ fn the_user_is_asked_once_about_all_of_them() {
     assert_eq!(app.archived(), ["archive one with all in it"]);
     let text = "2 workspaces archived";
     assert_eq!(app.message().as_deref(), Some(text));
-    app.driver.click(&names::UNDO_ARCHIVE);
+    app.driver.click(&names::UNDO_WORKSPACE_ARCHIVE);
     assert_eq!(app.archived(), ["undo three", "undo one"]);
 }
 
@@ -224,7 +224,7 @@ fn a_part_that_fails_is_told_beside_the_way_back() {
     let text = "Failed to archive 2 workspaces";
     assert_eq!(app.message().as_deref(), Some(text));
     app.archived();
-    app.driver.click(&names::UNDO_ARCHIVE);
+    app.driver.click(&names::UNDO_WORKSPACE_ARCHIVE);
     assert_eq!(app.archived(), ["undo four"]);
 
     // Without anything to take back, it is a message like others.

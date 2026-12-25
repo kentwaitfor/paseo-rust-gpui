@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::{App, AppContext, Entity};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
-use paseo_attachments_view::Album;
-use paseo_chat_view::Feed;
+use paseo_attachments_view::{Album, Fetched};
+use paseo_chat_view::{Feed, Forks};
 use paseo_client::chat::{
     Compaction, Content, Coverage, Image, Level, Notice, Picture, Position, Prompt, ProviderSwitch,
     Reply, Row, Switched, Task, TaskList, TaskNews, TaskStatus, Thought, Time, ToolCall,
@@ -53,13 +53,15 @@ pub fn prompt(at: i64, turn: i64, text: &str) -> Row {
 
 const PICTURE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#3b82f6"/><circle cx="20" cy="10" r="8" fill="#fde047"/></svg>"##;
 
-/// It gets the same picture for every path.
+/// It gets the same picture for every path, and for the addresses of one site.
 pub fn album(cx: &mut App) -> Entity<Album> {
-    cx.new(|_| {
-        Album::new(Rc::new(|_| {
-            Box::pin(async { Some(Arc::<[u8]>::from(PICTURE)) })
-        }))
-    })
+    let picture = || Arc::<[u8]>::from(PICTURE);
+    let web = move |address: String| -> Fetched {
+        let found = address.starts_with("https://pictures.test/");
+        Box::pin(async move { found.then(picture) })
+    };
+    let daemon = move |_| -> Fetched { Box::pin(async move { Some(picture()) }) };
+    cx.new(|_| Album::new(Rc::new(daemon), Rc::new(web)))
 }
 
 pub fn own_picture(name: &str) -> Image {
@@ -236,6 +238,9 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         waits_for_permission: false,
         approvals: vec![],
         known: Arc::default(),
+        rewinds: Rc::default(),
+        has_outline: false,
+        forks: Forks::AfterRows,
     }
 }
 
