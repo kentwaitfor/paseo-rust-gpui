@@ -56,6 +56,8 @@ pub enum Kind {
     InlineCode,
     InlineMath,
     Link(Target),
+    /// Text or code that nobody wrote as a link, but that is an address or names a file.
+    FoundLink(String),
     Image(Target),
 }
 
@@ -123,6 +125,7 @@ impl Kind {
                 | Self::InlineCode
                 | Self::InlineMath
                 | Self::Link(_)
+                | Self::FoundLink(_)
                 | Self::Image(_)
         )
     }
