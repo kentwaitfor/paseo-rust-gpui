@@ -5,12 +5,14 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex};
 
+use paseo_core::workspaces::setup::Stage;
 use paseo_core::workspaces::{CreateError, Project, Workspace, Workspaces};
 use tokio::sync::Mutex;
 
 use crate::adapters::files::real_path;
 use crate::adapters::git;
 use crate::adapters::registry::Registry;
+use crate::setups::Setups;
 use crate::updates::Updates;
 
 mod changes;
@@ -44,6 +46,8 @@ pub struct Directory {
     home: PathBuf,
     user_home: PathBuf,
     repositories: Repositories,
+    /// How far the commands came that prepare new worktrees.
+    pub setups: Setups,
     /// The workspaces that are being put away, by id, and since when.
     archiving: StdMutex<HashMap<String, String>>,
     turns: worktrees::Turns,
@@ -55,6 +59,8 @@ pub struct Entry {
     pub project: Option<Project>,
     /// Only for repositories that were read since the daemon started.
     pub git: Option<git::Report>,
+    /// How far the commands came that prepare its worktree.
+    pub setup: Option<Stage>,
     /// Neither it nor its project is archived or gone.
     pub active: bool,
     /// Since when it is being put away.
@@ -144,7 +150,8 @@ impl Directory {
             server_id,
             home: home.to_owned(),
             user_home,
-            repositories: Repositories::new(updates),
+            repositories: Repositories::new(Arc::clone(&updates)),
+            setups: Setups::new(updates),
             archiving: StdMutex::default(),
             turns: worktrees::Turns::default(),
         })
