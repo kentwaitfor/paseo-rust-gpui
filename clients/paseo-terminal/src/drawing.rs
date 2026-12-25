@@ -72,6 +72,8 @@ pub struct Situation {
     pub cursor_out: bool,
     /// The selected columns of each row in view. Rows after the last one have none.
     pub selected: Vec<Range<usize>>,
+    /// The columns of the link under the mouse, in the same way.
+    pub link: Vec<Range<usize>>,
 }
 
 /// What to draw, in this order.
@@ -86,6 +88,7 @@ pub struct Frame {
     pub drawn: Vec<Drawn>,
     pub over_text: Vec<Area>,
     pub cursor: Vec<Area>,
+    pub link: Vec<Area>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -201,6 +204,9 @@ pub fn draw(screen: &Screen, palette: &Palette, cell: &CellSize, situation: &Sit
     if let Some(cursor) = cursor {
         frame.cursor = cursor.areas(palette.cursor, cell);
     }
+    for (row, columns) in situation.link.iter().enumerate() {
+        frame.link(row, columns, palette.foreground, cell);
+    }
     frame
 }
 
@@ -234,6 +240,26 @@ impl Place<'_> {
 }
 
 impl Frame {
+    /// A line of one point, a pixel above the end of the row.
+    fn link(&mut self, row: usize, columns: &Range<usize>, color: Rgb, cell: &CellSize) {
+        if columns.is_empty() {
+            return;
+        }
+        let place = Place {
+            row,
+            column: columns.start,
+            cell,
+        };
+        let height = (cell.scale.round() as u32).max(1);
+        self.link.push(Area {
+            x: place.x(),
+            y: place.y() + cell.height as i32 - height as i32 - 1,
+            width: columns.len() as u32 * cell.width,
+            height,
+            color: Ink { color, alpha: 1. },
+        });
+    }
+
     fn fill(&mut self, row: usize, started: Option<(usize, Rgb)>, end: usize, cell: &CellSize) {
         if let Some((column, color)) = started {
             let place = Place { row, column, cell };

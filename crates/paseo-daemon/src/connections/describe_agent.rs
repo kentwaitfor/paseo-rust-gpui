@@ -56,6 +56,9 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
     let attention = agent.attention();
     let starting = agent.status() == Status::Initializing;
     let closed = agent.status() == Status::Closed;
+    let hidden = agent.visibility == Visibility::Internal || agent.archived_at.is_some();
+    let waiting = (!hidden).then(|| agent.waits_for());
+    let waiting = waiting.and_then(|count| i64::try_from(count).ok());
     AgentSnapshotPayload {
         id: agent.id.clone(),
         provider: agent.provider.clone(),
@@ -85,13 +88,15 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             Status::Error => AgentStatus::Error,
             Status::Closed => AgentStatus::Closed,
         },
-        background_work: agent.background().map(|all| AgentBackgroundWorkSummary {
-            count: i64::try_from(all.len()).unwrap_or(i64::MAX),
-            running_count: None,
-            heartbeat_count: None,
+        background_work: agent.background().filter(|_| !hidden).map(|all| {
+            AgentBackgroundWorkSummary {
+                count: i64::try_from(all.len()).unwrap_or(i64::MAX),
+                running_count: None,
+                heartbeat_count: None,
+            }
         }),
-        waiting_on: i64::try_from(agent.waits_for()).ok(),
-        local_waiting_on: i64::try_from(agent.waits_for()).ok(),
+        waiting_on: waiting,
+        local_waiting_on: waiting,
         active_turn: (!closed).then(|| {
             agent.turn().map(|turn| AgentSnapshotPayloadActiveTurn {
                 turn_id: turn.id.clone(),
