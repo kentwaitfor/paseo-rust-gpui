@@ -153,13 +153,23 @@ test("no pull request is opened if something is missing", async () => {
   expect(failed.error.message).toContain("GitHub CLI command failed: gh api -X POST repos/team/app/pulls");
   expect(branches()).toEqual(["main", "work"]);
 
+  // The host is still remembered then.
+  git("remote", "remove", "origin");
+  const push = "Git command failed: git push -u origin refs/heads/work (exit code: 128, signal: none)";
+  expect(((await create(TEXT)) as typeof failed).error.message.split("\n")[0]).toBe(push);
+  git("remote", "add", "origin", "git@github.com:team/app.git");
+
   // In a folder that is not part of a repository.
   cwd = root;
   expect(await create(TEXT)).toEqual(refused(`No supported forge remote is configured for ${cwd}`));
   expect(await create({})).toMatchObject({ error: { code: "NOT_GIT_REPO" } });
   git("init", "-q", "alone");
   cwd = path.join(root, "alone");
-  expect(await create(TEXT)).toEqual(refused(`No supported forge remote is configured for ${cwd}`));
+  const nowhere = refused(`No supported forge remote is configured for ${cwd}`);
+  expect(await create(TEXT)).toEqual(nowhere);
+  // This also is remembered.
+  git("remote", "add", "origin", "git@github.com:team/app.git");
+  expect(await create(TEXT)).toEqual(nowhere);
 }, 60_000);
 
 test("a pull request is merged only if GitHub says that it is ready", async () => {

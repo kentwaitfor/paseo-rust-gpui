@@ -173,7 +173,11 @@ async fn read_once(daemon: &Daemon, folder: &str, again: bool) -> Reading {
     if result == Reading::Failed {
         return result;
     }
-    if let Some(report) = daemon.workspaces.state_of(folder)
+    let report = daemon.workspaces.state_of(folder);
+    if let Some(report) = &report {
+        daemon.code_hosts.notice(folder, report);
+    }
+    if let Some(report) = report
         && (again || !daemon.code_hosts.is_settled(folder, &report))
     {
         let said = match again {

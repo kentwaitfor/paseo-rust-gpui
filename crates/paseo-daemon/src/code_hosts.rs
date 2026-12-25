@@ -25,6 +25,8 @@ const FRESH: Duration = Duration::from_secs(30);
 const GITHUB: &str = "github";
 /// How long to remember that a host is not one that we know. The user can sign in on it later.
 const UNKNOWN: Duration = Duration::from_secs(60);
+/// How long an address counts for whoever wants to do something, also if it is another one since. Paseo does this too.
+const REMEMBERED: Duration = Duration::from_secs(60);
 /// How long an answer is kept after somebody asked for it.
 const KEPT: Duration = Duration::from_secs(60 * 60);
 
@@ -43,6 +45,8 @@ pub struct CodeHosts {
     origins: Mutex<HashMap<String, web::Origin>>,
     /// The folders that need regular looks.
     followed: Mutex<HashSet<String>>,
+    /// The addresses of `origin` that were used last to do something, by folder.
+    addresses: Mutex<HashMap<String, (Option<String>, Instant)>>,
     chores: Mutex<Vec<Chore>>,
     /// Tells whoever does the chores that there is something new.
     pub wake: Notify,

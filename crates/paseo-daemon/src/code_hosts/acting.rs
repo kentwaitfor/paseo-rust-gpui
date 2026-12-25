@@ -2,8 +2,9 @@
 
 use paseo_core::pull_requests::{Allowed, NewRequest};
 use paseo_core::remotes::Address;
+use tokio::time::Instant;
 
-use super::{CodeHosts, place};
+use super::{CodeHosts, REMEMBERED, locked, place};
 use crate::adapters::git::Report;
 use crate::adapters::github::{Failure, Opened, Place};
 
@@ -28,10 +29,39 @@ impl CodeHosts {
         named: &str,
     ) -> Result<There, NotActed> {
         let no_host = || NotActed::NoHost(named.to_owned());
-        let remote = report.and_then(|report| report.remote.as_deref());
-        let address = remote.and_then(Address::read).ok_or_else(no_host)?;
+        let now = report.and_then(|report| report.remote.clone());
+        let remote = self.remembered(folder, now.clone());
+        let address = remote.as_deref().and_then(Address::read);
+        let address = address.ok_or_else(no_host)?;
         let host = self.github_at(&address).await.ok_or_else(no_host)?;
-        Ok(There(place(folder, &address, host)))
+        let mut there = place(folder, &address, host);
+        let now = now.as_deref().and_then(Address::read);
+        there.origin = now.and_then(|address| address.repository());
+        Ok(There(there))
+    }
+
+    fn remembered(&self, folder: &str, now: Option<String>) -> Option<String> {
+        let mut addresses = locked(&self.addresses);
+        addresses.retain(|_, (_, at)| at.elapsed() < REMEMBERED);
+        let new = || (now, Instant::now());
+        let (address, _) = addresses.entry(folder.to_owned()).or_insert_with(new);
+        address.clone()
+    }
+
+    /// Something was done in a folder, so its address can be another one.
+    pub fn forget(&self, folder: &str) {
+        locked(&self.addresses).remove(folder);
+    }
+
+    /// The repository was read again, because something happened there.
+    pub fn notice(&self, folder: &str, report: &Report) {
+        let mut addresses = locked(&self.addresses);
+        if addresses
+            .get(folder)
+            .is_some_and(|(address, _)| *address != report.remote)
+        {
+            addresses.remove(folder);
+        }
     }
 
     /// Opens a pull request for a branch that is at `origin`.
