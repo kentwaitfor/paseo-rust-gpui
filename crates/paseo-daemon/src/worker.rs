@@ -168,6 +168,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
     tokio::spawn(connections::host_looks::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::merge_archives::keep(Arc::clone(&daemon)));
     tokio::spawn(connections::agent_commands::follow(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);

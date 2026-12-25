@@ -267,7 +267,7 @@ impl GitHub {
             return Next::done(Ok(None));
         }
         let host = item.wanted.place.host.as_deref().unwrap_or_default();
-        let name = found.commit.zip(request.number);
+        let name = request.commit.as_ref().zip(request.number);
         let name = name.map(|(commit, number)| format!("{host} {} {number} {commit}", item.at));
         let finished = locked(&self.memory.finished);
         let known = name.as_ref().and_then(|name| finished.get(name));
