@@ -20,7 +20,7 @@ use gpui::{
     App, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels,
     Point, ScrollEvent, SharedString, Size, Task, Window, WindowTextSystem, div, point, px,
 };
-use paseo_content::source::buffer::{Buffer, Selection, Step};
+use paseo_content::source::buffer::{Buffer, Selection, Step, Way};
 use paseo_content::source::commands::Direction;
 use paseo_content::source::going::Origin;
 use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap};
@@ -298,10 +298,12 @@ impl Source {
             range: 0..self.text().len(),
             added: text.to_owned(),
         };
-        self.buffer = Buffer::new(Arc::new(Text::new(text.into())));
-        if self.is_editable {
-            self.buffer.select(Selection::at(head.min(text.len())));
-        }
+        let place = if self.is_editable {
+            text.floor_char_boundary(head)
+        } else {
+            0
+        };
+        self.buffer = Buffer::new(Arc::new(Text::new(text.into()))).selecting(Selection::at(place));
         self.colors = Arc::new([]);
         self.coding = Coding::default();
         self.laid = None;
@@ -352,7 +354,7 @@ impl Source {
             return;
         };
         self.wanted = Some(text.line_at(place));
-        self.buffer.select(Selection::at(place));
+        self.select_by(Way::Search, Selection::at(place), cx);
         self.moved(false, cx);
     }
 
@@ -634,9 +636,12 @@ impl Source {
     fn drag_to(&mut self, on: &Range<usize>, spot: Spot, cx: &mut Context<Self>) {
         let Some(drag) = &self.drag else { return };
         let selection = drag.selection(on);
+        let ends_row = drag.unit == Unit::Letter && spot.ends_row;
         let has_moved = self.buffer.selection() != selection;
-        self.buffer.select(selection);
-        self.ends_row = drag.unit == Unit::Letter && spot.ends_row;
+        if has_moved {
+            self.select_by(Way::Mouse, selection, cx);
+        }
+        self.ends_row = ends_row;
         self.wanted_x = None;
         self.side = None;
         if has_moved {
@@ -663,10 +668,11 @@ impl Source {
     }
 
     fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.buffer.select(Selection {
+        let all = Selection {
             anchor: 0,
             head: self.text().len(),
-        });
+        };
+        self.select_by(Way::Keys, all, cx);
         self.tell_vim_selected(cx);
         cx.notify();
     }

@@ -1,12 +1,12 @@
 //! What happens in an editor: the caret goes somewhere, or the text changes.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, ClipboardItem, Context, KeyDownEvent, Keystroke, Pixels, Window, px};
-use paseo_content::source::Spot;
-use paseo_content::source::buffer::{Edit, Selection};
+use paseo_content::source::buffer::{Edit, Selection, Way};
 use paseo_content::source::commands::{self, Direction};
-use paseo_content::source::comments;
+use paseo_content::source::{Spot, Text, comments};
 use paseo_highlight::Break;
 use paseo_vim::{KeyPress, Update};
 
@@ -213,7 +213,8 @@ impl Source {
                 return;
             }
             Command::SelectWord if selection.is_empty() => {
-                return self.select(commands::word(&text, selection.head), false, cx);
+                self.buffer.select(commands::word(&text, selection.head));
+                return self.moved(false, cx);
             }
             Command::SelectWord => {
                 // Only one part can be selected, so in the original this one stays.
@@ -229,7 +230,7 @@ impl Source {
                     anchor: 0,
                     head: text.whole().len(),
                 };
-                self.buffer.select(all);
+                self.select_by(Way::Keys, all, cx);
                 self.tell_vim_selected(cx);
                 return self.light(cx);
             }
@@ -255,6 +256,14 @@ impl Source {
             Command::Redo => {
                 self.buffer.redo();
                 return self.changed(cx);
+            }
+            Command::UndoSelection => {
+                let was_done = self.buffer.undo_selection();
+                return self.went_back(was_done, &text, cx);
+            }
+            Command::RedoSelection => {
+                let was_done = self.buffer.redo_selection();
+                return self.went_back(was_done, &text, cx);
             }
             Command::Save => return cx.emit(SourceEvent::Saves),
             Command::Find(Ahead) => return self.find_next(cx),
@@ -326,14 +335,30 @@ impl Source {
         cx.emit(SourceEvent::Edited);
     }
 
+    pub(super) fn select_by(&mut self, way: Way, selection: Selection, cx: &App) {
+        let now = (self.clock)(cx);
+        self.buffer.select_by(way, selection, now);
+    }
+
     /// The caret is somewhere else now.
     pub(super) fn moved(&mut self, ends_row: bool, cx: &mut Context<Self>) {
         self.settle_caret(ends_row, cx);
         self.tell_vim_selected(cx);
     }
 
+    fn went_back(&mut self, was_done: bool, before: &Arc<Text>, cx: &mut Context<Self>) {
+        if !was_done {
+            return;
+        }
+        if Arc::ptr_eq(self.buffer.text(), before) {
+            self.moved(false, cx);
+        } else {
+            self.changed(cx);
+        }
+    }
+
     fn select(&mut self, selection: Selection, ends_row: bool, cx: &mut Context<Self>) {
-        self.buffer.select(selection);
+        self.select_by(Way::Keys, selection, cx);
         self.moved(ends_row, cx);
     }
 

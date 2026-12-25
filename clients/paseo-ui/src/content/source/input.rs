@@ -7,7 +7,7 @@ use gpui::{
     TextInputConfiguration, UTF16Selection, Window, point, px, size,
 };
 use paseo_content::source::Spot;
-use paseo_content::source::buffer::{Kind, Selection};
+use paseo_content::source::buffer::{Kind, Selection, Way};
 
 use super::Source;
 use super::editing::plain;
@@ -159,10 +159,11 @@ impl EntityInputHandler for Source {
         cx: &mut Context<Self>,
     ) {
         let range = utf16::range_to(self.whole(), &range);
-        self.buffer.select(Selection {
+        let selection = Selection {
             anchor: range.start,
             head: range.end,
-        });
+        };
+        self.select_by(Way::Keys, selection, cx);
         self.moved(false, cx);
         window.invalidate_character_coordinates();
     }

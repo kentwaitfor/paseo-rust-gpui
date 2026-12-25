@@ -211,7 +211,6 @@ impl Editor for Hand<'_, '_> {
     fn select(&mut self, selected: Selected) {
         let source = self.source.get_mut();
         source.buffer.select(selection(selected));
-        source.buffer.part();
         source.forget_way();
         source.side = Some(Way::Ahead);
         self.has_moved = true;

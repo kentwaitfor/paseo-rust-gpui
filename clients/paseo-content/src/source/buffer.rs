@@ -13,8 +13,11 @@ use super::text::Text;
 
 /// What is typed after a longer pause is undone on its own.
 const PAUSE: Duration = Duration::from_millis(500);
-/// More steps than these are not kept.
+/// So many steps are kept for sure. Once there are `SLACK` more, they are cut back to that and one more.
 const MOST: usize = 100;
+const SLACK: usize = 20;
+/// So many selections are kept beside each step, and the last one.
+const MOST_SELECTED: usize = 200;
 
 /// Puts something else in the place of a part of the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,13 +155,36 @@ impl Step {
     }
 }
 
+/// What a person selected something with. Selecting on and on with the same is one step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Way {
+    Keys,
+    Mouse,
+    /// Going to what was looked for.
+    Search,
+    /// Each time is a step.
+    Other,
+}
+
 #[derive(Debug)]
 struct Done {
-    /// What takes it back.
-    back: Vec<Change>,
+    /// What takes it back. Without it, something was only selected before the first change.
+    back: Option<Back>,
+    /// What was selected afterwards, one after the other, except for what is selected now.
+    selected: Vec<Selection>,
+}
+
+#[derive(Debug)]
+struct Back {
+    changes: Vec<Change>,
     before: Selection,
-    /// What was selected afterwards, once something else was selected.
-    after: Option<Selection>,
+}
+
+/// What was done last, if it can go on.
+#[derive(Debug, Clone, Copy)]
+enum Last {
+    Edit(Duration),
+    Selection(Way, Duration),
 }
 
 #[derive(Debug)]
@@ -168,8 +194,7 @@ pub struct Buffer {
     composing: Option<Range<usize>>,
     done: Vec<Done>,
     undone: Vec<Done>,
-    /// When something was typed, if nothing else happened since.
-    last: Option<Duration>,
+    last: Option<Last>,
     steps: Vec<Step>,
 }
 
@@ -184,6 +209,12 @@ impl Buffer {
             last: None,
             steps: Vec::new(),
         }
+    }
+
+    /// Begins with something else selected.
+    #[must_use]
+    pub fn selecting(self, selection: Selection) -> Self {
+        Self { selection, ..self }
     }
 
     pub fn text(&self) -> &Arc<Text> {
@@ -203,25 +234,33 @@ impl Buffer {
         self.composing = None;
     }
 
+    /// It is a step that can be taken back on its own, even if it was selected before.
     pub fn select(&mut self, selection: Selection) {
+        self.select_by(Way::Other, selection, Duration::ZERO);
+    }
+
+    /// `now` only has to grow.
+    pub fn select_by(&mut self, way: Way, selection: Selection, now: Duration) {
         let whole = self.text.whole();
         let selection = Selection {
             anchor: whole.floor_char_boundary(selection.anchor),
             head: whole.floor_char_boundary(selection.head),
         };
         self.composing = None;
-        if self.selection != selection {
-            self.part();
-            self.selection = selection;
+        if !self.goes_on(way, now) {
+            remember(&mut self.done, self.selection);
+            self.last = Some(Last::Selection(way, now));
         }
+        self.selection = selection;
     }
 
-    /// What is typed next is undone on its own.
-    pub fn part(&mut self) {
-        if let Some(done) = self.done.last_mut() {
-            done.after.get_or_insert(self.selection);
-        }
-        self.last = None;
+    /// Whether selecting goes on, so that one can only go back to where it began.
+    fn goes_on(&self, way: Way, now: Duration) -> bool {
+        let before = self.done.last().and_then(|done| done.selected.last());
+        let is_like = |before: &Selection| before.is_empty() == self.selection.is_empty();
+        way != Way::Other
+            && before.is_some_and(is_like)
+            && matches!(self.last, Some(Last::Selection(last, at)) if last == way && now - at < PAUSE)
     }
 
     /// What changed since the last time.
@@ -242,11 +281,15 @@ impl Buffer {
             return;
         }
         let before = self.selection;
+        let last = match self.last {
+            Some(Last::Edit(at)) => Some(at),
+            _ => None,
+        };
         let joins = match kind {
             Kind::Typing => {
-                self.last.is_some_and(|last| now - last < PAUSE) && self.is_next_to(&changes)
+                last.is_some_and(|last| now - last < PAUSE) && self.is_next_to(&changes)
             }
-            Kind::Composing | Kind::Along => self.last.is_some(),
+            Kind::Composing | Kind::Along => last.is_some(),
             Kind::Always => true,
             Kind::Other => false,
         };
@@ -254,21 +297,18 @@ impl Buffer {
         let back = self.change(changes);
         self.selection = selection;
         self.undone.clear();
-        self.last = Some(now);
-        match self.done.last_mut().filter(|_| joins) {
-            Some(done) => {
+        self.last = Some(Last::Edit(now));
+        let joined = self.done.last_mut().filter(|_| joins);
+        match joined.and_then(|done| Some((done.back.as_mut()?, &mut done.selected))) {
+            Some((done, selected)) => {
                 let after = self.text.whole().len();
-                done.back = composed(&back, &done.back, after, len);
-                done.after = None;
+                done.changes = composed(&back, &done.changes, after, len);
+                selected.clear();
             }
-            None => self.done.push(Done {
-                back,
-                before,
-                after: None,
-            }),
-        }
-        if self.done.len() > MOST {
-            self.done.remove(0);
+            None => {
+                let changes = back;
+                add(&mut self.done, Back { changes, before });
+            }
         }
     }
 
@@ -309,36 +349,59 @@ impl Buffer {
         }
     }
 
+    /// Takes back the last change, and what was selected since. Tells whether there was one.
     pub fn undo(&mut self) -> bool {
-        let Some(done) = self.done.pop() else {
-            return false;
-        };
-        let undone = self.jump(done);
-        self.undone.push(undone);
-        true
+        mem::swap(&mut self.done, &mut self.undone);
+        let was_done = self.redo();
+        mem::swap(&mut self.done, &mut self.undone);
+        was_done
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(undone) = self.undone.pop() else {
+        let Some(last) = self.undone.pop_if(|last| last.back.is_some()) else {
             return false;
         };
-        let done = self.jump(undone);
-        self.done.push(done);
+        let Some(Back { changes, before }) = last.back else {
+            return false;
+        };
+        let now = self.selection;
+        let changes = self.change(changes);
+        self.go_back_to(before);
+        if changes.is_empty() {
+            remember(&mut self.done, now);
+            return true;
+        }
+        let selected = last.selected.first().copied();
+        let back = Back {
+            before: selected.unwrap_or_else(|| before.moved(&changes, Side::After)),
+            changes,
+        };
+        add(&mut self.done, back);
         true
     }
 
-    /// Takes something back. What it gives does it again.
-    fn jump(&mut self, done: Done) -> Done {
-        let back = self.change(done.back);
+    /// Selects again what was selected before, or takes back the change that was after that.
+    pub fn undo_selection(&mut self) -> bool {
+        mem::swap(&mut self.done, &mut self.undone);
+        let was_done = self.redo_selection();
+        mem::swap(&mut self.done, &mut self.undone);
+        was_done
+    }
+
+    pub fn redo_selection(&mut self) -> bool {
+        let last = self.undone.last_mut();
+        let Some(before) = last.and_then(|last| last.selected.pop()) else {
+            return self.redo();
+        };
+        remember(&mut self.done, self.selection);
+        self.go_back_to(before);
+        true
+    }
+
+    fn go_back_to(&mut self, selection: Selection) {
         self.composing = None;
-        self.selection = done.before;
+        self.selection = selection;
         self.last = None;
-        let after = done.after;
-        Done {
-            before: after.unwrap_or_else(|| done.before.moved(&back, Side::After)),
-            back,
-            after: None,
-        }
     }
 
     fn meant(&self, range: Option<Range<usize>>) -> Range<usize> {
@@ -351,13 +414,14 @@ impl Buffer {
     }
 
     fn is_next_to(&self, changes: &[Change]) -> bool {
-        self.done.last().is_some_and(|Done { back, .. }| {
+        let back = self.done.last().and_then(|done| done.back.as_ref());
+        back.is_some_and(|back| {
             // These are the places after the last changes.
             let touches = |change: &Change| {
                 let meets = |other: &Change| {
                     change.range.end >= other.range.start && change.range.start <= other.range.end
                 };
-                back.iter().any(meets)
+                back.changes.iter().any(meets)
             };
             changes.iter().any(touches)
         })
@@ -386,6 +450,33 @@ impl Buffer {
         });
         back
     }
+}
+
+/// Keeps what was selected before something else is.
+fn remember(steps: &mut Vec<Done>, selection: Selection) {
+    if steps.is_empty() {
+        steps.push(Done {
+            back: None,
+            selected: vec![],
+        });
+    }
+    let Some(Done { selected, .. }) = steps.last_mut() else {
+        return;
+    };
+    if selected.last() != Some(&selection) {
+        selected.drain(..selected.len().saturating_sub(MOST_SELECTED));
+        selected.push(selection);
+    }
+}
+
+fn add(steps: &mut Vec<Done>, back: Back) {
+    if steps.len() >= MOST + SLACK {
+        steps.drain(..steps.len() - MOST - 1);
+    }
+    steps.push(Done {
+        back: Some(back),
+        selected: vec![],
+    });
 }
 
 /// A part of a text that stays, or that something else is put in the place of.
