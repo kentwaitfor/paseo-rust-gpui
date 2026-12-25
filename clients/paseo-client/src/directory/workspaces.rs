@@ -57,6 +57,22 @@ pub(super) enum Change {
 }
 
 impl Workspaces {
+    /// These and no others, such as for a test of what shows them.
+    pub fn new(
+        projects: impl IntoIterator<Item = WorkspaceProjectDescriptorPayload>,
+        workspaces: impl IntoIterator<Item = CreationSnapshotWorkspace>,
+    ) -> Self {
+        let projects = projects.into_iter();
+        let projects = projects.map(|own| (own.project_id.clone(), Arc::new(own)));
+        let workspaces = workspaces.into_iter();
+        let workspaces = workspaces.map(|own| (own.id.clone(), Arc::new(own)));
+        Self {
+            projects: Arc::new(projects.collect()),
+            workspaces: Arc::new(workspaces.collect()),
+            ..Self::default()
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<&CreationSnapshotWorkspace> {
         self.workspaces.get(id).map(|workspace| &**workspace)
     }

@@ -3937,9 +3937,11 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_ios",
  "gpui_platform_web",
+ "jiff",
  "paseo-client",
  "paseo-network",
  "paseo-protocol",
+ "paseo-screens",
  "paseo-ui",
  "tokio",
  "uuid",
@@ -4126,6 +4128,22 @@ name = "paseo-screen"
 version = "0.22.4-alpha.1"
 dependencies = [
  "rio-vt",
+]
+
+[[package]]
+name = "paseo-screens"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "jiff",
+ "paseo-chat-view",
+ "paseo-client",
+ "paseo-protocol",
+ "paseo-ui",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

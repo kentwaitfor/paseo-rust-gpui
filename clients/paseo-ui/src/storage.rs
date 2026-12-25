@@ -30,6 +30,11 @@ impl Storage for Memory {
     }
 }
 
+/// What the app was started with.
+pub fn storage(cx: &App) -> Rc<dyn Storage> {
+    Kept::of(cx)
+}
+
 pub(crate) struct Kept(pub(crate) Rc<dyn Storage>);
 
 impl Global for Kept {}
