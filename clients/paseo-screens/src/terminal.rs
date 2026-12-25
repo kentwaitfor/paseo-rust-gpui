@@ -253,7 +253,7 @@ impl Render for TerminalPane {
 }
 
 /// What programs hear that ask for the colors.
-fn default_colors(theme: &Theme) -> TerminalDefaultColors {
+pub(crate) fn default_colors(theme: &Theme) -> TerminalDefaultColors {
     TerminalDefaultColors {
         foreground: theme.foreground.to_string(),
         background: theme.background.to_string(),

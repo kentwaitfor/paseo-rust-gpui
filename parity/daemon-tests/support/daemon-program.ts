@@ -29,6 +29,8 @@ export function daemonUnderTest(): DaemonProgram {
 }
 
 export interface TestDaemonOptions {
+  /** Start the original, whatever the daemon under test is. */
+  original?: boolean;
   /** Whether agents get the daemon's own tools. They do by default. */
   mcpEnabled?: boolean;
   /** A home folder and a folder for the agents that the test keeps and removes itself. */
@@ -110,7 +112,7 @@ export class TestDaemon {
         };
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
       }
-      const daemon = await Daemon.start(daemonUnderTest(), {
+      const daemon = await Daemon.start(options.original ? originalDaemon() : daemonUnderTest(), {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
         env: defined({

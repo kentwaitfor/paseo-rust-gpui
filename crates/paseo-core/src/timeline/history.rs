@@ -4,6 +4,7 @@
 //! Only an outline of the conversation is in memory. The entries lie on a [`Shelf`].
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::ops::ControlFlow;
 
 use serde::{Deserialize, Serialize};
 
@@ -96,8 +97,8 @@ pub enum Part {
 
 /// A part of a conversation. It covers every row from `start_seq` to `end_seq`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Page {
-    pub entries: Vec<Entry>,
+pub struct Page<E = Vec<Entry>> {
+    pub entries: E,
     pub start_seq: Option<u64>,
     pub end_seq: Option<u64>,
     pub has_older: bool,
@@ -105,6 +106,27 @@ pub struct Page {
     /// Those with a number in this part. Neighbors with nothing left between them are one.
     pub retirements: Vec<Retirement>,
 }
+
+/// Which entries are in a part. It holds until the conversation changes.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Places(Vec<std::ops::Range<usize>>);
+
+impl FromIterator<usize> for Places {
+    /// Entries next to each other are read together.
+    fn from_iter<I: IntoIterator<Item = usize>>(places: I) -> Self {
+        let mut runs: Vec<std::ops::Range<usize>> = vec![];
+        for index in places {
+            match runs.last_mut() {
+                Some(run) if run.end == index => run.end += 1,
+                _ => runs.push(index..index + 1),
+            }
+        }
+        Self(runs)
+    }
+}
+
+/// Entries that are read together from a long conversation. More at once take more memory.
+const AT_ONCE: usize = 256;
 
 /// What a new row did to a conversation.
 #[derive(Debug, Clone, PartialEq)]
@@ -238,7 +260,6 @@ impl<S: Shelf> History<S> {
         &self,
         mut read: impl FnMut(&Entry) -> Option<T>,
     ) -> Result<Option<T>, S::Error> {
-        const AT_ONCE: usize = 256;
         for start in (0..self.len()).step_by(AT_ONCE) {
             let entries = self.read(start..self.len().min(start + AT_ONCE))?;
             if let Some(found) = entries.iter().find_map(&mut read) {
@@ -255,21 +276,15 @@ impl<S: Shelf> History<S> {
     /// The entries whose outline is wanted, in order.
     pub(super) fn select(&self, wanted: impl Fn(&Outline) -> bool) -> Result<Vec<Entry>, S::Error> {
         let places = (0..self.len()).filter(|&index| wanted(&self.outlines[index]));
-        self.read_all(places)
+        self.read_all(&places.collect())
     }
 
-    /// Reads these entries, those next to each other together.
-    fn read_all(&self, places: impl Iterator<Item = usize>) -> Result<Vec<Entry>, S::Error> {
+    fn read_all(&self, places: &Places) -> Result<Vec<Entry>, S::Error> {
         let mut entries = vec![];
-        let mut run = 0..0;
-        for index in places {
-            if index != run.end {
-                entries.append(&mut self.read(run)?);
-                run = index..index;
-            }
-            run.end = index + 1;
-        }
-        entries.append(&mut self.read(run)?);
+        self.read_places(places, |some| {
+            entries.extend(some);
+            ControlFlow::Continue(())
+        })?;
         Ok(entries)
     }
 
@@ -699,18 +714,47 @@ impl<S: Shelf> History<S> {
     /// With `whole_turns` the latest and earlier parts hold more, so that they do not begin or end
     /// in the middle of a turn.
     pub fn page(&self, part: Part, limit: usize, whole_turns: bool) -> Result<Page, S::Error> {
+        let page = self.find_page(part, limit, whole_turns);
+        Ok(Page {
+            entries: self.read_all(&page.entries)?,
+            start_seq: page.start_seq,
+            end_seq: page.end_seq,
+            has_older: page.has_older,
+            has_newer: page.has_newer,
+            retirements: page.retirements,
+        })
+    }
+
+    /// Gives the entries of a part to `take`, a few at a time and in order, until it breaks off.
+    pub fn read_places(
+        &self,
+        places: &Places,
+        mut take: impl FnMut(Vec<Entry>) -> ControlFlow<()>,
+    ) -> Result<(), S::Error> {
+        for run in &places.0 {
+            for start in run.clone().step_by(AT_ONCE) {
+                if take(self.read(start..run.end.min(start + AT_ONCE))?).is_break() {
+                    return Ok(());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Like [`History::page`], without reading the entries.
+    pub fn find_page(&self, part: Part, limit: usize, whole_turns: bool) -> Page<Places> {
         let max = self.next_seq - 1;
         let limit = if limit == 0 { usize::MAX } else { limit };
         let count = self.outlines.len();
         let empty = |has_older, has_newer| Page {
-            entries: vec![],
+            entries: Places::default(),
             start_seq: None,
             end_seq: None,
             has_older,
             has_newer,
             retirements: vec![],
         };
-        Ok(match part {
+        match part {
             Part::Latest if max == 0 => empty(false, false),
             Part::Latest if count == 0 => Page {
                 start_seq: Some(1),
@@ -726,7 +770,7 @@ impl<S: Shelf> History<S> {
                 }
                 let start_seq = self.outlines[start].seq_start;
                 Page {
-                    entries: self.read(start..count)?,
+                    entries: (start..count).collect(),
                     start_seq: Some(start_seq),
                     end_seq: Some(max),
                     has_older: start > 0,
@@ -738,7 +782,7 @@ impl<S: Shelf> History<S> {
             Part::After(seq) => {
                 let (shown, end) = self.after(seq, max, limit);
                 Page {
-                    entries: self.read_all(shown.into_iter())?,
+                    entries: shown.into_iter().collect(),
                     start_seq: Some(seq + 1),
                     end_seq: Some(end),
                     has_older: seq > 0,
@@ -752,7 +796,7 @@ impl<S: Shelf> History<S> {
                     .outlines
                     .partition_point(|entry| entry.seq_start <= end);
                 if after == 0 {
-                    return Ok(empty(false, true));
+                    return empty(false, true);
                 }
                 let mut start = after.saturating_sub(limit);
                 let mut end = end;
@@ -768,7 +812,7 @@ impl<S: Shelf> History<S> {
                 }
                 let start_seq = self.outlines[start].seq_start;
                 Page {
-                    entries: self.read(start..after)?,
+                    entries: (start..after).collect(),
                     start_seq: Some(start_seq),
                     end_seq: Some(end),
                     has_older: start > 0,
@@ -776,7 +820,7 @@ impl<S: Shelf> History<S> {
                     retirements: self.retirements_in(start_seq, end),
                 }
             }
-        })
+        }
     }
 
     /// The entries with rows after `seq`, and the last row that they cover without a gap. Rows that
@@ -1281,6 +1325,43 @@ mod tests {
             .collect();
         rows.sort_unstable();
         assert_eq!(rows, (1..history.next_seq()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_long_part_comes_a_few_entries_at_a_time() {
+        let mut history = History::new("e".into());
+        for number in 0..AT_ONCE * 2 + 9 {
+            let item = Item::UserMessage {
+                text: number.to_string(),
+                message_id: None,
+                client_message_id: None,
+                images: vec![],
+            };
+            history.append("mock", item, None, "t").unwrap();
+        }
+        let found = history.find_page(Part::Before(AT_ONCE as u64 * 2 + 5), 0, false);
+        let mut sizes = vec![];
+        let mut entries = vec![];
+        history
+            .read_places(&found.entries, |some| {
+                sizes.push(some.len());
+                entries.extend(some);
+                ControlFlow::Continue(())
+            })
+            .unwrap();
+        assert_eq!(sizes, [AT_ONCE, AT_ONCE, 4]);
+        assert_eq!(entries, history.entries().unwrap()[..AT_ONCE * 2 + 4]);
+
+        let mut calls = 0;
+        let stop = |_| {
+            calls += 1;
+            ControlFlow::Break(())
+        };
+        history.read_places(&found.entries, stop).unwrap();
+        assert_eq!(calls, 1);
+
+        let places: Places = [1, 2, 3, 7, 9, 10].into_iter().collect();
+        assert_eq!(places, Places(vec![1..4, 7..8, 9..11]));
     }
 
     #[test]
