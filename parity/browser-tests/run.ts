@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, realpath, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { withoutProviders } from "../src/programs.ts";
 import { PASEO } from "./prepare.ts";
 import { compare, read, type Report, type Results } from "./results.ts";
 import { filesOf, laterTests } from "./scope.ts";
@@ -36,7 +37,7 @@ async function programs(folder: string): Promise<string> {
   for (const name of ["node", "npm", "npx"]) {
     await symlink(await realpath(path.join(path.dirname(process.execPath), name)), path.join(bin, name));
   }
-  return [bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(path.delimiter);
+  return [bin, withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin")].join(path.delimiter);
 }
 
 async function run(name: string, daemon: string[], { paseo, workers, names, folder }: Run): Promise<Results> {
