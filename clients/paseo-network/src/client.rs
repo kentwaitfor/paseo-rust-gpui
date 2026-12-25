@@ -308,6 +308,11 @@ impl Client {
         }
     }
 
+    /// What is known of the directory right now. It does not ask for it.
+    pub fn known_directory(&self) -> directory::Shown {
+        self.directory.borrow().clone()
+    }
+
     /// Shows what the user wants of a workspace, before the daemon follows.
     pub fn intend(&self, workspace: &str, intent: Intent) -> Intended {
         let (tell_id, id) = oneshot::channel();

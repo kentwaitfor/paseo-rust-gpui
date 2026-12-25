@@ -12,7 +12,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::logo::logo;
-use crate::names::{self, Name};
+use crate::names::{self, Name, Named};
 use crate::pointer::sizing;
 use crate::text_field::TextField;
 use crate::theme::{ActiveTheme, Theme, icon};
@@ -28,7 +28,7 @@ pub struct Action {
 }
 
 impl Action {
-    fn draw(self, sizing: Sizing, cx: &App) -> Control {
+    pub fn draw(self, sizing: Sizing, cx: &App) -> Control {
         let theme = cx.theme();
         let muted = theme.colors.foreground_muted;
         let Self {
@@ -121,7 +121,7 @@ pub(super) struct Heading {
     /// Below the title.
     pub(super) subtitle: Option<AnyElement>,
     /// Before the button that closes the sheet.
-    pub(super) action: Option<Action>,
+    pub(super) actions: Vec<Control>,
 }
 
 /// How far a button goes beyond where the content begins or ends, because its icon is there.
@@ -141,6 +141,7 @@ pub(super) fn close_button((name, close): (Name, Press), sizing: Sizing, theme: 
 pub fn subtitle(text: impl Into<SharedString>, window: &Window, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
+        .named(names::SHEET_SUBTITLE)
         .truncate()
         .text_size(theme.font_sizes.sm)
         .line_height(lines(window).1)
@@ -163,7 +164,7 @@ pub(super) fn heading(
         has_logo,
         title,
         subtitle,
-        action,
+        actions,
     } = words;
     let (hang, muted) = (hang(sizing), theme.colors.foreground_muted);
     let close = close_button(close, sizing, theme);
@@ -196,7 +197,7 @@ pub(super) fn heading(
         .flex()
         .items_center()
         .gap_2()
-        .children(action.map(|action| action.draw(sizing, cx)))
+        .children(actions)
         .child(close);
     let row = div()
         .min_h(px(64.))

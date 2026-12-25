@@ -34,6 +34,8 @@ use serde_json::json;
 
 #[path = "message_box/creating.rs"]
 mod creating;
+#[path = "message_box/holding.rs"]
+mod holding;
 #[path = "message_box/large.rs"]
 mod large;
 #[path = "message_box/writing.rs"]
@@ -78,14 +80,17 @@ impl Writer {
         let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
             let album = cx.new(|_| {
                 Album::new(
-                    Rc::new(|_| Box::pin(async { None })),
+                    Rc::new(|_, _| Box::pin(async { None })),
                     Rc::new(|_| Box::pin(async { None })),
                 )
             });
             let own = cx.new(|cx| MessageBox::new("a", feed, ("", vec![]), album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
                 // These only say that something may be another one.
-                if !matches!(event, BoxEvent::Changed | BoxEvent::ListedReferences) {
+                if !matches!(
+                    event,
+                    BoxEvent::Changed | BoxEvent::Focused | BoxEvent::ListedReferences
+                ) {
                     events.borrow_mut().push(event.clone());
                 }
             })
@@ -1099,4 +1104,23 @@ fn return_can_be_for_new_lines_only() {
         Keyboard::Other => "ctrl-enter",
     });
     assert_eq!(writer.heard(), [send("Hello", NOW)]);
+}
+
+#[test]
+fn a_message_waits_while_nothing_can_be_sent() {
+    let blocked = Feed {
+        is_blocked: true,
+        ..feed()
+    };
+    let mut writer = Writer::at_desk(blocked);
+    writer.driver.type_text("Go");
+    writer.driver.click(&names::SEND);
+    assert!(writer.heard().is_empty());
+    assert_eq!(writer.text(), "Go");
+    let own = writer.own.clone();
+    writer
+        .driver
+        .update(|_, cx| own.update(cx, |own, cx| own.show(feed(), cx)));
+    writer.driver.click(&names::SEND);
+    assert_eq!(writer.heard(), [send("Go", NOW)]);
 }

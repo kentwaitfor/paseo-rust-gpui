@@ -66,7 +66,11 @@ impl Screens {
                     .update(cx, |list, cx| list.toggle_display(window, cx));
             }
             // The app hears these.
-            Asked::DirectConnection | Asked::OpenSettings | Asked::ToggleSettings => {}
+            Asked::DirectConnection
+            | Asked::OpenSettings
+            | Asked::AgentProfiles
+            | Asked::ToggleSettings
+            | Asked::Diagnostics => {}
         }
     }
 

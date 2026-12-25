@@ -20,11 +20,21 @@ pub enum Entry<A> {
     Separator,
     /// Something to read, with a value at the end of its line if there is one.
     Hint(SharedString, Option<SharedString>),
+    /// Lines like hints, close to each other.
+    Facts(Vec<Fact>),
     /// Why something did not work.
     Problem(Name, SharedString),
     /// Something of its own, such as a field to write in. It has the keyboard first, so tell the
     /// menu what it does not need: see [`Menu::hear_from_content`](super::Menu::hear_from_content).
     Content(AnyView),
+}
+
+/// What something is called, and what is known of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fact {
+    pub name: Name,
+    pub label: SharedString,
+    pub value: SharedString,
 }
 
 impl<A> From<Item<A>> for Entry<A> {

@@ -3,6 +3,7 @@
 use paseo_client::subagents::{Shown, Subagent};
 use paseo_ui::question::{NO, YES};
 
+use super::find::find;
 use super::*;
 
 fn child(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -220,6 +221,25 @@ fn what_a_provider_runs_opens_in_a_pane_of_its_own() {
     app.driver
         .click(&list::close_tab(&Subject::Subagent(key("in"))));
     assert!(!app.is_there(&tab_of("in")));
+}
+
+#[test]
+fn a_search_in_what_a_provider_runs_fails_as_in_the_original() {
+    let mut app = App::with_children(vec![], vec![inside("in", "running")]);
+    app.driver.click(&list::SUBAGENTS);
+    app.driver.click(&of(list::SUBAGENT, "in"));
+    app.asked.take();
+    find(&mut app);
+    assert!(app.is_there(&chat::FIND));
+    assert!(!app.is_there(&chat::FIND_FAILURE));
+    app.driver.type_text("hello");
+    app.driver.wait(Duration::from_millis(130));
+    assert!(app.is_there(&chat::FIND_FAILURE));
+    assert!(app.asked.take().is_empty(), "the daemon has no such chat");
+
+    app.driver.click(&agent_tab("a"));
+    app.driver.click(&tab_of("in"));
+    assert!(!app.is_there(&chat::FIND), "it ends with another tab");
 }
 
 #[test]

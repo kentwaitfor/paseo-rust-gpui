@@ -14,6 +14,7 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_client::chat::Time;
+use paseo_ui::control::Control;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
@@ -311,8 +312,13 @@ impl Filling for ImportSession {
         Some(self.draw_scope(sizing, window, cx).into_any_element())
     }
 
-    fn action(&self, cx: &Context<Self>) -> Option<Action> {
-        Some(Action {
+    fn header_actions(
+        &mut self,
+        sizing: Sizing,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Control> {
+        let refresh = Action {
             name: names::IMPORTING_REFRESH,
             icon: Icon::RotateCw,
             label: "Refresh sessions",
@@ -321,7 +327,8 @@ impl Filling for ImportSession {
                 Self::ask(sheet.importing.refresh(), cx);
                 sheet.changed(window, cx);
             })),
-        })
+        };
+        vec![refresh.draw(sizing, cx)]
     }
 
     fn search(&self) -> Option<Entity<TextField>> {

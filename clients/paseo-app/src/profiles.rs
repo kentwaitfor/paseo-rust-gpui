@@ -1,12 +1,15 @@
 //! The agent profiles of a daemon. They are a part of its settings.
 
-use gpui::{App, Task, WeakEntity, Window};
+use gpui::{App, Entity, Task, WeakEntity, Window};
 use jiff::Timestamp;
-use paseo_composer::profiles;
+use paseo_composer::profiles::roster::Change;
+use paseo_composer::{Available, Setup};
 use paseo_network::Client;
-use paseo_protocol::AgentProfile;
+use paseo_profiles_view::{ProfileStore, ProfilesPage};
 use paseo_screens::{Answer, Screens};
 
+use crate::daemon::{available, why};
+use crate::project_config::Remote;
 use crate::say;
 
 /// It has the form of Paseo's.
@@ -29,19 +32,54 @@ fn base36(mut number: u64) -> String {
     digits.iter().rev().collect()
 }
 
-pub(crate) fn add(client: &Client, profile: AgentProfile) -> Answer<bool> {
+pub(crate) fn change(client: &Client, change: Change) -> Answer<bool> {
     let client = client.clone();
     Box::pin(async move {
-        let add = |config: &_| Some(profiles::add(profile, config));
-        client.change_daemon_config(add).await
+        let written = client.change_daemon_config(|config| change.patch(config));
+        written.await
     })
 }
 
-pub(crate) fn remove(client: &Client, id: &str) -> Answer<bool> {
-    let (client, id) = (client.clone(), id.to_owned());
-    Box::pin(async move {
-        let remove = move |config: &_| profiles::remove(&id, config);
-        client.change_daemon_config(remove).await
+impl ProfileStore for Remote {
+    fn new_id(&self) -> String {
+        new_id()
+    }
+
+    fn change(&self, change: Change, cx: &App) -> Task<Result<bool, String>> {
+        let written = self::change(&self.0, change);
+        cx.spawn(async move |_| written.await.map_err(why))
+    }
+
+    fn options(&self, setup: Setup, cx: &App) -> Task<Result<Available, String>> {
+        let client = self.0.clone();
+        cx.spawn(async move |_| available(&client, setup).await.map_err(why))
+    }
+
+    fn look_again(&self, provider: &str, cx: &App) -> Task<Result<(), String>> {
+        let (client, provider) = (self.0.clone(), provider.to_owned());
+        cx.spawn(async move |_| client.retry_provider("", provider).await.map_err(why))
+    }
+}
+
+/// Shows the profiles of a daemon and what they can be made of on the page in the settings, as long
+/// as the task is kept.
+pub(crate) fn show(client: &Client, page: &Entity<ProfilesPage>, cx: &mut App) -> Task<()> {
+    let store = std::rc::Rc::new(Remote(client.clone()));
+    page.update(cx, |page, cx| page.set_store(Some(store), cx));
+    let mut settings = client.daemon_config();
+    let page = page.downgrade();
+    cx.spawn(async move |cx| {
+        // They may be known already.
+        let mut next = Some(settings.shown());
+        while let Some(shown) = next {
+            let kept = shown.config.as_ref();
+            let kept = kept.map(|config| config.agent_profiles.clone().unwrap_or_default());
+            let told = page.update(cx, |page, cx| page.set_profiles(kept, cx));
+            if told.is_err() {
+                break;
+            }
+            next = settings.changed().await;
+        }
     })
 }
 

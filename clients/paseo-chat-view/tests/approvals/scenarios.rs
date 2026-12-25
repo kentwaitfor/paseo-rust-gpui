@@ -229,3 +229,36 @@ fn a_long_action_has_several_lines_in_its_card() {
     chat.click(&names::approval_action("p", "long"));
     assert_eq!(chat.take()[0][1]["selectedActionId"], "long");
 }
+
+/// From `agent-scroll-return.spec.ts`.
+#[test]
+fn keys_in_an_answer_do_not_move_the_chat() {
+    let question = asked(json!({
+        "id": "q", "provider": "mock", "name": "MockQuestions", "kind": "question",
+        "input": { "questions": [
+            { "question": "What is the address?", "header": "address", "options": [] },
+        ] },
+    }));
+    let with = |turns: std::ops::Range<i64>, approvals| Feed {
+        approvals,
+        waits_for_permission: true,
+        ..feed(sample::turns(turns))
+    };
+    let mut chat = Chat::open(PHONE, vec![]);
+    chat.feed(with(1..20, vec![question]));
+    let answer = names::own_answer("q");
+    chat.click(&answer);
+    chat.driver.type_text("https://example.com/project");
+    chat.settle();
+    let before = chat.place(&answer);
+    let from = before.center();
+    Mouse(&mut chat).drag(from, from + point(px(20.), px(-3.)));
+    chat.driver.press("home");
+    chat.driver.press("up");
+    chat.settle();
+    assert_eq!(chat.place(&answer), before);
+    chat.feed(with(1..22, vec![]));
+    let last = names::reply("row-43");
+    let end = chat.place(&last).bottom();
+    assert!(end < PHONE.height && end > px(700.), "it follows: {end:?}");
+}

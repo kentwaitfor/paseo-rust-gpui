@@ -3979,16 +3979,22 @@ dependencies = [
 name = "paseo-app"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "ashpd 0.13.13",
  "gpui",
  "gpui_platform",
  "gpui_platform_ios",
  "gpui_platform_web",
  "jiff",
+ "objc2-app-kit 0.3.2",
+ "objc2-ui-kit",
  "paseo-client",
  "paseo-composer",
+ "paseo-diagnostics",
+ "paseo-help-view",
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",
+ "paseo-profiles-view",
  "paseo-protocol",
  "paseo-screens",
  "paseo-settings",
@@ -4149,12 +4155,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-diagnostics"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-git-actions"
 version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-help-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4209,6 +4232,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-profiles-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-client",
+ "paseo-composer",
+ "paseo-composer-view",
+ "paseo-protocol",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-protocol"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4249,6 +4285,7 @@ dependencies = [
  "paseo-completion",
  "paseo-composer",
  "paseo-composer-view",
+ "paseo-profiles-view",
  "paseo-protocol",
  "paseo-terminal",
  "paseo-terminal-view",
@@ -4273,10 +4310,17 @@ name = "paseo-settings-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "jiff",
+ "paseo-client",
+ "paseo-composer",
+ "paseo-composer-view",
  "paseo-highlight",
  "paseo-hosts",
+ "paseo-profiles-view",
+ "paseo-protocol",
  "paseo-settings",
  "paseo-shortcuts",
+ "paseo-text-match",
  "paseo-ui",
  "serde",
  "serde_json",
@@ -4346,6 +4390,7 @@ dependencies = [
  "gpui_platform",
  "icu_segmenter",
  "image",
+ "jiff",
  "paseo-content",
  "paseo-highlight",
  "paseo-shortcuts",

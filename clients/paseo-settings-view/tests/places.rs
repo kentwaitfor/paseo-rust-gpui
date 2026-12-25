@@ -16,7 +16,7 @@ use gpui::{px, size};
 use paseo_settings::{
     ContentWidth, Device, Happening, SendBehavior, SyntaxTheme, ThemeChoice, Width,
 };
-use paseo_settings_view::{AppPage, Choices, HostPage, names};
+use paseo_settings_view::{AppPage, Choices, HostPage, Page, SetupAgain, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_SETTINGS};
 use paseo_ui::shell::{Asked, Shell};
@@ -24,7 +24,7 @@ use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 use sample::{App, Look, Place, host, keys, looks, measured, shell, way};
 
 /// What the port does not have yet, or what has another name in it.
-const MISSING: [&str; 22] = [
+const MISSING: &[&str] = &[
     "compact-shell",
     "wide-shell",
     "leading-region-slot",
@@ -34,13 +34,14 @@ const MISSING: [&str; 22] = [
     "script-edit-modal",
     "script-edit-modal-layer",
     "host-page-append-system-prompt-sheet",
+    "metadata-generation-instructions-sheet",
+    "metadata-generation-instructions-sheet-layer",
     "host-page-append-system-prompt-sheet-layer",
     "skill-selection-sheet-layer",
     "host-page-restart-recovery-sheet",
     "host-page-restart-recovery-sheet-layer",
     // The part of the page with the row that has this name and "toggle".
     "host-page-tools-row",
-    "settings-plugin-execution-bypass-row",
     // Around a field that is compared.
     "terminal-profile-name-field",
     "terminal-profile-command-field",
@@ -53,12 +54,44 @@ const MISSING: [&str; 22] = [
     "notifications-master-section",
     "notifications-events-section",
     "notifications-plugins-section",
+    // Adding and removing a provider, and what starts the program of one to look for what is wrong.
+    "provider-list-add",
+    "provider-list-add-row",
+    "provider-diagnostic-report",
+    "provider-remove",
+    // Around cards that are compared. They end with what is missing, or with a gap.
+    "host-page-providers-card",
+    "provider-list",
+    "provider-detail-page",
+    "provider-detail",
+    "provider-models",
+    "settings-row-error-dot",
+    "add-custom-model-sheet-layer",
+    // Only its head on a phone, as above.
+    "add-custom-model-sheet",
 ];
 
 /// Texts in rows that open something and in buttons, on the pages of the hosts, of the projects and
 /// about the app. They have no name. What is around them is compared.
-const UNNAMED: [&str; 35] = [
+const UNNAMED: &[&str] = &[
     "What's new",
+    // What is missing. See `MISSING`.
+    "Provider",
+    "Add provider",
+    "Diagnostic report",
+    "Troubleshooting",
+    "Danger zone",
+    "Remove provider",
+    "Deletes this provider from config.json",
+    // Many rows have it.
+    "Not installed",
+    // Both lists of models have them.
+    "Own large",
+    "own/large",
+    "1",
+    "1 · Checked just now",
+    "Providers",
+    "Add",
     // The button beside it is wider with made-up widths, so that it needs two lines.
     "Restart and also close every terminal running on this host.",
     "Online",
@@ -72,6 +105,7 @@ const UNNAMED: [&str; 35] = [
     "Append system prompt",
     "Edit",
     "Edit terminal profile",
+    "Add custom model",
     "Space-separated arguments passed to the command",
     "Reset",
     "Skills",
@@ -111,7 +145,7 @@ fn is_beside_shortcut(text: &str) -> bool {
 }
 
 /// These are as wide as their text, and some of them stand at the end of a line.
-const WIDE_AS_TEXT: [&str; 29] = [
+const WIDE_AS_TEXT: &[&str] = &[
     "sidebar-nav-section-footer-info",
     "community-links-github-star",
     "community-links-sponsor",
@@ -141,6 +175,13 @@ const WIDE_AS_TEXT: [&str; 29] = [
     "host-page-append-system-prompt-edit",
     "host-page-append-system-prompt-reset",
     "host-page-append-system-prompt-save",
+    "provider-detail-back",
+    "provider-detail-title",
+    "provider-shown-models-reset",
+    "provider-refresh",
+    "metadata-generation-settings-info",
+    "metadata-generation-mode",
+    "metadata-generation-instructions-save",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -195,10 +236,17 @@ fn beside(text: &str) -> Vec<Name> {
         "Default" | "Wide" | "Full" => vec![names::content_width(&text.to_lowercase())],
         "One" => vec![names::select("syntax")],
         "Name" => vec![names::HOST_LOOK_BADGE],
+        "Echo" | "Broken" => vec![names::PROVIDER_TITLE],
+        "Refresh" => vec![names::LOOK_AGAIN],
         "Default view" => vec![names::select("sidebar-view")],
         "v0.22.4" => vec![names::APP_VERSION],
+        "System" => vec![names::select("language")],
+        "Show" => vec![names::SETUP_AGAIN],
         "Run" => vec![names::RUN_DIAGNOSTIC],
         "Play test" => vec![names::TEST_AUDIO],
+        "Automatic" => vec![names::metadata_mode("automatic")],
+        "Manual" => vec![names::metadata_mode("preferred")],
+        "Applied to all generated metadata on this host" => vec![paseo_ui::names::SHEET_SUBTITLE],
         "Star" => vec![names::STAR],
         "Sponsor" => vec![names::SPONSOR],
         "Community" => vec![names::COMMUNITY],
@@ -220,10 +268,25 @@ fn has_own_width(look: &Look) -> bool {
                 | "hosts/tools"
                 | "hosts/terminals"
                 | "hosts/daemon"
+                | "hosts/providers"
+                | "hosts/workspaces"
                 | "about"
+                | "general"
                 | "shortcuts"
         )
     )
+}
+
+/// How much less high the line below the title of a sheet is here. The browser that measured this
+/// sheet gave it 15 pixels. The one that measured the first setup on a phone gave it 14, as here.
+fn below_subtitle(look: &Look, id: &str) -> f32 {
+    let below = ["input-container", "input", "save"];
+    let part = id.strip_prefix("metadata-generation-instructions-");
+    if look.name == "instructions" && part.is_some_and(|part| below.contains(&part)) {
+        1.
+    } else {
+        0.
+    }
 }
 
 fn is_level(ours: Place, theirs: Place) -> bool {
@@ -241,11 +304,14 @@ fn too_long(look: &Look) -> Option<Range<f32>> {
         "When the agent",
         "When a terminal command is waiting",
         "Collect connection",
+        "Automatically archive clean",
+        "Any connected host can run plugin code",
         "Free up memory",
         "Switch recent workspace (reverse)",
         // The texts below these are long.
         "System prompt",
         "Codex",
+        "ACP agent process",
     ];
     // Also in a wide window. The text about all skills moves the whole dialog.
     let longer = ["Control Paseo", "All skills", "Get notifications"];
@@ -293,7 +359,8 @@ fn wrong(look: &Look) -> Vec<String> {
         if MISSING.contains(&&**id) {
             continue;
         }
-        let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
+        let mut theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
+        theirs[1] -= below_subtitle(look, id);
         let (kind, rest) = id.split_once('-').expect("a longer name");
         let is_below = too_long(look)
             .is_some_and(|long| theirs[1] + theirs[3] > long.start && theirs[1] < long.end);
@@ -322,7 +389,8 @@ fn wrong(look: &Look) -> Vec<String> {
     let is_done = matches!(
         look.page.as_deref(),
         Some(
-            "appearance"
+            "general"
+                | "appearance"
                 | "sidebar"
                 | "chat"
                 | "shortcuts"
@@ -332,6 +400,8 @@ fn wrong(look: &Look) -> Vec<String> {
                 | "hosts/tools"
                 | "hosts/terminals"
                 | "hosts/daemon"
+                | "hosts/providers"
+                | "hosts/workspaces"
                 | "about"
         )
     );
@@ -365,6 +435,8 @@ fn wrong(look: &Look) -> Vec<String> {
             || look.page.as_deref() == Some("shortcuts") && is_beside_shortcut(text);
         // The page says it once more, and only one of both can be found.
         let is_title = look.page.as_deref() == Some("about") && text == "This device";
+        // The same for the row and its sheet.
+        let is_title = is_title || look.name == "instructions" && text == "Instructions";
         if is_unnamed || is_title || text.starts_with("When the agent is running") {
             continue;
         }
@@ -410,7 +482,7 @@ fn a_wide_window_leaves_from_any_page() {
     driver.click(&names::app_page(AppPage::Appearance));
     assert!(driver.find(&names::theme("dark")).is_some());
     driver.click(&names::BACK_TO_WORKSPACE);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
 fn type_text(driver: &mut Driver, field: &Name, text: &str) {
@@ -545,9 +617,9 @@ fn a_phone_goes_back_to_the_list_first() {
     assert!(driver.find(&names::LIST).is_none());
     driver.click(&names::BACK);
     assert!(driver.find(&names::LIST).is_some());
-    assert!(!app.has_left.get());
+    assert_eq!(app.left.get(), None);
     driver.click(&names::BACK);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
 #[test]
@@ -605,4 +677,29 @@ fn the_shell_says_when_the_settings_are_wanted() {
     assert_eq!(asked.take(), [Asked::ToggleSettings]);
     driver.update(|window, cx| shell.update(cx, |shell, cx| shell.leave_front(window, cx)));
     assert!(driver.find(&SIDEBAR_SETTINGS).is_some());
+}
+
+#[test]
+fn the_first_setup_can_be_seen_again_once_there_is_a_host() {
+    let (mut driver, app) = started([1200., 900.]);
+    let asked = Rc::new(RefCell::new(0));
+    let heard = asked.clone();
+    driver.update(|_, cx| {
+        cx.subscribe(&app.screen, move |_, _: &SetupAgain, _| {
+            *heard.borrow_mut() += 1;
+        })
+        .detach();
+        app.screen.update(cx, |screen, cx| {
+            screen.open(Page::App(AppPage::General), cx);
+            screen.set_known(vec![], cx);
+        });
+    });
+    driver.click(&names::SETUP_AGAIN);
+    assert_eq!(asked.take(), 0);
+    driver.update(|_, cx| {
+        app.screen
+            .update(cx, |screen, cx| screen.set_known(vec![measured()], cx));
+    });
+    driver.click(&names::SETUP_AGAIN);
+    assert_eq!(asked.take(), 1);
 }

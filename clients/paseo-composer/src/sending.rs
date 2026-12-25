@@ -91,9 +91,8 @@ impl Situation {
         }
     }
 
-    /// While the agent works it is the
-    /// other way round.
-    fn send_otherwise(self) -> When {
+    /// For a long press on the button. While the agent works it is the other way round.
+    pub fn send_otherwise(self) -> When {
         if self.is_working && self.has_queue && (self.switches || !self.waits()) {
             When::Later
         } else {
@@ -119,6 +118,15 @@ impl Situation {
             SendBehavior::Steer => "Send and steer",
             SendBehavior::Interrupt => "Send and interrupt",
         }
+    }
+
+    /// What a screen reader adds to it if a long press does something else.
+    pub fn hint(self) -> Option<&'static str> {
+        let has_other = self.is_working && self.has_queue;
+        has_other.then(|| match self.send_otherwise() {
+            When::Later => "Long press to queue",
+            When::Now(_) => "Long press to send now",
+        })
     }
 
     /// The same in a few letters.
@@ -151,20 +159,36 @@ mod tests {
 
     #[test]
     fn a_working_agent_gets_a_message_as_the_user_set_it() {
-        for (behavior, send, otherwise, label) in [
-            (SendBehavior::Steer, STEER, When::Later, "Send and steer"),
+        const QUEUE: Option<&str> = Some("Long press to queue");
+        const NOW: Option<&str> = Some("Long press to send now");
+        for (behavior, send, otherwise, label, hint) in [
+            (
+                SendBehavior::Steer,
+                STEER,
+                When::Later,
+                "Send and steer",
+                QUEUE,
+            ),
             (
                 SendBehavior::Interrupt,
                 INTERRUPT,
                 When::Later,
                 "Send and interrupt",
+                QUEUE,
             ),
-            (SendBehavior::Queue, When::Later, INTERRUPT, "Queue message"),
+            (
+                SendBehavior::Queue,
+                When::Later,
+                INTERRUPT,
+                "Queue message",
+                NOW,
+            ),
         ] {
             let situation = working(behavior);
             assert_eq!(situation.send(), send);
             assert_eq!(situation.send_otherwise(), otherwise);
             assert_eq!(situation.label(), label);
+            assert_eq!(situation.hint(), hint);
         }
     }
 
@@ -178,6 +202,7 @@ mod tests {
             assert_ne!(idle.send(), When::Later);
             assert_eq!(idle.send(), idle.send_otherwise());
             assert_eq!(idle.label(), "Send message");
+            assert_eq!(idle.hint(), None);
         }
     }
 

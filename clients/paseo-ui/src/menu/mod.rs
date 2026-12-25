@@ -25,7 +25,7 @@ use gpui::{
 };
 
 use self::entries::{Does, Front, Mark, Path, Status};
-pub use self::entries::{Entry, Item};
+pub use self::entries::{Entry, Fact, Item};
 pub use self::row::{Draw, Row};
 use crate::color::Color;
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
@@ -34,6 +34,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
+use crate::overlay::Covered;
 use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, focus_beside, frame, is_compact};
@@ -225,6 +226,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         if !self.opening.open(window, cx) {
             return;
         }
+        self.opening
+            .closes_with(cx.observe_global_in::<Covered>(window, Self::close));
         if place.is_some() {
             self.opening.give_back_to_nobody();
         }
@@ -289,6 +292,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             | Entry::Label(_)
             | Entry::Separator
             | Entry::Hint(..)
+            | Entry::Facts(_)
             | Entry::Problem(..)
             | Entry::Content(_) => None,
         }
@@ -736,6 +740,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 .line_height(lines(window).1)
                 .text_color(theme.colors.foreground_muted)
         };
+        let hint = |text: &SharedString, value: Option<&SharedString>| {
+            let cut = |text: &SharedString| div().min_w_0().truncate().child(text.clone());
+            small()
+                .px_3()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(cut(text))
+                .children(value.map(cut))
+        };
         let menu = self.path.menu(depth, &self.entries);
         let entries = menu.map(|(_, entries)| entries).unwrap_or_default();
         let is_sheet = self.is_sheet(window);
@@ -749,19 +764,19 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .my_1()
                     .bg(theme.colors.border_accent)
                     .into_any(),
-                Entry::Hint(text, value) => small()
-                    .px_3()
+                Entry::Hint(text, value) => hint(text, value.as_ref()).py_2().into_any(),
+                Entry::Facts(facts) => div()
                     .py_2()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(div().min_w_0().truncate().child(text.clone()))
-                    .children(
-                        value
-                            .clone()
-                            .map(|value| div().min_w_0().truncate().child(value)),
-                    )
+                    .flex_col()
+                    .gap_1()
+                    .children(facts.iter().map(|fact| {
+                        let text = format!("{} {}", fact.label, fact.value);
+                        hint(&fact.label, Some(&fact.value))
+                            .named(fact.name.clone())
+                            .role(Role::Label)
+                            .aria_label(text)
+                    }))
                     .into_any(),
                 Entry::Row(row) => {
                     let is_active = self.active == Some(Active { depth, index });

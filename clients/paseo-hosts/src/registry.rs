@@ -178,6 +178,53 @@ impl Registry {
         &self.hosts
     }
 
+    /// The kinds of the ways to a host that could not be read, in Paseo's words.
+    pub fn unread_ways(&self, id: &ServerId) -> impl Iterator<Item = &str> {
+        let of_host = self
+            .unread_connections
+            .iter()
+            .filter(move |(it, _)| it == id);
+        of_host.flat_map(|(_, unread)| {
+            unread
+                .iter()
+                .map(|way| way.0["type"].as_str().unwrap_or(""))
+        })
+    }
+
+    /// The passwords and addresses of all hosts, also those that could not be read. A report about the
+    /// app may have none of them.
+    pub fn secrets(&self) -> Vec<String> {
+        const OF_HOST: [&str; 1] = ["password"];
+        const OF_WAY: [&str; 7] = [
+            "id",
+            "endpoint",
+            "relayEndpoint",
+            "daemonPublicKeyB64",
+            "routeId",
+            "path",
+            "password",
+        ];
+        fn texts(of: &Value, names: &'static [&'static str]) -> impl Iterator<Item = String> {
+            let texts = names.iter().filter_map(|name| of[*name].as_str());
+            texts.map(str::to_owned)
+        }
+        let known = self.hosts.iter().flat_map(|host| {
+            let password = host.password.iter().map(|it| it.reveal().to_owned());
+            let ways = host.connections.iter();
+            password.chain(ways.flat_map(|way| [way.id(), way.endpoint.to_string()]))
+        });
+        let unread_ways = self
+            .unread_connections
+            .iter()
+            .flat_map(|(_, unread)| unread);
+        let unread_ways = unread_ways.flat_map(|way| texts(&way.0, &OF_WAY));
+        let unread = self.unread.iter().flat_map(|host| {
+            let ways = host.0["connections"].as_array().into_iter().flatten();
+            texts(&host.0, &OF_HOST).chain(ways.flat_map(|way| texts(way, &OF_WAY)))
+        });
+        known.chain(unread_ways).chain(unread).collect()
+    }
+
     /// The daemon that was reached at this address before.
     pub fn host_at(&self, connection: &Direct) -> Option<&Host> {
         let named = |it: &Direct| (it.endpoint.clone().with_loopback_named(), it.use_tls);

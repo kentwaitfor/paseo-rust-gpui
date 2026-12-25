@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Entity, Window};
-use paseo_screens::{SendBehavior, SendKey, Sending};
+use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows};
 use paseo_settings::{self as settings, Device, Settings};
-use paseo_settings_view::{Choices, Leave, SettingsScreen};
+use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
@@ -40,11 +40,27 @@ fn sending(settings: &Settings) -> Sending {
     }
 }
 
+fn reading(settings: &Settings) -> Reading {
+    Reading {
+        shows: Shows {
+            display: match settings.chat_display {
+                settings::ChatDisplay::Full => Display::Full,
+                settings::ChatDisplay::CollapseToolCalls => Display::Grouped,
+                settings::ChatDisplay::CollapseTurns => Display::Folded,
+            },
+            thoughts: settings.expands_thoughts,
+        },
+        has_outline: settings.has_outline,
+    }
+}
+
 /// Lets the chats go by what is chosen, now and after each change.
 pub(crate) fn tell_screens(choices: &Entity<Choices>, cx: &mut App) {
     sending(choices.read(cx).settings()).set(cx);
+    reading(choices.read(cx).settings()).set(cx);
     cx.observe(choices, |choices, cx| {
         sending(choices.read(cx).settings()).set(cx);
+        reading(choices.read(cx).settings()).set(cx);
     })
     .detach();
 }
@@ -73,8 +89,17 @@ pub(crate) fn follow(
                 Asked::ToggleSettings if is_open => {
                     settings.update(cx, |settings, cx| settings.go_back(window, cx));
                 }
-                Asked::ToggleSettings | Asked::OpenSettings => {
-                    settings.update(cx, SettingsScreen::start_over);
+                // They are behind the list of workspaces.
+                Asked::OpenSettings if is_open && settings.read(cx).is_at_list() => {
+                    shell.update(cx, |shell, cx| shell.uncover(cx));
+                }
+                Asked::ToggleSettings | Asked::OpenSettings | Asked::AgentProfiles => {
+                    settings.update(cx, |settings, cx| {
+                        settings.start_over(cx);
+                        if matches!(asked, Asked::AgentProfiles) {
+                            settings.open(Page::Host(HostPage::AgentProfiles), cx);
+                        }
+                    });
                     let settings = settings.clone().into();
                     shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
                 }
@@ -83,11 +108,21 @@ pub(crate) fn follow(
             }
         })
         .detach();
+    let follower = shell.downgrade();
+    cx.observe(&screen, move |screen, cx| {
+        let is_at_list = screen.read(cx).is_at_list();
+        // Without a shell nothing is in front.
+        let _ = follower.update(cx, |shell, cx| shell.set_front_at_start(is_at_list, cx));
+    })
+    .detach();
     let shell = shell.downgrade();
     window
-        .subscribe(&screen, cx, move |_, _: &Leave, window, cx| {
+        .subscribe(&screen, cx, move |_, leave: &Leave, window, cx| {
             // Without a shell there is nothing to go back to.
-            let _ = shell.update(cx, |shell, cx| shell.leave_front(window, cx));
+            let _ = shell.update(cx, |shell, cx| match leave {
+                Leave::ToWorkspace => shell.leave_front(window, cx),
+                Leave::ToList => shell.go_to_list(window, cx),
+            });
         })
         .detach();
     screen

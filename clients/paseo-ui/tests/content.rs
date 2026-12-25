@@ -51,6 +51,10 @@ struct Person {
 
 impl Person {
     fn reads(texts: &[&str]) -> Self {
+        Self::reads_as(texts, Density::default())
+    }
+
+    fn reads_as(texts: &[&str], density: Density) -> Self {
         let followed = Rc::new(RefCell::new(Vec::new()));
         let shown = Rc::new(RefCell::new(None));
         let enlarged = Rc::new(Cell::new(0));
@@ -68,8 +72,7 @@ impl Person {
                         mono: "Mono".into(),
                         syntax: paseo_highlight::Theme::One,
                     };
-                    let markdown =
-                        Markdown::new(text, Options::default(), choices, Density::default());
+                    let markdown = Markdown::new(text, Options::default(), choices, density);
                     cx.new(|cx| markdown.selected_in(&selection, Place { message, part: 0 }, cx))
                 })
                 .collect();
@@ -384,6 +387,72 @@ fn code_and_quotes_have_a_button_that_copies() {
     );
 }
 
+/// From a browser test of the original, `assistant-selection-copy.spec.ts`.
+#[test]
+fn the_button_that_copies_covers_no_code() {
+    for is_narrow in [false, true] {
+        let density = Density {
+            is_narrow,
+            ..Density::default()
+        };
+        // It has no place to break, so it fills its lines.
+        let parts: Vec<_> = (100..250).map(|number| format!("x{number}")).collect();
+        let code = parts.concat();
+        let mut person = Person::reads_as(&[&format!("```\n{code}\n```")], density);
+        let start = person.find(&parts[0]);
+        let button = person.driver.find(&Name::of("block-copy", "0-0-0"));
+        let button = button.expect("the button");
+        let places: Vec<_> = parts.iter().map(|part| person.find(part)).collect();
+        assert!(places.iter().any(|place| place.y > start.y + px(1.)));
+        if is_narrow {
+            assert!(start.y >= button.bottom(), "{start:?} {button:?}");
+        } else {
+            // Of the last part that begins in a line, some letters follow.
+            let right = places.iter().map(|place| place.x).max();
+            assert!(right < Some(button.left()), "{right:?} {button:?}");
+        }
+    }
+}
+
+/// From a browser test of the original, `assistant-selection-copy.spec.ts`.
+#[test]
+fn a_quote_is_copied_without_what_is_around_it() {
+    let body = "Draft for the team: **ship it** with [the notes](https://example.com/notes).\n\n\
+        > Nested reply.\n\n```ts\nconst quoted = 1;\n```\n\n\
+        ```mermaid\nflowchart LR\n  Start --> Done\n```\n\nThanks!";
+    let quoted = |line: &str| match line {
+        "" => ">\n".to_owned(),
+        line => format!("> {line}\n"),
+    };
+    let quote: String = body.split('\n').map(quoted).collect();
+    let text = format!(
+        "Text before the quote.\n\n{quote}\n> [!NOTE]\n> Heads up before you paste.\n\nText after the quote."
+    );
+    let mut person = Person::reads(&[&text]);
+    let mut copied = Vec::new();
+    for number in 0.. {
+        let button = Name::of("block-copy", format!("0-0-{number}"));
+        let Some(heard) = person.driver.heard(&button) else {
+            break;
+        };
+        person.driver.click(&button);
+        copied.push((heard.label.unwrap(), person.clipboard().unwrap()));
+    }
+    let copied: Vec<_> = copied
+        .iter()
+        .map(|(label, text)| (label.as_str(), text.as_str()))
+        .collect();
+    assert_eq!(
+        copied,
+        [
+            ("Copy quote", "Nested reply."),
+            ("Copy code", "const quoted = 1;"),
+            ("Copy code", "flowchart LR\n  Start --> Done"),
+            ("Copy quote", body),
+        ]
+    );
+}
+
 #[test]
 fn a_wide_table_moves_sideways_only() {
     let cells = |text: &str| format!("|{}\n", format!(" {text} |").repeat(12));
@@ -586,4 +655,75 @@ fn a_line_can_end_between_a_long_link_and_what_follows() {
         }
     }
     assert!(breaks > 0, "no commas came to another line");
+}
+
+/// From a browser test of the original, `inline-code-wrap.spec.ts`.
+#[test]
+fn inline_code_goes_to_the_next_line_after_chinese_marks() {
+    let settings = [
+        "config.json",
+        "WORKER_NODES=3",
+        "NUM_GPUS=16",
+        "BATCH_SIZE=960",
+        "NUM_STEPS=70",
+        "PRECISION_BF16=1",
+        "CACHE_RECOMPUTE=0",
+        "MAX_OFFLOAD_LAYERS=40",
+    ];
+    let [first, rest @ ..] = settings.map(|setting| format!("`{setting}`"));
+    let text = format!("- **Check A**：{first} 已落盘，{}", rest.join("、"));
+    let mut person = Person::reads(&[&text]);
+    let mut lines = Vec::new();
+    for setting in settings {
+        let whole = person.find(setting).y;
+        for end in setting.char_indices().map(|(at, _)| &setting[at..]).skip(1) {
+            // Its end can also be in an earlier one.
+            if settings
+                .iter()
+                .all(|own| *own == setting || !own.contains(end))
+            {
+                assert_eq!(person.find(end).y, whole, "{setting} is in two lines");
+            }
+        }
+        lines.push(whole);
+    }
+    lines.dedup();
+    assert!(lines.len() > 1, "all fits in one line");
+}
+
+/// From a browser test of the original, `plan-card-markdown.spec.ts`.
+#[test]
+fn paths_in_inline_code_lead_to_files() {
+    let paths = [
+        "src/app/[id].tsx",
+        "src/app/(tabs)/index.tsx",
+        "src/a$b.ts",
+        ".gitignore",
+        "src/index.ts#L10-L20",
+    ];
+    let own = paths.map(|path| format!("Open `{path}`."));
+    let text = format!(
+        "{}\n\nCompare 1before/after and `2before/after`. Keep `word.word` plain.",
+        own.join("\n\n")
+    );
+    let mut person = Person::reads(&[""]);
+    let view = person.texts[0].clone();
+    person.driver.update(|_, cx| {
+        let options = Options {
+            workspace: Some("/project"),
+            ..Options::default()
+        };
+        view.update(cx, |view, cx| {
+            view.set_source(&text, Growth::Complete, options, cx);
+        });
+    });
+    for path in paths {
+        person.clicks(path, 1);
+    }
+    for plain in ["1before/after", "2before/after", "word.word"] {
+        person.clicks(plain, 1);
+    }
+    let followed = person.followed.take().into_iter();
+    let urls: Vec<_> = followed.map(|(link, _)| link.url).collect();
+    assert_eq!(urls, paths);
 }

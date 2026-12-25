@@ -11,9 +11,9 @@ use gpui::{
     Window, actions, canvas, div, px, relative,
 };
 
-use super::header::{Action, Heading, close_button, heading, search_row};
+use super::header::{Heading, close_button, heading, search_row};
 use super::{Gone, Leave, Panel, Stops, panel};
-use crate::control::Press;
+use crate::control::{Control, Press};
 use crate::curve::{ease, ease_out};
 use crate::layout::Sizing;
 use crate::names::{self, Name, Named};
@@ -53,6 +53,9 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     const IS_BARE: bool = false;
     /// Whether it stays, behind another sheet that opens. Otherwise the other one takes its place.
     const STAYS_BEHIND: bool = false;
+    /// Whether the body scrolls by itself, inside the usual room around it. The dialog is as high as
+    /// the body wants, until the window has no more.
+    const SCROLLS_INSIDE: bool = false;
 
     fn title(&self) -> SharedString;
 
@@ -61,9 +64,9 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
         None
     }
 
-    /// A button beside the one that closes the sheet.
-    fn action(&self, _: &Context<Self>) -> Option<Action> {
-        None
+    /// The buttons beside the one that closes the sheet.
+    fn header_actions(&mut self, _: Sizing, _: &mut Window, _: &mut Context<Self>) -> Vec<Control> {
+        Vec::new()
     }
 
     /// A field to search in, below the title.
@@ -98,6 +101,12 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// Whether the user may close it now.
     fn may_close(&self) -> bool {
         true
+    }
+
+    /// The user wants to close it. False if it stays, such as until a question about it is
+    /// answered.
+    fn close(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.may_close()
     }
 
     /// What scrolls the page that is to see.
@@ -217,7 +226,8 @@ impl<F: Filling> Form<F> {
 
     /// The user wants to be done with it. False if it stays.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let may_close = self.filling.read(cx).may_close();
+        let filling = self.filling.clone();
+        let may_close = filling.update(cx, |filling, cx| filling.close(window, cx));
         if may_close {
             self.leave(window, cx);
         }
@@ -326,15 +336,16 @@ impl<F: Filling> Form<F> {
             let close = close_button(close, sizing, cx.theme());
             (None, Some(div().absolute().top_4().right_4().child(close)))
         } else {
-            let (subtitle, action) = self.filling.update(cx, |filling, cx| {
-                (filling.subtitle(sizing, window, cx), filling.action(cx))
+            let (subtitle, actions) = self.filling.update(cx, |filling, cx| {
+                let subtitle = filling.subtitle(sizing, window, cx);
+                (subtitle, filling.header_actions(sizing, window, cx))
             });
             let words = Heading {
                 icon: None,
                 has_logo: F::IS_BARE,
                 title,
                 subtitle,
-                action,
+                actions,
             };
             let header = heading(words, back, close, sizing, window, cx)
                 .children(search.map(|field| search_row(field, window, cx)));
@@ -359,6 +370,12 @@ impl<F: Filling> Form<F> {
         let content = if fills {
             // Nothing of its height depends on what is in it.
             content.flex_basis(px(0.)).flex().flex_col().child(body)
+        } else if F::SCROLLS_INSIDE {
+            let content = match shape {
+                Shape::Sheet => content.flex_basis(px(0.)),
+                Shape::Dialog => content,
+            };
+            content.flex().flex_col().p_6().child(body)
         } else if is_filled {
             let room = div().p_6().flex().flex_col().gap_4().child(body);
             content

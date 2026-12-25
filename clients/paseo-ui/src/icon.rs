@@ -9,6 +9,7 @@ use crate::provider_icon::ProviderIcon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
+    Activity,
     Archive,
     ArchiveRestore,
     ArrowDown,
@@ -88,6 +89,7 @@ pub enum Icon {
     FolderTree,
     Forgejo,
     FunnelX,
+    Gift,
     GitBranch,
     GitCommit,
     GitHub,
@@ -97,6 +99,7 @@ pub enum Icon {
     GitPullRequestClosed,
     Gitea,
     Globe,
+    GripVertical,
     Hammer,
     HardDrive,
     Heart,
@@ -210,6 +213,7 @@ impl Icon {
 
     const fn file(self) -> &'static str {
         match self {
+            Self::Activity => include_str!("../assets/icons/activity.svg"),
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
             Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
@@ -289,6 +293,7 @@ impl Icon {
             Self::FolderTree => include_str!("../assets/icons/folder-tree.svg"),
             Self::Forgejo => include_str!("../assets/icons/forges/forgejo.svg"),
             Self::FunnelX => include_str!("../assets/icons/funnel-x.svg"),
+            Self::Gift => include_str!("../assets/icons/gift.svg"),
             Self::GitBranch => include_str!("../assets/icons/git-branch.svg"),
             Self::GitCommit => include_str!("../assets/icons/git-commit-horizontal.svg"),
             Self::GitHub => include_str!("../assets/icons/forges/github.svg"),
@@ -300,6 +305,7 @@ impl Icon {
             }
             Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
             Self::Globe => include_str!("../assets/icons/globe.svg"),
+            Self::GripVertical => include_str!("../assets/icons/grip-vertical.svg"),
             Self::Hammer => include_str!("../assets/icons/hammer.svg"),
             Self::HardDrive => include_str!("../assets/icons/hard-drive.svg"),
             Self::Heart => include_str!("../assets/icons/heart.svg"),

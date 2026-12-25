@@ -231,6 +231,6 @@ fn a_part_that_fails_is_told_beside_the_way_back() {
     app.choose("one", "select");
     app.driver.click(&names::SELECTION_ARCHIVE);
     app.settle();
-    assert!(!app.is_there(&names::ARCHIVED));
+    assert!(!app.is_there(&names::WORKSPACE_ARCHIVED));
     assert_eq!(app.message().as_deref(), Some("It took too long"));
 }

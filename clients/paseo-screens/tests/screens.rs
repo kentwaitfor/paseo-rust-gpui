@@ -23,13 +23,13 @@ use paseo_client::directory::{
 use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
-use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
 use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
+use paseo_composer::profiles::roster::Change;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
@@ -57,10 +57,14 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/archived.rs"]
+mod archived;
 #[path = "screens/archiving.rs"]
 mod archiving;
 #[path = "screens/arranging.rs"]
 mod arranging;
+#[path = "screens/attention.rs"]
+mod attention;
 #[path = "screens/background_work.rs"]
 mod background_work;
 #[path = "screens/changing.rs"]
@@ -89,6 +93,8 @@ mod new_agent_box;
 mod new_agents;
 #[path = "screens/new_workspace.rs"]
 mod new_workspace;
+#[path = "screens/new_workspace_scenarios.rs"]
+mod new_workspace_scenarios;
 #[path = "screens/outline.rs"]
 mod outline;
 #[path = "screens/own_commands.rs"]
@@ -97,6 +103,8 @@ mod own_commands;
 mod pictures;
 #[path = "screens/profiles.rs"]
 mod profiles;
+#[path = "screens/reading.rs"]
+mod reading;
 #[path = "screens/removing.rs"]
 mod removing;
 #[path = "screens/rewind.rs"]
@@ -159,6 +167,10 @@ struct Asked {
     /// It refuses to archive agents or to make them active again, for this reason.
     keeps_agents: RefCell<Option<&'static str>>,
     has_diverged: Cell<bool>,
+    /// The agent takes its time to go back, until this is taken away.
+    rewinds_later: Rc<RefCell<Option<Waker>>>,
+    /// What is in every file now.
+    revision: RefCell<Option<String>>,
     started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
@@ -189,6 +201,8 @@ impl Default for Asked {
             started: Rc::default(),
             keeps_agents: RefCell::default(),
             has_diverged: Cell::default(),
+            rewinds_later: Rc::default(),
+            revision: RefCell::default(),
         }
     }
 }
@@ -306,8 +320,9 @@ impl Daemon for Asked {
         self.note(format!("retry {agent}"));
     }
 
-    fn clear_attention(&self, agent: &str) {
+    fn clear_attention(&self, agent: &str) -> Answer<()> {
         self.note(format!("seen {agent}"));
+        self.answer(())
     }
 
     fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
@@ -496,15 +511,22 @@ impl Daemon for Asked {
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let path = file.path;
-        self.note(format!("read {path}"));
+        self.note(match &file.unless {
+            Some(known) => format!("read {path} unless {known}"),
+            None => format!("read {path}"),
+        });
+        let revision = self.revision.borrow().clone();
         let about = AboutFile {
             path,
             kind: FileKind::Image,
             mime: "image/svg+xml".into(),
             size: PICTURE.len() as u64,
             modified_at: String::new(),
-            revision: None,
+            revision,
         };
+        if file.unless.is_some() && file.unless == about.revision {
+            return self.answer(Read::Same(about));
+        }
         let bytes = Arc::from(PICTURE);
         self.answer(Read::File(FileRead { about, bytes }))
     }
@@ -587,7 +609,19 @@ impl Daemon for Asked {
         mode: paseo_protocol::AgentRewindMode,
     ) -> Answer<()> {
         self.note(format!("rewind {agent} to {message} with {mode:?}"));
-        self.answer(())
+        let answer = self.answer(());
+        let waits = self.rewinds_later.clone();
+        Box::pin(async move {
+            poll_fn(|cx| match &mut *waits.borrow_mut() {
+                Some(waker) => {
+                    waker.clone_from(cx.waker());
+                    Poll::Pending
+                }
+                None => Poll::Ready(()),
+            })
+            .await;
+            answer.await
+        })
     }
 
     fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
@@ -662,14 +696,19 @@ impl Daemon for Asked {
         "new".into()
     }
 
-    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
-        self.note(format!("add profile {}", profile.id));
-        self.profile.replace(Some(profile));
-        self.answer(true)
-    }
-
-    fn remove_profile(&self, id: &str) -> Answer<bool> {
-        self.note(format!("remove profile {id}"));
+    fn change_profiles(&self, change: Change) -> Answer<bool> {
+        match change {
+            Change::Add(profile) => {
+                self.note(format!("add profile {}", profile.id));
+                self.profile.replace(Some(profile));
+            }
+            Change::Replace(profile) => {
+                self.note(format!("replace profile {}", profile.id));
+                self.profile.replace(Some(profile));
+            }
+            Change::Remove(id) => self.note(format!("remove profile {id}")),
+            other => self.note(format!("{other:?}")),
+        }
         self.answer(true)
     }
 }
@@ -728,7 +767,11 @@ impl App {
     }
 
     fn tell_while(&mut self, agents: Vec<Agent>, is_connected: bool) {
-        self.follow(Told {
+        self.follow(Self::told(agents, is_connected));
+    }
+
+    fn told(agents: Vec<Agent>, is_connected: bool) -> Told {
+        Told {
             host: Some("host".into()),
             is_connected,
             has_times: true,
@@ -756,7 +799,7 @@ impl App {
             keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
-        });
+        }
     }
 
     fn follow(&mut self, told: Told) {

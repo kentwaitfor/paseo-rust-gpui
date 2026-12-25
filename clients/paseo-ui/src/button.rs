@@ -10,7 +10,7 @@ use crate::control::{Control, PALE, Ring};
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
-use crate::loader::{SpinnerSize, spinner};
+use crate::loader::{SpinnerSize, spinner, spinner_of};
 use crate::names::{Name, Named};
 use crate::shortcut::{Keyboard, Shortcut};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -101,6 +101,20 @@ pub(crate) fn button_around(
     let size = place.size(sizing);
     let button = frame((name.clone(), label), place, size, theme).child(content);
     Control::new(name, button, ring)
+}
+
+/// In place of an [`icon_button`] while what it started goes on. Nobody can press it.
+pub fn busy_button(
+    (name, label): (Name, impl Into<SharedString>),
+    place: Place,
+    sizing: Sizing,
+    theme: &Theme,
+) -> Control {
+    let (size, glyph) = place.sizes(sizing);
+    let spinner = Name::of(name.as_str(), "spinner");
+    let spinner = spinner_of(spinner, glyph, theme.colors.foreground_muted);
+    let button = frame((name.clone(), label), place, size, theme).child(spinner);
+    Control::new(name, button, Ring::Missing).disabled(true)
 }
 
 /// The height of what floats over something that scrolls.

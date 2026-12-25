@@ -78,6 +78,8 @@ pub(crate) fn draw(
     };
     let disc = disc(names::SEND, label, shade(colors.accent), content, sizes)
         .when(!is_disabled, |disc| disc.active(|disc| disc.opacity(0.7)));
+    let hint = situation.hint().filter(|_| !is_sending);
+    let disc = disc.when_some(hint, Stateful::aria_description);
     let keys = match situation.key {
         SendKey::Return => Shortcut::alone("⏎"),
         SendKey::WithCommand => Shortcut::same("⏎"),

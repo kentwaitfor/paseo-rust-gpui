@@ -16,10 +16,11 @@ use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
+use paseo_composer::profiles::roster::Change;
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
-    AgentProfile, AgentRewindMode, ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch,
+    AgentRewindMode, ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch,
     SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
     TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
@@ -107,7 +108,7 @@ pub trait Daemon:
     /// Tries again to load a chat.
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
-    fn clear_attention(&self, agent: &str);
+    fn clear_attention(&self, agent: &str) -> Answer<()>;
     /// Starts an agent with its first prompt, and tells its ID.
     fn start_agent(&self, new: NewAgent) -> Answer<String>;
     /// Gets what a new agent has to know to go on from a chat.
@@ -214,10 +215,9 @@ pub trait Daemon:
     fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
     /// One that no profile has yet.
     fn new_profile_id(&self) -> String;
-    /// Keeps one more agent profile. False if the daemon has not told its settings yet.
-    fn add_profile(&self, profile: AgentProfile) -> Answer<bool>;
-    /// Forgets an agent profile. False if there is none with this ID.
-    fn remove_profile(&self, id: &str) -> Answer<bool>;
+    /// Changes which agent profiles there are. False if there is nothing to change, or if the daemon
+    /// has not told its settings yet.
+    fn change_profiles(&self, change: Change) -> Answer<bool>;
 }
 
 /// Gets what comes later.

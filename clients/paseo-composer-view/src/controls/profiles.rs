@@ -17,7 +17,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
-use super::look::draw_look;
+use super::look::draw_look_of;
 use super::models::{Line, sign};
 use super::rows::HEADING;
 use crate::names;
@@ -46,7 +46,7 @@ pub(super) fn draw_profile(profile: &Profile, theme: &Theme) -> Line {
         is_muted: false,
         tag: None,
         description: Some(profile.summary.clone().into()),
-        sign: draw_look(profile, icon::SM, theme).into_any_element(),
+        sign: draw_look_of(profile, icon::SM, theme).into_any_element(),
         after: None,
         is_chosen: None,
     }
@@ -186,7 +186,7 @@ impl Button {
         Some(Self {
             name,
             label,
-            sign: draw_look(last, icon::XS, theme).into_any_element(),
+            sign: draw_look_of(last, icon::XS, theme).into_any_element(),
             act,
         })
     }

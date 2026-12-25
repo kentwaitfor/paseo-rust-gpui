@@ -2,6 +2,10 @@
 
 use super::*;
 
+use paseo_client::chat::{Content, Reply};
+
+use super::rewind::{FRAME, ROW, show_row};
+
 #[test]
 fn a_command_is_offered_as_soon_as_the_chat_is_open() {
     let mut app = App::open(WIDE);
@@ -17,6 +21,29 @@ fn a_command_is_offered_as_soon_as_the_chat_is_open() {
     // News of the chat are no reason to ask again.
     app.load("a", Status::Ready, true);
     assert!(app.asked.asked_commands.take().is_empty());
+}
+
+#[test]
+fn a_command_in_a_reply_is_written_into_the_box() {
+    let mut app = App::open(WIDE);
+    *app.asked.commands.borrow_mut() = Ok(vec!["fast".into()]);
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.driver.click(&row("one"));
+    app.look_away();
+    let said_so = Reply {
+        text: "`/fast`".into(),
+        message_id: None,
+    };
+    show_row(&mut app, Content::Reply(said_so));
+    app.driver.wait(FRAME);
+    let reply = app.driver.find(&chat::reply(ROW)).expect("the reply");
+    let command = reply.origin + point(px(20.), px(24.));
+    app.driver.type_text("Now");
+    app.driver.click_at(command);
+    assert_eq!(app.written(), "Now /fast ");
+    assert!(app.driver.has_focus(&composer::TEXT));
+    app.driver.click_at(command);
+    assert_eq!(app.written(), "Now /fast /fast ");
 }
 
 #[test]

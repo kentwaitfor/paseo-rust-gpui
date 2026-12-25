@@ -34,6 +34,7 @@ const SPINNER: Pixels = px(20.);
 pub struct TextButton {
     name: Name,
     label: SharedString,
+    spoken: Option<SharedString>,
     /// Without a size of its own, it has the one of the look.
     icon: Option<(Icon, Option<Pixels>)>,
     look: Look,
@@ -48,6 +49,7 @@ impl TextButton {
         Self {
             name,
             label: label.into(),
+            spoken: None,
             icon: None,
             look,
             color: None,
@@ -63,6 +65,13 @@ impl TextButton {
             shows_label: false,
             ..Self::new(name, label, Look::Bare).icon(icon)
         }
+    }
+
+    /// What a screen reader says instead of the label.
+    #[must_use]
+    pub fn spoken(mut self, spoken: impl Into<SharedString>) -> Self {
+        self.spoken = Some(spoken.into());
+        self
     }
 
     #[must_use]
@@ -102,6 +111,7 @@ impl TextButton {
         let Self {
             name,
             label,
+            spoken,
             icon,
             look,
             color,
@@ -128,14 +138,10 @@ impl TextButton {
             false => (back, front),
         };
         let size = theme.font_sizes.base;
-        let glyph = match look {
-            Look::Outlined | Look::Bare => icon::SM,
-            Look::Main | Look::Second | Look::Danger => icon::MD,
-        };
         let button = div()
             .named(name.clone())
             .role(Role::Button)
-            .aria_label(label.clone())
+            .aria_label(spoken.unwrap_or_else(|| label.clone()))
             .h(form::height(sizing))
             .map(|button| match sizing {
                 _ if !shows_label => button.w(form::height(sizing)),
@@ -166,11 +172,11 @@ impl TextButton {
             })
             .map(|button| match (is_running, icon) {
                 (true, icon) => {
-                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(glyph));
+                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(icon::SM));
                     button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
                 }
                 (false, Some((icon, size))) => {
-                    let icon = icon.draw(size.unwrap_or(glyph), sizing);
+                    let icon = icon.draw(size.unwrap_or(icon::SM), sizing);
                     button.child(icon.text_color(front))
                 }
                 (false, None) => button,

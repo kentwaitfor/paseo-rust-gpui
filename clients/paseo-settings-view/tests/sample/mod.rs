@@ -8,8 +8,9 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Task, Window};
 use paseo_hosts::{Appearance, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
-use paseo_settings::host::{Change, HostSettings, RESUME_PROMPT, Resume, Runtime, Tools};
+use paseo_settings::host::{Change, HostSettings, Metadata, RESUME_PROMPT, Resume, Runtime, Tools};
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
+use paseo_settings::providers::{Chosen, Model, Provider, Status};
 use paseo_settings::skills::{Saved, Selection, Skills, State};
 use paseo_settings::terminals::Profile;
 use paseo_settings_view::{
@@ -60,6 +61,8 @@ pub struct Settings {
     pub skills: RefCell<Skills>,
     /// What was agreed to with each selection.
     pub agreed: RefCell<Vec<Vec<String>>>,
+    /// The providers that the daemon looked for again.
+    pub looked: RefCell<Vec<String>>,
     /// Whether each restart was to close the terminals.
     pub restarts: RefCell<Vec<bool>>,
 }
@@ -86,6 +89,7 @@ impl Default for Settings {
             refusal: Cell::default(),
             skills: skills.into(),
             agreed: RefCell::default(),
+            looked: RefCell::default(),
             restarts: RefCell::default(),
         }
     }
@@ -123,6 +127,11 @@ impl HostStore for Settings {
         )
     }
 
+    fn look_again(&self, provider: &str, _: &gpui::App) -> Task<Result<(), String>> {
+        self.looked.borrow_mut().push(provider.into());
+        Task::ready(Ok(()))
+    }
+
     fn skills(&self, _: &gpui::App) -> Task<Result<Skills, String>> {
         Task::ready(Ok(self.skills.borrow().clone()))
     }
@@ -158,7 +167,8 @@ pub struct App {
     pub screen: Entity<SettingsScreen>,
     pub choices: Entity<Choices>,
     pub storage: Rc<Memory>,
-    pub has_left: Rc<Cell<bool>>,
+    /// Once the settings were done with.
+    pub left: Rc<Cell<Option<Leave>>>,
     pub files: Rc<Files>,
     pub settings: Rc<Settings>,
 }
@@ -295,6 +305,50 @@ pub fn profiles() -> Vec<Profile> {
     own.into()
 }
 
+/// Those that the original had when it was measured. All real ones were turned off.
+fn providers(own_large: Model) -> Vec<Provider> {
+    let provider = |(id, label): (&str, &str), status, models| Provider {
+        id: id.into(),
+        label: label.into(),
+        is_on: true,
+        status,
+        models,
+        answered: Some(jiff::Timestamp::now().to_string()),
+        docs: None,
+    };
+    let missing = |own| provider(own, Status::Unavailable, vec![]);
+    let real = [
+        ("claude", "Claude"),
+        ("codex", "Codex"),
+        ("copilot", "Copilot"),
+        ("opencode", "OpenCode"),
+        ("pi", "Pi"),
+        ("omp", "Oh My Pi"),
+    ];
+    let mut all: Vec<_> = real.map(missing).into();
+    let six = (0..6).map(|at| Model {
+        id: at.to_string(),
+        ..own_large.clone()
+    });
+    let mock = ("mock", "Mock Load Test");
+    all.push(provider(mock, Status::Ready, six.collect()));
+    let more = [
+        ("mock-slow", "Mock Slow Provider"),
+        ("antigravity", "Antigravity"),
+        ("mistral-vibe", "Mistral Vibe"),
+        ("muse", "Muse Code"),
+    ];
+    all.extend(more.map(missing));
+    all.push(provider(("echo", "Echo"), Status::Ready, vec![own_large]));
+    let why = "ACP agent process exited before initialization completed (exit code 1)";
+    let failed = Status::Failed(Some(why.into()));
+    all.push(Provider {
+        answered: None,
+        ..provider(("broken", "Broken"), failed, vec![])
+    });
+    all
+}
+
 pub fn project_key(name: &str) -> String {
     format!("host:srv_parity:/{name}")
 }
@@ -320,6 +374,7 @@ pub fn way(look: &str) -> Vec<Name> {
         "script" => vec![project("shop"), names::text("dev")],
         "tool-groups" => vec![names::TOOLS_ROW],
         "prompt" => vec![names::EDIT_PROMPT],
+        "instructions" => vec![names::INSTRUCTIONS_ROW],
         "skills" => vec![names::CHOOSE_SKILLS],
         "resume" => vec![names::EDIT_RESUME],
         "shortcut-menu" => vec![names::shortcut_actions(SHORTCUT)],
@@ -327,6 +382,9 @@ pub fn way(look: &str) -> Vec<Name> {
             names::shortcut_actions(SHORTCUT),
             names::bind_shortcut(SHORTCUT),
         ],
+        "provider" => vec![names::provider("echo")],
+        "broken-provider" => vec![names::provider("broken")],
+        "add-model" => vec![names::provider("echo"), names::ADD_MODEL],
         "profile" => vec![names::edit_profile("claude")],
         _ => vec![],
     }
@@ -335,7 +393,7 @@ pub fn way(look: &str) -> Vec<Name> {
 /// A window as in a browser, where the original was measured, with the settings in it.
 pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let storage = Rc::new(Memory::default());
-    let has_left = Rc::new(Cell::new(false));
+    let left = Rc::new(Cell::new(None));
     let files = files();
     let settings = Rc::new(Settings::default());
     // Also where the tests run on something else.
@@ -361,19 +419,37 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
             }),
             releases_idle: Some(true),
         };
+        let own_large = Model {
+            id: "own/large".into(),
+            label: "Own large".into(),
+            description: None,
+        };
+        let echo = Chosen {
+            added: vec![own_large.clone()],
+            shown: vec![],
+        };
         let own = HostSettings {
+            providers: paseo_settings::providers::Choices {
+                of: [("echo".into(), echo)].into(),
+                has_shown: true,
+            },
             runtime,
             tools,
             terminal_profiles: Some(profiles()),
+            metadata: Some(Metadata {
+                model: None,
+                instructions: Some(String::new()),
+            }),
             ..HostSettings::default()
         };
         screen.set_host_settings(own, cx);
+        screen.set_providers(Ok(providers(own_large)), cx);
         screen.set_project_store(Some(files.clone()), cx);
         screen.set_projects(projects(), cx);
         screen
     });
-    let left = has_left.clone();
-    cx.subscribe(&screen, move |_, _, _: &Leave, _| left.set(true))
+    let own = left.clone();
+    cx.subscribe(&screen, move |_, _, leave: &Leave, _| own.set(Some(*leave)))
         .detach();
     shell.start(cx);
     shell.show_in_front(screen.clone().into(), window, cx);
@@ -381,7 +457,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         screen,
         choices,
         storage,
-        has_left,
+        left,
         files,
         settings,
     };
@@ -396,6 +472,7 @@ pub fn host(has_mcp_server: bool) -> Host {
         reach: Reach::Online,
         has_mcp_server,
         has_skills: true,
+        keeps_profiles: true,
         keeps_terminals: true,
         updates: Updates::No,
     }

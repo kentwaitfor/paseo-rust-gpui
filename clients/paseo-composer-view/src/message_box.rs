@@ -1,9 +1,11 @@
 //! The box where people write to an agent.
 
 mod creating;
+mod holding;
 mod large;
 mod linked;
 
+use std::mem;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -47,6 +49,7 @@ use crate::references::{References, Repository};
 use crate::sizes::{Sizes, is_compact, is_narrow};
 use crate::waiting::{self, Tell};
 use crate::{disc, meter, names, quiet};
+use holding::Hold;
 
 /// Browsers and desktops leave room for two lines, and an iPhone for one.
 const LEAST: Pixels = if cfg!(target_os = "ios") {
@@ -69,10 +72,7 @@ pub enum Purpose {
     #[default]
     Send,
     /// Makes a workspace, also without a message. What is written stays until it is there.
-    Create {
-        /// The message is on its way already, from a page that the user left.
-        is_blocked: bool,
-    },
+    Create,
 }
 
 /// All that the box shows of an agent.
@@ -84,6 +84,9 @@ pub struct Feed {
     pub is_connected: bool,
     /// Nothing can be written, added or chosen now, because an agent is starting.
     pub is_locked: bool,
+    /// Nothing can be sent now: the agent goes back to an earlier message, or the message is on its way already, from a
+    /// page that the user left.
+    pub is_blocked: bool,
     /// The user has stopped the agent, but it still works.
     pub is_stopping: bool,
     pub situation: Situation,
@@ -114,6 +117,8 @@ impl Feed {
 pub enum BoxEvent {
     /// The text or what goes with it is another one.
     Changed,
+    /// The user can write in it now.
+    Focused,
     /// The user wants to choose something that goes with the message.
     Attach(Wanted),
     /// These files go with the message, if they are pictures.
@@ -200,6 +205,7 @@ pub struct MessageBox {
     /// How many lines the text had then.
     rows: usize,
     is_large: bool,
+    hold: Hold,
     _heard: [Subscription; 8],
 }
 
@@ -287,6 +293,7 @@ impl MessageBox {
             width: None,
             rows: 1,
             is_large: false,
+            hold: Hold::None,
         };
         own.show_repository(&repository, cx);
         own.follow_links(cx);
@@ -336,6 +343,16 @@ impl MessageBox {
             field.replace(all, text, window, cx);
         });
         self.changed(cx);
+    }
+
+    /// Writes a command such as `/review` behind what is written, and lets the user go on there.
+    pub fn write_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text(cx);
+        let is_apart = text.is_empty() || text.ends_with(char::is_whitespace);
+        let space = if is_apart { "" } else { " " };
+        let text = format!("{text}{space}{command} ");
+        self.replace(&text, window, cx);
+        self.focus(window, cx);
     }
 
     /// Puts another message in place of what is written and added.
@@ -495,6 +512,9 @@ impl MessageBox {
             TextFieldEvent::Changed => self.changed(cx),
             TextFieldEvent::Focused | TextFieldEvent::Blurred => {
                 self.is_focused = *event == TextFieldEvent::Focused;
+                if self.is_focused {
+                    cx.emit(BoxEvent::Focused);
+                }
                 self.fades += 1;
                 cx.notify();
             }
@@ -634,7 +654,7 @@ impl MessageBox {
 
     fn send(&mut self, when: When, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
-        if text.is_empty() && !self.basket.has_items() || self.is_busy() {
+        if text.is_empty() && !self.basket.has_items() || self.is_blocked(cx) {
             return;
         }
         self.set_large(false, cx);
@@ -656,7 +676,7 @@ impl MessageBox {
     }
 
     fn button(&self, cx: &App) -> Button {
-        if let Purpose::Create { .. } = self.feed.purpose {
+        if self.feed.purpose == Purpose::Create {
             return self.create_button(cx);
         }
         let has_any = !self.text(cx).trim().is_empty() || self.basket.has_items();
@@ -664,15 +684,17 @@ impl MessageBox {
         match situation.button(has_any, self.is_busy()) {
             // The large box is only there to write.
             Button::Stop if self.is_large => Button::Nothing,
+            Button::Send if self.feed.is_blocked => Button::Nothing,
             button => button,
         }
     }
 
     fn press(&self, cx: &Context<Self>) -> Press {
         let own = cx.weak_entity();
-        Box::new(move |_, window, cx| {
+        Box::new(move |click, window, cx| {
             // The box may be gone by then.
             let _ = own.update(cx, |own, cx| match own.button(cx) {
+                _ if own.hold.end() && !click.is_keyboard() => {}
                 Button::Send => {
                     let when = own.feed.situation.send();
                     own.submit(when, window, cx);
@@ -750,8 +772,8 @@ impl MessageBox {
     fn draw_disc(&self, sizes: Sizes, cx: &Context<Self>) -> Control {
         let feed = &self.feed;
         let (button, press) = (self.button(cx), self.press(cx));
-        match feed.purpose {
-            Purpose::Create { .. } => disc::create(button, press, sizes, cx),
+        let button = match feed.purpose {
+            Purpose::Create => disc::create(button, press, sizes, cx),
             Purpose::Send => disc::draw(
                 button,
                 feed.situation,
@@ -761,7 +783,8 @@ impl MessageBox {
                 sizes,
                 cx,
             ),
-        }
+        };
+        button.child(self.draw_hold(cx))
     }
 
     fn draw_buttons(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> impl IntoElement {

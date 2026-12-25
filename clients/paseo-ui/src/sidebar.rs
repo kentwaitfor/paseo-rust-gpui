@@ -18,6 +18,15 @@ use crate::shortcut::Shortcut;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::toast;
 
+/// What opens a menu there, with its menu. Until it comes there is a button that does nothing.
+#[derive(Clone, Default)]
+pub struct Menus {
+    /// The help, in the footer of a wide sidebar.
+    pub help: Option<AnyView>,
+    /// The rest of the footer, in the bar over a phone's list.
+    pub more: Option<AnyView>,
+}
+
 const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
 
 /// Of the bar over the end of a phone's list, without what the system covers.
@@ -25,14 +34,20 @@ pub(crate) const FLOATING_BAR_HEIGHT: f32 = 108.;
 /// Of that bar, its buttons and what is below them.
 const FLOATING_BUTTONS: f32 = 60.;
 
+/// What the buttons do that every sidebar has.
+pub(crate) struct Presses {
+    pub(crate) new_workspace: Press,
+    pub(crate) settings: Press,
+}
+
 /// Beside the main area, or over it in a wide window.
 pub(crate) fn wide(
     layout: &Layout,
     list: Option<AnyView>,
+    menus: &Menus,
     has_usage: bool,
     toggle: Press,
-    new: Press,
-    settings: Press,
+    presses: Presses,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
@@ -49,7 +64,7 @@ pub(crate) fn wide(
         .when(layout.spine.is_none(), |sidebar| {
             sidebar.border_r_1().border_color(theme.colors.border)
         })
-        .child(top_line(layout, toggle, new, theme))
+        .child(top_line(layout, toggle, presses.new_workspace, theme))
         .child(
             div()
                 .relative()
@@ -66,7 +81,7 @@ pub(crate) fn wide(
                 )))
                 .child(toast::over_list(0., cx)),
         )
-        .child(footer(layout, has_usage, settings, theme))
+        .child(footer(layout, menus, has_usage, presses.settings, theme))
 }
 
 /// The sidebar of a phone, or of a window as narrow as one. It keeps clear of what the window has
@@ -74,10 +89,10 @@ pub(crate) fn wide(
 pub(crate) fn compact(
     layout: &Layout,
     list: Option<AnyView>,
+    menus: &Menus,
     above: f32,
     top: impl FnOnce() -> Div,
-    new: Press,
-    settings: Press,
+    presses: Presses,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
@@ -99,7 +114,7 @@ pub(crate) fn compact(
         .child(div().size_full().overflow_hidden().child(content))
         .child(toast::over_list(FLOATING_BUTTONS + insets.bottom, cx))
         // The list fades below its buttons, and so does a message over the end of the list.
-        .child(floating_bar(insets.bottom, new, settings, theme))
+        .child(floating_bar(insets.bottom, presses, menus, theme))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
@@ -335,13 +350,16 @@ const FOOTER: [(Name, &str, Icon, Option<&str>); 7] = [
 ///
 /// They need 184 points, or 212 with that button, and the sidebar is at least 200 wide. If they don't
 /// fit, also with a finger's larger ones or with those of plugins, Paseo puts some in a menu.
-fn footer(layout: &Layout, has_usage: bool, settings: Press, theme: &Theme) -> Div {
+fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
     let mut settings = Some(settings);
     let shown = FOOTER
         .into_iter()
         .filter(|(name, ..)| !has_usage || *name != names::SIDEBAR_USAGE_ICON);
     let mut buttons = shown.map(|(name, label, icon, key)| {
+        if let Some(help) = menus.help.as_ref().filter(|_| name == names::SIDEBAR_HELP) {
+            return help.clone().into_any_element();
+        }
         let color = theme.colors.foreground_muted;
         let tooltip = Tooltip {
             shortcut: key.map(Shortcut::same),
@@ -359,8 +377,8 @@ fn footer(layout: &Layout, has_usage: bool, settings: Press, theme: &Theme) -> D
         let button = icon_button((name, label), icon, color, Place::Footer, sizing, theme);
         let button = button.tooltip(tooltip);
         match press {
-            Some(press) => button.on_click(press),
-            None => button,
+            Some(press) => button.on_click(press).into_any_element(),
+            None => button.into_any_element(),
         }
     });
     let line = div()
@@ -433,7 +451,7 @@ fn logo_line(
 }
 
 /// Lies over the end of the list, which fades below it.
-fn floating_bar(inset: f32, new: Press, settings: Press, theme: &Theme) -> Stateful<Div> {
+fn floating_bar(inset: f32, presses: Presses, menus: &Menus, theme: &Theme) -> Stateful<Div> {
     let button = |named, icon| floating_button(named, icon, theme);
     let bright = theme.colors.accent_bright;
     let new_workspace = div()
@@ -453,8 +471,8 @@ fn floating_bar(inset: f32, new: Press, settings: Press, theme: &Theme) -> State
                 .text_color(theme.colors.accent_foreground),
         );
     let ring = Ring::Around(radius::FULL);
-    let new_workspace =
-        Control::new(names::SIDEBAR_NEW_WORKSPACE, new_workspace, ring).on_click(new);
+    let new_workspace = Control::new(names::SIDEBAR_NEW_WORKSPACE, new_workspace, ring)
+        .on_click(presses.new_workspace);
     div()
         .named(names::SIDEBAR_FLOATING_BAR)
         .absolute()
@@ -478,9 +496,15 @@ fn floating_bar(inset: f32, new: Press, settings: Press, theme: &Theme) -> State
                         .child(button((names::SIDEBAR_SEARCH, "Search"), Icon::Search))
                         .child(
                             button((names::SIDEBAR_SETTINGS, "Settings"), Icon::Settings)
-                                .on_click(settings),
+                                .on_click(presses.settings),
                         )
-                        .child(button((names::SIDEBAR_MORE, "More"), Icon::Ellipsis)),
+                        .child(menus.more.clone().map_or_else(
+                            || {
+                                let named = (names::SIDEBAR_MORE, "More");
+                                button(named, Icon::Ellipsis).into_any_element()
+                            },
+                            IntoElement::into_any_element,
+                        )),
                 )
                 .child(new_workspace),
         )

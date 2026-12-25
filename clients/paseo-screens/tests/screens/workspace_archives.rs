@@ -81,7 +81,7 @@ impl App {
 
     /// The message in the sidebar.
     pub(super) fn message(&mut self) -> Option<String> {
-        let kinds = [toast::TOAST, names::ARCHIVED];
+        let kinds = [toast::TOAST, names::WORKSPACE_ARCHIVED];
         kinds.iter().find_map(|name| self.driver.heard(name)?.label)
     }
 
@@ -107,7 +107,7 @@ fn a_workspace_with_nothing_to_lose_is_archived_at_once_and_comes_back() {
     app.driver.click(&names::UNDO_WORKSPACE_ARCHIVE);
     assert_eq!(app.archived(), ["undo two"]);
     app.settle();
-    assert!(!app.is_there(&names::ARCHIVED));
+    assert!(!app.is_there(&names::WORKSPACE_ARCHIVED));
 
     // There is nothing more to take back.
     app.driver.press(COMMAND_Z);
@@ -139,7 +139,7 @@ fn the_offer_to_take_it_back_ends() {
     app.archived();
     app.driver.wait(Duration::from_secs(7));
     app.settle();
-    assert!(!app.is_there(&names::ARCHIVED));
+    assert!(!app.is_there(&names::WORKSPACE_ARCHIVED));
     app.driver.press(COMMAND_Z);
     assert!(app.archived().is_empty());
 }
@@ -164,7 +164,7 @@ fn what_would_be_lost_is_asked_about() {
         ["inspect two", "archive two with all in it"]
     );
     assert!(app.is_there(&question::QUESTION));
-    assert!(!app.is_there(&names::ARCHIVED));
+    assert!(!app.is_there(&names::WORKSPACE_ARCHIVED));
     app.driver.click(&question::YES);
     app.settle();
     assert_eq!(app.archived(), ["archive two with all in it"]);

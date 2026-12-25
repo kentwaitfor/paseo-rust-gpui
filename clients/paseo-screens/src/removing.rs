@@ -104,7 +104,7 @@ impl Screens {
         !self.told.is_connected || self.told.host.as_deref() != Some(&*project.host.0)
     }
 
-    fn ask_to_remove(
+    fn ask_about_removal(
         &self,
         project: &ProjectHome,
         name: &str,
@@ -204,7 +204,7 @@ impl Flow {
     ) -> Result<(), Stop> {
         self.work(false, cx)?;
         let agreed = self.with(cx, |screens, window, cx| {
-            screens.ask_to_remove(&self.project, &self.name, losses, window, cx)
+            screens.ask_about_removal(&self.project, &self.name, losses, window, cx)
         })?;
         match agreed.await {
             true => Ok(()),

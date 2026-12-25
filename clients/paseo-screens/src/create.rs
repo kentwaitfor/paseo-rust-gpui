@@ -87,7 +87,13 @@ impl Screens {
         let project = match &choice {
             Choice::Project(project) => project,
             Choice::NoProject => return Ok(loose_source()),
-            Choice::Nothing => return Err("Choose a project".into()),
+            Choice::Nothing if self.told.adds_loose_workspaces => {
+                return Err("Choose a project".into());
+            }
+            Choice::Nothing => {
+                let why = "Update the host to start a workspace with no project.";
+                return Err(why.into());
+            }
         };
         let place = self.chosen_place(page, &choice);
         let at = match place {
