@@ -17,6 +17,7 @@ use rquickjs::{
 };
 use serde_json::Value;
 
+use crate::icons;
 use crate::tree::{Change, NodeId};
 
 /// Built by `tools/build-runtime.mjs`.
@@ -27,11 +28,17 @@ const STACK: usize = 4 << 20;
 const PATIENCE: Duration = Duration::from_secs(1);
 
 pub enum Ask {
-    /// Show something that the plugin added on a surface.
+    /// Show what the plugin added on a surface: one thing, or all of a kind.
     Mount {
         surface: String,
         kind: String,
-        id: String,
+        id: Option<String>,
+    },
+    /// Show something of a chat on a surface, if the plugin draws such things. `item` is JSON.
+    Show {
+        surface: String,
+        item: String,
+        phase: &'static str,
     },
     /// Run an entry of the Command Center.
     Select(String),
@@ -43,7 +50,12 @@ pub enum Ask {
         event: Value,
     },
     /// The host has done what a [`Tell::Call`] asked, or could not.
-    Answer { call: u32, error: Option<String> },
+    Answer {
+        call: u32,
+        result: Result<Value, String>,
+    },
+    /// Say how much memory is in use.
+    Weigh,
 }
 
 pub enum Tell {
@@ -62,8 +74,20 @@ pub enum Tell {
         level: String,
         text: String,
     },
+    /// An event was handled, and what it changed was told before this.
+    Handled(Handled),
+    /// The bytes in use by the engine.
+    Weighs(i64),
     /// The plugin is gone, and why.
     Stopped(String),
+}
+
+/// When the engine worked on an event.
+#[derive(Debug, Clone, Copy)]
+pub struct Handled {
+    pub name: &'static str,
+    pub begun: Instant,
+    pub done: Instant,
 }
 
 pub struct Engine {
@@ -203,10 +227,33 @@ impl Plugin {
             Ask::Mount { surface, kind, id } => self.call("mount", (surface, kind, id)),
             Ask::Select(id) => self.call("select", (id,)),
             Ask::Update(state) => self.call("update", (state,)),
+            Ask::Show {
+                surface,
+                item,
+                phase,
+            } => self.call("show", (surface, item, phase)),
             Ask::Event { node, name, event } => {
-                self.call("dispatch", (node.0, name, event.to_string()))
+                let begun = Instant::now();
+                self.call::<()>("dispatch", (node.0, name, event.to_string()))?;
+                let done = Instant::now();
+                let handled = Handled { name, begun, done };
+                self.tell.unbounded_send(Tell::Handled(handled)).ok();
+                Ok(())
             }
-            Ask::Answer { call, error } => self.call("answer", (call, error)),
+            Ask::Answer { call, result } => {
+                let (error, output) = match result {
+                    Ok(Value::Null) => (None, None),
+                    Ok(output) => (None, Some(output.to_string())),
+                    Err(error) => (Some(error), None),
+                };
+                self.call("answer", (call, error, output))
+            }
+            Ask::Weigh => {
+                self.runtime.run_gc();
+                let size = self.runtime.memory_usage().malloc_size;
+                self.tell.unbounded_send(Tell::Weighs(size)).ok();
+                Ok(())
+            }
         }
     }
 
@@ -288,6 +335,10 @@ fn provide(
         Function::new(ctx.clone(), move |level: String, text: String| {
             told.unbounded_send(Tell::Log { level, text }).ok();
         })?,
+    )?;
+    native.set(
+        "hasIcon",
+        Function::new(ctx.clone(), |name: String| icons::has(&name))?,
     )?;
     let told = tell.clone();
     native.set(

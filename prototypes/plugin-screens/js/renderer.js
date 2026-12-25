@@ -4,10 +4,13 @@
 import Reconciler from "react-reconciler";
 import { DefaultEventPriority, DiscreteEventPriority, NoEventPriority } from "react-reconciler/constants.js";
 
+import { unsupported } from "./environment.js";
+
 const native = globalThis.__native;
 const nodes = new Map();
 let changes = [];
 let lastId = 0;
+let committing = false;
 let priority = NoEventPriority;
 
 /** The props without functions and children, and the names of the functions. */
@@ -16,7 +19,7 @@ function describe(props) {
   const events = [];
   for (const name in props) {
     const value = props[name];
-    if (name === "children" || value === undefined) continue;
+    if (name === "children" || name === "ref" || value === undefined) continue;
     if (typeof value === "function") events.push(name);
     else plain[name] = name === "style" ? flatten(value) : value;
   }
@@ -31,9 +34,38 @@ export function flatten(style) {
 
 function create(type, props) {
   const node = { id: ++lastId, type, props, sent: JSON.stringify(describe(props)) };
+  node.handle = handle(node);
   nodes.set(node.id, node);
   changes.push(`["set",${node.id},${JSON.stringify(type)},${node.sent}]`);
   return node;
+}
+
+/** What a plugin gets as the `ref` of an element. */
+function handle({ id }) {
+  return {
+    id,
+    focus: () => command(id, "focus"),
+    blur: () => command(id, "blur"),
+    clear: () => command(id, "setText", { text: "" }),
+    scrollToEnd: () => command(id, "scrollToEnd"),
+    scrollTo: (to, y) => command(id, "scrollTo", typeof to === "object" ? { x: to.x ?? 0, y: to.y ?? 0 } : { x: to ?? 0, y: y ?? 0 }),
+    measureInWindow: () => unsupported("ref.measureInWindow"),
+    measure: () => unsupported("ref.measure"),
+  };
+}
+
+/** Tells an element to do something that is no property of it. */
+export function command(id, name, input = {}) {
+  changes.push(`["do",${id},${JSON.stringify(name)},${JSON.stringify(input)}]`);
+  // During a commit it goes along with the rest.
+  if (!committing) send();
+}
+
+function send() {
+  if (!changes.length) return;
+  const commit = `[${changes.join(",")}]`;
+  changes = [];
+  native.commit(commit);
 }
 
 function createText(text) {
@@ -68,7 +100,7 @@ const reconciler = Reconciler({
     const insideText = type === "Text";
     return parent.insideText === insideText ? parent : { insideText };
   },
-  getPublicInstance: (node) => node,
+  getPublicInstance: (node) => node.handle,
   shouldSetTextContent: () => false,
   createInstance: create,
   createTextInstance(text, _root, context) {
@@ -101,12 +133,13 @@ const reconciler = Reconciler({
   detachDeletedInstance(node) {
     nodes.delete(node.id);
   },
-  prepareForCommit: () => null,
+  prepareForCommit() {
+    committing = true;
+    return null;
+  },
   resetAfterCommit() {
-    if (!changes.length) return;
-    const commit = `[${changes.join(",")}]`;
-    changes = [];
-    native.commit(commit);
+    committing = false;
+    send();
   },
   preparePortalMount() {},
 

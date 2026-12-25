@@ -18,6 +18,12 @@ pub struct Events {
     pub press_out: bool,
     pub hover_in: bool,
     pub hover_out: bool,
+    pub layout: bool,
+    pub scroll: bool,
+    pub content_size: bool,
+    pub focus: bool,
+    pub blur: bool,
+    pub key: bool,
 }
 
 #[derive(Debug, Default)]
@@ -29,6 +35,25 @@ pub struct Props {
     pub lines: Option<usize>,
     pub role: Option<gpui::Role>,
     pub label: Option<SharedString>,
+    pub tooltip: Option<SharedString>,
+    /// Without the usual wait.
+    pub tooltip_at_once: bool,
+    /// Whatever is behind it does not notice the mouse.
+    pub blocks: bool,
+    pub shadow: bool,
+}
+
+/// What only a text field has.
+#[derive(Debug, Default)]
+pub struct Input {
+    pub first_text: Option<String>,
+    pub placeholder: SharedString,
+    pub placeholder_color: Option<gpui::Hsla>,
+    pub has_lines: bool,
+    pub is_secret: bool,
+    pub takes_focus: bool,
+    /// The keys that the plugin takes from the field.
+    pub keys: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -36,6 +61,25 @@ pub enum Kind {
     View(Props),
     Text(Props),
     Words(SharedString),
+    Scroll {
+        props: Props,
+        is_sideways: bool,
+    },
+    Input(Props, Input),
+    Icon {
+        name: String,
+        size: f32,
+        stroke: f32,
+        color: gpui::Hsla,
+    },
+    Spinner {
+        size: f32,
+        color: gpui::Hsla,
+    },
+    /// Over everything in the window.
+    Overlay,
+    /// Above what it belongs to, at this distance.
+    Floating(f32),
     /// Something that the prototype can't draw. It says so in its place.
     Missing(SharedString),
 }
@@ -55,6 +99,11 @@ pub enum Change {
     },
     Clear(NodeId),
     Hide(NodeId, bool),
+    Do {
+        node: NodeId,
+        command: String,
+        input: Value,
+    },
 }
 
 #[derive(Default)]
@@ -77,6 +126,22 @@ impl Tree {
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
         self.nodes.get(&id)
+    }
+
+    /// All nodes that somebody can point at, with what they are.
+    pub fn nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        self.nodes.iter().map(|(id, node)| (*id, node))
+    }
+
+    /// The words of a node and of all in it.
+    pub fn words(&self, id: NodeId) -> String {
+        let Some(node) = self.nodes.get(&id) else {
+            return String::new();
+        };
+        match &node.kind {
+            Some(Kind::Words(words)) => words.to_string(),
+            _ => node.children.iter().map(|child| self.words(*child)).collect(),
+        }
     }
 
     pub fn apply(&mut self, change: Change) {
@@ -117,6 +182,8 @@ impl Tree {
                     node.hidden = hidden;
                 }
             }
+            // The plugin's view does it.
+            Change::Do { .. } => {}
         }
     }
 
@@ -169,6 +236,11 @@ impl Change {
             },
             "clear" => Self::Clear(id(1)?),
             "hide" => Self::Hide(id(1)?, change.get(2)?.as_bool()?),
+            "do" => Self::Do {
+                node: id(1)?,
+                command: text(2)?.into(),
+                input: change.get(3)?.clone(),
+            },
             _ => return None,
         })
     }
@@ -179,12 +251,58 @@ impl Kind {
         match kind {
             "View" => Self::View(Props::read(kind, props, unsupported)),
             "Text" => Self::Text(Props::read(kind, props, unsupported)),
+            "Scroll" => Self::Scroll {
+                props: Props::read(kind, props, unsupported),
+                is_sideways: flag(props, "horizontal"),
+            },
+            "Input" => Self::Input(
+                Props::read(kind, props, unsupported),
+                Input {
+                    first_text: word(props, "initialText"),
+                    placeholder: word(props, "placeholder").unwrap_or_default().into(),
+                    placeholder_color: props.get("placeholderTextColor").and_then(style::color),
+                    has_lines: flag(props, "multiline"),
+                    is_secret: flag(props, "secret"),
+                    takes_focus: flag(props, "autoFocus"),
+                    keys: props
+                        .get("keys")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|key| Some(key.as_str()?.to_owned()))
+                        .collect(),
+                },
+            ),
+            "Icon" => Self::Icon {
+                name: word(props, "name").unwrap_or_default(),
+                size: size(props, "size"),
+                stroke: size(props, "strokeWidth"),
+                color: props.get("color").and_then(style::color).unwrap_or_default(),
+            },
+            "Spinner" => Self::Spinner {
+                size: size(props, "size"),
+                color: props.get("color").and_then(style::color).unwrap_or_default(),
+            },
+            "Overlay" => Self::Overlay,
+            "Floating" => Self::Floating(size(props, "distance")),
             _ => {
                 let name = props.get("name").and_then(Value::as_str).unwrap_or(kind);
                 Self::Missing(name.to_owned().into())
             }
         }
     }
+}
+
+fn flag(props: &Map<String, Value>, name: &str) -> bool {
+    props.get(name).and_then(Value::as_bool).unwrap_or_default()
+}
+
+fn word(props: &Map<String, Value>, name: &str) -> Option<String> {
+    Some(props.get(name)?.as_str()?.to_owned())
+}
+
+fn size(props: &Map<String, Value>, name: &str) -> f32 {
+    props.get(name).and_then(Value::as_f64).unwrap_or_default() as f32
 }
 
 impl Props {
@@ -214,6 +332,14 @@ impl Props {
                             "onPressOut" => props.events.press_out = true,
                             "onHoverIn" => props.events.hover_in = true,
                             "onHoverOut" => props.events.hover_out = true,
+                            "onLayout" => props.events.layout = true,
+                            "onScroll" => props.events.scroll = true,
+                            "onContentSizeChange" => props.events.content_size = true,
+                            "onFocus" => props.events.focus = true,
+                            "onBlur" => props.events.blur = true,
+                            "onKey" => props.events.key = true,
+                            // A field always tells them.
+                            "onEdit" | "onReturn" => {}
                             _ => unsupported(format!("{kind}: {event}")),
                         }
                     }
@@ -234,8 +360,16 @@ impl Props {
                     Some("link") => props.role = Some(gpui::Role::Link),
                     _ => unsupported(format!("{kind}: {name} {value}")),
                 },
-                // It only names the element for tests.
-                "testID" => {}
+                "tooltip" => props.tooltip = value.as_str().map(|text| text.to_owned().into()),
+                "tooltipAtOnce" => props.tooltip_at_once = flag,
+                "blocks" => props.blocks = flag,
+                "shadow" => props.shadow = flag,
+                // They only name the element for tests, or make a finger's target larger.
+                "testID" | "hitSlop" => {}
+                // Read above.
+                "horizontal" | "initialText" | "placeholder" | "placeholderTextColor" | "multiline"
+                | "secret" | "autoFocus" | "keys"
+                    if kind != "View" && kind != "Text" => {}
                 _ => unsupported(format!("{kind}: {name}")),
             }
         }

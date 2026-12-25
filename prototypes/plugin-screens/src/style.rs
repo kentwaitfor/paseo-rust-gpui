@@ -13,6 +13,38 @@ use serde_json::{Map, Value};
 pub struct NodeStyle {
     pub layout: StyleRefinement,
     pub words: WordStyle,
+    /// Of single borders. GPUI has one color for all four.
+    pub border_colors: gpui::EdgesRefinement<Hsla>,
+}
+
+/// How letters are changed before they are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Letters {
+    AsWritten,
+    Upper,
+    Lower,
+    /// The first of each word is large.
+    Capital,
+}
+
+impl Letters {
+    pub fn change(self, words: &str) -> String {
+        match self {
+            Self::AsWritten => words.into(),
+            Self::Upper => words.to_uppercase(),
+            Self::Lower => words.to_lowercase(),
+            Self::Capital => {
+                let mut starts = true;
+                let change = |letter: char| {
+                    let is_first = std::mem::replace(&mut starts, letter.is_whitespace());
+                    let large = is_first.then(|| letter.to_uppercase());
+                    let same = (!is_first).then_some(letter);
+                    large.into_iter().flatten().chain(same)
+                };
+                words.chars().flat_map(change).collect()
+            }
+        }
+    }
 }
 
 /// How text looks. A text inside another one takes over what it does not set itself.
@@ -28,6 +60,7 @@ pub struct WordStyle {
     pub align: Option<TextAlign>,
     pub underline: Option<bool>,
     pub strike: Option<bool>,
+    pub letters: Option<Letters>,
 }
 
 impl WordStyle {
@@ -43,6 +76,7 @@ impl WordStyle {
             align: self.align.or(outer.align),
             underline: self.underline.or(outer.underline),
             strike: self.strike.or(outer.strike),
+            letters: self.letters.or(outer.letters),
         }
     }
 }
@@ -63,7 +97,7 @@ impl NodeStyle {
         }
         Self {
             layout,
-            words: WordStyle::default(),
+            ..Self::default()
         }
     }
 }
@@ -115,7 +149,11 @@ pub fn read(from: &Map<String, Value>, to: &mut NodeStyle, unsupported: &mut dyn
 }
 
 fn set(name: &str, value: &Value, to: &mut NodeStyle) -> Option<()> {
-    let NodeStyle { layout, words } = to;
+    let NodeStyle {
+        layout,
+        words,
+        border_colors,
+    } = to;
     let word = || value.as_str();
     match name {
         "flex" => {
@@ -217,7 +255,18 @@ fn set(name: &str, value: &Value, to: &mut NodeStyle) -> Option<()> {
         "color" => words.color = Some(color(value)?),
         "fontSize" => words.size = Some(px(number(value)?)),
         "lineHeight" => words.line_height = Some(px(number(value)?)),
-        "fontFamily" => words.family = Some(word()?.to_owned().into()),
+        "fontFamily" => words.family = Some(family(word()?)),
+        "textTransform" => {
+            words.letters = Some(match word()? {
+                "none" => Letters::AsWritten,
+                "uppercase" => Letters::Upper,
+                "lowercase" => Letters::Lower,
+                "capitalize" => Letters::Capital,
+                _ => return None,
+            });
+        }
+        // Nothing here can be selected by accident.
+        "userSelect" => {}
         "fontWeight" => {
             words.weight = Some(FontWeight(match value.as_str() {
                 Some("normal") => 400.,
@@ -258,6 +307,11 @@ fn set(name: &str, value: &Value, to: &mut NodeStyle) -> Option<()> {
                 corners(&mut layout.corner_radii, corner, px(number(value)?).into())?;
             } else if let Some(side) = name
                 .strip_prefix("border")
+                .and_then(|name| name.strip_suffix("Color"))
+            {
+                sides(border_colors, side, color(value)?)?;
+            } else if let Some(side) = name
+                .strip_prefix("border")
                 .and_then(|name| name.strip_suffix("Width"))
             {
                 sides(&mut layout.border_widths, side, px(number(value)?).into())?;
@@ -267,6 +321,21 @@ fn set(name: &str, value: &Value, to: &mut NodeStyle) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// The first of a list. The general names mean here what they mean to a browser.
+fn family(names: &str) -> SharedString {
+    let first = names.split(',').next().unwrap_or_default().trim();
+    let mono = if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "DejaVu Sans Mono"
+    };
+    match first.trim_matches(['"', '\'']) {
+        "monospace" | "ui-monospace" => mono.into(),
+        "System" | "system-ui" | "sans-serif" => ".SystemUIFont".into(),
+        name => name.to_owned().into(),
+    }
 }
 
 fn number(value: &Value) -> Option<f32> {
@@ -365,7 +434,7 @@ fn corners(
     found.then_some(())
 }
 
-fn color(value: &Value) -> Option<Hsla> {
+pub fn color(value: &Value) -> Option<Hsla> {
     let text = value.as_str()?.trim();
     if text == "transparent" {
         return Some(gpui::transparent_black());

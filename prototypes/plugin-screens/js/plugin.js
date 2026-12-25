@@ -6,39 +6,15 @@ import * as ReactQuery from "@tanstack/react-query";
 import * as Zod from "zod";
 import * as shared from "@getpaseo/plugin";
 import * as client from "@getpaseo/plugin/client";
-import { PluginComposersProvider, PluginRpcProvider, PaseoApiProvider } from "@getpaseo/plugin/client/host";
+import {
+  PaseoApiProvider, PluginClientStateProvider, PluginComposerProvider, PluginComposersProvider, PluginRpcProvider,
+} from "@getpaseo/plugin/client/host";
 import { unsupported } from "./environment.js";
-import { withGaps, reactNative } from "./react-native.js";
+import { components, Surroundings } from "./paseo.js";
+import { h, reactNative, withGaps } from "./react-native.js";
 import { act, createRoot } from "./renderer.js";
 
 const native = globalThis.__native;
-const toast = {
-  show: (message, options) => later(call("toast", { message, ...options })),
-  error: (message) => later(call("toast", { message, variant: "error" })),
-};
-const ui = withGaps("@getpaseo/plugin/client/ui", { useToast: () => toast });
-const clientModule = withGaps("@getpaseo/plugin/client", { ...client });
-const modules = {
-  react: React,
-  "react/jsx-runtime": ReactJsxRuntime,
-  "react-native": reactNative,
-  "@tanstack/react-query": ReactQuery,
-  zod: Zod,
-  "@getpaseo/plugin": shared,
-  "@getpaseo/plugin/client": clientModule,
-  "@getpaseo/plugin/client/ui": ui,
-  "@getpaseo/plugin/client/react-native": ui,
-};
-
-function find(name) {
-  if (Object.hasOwn(modules, name)) return modules[name];
-  throw new Error(`Module "${name}" is not available in plugin client code`);
-}
-
-let host;
-const listeners = new Set();
-const added = {};
-const roots = new Map();
 const waiting = new Map();
 let lastCall = 0;
 
@@ -50,41 +26,101 @@ function call(name, input) {
   });
 }
 
-export function answer(id, error) {
+/** `output` is JSON, or empty if there is nothing to say. */
+export function answer(id, error, output) {
   const call = waiting.get(id);
   waiting.delete(id);
-  if (error === null) call?.resolve();
-  else call?.reject(new Error(error));
+  if (error !== null) call?.reject(new Error(error));
+  else call?.resolve(output ? JSON.parse(output) : undefined);
 }
 
 const later = (promise) => void promise.catch((error) => console.error(error));
-let composers = [];
-function readComposers() {
-  const { composer } = host;
-  if (!composer) return void (composers = []);
-  composers = [
-    {
-      ...composer,
-      setPrompt: (text) => later(call("composer.setPrompt", { text })),
-      insertText: (text) => later(call("composer.insertText", { text })),
-      focus: () => call("composer.focus", {}),
-      setMetadata: (patch) => call("composer.setMetadata", { patch }),
-      setOptions: (patch) => call("composer.setOptions", { patch }),
-    },
-  ];
-}
-const composersSource = {
-  subscribe(_selector, listener) {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  },
-  resolve: () => composers,
+const toast = {
+  show: (message, options) => later(call("toast", { message, ...options })),
+  error: (message) => later(call("toast", { message, variant: "error" })),
+  dismiss: () => later(call("toast", {})),
 };
 
-/** What the host shows has changed. */
-export function update(next) {
+const ui = withGaps("@getpaseo/plugin/client/ui", components(call));
+const modules = {
+  react: React,
+  "react/jsx-runtime": ReactJsxRuntime,
+  "react-native": reactNative,
+  "@tanstack/react-query": ReactQuery,
+  zod: Zod,
+  "@getpaseo/plugin": shared,
+  "@getpaseo/plugin/client": withGaps("@getpaseo/plugin/client", { ...client }),
+  "@getpaseo/plugin/client/ui": ui,
+  "@getpaseo/plugin/client/react-native": ui,
+};
+
+function find(name) {
+  if (Object.hasOwn(modules, name)) return modules[name];
+  throw new Error(`Module "${name}" is not available in plugin client code`);
+}
+
+let host;
+const listeners = new Set();
+const listen = (listener) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+const added = {};
+const roots = new Map();
+
+/** Takes over a new state, but keeps the parts that are the same, so that nothing is drawn again for them. */
+function read(next) {
+  for (const name in host) if (JSON.stringify(host[name]) === JSON.stringify(next[name])) next[name] = host[name];
+  if (host?.composer !== next.composer || !host) composers = next.composer ? [composer(next.composer)] : [];
+  if (host?.agents !== next.agents || !host) snapshot = { workspaces: [], agents: next.agents ?? [], projects: [], terminals: [] };
   host = next;
-  readComposers();
+}
+
+let composers = [];
+const composer = (state) => ({
+  ...state,
+  setPrompt: (text) => later(call("composer.setPrompt", { text })),
+  insertText: (text) => later(call("composer.insertText", { text })),
+  focus: () => call("composer.focus", {}),
+  setMetadata: (patch) => call("composer.setMetadata", { patch }),
+  setOptions: (patch) => call("composer.setOptions", { patch }),
+});
+const composersSource = { subscribe: (_selector, listener) => listen(listener), resolve: () => composers };
+
+let snapshot;
+const nothing = () => null;
+const stateSource = {
+  subscribe: listen,
+  getSnapshot: () => snapshot,
+  getAgent: (ref) => snapshot.agents.find(({ id }) => id === (typeof ref === "string" ? ref : ref.id)) ?? null,
+  getWorkspace: nothing, getProject: nothing, getTerminal: nothing,
+};
+
+const agentList = () => ({ entries: snapshot.agents.map((agent) => ({ agent })) });
+/** The daemon's API, as much as the plugins here use. */
+const paseo = withGaps("paseo", {
+  observeEvents: () => () => {},
+  agents: withGaps("paseo.agents", {
+    list: async ({ subscribe } = {}) => ({
+      ...agentList(),
+      ...(subscribe && {
+        subscription: {
+          subscribe({ snapshot }) {
+            snapshot(agentList());
+            return listen(() => snapshot(agentList()));
+          },
+          release: async () => {},
+        },
+      }),
+    }),
+    subscribe: () => () => {},
+    ref: (id) => withGaps("paseo.agents.ref", { id, send: (text) => call("agent.send", { id, text }) }),
+  }),
+});
+
+/** What the app shows has changed. */
+export function update(next) {
+  read(next);
   act(() => {
     for (const listener of [...listeners]) listener();
     for (const show of roots.values()) show();
@@ -92,22 +128,19 @@ export function update(next) {
 }
 
 export function load(source, id, state) {
-  host = state;
-  readComposers();
+  read(state);
   const context = new Proxy(
     {
       composers: () => composers,
-      paseo: withGaps("paseo", {}),
+      paseo,
+      openScreen: (input) => later(call("openScreen", input)),
+      openPanel: (id, target) => later(call("openPanel", { id, ...target })),
+      subscribe: listen,
     },
     {
       get(target, name) {
         if (name in target || typeof name !== "string") return target[name];
-        if (/^(add|on)[A-Z]/.test(name)) {
-          return (contribution) => {
-            (added[name] ??= []).push(contribution);
-            return () => {};
-          };
-        }
+        if (/^(add|on)[A-Z]/.test(name)) return (contribution) => add(name, contribution);
         unsupported(`client.${name}`);
       },
     },
@@ -121,38 +154,113 @@ export function load(source, id, state) {
   );
 }
 
-const rpc = () => Promise.reject(new Error("The prototype has no plugin server"));
+/** What a plugin adds may come, change and go at any time. */
+function add(kind, contribution) {
+  const items = (added[kind] ??= []);
+  const at = () => items.indexOf(contribution);
+  items.push(contribution);
+  const show = () => act(() => roots.forEach((show) => show()));
+  if (host && roots.size) show();
+  const remove = () => {
+    if (at() < 0) return;
+    items.splice(at(), 1);
+    show();
+  };
+  return Object.assign(remove, {
+    remove,
+    update(patch) {
+      if (at() < 0) return;
+      const next = { ...contribution, button: { ...contribution.button, ...patch } };
+      items[at()] = next;
+      contribution = next;
+      show();
+    },
+  });
+}
+
+const rpc = (name, input) => call("rpc", { name, input });
+const noSubscriptions = () => {
+  unsupported("subscriptions to the plugin's server");
+  return () => {};
+};
 
 class Boundary extends React.Component {
   state = { error: null };
   static getDerivedStateFromError = (error) => ({ error });
   render() {
     const { error } = this.state;
-    return error ? React.createElement("Missing", { name: `This plugin failed: ${error.message}` }) : this.props.children;
+    return error ? h("Missing", { name: `This plugin failed: ${error.message}` }) : this.props.children;
   }
 }
 
-/** Shows one thing that the plugin added, on a surface of its own. */
+const queries = new ReactQuery.QueryClient();
+
+/** All that surrounds each thing a plugin draws. */
+function surround(key, title, child) {
+  return h(Boundary, { key },
+    h(Surroundings.Provider, { value: surroundings(title) },
+      h(ReactQuery.QueryClientProvider, { client: queries },
+        h(PaseoApiProvider, { paseo },
+          h(PluginRpcProvider, { invoke: rpc, subscribe: noSubscriptions },
+            h(PluginClientStateProvider, { source: stateSource },
+              h(PluginComposersProvider, { source: composersSource },
+                composers[0] ? h(PluginComposerProvider, { composer: composers[0] }, child) : child)))))));
+}
+
+const known = new Map();
+function surroundings(title) {
+  const before = known.get(title);
+  if (before?.colors === host.colors) return before;
+  const value = { colors: host.colors, toast, title };
+  known.set(title, value);
+  return value;
+}
+
+function props() {
+  // The plugin API knows only ios, android and web here. Paseo's desktop app says web.
+  return {
+    theme: host.theme, host: host.host, layout: (props.layout ??= { compact: host.compact, platform: "web" }), workspaceId: "workspace", agentId: "agent",
+    currentScreen: host.screen ? { screenId: host.screen, params: {} } : null,
+    openScreen, navigation, params: {},
+  };
+}
+const openScreen = (input) => later(call("openScreen", input));
+const navigation = { openAgent: (input) => later(call("openAgent", { id: input.agentId ?? input.id })) };
+
+/** Shows what the plugin added, on a surface of its own: one thing, or all of a kind. */
 export function mount(surface, kind, id) {
-  const Component = added[kind]?.find((item) => item.id === id)?.Component;
-  if (!Component) throw new Error(`The plugin adds no ${kind} ${id}`);
+  if (!added[kind] && id) throw new Error(`The plugin adds no ${kind} ${id}`);
   const root = createRoot(surface, (error, stack) => console.error(error, stack ?? ""));
-  const queries = new ReactQuery.QueryClient();
   const show = () => {
-    const h = React.createElement;
-    // The plugin API knows only ios, android and web here. Paseo's desktop app says web.
-    const props = { theme: host.theme, host: host.host, layout: { compact: host.compact, platform: "web" }, workspaceId: "workspace" };
-    root.render(
-      h(Boundary, null,
-        h(ReactQuery.QueryClientProvider, { client: queries },
-          h(PaseoApiProvider, { paseo: withGaps("paseo", {}) },
-            h(PluginRpcProvider, { invoke: rpc, subscribe: rpc },
-              h(PluginComposersProvider, { source: composersSource }, h(Component, props)))))),
-    );
+    const items = (added[kind] ?? []).filter((item) => !id || item.id === id);
+    root.render(items.map((item) => surround(item.id, item.title, h(item.Component ?? (() => null), props()))));
   };
   roots.set(surface, show);
   show();
 }
+
+const freeze = (value) => {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) Object.values(Object.freeze(value)).forEach(freeze);
+  return value;
+};
+
+/** Shows something of a chat, if the plugin draws such things itself. Rust draws it until then. */
+export function show(surface, item, phase) {
+  freeze(item);
+  const transform = added.addTimelineTransformer?.filter(({ query }) => query.itemType === item.type)
+    .map((transformer) => transformer.transform({ item, phase })).find((output) => output !== undefined);
+  let root = rows.get(surface);
+  if (!transform && !root) return;
+  if (!root) rows.set(surface, (root = createRoot(surface, (error, stack) => console.error(error, stack ?? ""))));
+  root.render((transform?.items ?? []).map((made, index) => {
+    const renderer = added.addTimelineRenderer?.find(({ kind, version }) => kind === made.kind && version === made.version);
+    const parsed = renderer?.schema.safeParse(made.data);
+    if (!parsed?.success) return h("Missing", { key: index, name: "Plugin timeline item unavailable." });
+    return surround(index, null, h(renderer.Component, { ...props(), timestamp: rows.start, item: { ...made, data: parsed.data } }));
+  }));
+}
+const rows = new Map();
+rows.start = new Date(0);
 
 /** Runs an entry of the Command Center. */
 export function select(id) {
