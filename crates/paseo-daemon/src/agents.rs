@@ -19,10 +19,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_util::future::join_all;
+use paseo_core::agents::creating::NoMode;
 use paseo_core::agents::letters::{self, Sender, enveloped, sealed, shown};
 use paseo_core::agents::mailbox::{Haste, Mail};
 use paseo_core::agents::{
-    Agent, Answer, Busy, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
+    Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     ToolPolicy, Visibility, parent_in,
 };
 use paseo_core::timeline::{Entry, History, Item, Part, Retirement};
@@ -36,7 +37,7 @@ pub use self::live::Refreshed;
 use self::live::{Live, RewindError};
 use crate::adapters::storage::{Listed, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
-use crate::catalogs::{Catalogs, Known, Providers};
+use crate::catalogs::{Catalogs, Known, Offered, Providers};
 use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
 use crate::updates::{Update, Updates};
 pub use asking::Question;
@@ -110,6 +111,11 @@ pub enum AgentError {
         provider: String,
         valid: String,
     },
+    /// A new agent cannot begin like this.
+    #[error("{0}")]
+    NoStart(#[from] NoMode),
+    #[error("Provider '{0}' is not available")]
+    Unavailable(String),
     #[error("Agent data cannot be read or saved: {0}")]
     Storage(String),
     #[error("{0}")]
@@ -410,6 +416,19 @@ impl Agents {
         Arc::new(Live::new(agent, history, catalogs, storage, updates))
     }
 
+    /// What a provider offers for new agents in a folder. An error if there can be none.
+    pub async fn offer(&self, provider: &str, cwd: &str) -> Result<Arc<Catalog>, AgentError> {
+        let id = || provider.to_owned();
+        let entry = self.catalogs.one(&Some(cwd.to_owned()), provider).await;
+        let entry = entry.ok_or_else(|| AgentError::NoProvider(id()))?;
+        match entry.offered {
+            _ if entry.about.disabled => Err(AgentError::Disabled(id())),
+            Offered::Ready { catalog, .. } => Ok(catalog),
+            Offered::Broken(error) => Err(ProviderError(error).into()),
+            Offered::Missing | Offered::Loading => Err(AgentError::Unavailable(id())),
+        }
+    }
+
     /// Creates an agent. Clients hear that it is ready with [`Agents::announce`].
     pub async fn create(&self, plan: Plan) -> Result<Agent, AgentError> {
         let live = self.open(plan, None).await?;
@@ -443,13 +462,10 @@ impl Agents {
             let policy = parent.agent.config.tool_policy.as_ref();
             plan.config.tool_policy = ToolPolicy::under(plan.config.tool_policy.take(), policy);
         }
-        let given = plan.config.provider_options.is_some();
-        let mut options = plan.config.provider_options.take().unwrap_or_default();
         if past.is_none() {
-            provider.modernize(&mut plan.config.mode, &mut options);
+            modernize(&*provider, &mut plan.config);
         }
-        plan.config.provider_options =
-            Some(options.clone()).filter(|options| given || !options.is_empty());
+        let options = plan.config.provider_options.clone().unwrap_or_default();
         provider.check(&options).map_err(AgentError::BadOptions)?;
         let servers = plan.config.tool_servers.clone().unwrap_or_default();
         let approved = plan.config.tool_policy.iter();
@@ -958,6 +974,14 @@ fn now_after(before: &str) -> String {
     let next = before.parse::<jiff::Timestamp>().ok();
     let next = next.and_then(|time| time.checked_add(jiff::Span::new().milliseconds(1)).ok());
     next.map_or(now, |time| format!("{time:.3}"))
+}
+
+/// Puts what a client asks for in the words of an older version into those of this one.
+pub fn modernize(provider: &dyn Provider, config: &mut Config) {
+    let given = config.provider_options.is_some();
+    let mut options = config.provider_options.take().unwrap_or_default();
+    provider.modernize(&mut config.mode, &mut options);
+    config.provider_options = Some(options).filter(|options| given || !options.is_empty());
 }
 
 fn check_enabled(id: &str, provider: &dyn Provider) -> Result<(), AgentError> {

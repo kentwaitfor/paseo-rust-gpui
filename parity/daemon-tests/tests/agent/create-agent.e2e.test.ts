@@ -119,6 +119,25 @@ describe("create_agent", { timeout: 60_000 }, () => {
     expect(await free.tools.use("set_agent_mode", { agentId: free.id, modeId: "auto" })).toMatchObject({ newMode: "auto" });
   });
 
+  test("the user cannot start an agent in a mode that its provider does not have", async () => {
+    const context = await start({ providerOverrides: { off: { extends: "codex", label: "Off", enabled: false } } });
+    const { client, daemon } = context;
+    const begin = (provider: string, modeId?: string) =>
+      client.createAgent({ provider, cwd: daemon.workDir, title: "T", modeId }).then(
+        (agent) => agent.currentModeId,
+        (error: Error) => error.message,
+      );
+    expect(await begin("codex", "nope")).toBe(
+      "Invalid mode 'nope' for provider 'codex'. Available modes: auto, auto-review, full-access",
+    );
+    expect(await begin("claude", "nope")).toBe(
+      "Invalid mode 'nope' for provider 'claude'. Available modes: plan, default, acceptEdits, auto, bypassPermissions",
+    );
+    expect(await begin("off", "auto")).toBe("Provider 'off' is disabled");
+    expect((await client.fetchAgents()).entries).toEqual([]);
+    expect(await begin("codex", "full-access")).toBe("full-access");
+  });
+
   test("only the ACP agents of a caller that asks nobody accept every request", async () => {
     const context = await startWithAcp();
     const acp = { ...CHILD, provider: "acp-echo/x" };

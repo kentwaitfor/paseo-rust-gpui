@@ -6,13 +6,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use paseo_core::agents::creating::Beginner;
 use paseo_core::agents::{Agent, Plan, Visibility, title_from};
 use paseo_core::workspaces::Wishes;
 use paseo_protocol::{
     CreationSnapshot, CreationSnapshotFailedStage, CreationSnapshotKind, CreationSnapshotPhase,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -21,7 +22,7 @@ use super::{describe, describe_agent};
 use crate::adapters::files;
 use crate::adapters::storage::digest;
 use crate::adapters::uploads::{Content, Words};
-use crate::agents::{AgentError, Agents, When};
+use crate::agents::{AgentError, Agents, When, modernize};
 use crate::updates::{Update, Updates};
 use crate::workspaces::{Directory, OpenError};
 
@@ -516,6 +517,19 @@ impl Run<'_, '_> {
             plan.workspace_id = Some(workspace.workspace_id.clone());
             unnamed = Some(workspace);
         }
+        let offer = agents.offer(&plan.provider, &plan.cwd).await?;
+        if let Some(provider) = agents.catalogs().provider(&plan.provider) {
+            modernize(&*provider, &mut plan.config);
+        }
+        let beginner = Beginner {
+            provider: &plan.provider,
+            mode: plan.config.mode.as_deref(),
+            modes: &offer.modes,
+            silencer: None,
+            caller: None,
+        };
+        let mode = beginner.begin(&mut Map::new()).map_err(AgentError::from)?;
+        plan.config.mode = mode;
         let agent = agents.create(plan).await?;
         self.record.in_flight = message.as_ref().map(|_| Stage::Prompt);
         self.reach(CreationSnapshotPhase::AgentReady, |at| {
