@@ -1,0 +1,76 @@
+//! The app for macOS, Linux, iOS and browsers.
+
+mod daemon;
+
+use gpui::prelude::*;
+use gpui::{App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
+use paseo_ui::shell::Shell;
+use paseo_ui::theme::{self, Preference};
+
+fn main() {
+    #[cfg(target_family = "wasm")]
+    gpui_platform::web_init();
+    // The connection to a daemon runs on it. The guard lets GPUI's thread start one.
+    #[cfg(not(target_family = "wasm"))]
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("a thread for the network");
+    #[cfg(not(target_family = "wasm"))]
+    let _guard = runtime.enter();
+
+    gpui_platform::application().run(|cx| {
+        theme::init(Preference::default(), cx);
+        daemon::connect(cx);
+        let options = window_options(cx);
+        cx.open_window(options, |window, cx| {
+            #[cfg(target_os = "ios")]
+            status_bar(window);
+            cx.new(|cx| Shell::new(window, cx))
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+
+/// As the original's desktop app opens a window. Phones and browsers choose the size themselves.
+fn window_options(cx: &App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Paseo".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(16.), px(14.))),
+        }),
+        app_id: Some("paseo".into()),
+        ..Default::default()
+    }
+}
+
+/// Keeps the clock and the battery readable. As in the original, they go with the system's colors.
+#[cfg(target_os = "ios")]
+fn status_bar(window: &mut gpui::Window) {
+    use gpui::WindowAppearance::{Dark, VibrantDark};
+    use gpui_platform_ios::{StatusBarContentStyle, ios::set_status_bar_style};
+
+    let follow = |window: &mut gpui::Window| {
+        set_status_bar_style(match window.appearance() {
+            Dark | VibrantDark => StatusBarContentStyle::Light,
+            _ => StatusBarContentStyle::Dark,
+        });
+    };
+    follow(window);
+    window
+        .observe_window_appearance(move |window, _| follow(window))
+        .detach();
+}
+
+/// Tells developers something. People who use the app don't see it.
+fn say(what: &str) {
+    #[cfg(not(target_family = "wasm"))]
+    eprintln!("{what}");
+    #[cfg(target_family = "wasm")]
+    web_sys::console::log_1(&what.into());
+}

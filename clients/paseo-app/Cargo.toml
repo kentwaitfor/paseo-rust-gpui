@@ -1,0 +1,26 @@
+[package]
+name = "paseo-app"
+description = "The app for macOS, Linux, iOS and browsers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+# Shaders are compiled when it starts, because compiling them ahead needs a download for Xcode.
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+paseo-client = { path = "../paseo-client" }
+paseo-network = { path = "../paseo-network" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-ui = { path = "../paseo-ui" }
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-sys = { version = "0.3", features = ["Location", "Window", "console"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_platform_ios = "=0.3.0"
