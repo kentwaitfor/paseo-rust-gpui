@@ -334,7 +334,8 @@ impl Rig {
             let lists = self.lists.wake_at();
             let checkouts = self.checkouts.wake_at();
             let chats = self.chats.wake_at();
-            let next = [wake, lists, checkouts, chats, pong]
+            let directory = self.directory.wake_at();
+            let next = [wake, lists, checkouts, directory, chats, pong]
                 .into_iter()
                 .flatten()
                 .min();
@@ -353,6 +354,10 @@ impl Rig {
             } else if checkouts == Some(next) {
                 self.does_with_checkouts(|checkouts, connection, now| {
                     checkouts.tick(now, connection);
+                });
+            } else if directory == Some(next) {
+                self.does_with_directory(|directory, connection, now| {
+                    directory.tick(now, connection);
                 });
             } else {
                 self.chats.tick(self.now);
@@ -492,6 +497,36 @@ impl Requests {
     /// The same, by kind of request and then by folder.
     pub fn take_by_kind(&mut self, rig: &mut Rig) -> Vec<Value> {
         self.take_in_order(rig, |text| (text("type"), text("cwd")))
+    }
+
+    /// The same, by what they are about, as `record-directory.mjs` has them.
+    pub fn take_by_content(&mut self, rig: &mut Rig) -> Vec<Value> {
+        let messages = std::mem::take(&mut rig.sent).into_iter();
+        let own = messages.filter(|(_, message)| message["type"] == "session");
+        let mut requests: Vec<_> = own
+            .map(|(_, mut message)| message["message"].take())
+            .collect();
+        requests.sort_by_cached_key(|request| {
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            let agents = request["agentIds"].as_array().into_iter().flatten();
+            let agents: Vec<_> = agents.map(text).collect();
+            let is_live = !request["subscribe"].is_null();
+            [
+                text(&request["type"]),
+                text(&request["agentId"]),
+                agents.join(","),
+                text(&request["events"][0]),
+                text(&request["subscriptionId"]),
+                text(&request["page"]["cursor"]),
+                if is_live { "live" } else { "" }.into(),
+            ]
+            .join(" ")
+        });
+        for request in &mut requests {
+            let id = request.as_object_mut().unwrap().remove("requestId");
+            self.0.push(id.unwrap().as_str().unwrap().to_owned());
+        }
+        requests
     }
 
     fn take_in_order<K: Ord>(

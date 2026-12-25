@@ -9,14 +9,14 @@ use paseo_protocol::{
     CheckoutPrStatus, CheckoutPrStatusChecksItem, CheckoutPrStatusGithub,
     CheckoutPrStatusGithubAutoMergeRequest, CheckoutPrStatusGithubRepository,
     CheckoutPrStatusMergeable, CheckoutPrStatusRequest, CheckoutPrStatusResponse,
-    CheckoutPrStatusResponsePayload as Payload, Number,
+    CheckoutPrStatusResponsePayload as Payload,
 };
 use serde_json::{Map, Value, json};
 
 use super::unknown;
 use crate::code_hosts::Said;
 use crate::connections::Daemon;
-use crate::updates::Update;
+use crate::connections::describe::number;
 
 pub async fn status(daemon: &Daemon, request: CheckoutPrStatusRequest) -> CheckoutPrStatusResponse {
     let folder = daemon.workspaces.absolute(&request.cwd);
@@ -39,24 +39,6 @@ pub async fn status(daemon: &Daemon, request: CheckoutPrStatusRequest) -> Checko
         r#type: Default::default(),
         payload,
     }
-}
-
-/// Asks the code host again about each folder that somebody asked for, when another branch or commit is there.
-pub fn follow_code_hosts(daemon: &Arc<Daemon>) {
-    let followed = Arc::downgrade(daemon);
-    daemon.updates.listen(move |update| {
-        let Some(daemon) = followed.upgrade() else {
-            return false;
-        };
-        if let Update::Checkout(folder) = &**update
-            && let Some(report) = daemon.workspaces.state_of(folder)
-            && daemon.code_hosts.is_outdated(folder, &report)
-        {
-            let folder = folder.clone();
-            tokio::spawn(async move { daemon.code_hosts.ask(&folder, &report).await });
-        }
-        true
-    });
 }
 
 /// Asks the code host again after something was done that it can know of. Nobody waits for it.
@@ -188,12 +170,4 @@ fn describe_github(facts: GitHubFacts) -> CheckoutPrStatusGithub {
         is_merge_queue_enabled: Some(facts.has_merge_queue),
         is_in_merge_queue: Some(facts.is_in_merge_queue),
     }
-}
-
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "JavaScript has no other numbers either"
-)]
-fn number(number: u64) -> Number {
-    (number as f64).into()
 }

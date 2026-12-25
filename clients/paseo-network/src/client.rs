@@ -12,7 +12,8 @@ use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
-use paseo_client::directory::{self, Directory, Intent, IntentId, StopId};
+use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
+use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
@@ -30,6 +31,7 @@ use tokio::sync::mpsc::{
 use tokio::sync::{oneshot, watch};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::archiving::Wishes;
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
 use crate::shelf::{Answer, Kept};
@@ -85,6 +87,7 @@ pub(crate) enum Order {
     Close,
     Ask(Question, Answered),
     Upload(File, Answered),
+    ReadFile(ReadFile, oneshot::Sender<Result<Read, Failure>>),
     Tell(
         Box<SessionInboundMessage>,
         oneshot::Sender<Result<(), Failure>>,
@@ -98,6 +101,8 @@ pub(crate) enum Order {
     /// Somebody wants the directory, or does not any more.
     WantDirectory(bool),
     WithDirectory(DirectoryWork),
+    Archive(Wishes),
+    HurryArchiving,
     WithChats(ChatWork),
     WithCheckouts(CheckoutWork),
     WithTerminals(TerminalWork),
@@ -315,6 +320,9 @@ impl Client {
     /// Whether the user can see the app. Until this is called, it counts as seen.
     pub fn set_in_front(&self, is_in_front: bool) {
         self.with_chats(move |chats, around| chats.set_in_front(around, is_in_front));
+        if !is_in_front {
+            self.hurry_archiving();
+        }
     }
 
     /// Tries again to bring a chat up to date, after it failed.
@@ -381,6 +389,17 @@ impl Client {
                 Err(refused::<FileUploadRequest>(error))
             }
         }
+    }
+
+    /// Reads a file of a workspace.
+    pub async fn read_file(&self, wanted: ReadFile) -> Result<Read, Failure> {
+        self.order(|read| Order::ReadFile(wanted, read)).await
+    }
+
+    /// What is in a folder of a workspace.
+    pub async fn list_folder(&self, workspace: &str, path: &str) -> Result<Folder, Failure> {
+        let answer = self.ask(files::list(workspace, path)).await?;
+        files::listed(&answer.payload)
     }
 
     fn with_directory(&self, act: impl FnOnce(&mut Directory) + Send + 'static) {
@@ -721,6 +740,8 @@ struct Driver<N: Network> {
     terminals: Terminals,
     /// How many want the directory.
     wanting: usize,
+    /// Who hears what becomes of agents to archive.
+    wishing: HashMap<WishId, UnboundedSender<WishNews>>,
     shown: watch::Sender<directory::Shown>,
     shown_chats: watch::Sender<chats::Shown>,
     shown_checkouts: watch::Sender<checkouts::Shown>,
@@ -734,6 +755,7 @@ struct Driver<N: Network> {
     status: watch::Sender<Status>,
     connecting: Vec<oneshot::Sender<Result<(), Failure>>>,
     asked: HashMap<QuestionId, Answered>,
+    reading: HashMap<QuestionId, oneshot::Sender<Result<Read, Failure>>>,
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
@@ -768,6 +790,7 @@ impl<N: Network> Driver<N> {
             chats: Chats::default(),
             checkouts: Checkouts::default(),
             wanting: 0,
+            wishing: HashMap::new(),
             shown,
             shown_chats,
             shown_checkouts,
@@ -782,6 +805,7 @@ impl<N: Network> Driver<N> {
             status,
             connecting: vec![],
             asked: HashMap::new(),
+            reading: HashMap::new(),
             measuring: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
@@ -818,7 +842,8 @@ impl<N: Network> Driver<N> {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
             let checkouts = self.checkouts.wake_at();
-            let wake = [own, lists, checkouts, self.chats.wake_at()]
+            let (directory, chats) = (self.directory.wake_at(), self.chats.wake_at());
+            let wake = [own, lists, checkouts, directory, chats]
                 .into_iter()
                 .flatten()
                 .min();
@@ -860,6 +885,8 @@ impl<N: Network> Driver<N> {
                         self.lists.tick(now, &mut self.connection);
                     } else if wake == checkouts {
                         self.checkouts.tick(now, &mut self.connection);
+                    } else if wake == directory {
+                        self.directory.tick(now, &mut self.connection);
                     } else {
                         self.chats.tick(now);
                     }
@@ -887,6 +914,10 @@ impl<N: Network> Driver<N> {
             Order::Ask(question, answered) => {
                 let id = self.connection.ask(now, question);
                 self.asked.insert(id, answered);
+            }
+            Order::ReadFile(wanted, read) => {
+                let id = self.connection.read_file(now, wanted);
+                self.reading.insert(id, read);
             }
             Order::Upload(file, answered) => {
                 let id = self.connection.upload(now, &file);
@@ -930,6 +961,23 @@ impl<N: Network> Driver<N> {
             }
             Order::WithCheckouts(act) => act(&mut self.checkouts, &mut self.connection, now),
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
+            Order::Archive(wishes) => {
+                let (directory, connection) = (&mut self.directory, &mut self.connection);
+                match wishes {
+                    Wishes::One(wish, tell) => {
+                        let id = directory.archive(now, connection, wish);
+                        self.wishing.insert(id, tell);
+                    }
+                    Wishes::Several(all) => {
+                        let (wishes, tell): (_, Vec<_>) = all.into_iter().unzip();
+                        let ids = directory.archive_all(now, connection, wishes);
+                        self.wishing.extend(ids.into_iter().zip(tell));
+                    }
+                }
+            }
+            Order::HurryArchiving => {
+                self.directory.hurry_archiving(now, &mut self.connection);
+            }
             Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
@@ -1018,6 +1066,11 @@ impl<N: Network> Driver<N> {
                         let _ = answered.send(answer);
                     }
                 }
+                Effect::File(id, file) => {
+                    if let Some(read) = self.reading.remove(&id) {
+                        let _ = read.send(file);
+                    }
+                }
                 Effect::Measured(id, took) => {
                     if let Some(done) = self.measuring.remove(&id) {
                         let _ = done.send(took);
@@ -1044,6 +1097,16 @@ impl<N: Network> Driver<N> {
         self.publish();
         if self.directory.take_changed() {
             self.shown.send_replace(self.directory.shown().clone());
+        }
+        // The directory shows it before anybody hears of it.
+        for (wish, news) in self.directory.take_wish_news() {
+            let is_over = news == WishNews::Over;
+            if let Some(tell) = self.wishing.get(&wish) {
+                let _ = tell.send(news);
+            }
+            if is_over {
+                self.wishing.remove(&wish);
+            }
         }
         if self.chats.take_changed() {
             self.shown_chats
