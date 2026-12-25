@@ -136,7 +136,7 @@ impl Agents {
         };
         let live = self.open(plan, Some((asked.session, None))).await?;
         let mut state = live.state.lock().await;
-        let rows = state.history()?.entries().len();
+        let rows = state.history()?.len();
         Ok((state.agent.clone(), rows))
     }
 
@@ -340,7 +340,7 @@ impl Agents {
         for (id, news) in keep_subagents(&self.storage, &state.agent, &provider, helpers)? {
             state.publish_subagent(id, news);
         }
-        let rows = state.history()?.entries().len();
+        let rows = state.history()?.len();
         Ok((state.agent.clone(), rows))
     }
 }
