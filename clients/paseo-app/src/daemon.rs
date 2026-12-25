@@ -35,10 +35,10 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, AgentRewindMode, ClearAgentAttentionMessage,
-    ClearAgentAttentionMessageAgentId, ListCommandsResponsePayloadCommandsItem,
-    SessionInboundMessage, SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
-    UploadedFileAttachment, WSClientType,
+    ActiveTurnBehavior, AgentPermissionResponse, AgentProfile, AgentRewindMode,
+    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
+    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
@@ -54,6 +54,7 @@ use paseo_workspaces::adding;
 
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
+use crate::profiles;
 use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
@@ -502,6 +503,18 @@ impl Daemon for Shared {
         }
     }
 
+    fn new_profile_id(&self) -> String {
+        profiles::new_id()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        profiles::add(&self.client, profile)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        profiles::remove(&self.client, id)
+    }
+
     fn create_terminal(
         &self,
         place: terminals::Place,
@@ -616,6 +629,7 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         has_queue: can("agentMessageQueue"),
         switches_providers: can("providerSwitching"),
         lists_prompts: can("agentTimelinePromptIndex"),
+        keeps_profiles: can("agentProfiles") && can("agentConfigApply"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
         detaches: can("agentDetach"),
@@ -644,7 +658,7 @@ fn show_screens(
     is_near: bool,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 4] {
+) -> [Task<()>; 6] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -688,6 +702,8 @@ fn show_screens(
         }
     });
 
+    let kept = profiles::follow(client, &screens, window, cx);
+    let providers = profiles::follow_providers(client, &screens, window, cx);
     let (mut subagents, view) = (client.subagents(), screens.clone());
     let subagents = window.spawn(cx, async move |cx| {
         while let Some(shown) = subagents.changed().await {
@@ -703,7 +719,7 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, subagents, chats]
+    [directories, states, kept, providers, subagents, chats]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -743,7 +759,7 @@ pub(crate) struct Daemons {
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 4])>,
+    shown: Option<(LinkId, [Task<()>; 6])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 3])>,
 }

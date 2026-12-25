@@ -6,6 +6,7 @@ use paseo_client::directory::Choice;
 use paseo_composer::controls::{
     Block, HomeRow, Mode, Page, Pick, Selection, Shape, Subject, ToggleOption,
 };
+use paseo_composer::models::Pane;
 use paseo_ui::card::{self, Beside, Density, Detail};
 use paseo_ui::control::{Control, Press};
 use paseo_ui::icon::Icon;
@@ -17,7 +18,10 @@ use paseo_ui::slider::{Slider, Stop, Take};
 use paseo_ui::theme::{ActiveTheme, icon};
 
 use super::super::button::{highlighted, mode_icon, option_icon};
-use super::super::models::sign;
+use super::super::models::{ROW, sign};
+use super::super::profiles::{draw_heading, draw_pencil};
+use super::super::rows::Rows;
+use super::stack::{OPEN, draw_header, folding};
 use super::{Drawn, Sheet, choice};
 use crate::names;
 
@@ -53,7 +57,9 @@ impl Sheet {
     ) -> Stateful<Div> {
         let model = self.draw_model(window, cx);
         let model = card::buttons(vec![model], cx.theme()).mb_4();
-        let mut blocks: Drawn = vec![model.into_any_element()];
+        let profiles = self.draw_profiles(window, cx);
+        let mut blocks: Drawn = profiles.into_iter().collect();
+        blocks.push(model.into_any_element());
         for block in self.controls.home() {
             blocks.push(match block {
                 Block::Slider(selection) => self.draw_slider(&selection, window, cx),
@@ -92,6 +98,48 @@ impl Sheet {
         }
         let content = div().px_4().pt_2().pb_6().children(blocks);
         self.scrolling(names::SHEET_HOME, content)
+    }
+
+    /// The profiles in a card that opens and closes.
+    fn draw_profiles(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let models = &self.controls.models;
+        let profiles = models.profiles.as_ref()?;
+        if profiles.is_empty() && !models.can_edit_profiles {
+            return None;
+        }
+        let theme = cx.theme();
+        let is_open = self.shows_profiles;
+        let act = Self::acts(cx);
+        let mark = sign(Icon::Layers, icon::SM, theme);
+        let header = draw_header(div().child("Profiles"), mark, window, cx)
+            .named(names::PROFILES_HEADER)
+            .aria_label("Profiles")
+            .children((is_open && models.can_edit_profiles).then(|| draw_pencil(&act, window, cx)));
+        let toggle = cx.listener(|own, _, _, cx| {
+            own.shows_profiles = !own.shows_profiles;
+            own.profiles = Rows::default();
+            cx.notify();
+        });
+        let header = folding(names::PROFILES_HEADER, header, is_open, theme);
+        let list = is_open.then(|| {
+            let end = px(4.);
+            let height = ROW * profiles.len().max(1) as f32 + end;
+            let pane = Pane::Profiles(models.profile_items());
+            let row = |at| self.draw_item(&pane, at, &act, window, cx);
+            let list = self.profiles.draw(
+                names::PROFILES_LIST,
+                &pane,
+                row,
+                |heading| draw_heading(heading, None, window, cx),
+                div().pb(end),
+                window,
+            );
+            let line = div().border_t_1().border_color(theme.colors.border);
+            line.child(self.apart(list, height.min(OPEN)))
+        });
+        let card = card::card(theme).named(names::PROFILES_CARD).mb_3();
+        let card = card.child(header.on_click(Box::new(toggle)));
+        Some(card.children(list).into_any_element())
     }
 
     /// A row that leads to another page.

@@ -130,17 +130,13 @@ impl StackState {
             Move::Return => {
                 let first = stack.is_search().then_some(0);
                 match stack.active.or(first).map(|at| &items[at]) {
-                    Some(Item::Model { row, .. }) => Outcome::Chosen {
-                        provider: row.provider.clone(),
-                        model: row.model.clone(),
-                    },
                     Some(Item::Fold {
                         provider, is_open, ..
                     }) => {
                         self.toggle_fold(provider, *is_open);
                         Outcome::Moved
                     }
-                    None => Outcome::NotHeard,
+                    item => item.and_then(Item::outcome).unwrap_or(Outcome::NotHeard),
                 }
             }
             Move::Left | Move::Right => Outcome::NotHeard,
