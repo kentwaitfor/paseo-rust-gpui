@@ -1,0 +1,16 @@
+[package]
+name = "paseo-terminal-view"
+description = "Draws the terminals of the clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+paseo-terminal = { path = "../paseo-terminal" }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", default-features = false, features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "test-support", "wayland", "x11"] }
+serde_json = "1"

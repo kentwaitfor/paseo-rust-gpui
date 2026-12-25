@@ -6,9 +6,13 @@
 
 pub mod attachment;
 pub mod claims;
+pub mod colors;
+pub mod drawing;
+pub mod drawn;
 pub mod keyboard;
 pub mod modes;
 pub mod mouse;
 pub mod paste;
+pub mod screen;
 pub mod size;
 pub mod stream;
