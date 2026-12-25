@@ -16,6 +16,7 @@ import { parseArgs, promisify } from "node:util";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { type Browser, chromium, type Page } from "playwright";
 import { captureFolder, originalDaemon } from "./daemon.ts";
+import { withoutProviders } from "./programs.ts";
 import { seed } from "./screens/seed.ts";
 import { World } from "./world.ts";
 
@@ -51,7 +52,7 @@ async function launch(world: World): Promise<App> {
     detached: true,
     stdio: "ignore",
     env: {
-      PATH: "/usr/bin:/bin",
+      PATH: withoutProviders("/usr/bin:/bin"),
       HOME: home,
       LANG: "en_US.UTF-8",
       TZ: "UTC",
@@ -242,7 +243,7 @@ async function measure(world: World, client: DaemonClient, workspaceId: string):
 const repeats = Number(values.repeats);
 const loadBefore = os.loadavg()[0] ?? 0;
 const samples: Sample[] = [];
-const world = await World.create(originalDaemon(), "app-speed", { PATH: "/usr/bin:/bin" }, PORT);
+const world = await World.create(originalDaemon(), "app-speed", { PATH: withoutProviders("/usr/bin:/bin") }, PORT);
 try {
   const client = await world.connect();
   const { workspaceId } = await seed(world, client);

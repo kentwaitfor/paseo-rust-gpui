@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { originalDaemon } from "../src/daemon.ts";
+import { withoutProviders } from "../src/programs.ts";
 import { World } from "../src/world.ts";
 import { claudeEnv, codexEnv, startModel } from "./stand-ins.mjs";
 
@@ -21,7 +22,7 @@ const world = await World.create(
   daemon ? { name: "port", command: path.resolve(daemon), args: [], cwd: folder } : originalDaemon(),
   `stand-ins-${process.pid}`,
   {
-    PATH: [path.join(folder, "bin"), path.dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+    PATH: [path.join(folder, "bin"), withoutProviders(`${path.dirname(process.execPath)}:/usr/bin:/bin`)].join(":"),
     ...(provider === "claude" ? claudeEnv(model, settings) : codexEnv(model, settings)),
   },
 );

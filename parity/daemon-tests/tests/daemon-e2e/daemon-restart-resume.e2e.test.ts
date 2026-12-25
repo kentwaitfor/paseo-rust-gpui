@@ -2,7 +2,7 @@
 // - The stand-in for Codex takes the place of Paseo's fake provider, because it can hold a turn and a resume.
 // - Paseo's fixture does not say where the daemon's private socket is, so there 5 of these tests fail with
 //   "Unauthorized". Here they get it from the daemon's own file.
-// - The tests in which agents direct each other belong to phase 2 of the port, as their titles say.
+// - The tests in which agents direct each other belong to phase 2 of the port.
 // - The marker is checked in the agent's answer, because the real Codex provider does not save it.
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -145,7 +145,7 @@ async function readPrompts(root: string): Promise<string[]> {
 }
 
 test.each([false, true])(
-  "durable finish subscriptions recover a running child after restart (abrupt=%s) (phase 2)",
+  "durable finish subscriptions recover a running child after restart (abrupt=%s)",
   async (abrupt) => {
     const root = await mkdtemp(path.join(tmpdir(), "durable-finish-process-"));
     const processes: TestDaemon[] = [];
@@ -416,7 +416,7 @@ async function withDaemons(
 }
 
 test.each([false, true])(
-  "a queued agent message survives a restart and runs before its finish notice (abrupt=%s) (phase 2)",
+  "a queued agent message survives a restart and runs before its finish notice (abrupt=%s)",
   async (abrupt) => {
     await withDaemons(async ({ root, start, connect }) => {
       const first = await start();
@@ -469,7 +469,7 @@ test.each([false, true])(
   60000,
 );
 
-test("Stop holds the queue and its finish notice across a restart until the next prompt (phase 2)", async () => {
+test("Stop holds the queue and its finish notice across a restart until the next prompt", async () => {
   await withDaemons(async ({ root, start, connect }) => {
     const first = await start();
     const client = await connect(first.port);

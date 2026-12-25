@@ -26,13 +26,14 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-core/src/agents/switching.rs`, `crates/paseo-core/src/timeline/handing_over.rs`, `crates/paseo-daemon/src/agents/live/switch.rs`, `crates/paseo-daemon/src/adapters/storage/moving.rs` | Written in Rust after the way Paseo moves a conversation to another provider, with its texts |
 | `crates/paseo-core/src/agents/caller.rs` | Written in Rust after Paseo's rules for agents that use its tools, with its texts |
 | `crates/paseo-core/src/agents/creating.rs`, `crates/paseo-daemon/src/agent_tools/creation.rs`, `crates/paseo-daemon/src/connections/agent_making.rs`, `crates/paseo-daemon/src/connections/provider_tools.rs` | Written in Rust after Paseo's tools that create agents and show providers, with their texts |
+| `crates/paseo-daemon/src/agent_tools/keys.rs`, `crates/paseo-daemon/src/connections/terminal_tools.rs` | Written in Rust after Paseo's tools for terminals and scripts, with their texts |
 | `crates/paseo-daemon/src/agent_tools/tools.json` and `tools-of-the-user.json` | The descriptions of Paseo's tools for agents, copied without changes from what its server sends |
 | `crates/paseo-daemon/src/agent_tools/recorded.json` | Requests to a server built with Paseo's tools, and its answers |
 | `crates/paseo-daemon/src/adapters/opencode`, except its `plugin` folder | Written in Rust after Paseo's adapter for OpenCode 2, with its texts and settings |
-| `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs` | Paseo's plugin for OpenCode, copied without changes from its published server, because both daemons keep it in the same folder of the user |
+| `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, `crates/paseo-daemon/src/adapters/opencode/plugin/state.mjs`, `crates/paseo-daemon/src/adapters/opencode/plugin/version-1.mjs` | Paseo's plugins for OpenCode 2 and OpenCode 1, copied without changes from its published server, because both daemons keep the same files |
 | `crates/paseo-highlight/src` | Written in Rust after Paseo's package for coloring code, with its file extensions and color themes |
 | `crates/paseo-highlight/tests/original-*.json` | What the published `@getpaseo/highlight` package did, recorded for tests |
-| `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
+| `crates/paseo-screen/src/screen.rs`, `palette.rs`, `save.rs`, `input_modes.rs`, `keys.rs` and `text.rs` | Written in Rust after the terminals of Paseo's daemon and its protocol package |
 | `crates/paseo-screen/tests/original.json` | What the terminal of the published `@getpaseo/server` package did with random output, recorded for tests |
 | `crates/paseo-terminals` | Written in Rust after the terminals of Paseo's server |
 | `crates/paseo-daemon/src/terminals.rs`, `crates/paseo-daemon/src/terminals`, `crates/paseo-daemon/src/connections/terminal_streams.rs`, `crates/paseo-daemon/src/connections/terminal_streams`, `crates/paseo-daemon/src/connections/terminal_reports.rs` | Written in Rust after the way Paseo's server shows terminals to its clients |
@@ -429,10 +430,11 @@ The files in `clients/paseo-ui/assets/icons/admonitions` are icons of <https://g
 without changes to the shapes. They are available under the MIT License, with the same text as above, Copyright (c)
 GitHub Inc.
 
-## Packages in the plugin for OpenCode
+## Packages in the plugins for OpenCode
 
-Paseo's plugin for OpenCode, `crates/paseo-daemon/src/adapters/opencode/plugin/server.js`, contains these npm packages.
-Their licenses are in [`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode/plugin/LICENSES.txt) next to it.
+Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugin` contain these npm packages:
+`version-1.mjs` contains zod, and `server.js` the others. Their licenses are in
+[`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode/plugin/LICENSES.txt) next to them.
 
 | Package | License |
 | --- | --- |
@@ -440,6 +442,7 @@ Their licenses are in [`LICENSES.txt`](crates/paseo-daemon/src/adapters/opencode
 | [fast-deep-equal](https://github.com/epoberezkin/fast-deep-equal) 3.1.3 | MIT |
 | [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
 | [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
+| [zod](https://github.com/colinhacks/zod) 4.6.7 | MIT |
 
 ## Packages
 

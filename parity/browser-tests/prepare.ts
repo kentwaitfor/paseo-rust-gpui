@@ -8,7 +8,10 @@ const TAG = "v0.22.4";
 export const PASEO = path.join(import.meta.dirname, "paseo");
 /** Paseo's helper that starts a daemon for a test. */
 const HELPER = "packages/app/e2e/support/helpers/isolated-host-daemon.ts";
-/** The two changes to that helper: the daemon, and the program that stops it, come from outside. */
+/**
+ * The three changes to that helper. The daemon and the program that stops it come from outside, and so do the providers
+ * that are off unless a test sets them itself.
+ */
 const CHANGES: [string, string][] = [
   [
     `path.resolve(__dirname, "../../../../cli/dist/index.js"),`,
@@ -20,6 +23,17 @@ const CHANGES: [string, string][] = [
     const spawned = suite
       ? spawn(suite[0]!, suite.slice(1), spawnOptions)
       : useBuiltSupervisor`,
+  ],
+  [
+    `  const serverDir = publishedPackageRoot`,
+    `  if (process.env.SUITE_PROVIDERS_OFF) {
+    const file = path.join(paseoHome, "config.json");
+    const saved = existsSync(file) ? JSON.parse(await (await import("node:fs/promises")).readFile(file, "utf8")) : { version: 1 };
+    const off = Object.fromEntries(process.env.SUITE_PROVIDERS_OFF.split(",").map((id) => [id, { enabled: false }]));
+    saved.agents = { ...saved.agents, providers: { ...off, ...saved.agents?.providers } };
+    await writeFile(file, JSON.stringify(saved));
+  }
+  const serverDir = publishedPackageRoot`,
   ],
 ];
 
