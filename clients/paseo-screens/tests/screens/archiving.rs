@@ -9,7 +9,7 @@ const REOPEN: &str = if cfg!(target_os = "macos") {
 };
 
 /// Agents without their terminals, with the first one to see.
-fn with_agents(all: Vec<Agent>) -> App {
+pub(crate) fn with_agents(all: Vec<Agent>) -> App {
     let mut app = App::open(WIDE);
     app.tell(all);
     app.driver.click(&row("one"));
@@ -24,7 +24,7 @@ fn close_agent(app: &mut App, id: &str) {
 }
 
 /// What was asked about archiving.
-fn archived(app: &App) -> Vec<String> {
+pub(crate) fn archived(app: &App) -> Vec<String> {
     let mut notes = app.asked.take();
     notes.retain(|note| note.starts_with("archive") || note.starts_with("bring"));
     notes
