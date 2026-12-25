@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::floating::{Side, beside};
+use crate::font::lines;
 use crate::names::{Name, Named};
 use crate::pointer::Pointer;
 use crate::shortcut::{Keyboard, Shortcut};
@@ -248,7 +249,11 @@ impl RenderOnce for Control {
             ..
         } = state.read(cx);
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
-        let button = button.track_focus(focus).relative().children(ring);
+        let button = button
+            .track_focus(focus)
+            .relative()
+            .cursor_pointer()
+            .children(ring);
         let Some(tooltip) = tooltip else {
             return button;
         };
@@ -285,12 +290,7 @@ impl Tooltip {
     fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = cx.theme();
         let shadow = theme.shadows.md;
-        // Browsers round the height of a line to whole pixels. Measured on a Mac.
-        let (line, small_line) = if window.scale_factor() < 2. {
-            (px(17.), px(15.))
-        } else {
-            (px(16.5), px(14.))
-        };
+        let (line, small_line) = lines(window);
         div()
             .named(name)
             .role(Role::Tooltip)

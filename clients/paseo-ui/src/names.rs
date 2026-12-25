@@ -29,6 +29,15 @@ impl Name {
 
 pub const STARTUP_SPLASH: Name = Name::new("startup-splash");
 
+pub const WELCOME: Name = Name::new("welcome-screen");
+pub const WELCOME_SCAN: Name = Name::new("welcome-scan-qr");
+pub const WELCOME_DIRECT: Name = Name::new("welcome-direct-connection");
+pub const WELCOME_SSH: Name = Name::new("welcome-remote-ssh");
+pub const WELCOME_PASTE: Name = Name::new("welcome-paste-pairing-link");
+pub const WELCOME_SETTINGS: Name = Name::new("welcome-open-settings");
+/// Not in Paseo, where it has no name.
+pub const WELCOME_SITE: Name = Name::new("welcome-site");
+
 pub const COMPACT_SHELL: Name = Name::new("compact-shell");
 pub const WIDE_SHELL: Name = Name::new("wide-shell");
 pub const MENU_BUTTON: Name = Name::new("menu-button");

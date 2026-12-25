@@ -20,6 +20,11 @@ fn main() {
                 picture(&file, area, Preference::Always(theme), view);
             };
             take("startup", Shell::new);
+            take("welcome", |window, cx| {
+                let mut shell = Shell::new(window, cx);
+                shell.welcome(cx);
+                shell
+            });
             take("layout", started);
             take("toggled", |window, cx| {
                 let mut shell = started(window, cx);

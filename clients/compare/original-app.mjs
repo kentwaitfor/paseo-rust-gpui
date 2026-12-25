@@ -50,8 +50,11 @@ const NOTHING = {
   loader: "js",
 };
 
-/** Builds these parts of the app from its source. What has to do with a screen or a disk is left out. */
-export async function buildApp(source, exports) {
+/**
+ * Builds these parts of the app from its source. What has to do with a screen or a disk is left out, unless `standIns`
+ * has code for it, by the name of the package.
+ */
+export async function buildApp(source, exports, standIns = {}) {
   const app = path.resolve(source, "packages/app/src");
   const plugin = {
     name: "paseo",
@@ -61,11 +64,13 @@ export async function buildApp(source, exports) {
       build.onResolve({ filter: /^[^./]/ }, ({ path: name, kind }) => {
         if (kind === "entry-point") return;
         if (name.startsWith("@/")) return build.resolve(`./${name.slice(2)}`, { resolveDir: app, kind });
+        if (Object.hasOwn(standIns, name)) return { path: name, namespace: "stand-in" };
         if (name.startsWith("zustand")) return { path: name, namespace: "store" };
         if (!/^(@getpaseo\/|fast-deep-equal$|zod$)/.test(name)) return { path: name, namespace: "nothing" };
         return { path: pathToFileURL(require.resolve(name)).href, external: true };
       });
       build.onLoad({ filter: /.*/, namespace: "store" }, () => ({ contents: STORE }));
+      build.onLoad({ filter: /.*/, namespace: "stand-in" }, ({ path: name }) => ({ contents: standIns[name], resolveDir: app }));
       build.onLoad({ filter: /.*/, namespace: "nothing" }, () => NOTHING);
       build.onLoad({ filter: /\.tsx$/ }, () => NOTHING);
     },

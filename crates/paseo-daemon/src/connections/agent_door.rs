@@ -19,6 +19,7 @@ use tokio::net::TcpListener;
 
 use super::Daemon;
 use super::guard::{self, Peer, bearer};
+use super::terminal_reports;
 use super::tool_requests::Tools;
 use crate::agent_tools::{Body, Reply, Rules, answer, are_served, refuse};
 
@@ -31,7 +32,7 @@ pub fn route() -> MethodRouter<Arc<Daemon>> {
 }
 
 /// The address for agents, which run on this machine. A daemon that listens elsewhere only needs
-/// a second listener for them.
+/// a second listener for them. Returns the start of its URL too.
 pub async fn place(listen: SocketAddr) -> anyhow::Result<(Option<TcpListener>, String)> {
     let ip = match listen.ip() {
         IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -45,18 +46,19 @@ pub async fn place(listen: SocketAddr) -> anyhow::Result<(Option<TcpListener>, S
     .contains(&ip)
     {
         let reached = SocketAddr::new(ip, listen.port());
-        return Ok((None, format!("http://{reached}{PATH}")));
+        return Ok((None, format!("http://{reached}")));
     }
     let own = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await;
     let own = own.context("cannot listen for agents")?;
     let reached = own.local_addr()?;
-    Ok((Some(own), format!("http://{reached}{PATH}")))
+    Ok((Some(own), format!("http://{reached}")))
 }
 
-/// Only this address, for the second listener.
+/// Only what agents and the programs in terminals need, for the second listener.
 pub fn alone(daemon: Arc<Daemon>) -> Router {
     Router::new()
         .route(PATH, route())
+        .route(terminal_reports::PATH, terminal_reports::route())
         .layer(axum::middleware::from_fn(only_here))
         .layer(Extension(Peer::Network))
         .with_state(daemon)
