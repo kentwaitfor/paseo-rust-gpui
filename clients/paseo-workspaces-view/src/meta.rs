@@ -1,0 +1,172 @@
+//! The line below the title of a workspace: what it has besides its name.
+
+use gpui::prelude::*;
+use gpui::{App, Div, MouseButton, Role, SharedString, Stateful, div, px};
+use paseo_ui::color::Color;
+use paseo_ui::control::Press;
+use paseo_ui::icon::Icon;
+use paseo_ui::names::Named;
+use paseo_ui::theme::{ActiveTheme, Theme, icon};
+use paseo_workspaces::{ChangeRequest, ChangeState, Checks, Service, Workspace};
+
+use crate::mark;
+use crate::names;
+use crate::sizes::{LINE, Sizes, TITLE_LINE};
+
+/// `None` if there is nothing. `open_change` opens the page of the pull request.
+pub(crate) fn meta(own: &Workspace, open_change: Press, sizes: Sizes, cx: &App) -> Option<Div> {
+    let theme = cx.theme();
+    let change = own.change.as_ref();
+    let checks = change.and_then(|change| change.checks);
+    let service = shown_service(own, sizes);
+    if change.is_none() && service.is_none() {
+        return None;
+    }
+    let line = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .text_size(theme.font_sizes.sm)
+        .line_height(LINE)
+        .children(change.map(|change| self::change(change, open_change, sizes, theme)))
+        .children(checks.map(|checks| self::checks(checks, sizes, theme)))
+        .children(service.map(|service| self::service(service, sizes, theme)));
+    Some(line)
+}
+
+/// A phone has no room for it.
+pub(crate) fn shown_service(own: &Workspace, sizes: Sizes) -> Option<&Service> {
+    own.service.as_ref().filter(|_| !sizes.is_touch())
+}
+
+pub(crate) fn service_label(service: &Service) -> String {
+    let how = if service.is_healthy {
+        "running"
+    } else {
+        "unhealthy"
+    };
+    format!("Service {} {how}", service.name)
+}
+
+fn item() -> Div {
+    div().flex().items_center().gap(px(3.)).flex_none()
+}
+
+/// The only one to press. The mouse makes its icon say that it leads out of the app.
+fn change(change: &ChangeRequest, open: Press, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
+    let (drawing, color, word) = match change.state {
+        ChangeState::Open => (
+            Icon::GitPullRequest,
+            theme.colors.signals.status_success,
+            "",
+        ),
+        ChangeState::Merged => (
+            Icon::GitMerge,
+            theme.colors.signals.status_merged,
+            " Merged",
+        ),
+        ChangeState::Closed => (
+            Icon::GitPullRequestClosed,
+            theme.colors.signals.status_danger,
+            " Closed",
+        ),
+    };
+    let foreground = theme.colors.foreground;
+    let group = SharedString::from("change-request");
+    let icons = div()
+        .relative()
+        .size(icon::XS)
+        .flex_none()
+        .child(
+            div()
+                .group_hover(group.clone(), |icon| icon.opacity(0.))
+                .child(drawing.draw(icon::XS, sizes.sizing).text_color(color)),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(0.)
+                .group_hover(group.clone(), |icon| icon.opacity(1.))
+                .child(
+                    Icon::ExternalLink
+                        .draw(icon::XS, sizes.sizing)
+                        .text_color(foreground),
+                ),
+        );
+    item()
+        .group(group)
+        .named(names::CHANGE_REQUEST)
+        .role(Role::Link)
+        .aria_label(change.label())
+        .text_color(theme.colors.foreground_muted)
+        .hover(move |item| item.text_color(foreground))
+        .active(|item| item.opacity(0.82))
+        // The row around it would open the workspace.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |event, window, cx| {
+            cx.stop_propagation();
+            open(event, window, cx);
+        })
+        .child(icons)
+        .child(format!("{}{word}", change.number))
+}
+
+fn checks(checks: Checks, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
+    let (size, sizing) = (icon::XS, sizes.sizing);
+    let (drawing, color, word) = match checks {
+        Checks::Passed => (
+            mark::passed(size, sizing),
+            theme.colors.signals.status_success,
+            "passed",
+        ),
+        Checks::Failed => (
+            mark::failed(size, sizing),
+            theme.colors.signals.status_danger,
+            "failed",
+        ),
+        Checks::Running { .. } => (
+            mark::pie(checks.quarters(), size, sizing),
+            theme.colors.signals.status_warning,
+            "running",
+        ),
+    };
+    item()
+        .named(names::checks(word))
+        .aria_label(format!("Checks {word}"))
+        .text_color(color)
+        .child(drawing.text_color(color))
+        .child(word)
+}
+
+/// Its name can be long, so it is what gets shorter if there is no room.
+fn service(service: &Service, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
+    let (name, color) = if service.is_healthy {
+        (names::SERVICE, theme.colors.signals.status_success)
+    } else {
+        (names::UNHEALTHY_SERVICE, theme.colors.signals.status_danger)
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(3.))
+        .min_w_0()
+        .named(name)
+        .aria_label(service_label(service))
+        .text_color(color)
+        .child(Icon::Globe.draw(icon::XS, sizes.sizing).text_color(color))
+        .child(div().min_w_0().truncate().child(service.name.clone()))
+}
+
+/// A number with its icon, beside the title.
+pub(crate) fn count(drawing: gpui::Svg, count: i64, color: Color, theme: &Theme) -> Div {
+    item()
+        // In the middle of the line of the title.
+        .mt((TITLE_LINE - LINE) / 2.)
+        .text_size(theme.font_sizes.sm)
+        .line_height(LINE)
+        .text_color(color)
+        .child(drawing.text_color(color))
+        .child(count.to_string())
+}

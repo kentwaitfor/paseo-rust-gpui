@@ -21,4 +21,4 @@ pub use key::{HostId, ProjectKey, WorkspaceKey};
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Told};
 pub use state::State;
-pub use workspace::{Service, Workspace};
+pub use workspace::{Kind, Service, Workspace};

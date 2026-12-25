@@ -4072,6 +4072,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-workspaces-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "jiff",
+ "paseo-client",
+ "paseo-protocol",
+ "paseo-ui",
+ "paseo-workspaces",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
