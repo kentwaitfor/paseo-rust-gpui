@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use paseo_client::chats::{self, OpenChat, ShownChat, Status};
 use paseo_client::directory::{
     Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
 };
-use paseo_client::prompts::When;
+use paseo_client::prompts::{Switch, When};
 use paseo_client::questions::Failure;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
@@ -23,7 +24,10 @@ use paseo_protocol::{
     ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
     TerminalDefaultColors, TerminalInputMessage,
 };
-use paseo_screens::{Answer, Daemon, FromTerminal, Hear, Screens, Told, Withdrawn, names};
+use paseo_screens::{
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
+    Withdrawn, names,
+};
 use paseo_terminal::session::Abilities;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
@@ -193,10 +197,38 @@ impl Daemon for Asked {
         });
     }
 
-    fn send(&self, agent: &str, text: String, when: When) -> Answer<()> {
+    fn send(
+        &self,
+        agent: &str,
+        text: String,
+        switch: Option<Switch>,
+        when: When,
+    ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let how = if when == When::Later { "queue" } else { "send" };
-        self.note(format!("{how} {agent}: {text}"));
-        self.answer(())
+        let with = switch.as_ref().map(|switch| {
+            let model = switch.model.as_deref().unwrap_or_default();
+            format!(" with {} {model}", switch.provider)
+        });
+        self.note(format!("{how} {agent}: {text}{}", with.unwrap_or_default()));
+        let answer = self.answer(());
+        Box::pin(async move {
+            let result = answer.await;
+            let switched = match switch.filter(|_| result.is_ok()) {
+                None => Switched::No,
+                Some(_) if when == When::Later => Switched::Later,
+                Some(switch) => Switched::To(switch.provider),
+            };
+            Delivery { result, switched }
+        })
+    }
+
+    fn options(&self, setup: Setup) -> Answer<Available> {
+        self.note(format!("options of {}", setup.provider));
+        let fast = json!([{ "type": "toggle", "key": "fast_mode", "label": "Fast" }]);
+        self.answer(Available {
+            controls: from(fast),
+            options: setup.provider_options.into_iter().flatten().collect(),
+        })
     }
 
     fn stop(&self, agent: &str) -> Answer<()> {
@@ -218,7 +250,10 @@ impl Daemon for Asked {
         self.note(format!("{how} {agent} {message}"));
         self.answer(match message {
             "late" => Withdrawn::TooLate,
-            _ => Withdrawn::Text("waited".into()),
+            _ => Withdrawn::Message {
+                text: "waited".into(),
+                switch: (message == "switches").then(|| from(json!({ "provider": "other" }))),
+            },
         })
     }
 
@@ -234,6 +269,11 @@ impl Daemon for Asked {
 
     fn follow_providers(&self, folder: Option<&str>) {
         self.folders.borrow_mut().push(folder.map(Into::into));
+    }
+
+    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+        self.note(format!("retry {provider} in {folder}"));
+        self.answer(())
     }
 
     fn retry_queue(&self, agent: &str) {
@@ -285,6 +325,7 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            switches_providers: true,
             directory: directory(agents),
             ..Told::default()
         });
@@ -988,4 +1029,81 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
+}
+
+impl App {
+    /// Opens a chat whose agent can go on with another provider, and chooses a model of that.
+    fn switching(turn: Turn) -> Self {
+        let mut app = Self::open_chat(turn);
+        let model = |provider: &str, id: &str| {
+            let models = json!([{ "provider": provider, "id": id, "label": id }]);
+            from(json!({ "provider": provider, "status": "ready", "models": models }))
+        };
+        let screens = app.screens.clone();
+        app.driver.update(|window, cx| {
+            let all = vec![model("mock", "small"), model("other", "large")].into();
+            screens.update(cx, |own, cx| own.follow_providers("/", all, window, cx));
+        });
+        app.driver.click(&composer::MODEL);
+        app.driver.click(&composer::provider("other"));
+        app.driver.click(&composer::model("other", "large"));
+        app.driver.wait(Duration::from_millis(16));
+        app
+    }
+
+    fn model(&mut self) -> String {
+        let heard = self.driver.heard(&composer::MODEL).expect("a button");
+        heard.label.unwrap_or_default()
+    }
+}
+
+#[test]
+fn another_provider_goes_with_the_next_message() {
+    let mut app = App::switching(Turn::default());
+    assert_eq!(app.asked.take(), ["options of other"]);
+    assert!(app.is_there(&composer::SWITCH));
+    assert_eq!(app.model(), "Select model (large)");
+
+    // Its options belong to it, and not to the agent yet.
+    app.driver.click(&composer::option("fast_mode"));
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.asked.take(), ["options of other"]);
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Go with other large"]);
+    app.driver.wait(Duration::from_millis(16));
+    assert!(app.is_there(&composer::SWITCH), "it failed");
+    assert_eq!(app.written(), "Go");
+
+    app.asked.is_broken.set(false);
+    app.driver.press("enter");
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.asked.take(), ["send a: Go with other large"]);
+    assert!(!app.is_there(&composer::SWITCH));
+}
+
+#[test]
+fn another_provider_can_be_cancelled() {
+    let mut app = App::switching(Turn::default());
+    app.driver.click(&composer::SWITCH_CANCEL);
+    assert!(!app.is_there(&composer::SWITCH));
+    assert_eq!(app.model(), "Select model (small)");
+    app.asked.take();
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: Go"]);
+}
+
+#[test]
+fn a_message_from_the_queue_brings_its_provider_back() {
+    let mut app = App::open_chat(Turn::default());
+    app.queue("a", &["switches"]);
+    app.driver.click(&composer::edit("switches"));
+    app.driver.wait(Duration::from_millis(16));
+    assert_eq!(app.written(), "waited");
+    assert!(app.is_there(&composer::SWITCH));
 }

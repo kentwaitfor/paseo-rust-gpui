@@ -24,10 +24,10 @@ use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 
-use crate::controls::{Row, RowEvent};
+use crate::controls::{Row, RowEvent, is_toggle};
 use crate::sizes::{Sizes, is_compact};
 use crate::waiting::{self, Tell};
-use crate::{disc, meter, names};
+use crate::{disc, meter, names, quiet};
 
 /// Browsers and desktops leave room for two lines, and an iPhone for one.
 const LEAST: Pixels = if cfg!(target_os = "ios") {
@@ -55,6 +55,8 @@ pub struct Feed {
     pub situation: Situation,
     pub context: Held,
     pub queue: Queue,
+    /// That the agent goes on with another provider from the next message on.
+    pub switch: Option<String>,
     /// What the user has sent before, with the newest first.
     pub sent: Rc<[String]>,
 }
@@ -70,8 +72,17 @@ pub enum BoxEvent {
         when: When,
     },
     Stop,
-    /// Something else for the agent, such as another model.
+    /// A model from the list. It can be one of another provider.
+    Pick {
+        provider: String,
+        model: String,
+    },
+    /// Something else for the agent, such as another mode.
     Choose(Choice),
+    /// Stay with the provider that the agent has.
+    CancelSwitch,
+    /// Look again whether a provider works. [`MessageBox::retried`] ends it.
+    RetryProvider(String),
     /// These are for messages that wait, by their IDs.
     Edit(String),
     SendNow(String),
@@ -175,6 +186,12 @@ impl MessageBox {
         self.changed(cx);
     }
 
+    /// Takes away what it says that went wrong.
+    pub fn forgive(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        cx.notify();
+    }
+
     /// What came of the message. One that failed comes back, unless something else is written by
     /// now.
     pub fn sent(
@@ -191,6 +208,11 @@ impl MessageBox {
             self.fail(why, cx);
         }
         cx.notify();
+    }
+
+    /// The daemon has looked again at a provider.
+    pub fn retried(&mut self, cx: &mut Context<Self>) {
+        self.row.update(cx, |row, cx| row.retried(cx));
     }
 
     /// Says what went wrong, until the next message is sent.
@@ -234,7 +256,12 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) {
         match event {
+            RowEvent::Pick { provider, model } => cx.emit(BoxEvent::Pick {
+                provider: provider.clone(),
+                model: model.clone(),
+            }),
             RowEvent::Choose(choice) => cx.emit(BoxEvent::Choose(choice.clone())),
+            RowEvent::Retry(provider) => cx.emit(BoxEvent::RetryProvider(provider.clone())),
             // On a phone, this would only bring the keyboard back.
             RowEvent::Done if Pointer::of(cx).is_finger() => {}
             RowEvent::Done => self.focus(window, cx),
@@ -243,6 +270,14 @@ impl MessageBox {
 
     /// True keeps the key from the text.
     fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if is_toggle(key, cx) {
+            let models = self.row.read(cx).list_of_models();
+            let is_there = models.is_some();
+            if let Some(models) = models {
+                models.update(cx, |models, cx| models.toggle(window, cx));
+            }
+            return is_there;
+        }
         let keys = &key.modifiers;
         let is_command = match Keyboard::of(cx) {
             Keyboard::Mac => keys.platform && !keys.control,
@@ -519,6 +554,8 @@ impl Render for MessageBox {
             let _ = own.update(cx, |_, cx| cx.emit(event));
         });
         let queue = waiting::draw(&self.feed.queue, is_compact, sizes, &tell, window, cx);
+        let switch = self.feed.switch.clone();
+        let switch = switch.map(|what| quiet::switch(what.into(), sizes.sizing, &tell, window, cx));
         let error = self.error.clone();
         div()
             .w_full()
@@ -527,6 +564,7 @@ impl Render for MessageBox {
             .flex_col()
             .gap_3()
             .children(queue)
+            .children(switch)
             .children(error.map(|error| alert::error(names::ERROR, error, window, cx)))
             .child(self.draw_box(is_compact, sizes, window, cx))
     }

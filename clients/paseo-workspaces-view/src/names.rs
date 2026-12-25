@@ -35,6 +35,8 @@ pub const HEADER_PROJECT: Name = Name::new("workspace-header-subtitle");
 /// Not in Paseo, where it has no name.
 pub const HEADER_LOADING: Name = Name::new("workspace-header-skeleton");
 pub const TABS: Name = Name::new("workspace-tabs-row");
+pub const SWITCHER: Name = Name::new("workspace-tab-switcher");
+pub const SWITCHER_BUTTON: Name = Name::new("workspace-tab-switcher-trigger");
 pub const TABS_SCROLL: Name = Name::new("workspace-tabs-scroll");
 /// How its agent or terminal is. Not in Paseo either.
 pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
