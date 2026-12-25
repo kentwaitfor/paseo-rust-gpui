@@ -20,6 +20,41 @@ pub const DETAIL: Name = Name::new("settings-detail-pane");
 pub const DETAIL_TITLE: Name = Name::new("settings-detail-header-title");
 pub const DETAIL_BODY: Name = Name::new("settings-detail-scroll-body");
 
+pub const HOSTS: Name = Name::new("client-hosts-section");
+pub const HOSTS_CARD: Name = Name::new("client-hosts-card");
+pub const HOSTS_ADD: Name = Name::new("client-hosts-add-row");
+pub const HOST_PAGE: Name = Name::new("client-host-detail-page");
+pub const HOST_TITLE: Name = Name::new("client-host-detail-title");
+pub const HOST_BACK: Name = Name::new("client-host-detail-back");
+pub const HOST_PROBLEM: Name = Name::new("host-connection-error");
+pub const ADD_ROUTE: Name = Name::new("client-host-add-route");
+pub const ROUTES: Name = Name::new("host-page-connections-card");
+pub const REMOVE_HOST_CARD: Name = Name::new("host-page-remove-host-card");
+pub const REMOVE_HOST: Name = Name::new("host-page-remove-host-button");
+pub const REMOVE_HOST_SHEET: Name = Name::new("remove-host-confirm-modal");
+pub const REMOVE_HOST_CONFIRM: Name = Name::new("remove-host-confirm");
+pub const REMOVE_ROUTE_SHEET: Name = Name::new("remove-connection-confirm-modal");
+pub const REMOVE_ROUTE_CONFIRM: Name = Name::new("remove-connection-confirm");
+/// Not in Paseo.
+pub const REMOVE_CANCEL: Name = Name::new("remove-cancel");
+pub const RENAME_HOST: Name = Name::new("host-page-label-edit-button");
+pub const RENAME_HOST_SHEET: Name = Name::new("host-page-rename-modal");
+pub const HOST_LOOK_ICON: Name = Name::new("host-appearance-icon");
+/// Not in Paseo.
+pub const HOST_LOOK_COLOR: Name = Name::new("host-appearance-color");
+pub const HOST_LOOK_BADGE: Name = Name::new("host-appearance-badge-display");
+pub const HOST_LOOK_PREVIEW: Name = Name::new("host-appearance-preview");
+
+/// The row of a host in the list of all.
+pub fn known_host(server_id: &str) -> Name {
+    Name::of("client-host-row", server_id)
+}
+
+/// What removes a way to reach a host. Not in Paseo.
+pub fn remove_route(at: usize) -> Name {
+    Name::of("client-host-remove-route", at)
+}
+
 /// The row that opens a page.
 pub fn app_page(page: AppPage) -> Name {
     Name::of("settings-section", page.id())
@@ -97,6 +132,11 @@ pub const SAMPLE: Name = Name::new("settings-preview-text");
 /// A line of the code that shows how code looks.
 pub fn preview(line: usize) -> Name {
     Name::of("settings-preview", line)
+}
+
+/// Tells more about a section. Not in Paseo.
+pub(crate) fn info(section: &str) -> Name {
+    Name::of("settings-info", section)
 }
 
 /// The text of something. Not in Paseo.

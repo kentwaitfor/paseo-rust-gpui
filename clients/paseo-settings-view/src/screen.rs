@@ -2,33 +2,57 @@
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, WeakEntity, Window, div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, ScrollHandle, Task, WeakEntity, Window,
+    div, px,
 };
+use paseo_hosts::{Direct, Look, Route, ServerId, address};
 use paseo_ui::button::header_button;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::grab::moves_window;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
-use paseo_ui::names::Named;
+use paseo_ui::names::{Name, Named};
+use paseo_ui::rename::{Rename, Save};
 use paseo_ui::shell::{Room, Shell};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 
 use crate::appearance::Appearance;
 use crate::chat::Chat;
 use crate::choices::Choices;
+use crate::confirm::Confirm;
 use crate::host::Host;
+use crate::hosts::{Hosts, Known, Wish};
 use crate::list::{back, groups};
 use crate::names;
 use crate::notifications::Notifications;
 use crate::page::{AppPage, Page};
 use crate::parts::line;
 
+/// A question before something goes.
+struct Ask {
+    sheet: Name,
+    button: Name,
+    title: &'static str,
+    text: String,
+}
+
 const LIST_WIDTH: f32 = 320.;
 const LEAST_BESIDE_LIST: f32 = 400.;
 const LINE: f32 = 36.;
 const COMPACT_LINE: f32 = 56.;
 const MOST: f32 = 720.;
+
+/// What a person changed about the daemons that this device knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostChange {
+    /// Asks for the form that adds one, or another way to one.
+    Add,
+    Rename(ServerId, String),
+    Look(ServerId, Look),
+    Remove(ServerId),
+    RemoveWay(ServerId, Direct),
+}
 
 /// The person is done with the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +64,7 @@ pub struct SettingsScreen {
     appearance: Entity<Appearance>,
     chat: Entity<Chat>,
     notifications: Entity<Notifications>,
+    hosts: Entity<Hosts>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
     page: Option<Page>,
@@ -48,6 +73,7 @@ pub struct SettingsScreen {
 }
 
 impl EventEmitter<Leave> for SettingsScreen {}
+impl EventEmitter<HostChange> for SettingsScreen {}
 
 impl SettingsScreen {
     pub fn new(
@@ -59,12 +85,15 @@ impl SettingsScreen {
         let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));
         let chat = cx.new(|cx| Chat::new(choices.clone(), window, cx));
         let notifications = cx.new(|cx| Notifications::new(choices, cx));
+        let hosts = cx.new(Hosts::new);
+        cx.subscribe_in(&hosts, window, Self::hear).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
         Self {
             shell: shell.downgrade(),
             appearance,
             chat,
             notifications,
+            hosts,
             host: None,
             page: None,
             list_at: ScrollHandle::new(),
@@ -80,7 +109,123 @@ impl SettingsScreen {
         }
     }
 
+    /// Every daemon that this device knows, with the one on this machine first.
+    pub fn set_known(&mut self, known: Vec<Known>, cx: &mut Context<Self>) {
+        self.hosts
+            .update(cx, |hosts, cx| hosts.set_known(known, cx));
+    }
+
+    /// Does what the pages of the hosts ask for.
+    fn hear(
+        &mut self,
+        _: &Entity<Hosts>,
+        wish: &Wish,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match wish.clone() {
+            Wish::Open(id) => self.open_host(id, cx),
+            Wish::Add => cx.emit(HostChange::Add),
+            Wish::Look(id, look) => cx.emit(HostChange::Look(id, look)),
+            Wish::Rename(id) => self.rename(id, window, cx),
+            Wish::Remove(id) => {
+                let Some(host) = self.known(&id, cx) else {
+                    return;
+                };
+                let name = &host.label;
+                let text = format!("Remove {name}? This will delete its saved connections.");
+                let ask = Ask {
+                    sheet: names::REMOVE_HOST_SHEET,
+                    button: names::REMOVE_HOST_CONFIRM,
+                    title: "Remove host",
+                    text,
+                };
+                self.ask(ask, HostChange::Remove(id), window, cx);
+            }
+            Wish::RemoveWay(id, connection) => {
+                let title = Route::of(&connection, false).title();
+                let way = format!("{title} ({})", address(&connection.endpoint));
+                let ask = Ask {
+                    sheet: names::REMOVE_ROUTE_SHEET,
+                    button: names::REMOVE_ROUTE_CONFIRM,
+                    title: "Remove connection",
+                    text: format!("Remove {way}? This cannot be undone."),
+                };
+                self.ask(ask, HostChange::RemoveWay(id, connection), window, cx);
+            }
+        }
+    }
+
+    fn known(&self, id: &ServerId, cx: &Context<Self>) -> Option<Known> {
+        let hosts = self.hosts.read(cx).known();
+        hosts.iter().find(|host| host.id == *id).cloned()
+    }
+
+    fn open_host(&mut self, id: Option<ServerId>, cx: &mut Context<Self>) {
+        self.hosts.update(cx, |hosts, cx| hosts.open(id, cx));
+        self.page_at = ScrollHandle::new();
+        cx.notify();
+    }
+
+    /// Asks before the change is made. The page of a host that goes leads back to the list.
+    fn ask(&self, ask: Ask, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
+        let screen = cx.weak_entity();
+        let act = move |cx: &mut App| {
+            let _ = screen.update(cx, |screen, cx| {
+                if matches!(change, HostChange::Remove(_)) {
+                    screen.open_host(None, cx);
+                }
+                cx.emit(change);
+            });
+        };
+        let confirm = cx.new(|_| Confirm {
+            title: ask.title.into(),
+            text: ask.text.into(),
+            name: ask.button,
+            act: Some(Box::new(act)),
+        });
+        let _ = self.shell.update(cx, |shell, cx| {
+            shell.open_sheet(ask.sheet, confirm, window, cx);
+        });
+    }
+
+    fn rename(&self, id: ServerId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(host) = self.known(&id, cx) else {
+            return;
+        };
+        let (screen, now) = (cx.weak_entity(), host.label.to_string());
+        let before = now.trim().to_owned();
+        let save: Save = Box::new(move |name, cx| {
+            let name = name.trim().to_owned();
+            if name != before {
+                let change = HostChange::Rename(id.clone(), name);
+                let _ = screen.update(cx, |_, cx| cx.emit(change));
+            }
+            Task::ready(Ok(()))
+        });
+        let sheet = names::RENAME_HOST_SHEET;
+        let rename = cx.new(|cx| {
+            Rename::new(
+                sheet.clone(),
+                "Rename host",
+                now,
+                usize::MAX,
+                save,
+                window,
+                cx,
+            )
+        });
+        let _ = self.shell.update(cx, |shell, cx| {
+            shell.open_sheet(sheet, rename, window, cx);
+        });
+    }
+
+    fn shows_host(&self, cx: &App) -> bool {
+        self.page == Some(Page::App(AppPage::Hosts)) && self.hosts.read(cx).opened().is_some()
+    }
+
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.hosts.update(cx, |hosts, cx| hosts.open(None, cx));
         if self.page != Some(page) {
             self.page = Some(page);
             self.page_at = ScrollHandle::new();
@@ -102,7 +247,9 @@ impl SettingsScreen {
             .shell
             .upgrade()
             .is_some_and(|shell| shell.read(cx).room(window).is_compact);
-        if is_compact && self.page.take().is_some() {
+        if is_compact && self.shows_host(cx) {
+            self.open_host(None, cx);
+        } else if is_compact && self.page.take().is_some() {
             cx.notify();
         } else {
             cx.emit(Leave);
@@ -219,15 +366,18 @@ impl SettingsScreen {
                     .child(self.list(Some(page), room, window, cx)),
             );
         let size = theme.font_sizes.xl4;
-        let title = div().flex().mb_6().ml_1().child(
-            div()
-                .named(names::DETAIL_TITLE)
-                .truncate()
-                .text_size(size)
-                .line_height(line(size, window))
-                .font_weight(FontWeight::MEDIUM)
-                .child(page.label()),
-        );
+        // The page of a host has a title of its own.
+        let title = (!self.shows_host(cx)).then(|| {
+            div().flex().mb_6().ml_1().child(
+                div()
+                    .named(names::DETAIL_TITLE)
+                    .truncate()
+                    .text_size(size)
+                    .line_height(line(size, window))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(page.label()),
+            )
+        });
         let detail = div()
             .named(names::DETAIL)
             .flex_1()
@@ -244,9 +394,7 @@ impl SettingsScreen {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.page_at)
-                    .child(
-                        column(self.content(page), Some(title)).pb(px(16. + room.insets.bottom)),
-                    ),
+                    .child(column(self.content(page), title).pb(px(16. + room.insets.bottom))),
             );
         div().size_full().flex().child(list).child(detail)
     }
@@ -257,6 +405,7 @@ impl SettingsScreen {
             Page::App(AppPage::Appearance) => Some(div().child(self.appearance.clone())),
             Page::App(AppPage::Chat) => Some(div().child(self.chat.clone())),
             Page::App(AppPage::Notifications) => Some(div().child(self.notifications.clone())),
+            Page::App(AppPage::Hosts) => Some(div().child(self.hosts.clone())),
             Page::App(_) | Page::Host(_) => None,
         }
     }
@@ -285,6 +434,8 @@ impl Render for SettingsScreen {
         self.chat.update(cx, |chat, _| chat.fit(room.sizing));
         self.notifications
             .update(cx, |page, _| page.fit(room.sizing));
+        self.hosts
+            .update(cx, |hosts, _| hosts.fit(room.is_compact, room.sizing));
         let content = if room.is_compact {
             self.compact(&room, window, cx)
         } else {

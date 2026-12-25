@@ -5,8 +5,11 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window};
+use paseo_hosts::{Appearance, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
-use paseo_settings_view::{AppPage, Choices, Host, Leave, Machine, Page, Reach, SettingsScreen};
+use paseo_settings_view::{
+    AppPage, Choices, Host, Known, Leave, Page, Reach, SettingsScreen, Speed, Way,
+};
 use paseo_ui::shell::Shell;
 use paseo_ui::storage::Memory;
 use paseo_ui::window_buttons::WindowButtons;
@@ -55,6 +58,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let screen = cx.new(|cx| {
         let mut screen = SettingsScreen::new(&own, choices.clone(), window, cx);
         screen.set_host(Some(host(true)), cx);
+        screen.set_known(known(), cx);
         screen
     });
     let left = has_left.clone();
@@ -78,4 +82,41 @@ pub fn host(has_mcp_server: bool) -> Host {
         reach: Reach::Online,
         has_mcp_server,
     }
+}
+
+/// One that is reached, with a second way that is not used, and one that is not.
+pub fn known() -> Vec<Known> {
+    let way = |place: &str, speed, is_active| Way {
+        connection: Direct {
+            endpoint: Endpoint::read(place).expect("an address"),
+            use_tls: false,
+        },
+        speed,
+        is_active,
+    };
+    let known = |id: &str, label: &str, reach, ways| Known {
+        id: ServerId::new(id).expect("an id"),
+        label: label.to_owned().into(),
+        appearance: Appearance::default(),
+        detected: None,
+        reach,
+        version: Some("0.22.4".into()),
+        problem: None,
+        ways,
+    };
+    let near = way("127.0.0.1:7000", Speed::Microseconds(2_000), true);
+    let far = way("box.example.com:7000", Speed::TimedOut, false);
+    let other = way("other.example.com:7000", Speed::TimedOut, false);
+    vec![
+        known("parity", "Parity", Reach::Online, vec![near, far]),
+        known("other", "Other", Reach::Offline, vec![other]),
+    ]
+}
+
+/// The one that the original had when it was measured.
+pub fn measured() -> Known {
+    let mut host = known().remove(0);
+    host.id = ServerId::new("srv_parity").expect("an id");
+    host.ways.truncate(1);
+    host
 }

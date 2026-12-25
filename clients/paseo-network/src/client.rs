@@ -14,6 +14,7 @@ use paseo_client::checkouts::{self, Checkouts};
 use paseo_client::connection::{Effect, MeasurementId, QuestionId, SocketId, SubscriptionId};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
 use paseo_client::files::{self, Folder, Read, ReadFile};
+use paseo_client::hello::Rejection;
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
@@ -61,6 +62,8 @@ pub struct Status {
     /// What the daemon said about itself, while connected.
     pub server: Option<Arc<ServerInfo>>,
     pub last_error: Option<String>,
+    /// Why the daemon does not take the app in.
+    pub rejection: Option<Rejection>,
     /// How long the daemon took to answer the last regular check.
     pub round_trip: Option<Duration>,
 }
@@ -791,6 +794,7 @@ impl<N: Network> Driver<N> {
             state: State::Idle,
             server: None,
             last_error: None,
+            rejection: None,
             round_trip: None,
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
@@ -1179,6 +1183,7 @@ impl<N: Network> Driver<N> {
                 state: connection.state().clone(),
                 server,
                 last_error: connection.last_error().map(String::from),
+                rejection: connection.rejection().cloned(),
                 round_trip: connection.round_trip(),
             };
             let changed = *status != new;

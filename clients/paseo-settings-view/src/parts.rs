@@ -1,11 +1,16 @@
 //! What every page is made of.
 
+use std::time::Duration;
+
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, Pixels, SharedString, Window, div, px, relative};
+use gpui::{AnyElement, Div, Pixels, Role, SharedString, Window, div, px, relative};
+use paseo_ui::control::{Control, Ring, Tooltip};
+use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
+use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
-use paseo_ui::theme::{Theme, radius};
+use paseo_ui::theme::{Theme, icon, radius};
 
 use crate::names;
 
@@ -23,18 +28,71 @@ pub(crate) fn section(
     theme: &Theme,
     window: &Window,
 ) -> Div {
+    section_with(title, Beside::default(), content, theme, window)
+}
+
+/// What stands beside the title of a section.
+#[derive(Default)]
+pub(crate) struct Beside {
+    pub(crate) info: Option<&'static str>,
+    pub(crate) end: Option<AnyElement>,
+}
+
+pub(crate) fn section_with(
+    title: &'static str,
+    beside: Beside,
+    content: impl IntoElement,
+    theme: &Theme,
+    window: &Window,
+) -> Div {
+    let info = beside.info.map(|text| {
+        let name = names::info(title);
+        let button = div()
+            .named(name.clone())
+            .role(Role::Button)
+            .aria_label(format!("About {title}"))
+            .p_1()
+            .ml(px(-4.))
+            .child(
+                Icon::Info
+                    .draw(icon::SM, Sizing::Pointer)
+                    .text_color(theme.colors.foreground_muted),
+            );
+        let mut tip = Tooltip::new(text, Side::Top);
+        tip.delay = Duration::ZERO;
+        Control::new(name, button, Ring::Around(radius::MD)).tooltip(tip)
+    });
+    // A button there makes the line no higher.
+    let end = beside
+        .end
+        .map(|end| div().h_0().flex().items_center().child(end));
     let size = theme.font_sizes.sm;
     div()
         .mb_6()
         .child(
-            div().flex().mb_3().ml_1().child(
-                div()
-                    .named(names::text(title))
-                    .text_size(size)
-                    .line_height(line(size, window))
-                    .text_color(theme.colors.foreground_muted)
-                    .child(SharedString::from(title)),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .mb_3()
+                .ml_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .named(names::text(title))
+                                .text_size(size)
+                                .line_height(line(size, window))
+                                .text_color(theme.colors.foreground_muted)
+                                .child(SharedString::from(title)),
+                        )
+                        .children(info),
+                )
+                .children(end),
         )
         .child(content)
 }

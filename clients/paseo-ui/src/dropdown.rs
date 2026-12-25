@@ -1,7 +1,7 @@
 //! The button that shows what is chosen, and opens a menu to choose something else.
 
 use gpui::prelude::*;
-use gpui::{App, Role, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Role, SharedString, Window, div, px};
 
 use crate::control::{Control, Ring};
 use crate::font::lines;
@@ -16,6 +16,18 @@ pub fn dropdown(
     name: Name,
     label: impl Into<SharedString>,
     chosen: impl Into<SharedString>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Control {
+    dropdown_with(name, label, (None, chosen.into()), sizing, window, cx)
+}
+
+/// The same with something before what is chosen.
+pub fn dropdown_with(
+    name: Name,
+    label: impl Into<SharedString>,
+    (leading, chosen): (Option<AnyElement>, SharedString),
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -40,7 +52,8 @@ pub fn dropdown(
         .line_height(lines(window).0)
         .text_color(theme.colors.foreground)
         .active(|style| style.opacity(0.85))
-        .child(div().min_w_0().truncate().child(chosen.into()))
+        .children(leading)
+        .child(div().min_w_0().truncate().child(chosen))
         .child(
             // The letters seem to stand lower than they do.
             div().flex_none().relative().top(px(1.)).child(

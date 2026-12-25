@@ -251,6 +251,14 @@ impl Shell {
         }
     }
 
+    /// Shows the ways to connect again, because the app knows no daemon any more.
+    pub fn forget(&mut self, cx: &mut Context<Self>) {
+        self.stage = Stage::Welcome;
+        self.screen = None;
+        self.workspaces = None;
+        cx.notify();
+    }
+
     /// Fills the main area, in place of what was there.
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);

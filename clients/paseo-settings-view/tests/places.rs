@@ -3,6 +3,7 @@
 //! `clients/compare/measure-settings.mjs` measured it there. Text has made-up widths here, so of a
 //! text its left end, its top and its height are compared.
 
+#[allow(dead_code, reason = "the other tests use the rest")]
 mod sample;
 
 use std::cell::RefCell;
@@ -18,7 +19,7 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SIDEBAR_SETTINGS};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
-use sample::{App, Look, Place, host, looks, shell};
+use sample::{App, Look, Place, host, looks, measured, shell};
 
 /// What the port does not have yet, or what has another name in it.
 const MISSING: [&str; 11] = [
@@ -36,6 +37,32 @@ const MISSING: [&str; 11] = [
     "notifications-master-section",
     "notifications-events-section",
     "notifications-plugins-section",
+];
+
+/// Texts on the pages of the hosts that have no name. What is around them is compared.
+const UNNAMED: [&str; 11] = [
+    "Active",
+    "Add host",
+    "Add route",
+    "Default",
+    "Direct",
+    "Hosts",
+    "Parity",
+    "Remove",
+    "Server",
+    "my-workspace",
+    "v0.22.4",
+];
+
+/// These are as wide as their text, and some of them stand at the end of a line.
+const WIDE_AS_TEXT: [&str; 7] = [
+    "client-host-detail-back",
+    "client-host-detail-title",
+    "client-host-add-route",
+    "host-appearance-icon",
+    "host-appearance-badge-display",
+    "host-badge-srv_parity",
+    "host-page-remove-host-button",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -120,6 +147,15 @@ fn wrong(look: &Look) -> Vec<String> {
     if let Some(page) = look.page() {
         driver.update(|_, cx| app.screen.update(cx, |screen, cx| screen.open(page, cx)));
     }
+    if look.page.as_deref() == Some("hosts") {
+        driver.update(|_, cx| {
+            app.screen
+                .update(cx, |screen, cx| screen.set_known(vec![measured()], cx));
+        });
+        if look.name.trim_end_matches("-phone") == "host" {
+            driver.click(&names::known_host("srv_parity"));
+        }
+    }
     // The text for the usual choice needs two lines with made-up widths, and this one does not.
     driver.update(|_, cx| {
         app.choices.update(cx, |choices, cx| {
@@ -141,6 +177,7 @@ fn wrong(look: &Look) -> Vec<String> {
         // The title is as wide as its text.
         let sides: &[usize] = match id.as_str() {
             "settings-detail-header-title" => &[0, 1, 3],
+            id if WIDE_AS_TEXT.contains(&id) => &[1, 3],
             _ => &[0, 1, 2, 3],
         };
         if !ours.is_some_and(|ours| is_near(ours, theirs, sides)) {
@@ -156,7 +193,7 @@ fn wrong(look: &Look) -> Vec<String> {
     };
     let is_done = matches!(
         look.page.as_deref(),
-        Some("appearance" | "chat" | "notifications")
+        Some("appearance" | "chat" | "notifications" | "hosts")
     );
     // Each piece of the code has its own there.
     let before_code = look
@@ -172,7 +209,8 @@ fn wrong(look: &Look) -> Vec<String> {
     };
     assert!(!texts.is_empty(), "{}", look.name);
     for (text, theirs) in texts {
-        if text.starts_with("When the agent is running") {
+        let is_unnamed = look.page.as_deref() == Some("hosts") && UNNAMED.contains(&&**text);
+        if is_unnamed || text.starts_with("When the agent is running") {
             continue;
         }
         let mut ours = names_of(text).into_iter();

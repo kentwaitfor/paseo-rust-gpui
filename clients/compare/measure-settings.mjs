@@ -25,6 +25,10 @@ const looks = [
     { name: page, size: WIDE, page: `/${page}` },
     { name: `${page}-phone`, size: PHONE, page: `/${page}` },
   ]),
+  ...["hosts", "host"].flatMap((name) => [
+    { name, size: WIDE, page: "/hosts" },
+    { name: `${name}-phone`, size: PHONE, page: "/hosts" },
+  ]),
 ];
 
 const home = await mkdtemp(path.join(await realpath(os.tmpdir()), "paseo-client-test-"));
@@ -56,9 +60,29 @@ async function measure({ name, size, page: route }) {
     localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: "2026-01-01T00:00:00Z" }));
   });
   await page.goto(`http://${new URL(daemon.url).host}/settings${route}`);
-  const isAlonePage = size === PHONE && route !== "";
-  const first = { general: "Language", appearance: "Theme", chat: "Sending" };
-  await (isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general")).first().waitFor();
+  if (route === "/hosts") {
+    const row = page.locator('[data-testid^="client-host-row-"]');
+    await row.getByText("v0.").waitFor();
+    // It says otherwise what this machine is and how it is called.
+    await page.evaluate(() => {
+      const key = "@paseo:daemon-registry";
+      const hosts = JSON.parse(localStorage.getItem(key));
+      for (const host of hosts) Object.assign(host, { label: "Parity", appearance: { ...host.appearance, icon: "server" } });
+      localStorage.setItem(key, JSON.stringify(hosts));
+    });
+    await page.reload();
+    await row.getByText("Parity").waitFor();
+    if (name.startsWith("host-") || name === "host") {
+      await row.click();
+      await page.getByTestId("client-host-detail-page").waitFor();
+    }
+  }
+  const first = { general: "Language", appearance: "Theme", chat: "Sending", notifications: "Enable notifications" };
+  if (route !== "/hosts") {
+    const isAlonePage = size === PHONE && route !== "";
+    const own = isAlonePage ? page.getByText(first[route.slice(1)]) : page.getByTestId("settings-section-general");
+    await own.first().waitFor();
+  }
   await page.mouse.move(size.width - 1, size.height - 1);
   await page.waitForTimeout(1500);
   if (values.pictures) await page.screenshot({ path: path.join(values.pictures, `${name}.png`) });
@@ -75,6 +99,8 @@ async function measure({ name, size, page: route }) {
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const parent = node.parentElement;
       // The host is named after this machine.
+      // So is where the daemon listens, and how fast it is, another time.
+      if (/localhost:|^\.\.\.$|ms$/.test(node.data)) continue;
       if (!node.data.trim() || !isShown(parent) || parent.closest('[data-testid="settings-host-picker"]')) continue;
       const range = document.createRange();
       range.selectNodeContents(node);

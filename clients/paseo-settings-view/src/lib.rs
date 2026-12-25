@@ -7,7 +7,10 @@
 mod appearance;
 mod chat;
 mod choices;
+mod confirm;
 mod host;
+mod host_look;
+mod hosts;
 mod list;
 pub mod names;
 mod notifications;
@@ -20,6 +23,7 @@ mod theme_tile;
 mod typed;
 
 pub use choices::Choices;
-pub use host::{Host, Machine, Reach};
+pub use host::{Host, Reach};
+pub use hosts::{Known, Problem, Speed, Way};
 pub use page::{AppPage, HostPage, Page};
-pub use screen::{Leave, SettingsScreen};
+pub use screen::{HostChange, Leave, SettingsScreen};
