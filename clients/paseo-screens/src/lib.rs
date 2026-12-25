@@ -7,6 +7,7 @@ mod answers;
 mod archiving;
 mod attach;
 mod attention;
+mod background_work;
 mod boxes;
 mod closing;
 mod create;
@@ -31,6 +32,7 @@ mod waiting;
 mod web;
 mod workspaces;
 
+pub use background_work::BackgroundWork;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };

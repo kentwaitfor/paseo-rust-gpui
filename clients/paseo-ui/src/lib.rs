@@ -12,6 +12,7 @@ pub mod control;
 pub mod curve;
 pub mod device;
 pub mod drop_zone;
+pub mod elapsed;
 pub mod file_icon;
 pub mod file_menu;
 pub mod find_bar;

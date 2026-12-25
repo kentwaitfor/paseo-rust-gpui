@@ -63,6 +63,8 @@ use paseo_workspaces::{HostId, Layouts, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+#[path = "screens/background_work.rs"]
+mod background_work;
 #[path = "screens/large_box.rs"]
 mod large_box;
 #[path = "screens/new_agent_box.rs"]
@@ -84,6 +86,7 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
 struct Asked {
     page: new_workspace::AskedByPage,
+    background_work: background_work::Wishes,
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
@@ -114,6 +117,7 @@ impl Default for Asked {
     fn default() -> Self {
         Self {
             page: Default::default(),
+            background_work: Default::default(),
             notes: RefCell::default(),
             folders: RefCell::default(),
             lists: Heard::default(),

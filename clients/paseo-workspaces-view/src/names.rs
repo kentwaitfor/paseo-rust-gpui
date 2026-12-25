@@ -45,6 +45,17 @@ pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
 /// The buttons that float above the message box.
 pub const TRACK: Name = Name::new("composer-track-scroll");
 pub const STARTER: Name = Name::new("composer-parent-agent-pill");
+/// What the agent runs in the background.
+pub const BACKGROUND: Name = Name::new("background-work");
+pub const BACKGROUND_PANEL: Name = Name::new("background-work-panel");
+pub const BACKGROUND_PART: Name = Name::new("background-work-segment-0");
+// The original has no names for what is in that list.
+pub const BACKGROUND_NOTE: Name = Name::new("background-work-note");
+pub const RETRY_BACKGROUND: Name = Name::new("background-work-retry");
+// These go before what the daemon calls something in the background, with `Name::of`.
+pub const BACKGROUND_ITEM: &str = "background-work-item";
+pub const STOP_BACKGROUND: &str = "background-work-stop";
+pub const DISMISS_BACKGROUND: &str = "background-work-dismiss";
 /// What the agent has set itself to do.
 pub const TASKS: Name = Name::new("agent-task-list-header");
 pub const TASKS_PANEL: Name = Name::new("agent-task-list-header-panel");

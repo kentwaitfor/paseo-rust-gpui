@@ -1,5 +1,6 @@
 //! The app for macOS, Linux, iOS and browsers.
 
+mod background_work;
 mod daemon;
 mod hosts;
 mod profiles;

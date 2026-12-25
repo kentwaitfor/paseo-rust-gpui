@@ -50,7 +50,7 @@ use paseo_ui::storage::Storage;
 
 use crate::hosts::Hosts;
 use crate::workspaces::machine;
-use crate::{profiles, say};
+use crate::{background_work, profiles, say};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -216,6 +216,7 @@ impl std::ops::Deref for Shared {
 impl Daemon for Shared {
     fn view(&self, agent: Option<&str>) {
         self.viewer.show(agent.map(Into::into));
+        self.client.follow_background_work(agent);
         match agent {
             Some(agent) => {
                 self.0.follow_queue(agent);
@@ -700,7 +701,7 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 6] {
+) -> [Task<()>; 7] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -746,6 +747,7 @@ fn show_screens(
 
     let kept = profiles::follow(client, &screens, window, cx);
     let providers = profiles::follow_providers(client, &screens, window, cx);
+    let background_work = background_work::follow(client, &screens, window, cx);
     let (mut subagents, view) = (client.subagents(), screens.clone());
     let subagents = window.spawn(cx, async move |cx| {
         while let Some(shown) = subagents.changed().await {
@@ -761,7 +763,15 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, kept, providers, subagents, chats]
+    [
+        directories,
+        states,
+        kept,
+        providers,
+        background_work,
+        subagents,
+        chats,
+    ]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -794,7 +804,7 @@ pub(crate) struct Daemons {
     hosts: Hosts,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 6])>,
+    shown: Option<(LinkId, [Task<()>; 7])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.

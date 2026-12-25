@@ -51,7 +51,7 @@ use crate::terminals::{Making, copy_id};
 use crate::web::Web;
 use crate::{last, names, waiting};
 
-type Clock = Rc<dyn Fn(&App) -> Zoned>;
+pub(crate) type Clock = Rc<dyn Fn(&App) -> Zoned>;
 
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
@@ -157,7 +157,7 @@ impl Screens {
                 })
             };
             let load = move |address: String| web.load(&address);
-            let subagents = Subagents::new(cx);
+            let subagents = Subagents::new(clock.clone(), cx);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&own, window, |screens, _, asked: &Asked, window, cx| {
