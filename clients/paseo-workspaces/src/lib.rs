@@ -11,6 +11,7 @@ mod archiving;
 mod arrangement;
 mod change;
 mod collation;
+mod filter;
 pub mod importing;
 mod key;
 mod labels;
@@ -19,6 +20,7 @@ mod project;
 mod removing;
 mod renaming;
 mod selecting;
+mod shown;
 mod state;
 mod tabs;
 mod workspace;
@@ -31,16 +33,20 @@ pub use archiving::{
 };
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
+pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 pub use labels::{
     Access, Assignment, Catalog, Choice, Choosing, Label, LabelColor, LabelKey, LabelName,
     NewLabel, Outcome,
 };
-pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
+pub use list::{
+    Body, Choices, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list,
+};
 pub use project::{Host, Told};
 pub use removing::{Impact, Loss, REMOVE_TITLE, active_workspaces, question_before_removing};
 pub use renaming::{Renaming, Written};
 pub use selecting::Selection;
+pub use shown::{ChecksDisplay, Detail, RowItem, RowItems, Shown, TitleSource, Trailing};
 pub use state::State;
 pub use tabs::{Subject, Tab, Tabs, tab_widths};
 pub use workspace::{Heading, Kind, Service, Workspace};

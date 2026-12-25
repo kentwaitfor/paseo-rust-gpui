@@ -18,6 +18,12 @@ const app = await buildApp(source, `
   export { buildSidebarProjection } from "@/components/sidebar/workspaces/internal/projection";
   export { resolveSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
   export { resolveProjectSort } from "@/components/sidebar/sidebar-sort";
+  export { filterWorkspacesByLabels, resolveActiveLabelFilter } from "@/components/sidebar/sidebar-labels";
+  export { filterWorkspacesByProjects, resolveActiveProjectFilters } from "@/components/sidebar/sidebar-project-filter";
+  export { offeredSidebarSorts, resolveSidebarSort, sortNeedsHostSortTimes } from "@/components/sidebar/sidebar-sort";
+  export { selectMetaRowItems } from "@/components/sidebar/workspace-meta-row/meta-items";
+  export { resolveSidebarWorkspacePrimaryLabel } from "@/components/sidebar/sidebar-workspace-title";
+  export { normalizeWorkspaceLabelName, workspaceLabelKey } from "@getpaseo/protocol/workspace-labels";
   export { selectCheckSummary } from "@/components/sidebar/workspace-meta-row/check-summary";
   export { selectWorkspaceServiceSummary } from "@/components/sidebar/workspace-meta-row/service-summary";
   export {
@@ -44,6 +50,9 @@ const checks = (hint) => {
 
 const STATES = ["needs_input", "failed", "running", "waiting", "attention", "done"];
 const NAMES = ["api", "API", "Api 2", "api 10", "api-2", "api_2", "fix (a)", "fix: b", "zoo", "Über", "#12", "a.b", "a b", "ab", "1", "01", ""];
+/** Several ways to write some of them. The last two are no labels. */
+const LABELS = ["Urgent", " urgent", "Later", "needs  review", "Needs Review", "gone", "", "  "];
+const ROW_ITEMS = ["branch", "project", "host", "changeRequest", "services", "labels", "waitingCount", "heartbeats"];
 const URLS = [
   "https://github.com/a/b/pull/12", "https://git.example.com/a/b/-/merge_requests/7/diffs", "https://example.com/a/b/pulls/3?x=/pull/9",
   "https://example.com/a/pull/x/pull/4#top", "https://example.com/pull", "https://example.com/issues/5",
@@ -82,7 +91,7 @@ function story(seed) {
         background: maybe(true, inBackground), status: random() < 0.6 ? "done" : pick(STATES), statusEnteredAt: maybe(maybe(time()) ?? null),
         createdAt: maybe(time(), 0.8), lastUserMessageAt: maybe(maybe(time()) ?? null), pinnedAt: maybe(time(), pick([0, 0.1, 0.8])) ?? null,
         archivingAt: null, activityAt: null, branch: pick([undefined, null, "main", " x ", "HEAD", ""]),
-        waitingOn: maybe(count(3)), heartbeatCount: maybe(count(3)),
+        labels: maybe(some(LABELS, 0.25), 0.6), waitingOn: maybe(count(3)), heartbeatCount: maybe(count(3)),
         gitRuntime: maybe({ currentBranch: pick([null, "own", "HEAD"]) }),
         githubRuntime: maybe({ pullRequest: maybe({
           url: pick(URLS), title: "", state: pick(["open", "closed", "merged", "OPEN"]), baseRefName: "main", headRefName: "x",
@@ -117,7 +126,8 @@ function story(seed) {
       },
     }));
     return {
-      id, projects, workspaces, agents: [agents(), ...some([agents(), agents()], 0.5)],
+      id, projects, workspaces, labels: some(LABELS.slice(0, 5), 0.4).map((name) => ({ name: app.normalizeWorkspaceLabelName(name), color: "red" })),
+      isOnline: random() < 0.8, agents: [agents(), ...some([agents(), agents()], 0.5)],
       hasTold: random() < 0.9, isConnected: random() < 0.8, hasTimes: random() < 0.9, addsWorkspaces: random() < 0.6, addsLoose: random() < 0.5,
     };
   });
@@ -157,6 +167,8 @@ function story(seed) {
     };
     const whole = some(["pinned", ...(groupMode === "project" ? [...keysOfProjects, "no-project"] : groups)], pick([0, 0.5]));
     const selected = maybe(pick(keys)) ?? null;
+    const projectFilter = some([...keysOfProjects, "gone"], pick([0, 0, 0.3, 0.6]));
+    const labelFilter = [...new Set(some(LABELS, pick([0, 0, 0.2, 0.5])).map(app.workspaceLabelKey))];
 
     // What the app's own hooks do between the parts that are used here.
     const hasTimes = told.every((host) => host.hasTimes);
@@ -180,13 +192,20 @@ function story(seed) {
     };
     const list = place();
     const all = app.buildSidebarWorkspaceEntries({ placements: list.workspaces, sessions });
-    const entries = new Map([...all].filter(([, one]) => showBackground || !one.background));
+    const activeProjects = app.resolveActiveProjectFilters(projectFilter, new Set(list.projects.map(({ viewKey }) => viewKey)));
+    const activeLabels = app.resolveActiveLabelFilter({
+      filter: { labels: labelFilter }, projection: { hosts }, workspaces: all.values(),
+    }).labels;
+    const ofProjects = app.filterWorkspacesByProjects({ workspaces: [...all.values()], projectFilters: activeProjects });
+    const wanted = app.filterWorkspacesByLabels({ workspaces: ofProjects.filter((one) => showBackground || !one.background), labels: activeLabels });
+    const entries = new Map(wanted.map((one) => [one.workspaceKey, one]));
     const isSeen = ({ workspaceKey }) => entries.has(workspaceKey);
-    const projects = list.projects.flatMap((project) => {
+    const projects = list.projects.filter(({ viewKey }) => activeProjects.length === 0 || activeProjects.includes(viewKey)).flatMap((project) => {
       const workspaces = project.workspaces.filter(isSeen);
-      return workspaces.length > 0 || project.workspaces.length === 0 ? [{ ...project, workspaces }] : [];
+      const wasEmpty = activeLabels.length === 0 && project.workspaces.length === 0;
+      return workspaces.length > 0 || wasEmpty ? [{ ...project, workspaces }] : [];
     });
-    const unownedWorkspaces = list.unownedWorkspaces.filter(isSeen);
+    const unownedWorkspaces = activeProjects.length > 0 ? [] : list.unownedWorkspaces.filter(isSeen);
     const placed = [...projects.flatMap((project) => project.workspaces), ...unownedWorkspaces];
     const pinned = placed.filter(({ workspaceKey }) => entries.get(workspaceKey).pinnedAt);
     const hadSome = list.projects.length > 0 || list.unownedWorkspaces.length > 0;
@@ -204,14 +223,32 @@ function story(seed) {
       capabilities: new Map(hosts.map((host) => (
         [host.id, { workspaceMultiplicity: host.addsWorkspaces, projectlessWorkspaces: host.addsLoose }]
       ))),
-      hasActiveFilter: false, sidebarFilterEmpty: hadSome && projects.length === 0 && unownedWorkspaces.length === 0,
+      hasActiveFilter: activeProjects.length > 0 || activeLabels.length > 0, sidebarFilterEmpty: hadSome && projects.length === 0 && unownedWorkspaces.length === 0,
       isInitialLoad: !hadSome && told.length < hosts.length,
     });
 
     const row = (own) => own && { key: own.key, project: own.project?.name ?? null };
+    const display = {
+      items: some(ROW_ITEMS, 0.6), checks: pick(["iconAndText", "icon", "none"]), title: pick(["title", "branch"]),
+    };
+    /** What each row shows below its title. */
+    const details = [];
+    const describeDetails = ({ key, project }) => {
+      const own = all.get(key);
+      const { labels: known } = hosts.find(({ id }) => id === own.serverId);
+      const labels = (own.labels ?? []).flatMap((name) => known.find((one) => app.workspaceLabelKey(one.name) === app.workspaceLabelKey(name)) ?? []);
+      const items = app.selectMetaRowItems({
+        currentBranch: own.currentBranch, projectName: project?.name ?? null, hasHostBadge: false, prHint: own.prHint,
+        serviceSummary: app.selectWorkspaceServiceSummary(own.scripts), labels, checksDisplay: display.checks,
+        visible: Object.fromEntries(ROW_ITEMS.map((item) => [item, display.items.includes(item)])),
+      });
+      const title = app.resolveSidebarWorkspacePrimaryLabel({ workspace: own, workspaceTitleSource: display.title });
+      details.push([key, title, ...items.map(({ kind, label, name, labels }) => [kind, name ?? label ?? labels?.map((one) => one.name) ?? null])]);
+    };
     const describe = (section) => {
       const seen = app.resolveSidebarGroupVisibility(section.rows, selected);
       const { header } = section;
+      for (const own of [seen.leading, ...seen.items]) if (own) describeDetails(own);
       return {
         title: header?.title ?? null, isFolded: header?.collapsed ?? false, state: header?.mark?.status ?? null, canAdd: Boolean(header?.create),
         offersFirst: section.body.some(({ kind }) => kind === "create"),
@@ -221,14 +258,22 @@ function story(seed) {
         groups: section.body.filter(({ kind }) => kind === "sections").flatMap(({ items }) => items.map(describe)),
       };
     };
+    const shown = sections.map(describe);
+    const sortChoice = app.resolveSidebarSort(groupMode, workspaceSort);
     facts ??= [...all.values()].map((own) => ({
       key: own.workspaceKey, name: own.name, state: own.statusBucket, since: own.statusEnteredAt?.getTime() ?? null, branch: own.currentBranch,
       waits: own.waitingOn, heartbeats: own.heartbeatCount, service: service(own.scripts),
       change: own.prHint && { number: own.prHint.number, state: own.prHint.state, checks: checks(own.prHint) },
     }));
     return {
-      groupMode, workspaceSort, showBackground, folded, whole, selected, order: before,
-      shown: { sections: sections.map(describe), projects: order.projects, workspaces: order.workspaces },
+      groupMode, workspaceSort, showBackground, folded, whole, selected, projectFilter, labelFilter, display, order: before,
+      shown: {
+        sections: shown, details, projects: order.projects, workspaces: order.workspaces,
+        choices: {
+          projects: list.projects.map((project) => [project.viewKey, project.projectName]), activeProjects, activeLabels, hasTimes,
+          sort: sortChoice, sorts: app.offeredSidebarSorts(groupMode), needTimes: app.offeredSidebarSorts(groupMode).filter(app.sortNeedsHostSortTimes),
+        },
+      },
     };
   });
   return { seed, hosts, facts, looks };
