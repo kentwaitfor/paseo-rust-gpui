@@ -1,14 +1,16 @@
+use std::io::ErrorKind;
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
 const LIMIT: Duration = Duration::from_secs(30);
 /// How much a command may print, in bytes.
-const LONGEST: u64 = 20 * 1024 * 1024;
-const LONGEST_ERROR: u64 = 2048;
+pub const LONGEST: usize = 20 * 1024 * 1024;
+const LONGEST_ERROR: usize = 2048;
 
 /// Settings that no repository can change.
 const SETTINGS: [&str; 6] = [
@@ -36,86 +38,173 @@ pub enum Failure {
     TookTooLong { command: String },
     #[error("{0} exceeded the git output limit")]
     TooLong(&'static str),
+    /// The folder is gone, or there is no Git.
+    #[error("spawn git ENOENT")]
+    NotStarted,
     #[error(transparent)]
     System(#[from] std::io::Error),
 }
 
 pub struct Printed {
-    pub text: String,
+    pub bytes: Vec<u8>,
     /// The command printed more than this.
     pub is_cut: bool,
 }
 
 impl Printed {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.bytes).into_owned()
+    }
+
     /// The text, if this is all of it. `what` names it for the user.
     pub fn whole(self, what: &'static str) -> Result<String, Failure> {
         match self.is_cut {
             true => Err(Failure::TooLong(what)),
-            false => Ok(self.text),
+            false => Ok(self.text()),
         }
     }
 }
 
-/// Runs a command that only reads.
+/// A command that only reads what the user has.
+pub struct Call<'a> {
+    folder: &'a str,
+    args: Vec<String>,
+    index: Option<&'a Path>,
+    input: String,
+    also_fine: Option<i32>,
+    longest: usize,
+}
+
+/// Runs a command as it is.
 pub async fn run(folder: &str, args: &[&str]) -> Result<Printed, Failure> {
-    let reading = tokio::time::timeout(LIMIT, read(folder, args));
-    let done = reading.await;
-    done.unwrap_or_else(|_| {
-        Err(Failure::TookTooLong {
-            command: args.join(" "),
+    Call::new(folder, args).run().await
+}
+
+impl<'a> Call<'a> {
+    pub fn new(folder: &'a str, args: &[&str]) -> Self {
+        Self {
+            folder,
+            args: args.iter().map(|&arg| arg.to_owned()).collect(),
+            index: None,
+            input: String::new(),
+            also_fine: None,
+            longest: LONGEST,
+        }
+    }
+
+    pub fn and(mut self, args: &[&str]) -> Self {
+        self.args.extend(args.iter().map(|&arg| arg.to_owned()));
+        self
+    }
+
+    /// Only these files. Nothing in their names has a meaning of its own.
+    pub fn about<'b>(mut self, paths: impl IntoIterator<Item = &'b str>) -> Self {
+        self.args.push("--".into());
+        let paths = paths.into_iter().map(|path| format!(":(literal){path}"));
+        self.args.extend(paths);
+        self
+    }
+
+    /// Reads this index, and not the one of the user.
+    pub fn index(mut self, file: Option<&'a Path>) -> Self {
+        self.index = file;
+        self
+    }
+
+    pub fn input(mut self, text: String) -> Self {
+        self.input = text;
+        self
+    }
+
+    /// The command does not fail if it ends with this code.
+    pub fn also_fine(mut self, code: i32) -> Self {
+        self.also_fine = Some(code);
+        self
+    }
+
+    /// Stops the command after so many bytes.
+    pub fn at_most(mut self, bytes: usize) -> Self {
+        self.longest = bytes;
+        self
+    }
+
+    pub async fn run(self) -> Result<Printed, Failure> {
+        let done = tokio::time::timeout(LIMIT, self.read()).await;
+        done.unwrap_or_else(|_| {
+            Err(Failure::TookTooLong {
+                command: self.args.join(" "),
+            })
         })
-    })
+    }
+
+    async fn read(&self) -> Result<Printed, Failure> {
+        let mut command = Command::new("git");
+        command
+            .args(SETTINGS)
+            .args(&self.args)
+            .current_dir(self.folder)
+            // Without this, reading can take a lock that the user's own Git command needs.
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            // With this, the mark for a plain path would be part of the path.
+            .env_remove("GIT_LITERAL_PATHSPECS")
+            .stdin(match self.input.is_empty() {
+                true => Stdio::null(),
+                false => Stdio::piped(),
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(index) = self.index {
+            command.env("GIT_INDEX_FILE", index);
+        }
+        let mut child = command.spawn().map_err(|error| match error.kind() {
+            ErrorKind::NotFound => Failure::NotStarted,
+            _ => error.into(),
+        })?;
+        let stdin = child.stdin.take();
+        let write = async {
+            if let Some(mut stdin) = stdin {
+                // A command that has read enough closes this early, and then says how it went.
+                let _ = stdin.write_all(self.input.as_bytes()).await;
+            }
+            Ok(())
+        };
+        let (printed, said, ()) = tokio::try_join!(
+            up_to(self.longest, child.stdout.take()),
+            up_to(LONGEST_ERROR, child.stderr.take()),
+            write,
+        )?;
+        if printed.is_cut {
+            // The command waits until somebody reads the rest, and ends when it is dropped.
+            return Ok(printed);
+        }
+        let status = child.wait().await?;
+        if status.success() || (self.also_fine.is_some() && status.code() == self.also_fine) {
+            return Ok(printed);
+        }
+        let or = |number: Option<i32>, none: &str| number.map_or(none.into(), |it| it.to_string());
+        let said = said.text();
+        Err(Failure::Refused {
+            command: self.args.join(" "),
+            code: or(status.code(), "null"),
+            signal: or(status.signal(), "none"),
+            said: match said.trim() {
+                "" => "(no stderr)".into(),
+                said => said.into(),
+            },
+        })
+    }
 }
 
-async fn read(folder: &str, args: &[&str]) -> Result<Printed, Failure> {
-    let mut child = Command::new("git")
-        .args(SETTINGS)
-        .args(args)
-        .current_dir(folder)
-        // Without this, reading can take a lock that the user's own Git command needs.
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()?;
-    let (printed, said) = tokio::try_join!(
-        up_to(LONGEST, child.stdout.take()),
-        up_to(LONGEST_ERROR, child.stderr.take()),
-    )?;
-    let (text, is_cut) = printed;
-    if is_cut {
-        // The command waits until somebody reads the rest, and ends when it is dropped.
-        return Ok(Printed { text, is_cut });
-    }
-    let status = child.wait().await?;
-    if status.success() {
-        return Ok(Printed { text, is_cut });
-    }
-    let or = |number: Option<i32>, none: &str| number.map_or(none.into(), |it| it.to_string());
-    let said = said.0.trim();
-    Err(Failure::Refused {
-        command: args.join(" "),
-        code: or(status.code(), "null"),
-        signal: or(status.signal(), "none"),
-        said: match said {
-            "" => "(no stderr)".into(),
-            said => said.into(),
-        },
-    })
-}
-
-async fn up_to(
-    limit: u64,
-    from: Option<impl AsyncRead + Unpin>,
-) -> std::io::Result<(String, bool)> {
-    let mut read = Vec::new();
+async fn up_to(limit: usize, from: Option<impl AsyncRead + Unpin>) -> std::io::Result<Printed> {
+    let mut bytes = Vec::new();
     if let Some(from) = from {
-        from.take(limit + 1).read_to_end(&mut read).await?;
+        from.take(limit as u64 + 1).read_to_end(&mut bytes).await?;
     }
-    let is_cut = read.len() as u64 > limit;
-    Ok((String::from_utf8_lossy(&read).into_owned(), is_cut))
+    let is_cut = bytes.len() > limit;
+    bytes.truncate(limit);
+    Ok(Printed { bytes, is_cut })
 }
 
 #[cfg(test)]
@@ -151,9 +240,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_long_text_is_cut() {
-        let read = up_to(3, Some(&b"1234"[..])).await.unwrap();
-        assert_eq!(read, ("1234".into(), true));
-        let read = up_to(4, Some(&b"1234"[..])).await.unwrap();
-        assert_eq!(read, ("1234".into(), false));
+        for (limit, expected, is_cut) in [(3, "123", true), (4, "1234", false)] {
+            let read = up_to(limit, Some(&b"1234"[..])).await.unwrap();
+            assert_eq!((read.text().as_str(), read.is_cut), (expected, is_cut));
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_long_input_and_accepts_a_code() {
+        let folder = TestFolder::new();
+        let path = folder.0.to_str().unwrap();
+        run(path, &["init", "-q"]).await.unwrap();
+        let input = "HEAD\n".repeat(100_000);
+        let call = Call::new(path, &["cat-file", "--batch-check"]);
+        let printed = call.input(input).run().await.unwrap();
+        assert_eq!(printed.text().lines().count(), 100_000);
+        let quiet = || Call::new(path, &["rev-parse", "--verify", "--quiet", "HEAD"]);
+        assert!(quiet().run().await.is_err());
+        assert!(quiet().also_fine(1).run().await.is_ok());
     }
 }

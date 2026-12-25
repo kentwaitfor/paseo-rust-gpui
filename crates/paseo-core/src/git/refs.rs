@@ -55,9 +55,18 @@ pub enum Compared {
     },
 }
 
+/// Where the changes of a checkout are counted from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum From {
+    Branch(String),
+    /// No branch has this name, but it can be a tag or a commit.
+    Commit(String),
+    Missing(String),
+}
+
 impl Refs {
     /// What to ask `git for-each-ref` for, about `refs/heads/` and `refs/remotes/`.
-    pub const FORMAT: &str = "%(refname)%00%(symref)%00%(upstream)%00%(upstream:remoteref)%00%(upstream:track,nobracket)";
+    pub const FORMAT: &str = "%(refname)%00%(symref)%00%(upstream)%00%(upstream:remoteref)%00%(objectname)%00%(upstream:track,nobracket)";
 
     pub fn read(printed: &str, remotes: &str) -> Self {
         let mut refs = Self {
@@ -68,8 +77,8 @@ impl Refs {
         for line in printed.lines() {
             let mut parts = line.split('\0');
             let mut next = || parts.next().unwrap_or_default();
-            let (name, stands_for, upstream, there, distance) =
-                (next(), next(), next(), next(), next());
+            let (name, stands_for, upstream, there, _, distance) =
+                (next(), next(), next(), next(), next(), next());
             if name.is_empty() {
                 continue;
             }
@@ -154,6 +163,40 @@ impl Refs {
                 }
             }
         }
+    }
+
+    /// What the changes of a checkout are counted from. Without a name it is the main branch. `None` if there
+    /// is none.
+    pub fn compared_from(&self, named: Option<&str>) -> Option<From> {
+        let main = self.base(None);
+        let is_main = |main: &Base| named.is_none_or(|named| named == main.branch);
+        let name = match (main.filter(is_main), named) {
+            (Some(main), _) => main.reference,
+            (None, named) => named?.to_owned(),
+        };
+        let hex = name.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if name.starts_with("refs/tags/") || (hex && (40..=64).contains(&name.len())) {
+            return Some(From::Commit(name));
+        }
+        let known = |name: String| self.known.contains(&name).then_some(name);
+        if name.starts_with("refs/") {
+            let is_branch = name.starts_with(HEADS) || name.starts_with(REMOTES);
+            let found = known(name.clone()).filter(|_| is_branch);
+            return Some(found.map_or(From::Missing(name), From::Branch));
+        }
+        let trimmed = name.trim();
+        let short = branch_name(trimmed);
+        let twin = self.twin(short).filter(|_| short == trimmed);
+        let is_full = |remote: &String| trimmed.starts_with(&format!("{remote}/"));
+        let full = || {
+            let full = known(format!("{REMOTES}{trimmed}"));
+            full.filter(|_| self.remotes.iter().any(is_full))
+        };
+        let found = twin.map(str::to_owned);
+        let found = found.or_else(|| known(format!("{REMOTES}origin/{short}")));
+        let found = found.or_else(|| known(format!("{HEADS}{short}")));
+        let found = found.or_else(full).or_else(|| self.remote(trimmed));
+        Some(found.map_or(From::Commit(name), From::Branch))
     }
 
     fn main_branch(&self, current: Option<&str>) -> Option<String> {
@@ -276,7 +319,7 @@ mod tests {
                 true => name,
                 false => "refs/heads/other",
             };
-            format!("{name}\0{stands_for}\0{follows}\0{there}\0ahead 1")
+            format!("{name}\0{stands_for}\0{follows}\0{there}\012ab\0ahead 1")
         };
         let lines: Vec<String> = lines.iter().map(line).collect();
         Refs::read(&lines.join("\n"), remotes)
@@ -389,6 +432,41 @@ mod tests {
         let only = "refs/remotes/up/only";
         assert_eq!(refs.compared("only"), with(only, only));
         assert_eq!(refs.compared("nowhere"), None);
+    }
+
+    #[test]
+    fn changes_are_counted_from_the_branch_that_is_meant() {
+        let lines = [
+            ("refs/heads/main", "", "refs/remotes/up/main"),
+            ("refs/remotes/up/main", "", ""),
+            ("refs/remotes/origin/main", "", ""),
+            ("refs/heads/both", "", ""),
+            ("refs/remotes/origin/both", "", ""),
+            ("refs/heads/local", "", ""),
+            ("refs/remotes/up/only", "", ""),
+        ];
+        let refs = refs(&lines, "origin\nup");
+        let branch = |named| match refs.compared_from(named) {
+            Some(From::Branch(name)) => name,
+            other => format!("{other:?}"),
+        };
+        assert_eq!(branch(None), "refs/remotes/up/main");
+        assert_eq!(branch(Some("main")), "refs/remotes/up/main");
+        assert_eq!(branch(Some("origin/main")), "refs/remotes/origin/main");
+        assert_eq!(branch(Some("both")), "refs/remotes/origin/both");
+        assert_eq!(branch(Some("refs/heads/both")), "refs/heads/both");
+        assert_eq!(branch(Some("local")), "refs/heads/local");
+        assert_eq!(branch(Some("up/only")), "refs/remotes/up/only");
+        assert_eq!(branch(Some("only")), "refs/remotes/up/only");
+        let commit = |name: &str| Some(From::Commit(name.into()));
+        assert_eq!(refs.compared_from(Some("v1")), commit("v1"));
+        assert_eq!(
+            refs.compared_from(Some("refs/tags/v1")),
+            commit("refs/tags/v1")
+        );
+        let missing = Some(From::Missing("refs/heads/gone".into()));
+        assert_eq!(refs.compared_from(Some("refs/heads/gone")), missing);
+        assert_eq!(Refs::default().compared_from(None), None);
     }
 
     #[test]

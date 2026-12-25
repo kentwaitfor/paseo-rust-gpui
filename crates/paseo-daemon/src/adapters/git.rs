@@ -7,6 +7,7 @@ use paseo_core::workspaces::Checkout;
 
 mod command;
 mod commits;
+pub mod diffs;
 mod report;
 mod worktrees;
 
@@ -19,7 +20,7 @@ pub use worktrees::worktrees;
 /// Runs a command that only reads. `None` if it fails.
 async fn git(folder: &str, args: &[&str]) -> Option<String> {
     let printed = run(folder, args).await.ok()?;
-    Some(printed.text.trim_end().to_owned())
+    Some(printed.text().trim_end().to_owned())
 }
 
 /// The branches that a repository knows.
@@ -27,7 +28,7 @@ async fn read_refs(folder: &str) -> Result<Refs, Failure> {
     let format = format!("--format={}", Refs::FORMAT);
     let refs = ["for-each-ref", &format, "refs/heads/", "refs/remotes/"];
     let (refs, remotes) = tokio::try_join!(run(folder, &refs), run(folder, &["remote"]))?;
-    Ok(Refs::read(&refs.text, &remotes.text))
+    Ok(Refs::read(&refs.text(), &remotes.text()))
 }
 
 pub async fn checkout(folder: &str) -> Checkout {

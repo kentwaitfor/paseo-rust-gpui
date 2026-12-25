@@ -18,6 +18,8 @@ use paseo_protocol::{
     CheckoutWorktreesListResponsePayload, SessionInboundMessage as Request, SessionOutboundMessage,
 };
 
+mod diffs;
+
 use super::Reply;
 use crate::adapters::git::{self, Report};
 use crate::connections::Daemon;
@@ -42,6 +44,16 @@ pub async fn answer(
         Request::CheckoutWorktreesListRequest(request) => {
             SessionOutboundMessage::CheckoutWorktreesListResponse(Box::new(
                 worktrees(daemon, *request).await,
+            ))
+        }
+        Request::CheckoutCommitsFileDiffRequest(request) => {
+            SessionOutboundMessage::CheckoutCommitsFileDiffResponse(Box::new(
+                diffs::of_commit(daemon, *request).await,
+            ))
+        }
+        Request::CheckoutDiffGetRequest(request) => {
+            SessionOutboundMessage::CheckoutDiffGetResponse(Box::new(
+                diffs::of_checkout(daemon, *request).await,
             ))
         }
         other => return Err(other),
