@@ -8,13 +8,15 @@ use crate::color::Color;
 use crate::floating::{Align, Side, Spot};
 use crate::layout::Viewport;
 use crate::names::{Name, Named};
+use crate::overlay::Overlay;
 use crate::theme::{Theme, radius};
 
 /// Whether it is open, and who had the keyboard before.
 pub(crate) struct Opening {
     focus: FocusHandle,
     before: Option<FocusHandle>,
-    is_open: bool,
+    /// Only while it is open.
+    overlay: Option<Overlay>,
 }
 
 impl Opening {
@@ -22,12 +24,12 @@ impl Opening {
         Self {
             focus: cx.focus_handle(),
             before: None,
-            is_open: false,
+            overlay: None,
         }
     }
 
     pub(crate) fn is_open(&self) -> bool {
-        self.is_open
+        self.overlay.is_some()
     }
 
     /// What has the keyboard while nothing inside has it.
@@ -37,10 +39,10 @@ impl Opening {
 
     /// False if it was open already.
     pub(crate) fn open(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        if self.is_open {
+        if self.is_open() {
             return false;
         }
-        self.is_open = true;
+        self.overlay = Some(Overlay::new(cx));
         self.before = window.focused(cx);
         self.focus.focus(window, cx);
         true
@@ -48,18 +50,23 @@ impl Opening {
 
     /// False if it was closed already.
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut App) -> bool {
-        if !self.is_open {
+        if self.overlay.take().is_none() {
             return false;
         }
-        self.is_open = false;
         let before = self.before.take();
         // Something else may have taken it by now.
-        if self.focus.contains_focused(window, cx)
-            && let Some(before) = before
-        {
-            before.focus(window, cx);
+        if self.focus.contains_focused(window, cx) {
+            match before {
+                Some(before) => before.focus(window, cx),
+                None => window.blur(cx),
+            }
         }
         true
+    }
+
+    /// Nobody has the keyboard after it.
+    pub(crate) fn give_back_to_nobody(&mut self) {
+        self.before = None;
     }
 }
 
