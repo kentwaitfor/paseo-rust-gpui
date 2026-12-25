@@ -81,6 +81,8 @@ mod new_agent_box;
 mod new_agents;
 #[path = "screens/new_workspace.rs"]
 mod new_workspace;
+#[path = "screens/new_workspace_scenarios.rs"]
+mod new_workspace_scenarios;
 #[path = "screens/outline.rs"]
 mod outline;
 #[path = "screens/own_commands.rs"]
