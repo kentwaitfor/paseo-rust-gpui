@@ -11,7 +11,7 @@ use serde_json::Value;
 use url::Url;
 
 /// Takes a value of a wrong kind for a missing one.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+pub(super) fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
     from: D,
 ) -> Result<T, D::Error> {
     let value = Value::deserialize(from)?;
@@ -253,7 +253,7 @@ impl Context {
 }
 
 /// Milliseconds since 1970, or 0 if there is no such time.
-fn moment(text: Option<&str>) -> i64 {
+pub(super) fn moment(text: Option<&str>) -> i64 {
     let at = text.and_then(|text| text.parse::<jiff::Timestamp>().ok());
     at.map_or(0, jiff::Timestamp::as_millisecond)
 }
