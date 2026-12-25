@@ -98,13 +98,29 @@ impl Run {
 pub struct Probe {
     pub workspace: String,
     pub service: String,
-    pub terminal: String,
     pub port: Port,
+}
+
+/// What is known about a service that has just stopped.
+#[derive(Debug)]
+struct Kept {
+    workspace: String,
+    service: String,
+    port: Port,
+    health: Health,
+    since: Instant,
 }
 
 /// The last start of every script since the daemon started, by workspace and name.
 #[derive(Debug, Default)]
-pub struct Runs(HashMap<String, Vec<(String, Run)>>);
+pub struct Runs {
+    all: HashMap<String, Vec<(String, Run)>>,
+    /// As in Paseo, a service that starts again on its port before the next look goes on as before.
+    kept: Vec<Kept>,
+    /// How the services of a workspace did when that was last told. As in Paseo, the same is not
+    /// told twice, also if they were started again in between.
+    told: HashMap<String, Vec<(String, Port, Option<bool>)>>,
+}
 
 impl Runs {
     pub fn get(&self, workspace: &str, script: &str) -> Option<&Run> {
@@ -113,28 +129,43 @@ impl Runs {
     }
 
     fn get_mut(&mut self, workspace: &str, script: &str) -> Option<&mut Run> {
-        let mut all = self.0.get_mut(workspace)?.iter_mut();
+        let mut all = self.all.get_mut(workspace)?.iter_mut();
         all.find(|(name, _)| name == script).map(|(_, run)| run)
     }
 
     pub fn of(&self, workspace: &str) -> &[(String, Run)] {
-        self.0.get(workspace).map_or(&[], Vec::as_slice)
+        self.all.get(workspace).map_or(&[], Vec::as_slice)
     }
 
-    pub fn set(&mut self, workspace: &str, script: &str, run: Run) {
+    pub fn set(&mut self, workspace: &str, script: &str, mut run: Run) {
         self.forget(workspace, script);
-        let all = self.0.entry(workspace.into()).or_default();
+        let of_this = |kept: &Kept| kept.workspace == workspace && kept.service == script;
+        if let Stage::Running(Work::Service {
+            port,
+            health,
+            since,
+        }) = &mut run.stage
+            && let Some(at) = self.kept.iter().position(of_this)
+        {
+            let kept = self.kept.swap_remove(at);
+            if kept.port == *port {
+                (*health, *since) = (kept.health, kept.since);
+            }
+        }
+        let all = self.all.entry(workspace.into()).or_default();
         all.push((script.into(), run));
     }
 
     pub fn forget(&mut self, workspace: &str, script: &str) {
-        if let Some(all) = self.0.get_mut(workspace) {
+        if let Some(all) = self.all.get_mut(workspace) {
             all.retain(|(name, _)| name != script);
         }
     }
 
     pub fn forget_all_of(&mut self, workspace: &str) {
-        self.0.remove(workspace);
+        self.all.remove(workspace);
+        self.kept.retain(|kept| kept.workspace != workspace);
+        self.told.remove(workspace);
     }
 
     /// Whether a script of the workspace has this terminal, also after it stopped.
@@ -153,17 +184,34 @@ impl Runs {
     ) -> bool {
         let run = self.get_mut(workspace, script);
         let run = run.filter(|run| run.terminal == terminal && run.is_running());
-        if let Some(run) = run {
-            let was_service = run.is_service();
-            run.stage = Stage::Stopped { was_service, code };
-            return true;
+        let Some(run) = run else {
+            return false;
+        };
+        let was_service = run.is_service();
+        let before = std::mem::replace(&mut run.stage, Stage::Stopped { was_service, code });
+        if let Stage::Running(Work::Service {
+            port,
+            health,
+            since,
+        }) = before
+        {
+            self.kept.push(Kept {
+                workspace: workspace.into(),
+                service: script.into(),
+                port,
+                health,
+                since,
+            });
         }
-        false
+        true
     }
 
-    /// The services that somebody has to look at now.
-    pub fn to_probe(&self, now: Instant) -> Vec<Probe> {
-        let all = self.0.iter();
+    /// Begins a look, and says which services it is about.
+    pub fn to_probe(&mut self, now: Instant) -> Vec<Probe> {
+        for gone in self.kept.drain(..) {
+            self.told.remove(&gone.workspace);
+        }
+        let all = self.all.iter();
         let all = all.flat_map(|(workspace, all)| all.iter().map(move |one| (workspace, one)));
         let due = all.filter_map(|(workspace, (service, run))| match run.stage {
             Stage::Running(Work::Service { port, since, .. })
@@ -172,7 +220,6 @@ impl Runs {
                 Some(Probe {
                     workspace: workspace.clone(),
                     service: service.clone(),
-                    terminal: run.terminal.clone(),
                     port,
                 })
             }
@@ -181,24 +228,42 @@ impl Runs {
         due.collect()
     }
 
-    /// Takes over what was found. Returns the workspaces in which it is not as before, each once.
+    /// Takes over what was found. Returns the workspaces about which there is news, each once.
     pub fn probed(&mut self, found: Vec<(Probe, bool)>) -> Vec<String> {
         let mut changed = vec![];
         for (probe, listens) in found {
             let run = self.get_mut(&probe.workspace, &probe.service);
-            // It can have started again in the meantime.
-            let run = run.filter(|run| run.terminal == probe.terminal);
-            let Some(Stage::Running(Work::Service { health, .. })) = run.map(|run| &mut run.stage)
+            let Some(Stage::Running(Work::Service { port, health, .. })) =
+                run.map(|run| &mut run.stage)
             else {
                 continue;
             };
+            // It can have started on another port in the meantime.
+            if *port != probe.port {
+                continue;
+            }
             let before = health.is_good();
             *health = health.after(listens);
             if health.is_good() != before && !changed.contains(&probe.workspace) {
                 changed.push(probe.workspace);
             }
         }
+        changed.retain(|workspace| {
+            let now = self.services(workspace);
+            self.told.insert(workspace.clone(), now.clone()) != Some(now)
+        });
         changed
+    }
+
+    fn services(&self, workspace: &str) -> Vec<(String, Port, Option<bool>)> {
+        let all = self.of(workspace).iter();
+        let services = all.filter_map(|(name, run)| match run.stage {
+            Stage::Running(Work::Service { port, health, .. }) if port.0 > 0 => {
+                Some((name.clone(), port, health.is_good()))
+            }
+            _ => None,
+        });
+        services.collect()
     }
 }
 
@@ -269,5 +334,64 @@ mod tests {
         runs.set("w", "a", service(2, start));
         let found = found.into_iter().map(|probe| (probe, true)).collect();
         assert!(runs.probed(found).is_empty());
+    }
+
+    /// As in Paseo, where this is a fault.
+    #[test]
+    fn a_service_that_quickly_starts_again_on_its_port_goes_on_as_before() {
+        let start = Instant::now();
+        let later = start + GRACE;
+        let look = |runs: &mut Runs, listens| {
+            let found = runs.to_probe(later).into_iter();
+            let found: Vec<_> = found.map(|probe| (probe, listens)).collect();
+            (found.len(), runs.probed(found).len())
+        };
+        let health = |runs: &Runs| match runs.get("w", "a").unwrap().stage {
+            Stage::Running(Work::Service { health, .. }) => health.is_good(),
+            _ => None,
+        };
+        let mut runs = Runs::default();
+        runs.set("w", "a", service(1, start));
+        assert_eq!(look(&mut runs, true), (1, 1));
+
+        assert!(runs.stop("w", "a", "t1", None));
+        runs.set("w", "a", service(1, later));
+        assert_eq!(health(&runs), Some(true));
+        // Nobody waits until it had time to start.
+        assert_eq!(look(&mut runs, false), (1, 0));
+        assert_eq!(look(&mut runs, false), (1, 1));
+        assert_eq!(health(&runs), Some(false));
+
+        // Not on another port, and not after a look in between.
+        assert!(runs.stop("w", "a", "t1", None));
+        runs.set("w", "a", service(2, start));
+        assert_eq!(health(&runs), None);
+        assert_eq!(look(&mut runs, true), (1, 1));
+        assert!(runs.stop("w", "a", "t2", None));
+        assert_eq!(look(&mut runs, true), (0, 0));
+        runs.set("w", "a", service(2, later));
+        assert_eq!((health(&runs), look(&mut runs, true)), (None, (0, 0)));
+        runs.set("w", "a", service(2, start));
+        assert_eq!(look(&mut runs, true), (1, 1), "it is told again");
+    }
+
+    /// As in Paseo, where this is a fault.
+    #[test]
+    fn what_was_told_last_is_not_told_again() {
+        let start = Instant::now();
+        let mut runs = Runs::default();
+        let look = |runs: &mut Runs| {
+            let found = runs.to_probe(start + GRACE).into_iter();
+            let found = found.map(|probe| (probe, true)).collect();
+            runs.probed(found).len()
+        };
+        runs.set("w", "a", service(1, start));
+        assert_eq!(look(&mut runs), 1);
+        for port in [2, 1] {
+            let terminal = runs.get("w", "a").unwrap().terminal.clone();
+            assert!(runs.stop("w", "a", &terminal, None));
+            runs.set("w", "a", service(port, start));
+        }
+        assert_eq!(look(&mut runs), 0);
     }
 }
