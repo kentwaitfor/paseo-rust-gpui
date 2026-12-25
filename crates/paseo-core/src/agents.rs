@@ -197,6 +197,8 @@ pub struct Session {
     /// What the user can set besides the model and the mode. The values are among
     /// [`Config::provider_options`].
     pub settings: Vec<Setting>,
+    /// Options that the provider did not open with as it was asked to, and what it took instead.
+    pub settled: Map<String, Value>,
     /// Facts that only this provider has.
     pub facts: Map<String, Value>,
     /// Names whose account the usage counts against.
@@ -423,7 +425,7 @@ impl Agent {
     /// The same in the middle of a turn, which goes on.
     pub fn reconnect(&mut self, session: Session) {
         self.session = session;
-        self.keep_mode();
+        self.settle();
     }
 
     /// Leaves the agent as after a restart of the daemon, because its conversation could not be
@@ -510,15 +512,21 @@ impl Agent {
     }
 
     pub fn ready(&mut self, now: &str) {
-        self.keep_mode();
+        self.settle();
         self.status = Status::Idle;
         self.updated_at = now.into();
     }
 
-    /// It has to be the same one when the conversation is opened again.
-    fn keep_mode(&mut self) {
+    /// Keeps what the provider opened with, so that it is the same when it is opened again.
+    fn settle(&mut self) {
         if let Some(mode) = &self.session.mode {
             self.config.mode = Some(mode.clone());
+        }
+        let settled = std::mem::take(&mut self.session.settled);
+        if !settled.is_empty() {
+            let own = self.config.provider_options.get_or_insert_default();
+            own.extend(settled.clone());
+            self.options.extend(settled);
         }
     }
 
@@ -689,6 +697,8 @@ impl Agent {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     fn agent() -> Agent {
@@ -703,6 +713,27 @@ mod tests {
         let mut agent = Agent::new(Plan::default(), session, "0");
         agent.ready("1");
         agent
+    }
+
+    #[test]
+    fn what_a_provider_settled_on_becomes_the_agents_own_choice() {
+        let mut agent = agent();
+        let map = |value: Value| value.as_object().cloned().unwrap();
+        agent.config.provider_options = Some(map(json!({ "speed": "fast" })));
+        agent.options = map(json!({ "speed": "fast", "usual": 1 }));
+        let session = Session {
+            settled: map(json!({ "speed": "default" })),
+            ..Session::default()
+        };
+        agent.reopen(session, "2");
+        agent.ready("3");
+        let own = map(json!({ "speed": "default" }));
+        assert_eq!(agent.config.provider_options, Some(own));
+        assert_eq!(
+            agent.options,
+            map(json!({ "speed": "default", "usual": 1 }))
+        );
+        assert!(agent.session.settled.is_empty());
     }
 
     #[test]

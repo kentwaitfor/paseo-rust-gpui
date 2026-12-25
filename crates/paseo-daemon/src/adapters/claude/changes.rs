@@ -33,6 +33,18 @@ fn set(config: &mut Config, name: &str, value: bool) -> Change {
     Change::Options(Map::from_iter([(name.into(), value.into())]))
 }
 
+/// What else the options become when a conversation is opened with them.
+pub fn settle(config: &mut Config) -> Map<String, Value> {
+    let model = config.model.as_deref().unwrap_or_default();
+    if !is_on(config, FAST) || models::has_fast_mode(model) {
+        return Map::new();
+    }
+    // Not taken away, because then the user's usual choice would count again.
+    let settled = Map::from_iter([(FAST.into(), false.into())]);
+    options(config).extend(settled.clone());
+    settled
+}
+
 pub fn model(config: &mut Config, model: Option<&str>, version: Option<Version>) -> Effect {
     let mut effect = Effect::default();
     let before = setup::ultracode(config, version);
@@ -250,6 +262,17 @@ mod tests {
         // Ultracode comes back with the model, and the fast mode, which costs more, does not.
         let effect = model(&mut config, Some(OPUS), None);
         assert_eq!(effect.flags, map(json!({ "ultracode": true })));
+    }
+
+    #[test]
+    fn a_conversation_opens_without_the_fast_mode_if_the_model_has_none() {
+        let mut config = config(None, json!({ "fast_mode": true }));
+        assert_eq!(settle(&mut config), Map::new());
+        config.model = Some(HAIKU.into());
+        let off = map(json!({ "fast_mode": false }));
+        assert_eq!(settle(&mut config), off);
+        assert_eq!(config.provider_options, Some(off));
+        assert_eq!(settle(&mut config), Map::new());
     }
 
     #[test]

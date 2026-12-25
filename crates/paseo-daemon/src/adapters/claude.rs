@@ -305,11 +305,12 @@ impl Claude {
                 .filter(|choice| !choice.is_empty())
                 .map(str::to_owned)
         };
-        let config = Config {
+        let mut config = Config {
             model: some(&config.model),
             thinking: some(&config.thinking),
             ..config
         };
+        let settled = changes::settle(&mut config);
         // Finds out early whether they fit.
         setup::options(&cwd, &config, version)?;
 
@@ -320,6 +321,7 @@ impl Claude {
             modes: setup::modes().into_iter().map(plain).collect(),
             capabilities: CAPABILITIES,
             settings: setup::settings(&model_name, version),
+            settled,
             usage_scope: Some(scope),
             model: config.model.clone(),
             ..Session::default()
