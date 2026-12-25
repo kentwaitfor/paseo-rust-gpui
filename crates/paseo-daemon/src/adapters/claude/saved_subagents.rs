@@ -703,7 +703,7 @@ mod tests {
 
         /// What the helpers did, in short.
         fn news(&self) -> Vec<String> {
-            let (_, changes) = replay::read(&self.file(), "/w").unwrap();
+            let changes = replay::read(&self.file(), "/w").unwrap().subagents;
             let shown = |change| match change {
                 Change::Item { id, item, .. } => match item {
                     Item::UserMessage { text, .. } => format!("{id} asked {text}"),
@@ -812,7 +812,7 @@ mod tests {
             "d Failed",
         ];
         assert_eq!(one.news(), want);
-        let known = replay::helpers(&one.file(), "/w").unwrap();
+        let known = replay::read(&one.file(), "/w").unwrap().helpers;
         let known: Vec<_> = known.iter().map(|one| (&*one.task, &*one.id)).collect();
         assert_eq!(known, [("a", "c"), ("b", "d")]);
     }
@@ -906,7 +906,11 @@ mod tests {
         ]);
         let shell = said(json!([uses("shell", "Bash", json!({ "command": "ls" }))]));
         one.helper("a", json!({ "toolUseId": "c" }), &[shell]);
-        let (rows, changes) = replay::read(&one.file(), "/w").unwrap();
+        let replay::Replayed {
+            rows,
+            subagents: changes,
+            ..
+        } = replay::read(&one.file(), "/w").unwrap();
         let calls: Vec<_> = rows
             .iter()
             .map(|row| match &row.item {

@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::conversation::text;
 use super::items;
+use super::rewind::Messages;
 use super::server::Server;
 use super::subagents::{self, Maker, Subagents};
 use super::texts::{Texts, compaction};
@@ -30,17 +31,20 @@ pub struct Told {
     pub subagents: Vec<Change>,
     /// The helpers, so that the conversation can go on with them.
     pub known: Subagents,
+    pub messages: Messages,
 }
 
 /// An item, with the times of itself or its turn.
 struct Entry {
     item: Value,
+    turn: Value,
     started: Value,
     completed: Value,
 }
 
 struct Thread {
     rows: Vec<Row>,
+    messages: Messages,
     /// The helpers that it started, by their threads.
     helpers: IndexMap<String, Helper>,
     /// How its work goes or went, if Codex can say it.
@@ -202,9 +206,17 @@ pub async fn read(server: &Server, thread: &str, cwd: &str) -> Result<Told, Refu
     }
     Ok(Told {
         rows: std::mem::take(&mut read[0].rows),
+        messages: std::mem::take(&mut read[0].messages),
         subagents,
         known,
     })
+}
+
+/// Whether Codex keeps a thread in a form that it reads in pages.
+pub async fn has_pages(server: &Server, thread: &str) -> Result<bool, Refusal> {
+    let about = json!({ "threadId": thread, "includeTurns": false });
+    let about = server.ask("thread/read", about).await?;
+    Ok(about["thread"]["historyMode"] == "paginated")
 }
 
 async fn load(
@@ -243,6 +255,7 @@ async fn load(
         let items = turn["items"].as_array_mut().map(std::mem::take);
         let entries = items.into_iter().flatten().map(move |item| Entry {
             item,
+            turn: turn["id"].clone(),
             started: turn["startedAt"].clone(),
             completed: turn["completedAt"].clone(),
         });
@@ -264,6 +277,7 @@ async fn pages(server: &Server, thread: &str) -> Result<Vec<Entry>, Refusal> {
         let items = page["data"].as_array_mut().map(std::mem::take);
         entries.extend(items.into_iter().flatten().map(|mut entry| Entry {
             item: entry["item"].take(),
+            turn: entry["turnId"].take(),
             started: entry["startedAtMs"].take(),
             completed: entry["completedAtMs"].take(),
         }));
@@ -299,8 +313,10 @@ fn told(entries: Vec<Entry>, cwd: &str, status: Option<ToolStatus>) -> Thread {
     let mut rows: Vec<Row> = vec![];
     let mut helpers: IndexMap<String, Helper> = IndexMap::new();
     let mut texts = Texts::default();
+    let mut messages = Messages::default();
     for Entry {
         item,
+        turn,
         started,
         completed,
     } in entries
@@ -360,6 +376,9 @@ fn told(entries: Vec<Entry>, cwd: &str, status: Option<ToolStatus>) -> Thread {
             _ => texts.finished(&item).flatten(),
         };
         let Some(row) = row else { continue };
+        if let Item::UserMessage { message_id, .. } = &row {
+            messages.add(message_id.as_deref().unwrap_or_default(), turn.as_str());
+        }
         let own = ["timestamp", "createdAt", "created_at"];
         let own = own.iter().find_map(|name| time(&item[*name]));
         let at = own.or_else(|| match &row {
@@ -378,6 +397,7 @@ fn told(entries: Vec<Entry>, cwd: &str, status: Option<ToolStatus>) -> Thread {
     }
     Thread {
         rows,
+        messages,
         helpers,
         status,
     }
@@ -433,6 +453,7 @@ mod tests {
     fn entries(items: impl IntoIterator<Item = Value>) -> Vec<Entry> {
         let entries = items.into_iter().map(|item| Entry {
             item,
+            turn: json!("t"),
             started: json!(1_797_768_000),
             completed: json!(1_797_768_001_500_i64),
         });

@@ -5,11 +5,12 @@ use std::collections::{HashMap, HashSet};
 
 use paseo_core::agents::{Answer, Change, Outcome, Prompt, Saved, Usage};
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::items;
 use super::requests::{Kind, Pending};
+use super::rewind::Messages;
 use super::subagents::{Subagents, asked};
 use super::texts::{Texts, compaction};
 use crate::providers::{Event, What};
@@ -18,8 +19,10 @@ pub struct Conversation {
     /// Codex's name for the conversation, which it calls a thread.
     thread: String,
     cwd: String,
-    /// Sent once Codex wrote the conversation down, which it does with the first turn.
-    unsaved: Option<Saved>,
+    /// What to save about the conversation.
+    metadata: Map<String, Value>,
+    /// Codex writes the conversation down with the first turn.
+    is_saved: bool,
     plans_only: bool,
     turn: Option<Turn>,
     /// The turn before, whose last events may still arrive.
@@ -28,8 +31,8 @@ pub struct Conversation {
     pending: Vec<Pending>,
     /// What the turn was given and Codex did not name yet.
     unnamed: Vec<Given>,
-    /// Codex's names for the user's messages, which it says twice.
-    named: HashSet<String>,
+    /// The user's messages. Codex says each twice.
+    messages: Messages,
     warnings: HashSet<String>,
     subagents: Subagents,
 }
@@ -78,33 +81,68 @@ pub enum Response {
 }
 
 impl Conversation {
-    pub fn new(thread: String, cwd: String, unsaved: Option<Saved>, plans_only: bool) -> Self {
+    /// `metadata` is what to save about it. See [`Conversation::saved`].
+    pub fn new(
+        thread: String,
+        cwd: String,
+        metadata: Map<String, Value>,
+        is_saved: bool,
+        plans_only: bool,
+    ) -> Self {
         Self {
             subagents: Subagents::new(thread.clone(), cwd.clone()),
             thread,
             cwd,
-            unsaved,
+            metadata,
+            is_saved,
             plans_only,
             turn: None,
             over: None,
             usage: None,
             pending: vec![],
             unnamed: vec![],
-            named: HashSet::new(),
+            messages: Messages::default(),
             warnings: HashSet::new(),
         }
     }
 
-    /// Knows the helpers again that worked before the conversation was opened.
-    pub fn remember(&mut self, helpers: Subagents) {
+    /// Codex's name for the conversation.
+    pub fn thread(&self) -> &str {
+        &self.thread
+    }
+
+    /// Where Codex keeps the conversation.
+    pub fn saved(&self) -> Saved {
+        Saved {
+            id: self.thread.clone(),
+            native_handle: Some(self.thread.as_str().into()),
+            metadata: self.metadata.clone(),
+        }
+    }
+
+    /// The user's messages that Codex has.
+    pub fn messages(&self) -> &Messages {
+        &self.messages
+    }
+
+    /// Knows what was in the conversation before it was opened.
+    pub fn remember(&mut self, messages: Messages, helpers: Subagents) {
+        self.messages = messages;
         self.subagents.remember(helpers);
+    }
+
+    /// Goes on in a copy of the conversation that Codex made. `metadata` is about the copy.
+    pub fn go_on_in(&mut self, thread: String, metadata: Map<String, Value>) {
+        self.subagents = Subagents::new(thread.clone(), self.cwd.clone());
+        self.thread = thread;
+        self.metadata = metadata;
+        self.is_saved = true;
+        self.over = None;
     }
 
     /// Takes over a change that counts from the next turn.
     pub fn change(&mut self, change: &Change, plans_only: bool) {
-        if let Some(unsaved) = &mut self.unsaved {
-            change.note(&mut unsaved.metadata);
-        }
+        change.note(&mut self.metadata);
         self.plans_only = plans_only;
     }
 
@@ -233,7 +271,7 @@ impl Conversation {
         }
         if item["type"] == "userMessage" {
             let id = turn.id.clone();
-            return events(&id, self.message(item));
+            return events(&id, self.message(item, native));
         }
         let mut out = vec![];
         match method {
@@ -283,7 +321,7 @@ impl Conversation {
     }
 
     /// The user's message, as Codex has it. One that the user did not send from here is news.
-    fn message(&mut self, item: &Value) -> Option<What> {
+    fn message(&mut self, item: &Value, turn: Option<&str>) -> Option<What> {
         let Item::UserMessage {
             text,
             message_id: Some(name),
@@ -293,7 +331,7 @@ impl Conversation {
         else {
             return None;
         };
-        if !self.named.insert(name.clone()) {
+        if !self.messages.add(&name, turn) {
             return None;
         }
         let find = |fits: &dyn Fn(&Given) -> bool| self.unnamed.iter().position(fits);
@@ -344,7 +382,8 @@ impl Conversation {
         turn.native = native.map(str::to_owned);
         self.subagents.turn_began();
         let id = turn.id.clone();
-        let saved = self.unsaved.take().map(What::Saved);
+        let is_new = !std::mem::replace(&mut self.is_saved, true);
+        let saved = is_new.then(|| What::Saved(self.saved()));
         events(&id, began.into_iter().chain(saved))
     }
 
@@ -619,12 +658,8 @@ mod tests {
     use super::*;
 
     fn conversation() -> Conversation {
-        let saved = Saved {
-            id: "thread".into(),
-            ..Saved::default()
-        };
         let mut conversation =
-            Conversation::new("thread".into(), "/work".into(), Some(saved), false);
+            Conversation::new("thread".into(), "/work".into(), Map::new(), false, false);
         conversation.begin("t1", &"Hi".into());
         let started = json!({ "threadId": "thread", "turn": { "id": "n1" } });
         let first = whats(conversation.notice("turn/started", &started));

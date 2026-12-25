@@ -156,6 +156,7 @@ const commands = {
     return conversation.interrupt();
   },
   stop_task: ({ task }) => conversation.stopTask(task),
+  rewind_files: ({ message }) => conversation.rewindFiles(message, { dryRun: false }),
   commands: () => conversation.supportedCommands(),
   set_mode: ({ mode }) => conversation.setPermissionMode(mode),
   set_model: ({ model }) => conversation.setModel(model ?? undefined),

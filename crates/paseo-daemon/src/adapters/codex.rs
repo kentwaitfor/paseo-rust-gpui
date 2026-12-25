@@ -9,6 +9,7 @@ mod instructions;
 mod items;
 mod options;
 mod requests;
+mod rewind;
 mod server;
 mod setup;
 mod subagents;
@@ -20,8 +21,8 @@ use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use paseo_core::agents::{
-    About, Answer, Block, Capabilities, Catalog, Change, Earlier, Mode, Outcome, Prompt, Saved,
-    Session, ToolPolicy, ToolServers, patch, written,
+    About, Answer, Block, Capabilities, Catalog, Change, Earlier, Mode, Outcome, Prompt, Session,
+    ToolPolicy, ToolServers, patch, written,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -38,8 +39,8 @@ use super::child::{Refusal, lock};
 use super::installed;
 use super::program::Launch;
 use crate::providers::{
-    Changed, Event, Handle, Installation, Opened, Opening, Pages, Past, Provider, ProviderError,
-    Search, THINKING_LATER, What,
+    Changed, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
+    ProviderError, Rewound, Search, THINKING_LATER, What,
 };
 
 pub const ID: &str = "codex";
@@ -383,11 +384,7 @@ impl Codex {
             metadata["systemPrompt"] = own.into();
         }
         instructions.note(&thread, &mut metadata);
-        let saved = Saved {
-            id: thread.clone(),
-            native_handle: Some(thread.as_str().into()),
-            metadata: metadata.as_object().cloned().unwrap_or_default(),
-        };
+        let metadata = metadata.as_object().cloned().unwrap_or_default();
         let mut session = Session {
             mode: Some(mode.unwrap_or_else(|| setup::DEFAULT_MODE.into())),
             modes: setup::modes(version).into_iter().map(plain).collect(),
@@ -401,43 +398,36 @@ impl Codex {
         };
         // Codex writes a conversation down with its first turn, so before that there is nothing
         // to go back to.
-        let unsaved = match &resume {
-            Some(_) => {
-                session.id = saved.id;
-                session.native_handle = saved.native_handle;
-                session.metadata = saved.metadata;
-                None
-            }
-            None => Some(saved),
-        };
+        let is_resumed = resume.is_some();
+        let conversation =
+            Conversation::new(thread.clone(), cwd.clone(), metadata, is_resumed, plans);
+        if is_resumed {
+            let saved = conversation.saved();
+            session.id = saved.id;
+            session.native_handle = saved.native_handle;
+            session.metadata = saved.metadata;
+        }
 
         let (sender, events) = mpsc::channel(256);
         let background = Background::new(thread.clone());
         let talk = Arc::new(Talk {
-            conversation: Mutex::new(Conversation::new(
-                thread.clone(),
-                cwd.clone(),
-                unsaved,
-                plans,
-            )),
+            conversation: Mutex::new(conversation),
             server,
-            thread,
             cwd,
             offer,
             instructions,
             turn: Mutex::new(turn),
             events: sender.downgrade(),
             ending: AsyncMutex::default(),
-            unread: AsyncMutex::new(resume.is_some()),
+            unread: AsyncMutex::new(is_resumed),
             background,
         });
-        let is_resumed = resume.is_some();
         if let Some(resumed) = resume {
             talk.load().await?;
-            let Talk { server, thread, .. } = &*talk;
+            let Talk { server, .. } = &*talk;
             let instructions = &talk.instructions;
             instructions
-                .renew(server, version, thread, &resumed.metadata)
+                .renew(server, version, &thread, &resumed.metadata)
                 .await?;
         }
         let changes = talk.background.changes();
@@ -523,7 +513,6 @@ async fn new_thread(
 struct Talk {
     server: Server,
     conversation: Mutex<Conversation>,
-    thread: String,
     cwd: String,
     offer: Offer,
     instructions: Instructions,
@@ -532,7 +521,7 @@ struct Talk {
     events: mpsc::WeakSender<Event>,
     /// Held while a stopped turn's commands end. The next turn waits for it.
     ending: AsyncMutex<()>,
-    /// The conversation is from before, and nobody looked for its helpers yet.
+    /// The conversation is from before, and nobody looked yet at what is in it.
     unread: AsyncMutex<bool>,
     background: Background,
 }
@@ -594,6 +583,10 @@ async fn listen(
 }
 
 impl Talk {
+    fn thread(&self) -> String {
+        lock(&self.conversation).thread().to_owned()
+    }
+
     async fn publish(&self, happened: Vec<Event>) {
         let Some(events) = self.events.upgrade() else {
             return;
@@ -610,23 +603,23 @@ impl Talk {
     async fn load(&self) -> Result<(), ProviderError> {
         let loaded = self.server.ask("thread/loaded/list", json!({})).await?;
         let mut loaded = loaded["data"].as_array().into_iter().flatten();
-        if loaded.any(|thread| *thread == *self.thread) {
+        let thread = self.thread();
+        if loaded.any(|other| *other == *thread) {
             return Ok(());
         }
-        let thread = &self.thread;
         let mut params = json!({ "threadId": thread, "cwd": self.cwd, "excludeTurns": true });
         self.instructions.add_to(&mut params);
         lock(&self.turn).configure(&mut params);
-        resume(&self.server, thread, params).await.map(drop)
+        resume(&self.server, &thread, params).await.map(drop)
     }
 
-    /// Codex starts helpers that outlive a daemon. Before the first new turn, this finds out which
-    /// ones there are.
-    async fn know_helpers(&self) -> Result<(), ProviderError> {
+    /// Before the first new turn, this finds out what the user said before, and which helpers there
+    /// are. Those outlive a daemon.
+    async fn look_back(&self) -> Result<(), ProviderError> {
         let mut unread = self.unread.lock().await;
         if *unread {
-            let told = history::read(&self.server, &self.thread, &self.cwd).await?;
-            lock(&self.conversation).remember(told.known);
+            let told = history::read(&self.server, &self.thread(), &self.cwd).await?;
+            lock(&self.conversation).remember(told.messages, told.known);
             *unread = false;
         }
         Ok(())
@@ -636,11 +629,11 @@ impl Talk {
         // An interrupted turn's commands must be over first.
         drop(self.ending.lock().await);
         self.load().await?;
-        self.know_helpers().await?;
+        self.look_back().await?;
         let settings = lock(&self.turn).clone();
         let model = settings.model.as_deref();
         let mut params = json!({
-            "threadId": self.thread,
+            "threadId": self.thread(),
             "input": input(prompt),
             "serviceTier": self.offer.speed(model, &settings.options),
             "cwd": self.cwd,
@@ -699,7 +692,7 @@ impl Talk {
         let _ending = self.ending.lock().await;
         let processes = lock(&self.conversation).processes(turn);
         let stop = |native: &str| {
-            let params = json!({ "threadId": self.thread, "turnId": native });
+            let params = json!({ "threadId": self.thread(), "turnId": native });
             self.server.ask("turn/interrupt", params)
         };
         let mut stopped = stop(native).await;
@@ -718,7 +711,7 @@ impl Talk {
     /// Ends commands that Codex left running. Only called with `ending` held.
     async fn end_processes(&self, processes: Vec<String>) {
         for process in processes {
-            let params = json!({ "threadId": self.thread, "processId": process });
+            let params = json!({ "threadId": self.thread(), "processId": process });
             let method = "thread/backgroundTerminals/terminate";
             let ended = self.server.ask_within(COMMAND_END_LIMIT, method, params);
             if let Err(error) = ended.await {
@@ -807,7 +800,7 @@ impl Handle for Talk {
             let input = input(prompt);
             lock(&self.conversation).add(prompt, subagents::words(&input));
             let mut params = json!({
-                "threadId": self.thread,
+                "threadId": self.thread(),
                 "expectedTurnId": native,
                 "input": input,
             });
@@ -864,6 +857,21 @@ impl Handle for Talk {
 
     fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {
         Box::pin(async move { self.change_settings(change) })
+    }
+
+    fn rewind<'a>(
+        &'a self,
+        message: &'a str,
+        extent: Extent,
+    ) -> BoxFuture<'a, Result<Rewound, ProviderError>> {
+        Box::pin(self.go_back(message, extent))
+    }
+
+    fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
+        Box::pin(async {
+            self.look_back().await?;
+            Ok(lock(&self.conversation).messages().names())
+        })
     }
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

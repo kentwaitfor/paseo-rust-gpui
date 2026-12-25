@@ -15,6 +15,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `docs/scope/scope.tsv`, `docs/scope/later-tests.tsv`, `docs/scope/upstream-e2e-files.txt` | Paths and titles of Paseo's test files. The phases and notes were added here |
 | `crates/paseo-daemon/src/adapters/storage/tables` | The statements that make the tables of Paseo's database, copied without changes from its server so that both can open the same file |
 | `crates/paseo-daemon/src/adapters/claude` | Written in Rust after Paseo's Claude adapter, with its lists of models and modes |
+| `crates/paseo-daemon/src/adapters/codex/rewind.rs`, `crates/paseo-daemon/claude-helper/fork.mjs` | Written after the way Paseo rewinds conversations with Codex and Claude |
 | `crates/paseo-daemon/src/adapters/acp/form.rs` | Written in Rust after the forms of Paseo's plugin library |
 | `crates/paseo-daemon/src/adapters/antigravity/icon.svg` | The icon of Paseo's Antigravity plugin, copied without changes. It shows a mark of Google |
 | `crates/paseo-daemon/src/adapters/mock` | Written in Rust after Paseo's test provider, with its texts and its lists of models and modes |

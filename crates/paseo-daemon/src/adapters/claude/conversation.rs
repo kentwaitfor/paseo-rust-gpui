@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use paseo_core::agents::subagents::Status;
 use paseo_core::agents::{Answer, Change, Outcome, Request, RequestKind, Saved};
 use paseo_core::timeline::Item;
@@ -15,8 +15,9 @@ use super::background::Notice;
 use super::details::{Call, Progress};
 use super::going::Going;
 use super::instructions::Instructions;
+use super::replay::Replayed;
 use super::requests::{self, Ask};
-use super::saved_subagents::Restored;
+use super::rewind::Anchors;
 use super::setup::Version;
 use super::subagents::{self, Subagents};
 use super::tasks::Tasks;
@@ -49,12 +50,19 @@ pub struct Start {
     pub instructions: Instructions,
     /// The earlier conversation, if it goes on.
     pub session: Option<String>,
-    /// The helpers in it.
-    pub subagents: Vec<Restored>,
+    /// What is in it.
+    pub earlier: Replayed,
 }
 
 pub struct Conversation {
     session: Option<String>,
+    /// Claude Code has no conversation with this id yet, and begins one.
+    is_new: bool,
+    /// The user's messages that Claude Code saved before this conversation was opened, or copied.
+    earlier: Vec<String>,
+    /// The user's messages since then, and those that began a turn before.
+    messages: Vec<String>,
+    pub anchors: Anchors,
     metadata: Map<String, Value>,
     instructions: Instructions,
     mode: String,
@@ -114,6 +122,10 @@ impl Conversation {
         Self {
             begun: start.session.is_some(),
             session: start.session,
+            is_new: false,
+            earlier: start.earlier.messages(),
+            messages: start.earlier.anchors.names().cloned().collect(),
+            anchors: start.earlier.anchors,
             metadata: start.metadata,
             instructions: start.instructions,
             before_plan: Some(start.mode.clone()).filter(|mode| mode != PLAN),
@@ -132,20 +144,25 @@ impl Conversation {
             missing: false,
             text: Text::default(),
             tools: Tools::new(start.cwd),
-            tasks: Tasks::default(),
+            tasks: start.earlier.tasks,
             tokens,
             meter: Meter::default(),
             waiting: IndexMap::new(),
             unread: HashSet::new(),
             taken_back: vec![],
             seen: HashSet::new(),
-            subagents: Subagents::new(start.subagents),
+            subagents: Subagents::new(start.earlier.helpers),
             going: Going::default(),
         }
     }
 
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
+    }
+
+    /// See the field.
+    pub fn is_new(&self) -> bool {
+        self.is_new
     }
 
     pub fn mode(&self) -> &str {
@@ -194,6 +211,47 @@ impl Conversation {
         events
     }
 
+    /// Notes a message that begins a turn, before Claude gets it.
+    pub fn asks(&mut self, message: &str) {
+        self.anchors.asked(message);
+        self.messages.push(message.into());
+    }
+
+    /// The user's messages, in the order in which a typed `/rewind` tries them. As in Paseo, those
+    /// that were saved before the conversation was opened go first.
+    pub fn newest_messages(&self) -> Vec<String> {
+        let all = self.earlier.iter().rev().chain(self.messages.iter().rev());
+        all.cloned().collect::<IndexSet<_>>().into_iter().collect()
+    }
+
+    /// Ends a turn that Claude knows nothing of.
+    pub fn finish(&mut self, turn: &str, said: Option<Item>, outcome: Outcome) -> Vec<Event> {
+        if !self.runs(turn) {
+            return vec![];
+        }
+        let mut events = self.items(said.into_iter().collect());
+        self.end(outcome, &mut events);
+        events
+    }
+
+    /// Goes on in a copy of the conversation, or in a new one if there is none.
+    pub fn go_on_in(&mut self, id: &str, copy: Option<Replayed>) {
+        let before = self.session.replace(id.into());
+        self.is_new = copy.is_none();
+        self.begun = copy.is_some();
+        let copied = copy.is_some();
+        let copy = copy.unwrap_or_default();
+        self.earlier = copy.messages();
+        self.messages = copy.anchors.names().cloned().collect();
+        self.anchors = copy.anchors;
+        self.tasks = copy.tasks;
+        self.seen.clear();
+        match before.filter(|_| copied) {
+            Some(before) => self.instructions.copied(&before, id),
+            None => self.instructions.forget(),
+        }
+    }
+
     /// Takes back [`Conversation::begin`], because the message could not be given to Claude.
     pub fn abandon(&mut self, turn: &str) {
         if self.runs(turn) {
@@ -203,6 +261,7 @@ impl Conversation {
 
     /// Notes a message for the running turn, which also counts as the answer to every request.
     pub fn steer(&mut self, message: String) -> (Vec<Event>, Replies) {
+        self.messages.push(message.clone());
         self.unread.insert(message);
         let mut events = vec![];
         let mut replies = vec![];
@@ -365,7 +424,7 @@ impl Conversation {
         self.taken_back.clear();
         // The next program counts from the start.
         self.meter = Meter::default();
-        if !self.begun {
+        if !self.begun && !self.is_new {
             // It was stopped before it saved anything.
             self.session = None;
         }
@@ -581,6 +640,7 @@ impl Conversation {
         if kind == "result" && !self.expects(message) {
             return events;
         }
+        self.anchors.look(message);
         if (kind, part) == ("system", "init") {
             self.begun = true;
             self.working = true;
@@ -693,7 +753,11 @@ impl Conversation {
 
     fn follow_session(&mut self, message: &Value, events: &mut Vec<Event>) {
         let id = message["session_id"].as_str().unwrap_or_default().trim();
-        if id.is_empty() || self.session.as_deref() == Some(id) {
+        if id.is_empty() {
+            return;
+        }
+        self.is_new = false;
+        if self.session.as_deref() == Some(id) {
             return;
         }
         let before = self.session.replace(id.into());
@@ -709,7 +773,7 @@ impl Conversation {
         events.push(self.event(What::Saved(self.saved(id))));
     }
 
-    fn saved(&self, id: &str) -> Saved {
+    pub fn saved(&self, id: &str) -> Saved {
         let mut metadata = self.metadata.clone();
         metadata.insert("modeId".into(), self.mode.as_str().into());
         self.instructions.note(id, &mut metadata);
@@ -722,6 +786,12 @@ impl Conversation {
 
     /// What Claude Code starts with, and what to save about it.
     pub fn system_prompt(&mut self) -> (Value, Vec<Event>) {
+        if let Some(id) = self.session.as_deref().filter(|_| self.is_new) {
+            let prompt = self.instructions.system_prompt(None);
+            self.instructions.recorded(id);
+            let saved = What::Remembered(self.saved(id));
+            return (prompt, vec![self.event(saved)]);
+        }
         let session = self.session.as_deref();
         let prompt = self.instructions.system_prompt(session);
         let replaced = !prompt["snapshot"].is_null();
