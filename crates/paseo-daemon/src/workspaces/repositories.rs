@@ -162,10 +162,10 @@ impl Directory {
 
     /// What Git says about a folder. One that Paseo made is only in a repository of its own, not
     /// in one around the data folder.
-    pub(super) async fn checkout(&self, path: &str) -> Checkout {
+    pub(super) async fn checkout(&self, path: &str) -> Result<Checkout, git::UnreadNote> {
         match self.has_repository(path) {
             true => git::checkout(path, &self.worktrees).await,
-            false => Checkout::None,
+            false => Ok(Checkout::None),
         }
     }
 

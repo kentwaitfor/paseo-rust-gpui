@@ -11,9 +11,9 @@ use sha2::{Digest, Sha256};
 
 use super::branches::{NotDone, check_name};
 use super::command::{Call, Failure, run};
-use super::notes::{Noted, noted};
+use super::notes::{Noted, kept_base, noted};
 use super::removing;
-use super::worktrees::{Place, real, worktrees};
+use super::worktrees::{Place, is_within, real, worktrees};
 use super::{Places, git, read_refs};
 use crate::adapters::files;
 
@@ -107,6 +107,7 @@ pub async fn make(
     all: &Path,
 ) -> Result<Made, NotMade> {
     let repository = repository(source, all).await.ok_or(NotMade::NoRepository)?;
+    kept_base(source, all).map_err(Failure::from)?;
     let below = below_root(source).await?;
     let name = name.filter(|name| !name.is_empty());
     let name = name.map(NewName::simplified).transpose()?;
@@ -171,7 +172,7 @@ pub async fn made_worktrees(folder: &str, all: &Path) -> Result<Vec<Place>, NotM
     for place in worktrees(&repository).await? {
         let path = &place.worktree.path;
         let is_here = Path::new(path).starts_with(&own);
-        if is_here || (*path != first && noted(path).is_some()) {
+        if is_here || (*path != first && noted(path).is_ok_and(|noted| noted.is_some())) {
             found.push(place);
         }
     }
@@ -180,11 +181,7 @@ pub async fn made_worktrees(folder: &str, all: &Path) -> Result<Vec<Place>, NotM
 
 /// Whether Paseo made the worktree around a folder. `all` has its worktrees.
 pub fn is_made(folder: &str, all: &Path) -> bool {
-    let all = real(&all.to_string_lossy());
-    if let Ok(below) = Path::new(&real(folder)).strip_prefix(&all) {
-        return below.components().count() > 1;
-    }
-    noted(folder).is_some()
+    is_within(folder, all) || noted(folder).is_ok_and(|noted| noted.is_some())
 }
 
 /// The checkout from which Git can delete the worktree at `root`. `None` if Git cannot read that folder.
@@ -327,7 +324,9 @@ async fn get(repository: &str, refs: &Refs, branch: &str) -> Result<(), NotMade>
 /// name of the new base.
 pub async fn set_base(folder: &str, asked: &str) -> Result<(Noted, String), NotMade> {
     let base = start(folder, &read_refs(folder).await?, asked).await?;
-    let noted = noted(folder).ok_or(NotMade::NoNote)?;
+    let noted = noted(folder)
+        .map_err(Failure::from)?
+        .ok_or(NotMade::NoNote)?;
     noted.keep(&noted.note.clone().with_base(&base))?;
     Ok((noted, base))
 }
@@ -442,8 +441,8 @@ async fn copy_settings(from: &str, to: &str) -> Result<(), NotMade> {
 mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
-    use crate::adapters::git::report;
     use crate::adapters::git::tests::commands;
+    use crate::adapters::git::{Unreadable, checkout, rename, report};
 
     struct Test {
         _folder: TestFolder,
@@ -649,7 +648,7 @@ mod tests {
         assert_eq!(apart().await, Some((0, 0)));
 
         let (before, base) = set_base(&made.root, "side").await.unwrap();
-        assert_eq!(before.note.base(), Some("refs/heads/main"));
+        assert_eq!(before.note.base(), "refs/heads/main");
         assert_eq!(base, "refs/heads/side");
         assert_eq!(state().await.base.unwrap().name, "refs/heads/side");
         assert_eq!(apart().await, Some((1, 0)));
@@ -664,5 +663,40 @@ mod tests {
             set_base(&repo, "main").await,
             Err(NotMade::NoNote)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_damaged_note_is_an_error_only_where_paseo_keeps_worktrees() {
+        let test = Test::new().await;
+        let all = test.base.join("all");
+        let made = test.made("repo", Some("new"), new(None, None)).await;
+        rename(&made.root, &NewName::new("other").unwrap())
+            .await
+            .unwrap();
+        let target = &read_note(&made)["changeRequestLookupTarget"];
+        assert_eq!(target["localBranchName"], "other");
+
+        let own = run(&made.root, &["rev-parse", "--absolute-git-dir"])
+            .await
+            .unwrap();
+        let note = Path::new(own.text().trim()).join(NOTE);
+        for text in ["{".to_owned(), " ".repeat(70_000)] {
+            std::fs::write(&note, text).unwrap();
+            assert!(matches!(
+                report(&made.root, &all).await,
+                Err(Unreadable::Note(_))
+            ));
+            assert!(checkout(&made.root, &all).await.is_err());
+            let base = set_base(&made.root, "main").await;
+            assert!(matches!(base, Err(NotMade::Git(Failure::Note(_)))));
+            assert!(is_made(&made.root, &all));
+            let next = make(&made.root, Some("next"), new(None, None), &all).await;
+            assert!(matches!(next, Err(NotMade::Git(Failure::Note(_)))));
+
+            let elsewhere = test.base.join("none");
+            assert!(!is_made(&made.root, &elsewhere));
+            let state = report(&made.root, &elsewhere).await.unwrap().unwrap();
+            assert_eq!(state.base.unwrap().name, "main");
+        }
     }
 }
