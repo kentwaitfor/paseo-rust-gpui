@@ -64,7 +64,6 @@ impl Agent {
     /// Puts the agent away since `at`. One that is away already stays so since the first time.
     pub fn archive(&mut self, at: &str) {
         self.archived_at.get_or_insert_with(|| at.into());
-        self.attention = None;
         // Only the open conversation knows it.
         self.usage = None;
         if self.updated_at.as_str() < at {

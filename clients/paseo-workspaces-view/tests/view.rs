@@ -5,7 +5,7 @@ mod sample;
 
 use std::time::Duration;
 
-use gpui::{Entity, px, size};
+use gpui::{Entity, point, px, size};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_workspaces::{Action, Body, Fold, GroupKey, HostId, ProjectKey, State, WorkspaceKey};
@@ -341,7 +341,9 @@ fn begin_to_rename(driver: &mut Driver, key: &WorkspaceKey) {
     driver.right_click(&names::row(key));
     driver.wait(Duration::from_secs(1));
     driver.click(&names::menu_item("rename", key));
-    driver.wait(FRAME);
+    // There is another row where the item was, and the card beside it would hear Escape first.
+    driver.hover(&names::rename_field(key));
+    driver.wait(Duration::from_secs(1));
 }
 
 #[test]
@@ -379,4 +381,110 @@ fn a_title_is_written_in_its_row() {
         .collect();
     assert_eq!(renamed, [ListEvent::Rename(key, "new".into())]);
     assert!(driver.find(&field).is_some(), "it waits for the daemon");
+}
+
+#[test]
+fn a_card_beside_a_row_tells_more() {
+    let (mut driver, app) = started(&look("card"));
+    let (own, other) = (names::row(&workspace("w4")), names::row(&workspace("w5")));
+    assert_eq!(driver.find(&names::CARD), None);
+    point_at(&mut driver, "w4");
+    let card = driver.find(&names::CARD).unwrap();
+
+    // The mouse can go over to it, also through the space between them.
+    let gap = card.origin - point(px(2.), px(-150.));
+    driver.move_mouse(gap);
+    driver.wait(Duration::from_secs(1));
+    assert!(driver.find(&names::CARD).is_some());
+
+    driver.click(&names::CARD_CHECKS);
+    driver.click(&names::CARD_CHANGE);
+    let url = "https://github.com/owner/alpha/pull/7";
+    let wanted = [format!("{url}/checks"), url.into()].map(ListEvent::OpenPage);
+    assert_eq!(events(&mut driver, &app), wanted);
+    let heard = driver.heard(&names::CARD_CHECKS).unwrap();
+    assert_eq!(heard.label.as_deref(), Some("Checks, Passed: 1, Failed: 1"));
+
+    // It goes a little after the mouse.
+    driver.move_mouse(card.bottom_right() + point(px(50.), px(50.)));
+    driver.wait(Duration::from_millis(90));
+    assert!(driver.find(&names::CARD).is_some());
+    driver.wait(Duration::from_millis(20));
+    driver.wait(Duration::from_millis(90));
+    assert_eq!(driver.find(&names::CARD), None);
+
+    // Only the last one stays.
+    driver.hover(&own);
+    driver.hover(&other);
+    driver.wait(Duration::from_millis(100));
+    let card = driver.find(&names::CARD).unwrap();
+    assert_eq!(card.top(), driver.find(&other).unwrap().top());
+    assert_eq!(events(&mut driver, &app), []);
+}
+
+#[test]
+fn the_card_copies_the_branch_and_the_whole_folder() {
+    let (mut driver, app) = started(&look("card"));
+    point_at(&mut driver, "w4");
+    for (name, text) in [
+        (names::CARD_BRANCH, "failing"),
+        (names::CARD_FOLDER, "/work/w4"),
+    ] {
+        driver.click(&name);
+        let copied = driver.update(|_, cx| cx.read_from_clipboard());
+        assert_eq!(copied.unwrap().text().as_deref(), Some(text));
+    }
+    assert_eq!(events(&mut driver, &app), []);
+}
+
+#[test]
+fn the_card_goes_when_something_else_happens() {
+    let (mut driver, app) = started(&look("card"));
+    let own = workspace("w4");
+    let fade = Duration::from_millis(100);
+    point_at(&mut driver, "w4");
+    driver.press("escape");
+    driver.wait(fade);
+    assert_eq!(driver.find(&names::CARD), None);
+    let row = driver.find(&names::row(&own)).unwrap();
+    driver.move_mouse(row.center() + point(px(9.), px(0.)));
+    driver.wait(fade);
+    assert_eq!(driver.find(&names::CARD), None, "the mouse did not leave");
+
+    point_at(&mut driver, "w5");
+    driver.right_click(&names::row(&workspace("w5")));
+    driver.wait(FRAME);
+    assert_eq!(driver.find(&names::CARD), None, "its menu is open");
+    driver.press("escape");
+    driver.wait(Duration::from_secs(1));
+
+    driver.move_mouse(row.bottom_right() + point(px(200.), px(0.)));
+    point_at(&mut driver, "w4");
+    assert!(driver.find(&names::CARD).is_some());
+    driver.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.archiving.insert("w4".into());
+            app.show(cx);
+        });
+    });
+    driver.wait(FRAME);
+    assert_eq!(driver.find(&names::CARD), None, "{own:?} is archived");
+}
+
+#[test]
+fn a_phone_has_no_card() {
+    let (mut driver, _app) = started(&look("projects-phone"));
+    point_at(&mut driver, "w4");
+    assert_eq!(driver.find(&names::CARD), None);
+}
+
+#[test]
+fn a_card_stays_in_the_window() {
+    let look = look("card-at-the-end");
+    let (mut driver, _app) = started(&look);
+    driver.click(&names::PINNED_HEADER);
+    driver.wait(Duration::from_secs(1));
+    point_at(&mut driver, "w11");
+    let card = driver.find(&names::CARD).unwrap();
+    assert_eq!(card.bottom(), look.size().height - px(8.));
 }

@@ -2,9 +2,11 @@
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
+use std::rc::Rc;
 
-use gpui::{Bounds, Pixels};
-use paseo_ui::system_view::{Place, SystemView};
+use gpui::prelude::*;
+use gpui::{AnyElement, Bounds, Pixels};
+use paseo_ui::system_view::{Place, SystemView, system_view};
 use web_sys::wasm_bindgen::JsCast as _;
 use web_sys::{Element, HtmlElement};
 
@@ -153,6 +155,10 @@ impl Page for Frame {
         if self.holder.insert_before(&frame, Some(&self.shade)).is_ok() {
             self.frame.replace(Some(frame.into()));
         }
+    }
+
+    fn element(self: Rc<Self>) -> AnyElement {
+        system_view(PREVIEW, self).into_any_element()
     }
 }
 

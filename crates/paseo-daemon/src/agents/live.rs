@@ -170,6 +170,14 @@ struct Written {
     error: Option<String>,
 }
 
+/// What was put away when an agent was archived.
+#[derive(Clone, Copy)]
+pub enum Away {
+    Itself,
+    /// Its workspace, or the agent that it works for.
+    WithOther,
+}
+
 /// Where a message goes in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -594,7 +602,7 @@ impl Live {
 
     /// Ends the agent's work and puts it away. Returns since when it is away, which is earlier
     /// than `at` if it was already.
-    pub async fn archive(&self, at: &str, by: Option<&str>) -> String {
+    pub async fn archive(&self, at: &str, by: Option<&str>, away: Away) -> String {
         let mut departure = {
             let state = self.state.lock().await;
             if let Some(at) = &state.agent.archived_at {
@@ -613,7 +621,10 @@ impl Live {
                 return at.clone();
             }
             state.flush();
-            if state.agent.seen() {
+            // As in Paseo, an open agent that is put away with another thing still asks for attention.
+            let is_open = state.agent.status() != Status::Closed;
+            let is_seen = !is_open || matches!(away, Away::Itself);
+            if is_seen && state.agent.seen() && is_open {
                 state.publish_agent();
             }
             state.agent.archive(at);
@@ -623,6 +634,8 @@ impl Live {
             state.updates.publish(Update::Left(Box::new(departure)));
         }
         self.shut().await;
+        // From now on clients read what is saved, and that does not have what only an open conversation knows.
+        self.state.lock().await.agent.lose();
         if let Some((provider, session)) = self.keeper().await
             && let Err(error) = provider.put_away(&session, true).await
         {

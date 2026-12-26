@@ -12,6 +12,7 @@ pub(crate) fn open_forkable(kept: &Rc<Memory>) -> App {
     let said = json!({ "cwd": "/deep", "model": "large", "currentModeId": "do" });
     app.tell(vec![agent("a", "one", &said)]);
     app.driver.click(&row("one"));
+    app.look_away();
     let reply = Reply {
         text: "Done".into(),
         message_id: Some("r".into()),

@@ -20,6 +20,11 @@ pub fn prompt(id: &str) -> Name {
     Name::of("user-message", id)
 }
 
+/// Not in Paseo, where it has none.
+pub fn sender(id: &str) -> Name {
+    of_prompt("sender", id)
+}
+
 pub fn reply(id: &str) -> Name {
     Name::of("assistant-message", id)
 }

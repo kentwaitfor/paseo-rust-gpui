@@ -3,7 +3,7 @@
 //! Git runs when a workspace is first shown. After that it runs only when something changed in a
 //! folder that somebody looks at or where an agent works.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -85,7 +85,7 @@ pub async fn keep(daemon: Arc<Daemon>) {
                 continue;
             }
         }
-        let plan = plan(&daemon, &left).await;
+        let (plan, existing) = plan(&daemon, &left).await;
         let now = Instant::now();
         for folder in &plan.watch {
             let watcher = watchers.entry(folder.clone()).or_insert_with(|| {
@@ -99,17 +99,10 @@ pub async fn keep(daemon: Arc<Daemon>) {
             watcher.until = None;
         }
         left.retain(|folder| plan.read.contains(folder));
-        watchers.retain(|folder, watcher| {
-            if !plan.watch.contains(folder) {
-                watcher.until.get_or_insert(now + PATIENCE);
-            }
-            let stays = watcher.until.is_none_or(|until| until > now);
-            if !stays {
-                left.insert(folder.clone());
-                looks.notify_one();
-            }
-            stays
-        });
+        for folder in let_go(&mut watchers, &plan.watch, &existing, now) {
+            left.insert(folder);
+            looks.notify_one();
+        }
         let asked = plan.ask.iter().chain(watchers.keys());
         daemon.code_hosts.follow(asked.cloned().collect());
         failed.retain(|folder, _| plan.read.contains(folder));
@@ -127,6 +120,31 @@ pub async fn keep(daemon: Arc<Daemon>) {
         let never = now + Duration::from_secs(24 * 60 * 60);
         again.as_mut().reset(next.min().unwrap_or(never));
     }
+}
+
+/// Ends the watchers that nobody needed for a while, and returns their folders. Those of archived workspaces end at
+/// once, because nobody goes back there.
+fn let_go(
+    watchers: &mut HashMap<String, Watcher>,
+    needed: &BTreeSet<String>,
+    existing: &HashSet<String>,
+    now: Instant,
+) -> Vec<String> {
+    let mut left = vec![];
+    watchers.retain(|folder, watcher| {
+        if !existing.contains(folder) {
+            return false;
+        }
+        if !needed.contains(folder) {
+            watcher.until.get_or_insert(now + PATIENCE);
+        }
+        let stays = watcher.until.is_none_or(|until| until > now);
+        if !stays {
+            left.push(folder.clone());
+        }
+        stays
+    });
+    left
 }
 
 /// Wakes the plan when an agent does something else, or a workspace is not as before.
@@ -200,14 +218,17 @@ fn is_settled(daemon: &Daemon, folder: &str) -> bool {
     report.is_some_and(|report| daemon.code_hosts.is_settled(folder, &report))
 }
 
-/// `left` are the folders that nobody watches any more. Something may have happened there just before.
-async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
+/// Also returns the folders of all workspaces that there are. `left` are the folders that nobody watches any
+/// more. Something may have happened there just before.
+async fn plan(daemon: &Daemon, left: &HashSet<String>) -> (Plan, HashSet<String>) {
     let looks = daemon.screens.looks();
     let entries = everything(daemon).await;
     let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
-    daemon.workspaces.forget_others(&folders.collect());
+    daemon.workspaces.forget_others(&folders.clone().collect());
+    let existing = folders.map(str::to_owned).collect();
     let recent = daemon.workspaces.looks().into_keys().collect();
-    planned(daemon, &entries, &looks, &recent, left).await
+    let plan = planned(daemon, &entries, &looks, &recent, left).await;
+    (plan, existing)
 }
 
 /// How many folders are watched for a client, and at how many the code host is asked only for it.
@@ -419,6 +440,28 @@ mod tests {
         };
         let done = tokio::time::timeout(LONG, wait).await;
         assert!(done.is_ok(), "it never was {expected}");
+    }
+
+    #[tokio::test]
+    async fn an_unused_folder_is_watched_for_a_while_but_not_that_of_an_archived_workspace() {
+        let now = Instant::now();
+        let watcher = || Watcher {
+            task: tokio::spawn(std::future::pending::<()>()).abort_handle(),
+            until: None,
+        };
+        let names = ["used", "unused", "archived"].map(str::to_owned);
+        let mut watchers = HashMap::from(names.map(|name| (name, watcher())));
+        let needed = BTreeSet::from(["used".to_owned()]);
+        let existing = HashSet::from(["used", "unused"].map(str::to_owned));
+
+        let left = let_go(&mut watchers, &needed, &existing, now);
+        assert!(left.is_empty());
+        let watched: BTreeSet<_> = watchers.keys().map(String::as_str).collect();
+        assert_eq!(watched, BTreeSet::from(["unused", "used"]));
+
+        let left = let_go(&mut watchers, &needed, &existing, now + PATIENCE);
+        assert_eq!(left, ["unused"]);
+        assert_eq!(watchers.len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

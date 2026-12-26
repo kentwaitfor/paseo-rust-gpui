@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use tokio::sync::MutexGuard;
 use uuid::Uuid;
 
-use super::live::Live;
+use super::live::{Away, Live};
 use super::subagents::keep_subagents;
 use super::{Agent, AgentError, Agents, Plan, check_folder, text_digest};
 use crate::adapters::files::same_folder;
@@ -82,7 +82,7 @@ impl Agents {
             && let Some((live, agent)) = &owner
             && let Some(since) = &agent.archived_at
         {
-            live.archive(since, None).await;
+            live.archive(since, None, Away::WithOther).await;
         }
         made
     }

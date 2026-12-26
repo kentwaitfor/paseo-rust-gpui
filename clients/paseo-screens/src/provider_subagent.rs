@@ -92,6 +92,7 @@ impl Screens {
                 | ChatEvent::ListPrompts(_)
                 | ChatEvent::Jump(_) => {}
                 ChatEvent::OpenPage(url) => cx.open_url(url),
+                ChatEvent::OpenAgent(sender) => screens.open_sender(sender, window, cx),
             },
         )
         .detach();

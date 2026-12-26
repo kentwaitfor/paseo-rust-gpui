@@ -187,6 +187,7 @@ impl Page {
     fn settle(&mut self) {
         let host = Host {
             id: &self.host,
+            name: "",
             archiving: &std::collections::BTreeSet::new(),
             removing: &std::collections::BTreeSet::new(),
             told: Some(Told {
