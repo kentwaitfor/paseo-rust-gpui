@@ -13,7 +13,7 @@ block2 = "0.6"
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "alloc", "block2"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSAttributedString", "NSObject", "NSRange", "NSString", "NSGeometry", "NSDate", "NSProcessInfo", "NSURL"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSResponder", "NSRunningApplication", "NSTextInputClient", "NSTrackingArea", "NSView", "NSWindow", "NSScreen", "objc2-quartz-core", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSCursor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSResponder", "NSRunningApplication", "NSTextInputClient", "NSTrackingArea", "NSView", "NSWindow", "NSScreen", "objc2-quartz-core", "objc2-core-foundation"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "libc", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CALayer", "CATransaction", "objc2-core-foundation"] }

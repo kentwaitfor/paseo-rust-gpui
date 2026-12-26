@@ -156,7 +156,8 @@ fn main() {
         let pid = child.id();
         let input = child.stdin.take().unwrap();
         let lines = BufReader::new(child.stdout.take().unwrap());
-        std::thread::spawn(move || { for l in lines.lines().map_while(Result::ok) { if !l.starts_with("frame") { note(format_args!("< {l}")) } } note(format_args!("the browser has ended: {:?}", child.wait().map(|s| s.to_string()))) });
+        std::thread::spawn(move || { for l in lines.lines().map_while(Result::ok) { if let Some(kind) = l.strip_prefix("cursor ") { let kind = kind.to_owned(); dispatch2::DispatchQueue::main().exec_async(move || { let c = match kind.as_str() { "hand" => NSCursor::pointingHandCursor(), "text" => NSCursor::IBeamCursor(), _ => NSCursor::arrowCursor() }; c.set() }) }
+            if !l.starts_with("frame") { note(format_args!("< {l}")) } } note(format_args!("the browser has ended: {:?}", child.wait().map(|s| s.to_string()))) });
         std::thread::spawn(move || loop { let Some((_, s)) = port.next(1000) else { continue }; let s = Hold(s);
             dispatch2::DispatchQueue::main().exec_async(move || { let s = s;
                 LAYER.with_borrow(|l| if let Some(l) = l { CATransaction::begin(); CATransaction::setDisableActions(true); let o: &AnyObject = unsafe { &*(&*s.0 as *const IOSurfaceRef).cast() }; unsafe { l.setContents(Some(o)) }; CATransaction::commit(); });
@@ -168,6 +169,7 @@ fn main() {
             let v = PageView::alloc(main).set_ivars(Keys { host: RefCell::new(input), marked: RefCell::default(), plain: RefCell::default(), is_composing: Cell::new(false), caret: Cell::new(NSRect::ZERO) });
             let v: Retained<PageView> = unsafe { msg_send![super(v), init] };
             let layer = CALayer::new(); layer.setContentsScale(SCALE); layer.setContentsGravity(unsafe { objc2_quartz_core::kCAGravityTopLeft }); layer.setMasksToBounds(true);
+            let area = unsafe { NSTrackingArea::initWithRect_options_owner_userInfo(objc2::AnyThread::alloc(), NSRect::ZERO, NSTrackingAreaOptions::MouseMoved | NSTrackingAreaOptions::ActiveInKeyWindow | NSTrackingAreaOptions::InVisibleRect, Some(&v), None) }; v.addTrackingArea(&area);
             v.setLayer(Some(&layer)); v.setWantsLayer(true); LAYER.replace(Some(layer));
             let native = unsafe { NativeView::new(NonNull::from(&*v).cast(), window, cx) }.expect("a native view");
             native.set_background(gpui::white(), cx);
@@ -195,6 +197,12 @@ fn play(tab: Entity<Tab>, v: Retained<PageView>, out: String, pid: u32, window: 
         click(220., 110.); wait!(400);
         for (t, c) in [("h", 4), ("e", 14), ("y", 16)] { key(t, c); wait!(150) } check("keys reach the page", heard("typed hey") == 1);
         key("\u{7f}", 51); wait!(200); check("Delete removes one letter", heard("typed") == 4 && HEARD.lock().unwrap().iter().rfind(|l| l.contains("typed")).is_some_and(|l| l.ends_with("typed he")));
+        for (x, y, name, c) in [(290., 110., "text", NSCursor::IBeamCursor()), (480., 100., "hand", NSCursor::pointingHandCursor()), (900., 30., "arrow", NSCursor::arrowCursor())] {
+            let p = v.convertPoint_toView(NSPoint::new(x, y), None);
+            // Moves made by hand don't reach a tracking area, so the view gets this one directly.
+            v.mouseMoved(&NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(NSEventType::MouseMoved, p, NSEventModifierFlags::empty(), 0., number, None, 0, 0, 0.).unwrap());
+            wait!(350); check(&format!("the pointer becomes: {name}"), NSCursor::currentCursor() == c); let last = HEARD.lock().unwrap().iter().rfind(|l| l.starts_with("< cursor")).cloned(); note(format_args!("   last told: {last:?}"));
+        }
         // What an input method does. A real one is not started here.
         let none = NSRange::new(NSNotFound as usize, 0); let t = NSString::from_str("にほん");
         let _: () = unsafe { msg_send![&*v, setMarkedText: &*t, selectedRange: NSRange::new(3, 0), replacementRange: none] }; wait!(250); check("a composition shows", heard("typed heにほん") == 1);
@@ -215,6 +223,17 @@ fn play(tab: Entity<Tab>, v: Retained<PageView>, out: String, pid: u32, window: 
         cx.update(|window, _| window.resize(size(px(1200.), px(840.)))).unwrap(); wait!(900); note(format_args!("view after resize {:?}", v.frame().size)); picture(number, &format!("{out}/window-3-resized.png"));
         cx.update(|_, cx| tab.update(cx, |t, cx| { t.shows = false; cx.notify() })).unwrap(); wait!(400); note(format_args!("hidden with its tab: {}", v.isHiddenOrHasHiddenAncestor())); picture(number, &format!("{out}/window-4-hidden.png"));
         cx.update(|_, cx| tab.update(cx, |t, cx| { t.shows = true; cx.notify() })).unwrap(); wait!(400); note(format_args!("comes back: {}", !v.isHiddenOrHasHiddenAncestor()));
+        // The wheel, 120 points down in the middle of the page. Its event gets the place on the screen.
+        {
+            #[link(name = "CoreGraphics", kind = "framework")]
+            unsafe extern "C" { fn CGEventCreateScrollWheelEvent2(s: *const AnyObject, u: u32, n: u32, a: i32, b: i32, c: i32) -> *mut AnyObject; fn CGEventSetLocation(e: *mut AnyObject, p: NSPoint); fn CGEventSetIntegerValueField(e: *mut AnyObject, f: u32, v: i64); }
+            // An event made by hand belongs to no window, so its place on the screen counts as the one in the window.
+            let p = v.convertPoint_toView(NSPoint::new(300., 400.), None); let high = NSScreen::screens(main).objectAtIndex(0).frame().size.height;
+            let e = unsafe { let e = CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 1, -120, 0, 0); CGEventSetLocation(e, NSPoint::new(p.x, high - p.y)); for f in [91, 92] { CGEventSetIntegerValueField(e, f, number as i64) } e };
+            let e: Option<Retained<NSEvent>> = unsafe { { #[repr(transparent)] struct Event(*mut AnyObject); unsafe impl objc2::Encode for Event { const ENCODING: objc2::Encoding = objc2::Encoding::Pointer(&objc2::Encoding::Struct("__CGEvent", &[])); } msg_send![objc2::class!(NSEvent), eventWithCGEvent: Event(e)] } };
+            let e = e.unwrap(); w.sendEvent(&e);
+            wait!(900); check("the wheel scrolls the page", heard("scrolled 120") >= 1); picture(number, &format!("{out}/window-6-wheel.png"));
+        }
         note(format_args!("key until picture, ms: {:?}", KEY_TOOK.lock().unwrap().iter().map(|t| (t * 10.).round() / 10.).collect::<Vec<_>>()));
         let _ = Command::new("/bin/kill").args(["-9", &pid.to_string()]).status(); wait!(1000); check("our app goes on after the browser was killed", heard("the browser has ended") == 1);
         picture(number, &format!("{out}/window-5-killed.png"));

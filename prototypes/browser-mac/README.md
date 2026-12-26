@@ -25,6 +25,7 @@ Measured on an M-series Mac with macOS 27, on a screen with scale 1. The page wa
 | --- | --- |
 | A page with one of our menus over it | Works |
 | Clicks, keys and Delete | Reach the right place |
+| The wheel and the shape of the pointer | Work. The view was handed the moves directly, because moves made by hand reach no tracking area |
 | Text of an input method | Works when its calls are played. A real input method was not tried |
 | From a key to the picture in the window | 5 to 15 ms, without the time of the screen |
 | A page that moves, 1000 by 700 at scale 2 | 63 pictures a second |
@@ -45,5 +46,4 @@ Measured on an M-series Mac with macOS 27, on a screen with scale 1. The page wa
 - The page must be made after `on_context_initialized`.
 - A key release without its character counts as another press.
 
-Not tried: a screen with scale 2, the wheel in the window, a real input method, dragging, the pointer's shape, picking
-elements, and offering to load the page again after a crash.
+Not tried: a screen with scale 2, a real input method, a real mouse, dragging, picking elements, and offering to load the page again after a crash.
