@@ -18,3 +18,18 @@ opt-level = 3
 
 [profile.dev.package.blowfish]
 opt-level = 3
+
+# Without optimization a terminal passes on its output more slowly than Paseo's, and a test of slow clients fails. Checks
+# for overflows and the like stay on.
+[profile.dev.package."*"]
+opt-level = 1
+
+# These take part in it. The daemon also uses the general code of the libraries as `paseo-relay` compiled it.
+[profile.dev.package.paseo-relay]
+opt-level = 1
+
+[profile.dev.package.paseo-screen]
+opt-level = 1
+
+[profile.dev.package.paseo-terminals]
+opt-level = 1
