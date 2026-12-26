@@ -49,13 +49,19 @@ impl Screens {
     pub(crate) fn follow_explorers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
+        let seen = self.seen_tabs();
         let around = Around {
             clock: &self.clock,
             folder: self.folder(),
             can: self.told.can,
             is_connected: self.told.is_connected,
             archiving: self.archiving(),
-            tabs: self.shown_tabs().map(Tabs::alive).unwrap_or_default(),
+            tabs: self
+                .shown_tabs()
+                .into_iter()
+                .flat_map(Tabs::alive)
+                .collect(),
+            shown: seen.iter().map(|tab| &tab.subject).collect(),
             changed: self.shown_tabs().and_then(Tabs::changed_file),
             agents: self.recipients(),
         };
@@ -83,7 +89,9 @@ impl Screens {
 
     /// The agents with a tab in the open workspace.
     fn recipients(&self) -> Vec<Recipient> {
-        let tabs = self.tabs_to_show().into_iter();
+        let paned = self.shown_tabs().map(Tabs::paned);
+        let panes = paned.into_iter().flat_map(|paned| paned.panes().open());
+        let tabs = panes.flat_map(|pane| self.tabs_of(pane));
         let agent = |tab: Tab| match tab.subject {
             Subject::Agent(agent) => Some(Recipient {
                 agent,

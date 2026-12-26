@@ -23,6 +23,7 @@ mod profiles;
 mod project_config;
 mod settings;
 mod setup;
+mod setups;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod signals;
 mod storage;

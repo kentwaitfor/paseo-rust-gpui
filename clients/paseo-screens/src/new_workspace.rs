@@ -490,8 +490,8 @@ impl Screens {
     }
 
     fn is_gitlab(&self) -> bool {
-        let known = self.boxes.repository.as_ref();
-        known.is_some_and(|known| known.is_at("gitlab"))
+        let mut known = self.boxes.repositories.values();
+        known.any(|known| known.is_at("gitlab"))
     }
 
     /// Whether the page has to know where the repository is hosted.

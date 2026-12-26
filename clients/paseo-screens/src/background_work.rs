@@ -2,20 +2,20 @@
 
 use gpui::{Context, Window};
 use paseo_client::background_work::{Shown, Wish};
-use paseo_workspaces::{AgentKey, State};
+use paseo_workspaces::{AgentId, AgentKey, State};
 use paseo_workspaces_view::Background;
 
 use crate::screens::Screens;
 
-/// What this needs of a daemon. The work of the agent that the user looks at comes to
+/// What this needs of a daemon. The work of the agents that the user looks at comes to
 /// [`Screens::follow_background_work`].
 pub trait BackgroundWork {
     /// Does something with the work of that agent. What comes of it shows there.
-    fn act_on_background_work(&self, wish: Wish);
+    fn act_on_background_work(&self, agent: &AgentId, wish: Wish);
 }
 
 impl Screens {
-    /// Takes over what the agent that is to see runs in the background.
+    /// Takes over what the agents that are to see run in the background.
     pub fn follow_background_work(
         &mut self,
         shown: Shown,
@@ -23,7 +23,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.subagents.background = shown;
-        self.show_track(window, cx);
+        self.show_tracks(window, cx);
     }
 
     /// `None` if there is nothing.

@@ -29,6 +29,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
+use paseo_workspaces::worktree_setup::Status;
 use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
 
 use crate::ago::{ago, in_words};
@@ -320,7 +321,7 @@ impl TabsView {
             }
             Subject::Subagent(_) => vec![],
             Subject::File(path) => self.entries_of_file(subject, path),
-            Subject::Changes | Subject::Commit(_) => vec![],
+            Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => vec![],
         };
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -593,7 +594,7 @@ fn title(tab: &Tab) -> &str {
         Subject::Agent(_) | Subject::Subagent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
         Subject::Draft(_) => "New Agent",
-        Subject::File(_) | Subject::Changes | Subject::Commit(_) => "",
+        Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
@@ -617,6 +618,11 @@ pub(crate) fn picture_of(
         Subject::Draft(_) => Icon::SquarePen,
         Subject::Changes => Icon::FileDiff,
         Subject::Commit(_) => Icon::GitCommit,
+        Subject::Setup(_) => match tab.setup {
+            Some(Status::Completed) => Icon::CircleCheck,
+            Some(Status::Failed | Status::Blocked) => Icon::CircleAlert,
+            Some(Status::Running) | None => Icon::SquareTerminal,
+        },
         Subject::Agent(_) | Subject::Subagent(_) => {
             Icon::of_provider(tab.provider.as_deref().unwrap_or_default())
         }
@@ -712,6 +718,7 @@ fn draw_tab(
         Subject::File(path) => says(path.clone()),
         Subject::Changes => says("Working tree diff".into()),
         Subject::Commit(sha) => says(sha.clone()),
+        Subject::Setup(_) => says(Status::title(tab.setup).into()),
     };
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {
         side: Side::Bottom,

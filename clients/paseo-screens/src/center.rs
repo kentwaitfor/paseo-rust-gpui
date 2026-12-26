@@ -338,7 +338,10 @@ impl Screens {
         });
         if let Some(key) = self.open_one(cx) {
             let own = self.known_workspace(key);
-            let tabs = self.tabs.get(key).map_or(&[][..], |tabs| tabs.open());
+            let tabs = self
+                .tabs
+                .get(key)
+                .map_or(&[][..], paseo_workspaces::Tabs::row);
             let place = tabs.iter().position(|tab| Some(tab) == self.shown_tab());
             let open = place.map(|place| OpenTab {
                 kind: match tabs[place] {
@@ -348,6 +351,7 @@ impl Screens {
                     Subject::Subagent(_)
                     | Subject::Draft(_)
                     | Subject::Changes
+                    | Subject::Setup(_)
                     | Subject::Commit(_) => TabKind::Other,
                 },
                 place,
@@ -363,6 +367,7 @@ impl Screens {
                     .is_some_and(|own| own.is_plain)
                     && self.can_archive_plain(key),
                 labels: own.as_ref().map_or(vec![], |own| self.label_choices(own)),
+                has_setup: self.can_show_setup(),
                 tabs: tabs.len(),
                 open,
                 ..Workspace::default()
@@ -399,6 +404,7 @@ impl Screens {
             | Do::Label(_)
             | Do::CopyPath
             | Do::CopyBranch
+            | Do::ShowSetup
             | Do::Tab(TabDo::CopyId | TabDo::CloseLeft | TabDo::CloseRight | TabDo::CloseOthers) => {
                 true
             }
@@ -491,6 +497,7 @@ impl Screens {
             Do::RenameWorkspace => self.act_on_open(OfWorkspace::Rename, window, cx),
             Do::CopyPath => self.act_on_open(OfWorkspace::CopyPath, window, cx),
             Do::CopyBranch => self.act_on_open(OfWorkspace::CopyBranch, window, cx),
+            Do::ShowSetup => self.show_setup(cx),
             Do::Git(action) => {
                 if let Some(button) = self.git(cx).cloned() {
                     button.update(cx, |button, cx| button.press(*action, cx));

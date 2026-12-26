@@ -1,4 +1,6 @@
-//! What the agent that the user looks at runs in the background.
+//! What the agents that the user looks at run in the background.
+
+use std::collections::BTreeSet;
 
 use paseo_client::background_work::{Shown, Wish};
 use tokio::sync::watch;
@@ -6,25 +8,27 @@ use tokio::sync::watch;
 use crate::client::Client;
 
 impl Client {
-    /// What the followed agent runs in the background.
+    /// What the followed agents run in the background.
     pub fn background_work(&self) -> FollowedBackgroundWork {
         FollowedBackgroundWork {
             shown: self.background_work.clone(),
         }
     }
 
-    /// Keeps what this agent runs up to date from now on, over all connections to come, and that of
-    /// no other. What is known of the one before is gone.
-    pub fn follow_background_work(&self, agent: Option<&str>) {
-        let agent = agent.map(ToOwned::to_owned);
+    /// Keeps what these agents run up to date from now on, over all connections to come, and that of
+    /// no others. What is known of those that are left out is gone.
+    pub fn follow_background_work(&self, agents: BTreeSet<String>) {
         self.with_background_work(move |work, connection, now| {
-            work.follow(now, connection, agent.as_deref());
+            work.follow(now, connection, &agents);
         });
     }
 
-    /// Does what the user wants with the work of the followed agent. What comes of it shows there.
-    pub fn act_on_background_work(&self, wish: Wish) {
-        self.with_background_work(move |work, connection, now| work.act(now, connection, wish));
+    /// Does what the user wants with the work of a followed agent. What comes of it shows there.
+    pub fn act_on_background_work(&self, agent: &str, wish: Wish) {
+        let agent = agent.to_owned();
+        self.with_background_work(move |work, connection, now| {
+            work.act(now, connection, &agent, wish);
+        });
     }
 }
 

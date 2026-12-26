@@ -49,7 +49,7 @@ impl Attention {
 impl Screens {
     /// The user did something in the chat of this agent.
     pub(crate) fn focus_chat(&mut self, agent: &AgentKey, window: &Window, cx: &Context<Self>) {
-        if self.viewed.as_ref() == Some(agent) {
+        if self.focused_agent().as_ref() == Some(agent) {
             self.attention.focus();
             self.clear_attention(window, cx);
         }
@@ -67,8 +67,13 @@ impl Screens {
         })
     }
 
+    /// The one that the user is with, if the daemon has it.
+    fn focused_agent(&self) -> Option<AgentKey> {
+        self.shown_agent().filter(|_| self.is_here())
+    }
+
     pub(crate) fn clear_attention(&mut self, window: &Window, cx: &Context<Self>) {
-        let seen = self.viewed.clone().filter(|_| window.is_window_active());
+        let seen = self.focused_agent().filter(|_| window.is_window_active());
         let agent = seen.as_ref().and_then(|key| self.agent(key));
         let chat = seen.as_ref().and_then(|key| self.chat_of(key));
         let is_ready = agent.is_some()
