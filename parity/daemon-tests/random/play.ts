@@ -11,9 +11,9 @@ const PATIENCE_MS = Number(process.env.PARITY_PATIENCE ?? 10_000);
 
 /**
  * One that leaves too early hears more or less of what went on. And Paseo looks at what it knew of a checkout before it
- * merges, which can be a second old.
+ * merges or switches to another branch, which can be a second old.
  */
-const UNHURRIED = new Set(["reconnect", "merge", "mergeFromBase"]);
+const UNHURRIED = new Set(["reconnect", "merge", "mergeFromBase", "switchBranch"]);
 
 async function play(actions: Action[]): Promise<{ after: number; differences: string[] } | null> {
   const sides = await Promise.all([Side.start(true), Side.start(Boolean(process.env.PARITY_ITSELF))]);
