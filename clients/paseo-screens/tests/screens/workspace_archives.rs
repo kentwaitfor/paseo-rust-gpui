@@ -1,10 +1,12 @@
 //! Archiving workspaces, and taking it back.
 
+use gpui::{Bounds, Pixels, px};
 use paseo_client::Failure;
 use paseo_client::directory::{Shown, Workspaces};
 use paseo_client::workspaces::Archived;
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
 use paseo_screens::{Answer, ArchivesWorkspaces, Told, names};
+use paseo_ui::names as shell;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::{question, toast};
 use paseo_workspaces::Abilities as WorkspaceAbilities;
@@ -19,6 +21,11 @@ use super::{App, Asked, WIDE, agents, directory, from, row};
 const COMMAND_Z: &str = match Keyboard::NATIVE {
     Keyboard::Mac => "cmd-z",
     Keyboard::Other => "ctrl-z",
+};
+
+const SIDEBAR: &str = match Keyboard::NATIVE {
+    Keyboard::Mac => "cmd-b",
+    Keyboard::Other => "ctrl-b",
 };
 
 pub(super) const ARCHIVE: &str = match Keyboard::NATIVE {
@@ -268,4 +275,58 @@ fn nothing_is_archived_while_the_daemon_is_away() {
     app.settle();
     assert!(app.archived().is_empty());
     assert_eq!(app.message().as_deref(), Some("Host is not connected"));
+}
+
+/// The message and its button, after "two" was archived with the keys.
+fn places(app: &mut App) -> [Bounds<Pixels>; 2] {
+    app.driver.click(&row("two"));
+    app.driver.press(ARCHIVE);
+    app.settle();
+    let names = [names::WORKSPACE_ARCHIVED, names::UNDO_WORKSPACE_ARCHIVE];
+    names.map(|name| app.driver.find(&name).expect("the message"))
+}
+
+#[test]
+fn the_message_is_above_the_end_of_the_sidebar_and_holds_its_button() {
+    for narrower in [0, -400] {
+        let mut app = App::open_to_archive(&[]);
+        app.driver.drag(&shell::SIDEBAR_RESIZE_HANDLE, narrower);
+        let [message, undo] = places(&mut app);
+        let footer = app.driver.find(&shell::SIDEBAR_FOOTER).expect("the end");
+        assert!(message.left() >= footer.left() && message.right() <= footer.right());
+        let gap = footer.top() - message.bottom();
+        assert!(gap >= px(0.) && gap <= px(16.), "{gap:?}");
+        assert!(undo.right() <= message.right() && undo.bottom() <= message.bottom());
+        assert!(undo.left() >= message.left() && undo.top() >= message.top());
+    }
+}
+
+#[test]
+fn without_a_sidebar_the_message_is_at_the_top_of_the_window() {
+    let mut app = App::open_to_archive(&[]);
+    app.driver.click(&row("two"));
+    app.driver.press(SIDEBAR);
+    app.settle();
+    assert!(!app.is_there(&row("two")));
+    app.driver.press(ARCHIVE);
+    app.settle();
+    let message = app.driver.find(&names::WORKSPACE_ARCHIVED);
+    assert!(message.expect("the message").top() < WIDE.height / 2.);
+}
+
+#[test]
+fn the_mouse_on_the_message_leaves_more_time_to_take_it_back() {
+    let mut app = App::open_to_archive(&[]);
+    places(&mut app);
+    app.archived();
+    app.driver.hover(&names::UNDO_WORKSPACE_ARCHIVE);
+    app.driver.wait(Duration::from_secs(20));
+    app.settle();
+    assert!(app.is_there(&names::UNDO_WORKSPACE_ARCHIVE));
+    app.look_away();
+    app.driver.wait(Duration::from_secs(7));
+    app.settle();
+    assert!(!app.is_there(&names::UNDO_WORKSPACE_ARCHIVE));
+    app.driver.press(COMMAND_Z);
+    assert!(app.archived().is_empty());
 }
