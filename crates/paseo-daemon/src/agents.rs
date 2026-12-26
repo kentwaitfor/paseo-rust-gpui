@@ -951,7 +951,8 @@ impl Agents {
         let mut agents = vec![];
         for live in found {
             let mut state = live.state.lock().await;
-            if state.agent.seen() {
+            // As in Paseo, an archived agent stays as it is.
+            if state.agent.archived_at.is_none() && state.agent.seen() {
                 state.publish_agent();
             }
             agents.push(state.agent.clone());
