@@ -35,6 +35,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
+use crate::overlay::Covered;
 use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
 use crate::popup::{IS_NATIVE, Opening, backdrop, focus_beside, frame, is_compact};
@@ -226,6 +227,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         if !self.opening.open(window, cx) {
             return;
         }
+        self.opening
+            .closes_with(cx.observe_global_in::<Covered>(window, Self::close));
         if place.is_some() {
             self.opening.give_back_to_nobody();
         }

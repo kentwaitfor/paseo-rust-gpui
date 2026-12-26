@@ -251,6 +251,18 @@ impl Item {
     }
 }
 
+impl List {
+    /// Whose models are to see. `None` for the profiles and for a search.
+    pub fn provider<'a>(&self, offer: &'a Offer) -> Option<&'a Provider> {
+        self.pane.provider()?;
+        match self.rail.get(self.open) {
+            Some(Entry::Provider(railed)) => offer.find(&railed.id),
+            Some(Entry::Profiles) => None,
+            None => offer.providers.first(),
+        }
+    }
+}
+
 impl Offer {
     pub fn has_rail(&self) -> bool {
         self.providers.len() > 1

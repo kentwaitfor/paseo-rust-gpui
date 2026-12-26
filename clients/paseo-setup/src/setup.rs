@@ -1,15 +1,21 @@
 //! When the setup opens, and its steps.
 
-/// Paseo also has steps for the providers and for pairing a phone. They are not there yet.
+/// Paseo also has a step for pairing a phone. It is not there yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Appearance,
+    Providers,
     Projects,
     Orchestration,
 }
 
 impl Step {
-    pub const ALL: [Self; 3] = [Self::Appearance, Self::Projects, Self::Orchestration];
+    pub const ALL: [Self; 4] = [
+        Self::Appearance,
+        Self::Providers,
+        Self::Projects,
+        Self::Orchestration,
+    ];
 }
 
 /// What is known of the daemon that the setup is for.

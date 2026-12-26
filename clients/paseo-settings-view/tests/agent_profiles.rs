@@ -115,9 +115,9 @@ fn leaving_the_settings_asks_too() {
     let mut person = Person::new(DESK);
     person.writes();
     person.click(&names::BACK_TO_WORKSPACE);
-    assert!(person.sees(&QUESTION) && !person.app.has_left.get());
+    assert!(person.sees(&QUESTION) && person.app.left.get().is_none());
     person.click(&YES);
-    assert!(person.app.has_left.get());
+    assert!(person.app.left.get().is_some());
 }
 
 #[test]

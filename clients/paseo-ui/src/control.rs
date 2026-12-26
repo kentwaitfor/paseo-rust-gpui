@@ -6,14 +6,16 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    MouseButton, Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, Entity,
+    FocusHandle, MouseButton, Pixels, Role, SharedString, Stateful, Subscription, Task, Window,
+    div, px,
 };
 
-use crate::floating::{Side, beside};
+use crate::floating::{Align, Side, Spot, beside_made, over};
 use crate::font::lines;
 use crate::names::{Name, Named};
 use crate::pointer::Pointer;
+use crate::popup::{IS_NATIVE, backdrop, is_compact};
 use crate::shortcut::{Keyboard, Shortcut};
 use crate::theme::{ActiveTheme, Theme, radius};
 
@@ -88,20 +90,33 @@ pub struct Details {
 enum Hint {
     Tooltip(Tooltip),
     Details(Details),
+    /// Tells what nothing else tells, so a finger can open it too.
+    Info(AnyElement),
 }
 
 impl Hint {
+    /// What only repeats something is left out where nothing can rest over a button.
+    const fn opens_on_press(&self) -> bool {
+        matches!(self, Self::Info(_))
+    }
+
     fn delay(&self) -> Duration {
         match self {
             Self::Tooltip(tooltip) => tooltip.delay,
             Self::Details(details) => details.delay,
+            Self::Info(_) => Duration::ZERO,
         }
     }
 
-    fn side(&self) -> Side {
+    fn spot(&self) -> Spot {
+        let distance = px(8.);
         match self {
-            Self::Tooltip(tooltip) => tooltip.side,
-            Self::Details(details) => details.side,
+            Self::Tooltip(tooltip) => Spot::centered(tooltip.side, distance),
+            Self::Details(details) => Spot::centered(details.side, distance),
+            Self::Info(_) => Spot {
+                align: Align::Start,
+                ..Spot::centered(Side::Top, distance)
+            },
         }
     }
 
@@ -111,6 +126,7 @@ impl Hint {
             Self::Details(details) => {
                 tooltip(name, details.most, cx.theme()).child(details.content)
             }
+            Self::Info(content) => tooltip(name, MOST, cx.theme()).child(content),
         }
     }
 }
@@ -217,29 +233,24 @@ struct State {
     was_pressed: bool,
     stage: Entity<Stage>,
     heard: Option<Focused>,
+    /// Where the button was when its tooltip came.
+    anchor: Option<Bounds<Pixels>>,
     _focused: [Subscription; 2],
 }
 
 impl State {
-    fn new(
-        focus: Option<FocusHandle>,
-        has_tooltip: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(focus: Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = focus.unwrap_or_else(|| cx.focus_handle());
         let focus = focus.tab_index(0).tab_stop(true);
         let stage = cx.new(|_| Stage::Hidden);
         Self {
             // They run while the window draws, when a change would not be noticed.
             _focused: [
-                cx.on_focus(&focus, window, move |_, window, cx| {
-                    cx.defer_in(window, move |state, window, cx| {
+                cx.on_focus(&focus, window, |_, window, cx| {
+                    cx.defer_in(window, |state, window, cx| {
                         state.has_keyboard = window.last_input_was_keyboard();
-                        if state.has_keyboard && has_tooltip {
-                            state.stage.update(cx, Stage::show);
-                        }
                         if state.has_keyboard {
+                            state.stage.update(cx, Stage::show);
                             state.tell(window, cx);
                         }
                         cx.notify();
@@ -259,6 +270,7 @@ impl State {
             has_keyboard: false,
             was_pressed: false,
             stage,
+            anchor: None,
             heard: None,
         }
     }
@@ -271,7 +283,28 @@ impl State {
 
     fn press(&mut self, cx: &mut Context<Self>) {
         self.was_pressed = true;
+        self.close(cx);
+    }
+
+    fn open(&mut self, cx: &mut Context<Self>) {
+        self.stage.update(cx, Stage::show);
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
         self.stage.update(cx, Stage::leave);
+    }
+
+    /// Its tooltip does not follow a button that scrolls away, except while the keyboard is there.
+    fn look_at(&mut self, anchor: Bounds<Pixels>, cx: &mut Context<Self>) {
+        if self.stage.read(cx).shown() != Some(false) {
+            self.anchor = None;
+        } else if *self.anchor.get_or_insert(anchor) != anchor && !self.has_keyboard {
+            let own = cx.weak_entity();
+            cx.defer(move |cx| {
+                // The button may be gone by then.
+                let _ = own.update(cx, Self::close);
+            });
+        }
     }
 
     fn hover(&mut self, hovered: bool, delay: Duration, cx: &mut Context<Self>) {
@@ -370,6 +403,12 @@ impl Control {
         self
     }
 
+    /// A tooltip that a press opens where nothing can rest over the button.
+    pub(crate) fn info(mut self, content: impl IntoElement) -> Self {
+        self.hint = Some(Hint::Info(content.into_any_element()));
+        self
+    }
+
     /// As under a mouse, for what is on or open.
     #[must_use]
     pub fn highlighted(mut self, is_highlighted: bool, theme: &Theme) -> Self {
@@ -417,12 +456,12 @@ impl RenderOnce for Control {
             takes_focus,
             focused,
         } = self;
-        // A finger does not rest over anything.
-        let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
+        // A finger does not rest over anything, and Paseo treats a narrow window alike.
+        let is_finger = Pointer::of(cx).is_finger();
+        let presses = is_finger || is_compact(window);
+        let hint = hint.filter(|hint| !presses || hint.opens_on_press());
         let id = Name::of(name.as_str(), "control").shared();
-        let state = window.use_keyed_state(id, cx, |window, cx| {
-            State::new(focus, hint.is_some(), window, cx)
-        });
+        let state = window.use_keyed_state(id, cx, |window, cx| State::new(focus, window, cx));
         state.update(cx, |state, _| state.heard = focused);
         let State {
             focus,
@@ -447,24 +486,43 @@ impl RenderOnce for Control {
             button
         };
         let Some(hint) = hint else {
+            // It must not come back when the window is wide again.
+            stage.clone().update(cx, |stage, _| *stage = Stage::Hidden);
             return button;
         };
         let leaving = stage.read(cx).shown();
-        let pressed = state.clone();
         let name = Name::of(name.as_str(), "tooltip");
-        let (side, delay) = (hint.side(), hint.delay());
+        let (spot, delay) = (hint.spot(), hint.delay());
+        let [hovered, pressed, left, seen] = [(); 4].map(|()| state.clone());
+        let button = button
+            .when(!is_finger, |button| {
+                button.on_hover(move |is_over, _, cx| {
+                    hovered.update(cx, |state, cx| state.hover(*is_over, delay, cx));
+                })
+            })
+            .on_click(move |_, _, cx| {
+                let press = if presses { State::open } else { State::press };
+                pressed.update(cx, press);
+            });
+        let Some(leaving) = leaving else {
+            return button;
+        };
+        let make = move |anchor, window: &mut Window, cx: &mut App| {
+            seen.update(cx, |state, cx| state.look_at(anchor, cx));
+            faded(hint.draw(name, window, cx), leaving).into_any_element()
+        };
+        if presses && IS_NATIVE && !leaving {
+            // A press anywhere only closes it, also one on the button.
+            let behind = backdrop(Name::new("tooltip-dismiss"), move |_, cx| {
+                left.update(cx, State::close);
+            });
+            return button.child(over(spot, behind, make));
+        }
         button
-            .on_hover(move |hovered, _, cx| {
-                state.update(cx, |state, cx| state.hover(*hovered, delay, cx));
+            .when(presses, |button| {
+                button.on_mouse_down_out(move |_, _, cx| left.update(cx, State::close))
             })
-            .on_click(move |_, _, cx| pressed.update(cx, State::press))
-            .when_some(leaving, |button, leaving| {
-                button.child(beside(
-                    side,
-                    px(8.),
-                    faded(hint.draw(name, window, cx), leaving),
-                ))
-            })
+            .child(beside_made(spot, make))
     }
 }
 

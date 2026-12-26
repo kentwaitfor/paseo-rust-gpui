@@ -14,6 +14,7 @@ use paseo_ui::question::YES;
 use paseo_ui::shell::{Asked, Shell};
 use serde_json::{Value, json};
 
+use super::new_agents::NEW_AGENT;
 use super::{App, agent, directory, from};
 
 impl App {
@@ -183,18 +184,24 @@ fn closing_the_form_changes_nothing() {
 
 #[test]
 fn all_profiles_are_in_the_settings() {
-    let mut app = App::with_profiles(two_profiles());
-    let heard = Rc::new(Cell::new(false));
-    let told = heard.clone();
-    app.driver.update(|window, cx| {
-        let shell = window.root::<Shell>().flatten().expect("the shell");
-        cx.subscribe(&shell, move |_, asked, _| {
-            told.set(matches!(asked, Asked::AgentProfiles));
-        })
-        .detach();
-    });
-    app.driver.click(&composer::MODEL);
-    app.driver.click(&composer::RAIL_PROFILES);
-    app.driver.click(&composer::EDIT_PROFILES);
-    assert!(heard.get());
+    // A new agent has the same way there.
+    for is_new in [false, true] {
+        let mut app = App::with_profiles(two_profiles());
+        if is_new {
+            app.driver.press(NEW_AGENT);
+        }
+        let heard = Rc::new(Cell::new(false));
+        let told = heard.clone();
+        app.driver.update(|window, cx| {
+            let shell = window.root::<Shell>().flatten().expect("the shell");
+            cx.subscribe(&shell, move |_, asked, _| {
+                told.set(matches!(asked, Asked::AgentProfiles));
+            })
+            .detach();
+        });
+        app.driver.click(&composer::MODEL);
+        app.driver.click(&composer::RAIL_PROFILES);
+        app.driver.click(&composer::EDIT_PROFILES);
+        assert!(heard.get(), "{is_new}");
+    }
 }

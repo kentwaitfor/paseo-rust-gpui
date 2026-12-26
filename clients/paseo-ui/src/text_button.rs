@@ -138,10 +138,6 @@ impl TextButton {
             false => (back, front),
         };
         let size = theme.font_sizes.base;
-        let glyph = match look {
-            Look::Outlined | Look::Bare => icon::SM,
-            Look::Main | Look::Second | Look::Danger => icon::MD,
-        };
         let button = div()
             .named(name.clone())
             .role(Role::Button)
@@ -176,11 +172,11 @@ impl TextButton {
             })
             .map(|button| match (is_running, icon) {
                 (true, icon) => {
-                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(glyph));
+                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(icon::SM));
                     button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
                 }
                 (false, Some((icon, size))) => {
-                    let icon = icon.draw(size.unwrap_or(glyph), sizing);
+                    let icon = icon.draw(size.unwrap_or(icon::SM), sizing);
                     button.child(icon.text_color(front))
                 }
                 (false, None) => button,
