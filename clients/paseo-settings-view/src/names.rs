@@ -368,6 +368,13 @@ pub const HAPPENINGS_CARD: Name = Name::new("notifications-events-card");
 pub const PLUGINS_CARD: Name = Name::new("notifications-plugins-card");
 pub const PLUGIN_NOTIFICATIONS: Name = Name::new("notifications-plugins-enabled-switch");
 pub const NO_PLUGINS: Name = Name::new("notifications-plugins-empty");
+pub const LOOK_AT_PERMISSION: Name = Name::new("desktop-notifications-refresh");
+pub const ASK_FOR_PERMISSION: Name = Name::new("desktop-notifications-request");
+pub const PERMISSION_GRANTED: Name = Name::new("desktop-notifications-granted");
+pub const PLAY_SOUND: Name = Name::new("desktop-notifications-play-sound-switch");
+pub const TRY_NOTICE: Name = Name::new("desktop-notifications-test");
+pub const NOTICE_SENT: Name = Name::new("desktop-notifications-test-success");
+pub const NOTICE_NOT_SENT: Name = Name::new("desktop-notifications-test-error");
 
 pub fn happening(what: Happening) -> Name {
     Name::new(match what {

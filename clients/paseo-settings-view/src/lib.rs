@@ -47,6 +47,7 @@ pub use general::SetupAgain;
 pub use host::{Host, Reach, Updates};
 pub use host_look::icon_of;
 pub use hosts::{Known, Problem, Speed, Way};
+pub use notifications::Notices;
 pub use page::{AppPage, HostPage, Page};
 pub use projects::{Project, ProjectStore, Projects};
 pub use screen::{HostChange, Leave, SettingsScreen};
