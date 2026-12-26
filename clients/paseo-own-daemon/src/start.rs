@@ -19,6 +19,8 @@ const TIME_TO_END: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ready {
     pub server_id: String,
+    /// What its computer calls itself.
+    pub host_name: String,
     pub address: Address,
 }
 
@@ -154,6 +156,7 @@ fn ready(lock: Lock) -> Result<Ready, NotStarted> {
     let address = owner.or_else(|| text(lock.listen).map(Address::Listen));
     Ok(Ready {
         server_id,
+        host_name: lock.host_name,
         address: address.ok_or(NotStarted::NoAddress)?,
     })
 }

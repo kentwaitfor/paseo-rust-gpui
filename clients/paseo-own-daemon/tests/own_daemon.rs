@@ -170,6 +170,7 @@ fn launching(ready: Option<Duration>) -> Computer {
 fn at_socket() -> Ready {
     Ready {
         server_id: "srv".into(),
+        host_name: "h".into(),
         address: Address::Owner("/h/owner.sock".into()),
     }
 }
