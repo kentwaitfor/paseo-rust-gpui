@@ -54,6 +54,7 @@ impl DiagramView {
                 return zoom.without_toolbar();
             }
             zoom.padded(PADDING)
+                .below_mouse()
                 .with_actions(vec![closing(own.clone())])
                 .on_press_beside(move |window, cx| close(&own, window, cx))
         });

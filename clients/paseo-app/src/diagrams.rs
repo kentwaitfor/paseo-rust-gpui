@@ -1,6 +1,7 @@
 //! Draws Mermaid diagrams. Desktops and phones have the program for it in the app, and browsers
 //! load it for the first diagram.
 
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 use gpui::{App, Font, SvgRenderer, SvgTextFont, TextSystem, font, px};
@@ -61,13 +62,20 @@ impl Letters {
     }
 }
 
-/// The families for a diagram on this device. A page in a browser has only its own.
-fn own(families: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(target_family = "wasm") {
-        families.replace("trebuchet ms", "Inter").into()
+/// Names the fonts of a diagram as this device has them, in an SVG or in a list of families.
+///
+/// A page in a browser has only its own. On Linux, a browser knows which font is like Arial.
+fn own(text: &str) -> Cow<'_, str> {
+    let known = if cfg!(target_family = "wasm") {
+        "Inter"
+    } else if cfg!(target_os = "linux") {
+        "verdana,arial,Liberation Sans"
     } else {
-        families.into()
-    }
+        return text.into();
+    };
+    text.replace("verdana, arial", "verdana,arial")
+        .replace("verdana,arial", known)
+        .into()
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -76,7 +84,7 @@ mod native {
     use paseo_mermaid::{Font, Look, Reach, draw};
     use paseo_ui::diagrams::{Draws, Wanted};
 
-    use super::{Letters, Mermaid};
+    use super::{Letters, Mermaid, own};
 
     impl paseo_mermaid::Letters for Letters {
         fn width(&self, text: &str, font: Font) -> f64 {
@@ -98,7 +106,10 @@ mod native {
                 thins_dates: wanted.thins_dates,
             };
             // People see the source of what is no diagram, so nobody has to be told why.
-            cx.background_spawn(async move { draw(&wanted.source, look, letters).ok() })
+            cx.background_spawn(async move {
+                let svg = draw(&wanted.source, look, letters).ok()?;
+                Some(own(&svg).into_owned())
+            })
         }
     }
 }

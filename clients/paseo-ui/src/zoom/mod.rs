@@ -17,6 +17,7 @@ use gpui::{
 use self::place::{Limits, Look, MOST_SCALE, Stage, turned};
 use crate::button::{Place, icon_button};
 use crate::content::Bitmap;
+use crate::control::Control;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
@@ -153,6 +154,13 @@ impl Zoom {
     #[must_use]
     pub fn on_press_beside(mut self, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.beside = Some(Rc::new(act));
+        self
+    }
+
+    /// For where the mouse is on it from the start. Nothing tells about a mouse that rests.
+    #[must_use]
+    pub(crate) fn below_mouse(mut self) -> Self {
+        self.is_hovered = true;
         self
     }
 
@@ -332,27 +340,30 @@ impl Zoom {
         type Do = fn(&Stage, Look) -> Look;
         let scale = self.look.scale;
         let (theme, sizing) = (cx.theme(), sizing(window, cx));
+        // They stay for a finger and for the keyboard.
+        let is_shown = self.is_hovered
+            || Pointer::of(cx).is_finger()
+            || self.focus.contains_focused(window, cx);
+        let hide = |button: Control| {
+            if is_shown { button } else { button.hidden() }
+        };
         let button = |named: (Name, &'static str), icon, is_disabled, act: Do| -> AnyElement {
             if is_disabled {
+                // The original forgets to hide these.
                 return pale(named, icon, sizing, theme).into_any_element();
             }
             let color = theme.colors.foreground_muted;
             let press = cx.listener(move |own, _: &ClickEvent, _, cx| own.change(act, cx));
-            icon_button(named, icon, color, Place::Picture, sizing, theme)
-                .on_click(Box::new(press))
-                .into_any_element()
+            let button = icon_button(named, icon, color, Place::Picture, sizing, theme);
+            hide(button.on_click(Box::new(press))).into_any_element()
         };
         let more = self.actions.iter().map(|action| {
             let color = theme.colors.foreground_muted;
             let named = (action.name.clone(), action.label);
             let act = action.act.clone();
-            icon_button(named, action.icon, color, Place::Picture, sizing, theme)
-                .on_click(Box::new(move |_, window, cx| act(window, cx)))
+            let button = icon_button(named, action.icon, color, Place::Picture, sizing, theme);
+            hide(button.on_click(Box::new(move |_, window, cx| act(window, cx))))
         });
-        // They stay for a finger and for the keyboard.
-        let is_shown = self.is_hovered
-            || Pointer::of(cx).is_finger()
-            || self.focus.contains_focused(window, cx);
         // What is between the buttons belongs to them.
         div()
             .absolute()
@@ -369,7 +380,6 @@ impl Zoom {
                     .right_2()
                     .flex()
                     .gap_1()
-                    .when(!is_shown, |row| row.opacity(0.))
                     .child(button(
                         (LARGER, "Zoom in"),
                         Icon::ZoomIn,
