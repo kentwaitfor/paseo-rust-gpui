@@ -9,7 +9,7 @@ use gpui::{
     App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformInput, Point, Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent,
-    TouchId, TouchPhase, VisualTestContext, Window, point, px,
+    TouchId, TouchPhase, VisualTestContext, Window, WindowVisibility, point, px,
 };
 use serde_json::Value;
 
@@ -287,6 +287,15 @@ impl Driver {
 
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.window.simulate_resize(size);
+        self.window.run_until_parked();
+    }
+
+    /// Nothing of the window is to see any more, or something of it is again.
+    pub fn hide(&mut self, is_hidden: bool) {
+        self.window.simulate_visibility_change(match is_hidden {
+            true => WindowVisibility::Hidden,
+            false => WindowVisibility::Visible,
+        });
         self.window.run_until_parked();
     }
 

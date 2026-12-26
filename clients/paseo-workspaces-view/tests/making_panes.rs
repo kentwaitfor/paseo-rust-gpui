@@ -332,6 +332,24 @@ fn a_window_of_another_size_ends_a_drag() {
 }
 
 #[test]
+fn a_window_that_nobody_sees_ends_a_drag() {
+    let mut own = Person::beside();
+    let far = point(px(250.), px(236.));
+    own.focus("a");
+    own.driver.press("enter");
+    for is_by_mouse in [false, true] {
+        if is_by_mouse {
+            own.carry("a", far);
+        }
+        assert!(own.driver.find(&names::DRAGGED_TAB).is_some());
+        own.driver.hide(true);
+        own.driver.hide(false);
+        assert_eq!(own.driver.find(&names::DRAGGED_TAB), None);
+    }
+    assert_eq!(own.let_go(far), None);
+}
+
+#[test]
 fn a_tab_that_is_held_at_the_end_of_a_full_row_scrolls_it() {
     let mut tabs = Person::beside().tabs;
     for number in 0..12 {

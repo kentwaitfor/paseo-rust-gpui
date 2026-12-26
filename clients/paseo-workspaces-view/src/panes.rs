@@ -104,6 +104,7 @@ pub struct PanesView {
     pub(crate) held: Option<TabGrab>,
     /// What happens if the user lets it go, as far as it is to see.
     pub(crate) drop: Option<TabDrop>,
+    _hidden: Option<Subscription>,
 }
 
 impl EventEmitter<PanesEvent> for PanesView {}
@@ -132,6 +133,7 @@ impl PanesView {
             scrolls: Rc::default(),
             held: None,
             drop: None,
+            _hidden: None,
         }
     }
 
@@ -145,6 +147,13 @@ impl PanesView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self._hidden.get_or_insert_with(|| {
+            cx.observe_window_visibility(window, |view, visibility, _, cx| {
+                if !visibility.is_visible() {
+                    view.leave_tab(cx);
+                }
+            })
+        });
         self.shown.retain(|pane, _| contents.contains_key(pane));
         for (pane, shown) in &mut self.shown {
             if let Some(content) = contents.remove(pane) {
