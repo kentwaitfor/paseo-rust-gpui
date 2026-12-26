@@ -10,7 +10,7 @@ use std::thread;
 
 use async_channel::Receiver;
 use paseo_browser::{Engine, Told};
-use paseo_browser_link::{Ask, PageTell, Tell, receive, send};
+use paseo_browser_link::{self as link, Ask, PageTell, Tell, receive, send};
 
 use crate::pictures::Memory;
 
@@ -60,7 +60,7 @@ fn told(tell: Tell) -> io::Result<Told> {
             page,
             tell:
                 PageTell::Buffers {
-                    files,
+                    memory: link::Memory::Files { files },
                     width_pixels,
                     height_pixels,
                 },

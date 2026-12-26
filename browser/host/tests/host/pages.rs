@@ -232,7 +232,7 @@ fn a_page_has_a_picture_of_its_own() {
 #[test]
 fn the_app_gets_the_picture_of_a_page() {
     let mut program = Program::start(&[]);
-    let icon = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32'/></svg>";
+    let icon = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='16' height='32'/></svg>";
     let page = format!("<!doctype html><link rel=icon href=\"{icon}\">");
     program.open(ONE, &format!("http://127.0.0.1:{}/", serve(page)));
     let (address, png) = program.wait_of(ONE, "the picture itself", |tell| match tell {
@@ -240,8 +240,11 @@ fn the_app_gets_the_picture_of_a_page() {
         _ => None,
     });
     assert!(address.starts_with("data:image/svg+xml,"), "{address}");
-    // How every PNG starts, and then a square of 32 pixels.
-    assert!(png.starts_with("iVBORw0KGgoAAAANSUhEUgAAACAAAAAg"), "{png}");
+    // How every PNG starts, and then a square of 64 pixels with an opacity.
+    assert!(
+        png.starts_with("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAAC"),
+        "{png}"
+    );
 }
 
 #[test]
