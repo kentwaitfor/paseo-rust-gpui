@@ -178,6 +178,8 @@ pub enum Asked {
     AgentProfiles,
     /// The page about the profiles for terminals.
     TerminalProfiles,
+    /// The page about the daemon of the open workspace.
+    DaemonSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
     /// The report about the app.

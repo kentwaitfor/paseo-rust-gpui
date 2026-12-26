@@ -110,12 +110,14 @@ pub(crate) fn follow(
                 Asked::ToggleSettings
                 | Asked::OpenSettings
                 | Asked::AgentProfiles
+                | Asked::DaemonSettings
                 | Asked::TerminalProfiles => {
                     settings.update(cx, |settings, cx| {
                         settings.start_over(cx);
                         let page = match asked {
                             Asked::AgentProfiles => Some(HostPage::AgentProfiles),
                             Asked::TerminalProfiles => Some(HostPage::Terminals),
+                            Asked::DaemonSettings => Some(HostPage::Daemon),
                             _ => None,
                         };
                         if let Some(page) = page {
