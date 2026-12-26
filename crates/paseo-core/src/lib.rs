@@ -15,6 +15,7 @@ pub mod project_config;
 pub mod pull_requests;
 pub mod pushes;
 pub mod remotes;
+pub mod schedules;
 pub mod scripts;
 pub mod search;
 pub mod suggestions;
