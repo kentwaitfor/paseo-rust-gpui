@@ -127,6 +127,7 @@ impl Helper {
             name: "Claude's helper",
             read,
             ended: |end| Incoming::Ended(end.to_string()),
+            lost: |_| Refusal::Ended,
         };
         let started = Program::start(command, language)?;
         let (program, mut incoming) = started
@@ -170,7 +171,7 @@ impl Helper {
         answer.map_err(|refusal| {
             ProviderError(match refusal {
                 Refusal::Refused { message, .. } => message,
-                Refusal::Ended => "Claude ended".into(),
+                Refusal::Ended | Refusal::Lost(_) => "Claude ended".into(),
                 Refusal::TimedOut => "Claude did not answer in time".into(),
             })
         })

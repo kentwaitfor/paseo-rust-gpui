@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::adapters::child::Refusal;
-use crate::adapters::program::{self, Language, Launch, Line, Program};
+use crate::adapters::program::{self, End, How, Language, Launch, Line, Program};
 use crate::providers::ProviderError;
 
 /// As long as Paseo waits. A new conversation starts its tool servers first, which can take long.
@@ -54,7 +54,8 @@ impl Server {
         let language = Language {
             name: "Codex app-server",
             read,
-            ended: |end| Incoming::Ended(end.to_string()),
+            ended: |end| Incoming::Ended(told(&end)),
+            lost: |end| Refusal::Lost(told(end)),
         };
         let Some((program, incoming)) = Program::start(command, language)? else {
             return Ok(None);
@@ -121,10 +122,25 @@ impl From<Refusal> for ProviderError {
     fn from(refusal: Refusal) -> Self {
         Self(match refusal {
             Refusal::Refused { message, .. } => message,
-            Refusal::Ended => "The Codex server ended".into(),
+            Refusal::Ended => "Codex app-server client is closed".into(),
+            Refusal::Lost(why) => why,
             Refusal::TimedOut => "Codex did not answer in time".into(),
         })
     }
+}
+
+/// How the server ended, in Paseo's words.
+fn told(end: &End) -> String {
+    let how = match (&end.how, end.how.signal_name()) {
+        (How::Code(0), _) => String::new(),
+        (How::Code(code), _) => format!(" with code {code} and signal null"),
+        (_, signal) => {
+            let signal = signal.as_deref().unwrap_or("null");
+            format!(" with code null and signal {signal}")
+        }
+    };
+    let told = format!("Codex app-server exited{how}\n{}", end.words);
+    told.trim().to_owned()
 }
 
 fn read(mut message: Value) -> Line<Incoming> {
@@ -147,5 +163,30 @@ fn read(mut message: Value) -> Line<Incoming> {
                 None => Line::Unknown,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_end_is_told_as_paseo_tells_it() {
+        let told = |how, words: &str| {
+            told(&End {
+                name: "Codex app-server",
+                how,
+                words: words.into(),
+            })
+        };
+        assert_eq!(told(How::Code(0), ""), "Codex app-server exited");
+        assert_eq!(
+            told(How::Code(3), "bad config\nsecond line"),
+            "Codex app-server exited with code 3 and signal null\nbad config\nsecond line"
+        );
+        assert_eq!(
+            told(How::Signal(9), ""),
+            "Codex app-server exited with code null and signal SIGKILL"
+        );
     }
 }

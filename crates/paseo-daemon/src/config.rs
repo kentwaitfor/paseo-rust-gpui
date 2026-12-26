@@ -9,6 +9,7 @@ mod providers;
 mod proxies;
 mod relay;
 mod reload;
+mod removed;
 mod settings;
 mod shape;
 
@@ -139,6 +140,9 @@ impl Config {
         } = Resolved::read(file, &saved, &variable)?;
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
+        for warning in removed::warnings(&saved, &variable) {
+            tracing::warn!("{warning}");
+        }
         Ok(Self {
             settings,
             user_home,

@@ -95,6 +95,8 @@ const watchTimers = {
   ],
 };
 
+let isOver = false;
+
 /** Posts one message to the daemon's tools, and resolves with the messages that come back. A tool may take long. */
 const post = ({ url, headers }, message) =>
   new Promise((resolve, reject) => {
@@ -154,6 +156,7 @@ async function passOn() {
   } catch (reason) {
     error = describe(reason);
   }
+  isOver = true;
   send({ event: "finished", error, words });
 }
 
@@ -224,7 +227,15 @@ const commands = {
     }
     return conversation.interrupt();
   },
-  stop_task: ({ task }) => conversation.stopTask(task),
+  async stop_task({ task }) {
+    try {
+      await conversation.stopTask(task);
+    } catch (error) {
+      // If Claude Code ended, the daemon hears that the work is over from "finished", which comes at the same moment.
+      await new Promise(setImmediate);
+      if (!isOver) throw error;
+    }
+  },
   rewind_files: ({ message }) => conversation.rewindFiles(message, { dryRun: false }),
   commands: () => conversation.supportedCommands(),
   set_mode: ({ mode }) => conversation.setPermissionMode(mode),

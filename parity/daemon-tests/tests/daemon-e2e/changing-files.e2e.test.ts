@@ -178,3 +178,47 @@ test("a file is downloaded once, under its own name", async () => {
   rmSync(at("été (1).txt"));
   expect((await get(gone.token)).status).toBe(404);
 });
+
+test("an error names the part of a folder that cannot be deleted", async () => {
+  const names = () => readdirSync(at("in"), { recursive: true }).sort();
+  const remove = async (locked: string, mode: number) => {
+    chmodSync(at(locked), mode);
+    const answer = await ctx.client.deleteFileEntry({ cwd, path: "in" });
+    chmodSync(at(locked), 0o755);
+    return answer.error;
+  };
+  mkdirSync(at("in/deep"), { recursive: true });
+  mkdirSync(at("in/other"));
+  for (const name of ["in/deep/file", "in/other/file", "in/plain"]) writeFileSync(at(name), "");
+  const all = names();
+
+  expect(await remove(".", 0o555)).toBe(`EACCES: permission denied, rmdir '${at("in")}'`);
+  expect(names()).toEqual(all);
+  // The rest is deleted all the same.
+  expect(await remove("in/deep", 0o555)).toBe(`EACCES: permission denied, unlink '${at("in/deep/file")}'`);
+  expect(names()).toEqual(["deep", "deep/file"]);
+  expect(await remove("in/deep", 0o000)).toBe(`EACCES: permission denied, scandir '${at("in/deep")}'`);
+  expect(await remove("in", 0o555)).toBe(`EACCES: permission denied, rmdir '${at("in/deep")}'`);
+  expect(names()).toEqual(["deep", "deep/file"]);
+  expect(await ctx.client.deleteFileEntry({ cwd, path: "in" })).toMatchObject({ error: null });
+  expect(readdirSync(cwd)).toEqual([]);
+});
+
+test("a name with a zero byte is refused in the words of Node.js", async () => {
+  writeFileSync(at("a.txt"), "");
+  const refused = (shown: string) =>
+    `The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received ${shown}`;
+  for (const kind of ["file", "directory"] as const) {
+    const answer = await ctx.client.createFileEntry({ cwd, parentPath: ".", name: "x\0'y", kind });
+    expect(answer.error).toBe(refused(`"${cwd}/x\\x00'y"`));
+  }
+  const renamed = await ctx.client.renameFileEntry({ cwd, path: "a.txt", name: "b\0" });
+  expect(renamed.error).toBe(refused(`'${cwd}/b\\x00'`));
+  for (const answer of [
+    await ctx.client.deleteFileEntry({ cwd, path: "c\0" }),
+    await ctx.client.duplicateFileEntry({ cwd, path: "c\0" }),
+  ]) {
+    expect(answer.error).toBe(refused(`'${cwd}/c\\x00'`));
+  }
+  expect(readdirSync(cwd)).toEqual(["a.txt"]);
+});
