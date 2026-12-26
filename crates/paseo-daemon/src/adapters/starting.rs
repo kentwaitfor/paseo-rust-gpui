@@ -3,6 +3,9 @@
 //! macOS cannot open a pipe that programs do not inherit in one step. A program that another thread starts at that
 //! moment gets the pipe too, and then it stays open until that program ends. So whoever reads what `git` or `ps`
 //! prints could wait for an agent. Paseo starts all its programs in one thread.
+//!
+//! The process that has the terminals does not need this: it opens one terminal after the other, and starts nothing
+//! else meanwhile.
 
 use std::io;
 use std::process::{Output, Stdio};
@@ -43,7 +46,9 @@ pub fn output_of(
     async { child?.wait_with_output().await }
 }
 
-fn alone<T>(start: impl FnOnce() -> T) -> T {
+/// Does something while no program starts. Whatever opens a pipe or a socket that must not stay open in another
+/// program needs it.
+pub fn alone<T>(start: impl FnOnce() -> T) -> T {
     static STARTING: Mutex<()> = Mutex::new(());
     // Linux can do it in one step.
     let _alone =
