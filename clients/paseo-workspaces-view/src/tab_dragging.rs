@@ -54,13 +54,13 @@ impl PanesView {
     /// The mouse went down on a tab.
     pub(crate) fn hold_tab(&mut self, tab: &Tab, pressed: Point<Pixels>) {
         let places = self.places.borrow();
-        let all = places.rows.values().flatten();
-        let own = all.filter(|(subject, _)| *subject == tab.subject);
+        let mut all = places.rows.values().flatten();
+        let own = all.find(|(subject, _)| *subject == tab.subject);
         let from = own.map(|(_, spot)| Bounds {
             origin: point(px(spot.left as f32), px(spot.top as f32)),
             size: gpui::size(px(spot.width as f32), px(spot.height as f32)),
         });
-        self.held = from.last().map(|from| TabGrab {
+        self.held = from.map(|from| TabGrab {
             tab: tab.clone(),
             from,
             pressed,
