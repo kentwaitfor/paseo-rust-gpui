@@ -141,7 +141,10 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             mode_id: (!session.mode_left_out).then(|| session.mode.clone()),
             extra: (!session.facts.is_empty()).then(|| session.facts.clone().into_iter().collect()),
         }),
-        usage_scope_key: session.usage_scope.clone(),
+        usage_scope_key: session.usage_scope.as_ref().map(|scope| {
+            let model = agent.config.model.as_ref().or(session.model.as_ref());
+            format!("{scope}:{}", model.map_or("", String::as_str))
+        }),
         last_usage: agent.usage.map(usage),
         session_metrics: (!agent.metrics.is_empty()).then(|| metrics(&agent.metrics)),
         last_error: agent.last_error.clone(),

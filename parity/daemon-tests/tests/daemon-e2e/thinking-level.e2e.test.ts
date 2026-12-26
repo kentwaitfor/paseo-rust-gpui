@@ -77,3 +77,12 @@ test("an agent that has not worked yet keeps its model and level over a restart"
   context = await start();
   expect({ levels: await read(), runtime: await runtime() }).toEqual(before);
 }, 30_000);
+
+test("the key for the usage follows the model", async () => {
+  const { client } = context;
+  const usage = async () => (await client.fetchAgent({ agentId: agent }))?.agent.usageScopeKey?.split(":");
+  const [key, first] = (await usage()) ?? [];
+  expect(first).not.toBe("unknown");
+  await client.setAgentModel(agent, "unknown");
+  expect(await usage()).toEqual([key, "unknown"]);
+}, 30_000);

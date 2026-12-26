@@ -21,6 +21,23 @@ pub struct Mode {
     pub sign: ModeSign,
     /// The agent does everything without asking.
     pub is_unattended: bool,
+    /// The agent changes nothing in it.
+    pub only_plans: bool,
+}
+
+impl Mode {
+    /// `listed` is what the provider says of it, if it lists it.
+    fn new(mode: &AgentMode, listed: Option<&AgentMode>) -> Self {
+        let is_plan = mode.id == "plan" || mode.id.ends_with("#plan");
+        Self {
+            id: mode.id.clone(),
+            label: mode_label(&mode.id, Some(&mode.label)),
+            description: mode.description.clone(),
+            sign: ModeSign::of(listed),
+            is_unattended: is_unattended(mode, listed),
+            only_plans: is_plan || mode.color_tier.as_deref() == Some("planning"),
+        }
+    }
 }
 
 /// The icon of a mode.
@@ -79,14 +96,8 @@ fn name(
 /// All modes of a provider.
 fn modes_of(provider: Option<&ProviderSnapshotEntry>) -> Vec<Mode> {
     let modes = provider.and_then(|provider| provider.modes.as_ref());
-    let modes = modes.into_iter().flatten().map(|mode| Mode {
-        id: mode.id.clone(),
-        label: mode_label(&mode.id, Some(&mode.label)),
-        description: mode.description.clone(),
-        sign: ModeSign::of(Some(mode)),
-        is_unattended: is_unattended(mode, None),
-    });
-    modes.collect()
+    let modes = modes.into_iter().flatten();
+    modes.map(|mode| Mode::new(mode, Some(mode))).collect()
 }
 
 /// What is chosen for an agent that is not there yet. Empty where nothing is.
@@ -99,6 +110,10 @@ pub(crate) struct Drafted<'a> {
     pub thinking: &'a str,
     pub mode: &'a str,
     pub options: &'a Available,
+}
+
+fn usual_mode_of(provider: Option<&ProviderSnapshotEntry>) -> Option<String> {
+    provider?.default_mode_id.clone()?
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -114,6 +129,8 @@ pub struct Controls {
     pub modes: Vec<Mode>,
     /// The mode that the agent says it is in.
     pub mode: Option<String>,
+    /// The mode that the provider starts agents in.
+    pub usual_mode: Option<String>,
     pub options: Vec<Shape>,
 }
 
@@ -130,14 +147,8 @@ impl Controls {
         let offer = if can_switch { Offer::all } else { Offer::own };
         let listed = provider.and_then(|provider| provider.modes.as_ref());
         let modes = agent.available_modes.iter().map(|mode| {
-            let listed = listed.into_iter().flatten().find(|one| one.id == mode.id);
-            Mode {
-                id: mode.id.clone(),
-                label: mode_label(&mode.id, Some(&mode.label)),
-                description: mode.description.clone(),
-                sign: ModeSign::of(listed),
-                is_unattended: is_unattended(mode, listed),
-            }
+            let mut listed = listed.into_iter().flatten();
+            Mode::new(mode, listed.find(|one| one.id == mode.id))
         });
         Self {
             has_provider: true,
@@ -146,6 +157,7 @@ impl Controls {
             chosen,
             modes: modes.collect(),
             mode: agent.current_mode_id.clone(),
+            usual_mode: usual_mode_of(provider),
             options: options(agent),
         }
     }
@@ -163,6 +175,7 @@ impl Controls {
             chosen,
             modes: modes_of(provider),
             mode: mode.or(provider.and_then(usual_mode)).map(Into::into),
+            usual_mode: usual_mode_of(provider),
             options: shapes(&options.controls, |key| options.options.get(key)),
         }
     }
@@ -179,6 +192,7 @@ impl Controls {
             chosen,
             modes: modes_of(provider),
             mode: text(draft.mode),
+            usual_mode: usual_mode_of(provider),
             options: shapes(&draft.options.controls, |key| {
                 draft.options.options.get(key)
             }),
@@ -190,6 +204,15 @@ impl Controls {
         let chosen = self.mode.as_ref();
         let chosen = self.modes.iter().find(|mode| Some(&mode.id) == chosen);
         chosen.or_else(|| self.modes.first())
+    }
+
+    /// The mode that only plans, and the one to go on with after it. `None` without one of them.
+    pub fn plan_mode(&self) -> Option<(&Mode, &Mode)> {
+        let plan = self.modes.iter().find(|mode| mode.only_plans)?;
+        let mut others = self.modes.iter().filter(|mode| !mode.only_plans);
+        let first = others.clone().next();
+        let usual = others.find(|mode| self.usual_mode.as_ref() == Some(&mode.id));
+        Some((plan, usual.or(first)?))
     }
 
     pub fn parts(&self) -> Parts {

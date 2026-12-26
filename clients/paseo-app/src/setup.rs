@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, SharedString, Task, WeakEntity, Window};
+use gpui::{AnyView, App, Context, Entity, SharedString, Task, WeakEntity, Window};
 use paseo_client::daemon_config::unchanged;
 use paseo_client::directory::Progress;
 use paseo_network::Client;
@@ -37,6 +37,7 @@ impl Guide {
     pub(crate) fn new(
         shell: &Entity<Shell>,
         choices: Entity<Choices>,
+        providers: AnyView,
         storage: Rc<dyn Storage>,
         window: &mut Window,
         cx: &mut App,
@@ -44,7 +45,7 @@ impl Guide {
         let record = storage.read(RECORD).and_then(|text| Record::read(&text));
         // As in Paseo, a phone app is set up from a computer.
         let is_done = cfg!(target_os = "ios") || record.is_some();
-        let setup = cx.new(|_| FirstSetup::new(is_done, choices));
+        let setup = cx.new(|_| FirstSetup::new(is_done, choices, providers));
         let shell = shell.downgrade();
         cx.new(|cx| {
             cx.subscribe_in(&setup, window, Self::hear).detach();

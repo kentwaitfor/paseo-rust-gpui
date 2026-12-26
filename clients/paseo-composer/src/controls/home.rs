@@ -352,6 +352,7 @@ mod tests {
 
     fn modes(count: usize) -> Vec<Mode> {
         let mode = |at: usize| Mode {
+            only_plans: false,
             id: at.to_string(),
             label: at.to_string(),
             description: None,

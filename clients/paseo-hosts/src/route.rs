@@ -12,6 +12,7 @@ pub enum Route {
     Tailscale,
     Direct,
     Relay,
+    Ssh,
     /// To the daemon on this machine, past every network.
     Socket,
 }
@@ -23,6 +24,7 @@ impl Route {
             Connection::Tcp(direct) => &direct.endpoint,
             Connection::Socket(_) => return Self::Socket,
             Connection::Relay(_) => return Self::Relay,
+            Connection::Ssh(_) => return Self::Ssh,
         };
         if is_local && is_loopback(endpoint) {
             Self::Loopback
@@ -40,6 +42,7 @@ impl Route {
             Self::Tailscale => "Tailscale",
             Self::Direct => "Direct",
             Self::Relay => "Relay",
+            Self::Ssh => "SSH",
             Self::Socket => "Local socket",
         }
     }
@@ -48,7 +51,7 @@ impl Route {
     pub fn in_short(self, connection: &Connection) -> String {
         match self {
             Self::Loopback | Self::Socket => "Local".into(),
-            Self::Tailscale | Self::Direct | Self::Relay => {
+            Self::Tailscale | Self::Direct | Self::Relay | Self::Ssh => {
                 format!("{} · {}", self.title(), place(connection))
             }
         }
@@ -60,6 +63,7 @@ pub fn place(connection: &Connection) -> String {
     match connection {
         Connection::Tcp(direct) => address(&direct.endpoint),
         Connection::Relay(relayed) => address(&relayed.endpoint),
+        Connection::Ssh(way) => way.host.as_str().to_owned(),
         // The folders before the last one are the same for every socket of a person.
         Connection::Socket(path) => {
             let path = path.as_str();
@@ -163,6 +167,13 @@ mod tests {
         );
         assert_eq!(place(&socket), "…/paseo-501/owner-a1b2.sock");
         assert_eq!(place(&at("/run/x.sock")), "/run/x.sock");
+    }
+
+    #[test]
+    fn ssh_shows_only_the_machine() {
+        let way: crate::RemoteSsh = "ssh://me@box:22?daemonPort=1".parse().unwrap();
+        let way = Connection::Ssh(way);
+        assert_eq!(Route::of(&way, true).in_short(&way), "SSH · me@box");
     }
 
     #[test]

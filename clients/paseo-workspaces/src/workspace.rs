@@ -51,6 +51,8 @@ pub struct Workspace {
     pub is_archiving: bool,
     pub(crate) can: Abilities,
     pub(crate) is_background: bool,
+    /// Since when the daemon has it in its state, whatever its agents do.
+    pub(crate) entered: Option<Time>,
     pub(crate) created: Option<Time>,
     pub(crate) last_prompt: Option<Time>,
     /// As the daemon writes it.
@@ -201,6 +203,7 @@ impl Workspace {
             is_archiving: flat(&said.archiving_at).is_some() || host.archiving.contains(&said.id),
             can: host.can,
             is_background: said.background == Some(true),
+            entered: time(flat(&said.status_entered_at).as_deref()),
             created: time(said.created_at.as_deref()),
             last_prompt: time(flat(&said.last_user_message_at).as_deref()),
             pinned: flat(&said.pinned_at).filter(|time| !time.is_empty()),

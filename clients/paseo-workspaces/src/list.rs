@@ -107,6 +107,8 @@ pub struct Rows {
     pub leading: Option<Row>,
     pub shown: Vec<Row>,
     pub more: Option<More>,
+    /// All that keys can reach: none if it is closed, and otherwise also those that are hidden.
+    pub(crate) reached: Vec<Arc<Workspace>>,
 }
 
 /// "Show more", or "Show less" if it is open.
@@ -348,6 +350,7 @@ impl View<'_> {
                 ..Rows::default()
             };
         }
+        let reached = all.iter().map(|row| row.workspace.clone()).collect();
         let limit = match fold {
             Fold::Pinned => PINNED_LIMIT,
             _ => LIMIT,
@@ -368,6 +371,7 @@ impl View<'_> {
                 leading: None,
                 shown: all,
                 more,
+                reached,
             };
         }
         let leading = leading.map(|place| all[*place].clone());
@@ -377,6 +381,7 @@ impl View<'_> {
             leading,
             shown: shown.map(|(_, row)| row).collect(),
             more,
+            reached,
         }
     }
 

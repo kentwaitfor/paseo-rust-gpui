@@ -129,10 +129,30 @@ fn version() -> String {
     (4..8).map(part).collect::<Vec<_>>().join(".")
 }
 
+/// Has the system write down nothing of a program here that crashes.
+///
+/// Linux closes the connections of a program only after its memory was written down or given to a program that collects
+/// it. Until then nobody notices the crash, and that can take long. There may also be passwords in it.
+#[cfg(target_os = "linux")]
+fn leave_no_dumps() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let limit = Rlimit {
+        // Such a collecting program gets a dump also with 0. Only 1 means that it gets none.
+        current: Some(1),
+        ..getrlimit(Resource::Core)
+    };
+    if let Err(error) = setrlimit(Resource::Core, limit) {
+        eprintln!("A crash may be noticed late: {error}");
+    }
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some(sandbox::TRY) {
         exit(i32::from(!sandbox::attempt()));
     }
+    #[cfg(target_os = "linux")]
+    leave_no_dumps();
     // With one of these, the program that draws connects to the screen and gives up its sandbox for that.
     for screen in ["DISPLAY", "WAYLAND_DISPLAY"] {
         // SAFETY: there is only this thread yet.

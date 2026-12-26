@@ -10,6 +10,7 @@ use paseo_settings::host::{Change, HostSettings, RESUME_PROMPT, Resume, Runtime}
 use paseo_settings_view::{Host, HostPage, Page, Reach, Updates, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
+use paseo_ui::pointer::Pointer;
 use paseo_ui::question::{NO, YES};
 use paseo_ui::theme::Preference;
 use sample::{App, host, shell};
@@ -237,4 +238,27 @@ fn a_daemon_of_another_version_can_be_updated() {
     // It has the version of the app now, and the page still says so.
     person.with_host(host(true));
     assert!(person.has(&names::UPDATE_DONE));
+}
+
+#[test]
+fn a_finger_opens_what_explains_a_row() {
+    let mut person = Person::new();
+    let button = Name::of(names::RELEASE_ROW.as_str(), "info");
+    let tip = Name::of(button.as_str(), "tooltip");
+    person.driver.update(|_, cx| cx.set_global(Pointer::Finger));
+    // So low that the page has more than what can be seen.
+    person.driver.resize(size(px(1200.), px(480.)));
+    person.click(&button);
+    assert!(person.has(&tip));
+    person.click(&button);
+    assert!(person.has(&tip));
+    // It does not go with the page.
+    person.driver.scroll(&names::RELEASE_ROW, 40.);
+    person.driver.wait(Duration::from_millis(400));
+    assert!(!person.has(&tip));
+
+    person.click(&button);
+    assert!(person.has(&tip));
+    person.click(&names::RESUME_ROW);
+    assert!(!person.has(&tip));
 }

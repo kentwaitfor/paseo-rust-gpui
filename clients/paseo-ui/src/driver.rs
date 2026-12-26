@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::KeyDownEvent;
 use gpui::{
     App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
@@ -329,7 +328,7 @@ pub struct Heard {
     pub is_on: Option<bool>,
 }
 
-/// Something done with the mouse before a picture is taken.
+/// Something done before a picture is taken.
 #[derive(Debug, Clone, Copy)]
 pub enum Step {
     MoveTo(Point<Pixels>),
@@ -343,7 +342,7 @@ pub enum Step {
     RightClick(Point<Pixels>),
     /// Goes on by so much to the right and down.
     Scroll(Point<Pixels>, Point<Pixels>),
-    /// A key with its modifiers, such as `cmd-b`.
+    /// Keys that are pressed one after the other, written as in `p i n cmd-b`.
     Press(&'static str),
     Wait(Duration),
 }
@@ -359,12 +358,7 @@ impl Step {
             })
         };
         match self {
-            Self::Wait(_) => Vec::new(),
-            Self::Press(key) => vec![PlatformInput::KeyDown(KeyDownEvent {
-                keystroke: Keystroke::parse(key).expect("a key"),
-                is_held: false,
-                prefer_character_input: false,
-            })],
+            Self::Wait(_) | Self::Press(_) => Vec::new(),
             Self::MoveTo(position) => vec![moved(position, None)],
             Self::Click(position, count) => {
                 let clicks = (1..=count).flat_map(|click_count| {
@@ -468,6 +462,16 @@ pub fn picture_after<V: Render + 'static>(
         .expect("a window that is never shown");
     app.run_until_parked();
     for step in steps {
+        if let Step::Press(keys) = step {
+            for key in keys.split_whitespace() {
+                let key = Keystroke::parse(key).expect("a key");
+                app.update_window(window.into(), |_, window, cx| {
+                    window.dispatch_keystroke(key, cx);
+                })
+                .expect("the window is open");
+                app.run_until_parked();
+            }
+        }
         for event in step.events() {
             app.update_window(window.into(), |_, window, cx| {
                 window.dispatch_event(event, cx)

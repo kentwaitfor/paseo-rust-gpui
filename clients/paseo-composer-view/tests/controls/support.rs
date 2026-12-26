@@ -207,6 +207,7 @@ pub fn modes(count: usize) -> Vec<Mode> {
         description: None,
         sign: ModeSign::Check,
         is_unattended: at == 2,
+        only_plans: false,
     };
     (1..=count).map(mode).collect()
 }
@@ -238,6 +239,7 @@ pub fn controls() -> Controls {
         },
         modes: modes(3),
         mode: Some("m1".into()),
+        usual_mode: None,
         options: vec![
             Shape::Toggle(ToggleOption {
                 key: "fast".into(),

@@ -11,7 +11,7 @@ const DAY: i64 = 24 * HOUR;
 
 /// Such as "now", "5m", "2h", "3d", and "Jan 15" after a week. With it comes when it changes, but
 /// not for a date, which stays.
-pub(crate) fn ago(time: Time, now: &Zoned) -> (String, Option<Time>) {
+pub fn ago(time: Time, now: &Zoned) -> (String, Option<Time>) {
     let past = now.timestamp().as_millisecond() - time.0;
     if past < MINUTE {
         return ("now".into(), Some(Time(time.0 + MINUTE)));
@@ -48,7 +48,8 @@ pub(crate) fn in_words(ago: String) -> String {
     }
 }
 
-pub(crate) fn until(time: Time, now: &Zoned) -> Duration {
+/// How long from now.
+pub fn until(time: Time, now: &Zoned) -> Duration {
     let rest = time.0 - now.timestamp().as_millisecond();
     Duration::from_millis(rest.try_into().unwrap_or(0))
 }

@@ -203,7 +203,7 @@ pub struct Session {
     pub settled: Map<String, Value>,
     /// Facts that only this provider has.
     pub facts: Map<String, Value>,
-    /// Names whose account the usage counts against.
+    /// Names whose account the usage counts against, together with the model.
     pub usage_scope: Option<String>,
     /// The provider's own name for the conversation, if it is not `id`.
     pub native_handle: Option<Value>,
@@ -537,7 +537,7 @@ impl Agent {
         }
     }
 
-    /// Starts a turn for a message from the user, who has then seen the last result.
+    /// Starts a turn for a message. The user has then seen the last result.
     pub fn start(&mut self, turn: String, now: &str) -> Result<(), Busy> {
         let free = self.next_turn || matches!(self.status, Status::Idle | Status::Error);
         if self.turn.is_some() || !free {
@@ -551,17 +551,19 @@ impl Agent {
         self.status = Status::Running;
         self.last_error = None;
         self.attention = None;
-        self.last_user_message_at = Some(now.into());
         self.updated_at = now.into();
         Ok(())
     }
 
+    /// Notes a message of the user. Those of schedules, other agents and the daemon are none.
+    pub fn heard_user(&mut self, now: &str) {
+        self.last_user_message_at = Some(now.into());
+    }
+
     /// Starts a turn that the provider began by itself, such as after a background command ended.
     pub fn start_unasked(&mut self, turn: String, now: &str) -> Result<(), Busy> {
-        let asked = self.last_user_message_at.clone();
         let unread = self.attention.clone();
         self.start(turn, now)?;
-        self.last_user_message_at = asked;
         // Nobody has looked at the agent since.
         self.attention = unread.filter(|attention| attention.reason != Reason::Error);
         Ok(())

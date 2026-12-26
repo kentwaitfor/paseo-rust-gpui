@@ -469,7 +469,7 @@ fn workspace_id(agent: &Agent) -> Option<&str> {
 }
 
 /// The original starts agents with a name that says nothing.
-pub(crate) fn own_title(title: &str) -> Option<String> {
+pub fn own_title(title: &str) -> Option<String> {
     let title = title.trim();
     let says_nothing = title.is_empty() || title.to_lowercase() == "new agent";
     (!says_nothing).then(|| title.into())

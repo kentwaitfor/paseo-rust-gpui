@@ -99,7 +99,7 @@ impl GitButton {
         let item = Item::new(names::git_item(action), offer.label.clone(), action);
         let (icon, color) = drawing(action, &self.actions.forge);
         let item = match color {
-            Some(color) => item.colored_icon(icon, icon::MD, color),
+            Some(color) => item.colored_icon(icon, icon::MD, Color::hex(color)),
             None => item.icon(icon),
         }
         .disabled(offer.is_disabled);
@@ -162,7 +162,7 @@ impl GitButton {
                     true => content.gap_2(),
                     false => content.gap_1(),
                 })
-                .child(icon.text_color(color.unwrap_or(theme.colors.foreground_muted)))
+                .child(icon.text_color(color.map_or(theme.colors.foreground_muted, Color::hex)))
                 .child(
                     div()
                         .text_size(size)
@@ -273,8 +273,8 @@ fn part(name: Name, label: SharedString, theme: &Theme) -> Stateful<Div> {
         .active(move |part| part.bg(ground))
 }
 
-/// What stands for an action, and its color if it has one of its own.
-const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<Color>) {
+/// What stands for an action, and its color, such as `0x20744A`, if it has one of its own.
+pub const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<u32>) {
     let icon = match action {
         Action::Commit => Icon::GitCommit,
         Action::Pull => Icon::Download,
@@ -288,7 +288,7 @@ const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<Color>) {
         Action::MergeFromBase => Icon::RefreshCcw,
         Action::Archive => Icon::Archive,
     };
-    (icon, icon.own_color())
+    (icon, icon.own_hex())
 }
 
 /// The mark of a host.

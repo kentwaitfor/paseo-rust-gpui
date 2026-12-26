@@ -76,7 +76,7 @@ fn a_host_opens_its_page_and_leads_back() {
         assert!(!person.has(&names::DETAIL_TITLE), "it has its own title");
         person.click(&back);
         assert!(person.has(&names::HOSTS_CARD));
-        assert!(!person.app.has_left.get());
+        assert!(person.app.left.get().is_none());
     }
 }
 

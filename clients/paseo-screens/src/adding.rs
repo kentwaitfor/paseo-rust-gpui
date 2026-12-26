@@ -67,6 +67,7 @@ impl Screens {
             }
             // The app hears these.
             Asked::DirectConnection
+            | Asked::RemoteSsh
             | Asked::PairingLink
             | Asked::OpenSettings
             | Asked::AgentProfiles

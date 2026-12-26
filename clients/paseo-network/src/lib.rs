@@ -20,6 +20,8 @@ mod sessions;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
+#[cfg(not(target_family = "wasm"))]
+mod ssh;
 mod subagents;
 mod terminals;
 mod tunnel;
