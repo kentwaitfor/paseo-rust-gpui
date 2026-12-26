@@ -31,6 +31,13 @@ and its helpers only inside of an app bundle. Its signature is good for your own
 for its data off external disks: the system asks before a program may use one, and Chromium's helpers wait for the answer
 without end.
 
+## How pictures get to the app
+
+On Linux, the program writes each picture into memory that both sides see. A Mac has a way without the processor: a picture
+stays with the graphics chip as a surface. The app opens a port with `clients/paseo-browser-surfaces` and passes its name with
+`--surfaces-to`. The program sends a few surfaces through it for each page and draws into those that the app does not show.
+The app takes surfaces only from the program that it started. Without `--surfaces-to`, a Mac works like Linux.
+
 ## What it holds to
 
 - **The sandbox is always on.** Nothing switches it off. Where the system does not allow one, the program says so to the app

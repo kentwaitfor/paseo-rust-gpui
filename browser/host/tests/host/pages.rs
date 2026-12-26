@@ -2,6 +2,8 @@
 
 use paseo_browser_link::{PageAsk, PageId, PageTell, View};
 
+#[cfg(target_os = "macos")]
+use crate::program::path;
 use crate::program::{Program, VIEW, serve};
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -42,6 +44,19 @@ fn a_page_has_a_picture_an_address_and_a_title() {
             && picture.at(199, 299) == RED
             && picture.at(200, 0) == BLUE
     });
+}
+
+/// Without the name of a port, a Mac gives pictures as Linux does.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_can_give_files_too() {
+    let inbox = paseo_browser_surfaces::Inbox::open().unwrap();
+    let mut program = Program::start_plain(&path(), &[], inbox);
+    program.open(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
+    program.see(ONE, "both colors", |picture| {
+        picture.at(199, 299) == RED && picture.at(200, 0) == BLUE
+    });
+    program.of(ONE, PageAsk::Close);
 }
 
 #[test]
