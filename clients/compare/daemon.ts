@@ -5,8 +5,8 @@
 //
 // PASEO_CORS_ORIGINS names a page that may connect from a browser.
 //
-// Its providers "echo" and "patient" are stand-ins that say what they are told, and Paseo's own test
-// providers stay. The real ones are off, or a question for the providers would start their programs, and
+// Its providers "echo" and "patient" are stand-ins that say what they are told, "importing" is one with a
+// made-up session, and Paseo's own test providers stay. The real ones are off, or a question for the providers would start their programs, and
 // nobody's account may be used.
 //
 // On a Mac, it runs in the sandbox of the daemon tests, and not at all without it.
@@ -33,7 +33,14 @@ const standIn = path.join(import.meta.dirname, "../../parity/daemon-tests/stand-
 const echo = { extends: "acp", label: "Echo", command: [process.execPath, standIn, path.join(home, "echo-pids")] };
 const agent = path.join(import.meta.dirname, "patient-agent.cjs");
 const patient = { extends: "acp", label: "Patient", command: [process.execPath, agent] };
-const providers = { ...PROVIDERS_OFF, echo, patient };
+const importing = {
+  extends: "acp",
+  label: "Importing",
+  command: [process.execPath, path.join(import.meta.dirname, "importing-agent.cjs"), path.join(home, "sessions.json")],
+};
+const session = { sessionId: "one", cwd: home, title: "Sort", updatedAt: "2026-01-01T00:00:00.000Z", prompts: ["Sort it", "Again"] };
+await writeFile(path.join(home, "sessions.json"), JSON.stringify([session]));
+const providers = { ...PROVIDERS_OFF, echo, patient, importing };
 await mkdir(path.join(home, ".paseo"));
 await writeFile(path.join(home, ".paseo/config.json"), JSON.stringify({ version: 1, agents: { providers } }));
 const password = process.argv[2];

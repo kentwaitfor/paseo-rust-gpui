@@ -117,6 +117,12 @@ impl LockFile {
         })
     }
 
+    /// The process of the daemon that uses a data folder now. Changes nothing there.
+    pub fn user_of(home: &Path) -> Result<Option<i32>, LockError> {
+        let owner = read(&home.join("paseo.pid"))?;
+        Ok(owner.filter(Owner::is_running).map(|owner| owner.pid))
+    }
+
     /// Says where the daemon listens. `None` while it does not.
     pub fn publish(&self, endpoints: Option<&Endpoints>) -> Result<(), LockError> {
         self.check()?;

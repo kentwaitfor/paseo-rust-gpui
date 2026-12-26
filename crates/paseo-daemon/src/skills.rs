@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use paseo_core::skills::{Selection, Status};
+use paseo_core::skills::{Selection, State, Status};
 use tokio::runtime::Handle;
 use tokio::sync::Mutex;
 
@@ -62,6 +62,19 @@ impl Skills {
     pub async fn repair(&self, settings: &Arc<Settings>) -> Result<Snapshot, NotDone> {
         let write = |folders: &SkillFolders, selection: &Selection| {
             folders.write(&folders.status(selection)?.steps)
+        };
+        self.converge(settings, write).await
+    }
+
+    /// The same, unless no skill is installed: a daemon that starts must not be the first to
+    /// install one.
+    pub async fn repair_installed(&self, settings: &Arc<Settings>) -> Result<Snapshot, NotDone> {
+        let write = |folders: &SkillFolders, selection: &Selection| {
+            let status = folders.status(selection)?;
+            match status.state {
+                State::Drift => folders.write(&status.steps),
+                State::NotInstalled | State::UpToDate => Ok(()),
+            }
         };
         self.converge(settings, write).await
     }

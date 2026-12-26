@@ -25,10 +25,11 @@ use paseo_protocol::{
     TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
-use paseo_workspaces::{Abilities as WorkspaceAbilities, adding};
+use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 
 use crate::adding::AddsProjects;
 use crate::changing::ChangesWorkspaces;
+use crate::importing::ImportsSessions;
 use crate::removing::RemovesProjects;
 use crate::workspace_archives::ArchivesWorkspaces;
 
@@ -87,6 +88,7 @@ pub trait Daemon:
     + ArchivesWorkspaces
     + BackgroundWork
     + ChangesWorkspaces
+    + ImportsSessions
     + RemovesProjects
     + Workspaces
 {
@@ -266,6 +268,8 @@ pub struct Told {
     pub terminals: Abilities,
     /// What it can do for new projects.
     pub projects: adding::Abilities,
+    /// And with the sessions of its providers.
+    pub sessions: importing::Abilities,
     pub workspaces: WorkspaceAbilities,
     pub directory: directory::Shown,
 }

@@ -7,6 +7,7 @@ pub mod naming;
 mod older;
 mod remote;
 pub mod setup;
+mod taking;
 pub mod watching;
 mod worktrees;
 
@@ -20,6 +21,7 @@ use crate::git::Source;
 
 pub use older::Resident;
 pub use remote::project_key;
+pub use taking::Taken;
 pub use worktrees::NewWorktree;
 
 /// What Git says about a folder.

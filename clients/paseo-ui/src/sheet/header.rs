@@ -1,21 +1,61 @@
 //! What Paseo has at the top of most sheets and dialogs.
 
 use gpui::prelude::*;
-use gpui::{App, Div, FontWeight, Pixels, SharedString, Window, div, px};
+use gpui::{AnyElement, App, Div, Entity, FontWeight, Pixels, SharedString, Window, div, px};
 
-use crate::button::{Place, icon_button};
+use crate::button::{Place, button_around, icon_button};
 use crate::color::Color;
 use crate::control::{Control, Press, Tooltip};
 use crate::floating::Side;
 use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
+use crate::loader::spinner_of;
 use crate::logo::logo;
 use crate::names::{self, Name, Named};
+use crate::pointer::sizing;
+use crate::text_field::TextField;
 use crate::theme::{ActiveTheme, Theme, icon};
 
-/// The title, with the button that closes the sheet, and the one that goes `back` to what was in it
-/// before. There can be more below it.
+/// A button beside the one that closes a sheet.
+pub struct Action {
+    pub name: Name,
+    pub icon: Icon,
+    pub label: &'static str,
+    /// Something turns in it, and a press does nothing.
+    pub is_running: bool,
+    pub press: Press,
+}
+
+impl Action {
+    pub fn draw(self, sizing: Sizing, cx: &App) -> Control {
+        let theme = cx.theme();
+        let muted = theme.colors.foreground_muted;
+        let Self {
+            name,
+            icon,
+            label,
+            is_running,
+            press,
+        } = self;
+        let place = Place::Sheet;
+        let button = if is_running {
+            let ring = spinner_of(
+                Name::of(name.as_str(), "spinner"),
+                place.glyph(sizing),
+                muted,
+            );
+            button_around((name, label), ring, place, sizing, theme).disabled(true)
+        } else {
+            icon_button((name, label), icon, muted, place, sizing, theme)
+        };
+        button
+            .tooltip(Tooltip::new(label, Side::Bottom))
+            .on_click(press)
+    }
+}
+
+/// The title, with the button that closes the sheet. There can be more below it.
 pub(crate) fn header(
     title: SharedString,
     back: Option<Press>,
@@ -31,7 +71,46 @@ pub(crate) fn header(
     heading(words, back, (names::SHEET_CLOSE, close), sizing, window, cx)
 }
 
-/// What a header says.
+/// A field to search in, below the title.
+pub(crate) fn search_row(field: Entity<TextField>, window: &Window, cx: &App) -> Div {
+    let above = px(8.);
+    let row = search_field(field, icon::MD, above, window, cx);
+    // GPUI rounds the line of the field to whole points.
+    let height = lines(window).0 + above * 2.;
+    div().px_6().pb_3().child(row.h(height))
+}
+
+/// The icon and the text of a search.
+pub(crate) fn search_field(
+    field: Entity<TextField>,
+    glyph: Pixels,
+    above: Pixels,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            Icon::Search
+                .draw(glyph, sizing(window, cx))
+                .text_color(theme.colors.foreground_muted),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .py(above)
+                .text_size(theme.font_sizes.base)
+                .line_height(lines(window).0)
+                .text_color(theme.colors.foreground)
+                .child(field),
+        )
+}
+
+/// What a header says and has.
 #[derive(Default)]
 pub(super) struct Heading {
     /// Before the title.
@@ -40,7 +119,7 @@ pub(super) struct Heading {
     pub(super) has_logo: bool,
     pub(super) title: SharedString,
     /// Below the title.
-    pub(super) subtitle: Option<SharedString>,
+    pub(super) subtitle: Option<AnyElement>,
     /// Before the button that closes the sheet.
     pub(super) actions: Vec<Control>,
 }
@@ -56,6 +135,19 @@ pub(super) fn close_button((name, close): (Name, Press), sizing: Sizing, theme: 
     icon_button(named, Icon::X, muted, Place::Sheet, sizing, theme)
         .tooltip(Tooltip::new("Close", Side::Bottom))
         .on_click(close)
+}
+
+/// A line of text below the title.
+pub fn subtitle(text: impl Into<SharedString>, window: &Window, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    div()
+        .named(names::SHEET_SUBTITLE)
+        .truncate()
+        .text_size(theme.font_sizes.sm)
+        .line_height(lines(window).1)
+        .text_color(theme.colors.foreground_muted)
+        .child(text.into())
+        .into_any_element()
 }
 
 pub(super) fn heading(
@@ -90,17 +182,6 @@ pub(super) fn heading(
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.foreground)
         .child(title);
-    let small = theme.font_sizes.sm;
-    let has_subtitle = subtitle.is_some();
-    let subtitle = subtitle.map(|subtitle| {
-        div()
-            .named(names::SHEET_SUBTITLE)
-            .truncate()
-            .text_size(small)
-            .line_height(lines(window).1)
-            .text_color(muted)
-            .child(subtitle)
-    });
     let title = div()
         .flex_1()
         .min_w_0()
@@ -109,12 +190,19 @@ pub(super) fn heading(
         .gap_1()
         .child(title)
         .children(subtitle);
+    let buttons = div()
+        .flex_none()
+        .my(hang)
+        .mr(hang)
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(actions)
+        .child(close);
     let row = div()
-        .map(|row| match has_subtitle {
-            true => row.py_4(),
-            false => row.h(px(64.)),
-        })
+        .min_h(px(64.))
         .px_6()
+        .py_4()
         .flex()
         .items_center()
         .gap_2()
@@ -122,17 +210,7 @@ pub(super) fn heading(
         .children(has_logo.then(|| logo(px(20.), theme)))
         .children(back)
         .child(title)
-        .child(
-            div()
-                .flex_none()
-                .my(hang)
-                .mr(hang)
-                .flex()
-                .items_center()
-                .gap_2()
-                .children(actions)
-                .child(close),
-        );
+        .child(buttons);
     div()
         .flex_none()
         .border_b_1()

@@ -43,6 +43,7 @@ use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::importing::Sessions;
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
@@ -124,6 +125,7 @@ pub struct Screens {
     pub(crate) undo: Option<Undo>,
     pub(crate) attention: Attention,
     pub(crate) projects: Projects,
+    pub(crate) sessions: Sessions,
     /// The daemon was asked to pin these, or not to.
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
@@ -239,6 +241,7 @@ impl Screens {
                 undo: None,
                 attention: Attention::default(),
                 projects: Projects::default(),
+                sessions: Sessions::default(),
                 pinning: BTreeSet::new(),
                 archives: Archives::default(),
                 removals: Removals::new(),
@@ -289,6 +292,7 @@ impl Screens {
         let workspaces = &self.told.directory.workspaces;
         let awaited = self.awaited.take();
         self.awaited = awaited.filter(|key| workspaces.get(&key.id).is_none());
+        self.follow_import(window, cx);
         if self.is_gone() || self.needs_page() {
             self.replace_workspace(window, cx);
         } else {
@@ -407,6 +411,7 @@ impl Screens {
 
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_arrival(cx);
         self.remember_project();
         self.show_page(window, cx);
         self.make_terminal(window, cx);
@@ -819,7 +824,10 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::Open(key) => self.go_to(key.clone(), cx),
+            ListEvent::Open(key) => {
+                self.await_no_agent();
+                self.go_to(key.clone(), cx);
+            }
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
@@ -830,11 +838,13 @@ impl Screens {
             }
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             ListEvent::NewWorkspace(project) => {
+                self.await_no_agent();
                 self.new_workspace_in(project.as_ref(), window, cx);
                 return;
             }
-            // These have no screens yet.
-            ListEvent::ImportSession | ListEvent::ClearFilters => return,
+            ListEvent::ImportSession => self.ask_for_session(None, window, cx),
+            // This has no screen yet.
+            ListEvent::ClearFilters => return,
         }
         self.show(window, cx);
     }
@@ -849,6 +859,7 @@ impl Screens {
     ) {
         match event {
             TabsEvent::Select(tab) => {
+                self.await_no_agent();
                 self.attention.look_back();
                 if let Some(tabs) = self.open_tabs() {
                     tabs.select(tab);

@@ -3,13 +3,15 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, EventEmitter, Pixels, SharedString, Subscription, Window, div, px};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, Pixels, SharedString, Subscription, Window, div, px,
+};
 use paseo_settings::host::Change;
 use paseo_ui::card::line;
 use paseo_ui::form::{State, area, lines_of};
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
-use paseo_ui::sheet::{Done, Filling};
+use paseo_ui::sheet::{Done, Filling, subtitle};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::text_field::{TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
@@ -101,8 +103,8 @@ impl Filling for InstructionsSheet {
         "Instructions".into()
     }
 
-    fn subtitle(&self) -> Option<SharedString> {
-        Some(ABOUT.into())
+    fn subtitle(&self, _: Sizing, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        Some(subtitle(ABOUT, window, cx))
     }
 
     fn body(
