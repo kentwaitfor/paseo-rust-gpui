@@ -143,6 +143,8 @@ impl Rename {
 }
 
 impl Filling for Rename {
+    const GOES_WITH_PAGE: bool = true;
+
     fn has_footer(&self) -> bool {
         false
     }

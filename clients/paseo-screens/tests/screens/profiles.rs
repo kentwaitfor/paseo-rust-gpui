@@ -10,11 +10,12 @@ use paseo_client::providers::Catalog;
 use paseo_composer_view::names as composer;
 use paseo_profiles_view::names as form;
 use paseo_screens::{Told, names};
-use paseo_ui::question::YES;
+use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::{Asked, Shell};
 use serde_json::{Value, json};
 
 use super::new_agents::NEW_AGENT;
+use super::settings::{leave_settings, open_settings};
 use super::{App, agent, directory, folder, from, host};
 
 impl App {
@@ -206,4 +207,51 @@ fn all_profiles_are_in_the_settings() {
         app.driver.click(&composer::EDIT_PROFILES);
         assert!(heard.get(), "{is_new}");
     }
+}
+
+impl App {
+    fn edit_own(&mut self) {
+        self.driver.click(&composer::MODEL);
+        self.settle();
+        let edit = composer::model_profile("model-edit-profile", "mock", "small");
+        self.driver.click(&edit);
+        self.settle();
+        assert!(self.is_there(&form::SHEET));
+    }
+
+    /// What the form would keep.
+    fn saved_name(&mut self) -> String {
+        self.driver.click(&form::SAVE);
+        self.settle();
+        self.asked.profile.take().expect("a profile").name
+    }
+}
+
+#[test]
+fn a_profile_can_be_changed_again_after_the_settings() {
+    let mut app = App::with_profiles(two_profiles());
+    app.driver.click(&composer::TEXT);
+    app.edit_own();
+    open_settings(&mut app);
+    assert!(!app.driver.has_focus(&composer::TEXT));
+    leave_settings(&mut app);
+    app.settle();
+    assert!(!app.is_there(&form::SHEET));
+    app.edit_own();
+    assert_eq!(app.saved_name(), "Own");
+}
+
+#[test]
+fn who_does_not_remove_a_profile_can_go_on_with_it() {
+    let mut app = App::with_profiles(two_profiles());
+    app.edit_own();
+    app.driver.click(&form::NAME);
+    app.driver.type_text("!");
+    app.asked.take();
+    app.driver.click(&form::SHEET_REMOVE);
+    app.settle();
+    app.driver.click(&NO);
+    app.settle();
+    assert!(app.asked.take().is_empty());
+    assert_eq!(app.saved_name(), "Own!");
 }

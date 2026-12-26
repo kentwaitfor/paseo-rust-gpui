@@ -188,6 +188,8 @@ fn new_list(option: &Shape, cx: &mut Context<Gathered>) -> (List, Subscription) 
 }
 
 impl Filling for Gathered {
+    const GOES_WITH_PAGE: bool = true;
+
     fn title(&self) -> SharedString {
         "Features".into()
     }

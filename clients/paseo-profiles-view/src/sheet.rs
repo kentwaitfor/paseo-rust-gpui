@@ -59,6 +59,7 @@ impl Filling for ProfileSheet {
     const WIDTH: Pixels = px(500.);
     /// Behind the one with the models.
     const STAYS_BEHIND: bool = true;
+    const GOES_WITH_PAGE: bool = true;
 
     fn title(&self) -> SharedString {
         self.title.into()
