@@ -19,8 +19,8 @@ use crate::theme::ActiveTheme;
 pub use dialog::{CONTENT, DIALOG, SEARCH, ShortcutsDialog, row_name};
 pub use hint::{KeyHint, written};
 pub use keys::{
-    Answers, COMMAND_CENTER, MESSAGE_INPUT, Own, TERMINAL, TEXT_FIELD, answer, find_own, run,
-    unless_held,
+    Answers, COMMAND_CENTER, MESSAGE_INPUT, Own, TERMINAL, TEXT_FIELD, WEB_PAGE, answer, find_own,
+    run, run_unused, unless_held,
 };
 pub(crate) use keys::{hear_key, hold, lose_keys};
 pub use numbers::{NUMBERS_DELAY, Numbers, holds};

@@ -143,6 +143,13 @@ impl BrowserPane {
         .child(ways)
         .child(address)
         .child(self.devices(browser, theme))
+        .child(button(
+            (names::TOOLS, "Open browser dev tools"),
+            Icon::Wrench,
+            true,
+            asks(PageAsk::OpenTools),
+            theme,
+        ))
     }
 
     fn devices(&self, browser: Option<&Browser>, theme: &Theme) -> Control {

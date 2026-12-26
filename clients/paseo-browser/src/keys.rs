@@ -1,6 +1,6 @@
 //! Keys that belong to the tab and not to its page.
 
-use paseo_browser_link::Held;
+use paseo_browser_link::{Edit, Held};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageKey {
@@ -29,6 +29,32 @@ impl PageKey {
             ("r", true) => Some(Self::ReloadAll),
             _ => None,
         }
+    }
+}
+
+/// What a key does with the text of a page that has no use for it. On a Mac the app has to know, because Chromium
+/// leaves these to the menu of the app.
+pub fn edit_of(key: &str, held: Held, is_mac: bool) -> Option<Edit> {
+    if !is_mac || !held.platform || held.control || held.alt {
+        return None;
+    }
+    match (key.to_lowercase().as_str(), held.shift) {
+        ("z", false) => Some(Edit::Undo),
+        ("z", true) => Some(Edit::Redo),
+        ("x", false) => Some(Edit::Cut),
+        ("c", false) => Some(Edit::Copy),
+        ("v", false) => Some(Edit::Paste),
+        ("a", false) => Some(Edit::SelectAll),
+        _ => None,
+    }
+}
+
+/// Whether Chromium pastes for this key. On a Mac it uses the clipboard of the system itself.
+pub fn pastes(key: &str, held: Held) -> bool {
+    match key.to_lowercase().as_str() {
+        "v" => held.control && !held.alt && !held.platform,
+        "insert" => held.shift && !held.control && !held.alt && !held.platform,
+        _ => false,
     }
 }
 

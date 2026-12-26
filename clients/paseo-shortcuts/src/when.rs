@@ -123,6 +123,11 @@ impl When {
             && self.desktop.is_none_or(|it| it == platform.is_desktop)
     }
 
+    /// Whether it does not work where the person writes.
+    pub const fn is_beside_text(&self) -> bool {
+        self.not_in_text
+    }
+
     fn allows(&self, focus: Focus) -> bool {
         !(self.not_in_text && focus.takes_text()
             || self.not_in_terminal && focus == Focus::Terminal

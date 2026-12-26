@@ -6,17 +6,17 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Entity, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels, PlatformInput, Size,
-    Task, px, size,
+    Context, Entity, FocusHandle, KeyDownEvent, Keystroke, Modifiers, ModifiersChangedEvent,
+    Pixels, PlatformInput, Size, Task, Window, div, px, size,
 };
 use paseo_shortcuts::{Action, Id, Keys};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name};
 use paseo_ui::question::{self, NO, Question};
 use paseo_ui::rename::Rename;
-use paseo_ui::shell::{Asked, Shell};
+use paseo_ui::shell::{Asked, Screen, Shell};
 use paseo_ui::shortcut::Keyboard;
-use paseo_ui::shortcuts::{DIALOG, ShortcutStore, platform};
+use paseo_ui::shortcuts::{DIALOG, ShortcutStore, WEB_PAGE, platform, run_unused};
 use paseo_ui::theme::Preference;
 
 const WINDOW: Size<Pixels> = size(px(1200.), px(800.));
@@ -124,6 +124,51 @@ fn several_keys_count_one_after_the_other() {
     own.driver.wait(Duration::from_secs(2));
     own.driver.press("s alt-j x s");
     assert!(!own.has_sidebar());
+}
+
+/// Has the keyboard, as a web page does.
+struct Page(FocusHandle);
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().key_context(WEB_PAGE).track_focus(&self.0)
+    }
+}
+
+#[test]
+fn a_web_page_has_its_keys_before_the_shortcuts() {
+    let mut own = Try::open();
+    let shell = own.shell.clone();
+    own.driver.update(|window, cx| {
+        let focus = cx.focus_handle();
+        let body = cx.new(|_| Page(focus.clone())).into();
+        let screen = Screen {
+            header: None,
+            actions: None,
+            body,
+        };
+        shell.update(cx, |shell, cx| shell.show(screen, cx));
+        focus.focus(window, cx);
+    });
+    own.driver.press(usual());
+    assert!(own.has_sidebar());
+    let unused = |own: &mut Try, key: &'static str, repeats| {
+        let key = Keystroke::parse(key).expect("a key");
+        own.driver
+            .update(|window, cx| run_unused(&key, repeats, true, window, cx));
+    };
+    unused(&mut own, usual(), false);
+    assert!(!own.has_sidebar());
+    // What one can write with is never for the app.
+    own.choose(Action::ToggleSidebar, "J");
+    unused(&mut own, "j", false);
+    assert!(!own.has_sidebar());
+    // Several keys come one by one.
+    own.choose(Action::ToggleSidebar, "Alt+J Alt+S");
+    unused(&mut own, "alt-j", false);
+    own.driver.press("x");
+    unused(&mut own, "alt-s", false);
+    assert!(own.has_sidebar());
 }
 
 /// Between two keys with Ctrl it can come up and go down again.

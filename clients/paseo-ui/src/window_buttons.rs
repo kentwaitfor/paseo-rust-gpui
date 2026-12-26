@@ -2,14 +2,15 @@
 
 use gpui::prelude::*;
 use gpui::{
-    CursorStyle, Decorations, Div, MouseButton, Pixels, ResizeEdge, Role, Stateful, Svg, Window,
-    div, px, rgba, svg, white,
+    App, CursorStyle, Decorations, Div, MouseButton, Pixels, ResizeEdge, Role, SharedString,
+    Stateful, Svg, Window, div, px, rgba, svg, white,
 };
 
 use crate::control::{Control, Ring};
-use crate::grab::resizes_window;
+use crate::font;
+use crate::grab::{follow_mouse, moves_window, resizes_window};
 use crate::names::{self, Name, Named};
-use crate::theme::Theme;
+use crate::theme::{ActiveTheme, Theme};
 
 /// Where the window's own buttons are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,4 +182,44 @@ pub(crate) fn grips() -> impl Iterator<Item = Div> {
             .size(CORNER),
     ]
     .into_iter()
+}
+
+/// Fills a window that shows only one thing, with a bar for its title where the system draws none.
+pub fn window_with(
+    title: SharedString,
+    content: impl IntoElement,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let is_drawn = WindowButtons::of(window) == WindowButtons::Drawn && !window.is_fullscreen();
+    let bar = is_drawn.then(|| {
+        let title = div().min_w_0().truncate().child(title);
+        moves_window(div())
+            .relative()
+            .flex_none()
+            .h(px(HEIGHT))
+            .pl_3()
+            .pr(px(ALL))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.colors.border)
+            .text_size(theme.font_sizes.sm)
+            .child(title)
+            .child(draw(window, theme))
+    });
+    let has_grips = is_drawn && !window.is_maximized();
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
+        .font_family(font::interface(cx))
+        .bg(theme.colors.surface0)
+        .text_color(theme.colors.foreground)
+        .children(bar)
+        .child(div().flex_1().min_h_0().child(content))
+        .children(has_grips.then(grips).into_iter().flatten())
+        .child(follow_mouse())
 }

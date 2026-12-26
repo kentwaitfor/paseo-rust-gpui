@@ -76,7 +76,26 @@ pub fn ask(question: Question, window: &mut Window, cx: &mut App) -> Task<bool> 
     } = question;
     // Return is for the first one.
     let buttons = [PromptButton::ok(yes), PromptButton::cancel(no)];
-    let answer = window.prompt(PromptLevel::Warning, &title, Some(&text), &buttons, cx);
+    let level = PromptLevel::Warning;
+    show(level, &title, Some(&text), &buttons, window, cx)
+}
+
+/// Shows something that a person only has to read, or that they agree to if it `asks`.
+pub fn say(text: &str, asks: bool, window: &mut Window, cx: &mut App) -> Task<bool> {
+    let buttons = [PromptButton::ok("OK"), PromptButton::cancel("Cancel")];
+    let buttons = &buttons[..if asks { 2 } else { 1 }];
+    show(PromptLevel::Info, text, None, buttons, window, cx)
+}
+
+fn show(
+    level: PromptLevel,
+    title: &str,
+    text: Option<&str>,
+    buttons: &[PromptButton],
+    window: &mut Window,
+    cx: &mut App,
+) -> Task<bool> {
+    let answer = window.prompt(level, title, text, buttons, cx);
     let overlay = Overlay::new(cx);
     cx.spawn(async move |cx| {
         let is_yes = answer.await == Ok(0);
@@ -140,7 +159,10 @@ impl Dialog {
             _ => return,
         };
         let is_meant = |button: &PromptButton| button.is_cancel() == cancels;
-        if let Some(answer) = self.buttons.iter().position(is_meant) {
+        let answer = self.buttons.iter().position(is_meant);
+        // Where there is nothing to decide, both keys press the only button.
+        let answer = answer.or((self.buttons.len() == 1).then_some(0));
+        if let Some(answer) = answer {
             cx.stop_propagation();
             cx.emit(PromptResponse(answer));
         }
@@ -193,6 +215,10 @@ impl Render for Dialog {
             .line_height(line)
             .child(
                 div()
+                    .id("question-title")
+                    // It can be the text of a web page.
+                    .max_h(window.viewport_size().height * 0.6)
+                    .overflow_y_scroll()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.foreground)
                     .child(self.title.clone()),

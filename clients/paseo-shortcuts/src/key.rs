@@ -290,7 +290,23 @@ impl Combo {
     /// Whether it writes something in a text.
     pub fn writes(&self) -> bool {
         let is_letter = self.key.letter.is_some_and(|letter| letter.len() == 1);
-        !(self.is_main || self.meta || self.ctrl || self.alt) && (self.is_any_digit() || is_letter)
+        !self.has_modifier() && (self.is_any_digit() || is_letter)
+    }
+
+    /// Whether it needs more than Shift.
+    pub const fn has_modifier(&self) -> bool {
+        self.is_main || self.meta || self.ctrl || self.alt
+    }
+
+    /// Whether browsers on a Mac go a page back or forward with it.
+    fn goes_through_pages(&self, is_mac: bool) -> bool {
+        let is_alone = self.main_keys(true) == (true, false) && !self.alt && !self.shift;
+        is_mac && is_alone && matches!(self.key.place, "BracketLeft" | "BracketRight")
+    }
+
+    /// Whether it may leave a web page that has no use for it. What one can write with stays there.
+    pub fn leaves_page(&self, is_mac: bool) -> bool {
+        self.has_modifier() && !self.goes_through_pages(is_mac)
     }
 
     /// Command and Control, as they are pressed.

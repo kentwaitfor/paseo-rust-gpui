@@ -2,14 +2,19 @@
 
 use std::collections::BTreeMap;
 
-use paseo_browser_link::{Area, Ask, Buffer, Cursor, PageAsk, PageId, PageTell, Tell, View};
+use paseo_browser_link::{
+    Area, Ask, Buffer, Copied, Cursor, PageAsk, PageId, PageTell, Place, Tell, View,
+};
 
 use crate::address::Address;
 use crate::browser::{Browser, BrowserId};
 use crate::browsers::Browsers;
 use crate::engine::{Engine, Pictures, Told};
 use crate::icons::Icons;
+use crate::menu;
 use crate::viewport::Viewport;
+use crate::windows::Windows;
+use crate::wish::{UnusedKey, Wish};
 
 /// Whether the program with the pages is there.
 pub enum Running {
@@ -43,6 +48,18 @@ pub enum Heard {
         from: BrowserId,
         address: Address,
     },
+    /// A page opened a window that stays connected with it.
+    Window {
+        from: BrowserId,
+        id: BrowserId,
+        place: Place,
+    },
+    /// A page wants to see again a window that it opened.
+    ToFront(BrowserId),
+    /// A page asks something of the window that it is in.
+    Wants(BrowserId, Wish),
+    /// A page put this on the clipboard.
+    Copied(Copied),
 }
 
 /// What concerns only the place where a page is drawn.
@@ -74,6 +91,7 @@ enum State {
 /// All browser tabs, and the pages of those that were shown.
 pub struct Pages {
     browsers: Browsers,
+    windows: Windows,
     icons: Icons,
     running: Running,
     pages: BTreeMap<BrowserId, Page>,
@@ -88,6 +106,7 @@ impl Pages {
     pub fn new(browsers: Browsers, icons: Icons) -> Self {
         Self {
             browsers,
+            windows: Windows::default(),
             icons,
             running: Running::NotYet,
             pages: BTreeMap::new(),
@@ -97,6 +116,16 @@ impl Pages {
 
     pub fn browsers(&self) -> &Browsers {
         &self.browsers
+    }
+
+    /// What is known of a tab, or of a window that a page opened.
+    pub fn get(&self, id: &BrowserId) -> Option<&Browser> {
+        self.browsers.get(id).or_else(|| self.windows.get(id))
+    }
+
+    /// Whether it is a window of a page, and not a tab.
+    pub fn is_window(&self, id: &BrowserId) -> bool {
+        self.windows.has(id)
     }
 
     pub fn icons(&self) -> &Icons {
@@ -123,6 +152,7 @@ impl Pages {
     /// Without the pages from before, if there were any.
     pub fn runs(&mut self, running: Running) {
         self.pages.clear();
+        self.windows.clear();
         self.running = running;
     }
 
@@ -130,12 +160,26 @@ impl Pages {
         self.browsers.add(browser);
     }
 
-    /// The tab is closed for good.
+    /// The tab or the window of a page is closed for good, and the windows that it opened go with it.
     pub fn remove(&mut self, id: &BrowserId) {
-        self.ask(id, PageAsk::Close);
-        self.pages.remove(id);
+        self.close(id);
         self.browsers.remove(id);
         self.icons.forget(&self.browsers);
+    }
+
+    fn close(&mut self, id: &BrowserId) {
+        let windows = self.windows.take_with(id);
+        for id in windows.iter().chain([id]) {
+            self.ask(id, PageAsk::Close);
+            self.pages.remove(id);
+        }
+    }
+
+    /// Asks something of all pages at once.
+    pub fn ask_program(&mut self, ask: &Ask) {
+        if let Running::Yes(engine) = &mut self.running {
+            engine.ask(ask);
+        }
     }
 
     /// Whether there is something to see of its page.
@@ -276,6 +320,7 @@ impl Pages {
             }
             Told::Said(Tell::Ready { .. }) => return Heard::Nothing,
             Told::Said(Tell::NoSandbox) => return self.stops(Trouble::NoSandbox),
+            Told::Said(Tell::Copied { copied }) => return Heard::Copied(copied),
             Told::Said(Tell::Page { page, tell }) => (page, tell),
         };
         // It may be of a tab that was closed in the meantime.
@@ -305,9 +350,38 @@ impl Pages {
         pages.find_map(|(id, of)| (of.id == page).then(|| id.clone()))
     }
 
+    /// `page` belongs to `from` and is in a window of its own.
+    fn opens(&mut self, from: BrowserId, page: PageId, place: Place) -> Heard {
+        if let Some(id) = self.tab_of(page) {
+            return Heard::ToFront(id);
+        }
+        let Some(opener) = self.pages.get(&from) else {
+            return Heard::Nothing;
+        };
+        let opened = Page {
+            id: page,
+            view: opener.view,
+            state: State::Shown,
+        };
+        let id = BrowserId(format!("window-{}", page.0));
+        self.windows.add(id.clone(), from.clone());
+        self.pages.insert(id.clone(), opened);
+        Heard::Window { from, id, place }
+    }
+
     fn hear_page(&mut self, id: BrowserId, tell: PageTell) -> Heard {
-        let (Some(browser), Some(page)) = (self.browsers.get_mut(&id), self.pages.get_mut(&id))
-        else {
+        match tell {
+            PageTell::Popup { page, place } => return self.opens(id, page, place),
+            PageTell::Tools { page } => return self.opens(id, page, Place::default()),
+            PageTell::Closed if self.windows.has(&id) => {
+                self.close(&id);
+                return Heard::Tab(id);
+            }
+            _ => {}
+        }
+        let browser = self.browsers.get_mut(&id);
+        let browser = browser.or_else(|| self.windows.get_mut(&id));
+        let (Some(browser), Some(page)) = (browser, self.pages.get_mut(&id)) else {
             return Heard::Nothing;
         };
         match tell {
@@ -320,10 +394,40 @@ impl Pages {
             }
             // The engine gives them as memory, and nobody asks for scripts yet.
             PageTell::Buffers { .. } | PageTell::Result { .. } => return Heard::Nothing,
+            // Answers to what a page does not ask any more are lost on the way.
+            PageTell::SaysNoMore => return Heard::Nothing,
+            PageTell::Menu { at, menu } => {
+                let lines = menu::lines(menu);
+                return Heard::Wants(id, Wish::Menu { at, lines });
+            }
+            PageTell::Says { question, message } => {
+                return Heard::Wants(id, Wish::Message { question, message });
+            }
+            PageTell::WantsFiles { question, wish } => {
+                return Heard::Wants(id, Wish::Files { question, wish });
+            }
+            PageTell::Fullscreen { on } => return Heard::Wants(id, Wish::Fullscreen(on)),
+            PageTell::KeyUnused {
+                key,
+                repeated,
+                held,
+                writes,
+            } => {
+                let key = UnusedKey {
+                    key,
+                    repeated,
+                    held,
+                    writes,
+                };
+                return Heard::Wants(id, Wish::Key(key));
+            }
             PageTell::WantsPage { address } => {
                 let address = Address::meant_by(&address);
                 return match address.refused() {
-                    None => Heard::WantsTab { from: id, address },
+                    None => Heard::WantsTab {
+                        from: self.windows.tab_of(id),
+                        address,
+                    },
                     Some(_) => Heard::Nothing,
                 };
             }
@@ -365,6 +469,8 @@ impl Pages {
                 browser.is_loading = false;
                 browser.error = Some(CRASHED.into());
             }
+            // These two were heard above.
+            PageTell::Popup { .. } | PageTell::Tools { .. } => return Heard::Nothing,
             PageTell::Closed => {
                 page.state = State::Lost;
                 browser.is_loading = false;

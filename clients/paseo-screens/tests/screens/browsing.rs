@@ -5,14 +5,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use async_channel::{Sender, unbounded};
-use paseo_browser::{Engine, Told};
-use paseo_browser_link::{Ask, PageAsk, PageId, PageTell, Tell};
+use paseo_browser::{BrowserId, Engine, Told};
+use paseo_browser_link::{Ask, Held, Key, PageAsk, PageId, PageTell, Tell};
 use paseo_browser_view::{Start, names as browser};
 use paseo_new_tab_view::names as new_tab;
 use paseo_shortcuts::Action;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
-use paseo_ui::names::Name;
+use paseo_ui::names::{self, Name};
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
@@ -49,7 +49,7 @@ impl Program {
     fn opened(&self) -> Vec<String> {
         let opened = |ask| match ask {
             Ask::Open { address, .. } => Some(address),
-            Ask::Page { .. } | Ask::Quit => None,
+            _ => None,
         };
         self.asked.take().into_iter().filter_map(opened).collect()
     }
@@ -234,4 +234,29 @@ fn keys_go_to_the_page_of_the_user() {
     app.driver.click(&agent_tab("a"));
     app.driver.press("ctrl-r");
     assert!(!has_reloaded());
+}
+
+#[test]
+fn a_page_has_its_keys_before_the_app() {
+    let (mut app, program) = browsing(&Rc::default());
+    app.act(Action::NewTab);
+    app.driver.click(&row_of_browser());
+    let Subject::Browser(id) = app.web_tabs()[0].0.clone() else {
+        panic!("not a page");
+    };
+    app.driver.click(&browser::page(&BrowserId(id)));
+    app.driver.press("ctrl-b");
+    assert!(app.is_there(&names::SIDEBAR));
+    let unused = PageTell::KeyUnused {
+        key: Key::named("b"),
+        repeated: false,
+        held: Held {
+            control: true,
+            ..Held::default()
+        },
+        writes: false,
+    };
+    app.page_tells(&program, 1, unused);
+    app.driver.wait(Duration::from_secs(1));
+    assert!(!app.is_there(&names::SIDEBAR));
 }

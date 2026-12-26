@@ -328,6 +328,12 @@ impl Driver {
         self.window.run_until_parked();
     }
 
+    /// Chooses the place for a new file in the system's dialog that is open, or closes it with `None`.
+    pub fn choose_place(&mut self, path: Option<PathBuf>) {
+        self.window.simulate_new_path_selection(|_| path);
+        self.window.run_until_parked();
+    }
+
     /// Drags files from another program over the window.
     pub fn drag_files(&mut self, paths: Vec<PathBuf>, to: Point<Pixels>) {
         let paths = ExternalPaths(paths.into_iter().collect());

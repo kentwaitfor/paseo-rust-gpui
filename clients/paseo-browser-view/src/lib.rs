@@ -11,6 +11,7 @@
 //! ```
 
 mod bar;
+mod clipboard;
 #[cfg(target_os = "macos")]
 mod layer;
 pub mod names;
@@ -19,6 +20,8 @@ mod pane;
 mod picture;
 mod tabs;
 mod trouble;
+mod window;
+mod wishes;
 mod writing;
 
 pub use pane::BrowserPane;

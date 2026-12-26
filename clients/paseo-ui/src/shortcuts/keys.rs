@@ -8,8 +8,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, Context, Entity, Global, KeyContext, KeyDownEvent, KeystrokeEvent,
-    Modifiers, WeakEntity, Window,
+    AnyWindowHandle, App, Context, Entity, Global, KeyContext, KeyDownEvent, Keystroke,
+    KeystrokeEvent, Modifiers, WeakEntity, Window,
 };
 use paseo_shortcuts::{Action, Digit, Focus, Press, Run, Situation};
 
@@ -20,6 +20,8 @@ pub const TERMINAL: &str = "Terminal";
 pub const MESSAGE_INPUT: &str = "MessageInput";
 pub const COMMAND_CENTER: &str = "CommandCenter";
 pub const TEXT_FIELD: &str = "TextField";
+/// It gets its keys before the shortcuts, and gives those that it has no use for to [`run_unused`].
+pub const WEB_PAGE: &str = "WebPage";
 
 /// Something in a window that does what shortcuts are for.
 pub trait Answers: Sized + 'static {
@@ -215,6 +217,8 @@ fn situation(contexts: &[KeyContext], cx: &App) -> Situation {
             Focus::MessageInput
         } else if is_in(TEXT_FIELD) {
             Focus::Editable
+        } else if is_in(WEB_PAGE) {
+            Focus::Browser
         } else {
             Focus::Other
         },
@@ -239,6 +243,9 @@ fn hear(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) -> bool {
         return false;
     }
     let now = situation(&event.context_stack, cx);
+    if now.focus == Focus::Browser {
+        return false;
+    }
     let shortcuts = store.shortcuts();
     let time = time(cx);
     let can_run = |action| all.iter().any(|own| own.can_run(action, window, cx));
@@ -264,6 +271,33 @@ fn hear(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) -> bool {
         }
     }
     shortcuts.update(cx, |shortcuts, _| shortcuts.wait_for(found))
+}
+
+/// Does what a key is for that the web page with the focus has no use for. `writes` tells whether one writes in the
+/// page, and `repeats` whether the key is held.
+///
+/// Whoever answers must not be in use.
+pub fn run_unused(key: &Keystroke, repeats: bool, writes: bool, window: &mut Window, cx: &mut App) {
+    let press = pressed(key, window.modifiers()).filter(|_| !window.has_active_prompt());
+    let store = ShortcutStore::of(cx);
+    let Some(press) = press.filter(|_| !store.is_recording()) else {
+        return;
+    };
+    let press = Press { repeats, ..press };
+    let now = Situation {
+        platform: platform(cx),
+        focus: Focus::Browser,
+        has_command_center: false,
+    };
+    let (shortcuts, time, all) = (store.shortcuts(), time(cx), answering(window, cx));
+    let can_run = |action| all.iter().any(|own| own.can_run(action, window, cx));
+    let found = shortcuts
+        .read(cx)
+        .find_from_page(&press, writes, &now, time, can_run);
+    shortcuts.update(cx, |shortcuts, _| shortcuts.start_over());
+    if !found.runs.iter().any(|run| do_it(run, window, cx)) {
+        shortcuts.update(cx, |shortcuts, _| shortcuts.wait_for(found));
+    }
 }
 
 fn do_it(run: &Run, window: &mut Window, cx: &mut App) -> bool {
