@@ -208,7 +208,7 @@ impl Screens {
             })
         });
         if let Some(place) = place.filter(|place| self.selected.as_ref() != Some(place)) {
-            self.go_to(place, window, cx);
+            self.go_to(place, cx);
         }
         if let Some(tabs) = self.open_tabs() {
             tabs.go_to(Subject::Agent(id.into()));

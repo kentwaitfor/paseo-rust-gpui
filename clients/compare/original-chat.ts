@@ -6,6 +6,7 @@ import path from "node:path";
 import { withoutProviders } from "../../parity/src/programs.ts";
 
 import { originalDaemon } from "../../parity/src/daemon.ts";
+import { BROWSER_KEEPS_AWAY } from "../../parity/src/sandbox.ts";
 import { World } from "../../parity/src/world.ts";
 
 const require = createRequire(new URL("../../parity/package.json", import.meta.url));
@@ -44,7 +45,7 @@ function told({ type, filePath, content, offset, unifiedDiff, oldString, newStri
 /** Its scale is that of a real screen. Playwright's own only enlarges the picture, and text would sit elsewhere by half
  * a point. */
 export const openBrowser = (options = {}) =>
-  chromium.launch({ args: ["--disable-3d-apis", "--force-device-scale-factor=2"], ...options });
+  chromium.launch({ args: ["--disable-3d-apis", "--force-device-scale-factor=2", BROWSER_KEEPS_AWAY], ...options });
 
 export async function resize(page: any, size: Look["size"]) {
   const metrics = { ...size, deviceScaleFactor: 0, mobile: false };

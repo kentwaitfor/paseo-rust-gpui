@@ -20,6 +20,7 @@ mod setup;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod signals;
 mod storage;
+mod workspaces;
 
 use std::rc::Rc;
 

@@ -52,6 +52,7 @@ pub struct Lock {
     pub listen: Option<String>,
     pub owner_endpoint: Option<String>,
     pub server_id: Option<String>,
+    pub host_name: String,
     pub desktop_managed: bool,
     /// Linux names each boot.
     pub boot_id: Option<String>,
@@ -64,8 +65,7 @@ impl Lock {
         let text = |name: &str| all[name].as_str().map(str::to_owned);
         let is_text = |name: &str| all.get(name).is_none_or(Value::is_string);
         let is_text_or_null = |name: &str| all[name].is_null() || all[name].is_string();
-        let is_whole = all["hostname"].is_string()
-            && all["uid"].is_number()
+        let is_whole = all["uid"].is_number()
             && all.get("listen").is_some()
             && is_text_or_null("listen")
             && is_text_or_null("serverId")
@@ -82,6 +82,7 @@ impl Lock {
             listen: text("listen"),
             owner_endpoint: text("ownerEndpoint").filter(|at| !at.is_empty()),
             server_id: text("serverId"),
+            host_name: text("hostname")?,
             desktop_managed: all["desktopManaged"] == Value::Bool(true),
             boot_id: text("bootId").filter(|id| !id.is_empty()),
             instance: serde_json::from_value(all).ok()?,

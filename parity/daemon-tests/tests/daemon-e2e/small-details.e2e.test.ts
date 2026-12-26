@@ -116,3 +116,11 @@ describe("the list of providers", () => {
     }
   });
 });
+
+test("the answer that the daemon is well has the time as text", async () => {
+  const answer = await fetch(`http://127.0.0.1:${ctx.daemon.port}/api/health`);
+  const { status, timestamp } = (await answer.json()) as Record<string, string>;
+  expect(status).toBe("ok");
+  expect(timestamp).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  expect(Math.abs(Date.parse(timestamp!) - Date.now())).toBeLessThan(60_000);
+});

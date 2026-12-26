@@ -164,6 +164,9 @@ pub async fn inspect(
     request: ProviderInstallationInspectRequestMessage,
 ) -> SessionOutboundMessage {
     let again = request.refresh == Some(true);
+    if again {
+        daemon.installations.forget_presence(&request.provider);
+    }
     let catalogs = daemon.agents.catalogs();
     let look = daemon
         .installations
@@ -172,9 +175,9 @@ pub async fn inspect(
         Ok(found) => (found, None),
         Err(error) => (None, Some(error)),
     };
-    let installation = found.map(|(pages, look)| ProviderInstallation {
-        install_url: Some(pages.install.into()),
-        update_url: pages.update.map(Into::into),
+    let installation = found.map(|(found, look)| ProviderInstallation {
+        install_url: Some(found.pages.install.into()),
+        update_url: found.pages.update.map(Into::into),
         inspection: Some(match look {
             Ok(Installation::Present { version }) => ProviderInstallationInspection::Installed(
                 Box::new(ProviderInstallationInspectionInstalled {
@@ -194,8 +197,7 @@ pub async fn inspect(
                 },
             )),
         }),
-        // This daemon does not run the updaters of providers yet.
-        can_update: None,
+        can_update: found.can_update.then_some(true),
     });
     SessionOutboundMessage::ProviderInstallationInspectResponse(Box::new(
         ProviderInstallationInspectResponseMessage {

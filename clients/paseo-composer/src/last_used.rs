@@ -47,10 +47,13 @@ struct Favorite {
     model_id: String,
 }
 
+/// Where the agents of a new workspace work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum Isolation {
+pub enum Isolation {
+    /// In the folder of the project.
     Local,
+    /// In a new worktree.
     Worktree,
 }
 
@@ -165,6 +168,14 @@ impl LastUsed {
 
     pub fn write(&self) -> String {
         serde_json::to_string(self).expect("choices can be written")
+    }
+
+    pub const fn isolation(&self) -> Option<Isolation> {
+        self.isolation
+    }
+
+    pub fn choose_isolation(&mut self, isolation: Isolation) {
+        self.isolation = Some(isolation);
     }
 
     pub(crate) fn of(&self, provider: &str) -> Option<&Choices> {

@@ -5,6 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright";
 import { withoutProviders } from "../programs.ts";
+import { BROWSER_KEEPS_AWAY } from "../sandbox.ts";
 import type { World } from "../world.ts";
 
 export type Theme = "light" | "dark";
@@ -26,7 +27,7 @@ const PHONE = { width: 390, height: 844 };
 
 /** The web interface that the daemon itself serves, in Chromium. */
 export async function openWeb(world: World, size: "wide" | "phone"): Promise<OpenApp> {
-  const browser = await chromium.launch({ args: [NO_WEBGL] });
+  const browser = await chromium.launch({ args: [NO_WEBGL, BROWSER_KEEPS_AWAY] });
   return {
     origin: `http://127.0.0.1:${world.daemon.port}`,
     newPage: async (colorScheme) => {
@@ -64,13 +65,14 @@ export async function openDesktop(world: World, executable: string): Promise<Ope
     }),
   );
   const debugPort = world.daemon.port + 100;
-  const args = [`--remote-debugging-port=${debugPort}`];
+  // The app is in a sandbox on a Mac and runs as root in the container. Chromium cannot start its own in either.
+  const args = [`--remote-debugging-port=${debugPort}`, "--no-sandbox"];
   const linux = process.platform === "linux";
   const app = spawn(
     linux ? "xvfb-run" : executable,
     linux
-      ? // The container has no graphics card and runs as root, which Chromium's sandbox refuses.
-        ["-a", "--server-args=-screen 0 3200x2000x24", executable, "--no-sandbox", "--disable-gpu", "--ozone-platform=x11", ...args]
+      ? // The container has no graphics card.
+        ["-a", "--server-args=-screen 0 3200x2000x24", executable, "--disable-gpu", "--ozone-platform=x11", ...args]
       : args,
     {
       detached: true,

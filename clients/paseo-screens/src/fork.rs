@@ -1,10 +1,10 @@
-//! Forking a chat: a new agent goes on from it in a tab of its own.
+//! Forking a chat: a new agent goes on from it, in a tab of its own or in a new workspace.
 
 use gpui::{Context, Entity, Window};
 use jiff::Timestamp;
 use paseo_attachments::Item;
-use paseo_chat_view::{ChatView, TurnEnd};
-use paseo_client::creation::Boundary;
+use paseo_chat_view::{ChatView, ForkWish, Target};
+use paseo_client::directory::Agent;
 use paseo_composer::new_draft;
 use paseo_protocol::AgentAttachmentText;
 use paseo_ui::storage::storage;
@@ -22,30 +22,22 @@ impl Screens {
         &self,
         agent: &str,
         chat: &Entity<ChatView>,
-        turn: &TurnEnd,
-        boundary: &Boundary,
+        wish: ForkWish,
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let agent = self.agent(agent).zip(self.told.host.clone());
-        let ready = agent.and_then(|(agent, host)| {
-            let id = agent
-                .said
-                .workspace_id
-                .clone()
-                .filter(|id| !id.is_empty())?;
-            let workspace = WorkspaceKey {
-                host: HostId(host),
-                id,
-            };
-            let asked = self.daemon.fork_context(&agent.said.id, boundary.clone());
-            Some((workspace, DraftSetup::of(agent), asked))
+        let agent = self.agent(agent).cloned();
+        let key = agent.as_ref().and_then(|agent| self.workspace_of(agent));
+        let is_homeless = wish.target == Target::Tab && key.is_none();
+        let ready = agent.filter(|_| !is_homeless).map(|agent| {
+            let asked = self.daemon.fork_context(&agent.said.id, wish.boundary);
+            (agent, asked)
         });
-        let (chat, turn) = (chat.downgrade(), turn.clone());
+        let (chat, turn) = (chat.downgrade(), wish.turn);
         cx.spawn_in(window, async move |screens, cx| {
             let result = match ready {
-                Some((workspace, setup, asked)) => match asked.await {
-                    Ok(said) => Ok((workspace, setup, said)),
+                Some((agent, asked)) => match asked.await {
+                    Ok(said) => Ok((agent, said)),
                     Err(why) => Err(why.to_string()),
                 },
                 None => Err(HOMELESS.into()),
@@ -53,11 +45,15 @@ impl Screens {
             // The app may be closing, and the chat may be gone.
             let _ = screens.update_in(cx, |screens, window, cx| {
                 let _ = chat.update(cx, |chat, cx| chat.forked(&turn, window, cx));
-                match result {
-                    Ok((workspace, setup, said)) => {
+                match (result, key.filter(|_| wish.target == Target::Tab)) {
+                    (Ok((agent, said)), Some(workspace)) => {
+                        let setup = DraftSetup::of(&agent);
                         screens.go_on_from(workspace, setup, said, window, cx);
                     }
-                    Err(why) => {
+                    (Ok((agent, said)), None) => {
+                        screens.fork_to_workspace(&agent, said, window, cx);
+                    }
+                    (Err(why), _) => {
                         let why = if why.is_empty() { FAILED.into() } else { why };
                         toast::show(Toast::error(why), cx);
                     }
@@ -65,6 +61,14 @@ impl Screens {
             });
         })
         .detach();
+    }
+
+    fn workspace_of(&self, agent: &Agent) -> Option<WorkspaceKey> {
+        let id = agent.said.workspace_id.clone();
+        Some(WorkspaceKey {
+            host: HostId(self.told.host.clone()?),
+            id: id.filter(|id| !id.is_empty())?,
+        })
     }
 
     /// Opens a tab for an agent that gets to know what was said.
