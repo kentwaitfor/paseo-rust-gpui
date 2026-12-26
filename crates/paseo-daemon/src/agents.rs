@@ -918,9 +918,10 @@ impl Agents {
             }
         };
         let mut state = live.state.lock().await;
+        let last_message = state.look(|_, history| history.last_message())?;
         Ok(Finish {
             agent: state.agent.clone().into(),
-            last_message: state.history()?.last_message()?,
+            last_message,
             timed_out,
         })
     }
@@ -1014,11 +1015,11 @@ impl Agents {
         take: impl FnMut(Entry) -> ControlFlow<()>,
     ) -> Result<Reading, AgentError> {
         let live = self.find(id).await?;
-        let mut state = live.state.lock().await;
-        let agent = state.agent.clone().into();
-        let history = state.history()?;
-        let page = Page::read_out(history, part, epoch, limit, whole_turns, rewinds, take)?;
-        Ok(Reading { agent, page })
+        live.state.lock().await.look(|agent, history| {
+            let page = Page::read_out(history, part, epoch, limit, whole_turns, rewinds, take)?;
+            let agent = agent.clone();
+            Ok(Reading { agent, page })
+        })
     }
 
     /// The same with all entries in the page.
@@ -2518,6 +2519,30 @@ mod tests {
         agents.archive("k").await.unwrap();
         assert!(!live.state.lock().await.is_read());
         assert_eq!(texts(&agents, "k").await, before);
+        assert!(!live.state.lock().await.is_read(), "somebody only read it");
+    }
+
+    #[tokio::test]
+    async fn the_conversation_of_an_archived_agent_stays_in_memory_if_the_disk_refuses_it() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        let database = rusqlite::Connection::open(agents.1.0.join("paseo.db")).unwrap();
+        for change in ["INSERT", "UPDATE"] {
+            let refuse = format!(
+                "CREATE TRIGGER refuse_{change} BEFORE {change} ON timeline_rows \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            );
+            database.execute_batch(&refuse).unwrap();
+        }
+        agents.send("k", "hi", None, When::Instead).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        let before = texts(&agents, "k").await;
+        assert!(!before.is_empty());
+
+        agents.archive("k").await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(texts(&agents, "k").await, before);
+        }
     }
 
     #[tokio::test]
