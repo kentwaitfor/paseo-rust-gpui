@@ -39,7 +39,7 @@ packages/app/e2e/browser/background-agents.spec.ts	1	4	as is
 packages/app/e2e/browser/background-reconnect.spec.ts	1	4	as is	
 packages/app/e2e/browser/bottom-sheet-reopen.spec.ts	2	4	as is	
 packages/app/e2e/browser/branch-switcher.spec.ts	3	4	as is	
-packages/app/e2e/browser/builtin-plugin-settings.spec.ts	7	7	as is	Built-in plugin. Its screen waits for decision 6
+packages/app/e2e/browser/builtin-plugin-settings.spec.ts	3.5	7	as is	Built-in plugin. Its screen waits for decision 6
 packages/app/e2e/browser/changes-first-edit.spec.ts	3	4	as is	
 packages/app/e2e/browser/changes-pane.spec.ts	3	4	as is	
 packages/app/e2e/browser/changes-shortcut-placement.spec.ts	3	4	as is	
@@ -90,7 +90,7 @@ packages/app/e2e/browser/directory-bootstrap.spec.ts	3	4	as is
 packages/app/e2e/browser/empty-pane-keyboard.spec.ts	3	4	as is	
 packages/app/e2e/browser/empty-project-persists.spec.ts	3	4	as is	
 packages/app/e2e/browser/explorer-pane-placement.spec.ts	3	4	as is	
-packages/app/e2e/browser/explorer-plugin-menu.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/explorer-plugin-menu.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
 packages/app/e2e/browser/explorer-resize-performance.spec.ts	3	4	as is	Speed test. The limits are set from the baseline
 packages/app/e2e/browser/explorer-sidebar.spec.ts	3	4	as is	
 packages/app/e2e/browser/explorer-surface-upgrade.spec.ts	3	4	as is	
@@ -117,7 +117,7 @@ packages/app/e2e/browser/keyboard-focus-ring.spec.ts	1	4	as is
 packages/app/e2e/browser/keyboard-shortcut-sequence.spec.ts	3	4	as is	
 packages/app/e2e/browser/launcher-tab.spec.ts	3	4	as is	
 packages/app/e2e/browser/markdown-relative-links.spec.ts	3	4	as is	
-packages/app/e2e/browser/mcp-server.spec.ts	7	7	as is	Outside MCP access
+packages/app/e2e/browser/mcp-server.spec.ts	3.5	7	as is	Outside MCP access
 packages/app/e2e/browser/mermaid-fullscreen.spec.ts	1	4	as is	
 packages/app/e2e/browser/mermaid-gantt-width.spec.ts	1	4	as is	
 packages/app/e2e/browser/mermaid-runtime-load.spec.ts	1	6	as is	Loading the diagram code in a browser
@@ -158,40 +158,40 @@ packages/app/e2e/browser/permission-long-options.spec.ts	1	4	as is
 packages/app/e2e/browser/permission-steer.real.spec.ts	2	4	live	
 packages/app/e2e/browser/plan-approval.claude.real.spec.ts	1	4	live	
 packages/app/e2e/browser/plan-card-markdown.spec.ts	1	4	as is	
-packages/app/e2e/browser/plugin-agent-chat-focus.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-agent-chat.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-button-example.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-buttons.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-clipboard.spec.ts	7	out	as is	Third-party plugins, and browser-only behavior of their screens
-packages/app/e2e/browser/plugin-composer-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-composer-pill-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-composers-by-reference.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-directory.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-execution-approval.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-file-panel-examples.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-file-panel-picker.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-file-panel-settings.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-file-panels.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-host-ui.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-hosts.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-icons.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-management.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-modal-body.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-navigation-lifetime.spec.ts	7	out	as is	Third-party plugins, and browser-only behavior of their screens
-packages/app/e2e/browser/plugin-new-workspace-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-popover.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-provider-icons.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-requirements.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-settings.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-shortcuts.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-sidebar-items.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-subscription-examples.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-tab-set-title.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-theme.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-timeline.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-workspace-layout.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-workspace-panels.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
-packages/app/e2e/browser/plugin-workspace-row-badges.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-agent-chat-focus.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-agent-chat.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-button-example.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-buttons.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-clipboard.spec.ts	3.5	out	as is	Third-party plugins, and browser-only behavior of their screens
+packages/app/e2e/browser/plugin-composer-items.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-composer-pill-items.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-composers-by-reference.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-directory.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-execution-approval.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panel-examples.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panel-picker.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panel-settings.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-file-panels.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-host-ui.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-hosts.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-icons.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-management.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-modal-body.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-navigation-lifetime.spec.ts	3.5	out	as is	Third-party plugins, and browser-only behavior of their screens
+packages/app/e2e/browser/plugin-new-workspace-items.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-popover.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-provider-icons.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-requirements.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-settings.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-shortcuts.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-sidebar-items.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-subscription-examples.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-tab-set-title.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-theme.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-timeline.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-workspace-layout.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-workspace-panels.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/plugin-workspace-row-badges.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
 packages/app/e2e/browser/pr-pane.spec.ts	3	4	as is	
 packages/app/e2e/browser/project-path-spaces.spec.ts	3	4	as is	
 packages/app/e2e/browser/project-status-badge.spec.ts	3	4	as is	
@@ -201,9 +201,9 @@ packages/app/e2e/browser/provider-page-in-flight.spec.ts	2	4	as is
 packages/app/e2e/browser/provider-removal.spec.ts	2	4	as is	
 packages/app/e2e/browser/provider-settings-refresh.spec.ts	2	4	as is	
 packages/app/e2e/browser/provider-subagents.real.spec.ts	2	4	live	
-packages/app/e2e/browser/provider-switching.spec.ts	7	4	as is	Every test needs a third-party plugin
+packages/app/e2e/browser/provider-switching.spec.ts	3.5	4	as is	Every test needs a third-party plugin
 packages/app/e2e/browser/provider-task-list.real.spec.ts	2	4	live	
-packages/app/e2e/browser/provider-update-failure.spec.ts	7	4	as is	Needs a third-party plugin
+packages/app/e2e/browser/provider-update-failure.spec.ts	3.5	4	as is	Needs a third-party plugin
 packages/app/e2e/browser/question-card-viewport.spec.ts	1	4	as is	
 packages/app/e2e/browser/question-prompt-pagination.spec.ts	1	4	as is	
 packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts	3	4	live	Needs the hosted relay
@@ -216,8 +216,8 @@ packages/app/e2e/browser/rewind-flow.opencode.real.spec.ts	2	4	live
 packages/app/e2e/browser/rewind-flow.pi.real.spec.ts	7	7	live	Pi
 packages/app/e2e/browser/rewind-menu.ui-contract.spec.ts	2	4	as is	
 packages/app/e2e/browser/root-error-recovery.spec.ts	3	6	as is	Page reload after a web client crash
-packages/app/e2e/browser/routed-host-frame-compression.spec.ts	7	7	as is	Connected hosts, and the browser's own decompression
-packages/app/e2e/browser/routed-host-reconnect.spec.ts	7	7	as is	Connected hosts
+packages/app/e2e/browser/routed-host-frame-compression.spec.ts	3.5	7	as is	Connected hosts, and the browser's own decompression
+packages/app/e2e/browser/routed-host-reconnect.spec.ts	3.5	7	as is	Connected hosts
 packages/app/e2e/browser/running-indicators.spec.ts	1	4	as is	
 packages/app/e2e/browser/same-directory-workspaces.spec.ts	3	4	as is	
 packages/app/e2e/browser/sandbox-file-links.spec.ts	2	4	as is	
@@ -251,7 +251,7 @@ packages/app/e2e/browser/sidebar-settings-places.spec.ts	3	4	as is
 packages/app/e2e/browser/sidebar-sort-old-daemon.spec.ts	out	out	-	Client against a daemon older than 0.22.4
 packages/app/e2e/browser/sidebar-touch-laptop.spec.ts	3	4	as is	
 packages/app/e2e/browser/sidebar-ungrouped.spec.ts	3	4	as is	
-packages/app/e2e/browser/sidebar-views.spec.ts	7	7	as is	Third-party plugins. The client part waits for decision 6
+packages/app/e2e/browser/sidebar-views.spec.ts	3.5	7	as is	Third-party plugins. The client part waits for decision 6
 packages/app/e2e/browser/sidebar-workspace-archive-shortcut.spec.ts	3	4	as is	
 packages/app/e2e/browser/sidebar-workspace-mark-unread.spec.ts	3	4	as is	
 packages/app/e2e/browser/sidebar-workspace-pin-shortcut.spec.ts	3	4	as is	
@@ -518,7 +518,7 @@ packages/cli/tests/e2e/agent-lifecycle.test.ts	1	-	as is
 packages/cli/tests/e2e/agent-send.test.ts	1	-	as is	
 packages/cli/tests/e2e/opencode-invalid-model.test.ts	2	-	as is	
 packages/cli/tests/e2e/permissions.test.ts	1	-	as is	
-packages/cli/tests/e2e/plugin-lifecycle.test.ts	7	-	as is	Third-party plugins
+packages/cli/tests/e2e/plugin-lifecycle.test.ts	3.5	-	as is	Third-party plugins
 packages/cli/tests/e2e/relay-host.test.ts	3	-	as is	
 packages/cli/tests/e2e/run-output-schema.test.ts	2	-	as is	
 packages/desktop/e2e/app-scheme-code-cache.e2e.mjs	-	out	-	Electron internals
@@ -604,7 +604,7 @@ packages/server/src/server/cli-run-workspace-precedence.e2e.test.ts	2	-	adapter
 packages/server/src/server/client-activity.e2e.test.ts	1	-	adapter	
 packages/server/src/server/clone-any-host.e2e.test.ts	3	-	adapter	
 packages/server/src/server/connected-clients.e2e.test.ts	1	-	adapter	
-packages/server/src/server/connected-hosts/hosts.e2e.test.ts	7	-	rewrite	Connected hosts and network tunnels
+packages/server/src/server/connected-hosts/hosts.e2e.test.ts	3.5	-	rewrite	Connected hosts and network tunnels
 packages/server/src/server/creation/creation.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/daemon-client.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/daemon-e2e/acp-child-exit-recovery.e2e.test.ts	2	-	adapter	
@@ -660,7 +660,7 @@ packages/server/src/server/daemon-e2e/git-operations.e2e.test.ts	3	-	rewrite
 packages/server/src/server/daemon-e2e/images.e2e.test.ts	2	-	adapter	
 packages/server/src/server/daemon-e2e/live-preferences.e2e.test.ts	2	-	adapter	
 packages/server/src/server/daemon-e2e/live-relay.real.e2e.test.ts	3	-	live	Needs the hosted relay
-packages/server/src/server/daemon-e2e/mcp-server.e2e.test.ts	7	-	rewrite	Outside MCP access
+packages/server/src/server/daemon-e2e/mcp-server.e2e.test.ts	3.5	-	rewrite	Outside MCP access
 packages/server/src/server/daemon-e2e/mode-switch-propagation.e2e.test.ts	1	-	adapter	
 packages/server/src/server/daemon-e2e/model-resolution-on-init.real.e2e.test.ts	2	-	live	
 packages/server/src/server/daemon-e2e/model-runtime-reconcile-claude.real.e2e.test.ts	1	-	live	
@@ -719,25 +719,25 @@ packages/server/src/server/git-filename-diffs.e2e.test.ts	3	-	rewrite
 packages/server/src/server/hub/provider-policy.real.e2e.test.ts	7	-	live	Hub
 packages/server/src/server/owned-subscriptions-client.e2e.test.ts	1	-	adapter	
 packages/server/src/server/owned-subscriptions.e2e.test.ts	1	-	rewrite	
-packages/server/src/server/plugins/agent-configuration.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/agent-tools.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/closed-provider-session.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/connection-demand.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/internal-seam.e2e.test.ts	7	-	adapter	Built-in plugins only. Without the Claude and Codex meters
-packages/server/src/server/plugins/lifecycle-archive-before.e2e.test.ts	7	-	adapter	Third-party plugins
-packages/server/src/server/plugins/lifecycle-archive.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/lifecycle.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/lifecycle.real.e2e.test.ts	7	-	live	Third-party plugins
-packages/server/src/server/plugins/managed-update.e2e.test.ts	7	-	adapter	Third-party plugins
-packages/server/src/server/plugins/plugin-notifications.e2e.test.ts	7	-	adapter	Third-party plugins
-packages/server/src/server/plugins/plugin-paseo-api.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/plugin-subscriptions.e2e.test.ts	7	-	adapter	Third-party plugins
-packages/server/src/server/plugins/plugin-subscriptions.perf.e2e.test.ts	7	-	adapter	Third-party plugins
-packages/server/src/server/plugins/required.e2e.test.ts	7	-	adapter	Third-party plugins
-packages/server/src/server/plugins/settings.e2e.test.ts	7	-	adapter	Third-party plugins
-packages/server/src/server/plugins/tunnel-provider.e2e.test.ts	7	-	adapter	Tunnel plugins
+packages/server/src/server/plugins/agent-configuration.e2e.test.ts	3.5	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/agent-tools.e2e.test.ts	3.5	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/closed-provider-session.e2e.test.ts	3.5	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/connection-demand.e2e.test.ts	3.5	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/internal-seam.e2e.test.ts	3.5	-	adapter	Built-in plugins only. Without the Claude and Codex meters
+packages/server/src/server/plugins/lifecycle-archive-before.e2e.test.ts	3.5	-	adapter	Third-party plugins
+packages/server/src/server/plugins/lifecycle-archive.e2e.test.ts	3.5	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/lifecycle.e2e.test.ts	3.5	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/lifecycle.real.e2e.test.ts	3.5	-	live	Third-party plugins
+packages/server/src/server/plugins/managed-update.e2e.test.ts	3.5	-	adapter	Third-party plugins
+packages/server/src/server/plugins/plugin-notifications.e2e.test.ts	3.5	-	adapter	Third-party plugins
+packages/server/src/server/plugins/plugin-paseo-api.e2e.test.ts	3.5	-	rewrite	Third-party plugins
+packages/server/src/server/plugins/plugin-subscriptions.e2e.test.ts	3.5	-	adapter	Third-party plugins
+packages/server/src/server/plugins/plugin-subscriptions.perf.e2e.test.ts	3.5	-	adapter	Third-party plugins
+packages/server/src/server/plugins/required.e2e.test.ts	3.5	-	adapter	Third-party plugins
+packages/server/src/server/plugins/settings.e2e.test.ts	3.5	-	adapter	Third-party plugins
+packages/server/src/server/plugins/tunnel-provider.e2e.test.ts	3.5	-	adapter	Tunnel plugins
 packages/server/src/server/plugins/usage-sources.e2e.test.ts	7	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
-packages/server/src/server/plugins/worktree-manager.e2e.test.ts	7	-	adapter	Third-party plugins
+packages/server/src/server/plugins/worktree-manager.e2e.test.ts	3.5	-	adapter	Third-party plugins
 packages/server/src/server/provider-switching.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/relay-transport.latency.e2e.test.ts	3	-	rewrite	
 packages/server/src/server/schedule-run-lifecycle.e2e.test.ts	3	-	adapter	Schedules
@@ -749,7 +749,7 @@ packages/server/src/server/voice-local-agent.e2e.test.ts	7	-	rewrite	Voice
 packages/server/src/server/voice-roundtrip.e2e.test.ts	7	-	rewrite	Voice
 packages/server/src/server/websocket-server.file-transfer.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/websocket-server.liveness.e2e.test.ts	1	-	adapter	
-packages/server/src/server/websocket-server.network-tunnel.e2e.test.ts	7	-	adapter	Connected hosts and network tunnels
+packages/server/src/server/websocket-server.network-tunnel.e2e.test.ts	3.5	-	adapter	Connected hosts and network tunnels
 packages/server/src/server/workspace-archive-record-scoped.e2e.test.ts	3	-	rewrite	
 packages/server/src/server/workspace-archive-undo.e2e.test.ts	3	-	rewrite	
 packages/server/src/server/workspace-archive/workspace-archive-safety.e2e.test.ts	3	-	adapter	
