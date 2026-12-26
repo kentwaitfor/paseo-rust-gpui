@@ -16,10 +16,13 @@ use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::{background_work, subagents};
 use paseo_protocol::{AgentProfile, CreationSnapshotWorkspace};
+use paseo_ui::icon::Icon;
 use paseo_workspaces::{Activities, AgentKey, ByHost, HostId, OnHost, WorkspaceKey};
+use paseo_workspaces_view::{HostLook, Hosts as Looks};
 
 use crate::daemon::{Daemon, Told};
 use crate::labels::Labels;
+use crate::page_host::link_of;
 use crate::screens::Screens;
 use crate::web::Web;
 
@@ -89,6 +92,20 @@ impl Hosts {
         let mut all: Vec<_> = self.in_order().collect();
         all.sort_by_key(|(_, own)| !own.told.projects.browses);
         all
+    }
+
+    /// How they look in the lists of workspaces.
+    pub(crate) fn looks(&self) -> Looks {
+        let all = self.in_order().map(|(host, own)| {
+            let (told, machine) = (&own.told, &own.told.machine);
+            let look = HostLook {
+                machine: machine.icon.unwrap_or(Icon::Server),
+                reach: link_of(told),
+                badge: machine.badge.clone(),
+            };
+            (host.clone(), look)
+        });
+        all.collect()
     }
 
     fn insert(&mut self, host: HostId, own: HostState) {
@@ -230,6 +247,7 @@ impl Screens {
     pub fn remove_host(&mut self, host: &HostId, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go(host);
         self.hosts.remove(host);
+        self.forget_gone_hosts(cx);
         self.chats.retain(|key, _| key.host() != host);
         self.notices.retain(|key, _| key.host() != host);
         self.subagents.let_go(host);
@@ -244,6 +262,17 @@ impl Screens {
             self.replace_workspace(window, cx);
         } else {
             self.show(window, cx);
+        }
+    }
+
+    /// The filter of the list lets go of the daemons that the user does not have any more. All that
+    /// they have need to be there already.
+    pub fn forget_gone_hosts(&mut self, cx: &Context<Self>) {
+        let left: Vec<_> = self.hosts.ids().cloned().collect();
+        let before = self.arrangement.filter.hosts.len();
+        self.arrangement.filter.retain_hosts(&left);
+        if self.arrangement.filter.hosts.len() != before {
+            self.keep_arrangement(cx);
         }
     }
 

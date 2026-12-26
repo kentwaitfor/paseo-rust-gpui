@@ -93,6 +93,8 @@ mod content_width;
 mod explorer;
 #[path = "screens/files.rs"]
 mod files;
+#[path = "screens/filtering_hosts.rs"]
+mod filtering_hosts;
 #[path = "screens/find.rs"]
 mod find;
 #[path = "screens/forks.rs"]

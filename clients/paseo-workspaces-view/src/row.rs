@@ -67,7 +67,7 @@ pub(crate) fn row(
     look: &Look,
     cx: &App,
 ) -> Control {
-    let (sizes, shown) = (look.sizes, &look.shown);
+    let sizes = look.sizes;
     let theme = cx.theme();
     let own = &*row.workspace;
     let name = names::row(&own.key);
@@ -118,7 +118,7 @@ pub(crate) fn row(
         .gap_2()
         .child(title)
         .child(at_end(own, &backdrop, actions, trail, look, theme));
-    let details = meta::meta(row, shown, presses.open_change, sizes, cx);
+    let details = meta::meta(row, look, presses.open_change, cx);
     let element = div()
         .group(backdrop.item.clone())
         .named(name.clone())

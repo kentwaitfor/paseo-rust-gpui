@@ -12,6 +12,7 @@ use paseo_client::chat::Time;
 use paseo_shortcuts::{Digit, Press};
 use paseo_ui::color::Color;
 use paseo_ui::font::lines;
+use paseo_ui::host_badge::HostBadge;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
@@ -26,6 +27,7 @@ use paseo_workspaces::switcher::{Candidate, DELAY, Direction, Stays, Switcher};
 use paseo_workspaces::{ChangeRequest, WorkspaceKey};
 
 use crate::ago::{ago, until};
+use crate::hosts::{Badges, Hosts, badges};
 use crate::mark::{self, Backdrop};
 use crate::meta::change_icon;
 use crate::names;
@@ -70,6 +72,8 @@ pub struct RecentView {
     /// Draws it again when a time in it changes, and when that is.
     tick: Option<(Time, Task<()>)>,
     clock: Rc<dyn Fn(&App) -> Zoned>,
+    /// Of the daemons, if there are several.
+    badges: Badges,
 }
 
 impl EventEmitter<RecentEvent> for RecentView {}
@@ -86,6 +90,7 @@ impl RecentView {
             wait: None,
             tick: None,
             clock: Rc::new(clock),
+            badges: Badges::default(),
         }
     }
 
@@ -122,6 +127,17 @@ impl RecentView {
         }
         self.follow(window, cx);
         true
+    }
+
+    pub fn show_hosts(&mut self, hosts: &Hosts, cx: &mut Context<Self>) {
+        let badges = match hosts.len() {
+            0 | 1 => Badges::default(),
+            _ => badges(hosts),
+        };
+        if self.badges != badges {
+            self.badges = badges;
+            cx.notify();
+        }
     }
 
     pub fn show_until_chosen(
@@ -297,7 +313,7 @@ impl RecentView {
             .flex_col()
             .gap(px(2.))
             .child(title)
-            .child(meta(own, theme));
+            .child(meta(own, self.badges.get(&own.workspace.key.host), theme));
         let time = own.used.map(|used| ago(used, &look.now).0);
         let heard = heard(own, time.as_deref());
         let time = time.map(|time| {
@@ -547,8 +563,8 @@ fn heard(own: &Candidate, time: Option<&str>) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
-/// Its project, branch and pull request, with a dot between them.
-fn meta(own: &Candidate, theme: &Theme) -> Div {
+/// Its project, branch, pull request and daemon, with a dot between them.
+fn meta(own: &Candidate, badge: Option<&HostBadge>, theme: &Theme) -> Div {
     let muted = theme.colors.foreground_muted;
     let item = |drawing: Icon, color: Color| {
         // A long name makes it smaller too, as in the original.
@@ -572,7 +588,12 @@ fn meta(own: &Candidate, theme: &Theme) -> Div {
             .child(tight(format!("#{}", change.number)))
             .into_any_element()
     });
-    let parts = [project, branch, change].into_iter().flatten();
+    let badge = badge.map(|badge| {
+        let badge = badge.clone().draw(theme);
+        let name = names::host_badge(&own.workspace.key.host);
+        badge.named(name).into_any_element()
+    });
+    let parts = [project, branch, change, badge].into_iter().flatten();
     let parts = parts.enumerate().flat_map(|(place, part)| {
         let dot = (place > 0).then(|| {
             div()

@@ -10,7 +10,7 @@ use paseo_hosts::{Direct, Host};
 
 use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
 use paseo_screens::{Answer, Hear, Machine, Workspaces};
-use paseo_settings_view::icon_of;
+use paseo_settings_view::{badge_of, icon_of};
 
 use crate::daemon::Shared;
 
@@ -68,10 +68,21 @@ impl Workspaces for Shared {
 }
 
 /// How the user tells this daemon from others. `kind` is the kind of machine that it says it runs on.
-pub(crate) fn describe(kind: Option<&str>, host: &Host, connection: &Direct) -> Machine {
+/// `is_near` tells whether it is the one that the app runs on.
+pub(crate) fn describe(
+    kind: Option<&str>,
+    host: &Host,
+    connection: &Direct,
+    is_near: bool,
+) -> Machine {
+    let looks = host.appearance();
+    let machine = looks.machine_or(kind);
+    let name = Some(host.label()).filter(|label| !label.trim().is_empty());
+    let name = name.unwrap_or(host.server_id().as_str());
     Machine {
         label: host.label().to_owned(),
-        icon: Some(icon_of(host.appearance().machine_or(kind))),
+        icon: Some(icon_of(machine)),
+        badge: badge_of(looks, machine, name, is_near),
         address: Some(short(&connection.endpoint.to_string())),
     }
 }

@@ -11,26 +11,31 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, Theme, icon};
 use paseo_ui::tight::tight;
 use paseo_workspaces::{
-    ChangeRequest, ChangeState, Checks, Detail, Elsewhere, Row, Service, Shown, Workspace,
+    ChangeRequest, ChangeState, Checks, Detail, Elsewhere, Row, Service, Workspace,
 };
 
 use crate::labels::chips;
 use crate::mark;
 use crate::names;
 use crate::sizes::{LINE, Sizes, TITLE_LINE};
+use crate::view::Look;
 
 /// `None` if there is nothing. `open_change` opens the page of the pull request.
-pub(crate) fn meta(
-    row: &Row,
-    shown: &Shown,
-    open_change: Press,
-    sizes: Sizes,
-    cx: &App,
-) -> Option<Div> {
+pub(crate) fn meta(row: &Row, look: &Look, open_change: Press, cx: &App) -> Option<Div> {
     let theme = cx.theme();
-    let mut details = shown.details(row);
+    let (sizes, badges) = (look.sizes, &look.badges);
+    let mut details = look.shown.details(row);
     details.retain(|own| !matches!(own, Detail::Service(_)) || !sizes.is_compact);
-    if details.is_empty() {
+    let host = &row.workspace.key.host;
+    let badge = badges.get(host).map(|badge| {
+        let badge = badge.clone().draw(theme);
+        badge.named(names::host_badge(host)).into_any_element()
+    });
+    // Where it is comes before what goes on there.
+    let is_place = |own: &&Detail<'_>| matches!(own, Detail::Branch(_) | Detail::Project(_));
+    let places = details.iter().take_while(is_place).count();
+    let has_badge = badge.is_some();
+    if details.is_empty() && !has_badge {
         return None;
     }
     let mut open_change = Some(open_change);
@@ -52,9 +57,11 @@ pub(crate) fn meta(
                 has_text,
             } => checks(own, has_text, sizes, theme).into_any_element(),
             Detail::Service(own) => service(own, sizes, theme).into_any_element(),
-            Detail::Labels(own) => chips(own, place == 0, theme).into_any_element(),
+            Detail::Labels(own) => chips(own, place == 0 && !has_badge, theme).into_any_element(),
         })
     });
+    let mut details: Vec<_> = details.collect();
+    details.splice(places..places, badge);
     let line = div()
         .flex()
         .items_center()

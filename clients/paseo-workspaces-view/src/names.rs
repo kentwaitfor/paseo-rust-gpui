@@ -5,8 +5,8 @@ use paseo_ui::names::Name;
 use paseo_workspaces::importing::SessionKey;
 use paseo_workspaces::worktree_setup::Number;
 use paseo_workspaces::{
-    ExplorerView, GroupId, GroupKey, LabelColor, LabelName, PaneId, ProjectKey, State, Subject,
-    WorkspaceKey,
+    ExplorerView, GroupId, GroupKey, HostId, LabelColor, LabelName, PaneId, ProjectKey, State,
+    Subject, WorkspaceKey,
 };
 
 /// Not Paseo's. There, the grouping decides what it is called.
@@ -569,6 +569,8 @@ pub const DISPLAY_OLD_DAEMON: Name = Name::new("sidebar-sort-update-host");
 pub const DISPLAY_TITLE: Name = Name::new("sidebar-display-title-source");
 pub const DISPLAY_SHOW: Name = Name::new("sidebar-display-show");
 pub const DISPLAY_CHECKS: Name = Name::new("sidebar-display-checks");
+pub const DISPLAY_HOSTS: Name = Name::new("sidebar-display-host-filter");
+pub const ALL_HOSTS: Name = Name::new("sidebar-host-filter-all");
 pub const DISPLAY_PROJECTS: Name = Name::new("sidebar-display-project-filter");
 pub const ALL_PROJECTS: Name = Name::new("sidebar-project-filter-all");
 pub const DISPLAY_LABELS: Name = Name::new("sidebar-display-label-filter");
@@ -622,6 +624,15 @@ pub fn checks_display(word: &str) -> Name {
 
 pub fn trailing(word: &str) -> Name {
     Name::of("sidebar-workspace-trailing", word)
+}
+
+pub fn host_choice(host: &HostId) -> Name {
+    Name::of("sidebar-host-filter", &host.0)
+}
+
+/// Tells where something is.
+pub fn host_badge(host: &HostId) -> Name {
+    Name::of("host-badge", &host.0)
 }
 
 pub fn project_choice(key: &ProjectKey) -> Name {

@@ -12,13 +12,15 @@ use jiff::Zoned;
 use paseo_ui::button::{Place, header_button};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::line_height;
+use paseo_ui::host_badge::HostBadge;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Header, Sizing};
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::Named;
 use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
-use paseo_workspaces::Heading;
+use paseo_ui::tight::tight;
+use paseo_workspaces::{Heading, HostId};
 
 use crate::archived::{Archived, ArchivedEvent, submenu};
 use crate::names;
@@ -50,6 +52,29 @@ enum Does {
     Archived(ArchivedEvent),
 }
 
+/// Below the title in a narrow window: the project, and the daemon that has it.
+fn home(
+    project: Option<Stateful<Div>>,
+    badge: Option<(HostId, HostBadge)>,
+    theme: &Theme,
+) -> Option<Div> {
+    let badge = badge.map(|(host, badge)| badge.draw(theme).named(names::host_badge(&host)));
+    if project.is_none() && badge.is_none() {
+        return None;
+    }
+    let is_between = project.is_some() && badge.is_some();
+    let dot = is_between.then(|| {
+        let color = theme.colors.foreground_extra_muted;
+        div()
+            .flex_none()
+            .text_size(theme.font_sizes.sm)
+            .text_color(color)
+            .child(tight("·"))
+    });
+    let line = div().min_w_0().flex().items_center().gap(px(6.));
+    Some(line.children(project).children(dot).children(badge))
+}
+
 /// Tells the time where the user is.
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
 
@@ -57,6 +82,8 @@ pub struct HeaderView {
     /// `None` until the daemon has told of the workspace.
     heading: Option<Heading>,
     offers: HeaderOffers,
+    /// Where the workspace is, for a narrow window.
+    badge: Option<(HostId, HostBadge)>,
     /// Behind the title, in a narrow window.
     switcher: Entity<SwitcherView>,
     menu: Entity<Menu<Does>>,
@@ -93,6 +120,7 @@ impl HeaderView {
         Self {
             heading: None,
             offers: HeaderOffers::default(),
+            badge: None,
             switcher,
             menu,
             archived: None,
@@ -110,6 +138,14 @@ impl HeaderView {
             self.offers = offers;
             self.heading = heading;
             self.fill_menu(cx);
+            cx.notify();
+        }
+    }
+
+    /// Where the workspace is, if the user wants to see that.
+    pub fn show_host(&mut self, badge: Option<(HostId, HostBadge)>, cx: &mut Context<Self>) {
+        if self.badge != badge {
+            self.badge = badge;
             cx.notify();
         }
     }
@@ -258,10 +294,12 @@ impl Render for HeaderView {
         let lines = div().flex();
         place(match header {
             Header::Full => lines.items_center().gap_2().child(title).children(project),
-            Header::Compact => lines
-                .flex_col()
-                .child(title)
-                .children(project.map(|project| div().flex().child(project))),
+            Header::Compact => {
+                lines
+                    .flex_col()
+                    .child(title)
+                    .children(home(project, self.badge.clone(), theme))
+            }
         })
     }
 }
