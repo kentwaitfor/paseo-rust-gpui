@@ -4276,6 +4276,7 @@ name = "paseo-own-daemon"
 version = "0.22.4-alpha.1"
 dependencies = [
  "jiff",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -4353,6 +4354,7 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "uuid",
  "web-time",
 ]
 

@@ -1,6 +1,7 @@
 //! What the rules need from the computer. The app has one for the real one, the tests a made-up one.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -35,4 +36,17 @@ pub trait Machine {
     /// How long the computer has been running. It never goes back, unlike the clock.
     fn uptime(&self) -> Duration;
     fn wait(&mut self, time: Duration);
+}
+
+/// A computer on which the app can start the daemon.
+pub trait Launcher: Machine {
+    /// Starts the daemon in its data folder, apart from the app, so that it can outlive it. The
+    /// error is why there is no such process.
+    fn launch(&mut self) -> Result<Pid, String>;
+    /// How this process that the app launched has ended, such as `exit 1`. `None` while it runs.
+    fn ended(&mut self, child: Pid) -> Option<String>;
+    /// Ends a launched process at once, with SIGKILL.
+    fn kill(&mut self, child: Pid);
+    /// The daemon's log file and its last 30 lines.
+    fn log(&self) -> (PathBuf, String);
 }

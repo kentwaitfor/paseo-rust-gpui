@@ -32,6 +32,7 @@ mod outbox;
 mod pairing;
 mod password_requests;
 mod pieces;
+mod program_requests;
 mod project_requests;
 mod projectless;
 mod provider_requests;
@@ -159,7 +160,7 @@ pub struct Daemon {
     pub agents: Arc<Agents>,
     pub followers: Followers,
     pub icons: Icons,
-    pub installations: Installations,
+    pub installations: Arc<Installations>,
     pub code_hosts: CodeHosts,
     pub creations: Creations,
     pub diffs: Arc<LiveDiffs>,

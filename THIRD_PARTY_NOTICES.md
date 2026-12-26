@@ -16,6 +16,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/storage/tables` | The statements that make the tables of Paseo's database, copied without changes from its server so that both can open the same file |
 | `crates/paseo-daemon/src/adapters/claude` | Written in Rust after Paseo's Claude adapter, with its lists of models and modes |
 | `crates/paseo-daemon/src/adapters/codex/rewind.rs`, `crates/paseo-daemon/claude-helper/fork.mjs` | Written after the way Paseo rewinds conversations with Codex and Claude |
+| `crates/paseo-core/src/program_updates.rs`, `crates/paseo-daemon/src/program_updates.rs`, `crates/paseo-daemon/src/adapters/releases.rs`, `crates/paseo-daemon/src/adapters/updater.rs` | Written in Rust after the way Paseo's server updates the programs of providers, with its texts and addresses |
 | `crates/paseo-daemon/src/adapters/acp/form.rs` | Written in Rust after the forms of Paseo's plugin library |
 | `crates/paseo-daemon/src/adapters/antigravity/icon.svg` | The icon of Paseo's Antigravity plugin, copied without changes. It shows a mark of Google |
 | `crates/paseo-daemon/src/adapters/mock` | Written in Rust after Paseo's test provider, with its texts and its lists of models and modes |
@@ -111,7 +112,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
 | `clients/paseo-editors-view/src` | Written in Rust after the button of Paseo's app that opens a workspace in another program, with its texts, sizes and test IDs |
 | `clients/paseo-editors-view/assets` | The logos of editors and file managers in Paseo's desktop app, copied without changes. See [Logos of editors and file managers](#logos-of-editors-and-file-managers) |
-| `clients/paseo-own-daemon/src` | Written in Rust after the way Paseo's desktop app and server package read `paseo.pid` and stop a daemon, with their texts |
+| `clients/paseo-own-daemon/src` | Written in Rust after the way Paseo's desktop app and server package read `paseo.pid`, start and stop a daemon, with their texts and their list of variables |
 | `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
