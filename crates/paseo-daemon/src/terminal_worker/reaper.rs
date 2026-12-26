@@ -112,6 +112,20 @@ pub async fn reap(home: &Path, grace: Duration, only: Option<&[PathBuf]>) -> Res
     }
 }
 
+/// Tries again what an earlier try could not end. For somebody who does not want to touch the terminals of a daemon that
+/// runs.
+pub async fn retry(home: &Path) -> Result<(), ReapError> {
+    let records = record::all(home)?;
+    let found = records.found.into_iter();
+    let closing = found.filter(|one| one.record.closing.is_some());
+    let unreadable = records.unreadable.into_iter().map(|one| one.path);
+    let paths: Vec<_> = closing.map(|one| one.path).chain(unreadable).collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    reap(home, Duration::ZERO, Some(&paths)).await
+}
+
 struct Candidate {
     program: TerminalProgram,
     state: Program,

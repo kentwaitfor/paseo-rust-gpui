@@ -8,6 +8,8 @@ use std::io;
 use std::process::Stdio;
 use std::time::Duration;
 
+use rustix::io::Errno;
+use rustix::process::{Signal, kill_process};
 use tokio::process::Command;
 
 use crate::adapters::starting::output_of;
@@ -137,6 +139,22 @@ pub fn below(all: &[Process], root: ProcessId) -> Vec<&Process> {
         }
     }
     found
+}
+
+/// Kills a process and what it started, and what they started. Other processes of its session stay.
+pub async fn kill_tree(root: ProcessId) -> io::Result<()> {
+    let mut all = all().await?;
+    for one in &mut all {
+        one.session = None;
+    }
+    let started = below(&all, root).into_iter().map(|one| one.id);
+    for process in [root].into_iter().chain(started) {
+        match kill_process(process.get(), Signal::KILL) {
+            Err(error) if error != Errno::SRCH => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// What the process got when it started, on Linux. `None` if it is gone.

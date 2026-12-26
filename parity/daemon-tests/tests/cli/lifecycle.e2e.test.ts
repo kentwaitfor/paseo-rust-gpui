@@ -2,7 +2,8 @@
 // program is the published one, and starts the daemon under test. A worker of the Rust daemon becomes slow in another
 // way than one in Node, and the Rust daemon stands in for an old supervisor by taking its owner endpoint out of the lock
 // file. The published program keeps `connectToDaemon` to itself, so the test calls what refuses in it. The case for Windows
-// only is left out.
+// only is left out. With the Rust daemon, everything runs twice: with Paseo's commands, and with its own `start`, `stop`,
+// `restart` and `status` in their place.
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -16,6 +17,7 @@ import { type DaemonInstance, waitForDaemonReady } from "@getpaseo/server/daemon
 import { describe, expect, test } from "vitest";
 import { PASEO } from "../../support/cli.ts";
 import { daemonUnderTest } from "../../support/daemon-program.ts";
+import { localCommand } from "../../support/own-commands.ts";
 import { becomeSlow } from "../../support/slow-worker.ts";
 
 const packages = path.join(import.meta.dirname, "../../../node_modules/@getpaseo");
@@ -79,7 +81,7 @@ async function pollUntil<T>(
 // process to take a reserved one. Use it when the test needs no fixed port.
 const ownPort = "127.0.0.1:0";
 
-async function fixture() {
+async function newFixture(own: boolean) {
   const root = await mkdtemp(path.join(tmpdir(), "paseo lifecycle "));
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("PASEO_"))),
@@ -89,9 +91,11 @@ async function fixture() {
   const homes = [path.join(root, "a"), path.join(root, "b")];
   const owned = new Map<string, { pid: number; startedAt: string }>();
   async function run(args: string[], overrides: NodeJS.ProcessEnv = {}) {
-    const child = spawn(process.execPath, [...PASEO, ...args], {
+    const all = { ...env, ...overrides };
+    const program = localCommand(args, all, own);
+    const child = spawn(program.command, program.args, {
       cwd: root,
-      env: { ...env, ...overrides },
+      env: all,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "",
@@ -182,7 +186,11 @@ async function dropOwnerEndpoint(home: string) {
   await writeFile(file, JSON.stringify(lock));
 }
 
-describe.concurrent("daemon lifecycle", () => {
+const commands = process.env.PARITY_DAEMON ? [["Paseo's commands", false] as const, ["its own commands", true] as const] : [["Paseo's commands", false] as const];
+
+describe.concurrent.each(commands)("daemon lifecycle with %s", (_, own) => {
+  const fixture = () => newFixture(own);
+
   test("managed two-home restart retains its supervisor and never routes ordinary commands or stop to the other home", async () => {
     const f = await fixture();
     const [a, b] = f.homes as [string, string];
@@ -504,9 +512,11 @@ runSupervisor({
       try {
         await f.configure(home, `127.0.0.1:${await port()}`);
         const slow = await becomeSlow(home, 30000);
-        child = spawn(process.execPath, [...PASEO, ...launchArgs, "--home", home], {
+        const env = { ...f.env, ...slow };
+        const program = localCommand([...launchArgs, "--home", home], env, own);
+        child = spawn(program.command, program.args, {
           cwd: f.root,
-          env: { ...f.env, ...slow },
+          env,
           stdio: "ignore",
         });
         const exited = new Promise((resolve) => child!.once("exit", resolve));
@@ -745,15 +755,13 @@ runSupervisor({
       const configPath = path.join(home, "config.json");
       const saved = await readFile(configPath, "utf8");
       const slow = await becomeSlow(home, 30000);
-      starter = spawn(
-        process.execPath,
-        [...PASEO, "--json", "start", "--home", home, "--timeout", "2"],
-        {
-          cwd: f.root,
-          env: { ...f.env, ...slow },
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      );
+      const env = { ...f.env, ...slow };
+      const program = localCommand(["--json", "start", "--home", home, "--timeout", "2"], env, own);
+      starter = spawn(program.command, program.args, {
+        cwd: f.root,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
       let errors = "";
       starter.stderr!.on("data", (data) => {
         errors += data;

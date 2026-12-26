@@ -9,6 +9,7 @@ mod agent_tools;
 mod agents;
 mod catalogs;
 mod code_hosts;
+mod commands;
 mod config;
 mod connections;
 mod followers;
@@ -93,7 +94,16 @@ fn write_log(style: LogStyle) {
 fn main() -> ExitCode {
     open_files::allow_many();
     let mut arguments = std::env::args_os().skip(1);
-    match arguments.next().as_deref().and_then(OsStr::to_str) {
+    let first = arguments.next();
+    let first = first.as_deref().and_then(OsStr::to_str);
+    if let Some(name) = first.and_then(commands::Name::find) {
+        return commands::run(name, arguments);
+    }
+    match first {
+        Some("help" | "-h" | "--help") => {
+            commands::overview();
+            return ExitCode::SUCCESS;
+        }
         Some(STARTER) => return paseo_terminals::become_program(arguments),
         Some(terminal_worker::LAUNCHER) => return terminal_worker::run_launcher(arguments),
         Some(terminal_worker::MARKER) => return terminal_worker::run_worker(arguments),
@@ -101,6 +111,12 @@ fn main() -> ExitCode {
         _ => {}
     }
     let mut options: Vec<String> = std::env::args().skip(1).collect();
+    if first == Some(commands::BACKGROUND) {
+        // Whoever ends the terminal or the group of the command must not end the daemon. It can only fail if nobody
+        // else is in the group.
+        let _ = rustix::process::setsid();
+        options.remove(0);
+    }
     let is_worker = options
         .first()
         .is_some_and(|first| first == supervisor::WORKER);
