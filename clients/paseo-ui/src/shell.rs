@@ -241,6 +241,8 @@ impl Edge {
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(all(feature = "measure", not(target_family = "wasm")))]
+        crate::measure::listen(window, cx);
         let opened = cx.background_executor().now();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
