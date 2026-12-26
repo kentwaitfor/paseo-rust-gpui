@@ -9,7 +9,7 @@ use gpui::{
 use std::ops::Range;
 
 use crate::color::Color;
-use crate::font::reach;
+use crate::font::reach_of;
 
 /// A short text on one line. GPUI makes its own texts up to a point wider, and what is beside them
 /// moves.
@@ -137,7 +137,10 @@ impl Shaped {
     }
 
     fn paint_backgrounds(&self, parts: &[Part], place: Bounds<Pixels>, window: &mut Window) {
-        let (above, below) = reach(self.font_size, window);
+        let Some(first) = self.runs.first() else {
+            return;
+        };
+        let (above, below) = reach_of(&first.font, self.font_size, window);
         let top = place.top() + (self.height - above - below) / 2.;
         for part in parts {
             let Some(background) = part.background else {
