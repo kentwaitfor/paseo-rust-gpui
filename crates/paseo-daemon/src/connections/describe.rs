@@ -1,6 +1,6 @@
 //! Workspaces in the form that clients read.
 
-use paseo_core::agents::{Agent, Standing, Visibility};
+use paseo_core::agents::{Standing, Visibility};
 use paseo_core::git::Upstream;
 use paseo_core::pull_requests::Trait;
 use paseo_core::scripts::Shown as Script;
@@ -16,6 +16,7 @@ use paseo_protocol::{
 };
 
 use crate::adapters::git;
+use crate::agents::Snapshot;
 use crate::code_hosts::{CodeHosts, Web};
 use crate::terminals::Shown;
 use crate::workspaces::{Entry, folder_name};
@@ -194,7 +195,7 @@ fn place(workspace: &Workspace, project: &Project) -> ProjectPlacementPayload {
 pub fn listed(
     entry: Entry,
     scripts: Vec<Script>,
-    agents: &[Agent],
+    agents: &[Snapshot],
     terminals: &[Shown],
     standings: &Standings,
     hosts: &CodeHosts,
@@ -248,8 +249,8 @@ pub fn listed(
         Standing::Attention => CreationSnapshotWorkspaceStatus::Attention,
         Standing::Done => CreationSnapshotWorkspaceStatus::Done,
     };
-    let waits_for: usize = own.clone().map(Agent::waits_for).sum();
-    let heartbeats: usize = own.map(Agent::heartbeats).sum();
+    let waits_for: usize = own.clone().map(|agent| agent.waits_for()).sum();
+    let heartbeats: usize = own.map(|agent| agent.heartbeats()).sum();
     described.last_user_message_at = Some(last_message);
     described.waiting_on = i64::try_from(waits_for).ok();
     described.heartbeat_count = i64::try_from(heartbeats).ok();

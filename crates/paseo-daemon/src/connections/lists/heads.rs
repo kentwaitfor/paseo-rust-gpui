@@ -122,7 +122,10 @@ impl Lists {
                     || one.title.as_ref().is_some_and(|title| !title.is_empty())
             });
             cut |= agents.len() > AGENTS;
-            let agents = agents.iter().take(AGENTS).map(archives::describe);
+            let agents = agents
+                .iter()
+                .take(AGENTS)
+                .map(|agent| archives::describe(agent));
             let background = workspace.background;
             let row = archives::row(workspace, project, agents.collect());
             ArchivedWorkspaceHeadItem {
@@ -166,10 +169,10 @@ impl Lists {
         let mut items: Vec<_> = agents
             .into_iter()
             .map(|agent| ArchivedAgentHeadItem {
-                id: agent.id,
-                title: agent.title,
-                provider: agent.provider,
-                archived_at: agent.archived_at.unwrap_or_default(),
+                id: agent.id.clone(),
+                title: agent.title.clone(),
+                provider: agent.provider.clone(),
+                archived_at: agent.archived_at.clone().unwrap_or_default(),
             })
             .collect();
         items.sort_by(|one, other| {

@@ -52,7 +52,7 @@ impl State {
             id: agent,
             provider,
             ..
-        } = &self.agent;
+        } = &*self.agent;
         let store = &self.storage.subagents;
         let news = match change {
             Change::Described(description) => {
