@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::Context;
 use indexmap::IndexMap;
 use paseo_core::git::Limits;
+use paseo_core::skills::Selection;
 use paseo_protocol::MutableDaemonConfig;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -45,6 +46,7 @@ const AGENTS: [&str; 5] = [
 const LIMIT: &str = "catalogRefreshTimeoutMs";
 const PROFILES: &str = "agentProfiles";
 const PROVIDERS: &str = "providers";
+const SKILLS: &str = "skills";
 /// How names for workspaces and the like are made.
 const METADATA: &str = "metadataGeneration";
 
@@ -104,6 +106,7 @@ impl Settings {
             "resumeOnStartup": false,
             "resumePrompt": RESUME,
             "appendSystemPrompt": "",
+            SKILLS: {},
         });
         for (part, names) in [("daemon", &DAEMON[..]), ("agents", &AGENTS)] {
             for name in names {
@@ -133,7 +136,7 @@ impl Settings {
         chosen["app"] = json!({ "baseUrl": app });
         chosen["pluginsEnabled"] = saved["pluginsEnabled"].as_bool().unwrap_or(false).into();
         if let Some(selection) = saved.pointer("/agents/skills/selection") {
-            chosen["skills"] = json!({ "selection": selection });
+            chosen[SKILLS] = json!({ "selection": selection });
         }
         Self {
             file,
@@ -343,6 +346,27 @@ impl Settings {
         Ok(self.save(change).await?)
     }
 
+    /// Which skills the user chose for agent programs. `None` if nobody ever chose.
+    pub fn skills(&self) -> Option<Selection> {
+        let chosen = self.lock();
+        let selection = chosen.get(SKILLS)?.get("selection")?;
+        Some(Selection::read(selection))
+    }
+
+    /// `false` if nothing is different then.
+    pub async fn save_skills(&self, selection: Selection) -> Result<bool, SettingsError> {
+        let _one = self.changing.lock().await;
+        let skills = json!({ "selection": selection });
+        if self.lock().get(SKILLS) == Some(&skills) {
+            return Ok(false);
+        }
+        let own = skills.clone();
+        self.save(move |file| with_skills(file, own.clone()))
+            .await?;
+        self.lock().insert(SKILLS.into(), skills);
+        Ok(true)
+    }
+
     /// Changes the file as it is now, because the user may have edited it.
     async fn save(
         &self,
@@ -465,6 +489,14 @@ fn changed_file(file: Value, patch: Map<String, Value>, removed: &[String]) -> V
         }
         file.insert("agents".into(), part.into());
     }
+    file.into()
+}
+
+fn with_skills(file: Value, skills: Value) -> Value {
+    let mut file = object(file);
+    let mut agents = object(file.remove("agents").unwrap_or_default());
+    agents.insert(SKILLS.into(), skills);
+    file.insert("agents".into(), agents.into());
     file.into()
 }
 

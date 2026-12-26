@@ -25,6 +25,7 @@ mod pushes;
 mod schedules;
 mod scripts;
 mod setups;
+mod skills;
 mod supervisor;
 mod terminal_worker;
 mod terminals;

@@ -19,6 +19,7 @@ pub mod remotes;
 pub mod schedules;
 pub mod scripts;
 pub mod search;
+pub mod skills;
 pub mod suggestions;
 pub mod tickets;
 pub mod timeline;
