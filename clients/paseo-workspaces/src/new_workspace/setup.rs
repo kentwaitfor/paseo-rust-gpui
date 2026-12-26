@@ -128,7 +128,7 @@ impl Setup {
     /// The worktrees of another project are not those of the one before.
     pub fn follow(&mut self, project: &Choice) {
         let id = |choice: &Choice| match choice {
-            Choice::Project(project) => Some(project.id.clone()),
+            Choice::Project(project) | Choice::Gone(project) => Some(project.id.clone()),
             Choice::NoProject | Choice::Nothing => None,
         };
         if *project == Choice::Nothing {

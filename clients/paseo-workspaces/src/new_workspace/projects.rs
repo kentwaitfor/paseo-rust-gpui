@@ -115,6 +115,9 @@ impl Candidates {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
     Project(Candidate),
+    /// This daemon doesn't have it any more, but another one does. Nothing can be made in it, as in
+    /// the original, until the user chooses another one.
+    Gone(Candidate),
     /// In a folder of its own, which the daemon makes.
     NoProject,
     /// The daemon has no project that can have one, or has not told yet.
@@ -183,9 +186,6 @@ impl Choosing {
     }
 
     /// The same, where the usual ones can be of other daemons.
-    ///
-    /// The original can keep one that this daemon doesn't have any more, without a folder, if another
-    /// daemon has it. Nothing can be made in it, so here another one takes its place.
     pub fn follow_from(&mut self, offer: Offer<'_>, usual: Usual<'_>) {
         let Candidates { all, others } = offer.projects;
         let host = self.host.clone();
@@ -219,7 +219,15 @@ impl Choosing {
         let late = now.filter(|now| wanted.is_some_and(|own| own.id == now.id));
         let late = late.and_then(|now| other(now).filter(|told| told.key == now.key));
         let close = start.filter(is_close);
-        self.now = close.or(told).or(late).or(start).or(all.first()).cloned();
+        let gone = self.now.as_ref().filter(|_| is_usual);
+        let gone = gone.and_then(|now| wanted.filter(|own| own.key == now.key && !is_here(own)));
+        self.now = close
+            .or(told)
+            .or(late)
+            .or(gone)
+            .or(start)
+            .or(all.first())
+            .cloned();
     }
 
     pub fn choice(&self, offer: Offer<'_>) -> Choice {
@@ -228,7 +236,14 @@ impl Choosing {
         if offer.has_no_project && (self.picked_no_project || starts_without) {
             return Choice::NoProject;
         }
-        self.now.clone().map_or(Choice::Nothing, Choice::Project)
+        let Some(now) = self.now.clone() else {
+            return Choice::Nothing;
+        };
+        let host = self.host.as_ref();
+        match host.is_none_or(|host| now.id_at(host).is_some()) {
+            true => Choice::Project(now),
+            false => Choice::Gone(now),
+        }
     }
 
     pub fn pick(&mut self, project: &Candidate) {

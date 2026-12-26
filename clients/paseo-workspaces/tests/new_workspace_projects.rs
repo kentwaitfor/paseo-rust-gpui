@@ -158,6 +158,7 @@ impl Page {
         let all = self.candidates(&self.now.host);
         let (choice, project) = match self.choosing.choice(offer(&all)) {
             Choice::Project(project) => (option_id(&project), Some(project)),
+            Choice::Gone(project) => (option_id(&project), None),
             Choice::NoProject => ("no-project".into(), None),
             Choice::Nothing => (String::new(), None),
         };
