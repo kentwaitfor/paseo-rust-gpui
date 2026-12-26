@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, DragMoveEvent, ElementId, ExternalPaths, FontWeight, Role, Window, div,
-    ease_in_out, px,
+    AnyElement, App, DragMoveEvent, ElementId, ExternalPaths, FontWeight, Modifiers, MouseButton,
+    MouseMoveEvent, PlatformInput, Role, Window, div, ease_in_out, px,
 };
 use web_time::Instant;
 
@@ -106,15 +106,17 @@ impl RenderOnce for DropZone {
         if is_moving {
             window.request_animation_frame();
         }
-        let follow = move |event: &DragMoveEvent<ExternalPaths>, _: &mut Window, cx: &mut App| {
-            let is_above = event.bounds.contains(&event.event.position);
-            drag.update(cx, |drag, cx| {
-                if drag.is_above != is_above {
-                    drag.is_above = is_above;
-                    cx.notify();
-                }
-            });
-        };
+        let follow =
+            move |event: &DragMoveEvent<ExternalPaths>, window: &mut Window, cx: &mut App| {
+                use_the_mouse(window, cx);
+                let is_above = event.bounds.contains(&event.event.position);
+                drag.update(cx, |drag, cx| {
+                    if drag.is_above != is_above {
+                        drag.is_above = is_above;
+                        cx.notify();
+                    }
+                });
+            };
         let take = self.take;
         // It lies above the content, so that nothing in there is in the way.
         let catcher = div().absolute().inset_0().on_drag_move(follow).on_drop(
@@ -133,6 +135,22 @@ impl RenderOnce for DropZone {
                 zone.child(backdrop(window, cx).opacity(opacity))
             })
     }
+}
+
+/// After a key, GPUI takes nothing to be under the mouse until it moves over the window. Files from
+/// another program don't count as that, so they would be lost.
+fn use_the_mouse(window: &mut Window, cx: &mut App) {
+    if !window.last_input_was_keyboard() {
+        return;
+    }
+    window.defer(cx, |window, cx| {
+        let moved = MouseMoveEvent {
+            position: window.mouse_position(),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        };
+        window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+    });
 }
 
 fn backdrop(window: &Window, cx: &App) -> impl IntoElement + Styled {
