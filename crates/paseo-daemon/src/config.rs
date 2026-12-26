@@ -1,6 +1,7 @@
 //! Settings from the environment and `config.json`.
 
 mod file;
+mod host_names;
 mod log;
 mod profiles;
 mod providers;
@@ -19,6 +20,7 @@ use paseo_core::git::Limits;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use self::host_names::HostNames;
 pub use self::log::{LogFormat, LogLevel, LogPlace, LogStyle};
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
@@ -80,6 +82,8 @@ pub struct Config {
     pub password: Password,
     /// Web pages that may use this daemon, besides its own.
     pub origins: Vec<String>,
+    /// What clients may call this machine.
+    pub host_names: HostNames,
     /// The folder with the web app that the daemon serves, if it does.
     pub web_app: Option<PathBuf>,
     /// The folder for new worktrees, if the user chose one.
@@ -140,6 +144,8 @@ impl Config {
             relay,
             git,
         } = Resolved::read(file, &saved, &variable)?;
+        let host_names = variable("PASEO_HOSTNAMES").or_else(|| variable("PASEO_ALLOWED_HOSTS"));
+        let host_names = HostNames::read(host_names.as_deref(), &saved);
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
         for warning in removed::warnings(&saved, &variable) {
@@ -151,6 +157,7 @@ impl Config {
             home,
             listen,
             origins,
+            host_names,
             web_app,
             worktrees,
             git,
@@ -339,10 +346,13 @@ mod tests {
 
     #[test]
     fn the_environment_wins_over_the_saved_settings() {
-        let saved = r#"{"daemon":{"listen":"127.0.0.1:7000","auth":{"password":"hash"}}}"#;
+        let hash = file::HASH;
+        let saved =
+            json!({ "daemon": { "listen": "127.0.0.1:7000", "auth": { "password": hash } } });
+        let saved = &*saved.to_string();
         let config = load(&[], Some(saved)).unwrap();
         assert_eq!(config.listen.to_string(), "127.0.0.1:7000");
-        assert_eq!(config.password, Password::Saved("hash".into()));
+        assert_eq!(config.password, Password::Saved(hash.into()));
         let settings = [
             ("PASEO_LISTEN", "127.0.0.1:7001"),
             ("PASEO_PASSWORD", "secret"),

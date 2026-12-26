@@ -97,3 +97,21 @@ test("a workspace that is made with its agent is running", async () => {
   const tree = await clients[0]!.createAgent({ ...MODEL, cwd, initialPrompt: "Hello", worktree });
   expect(await first(tree.workspaceId)).toEqual(RUNNING);
 }, 60_000);
+
+test("for a schedule only a worktree is running before its agent starts", async () => {
+  for (const [isolation, status] of [
+    ["local", DONE],
+    ["worktree", RUNNING],
+  ] as const) {
+    const config = { provider: "codex", cwd, isolation, archiveOnFinish: false };
+    const { schedule } = await clients[0]!.scheduleCreate({
+      prompt: firstAgentContext.prompt,
+      cadence: { type: "cron", expression: "0 0 1 1 *" },
+      target: { type: "new-agent", config },
+    });
+    const ran = await clients[0]!.scheduleRunOnce({ id: schedule!.id });
+    expect(ran.error).toBeNull();
+    const { schedule: after } = await clients[0]!.scheduleInspect({ id: schedule!.id });
+    expect(await first(after!.runs[0]!.workspaceId ?? undefined), isolation).toEqual(status);
+  }
+}, 60_000);

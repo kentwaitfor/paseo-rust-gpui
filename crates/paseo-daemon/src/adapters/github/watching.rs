@@ -15,12 +15,11 @@ use paseo_core::watches::{
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
-use url::Url;
 
 use super::batch::{TOGETHER, locked, repository};
 use super::{GitHub, Place, user};
-use crate::adapters::host_program::moment;
-use crate::code_hosts::{AskedRequest, Failure, Pause, Watching};
+use crate::adapters::host_program::{moment, web_address};
+use crate::code_hosts::{AskedRequest, Failure, Pace, Pause, Watching};
 
 const NO_URL: &str = "Enter a GitHub pull request URL.";
 /// With these, `gh` would send the user's token for one host to another one.
@@ -117,6 +116,14 @@ impl Watching for GitHub {
         }
     }
 
+    fn host(&self, url: &str) -> String {
+        Named::read(url).map_or(String::new(), |named| named.host.to_owned())
+    }
+
+    fn pace(&self, _: &str) -> Pace {
+        Pace::Together
+    }
+
     fn pause(&self, host: &str) -> Option<Pause> {
         let until = self.paused_until(host)?;
         let why = why(until);
@@ -127,8 +134,15 @@ impl Watching for GitHub {
         &'a self,
         host: &'a str,
         asked: &'a [AskedRequest],
-    ) -> BoxFuture<'a, Vec<Result<Snapshot, String>>> {
-        self.look_at(host, asked).boxed()
+    ) -> BoxFuture<'a, Vec<Result<Snapshot, Failure>>> {
+        let looked = self.look_at(host, asked);
+        looked
+            .map(|all| {
+                all.into_iter()
+                    .map(|one| one.map_err(Failure::Useless))
+                    .collect()
+            })
+            .boxed()
     }
 }
 
@@ -245,11 +259,6 @@ impl Run {
             ) => CheckState::Failed,
             _ => CheckState::Neutral,
         };
-        let url = |text: Option<String>| {
-            text.filter(|text| {
-                Url::parse(text).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
-            })
-        };
         match self {
             Self::CheckRun {
                 id,
@@ -268,7 +277,7 @@ impl Run {
                     _ => Some("PENDING"),
                 };
                 let state = state(word);
-                let url = url(details_url);
+                let url = web_address(details_url);
                 (
                     run.unwrap_or_else(at),
                     Check {
@@ -286,7 +295,7 @@ impl Run {
                 state: word,
                 created_at,
             } => {
-                let (url, state) = (url(target_url), state(Some(&word)));
+                let (url, state) = (web_address(target_url), state(Some(&word)));
                 (
                     moment(created_at.as_deref()),
                     Check {

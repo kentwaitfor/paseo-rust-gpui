@@ -6,8 +6,8 @@ use std::sync::PoisonError;
 
 use indexmap::IndexMap;
 use paseo_core::workspaces::{
-    CreateError, Folder, Managed, Resident, Surroundings, Wishes, Workspace, WorkspaceKind,
-    Workspaces,
+    Checkout, CreateError, Folder, Managed, Resident, Surroundings, Wishes, Workspace,
+    WorkspaceKind, Workspaces,
 };
 
 use super::{Directory, Entry, OpenError, real_path};
@@ -83,6 +83,45 @@ impl Directory {
             self.publish(Update::Expects(id.clone()));
         }
         Ok(id)
+    }
+
+    /// Like [`Self::create_for_agent`], but a worktree that Paseo made stays in the project of its repository.
+    pub async fn create_for_schedule(
+        &self,
+        asked: &str,
+        wishes: Wishes,
+    ) -> Result<Entry, OpenError> {
+        let path = self.absolute(asked);
+        let checkout = self.checkout(&path).await?;
+        let Some(main) = self.repository_of_ours(&path, &checkout) else {
+            return self.create_for_agent(asked, wishes).await;
+        };
+        let real = real_path(&path);
+        self.change_at(main, |known, repository, around| {
+            let folder = Folder {
+                path: &path,
+                real_path: &real,
+                checkout: &checkout,
+                managed: self.managed(&path, &real),
+            };
+            Ok(known.create_in_known_worktree(&folder, repository, around, wishes)?)
+        })
+        .await
+    }
+
+    /// The first folder of the repository, if this is a worktree that Paseo made.
+    fn repository_of_ours(&self, path: &str, checkout: &Checkout) -> Option<String> {
+        let Checkout::Git {
+            root,
+            main_root,
+            ours: Some(_),
+            ..
+        } = checkout
+        else {
+            return None;
+        };
+        let is_outside = self.managed(path, &real_path(path)) == Managed::Outside;
+        is_outside.then(|| main_root.as_ref().unwrap_or(root).clone())
     }
 
     /// Looks at a folder, changes what is known, and saves it.

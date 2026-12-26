@@ -1,7 +1,7 @@
 //! The process that does the work: it opens the data folder, listens, and ends in good order.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -34,6 +34,7 @@ use crate::lifecycle::{Notice, Stopping, TerminalFate, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
 use crate::pushes::Pushes;
+use crate::schedules::Schedules;
 use crate::scripts::Scripts;
 use crate::terminal_worker;
 use crate::terminals::{self, Terminals};
@@ -126,6 +127,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let active = workspaces.active().await;
     let code_hosts = Arc::new(CodeHosts::default());
     let audience = Arc::new(Arc::downgrade(&agents));
+    let schedules = Schedules::load(&config.home, Arc::<Weak<Agents>>::clone(&audience)).await?;
+    agents.end_heartbeats(&schedules);
     // Before the followers, for whom an agent that watches something is not done.
     let sources = Arc::<CodeHosts>::clone(&code_hosts);
     let watches = Watches::start(&config.home, sources, audience).await;
@@ -171,6 +174,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         home: config.home.clone(),
         code_hosts,
         watches,
+        schedules,
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         sessions: Sessions::new(Arc::clone(&updates)),
@@ -186,6 +190,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         settings: config.settings,
         providers: Box::new(make),
         origins: config.origins,
+        host_names: config.host_names,
         workspaces,
         listen: listen.clone(),
         stopping: stopping.clone(),
@@ -199,6 +204,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             proxies: config.proxies,
         },
     });
+    connections::schedule_runs::begin(&daemon);
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
@@ -218,7 +224,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     });
     connections::pushing::follow(Arc::clone(&daemon));
     let routes = connections::routes(Arc::clone(&daemon));
-    let strangers = routes.clone().layer(Extension(Peer::Network));
+    let peer = match network {
+        Some(Listener::Socket(..)) => Peer::Socket,
+        _ => Peer::Network,
+    };
+    let strangers = routes.clone().layer(Extension(peer));
     let strangers = strangers_at(network, strangers, stopping.clone());
     let owner = owner_at(
         local,
@@ -247,6 +257,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     begun(stopping.follow()).await;
     tracing::info!("stopping");
+    daemon.schedules.stop();
     daemon.watches.close().await;
     daemon.followers.stop();
     daemon.agents.refuse_new();
