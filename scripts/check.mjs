@@ -7,6 +7,7 @@
 //   --only <names>     run only these checks, separated by commas
 //   --seed <number>    also try this set of random messages in wire-schema and stories in client-original
 //   --list             name the checks without running them
+//   --caches           name the build caches that the checks can use, for .github/actions/setup
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -31,13 +32,14 @@ const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
 /**
  * Each check names the folder or file it needs, the changed files that call for it, and its
  * commands. `system` limits a check to one operating system. One with `onlyNamed` runs when `--only` names it.
+ * `caches` are those of GitHub's build caches that it can use.
  */
 export const CHECKS_IN_ORDER = [
   {
     name: "check-script",
     needs: "scripts/check.test.mjs",
     when: CHECKS,
-    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs", "scripts/queue-approval.test.mjs", "scripts/decisions.test.mjs"]],
+    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs", "scripts/queue-approval.test.mjs", "scripts/decisions.test.mjs", "scripts/drop-own-builds.test.mjs"]],
   },
   {
     name: "private-details",
@@ -59,6 +61,7 @@ export const CHECKS_IN_ORDER = [
   },
   {
     name: "lint",
+    caches: ["daemon"],
     needs: "Cargo.toml",
     when: RUST,
     commands: ({ crates }) => [
@@ -67,12 +70,14 @@ export const CHECKS_IN_ORDER = [
   },
   {
     name: "test",
+    caches: ["daemon"],
     needs: "Cargo.toml",
     when: (file) => RUST.test(file) || EVERY_CRATE.test(file),
     commands: ({ crates }) => [["cargo", "test", "--locked", ...crates]],
   },
   {
     name: "wire-schema",
+    caches: ["daemon", "npm"],
     needs: "tools/protocol-gen/package.json",
     when: /^(Cargo\.(toml|lock)|rust-toolchain\.toml|crates\/paseo-protocol\/.*|tools\/protocol-gen\/.*)$/,
     folder: "tools/protocol-gen",
@@ -87,6 +92,7 @@ export const CHECKS_IN_ORDER = [
   {
     // Tests both systems' recordings wherever it runs, so one system is enough.
     name: "comparison-tool",
+    caches: ["npm"],
     needs: "parity/package.json",
     when: PARITY,
     system: "linux",
@@ -100,6 +106,7 @@ export const CHECKS_IN_ORDER = [
   {
     // The original daemon against its own recordings and the process contract.
     name: "original-daemon",
+    caches: ["npm"],
     needs: "parity/package.json",
     when: PARITY,
     folder: "parity",
@@ -118,6 +125,7 @@ export const CHECKS_IN_ORDER = [
   },
   {
     name: "client-lint",
+    caches: ["clients"],
     needs: "clients/Cargo.toml",
     when: CLIENTS,
     folder: "clients",
@@ -141,6 +149,7 @@ export const CHECKS_IN_ORDER = [
   },
   {
     name: "client-test",
+    caches: ["clients"],
     needs: "clients/Cargo.toml",
     when: CLIENTS,
     folder: "clients",
@@ -149,6 +158,7 @@ export const CHECKS_IN_ORDER = [
   {
     // The clients with the original client and daemon, which are installed in parity.
     name: "client-original",
+    caches: ["clients", "npm"],
     needs: "clients/compare/check.mjs",
     when: (file) => CLIENTS.test(file) || /^parity\/(src\/daemon\.ts|package(-lock)?\.json)$/.test(file),
     folder: "parity",
@@ -198,6 +208,11 @@ export function choose(changed, { system = process.platform, exists = () => true
       (only ? only.includes(check.name) : !check.onlyNamed) &&
       (everything || changed.some((file) => matches(check.when, file))),
   );
+}
+
+/** The names of the build caches that these checks can use. */
+export function cachesOf(checks) {
+  return [...new Set(checks.flatMap(({ caches = [] }) => caches))].sort();
 }
 
 /**
@@ -287,20 +302,25 @@ async function main() {
       only: { type: "string" },
       seed: { type: "string" },
       list: { type: "boolean", default: false },
+      caches: { type: "boolean", default: false },
     },
   });
   const level = positionals[0] ?? "changed";
   if (!["changed", "all"].includes(level) || positionals.length > 1) {
-    throw new Error("Usage: node scripts/check.mjs [changed|all] [--base commit] [--only names] [--seed number] [--list]");
+    throw new Error("Usage: node scripts/check.mjs [changed|all] [--base commit] [--only names] [--seed number] [--list] [--caches]");
   }
   const only = options.only?.split(",");
   const unknown = only?.filter((name) => !CHECKS_IN_ORDER.some((check) => check.name === name));
   if (unknown?.length) throw new Error(`No such check: ${unknown.join(", ")}`);
 
   const changed = level === "all" ? null : changedSince(options.base);
-  if (level === "changed" && changed === null) console.log(`${options.base} is not known here, so everything runs.`);
+  if (level === "changed" && changed === null) console.error(`${options.base} is not known here, so everything runs.`);
   const base = changed === null ? undefined : options.base;
   const chosen = choose(changed, { only, exists: (name) => existsSync(path.join(ROOT, name)) });
+  if (options.caches) {
+    console.log(cachesOf(chosen).join(" "));
+    return;
+  }
   if (chosen.length === 0) {
     console.log("Nothing that changed needs a check.");
     return;

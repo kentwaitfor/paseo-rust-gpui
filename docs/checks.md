@@ -71,12 +71,17 @@ artifact named `passed-<tree ID>` for 30 days, and later runs look for it. Only
 artifacts from this repository's own branches count, because a pull request from a fork can change the workflow
 and save anything under that name.
 
-## The build cache
+## The build caches
 
-GitHub keeps what was built of the daemon and the clients, so that a run compiles only what changed. Only runs on `main`
-save it, mostly the nightly one, under a name made from the lock files. Until then a run uses the newest one there is. After
-a change to the cached folders no older cache fits, so start the nightly run by hand. Restoring and saving have to name
-the same folders: `.github/actions/setup`, `checks.yml` and `nightly.yml`.
+GitHub keeps the compiled libraries of others for the daemon and for the clients, and the packages of npm, in a cache each. A
+run loads only those that its checks can use, as `caches` in `CHECKS_IN_ORDER` says. Our own crates are left out, because
+Cargo compiles them again after every checkout. Together the caches have to stay well below the 10 GB that GitHub
+gives for free. Above that it deletes some.
+
+Only the nightly run saves them, under names made from the lock files, and only if there is none yet with that name. It
+starts without them, so that nothing old collects in them. Other runs use the newest there is, and compile what is missing.
+After a change to the cached folders no older cache fits, so start the nightly run by hand. Restoring and saving have to
+name the same folders: `.github/actions/setup` and `nightly.yml`.
 
 ## Pull requests from forks
 

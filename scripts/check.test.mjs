@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CHECKS_IN_ORDER, choose, crateOptions } from "./check.mjs";
+import { CHECKS_IN_ORDER, cachesOf, choose, crateOptions } from "./check.mjs";
 
 const all = (changed, options) => choose(changed, { system: "linux", ...options }).map(({ name }) => name);
 /** Without the one check that every change calls for. */
@@ -92,4 +92,18 @@ test("a seed adds to the fixed messages of wire-schema and does not replace them
       .filter((command) => command.includes("compare"));
   assert.deepEqual(compares(undefined), [["npm", "run", "compare"]]);
   assert.deepEqual(compares("41"), [["npm", "run", "compare"], ["npm", "run", "compare", "--", "--seed", "41"]]);
+});
+
+test("a run loads only the build caches that its checks can use", () => {
+  const caches = (changed) => cachesOf(choose(changed, { system: "linux" })).join(" ");
+  assert.equal(caches(["docs/port-plan.md"]), "");
+  assert.equal(caches(["crates/paseo-daemon/src/main.rs"]), "daemon");
+  assert.equal(caches(["clients/paseo-ui/src/lib.rs"]), "clients npm");
+  assert.equal(caches(["parity/src/rules.ts"]), "npm");
+  assert.equal(caches(null), "clients daemon npm");
+});
+
+test("every check that compiles or installs says which build cache it can use", () => {
+  const none = CHECKS_IN_ORDER.filter(({ caches }) => !caches).map(({ name }) => name);
+  assert.deepEqual(none, ["check-script", "private-details", "decisions", "format", "client-format", "browser-format", "browser-lint", "browser-test"]);
 });
