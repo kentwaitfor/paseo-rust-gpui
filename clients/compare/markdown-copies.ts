@@ -35,6 +35,8 @@ const INLINE: (() => string)[] = [
   () => `[**${plain()}** and \`code\`](src/main.rs)`,
   () => "https://example.com/found",
   () => "src/found.rs:12",
+  () => `$${pick(["a", "a^2 + b", "x_y"])}$`,
+  () => `$${pick(["a", "a^2 + b", "x_y"])}$`,
   () => "[blocked](javascript:alert(1))",
 ];
 const plain = () => pick(["one", "two words", "three more words", "日本語"]);
@@ -61,13 +63,14 @@ const BLOCKS: ((depth: number) => string)[] = [
   (depth) => block(depth + 1).concat("\n\n", block(depth + 1)).replace(/^/gm, "> "),
   (depth) => `[!${pick(["NOTE", "WARNING"])}]\n${block(depth + 1)}`.replace(/^/gm, "> "),
   () => code(),
+  () => "$$\n\\frac{1}{2}\n$$",
   () => "---",
   () => `| a | ${line().replaceAll("|", "\\|")} | c |\n|---|:-:|--:|\n${Array.from({ length: 1 + below(3) }, () => `| ${cells()} |`).join("\n")}`,
 ];
 const block = (depth: number): string => (depth > 2 ? line() : pick(BLOCKS)(depth));
 
 const texts = Object.fromEntries(
-  Array.from({ length: Number(values.texts) }, (_, at) => [`text ${at}`, Array.from({ length: 3 + below(4) }, () => block(0)).join("\n\n")]),
+  Array.from({ length: Number(values.texts) }, (_, at) => [`text ${at}`, Array.from({ length: 3 + below(4) }, () => block(0)).concat("The end").join("\n\n")]),
 );
 const found: string[] = [];
 await withChats(texts, async (open) => {

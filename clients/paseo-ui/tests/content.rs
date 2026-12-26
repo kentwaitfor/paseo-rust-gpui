@@ -154,6 +154,13 @@ impl Person {
         place.unwrap_or_else(|| panic!("nothing says {said}"))
     }
 
+    /// Goes to the next thing with the keyboard, as the app does.
+    fn goes_on(&mut self) {
+        self.driver.press("tab");
+        self.driver.update(|window, cx| window.focus_next(cx));
+        self.driver.wait(Duration::from_millis(20));
+    }
+
     fn does(&mut self, event: impl Into<PlatformInput>) {
         let event = event.into();
         self.driver
@@ -452,6 +459,91 @@ fn a_wide_table_moves_sideways_only() {
 }
 
 #[test]
+fn a_formula_is_copied_as_it_was_written() {
+    let mut person = Person::reads(&["One $a^2 + b$ two\n\n$$\n\\frac{1}{2}\n$$\n\nThree"]);
+    person.selects("One", "two");
+    assert_eq!(person.copies().as_deref(), Some("One $a^2 + b$"));
+    person.selects("two", "Three");
+    assert_eq!(
+        person.copies().as_deref(),
+        Some("two\n\n$$\n\\frac{1}{2}\n$$")
+    );
+}
+
+#[test]
+fn a_formula_with_a_mistake_is_shown_as_it_was_written() {
+    let mut person = Person::reads(&["One $\\frac{1}{$ two\n\n$$\n\\left( x\n$$"]);
+    person.find("\\frac{1}{");
+    person.find("\\left( x");
+}
+
+#[test]
+fn a_formula_in_the_middle_of_a_text_has_its_own_line() {
+    let mut person = Person::reads(&["One $$x$$ two $y$ three"]);
+    let [one, two, three] = ["One", "two", "three"].map(|said| person.find(said));
+    assert!(two.y > one.y + px(40.), "{one:?} {two:?}");
+    assert_eq!((two.x, two.y), (one.x, three.y));
+}
+
+#[test]
+fn a_wide_formula_moves_sideways() {
+    let formula = format!("$$\n{}x\n$$", "abc + ".repeat(40));
+    let mut person = Person::reads(&[&formula]);
+    let place = point(px(20.), px(20.));
+    person.moves(place, None);
+    person.does(PlatformInput::Scroll(ScrollEvent {
+        position: place,
+        delta: ScrollDelta::Pixels(point(px(-50.), px(0.))),
+        ..ScrollEvent::default()
+    }));
+    let text = person.texts[0].clone();
+    let moved = person.driver.update(|_, cx| text.read(cx).scrolled(0));
+    assert_eq!(moved, 50.);
+}
+
+#[test]
+fn formulas_that_nobody_would_write_do_no_harm() {
+    let deep = format!("{}x{}", "{".repeat(3000), "}".repeat(3000));
+    let roots = format!("{}x{}", "\\sqrt{".repeat(300), "}".repeat(300));
+    let unknown = "\\what ".repeat(200);
+    let formulas = [
+        "",
+        " ",
+        "\\",
+        "\\\\",
+        "^",
+        "_^",
+        "{}",
+        "x^{}_{}",
+        "\\frac{}{}",
+        "\\sqrt[]{}",
+        "\\left. \\right.",
+        "\\def\\a{\\a\\a}\\a",
+        "\\rule{99999em}{99999em}",
+        "\\kern{-9999em}x",
+        "\\begin{matrix}\\end{matrix}",
+        "\\begin{array}{ccc}\\end{array}",
+        "\\color{nothing}x",
+        "\\tag{1}\\tag{2}",
+        "\\text{日本語 😀 é \\what}",
+        "日本語",
+        "\u{200b}",
+        "\\href{javascript:alert(1)}{x}",
+        "%",
+        "&",
+        "#1",
+        &deep,
+        &roots,
+        &unknown,
+    ];
+    for formula in formulas {
+        let text = format!("In ${formula}$ a line\n\n$$\n{formula}\n$$\n\nEnd");
+        let mut person = Person::reads(&[&text]);
+        person.find("End");
+    }
+}
+
+#[test]
 fn a_picture_is_waited_for_and_then_opens_when_it_is_pressed() {
     let mut person =
         Person::reads(&["One ![a](a.png) and ![b](<b c.png>) and [![a](a.png)](https://a.b) here"]);
@@ -475,6 +567,68 @@ fn a_picture_is_waited_for_and_then_opens_when_it_is_pressed() {
     person.clicks_at(linked);
     assert_eq!(person.enlarged.get(), 1);
     assert_eq!(person.followed.take()[0].0.url, "https://a.b");
+}
+
+#[test]
+fn the_keyboard_goes_through_links_pictures_and_buttons() {
+    let text = "A [first *link*](https://a.b/c) here\n\n> [In a quote](src/a.rs:4)\n\n![a cat](a.png)\n\n[](https://no.where)";
+    let mut person = Person::reads(&[text]);
+    person.gets_picture("a.png", Some("wide.png"));
+    let name = |kind: &str, number: usize| Name::of(kind, format!("0-0-{number}"));
+    let link = |number| name("link", number);
+
+    person.goes_on();
+    assert!(person.driver.has_focus(&link(0)));
+    let heard = person.driver.heard(&link(0)).unwrap();
+    assert_eq!(
+        (&*heard.role, heard.label.as_deref()),
+        ("Link", Some("first link"))
+    );
+    assert!(person.driver.find(&name("link-tooltip", 0)).is_some());
+    person.driver.press("space");
+    assert_eq!(person.followed.borrow().len(), 0);
+    person.driver.press("enter");
+    let (followed, press) = person.followed.take().remove(0);
+    assert_eq!(followed.url, "https://a.b/c");
+    let button = MouseButton::Left;
+    let modifiers = Modifiers::default();
+    assert_eq!(press, Press::Click { button, modifiers });
+    person.driver.wait(Duration::from_millis(400));
+    assert_eq!(person.driver.find(&name("link-tooltip", 0)), None);
+
+    // The button of a quote is before what the quote says.
+    person.goes_on();
+    assert!(person.driver.has_focus(&name("block-copy", 0)));
+    person.goes_on();
+    assert!(person.driver.has_focus(&link(1)));
+    person.goes_on();
+    assert!(person.driver.has_focus(&name("picture", 0)));
+    assert_eq!(
+        person.driver.heard(&name("picture", 0)).unwrap().label,
+        Some("a cat".into())
+    );
+    person.driver.press("enter");
+    person.driver.press("space");
+    assert_eq!(person.enlarged.get(), 2);
+
+    // After a click, it goes on from there.
+    person.clicks("first", 1);
+    person.followed.take();
+    person.goes_on();
+    assert!(person.driver.has_focus(&name("block-copy", 0)));
+}
+
+#[test]
+fn a_wide_table_moves_to_the_link_that_the_keyboard_is_on() {
+    let cells = |said: &str| format!("|{}\n", format!("{said}|").repeat(30));
+    let last = "|x".repeat(29) + "|[far](https://a.b)|\n";
+    let mut person = Person::reads(&[&(cells("headings") + &cells("-") + &last)]);
+    let table = person.texts[0].clone();
+    person.goes_on();
+    let scrolled = person.driver.update(|_, cx| table.read(cx).scrolled(0));
+    assert!(scrolled > 0.);
+    let far = person.driver.find(&Name::of("link", "0-0-0")).unwrap();
+    assert!(far.right() <= px(WIDTH), "{far:?}");
 }
 
 #[test]

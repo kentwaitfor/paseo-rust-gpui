@@ -12,13 +12,14 @@ use gpui::{
 };
 
 use super::document::Document;
-use super::markdown::{Hover, Markdown, Press, Pressable};
-use super::page::{Area, Page, PlacedPicture, SetText};
+use super::markdown::{Hover, Markdown, Press, Pressable, Reached};
+use super::page::{Page, PlacedPicture};
 use super::paint::Painter;
-use super::passage::Line;
 use super::selection::Seen;
-use super::style::Style;
+use super::stops::{Goal, Stop, bounds_of, paint_ring, scroll_to};
+use super::style::{PICTURE_RADIUS, Style};
 use crate::menu::on_long_press;
+use crate::theme::ActiveTheme;
 
 /// It is as wide as it can be.
 pub(crate) struct Sheet {
@@ -110,6 +111,7 @@ impl Element for Sheet {
             floating: Vec::new(),
             page,
         };
+        self.show_reached(&mut laid, bounds.origin, window, cx);
         self.place(&mut laid, bounds.origin, window);
         self.float(&mut laid, bounds.origin, window, cx);
         laid
@@ -164,6 +166,7 @@ impl Element for Sheet {
             window.set_cursor_style(CursorStyle::PointingHand, picture);
         }
         self.listen(laid, window);
+        self.paint_ring(laid, bounds.origin, window, cx);
         for element in &mut laid.floating {
             element.paint(window, cx);
         }
@@ -201,8 +204,7 @@ impl Sheet {
                 let seen = window.content_mask().bounds;
                 let text = &text.item;
                 for line in &text.lines {
-                    let area =
-                        text_area(text, line, line.range.start, line.text_end).bounds() + origin;
+                    let area = text.area(line, line.range.start, line.text_end).bounds() + origin;
                     if area.bottom() < seen.top() {
                         continue;
                     }
@@ -213,8 +215,7 @@ impl Sheet {
                     for (part, look) in text.passage.looks_in(line.range.start..line.text_end) {
                         if let Some(link) = look.link.filter(|link| !blocks.links[*link].is_inert())
                         {
-                            let area =
-                                text_area(text, line, part.start, part.end).bounds() + origin;
+                            let area = text.area(line, part.start, part.end).bounds() + origin;
                             laid.links.push((link, window.insert_hitbox(area, normal)));
                         }
                     }
@@ -235,18 +236,93 @@ impl Sheet {
         }
     }
 
+    /// Scrolls to what the keyboard went to.
+    fn show_reached(
+        &self,
+        laid: &mut Laid,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let reached = self
+            .markdown
+            .update(cx, |markdown, _| markdown.take_reached());
+        let page = laid.page.clone();
+        let is_reached = |stop: &&Stop| reached.map(Goal::Press) == Some(stop.goal);
+        let Some(stop) = page.stops.iter().find(is_reached) else {
+            return;
+        };
+        let mut left = 0.;
+        if let Some(at) = stop.scrolled {
+            left = scroll_to(stop, laid.scrolls[at], page.scrolled[at].area);
+            laid.scrolls[at] = left;
+            self.markdown
+                .update(cx, |markdown, _| markdown.scroll_to(at, left));
+        }
+        let bounds = bounds_of(stop, origin - point(px(left), px(0.)));
+        window.request_autoscroll(bounds);
+        let markdown = self.markdown.clone();
+        window.defer(cx, move |_, cx| {
+            markdown.update(cx, |_, cx| cx.emit(Reached(bounds)));
+        });
+    }
+
+    fn paint_ring(&self, laid: &Laid, origin: Point<Pixels>, window: &mut Window, cx: &App) {
+        let markdown = self.markdown.read(cx);
+        let page = &laid.page;
+        let has_ring = |stop: &&Stop| matches!(stop.goal, Goal::Press(on) if markdown.has_ring(on));
+        let Some(stop) = page.stops.iter().find(has_ring) else {
+            return;
+        };
+        let is_inline = |figure| {
+            let mut pictures = page.pictures.iter().map(|picture| picture.item);
+            pictures.any(|picture| picture.figure == figure && picture.is_inline)
+        };
+        let radius = match stop.goal {
+            Goal::Press(Pressable::Picture(at)) if !is_inline(at) => PICTURE_RADIUS,
+            _ => 0.,
+        };
+        let mask = stop.scrolled.map(|at| ContentMask {
+            bounds: page.scrolled[at].area.bounds() + origin,
+        });
+        let scroll = px(Page::scroll(&laid.scrolls, stop.scrolled));
+        let origin = origin - point(scroll, px(0.));
+        window.with_content_mask(mask, |window| {
+            paint_ring(
+                &stop.parts,
+                radius,
+                cx.theme().colors.ring.into(),
+                origin,
+                window,
+            );
+        });
+    }
+
     /// Adds what is in front of the page: the buttons that copy, and what links say about themselves.
     fn float(&self, laid: &mut Laid, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
         let markdown = self.markdown.clone();
         let page = laid.page.clone();
-        for (at, button) in page.buttons.iter().enumerate() {
-            let (inset, element) =
-                Markdown::copy_button(&markdown, at, &button.copies, &self.style, cx);
-            let corner = point(
-                px(button.block.right()) - inset.x,
-                px(button.block.y) + inset.y,
-            );
-            let mut element = element.into_any_element();
+        // The keyboard goes through them in this order.
+        for stop in &page.stops {
+            let (corner, mut element) = match stop.goal {
+                Goal::Copy(at) => {
+                    let button = &page.buttons[at];
+                    let (inset, element) =
+                        Markdown::copy_button(&markdown, at, &button.copies, &self.style, cx);
+                    let corner = point(
+                        px(button.block.right()) - inset.x,
+                        px(button.block.y) + inset.y,
+                    );
+                    (corner, element.into_any_element())
+                }
+                Goal::Press(on) => {
+                    let first = stop.parts.first().copied().unwrap_or_default();
+                    let scroll = px(Page::scroll(&laid.scrolls, stop.scrolled));
+                    let element = Markdown::stop(&markdown, on, stop, window, cx);
+                    let corner = first.bounds().origin - point(scroll, px(0.));
+                    (corner, element.into_any_element())
+                }
+            };
             element.prepaint_as_root(origin + corner, size_of_content(), window, cx);
             laid.floating.push(element);
         }
@@ -334,7 +410,10 @@ impl Sheet {
                 }
                 (Pressable::Link(_), button)
                 | (Pressable::Picture(_), button @ MouseButton::Left) => {
-                    markdown.update(cx, |markdown, _| markdown.press(pressed, button));
+                    markdown.update(cx, |markdown, cx| {
+                        markdown.press(pressed, button);
+                        markdown.focus(pressed, window, cx);
+                    });
                 }
                 (Pressable::Picture(_), _) => return,
             }
@@ -373,21 +452,4 @@ impl Sheet {
 
 fn size_of_content() -> gpui::Size<AvailableSpace> {
     size(AvailableSpace::MaxContent, AvailableSpace::MaxContent)
-}
-
-/// Where a part of a line is, as high as its letters are.
-fn text_area(text: &SetText, line: &Line, start: usize, end: usize) -> Area {
-    let left = text.x + line.x - text.passage.x(line.range.start);
-    let reaches = text
-        .passage
-        .stretches_in(start..end)
-        .map(|stretch| stretch.reach);
-    let reach = reaches.reduce(|all, reach| all.max(reach));
-    let (above, below) = reach.map_or((0., 0.), |reach| (reach.above, reach.below));
-    Area {
-        x: left + text.passage.x(start),
-        y: text.y + line.baseline - above,
-        width: text.passage.x(end) - text.passage.x(start),
-        height: above + below,
-    }
 }

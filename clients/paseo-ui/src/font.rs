@@ -5,6 +5,8 @@ use std::cell::RefCell;
 #[cfg(target_os = "linux")]
 use std::{process::Command, sync::LazyLock};
 
+use crate::content::formula;
+
 use gpui::{App, Font, Global, Pixels, SharedString, Window, font, px};
 
 /// The system's own, as in the original.
@@ -197,11 +199,10 @@ pub(crate) fn line_height_in(family: SharedString, size: Pixels, window: &Window
 }
 
 fn add_files(cx: &App) {
-    if FILES.is_empty() {
-        return;
-    }
+    let files = FILES.into_iter().map(Cow::Borrowed);
+    let files = files.chain(formula::files().map(Cow::Owned));
     cx.text_system()
-        .add_fonts(FILES.map(Cow::Borrowed).to_vec())
+        .add_fonts(files.collect())
         .expect("the fonts of the app can be read");
 }
 
