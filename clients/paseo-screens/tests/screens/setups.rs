@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::Task;
 use paseo_client::directory::Workspaces;
-use paseo_screens::{FromSetup, Hear, PreparesWorktrees, SetupAbilities, Started, Told};
+use paseo_screens::{Answer, FromSetup, Hear, PreparesWorktrees, SetupAbilities, Started, Told};
 use paseo_ui::names::Name;
 use paseo_workspaces::Subject;
 use paseo_workspaces::worktree_setup::{Status, WorktreeSetup};
@@ -22,6 +22,11 @@ impl PreparesWorktrees for Asked {
     ) -> Task<()> {
         self.note(format!("observe {workspace}"));
         listen(&self.setups, workspace.into(), hear, cx)
+    }
+
+    fn has_setup(&self, _: &str) -> Answer<Option<bool>> {
+        self.setups_read.set(self.setups_read.get() + 1);
+        self.answer(self.setup.get())
     }
 
     fn run_setup(&self, workspace: &str) -> Started {

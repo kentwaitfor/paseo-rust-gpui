@@ -11,7 +11,7 @@ use paseo_workspaces::worktree_setup::{Status, WorktreeSetup};
 use paseo_workspaces::{Subject, WorkspaceKey, can_show_setup};
 use paseo_workspaces_view::{Observed, SetupEvent, SetupPanel};
 
-use crate::daemon::{Daemon, Hear};
+use crate::daemon::{Answer, Daemon, Hear};
 use crate::screens::Screens;
 
 /// What a daemon does for new worktrees.
@@ -19,6 +19,9 @@ pub trait PreparesWorktrees {
     /// Tells how the setup of a workspace goes, now and after each change, until the task is
     /// dropped. `None` if there was none. An error is for the user to read, here and below.
     fn observe_setup(&self, workspace: &str, hear: Hear<FromSetup>, cx: &mut App) -> Task<()>;
+    /// Whether the `paseo.json` in the folder of a repository has a setup for new worktrees. `None`
+    /// if it can't be read.
+    fn has_setup(&self, folder: &str) -> Answer<Option<bool>>;
     /// Runs a setup that was blocked.
     fn run_setup(&self, workspace: &str) -> Started;
 }

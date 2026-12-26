@@ -64,12 +64,13 @@ use paseo_screens::{
     History, OpenFile, Page, Prompts, Screens, Setup, Switched, Told, Tree, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
-    Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
+    Host, HostChange, Known, Problem, ProjectStore, Reach, SettingsScreen, SetupAgain, Speed,
+    Updates, Way,
 };
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::download::Progress;
-use paseo_ui::shell::{Asked, Shell};
+use paseo_ui::shell::{Asked, ProjectSettingsWanted, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::{
     AgentId, ByHost, Folder as FolderId, HostId, OnHost, TerminalId, adding, importing,
@@ -80,7 +81,7 @@ use crate::download;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::{Destination, Hosts};
 use crate::profiles;
-use crate::project_config::{Remote, projects};
+use crate::project_config::{Overheard, Remote, projects};
 use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
@@ -1209,6 +1210,8 @@ pub(crate) struct Daemons {
     started: Instant,
     next: LinkId,
     shown: Option<Shown>,
+    /// The host whose settings the user asked for, in place of that of the open workspace.
+    settings_of: Option<HostId>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
 }
@@ -1236,6 +1239,14 @@ pub(crate) fn connect(
             let _ = changing.update(cx, |daemons, cx| daemons.change(change.clone(), window, cx));
         })
         .detach();
+    let wanting = daemons.clone();
+    window
+        .subscribe(shell, cx, move |shell, wanted, window, cx| {
+            wanting.update(cx, |daemons, cx| {
+                daemons.show_project(&shell, wanted, window, cx);
+            });
+        })
+        .detach();
     let own = daemons.clone();
     // The shell keeps them.
     window
@@ -1246,16 +1257,19 @@ pub(crate) fn connect(
             Asked::PairingLink => daemons.update(cx, |daemons, cx| {
                 daemons.ask_for_link(window, cx);
             }),
-            // The screens, the settings or the menu for help hear it.
+            // The settings hear it too, and are about the open workspace again.
+            Asked::OpenSettings
+            | Asked::AgentProfiles
+            | Asked::ToggleSettings
+            | Asked::DaemonSettings
+            | Asked::TerminalProfiles => {
+                daemons.update(cx, |daemons, cx| daemons.settle_on(None, cx));
+            }
+            // The screens or the menu for help hear it.
             Asked::AddProject
             | Asked::NewWorkspace
             | Asked::DisplayPreferences
-            | Asked::OpenSettings
-            | Asked::AgentProfiles
-            | Asked::ToggleSettings
-            | Asked::Diagnostics
-            | Asked::DaemonSettings
-            | Asked::TerminalProfiles => {}
+            | Asked::Diagnostics => {}
         })
         .detach();
     own
@@ -1315,6 +1329,7 @@ impl Daemons {
             started: cx.background_executor().now(),
             next: LinkId(0),
             shown: None,
+            settings_of: None,
             pages: None,
         };
         // This tells at once if it does not work.
@@ -1572,13 +1587,38 @@ impl Daemons {
         links.iter().find(is_there).or(links.first()).copied()
     }
 
+    /// Whose settings there are to see. `None` for the host of the open workspace.
+    fn settle_on(&mut self, host: Option<HostId>, cx: &mut Context<Self>) {
+        if self.settings_of != host {
+            self.settings_of = host;
+            self.tell_settings(cx);
+        }
+    }
+
+    /// Opens the settings of a project.
+    fn show_project(
+        &mut self,
+        shell: &Entity<Shell>,
+        wanted: &ProjectSettingsWanted,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settle_on(Some(HostId(wanted.host.clone())), cx);
+        self.settings.update(cx, |settings, cx| {
+            settings.start_over(cx);
+            settings.open_project(wanted.project.clone(), cx);
+        });
+        let settings = self.settings.clone().into();
+        shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
+    }
+
     /// Tells the settings about the daemon of the open workspace, or about the first known one.
     fn tell_settings(&mut self, cx: &mut Context<Self>) {
         let hosts = self.hosts.read(cx);
-        let shown = self
-            .shown
-            .as_ref()
-            .and_then(|shown| Some(shown.hosts.at(shown.host.as_ref()?)?.link));
+        let shown = self.shown.as_ref().and_then(|shown| {
+            let host = self.settings_of.as_ref().or(shown.host.as_ref())?;
+            Some(shown.hosts.at(host)?.link)
+        });
         let mut reached = shown.into_iter().chain(self.links.keys().copied());
         let found = reached.find_map(|id| {
             let link = self.links.get(&id)?;
@@ -1672,8 +1712,17 @@ impl Daemons {
         cx: &mut Context<Self>,
     ) -> Task<()> {
         let mut directory = client.directory();
+        let screens = self.shown.as_ref().map(|shown| shown.screens.downgrade());
+        let store: Rc<dyn ProjectStore> = match screens {
+            Some(screens) => Rc::new(Overheard {
+                store: Remote(client),
+                host: HostId(server.as_str().into()),
+                screens,
+            }),
+            None => Rc::new(Remote(client)),
+        };
         self.settings.update(cx, |settings, cx| {
-            settings.set_project_store(Some(Rc::new(Remote(client))), cx);
+            settings.set_project_store(Some(store), cx);
         });
         let settings = self.settings.downgrade();
         cx.spawn(async move |_, cx| {

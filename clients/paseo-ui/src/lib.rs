@@ -65,6 +65,7 @@ pub mod shortcut;
 pub mod shortcuts;
 pub mod side_card;
 mod sidebar;
+pub mod sidebar_callout;
 mod slide;
 pub mod slider;
 mod speed;

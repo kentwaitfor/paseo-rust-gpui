@@ -5,10 +5,11 @@ use paseo_network::Event;
 use paseo_protocol::{
     SessionOutboundMessage, WorkspaceSetupRunRequest, WorkspaceSetupSubscribeRequest,
 };
-use paseo_screens::{FromSetup, Hear, PreparesWorktrees, Started};
+use paseo_screens::{Answer, FromSetup, Hear, PreparesWorktrees, Started};
 use paseo_workspaces::worktree_setup::WorktreeSetup;
 
 use crate::daemon::{Shared, why};
+use crate::project_config;
 
 impl PreparesWorktrees for Shared {
     fn observe_setup(&self, workspace: &str, mut hear: Hear<FromSetup>, cx: &mut App) -> Task<()> {
@@ -35,6 +36,11 @@ impl PreparesWorktrees for Shared {
                 cx.update(|cx| hear(told, cx));
             }
         })
+    }
+
+    fn has_setup(&self, folder: &str) -> Answer<Option<bool>> {
+        let (client, folder) = (self.client.clone(), folder.to_owned());
+        Box::pin(async move { project_config::has_setup(&client, folder).await })
     }
 
     fn run_setup(&self, workspace: &str) -> Started {

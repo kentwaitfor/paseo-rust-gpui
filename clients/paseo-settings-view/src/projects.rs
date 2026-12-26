@@ -136,6 +136,7 @@ impl ProjectPages {
     pub(crate) fn set_projects(&mut self, projects: Projects, cx: &mut Context<Self>) {
         if self.projects != projects {
             self.projects = projects;
+            self.read_open(cx);
             cx.notify();
         }
     }
@@ -143,6 +144,7 @@ impl ProjectPages {
     pub(crate) fn set_online(&mut self, is_online: bool, cx: &mut Context<Self>) {
         if self.is_online != is_online {
             self.is_online = is_online;
+            self.read_open(cx);
             cx.notify();
         }
     }
@@ -173,6 +175,14 @@ impl ProjectPages {
         let open = self.open.as_ref()?;
         let project = self.projects.all.iter().find(|own| own.id == *open)?;
         (self.is_online && !project.root.trim().is_empty()).then_some(project)
+    }
+
+    /// The page can be open before the project is known.
+    fn read_open(&mut self, cx: &mut Context<Self>) {
+        let root = self.project().map(|project| project.root.clone());
+        if let Some(root) = root.filter(|root| !self.files.contains_key(root)) {
+            self.read(root, cx);
+        }
     }
 
     fn read(&mut self, root: SharedString, cx: &mut Context<Self>) {

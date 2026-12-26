@@ -286,3 +286,21 @@ fn something_else_can_open_a_project() {
     });
     assert!(person.has(&names::SAVE_PROJECT));
 }
+
+#[test]
+fn a_project_is_read_when_it_becomes_known() {
+    let mut person = Person::at_list(WIDE);
+    let screen = person.app.screen.clone();
+    person.driver.update(|_, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.set_projects(Projects::default(), cx);
+            screen.open_project("shop", cx);
+        });
+    });
+    assert!(!person.has(&names::SAVE_PROJECT));
+    person.driver.update(|_, cx| {
+        screen.update(cx, |screen, cx| screen.set_projects(projects(), cx));
+    });
+    person.driver.wait(Duration::ZERO);
+    assert!(person.has(&names::SAVE_PROJECT));
+}
