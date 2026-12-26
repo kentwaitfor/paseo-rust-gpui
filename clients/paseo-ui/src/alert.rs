@@ -33,6 +33,7 @@ pub struct Alert {
     size: Size,
     title: SharedString,
     text: SharedString,
+    body: Option<AnyElement>,
     actions: Vec<AnyElement>,
 }
 
@@ -49,8 +50,16 @@ impl Alert {
             size,
             title: title.into(),
             text: text.into(),
+            body: None,
             actions: vec![],
         }
+    }
+
+    /// Stands where the text would be, with a look of its own.
+    #[must_use]
+    pub fn body(mut self, body: AnyElement) -> Self {
+        self.body = Some(body);
+        self
     }
 
     /// Buttons below the text.
@@ -93,9 +102,10 @@ impl Alert {
                 .text_color(theme.colors.foreground_muted)
                 .child(self.text)
         });
-        let more = (text.is_some() || actions.is_some()).then(|| {
+        let body = self.body;
+        let more = (text.is_some() || body.is_some() || actions.is_some()).then(|| {
             let more = div().ml(glyph_size + px(12.));
-            more.children(text).children(actions)
+            more.children(text).children(body).children(actions)
         });
         div()
             .named(self.name)

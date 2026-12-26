@@ -1661,6 +1661,12 @@ impl Screens {
                 )
                 .into_any_element();
         }
+        // Everywhere else the connection stays, and Paseo waits for the chat.
+        if let crate::unreachable::Reach::Refused(refusal) = &self.hosts.told(agent.host()).reach
+            && self.agent(&agent).is_none()
+        {
+            return Self::draw_refused_agent(agent.host(), refusal, window, cx);
+        }
         match self.chat_of(&agent).map(|chat| &chat.status) {
             Some(Status::Failed(why)) => {
                 let daemon = self.hosts.daemon(agent.host()).cloned();

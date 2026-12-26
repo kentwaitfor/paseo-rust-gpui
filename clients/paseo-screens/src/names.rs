@@ -63,6 +63,11 @@ pub const UNREACHABLE: Name = Name::new("workspace-unreachable");
 pub const REFUSED: Name = Name::new("workspace-unreachable-refusal");
 pub const REFUSED_WHY: Name = Name::new("workspace-refusal-description");
 pub const REFUSED_BY: Name = Name::new("workspace-refusal-host-message");
+/// In the tab of an agent whose daemon refuses the app.
+pub const AGENT_REFUSED: Name = Name::new("agent-panel-refusal-alert");
+pub const AGENT_REFUSED_WHY: Name = Name::new("agent-panel-refusal-alert-description");
+pub const AGENT_REFUSED_BY: Name = Name::new("agent-panel-refusal-alert-host-message");
+pub const AGENT_REACH_AGAIN: Name = Name::new("agent-panel-refusal-alert-primary-action");
 pub const REACH_AGAIN: Name = Name::new("workspace-refusal-primary-action");
 pub const MANAGE_HOST: Name = Name::new("workspace-manage-host");
 /// The page for an agent that a link leads to, until its daemon has told where it works.
