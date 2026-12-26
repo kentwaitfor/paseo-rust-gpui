@@ -27,6 +27,7 @@ use crate::names::{
 };
 use crate::pointer::Pointer;
 use crate::popup::{Opening, is_compact};
+use crate::system_view::covers;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 /// Over everything, also over the menu or the sheet that it was opened from.
@@ -446,6 +447,7 @@ impl Render for Lightbox {
             .h(area.height)
             .occlude()
             .bg(gpui::black().opacity(DARK))
+            .child(covers(px(0.)))
             .child(picture)
             .with_animation(
                 "lightbox-fade",
