@@ -328,6 +328,9 @@ fn the_explorer_lists_files_and_opens_them_in_one_tab() {
     // The folder "src" comes first.
     app.driver.click(&pressed(&file::row(1)));
     assert!(app.is_there(&file_tab("a.rs")));
+    app.find_file("a.rs", "one");
+    assert!(app.is_there(&file::EDITOR));
+    app.asked.take();
     app.driver.click(&pressed(&file::row(0)));
     app.driver.wait(Duration::from_millis(500));
     assert_eq!(app.of_explorer(), ["list src"]);
@@ -335,6 +338,14 @@ fn the_explorer_lists_files_and_opens_them_in_one_tab() {
     app.driver.click(&pressed(&file::row(2)));
     assert!(app.is_there(&file_tab("src/a.rs")));
     assert!(!app.is_there(&file_tab("a.rs")), "it made room");
+    // Nothing of the one before stays while the daemon reads the next one.
+    assert!(app.is_there(&file::FILE_LOADING));
+    assert!(!app.is_there(&file::EDITOR));
+    let says = app.label(&file::FILE_MESSAGE);
+    assert_eq!(says.as_deref(), Some("Loading file..."));
+    app.find_file("src/a.rs", "two");
+    assert!(!app.is_there(&file::FILE_LOADING));
+    assert!(app.is_there(&file::EDITOR));
 }
 
 #[test]
