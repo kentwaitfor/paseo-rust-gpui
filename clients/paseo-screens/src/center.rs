@@ -340,7 +340,10 @@ impl Screens {
                     Subject::Agent(_) => TabKind::Agent,
                     Subject::Terminal(_) => TabKind::Terminal,
                     Subject::File(_) => TabKind::File,
-                    Subject::Subagent(_) | Subject::Draft(_) => TabKind::Other,
+                    Subject::Subagent(_)
+                    | Subject::Draft(_)
+                    | Subject::Changes
+                    | Subject::Commit(_) => TabKind::Other,
                 },
                 place,
             });

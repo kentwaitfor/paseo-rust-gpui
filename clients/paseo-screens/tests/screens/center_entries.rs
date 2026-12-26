@@ -138,7 +138,7 @@ fn a_theme_is_chosen_in_it_and_with_the_key() {
     assert_eq!(now.get(), ThemeChoice::PureBlack);
 
     let key = match Keyboard::NATIVE {
-        Keyboard::Mac => "cmd-shift-t",
+        Keyboard::Mac => "cmd-alt-t",
         Keyboard::Other => "ctrl-alt-t",
     };
     app.driver.press(key);
