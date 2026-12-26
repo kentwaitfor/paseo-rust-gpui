@@ -6,7 +6,7 @@ use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Subscription, WeakEntity, Window, div};
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{PaneId, Panes, WorkspaceKey};
-use paseo_workspaces_view::{PanesEvent, PanesView, TabsEvent, TabsView};
+use paseo_workspaces_view::{Extent, PanesEvent, PanesView, TabsEvent, TabsView};
 
 use crate::screens::{Clock, Screens};
 
@@ -81,19 +81,19 @@ impl Paned {
         self.panes.iter().map(|(id, pane)| (id, &pane.row))
     }
 
-    /// Shows all panes of a workspace, or in a compact window the one with the focus. A row stays as
-    /// the user scrolled it for as long as its pane is to see.
+    /// Shows the panes of a workspace. A row stays as the user scrolled it for as long as its pane is to
+    /// see.
     pub(crate) fn show(
         &mut self,
         workspace: &WorkspaceKey,
         panes: &Panes,
-        is_compact: bool,
+        extent: Extent,
         window: &mut Window,
         cx: &mut Context<Screens>,
     ) {
-        let ids = match is_compact {
-            true => vec![panes.focused()],
-            false => panes.open(),
+        let ids = match extent {
+            Extent::Focused | Extent::Narrow => vec![panes.focused()],
+            Extent::All => panes.open(),
         };
         self.panes.retain(|pane, _| ids.contains(&pane));
         for id in ids {
@@ -106,7 +106,7 @@ impl Paned {
         let contents = contents.map(|(id, pane)| (id.clone(), pane.view.clone().into()));
         let contents = contents.collect();
         self.view.update(cx, |view, cx| {
-            view.show(workspace, panes, is_compact, contents, window, cx);
+            view.show(workspace, panes, extent, contents, window, cx);
         });
     }
 

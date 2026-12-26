@@ -149,6 +149,7 @@ fn of_subagent(SubagentKey { agent, id }: &SubagentKey) -> String {
     format!("provider_subagent_{long}_{agent}_{longer}_{id}")
 }
 
+pub const EXIT_FOCUS_MODE: Name = Name::new("workspace-exit-focus-mode");
 pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
 pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");

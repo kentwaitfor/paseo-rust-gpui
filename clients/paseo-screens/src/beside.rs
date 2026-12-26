@@ -60,6 +60,7 @@ impl Screens {
         let is_compact = is_compact(window);
         let near = self.near(cx);
         let seen = self.seen_tabs();
+        let has_focus_mode = self.wants_focus_mode;
         let around = Around {
             clock: &self.clock,
             folder: self.folder(),
@@ -85,7 +86,7 @@ impl Screens {
             pane.update(cx, |pane, cx| {
                 let is_shown = match is_compact {
                     true => self.explorer_covers,
-                    false => pane.left.is_open,
+                    false => pane.left.is_open && !has_focus_mode,
                 };
                 let can_be_seen = can_be_seen(window);
                 let seen = Seen {

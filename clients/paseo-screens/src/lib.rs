@@ -26,6 +26,7 @@ mod explorer;
 mod file;
 mod files;
 mod finding;
+mod focus_mode;
 mod fork;
 mod hosts;
 mod icons;

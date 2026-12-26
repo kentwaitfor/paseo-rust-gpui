@@ -71,6 +71,12 @@ const PLAIN_CODE_FAMILIES: [&str; 6] = [
 /// What a browser writes with in a field that nobody gave a font.
 const FIELD_FAMILIES: [&str; 2] = ["Arial", "Liberation Sans"];
 
+thread_local! {
+    /// The family of the interface again, for [`line_height`], which only knows the window. GPUI draws
+    /// all of them on one thread.
+    static CHOSEN: RefCell<Option<SharedString>> = const { RefCell::new(None) };
+}
+
 struct Families {
     installed: Vec<String>,
     interface: SharedString,
@@ -78,12 +84,6 @@ struct Families {
 }
 
 impl Global for Families {}
-
-thread_local! {
-    /// The interface's family once more, for places that know only the window. GPUI runs an app in
-    /// one thread.
-    static INTERFACE: RefCell<Option<SharedString>> = const { RefCell::new(None) };
-}
 
 /// What a page has where Paseo says nothing about the font.
 struct Plain {
@@ -102,12 +102,12 @@ pub(crate) fn init(cx: &mut App) {
         code: plain(&PLAIN_CODE_FAMILIES).unwrap_or_else(|| code.clone()),
         field: plain(&FIELD_FAMILIES).unwrap_or_else(family),
     });
+    CHOSEN.take();
     let families = Families {
         interface: family(),
         code,
         installed,
     };
-    INTERFACE.set(Some(families.interface.clone()));
     cx.set_global(families);
 }
 
@@ -118,8 +118,8 @@ pub fn choose(interface: &[String], code: &[String], cx: &mut App) {
     let code = code_of(code, cx);
     let families = cx.global::<Families>();
     if families.interface != interface || families.code != code {
+        CHOSEN.set(Some(interface.clone()));
         let families = cx.global_mut::<Families>();
-        INTERFACE.set(Some(interface.clone()));
         (families.interface, families.code) = (interface, code);
         cx.refresh_windows();
     }
@@ -181,8 +181,8 @@ pub fn code(cx: &App) -> SharedString {
 /// The height that a browser gives to a line of the interface that asks for none. It depends on the
 /// font that the person chose.
 pub fn line_height(size: Pixels, window: &Window) -> Pixels {
-    let family = INTERFACE.with_borrow(Clone::clone).unwrap_or_else(family);
-    line_height_in(family, size, window)
+    let chosen = CHOSEN.with_borrow(Clone::clone);
+    line_height_in(chosen.unwrap_or_else(family), size, window)
 }
 
 /// The same for text in another family.

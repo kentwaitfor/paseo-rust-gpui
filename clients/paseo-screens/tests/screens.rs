@@ -101,6 +101,8 @@ mod files;
 mod filtering_hosts;
 #[path = "screens/find.rs"]
 mod find;
+#[path = "screens/focus_mode.rs"]
+mod focus_mode;
 #[path = "screens/forks.rs"]
 mod forks;
 #[path = "screens/header_menu.rs"]

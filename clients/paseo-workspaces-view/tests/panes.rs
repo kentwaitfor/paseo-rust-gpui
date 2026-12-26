@@ -14,7 +14,7 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::{ActiveTheme, Preference};
 use paseo_workspaces::{DropPlace, GroupId, HostId, Node, PaneId, Panes, Side, WorkspaceKey};
 use paseo_workspaces_view::names::{DROP_PREVIEW, pane, pane_divider, pane_divider_highlight};
-use paseo_workspaces_view::{PanesEvent, PanesView, drop_preview};
+use paseo_workspaces_view::{Extent, PanesEvent, PanesView, drop_preview};
 
 /// What is in a pane: a button at its top left.
 struct Content(Name);
@@ -112,7 +112,7 @@ impl Person {
             });
             let contents: BTreeMap<_, _> = contents.collect();
             self.view.update(cx, |view, cx| {
-                view.show(&workspace(), &own, false, contents, window, cx)
+                view.show(&workspace(), &own, Extent::All, contents, window, cx)
             });
         });
     }

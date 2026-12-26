@@ -53,7 +53,7 @@ pub use hosts::{HostLook, Hosts};
 pub use importing::{ImportSession, ImportSessionEvent};
 pub use labels::{ManageLabels, ManageLabelsEvent, ink as label_ink};
 pub use pane_keys::PaneKey;
-pub use panes::{PanesEvent, PanesView};
+pub use panes::{Extent, PanesEvent, PanesView};
 pub use picture::Picture;
 pub use recent::{Held, RecentEvent, RecentView};
 pub use scripts::{Scripts, ScriptsEvent, ScriptsView};

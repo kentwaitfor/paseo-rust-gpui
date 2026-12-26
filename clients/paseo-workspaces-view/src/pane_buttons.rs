@@ -27,6 +27,9 @@ pub(crate) const FOR_MENU: f32 = BUTTON + 2. * BESIDE + AFTER;
 /// What the button takes that hides all other panes.
 pub(crate) const FOR_MAXIMIZE: f32 = BUTTON + BETWEEN;
 
+/// What the way out of the focus mode takes, with the line after it.
+pub(crate) const FOR_EXIT: f32 = BUTTON + 2. * BESIDE + 1.;
+
 pub(crate) fn menu(cx: &mut Context<Menu<TabsEvent>>) -> Menu<TabsEvent> {
     let mut menu = Menu::new(names::SPLIT_MENU, Opens::BelowAtEnd, cx).width(px(220.));
     let item = |name: Name, label: &'static str, icon: Icon, side: Side, action: Action| {
@@ -37,14 +40,14 @@ pub(crate) fn menu(cx: &mut Context<Menu<TabsEvent>>) -> Menu<TabsEvent> {
     let entries = vec![
         item(
             names::SPLIT_RIGHT,
-            "Split right",
+            "Split pane right",
             Icon::Columns,
             Side::Right,
             Action::SplitRight,
         ),
         item(
             names::SPLIT_DOWN,
-            "Split down",
+            "Split pane down",
             Icon::Rows,
             Side::Below,
             Action::SplitDown,
@@ -79,12 +82,33 @@ pub(crate) fn opens_menu(
         .child(menu.clone())
 }
 
+/// Brings back what is around the panes.
+pub(crate) fn exit_focus_mode(press: Press, cx: &App) -> impl IntoElement + use<> {
+    let theme = cx.theme();
+    let label = "Exit focus mode";
+    let named = (names::EXIT_FOCUS_MODE, label);
+    let color = theme.colors.foreground_muted;
+    let tooltip = Tooltip::new(label, floating::Side::Bottom).small();
+    let button = icon_button(named, Icon::X, color, Place::Block, Sizing::Pointer, theme)
+        .tooltip(tooltip.shortcut(Action::ToggleFocusMode))
+        .on_click(press);
+    div()
+        .flex_none()
+        .h_full()
+        .flex()
+        .items_center()
+        .px(px(BESIDE))
+        .border_r_1()
+        .border_color(theme.colors.border)
+        .child(button)
+}
+
 /// `new_tab` is only here if the tabs need their whole row. `maximized` is `None` without another
-/// pane.
+/// pane, and `split` where there can be none.
 pub(crate) fn pane_buttons(
     new_tab: Option<AnyElement>,
     maximized: Option<(bool, Press)>,
-    split: &Entity<Menu<TabsEvent>>,
+    split: Option<&Entity<Menu<TabsEvent>>>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = cx.theme();
@@ -100,10 +124,12 @@ pub(crate) fn pane_buttons(
             .highlighted(is_maximized, theme)
             .on_click(press)
     });
-    let label = "More actions";
-    let named = (names::SPLIT_MENU_BUTTON, label);
-    let tooltip = Tooltip::new(label, floating::Side::Bottom);
-    let split = opens_menu(named, Icon::Ellipsis, tooltip, px(BUTTON), split, cx);
+    let split = split.map(|split| {
+        let label = "More actions";
+        let named = (names::SPLIT_MENU_BUTTON, label);
+        let tooltip = Tooltip::new(label, floating::Side::Bottom);
+        opens_menu(named, Icon::Ellipsis, tooltip, px(BUTTON), split, cx)
+    });
     div()
         .flex_none()
         .flex()
@@ -113,5 +139,5 @@ pub(crate) fn pane_buttons(
         .mr(px(AFTER))
         .children(new_tab)
         .children(maximize)
-        .child(split)
+        .children(split)
 }
