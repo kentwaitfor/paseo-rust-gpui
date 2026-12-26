@@ -11,7 +11,7 @@ use paseo_workspaces::{Abilities as WorkspaceAbilities, HostId, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::json;
 
-use super::{App, Asked, WIDE, agent, agents, directory, directory_in, row};
+use super::{App, Asked, WIDE, agent, agent_tab, agents, directory, directory_in, row};
 
 pub(super) fn key(workspace: &str) -> WorkspaceKey {
     WorkspaceKey {
@@ -160,4 +160,33 @@ fn what_is_marked_unread_is_not_seen_until_the_user_turns_to_it() {
     assert_eq!(app.asked.take(), ["unread two"]);
     app.driver.click(&chat::CHAT);
     assert_eq!(app.asked.take(), ["seen c"]);
+}
+
+/// A mark that the user set belongs to the agent that Paseo chose for it.
+#[test]
+fn only_the_agent_that_shows_is_seen_when_the_user_comes() {
+    let mut app = App::open(WIDE);
+    let news = json!({ "requiresAttention": true, "attentionReason": "finished" });
+    let done = json!({});
+    let of = |newest: &serde_json::Value| vec![agent("c", "two", &done), agent("d", "two", newest)];
+    app.tell_able(of(&done));
+    app.driver.click(&row("two"));
+    app.driver.click(&agent_tab("c"));
+    app.load("c", Status::Ready, true);
+    app.driver.click(&row("one"));
+    app.tell_able(of(&news));
+    app.settle();
+    app.asked.take();
+    app.driver.click(&row("two"));
+    app.settle();
+    let asked = app.asked.take();
+    assert!(
+        !asked.iter().any(|one| one.starts_with("seen")),
+        "{asked:?}"
+    );
+    app.driver.click(&agent_tab("d"));
+    app.load("d", Status::Ready, true);
+    app.settle();
+    let asked = app.asked.take();
+    assert!(asked.iter().any(|one| one == "seen d"), "{asked:?}");
 }

@@ -253,6 +253,8 @@ struct Asked {
     has_diverged: Cell<bool>,
     /// The agent takes its time to go back, until this is taken away.
     rewinds_later: Rc<RefCell<Option<Waker>>>,
+    /// The daemon takes its time to say what an archive of "one" would lose, until this is taken away.
+    inspects_later: Rc<RefCell<Option<Waker>>>,
     /// What is in every file now.
     revision: RefCell<Option<String>>,
     started: Rc<RefCell<Option<Started>>>,
@@ -297,10 +299,23 @@ impl Default for Asked {
             keeps_agents: RefCell::default(),
             has_diverged: Cell::default(),
             rewinds_later: Rc::default(),
+            inspects_later: Rc::default(),
             revision: RefCell::default(),
             works_in: RefCell::default(),
         }
     }
+}
+
+/// Waits as long as there is something to wake.
+async fn until_taken(waits: Rc<RefCell<Option<Waker>>>) {
+    poll_fn(|cx| match &mut *waits.borrow_mut() {
+        Some(waker) => {
+            waker.clone_from(cx.waker());
+            Poll::Pending
+        }
+        None => Poll::Ready(()),
+    })
+    .await;
 }
 
 /// What becomes of a new agent.
@@ -809,14 +824,7 @@ impl Daemon for Asked {
         let answer = self.answer(());
         let waits = self.rewinds_later.clone();
         Box::pin(async move {
-            poll_fn(|cx| match &mut *waits.borrow_mut() {
-                Some(waker) => {
-                    waker.clone_from(cx.waker());
-                    Poll::Pending
-                }
-                None => Poll::Ready(()),
-            })
-            .await;
+            until_taken(waits).await;
             answer.await
         })
     }
@@ -1732,6 +1740,44 @@ fn a_terminal_gets_another_name() {
     app.driver.wait(Duration::from_secs(1));
     assert_eq!(wanted(&app), ["rename t Tests"]);
     assert!(!app.is_there(&dialog));
+}
+
+/// As Paseo's own test does it with an agent: another name first, then new tabs from the same list.
+#[test]
+fn on_a_phone_the_list_of_tabs_renames_and_makes_tabs() {
+    let mut app = with_terminals(&["t"]);
+    app.driver.resize(PHONE);
+    app.settle();
+    app.driver.click(&list::SWITCHER_BUTTON);
+    app.settle();
+    app.asked.take();
+
+    let own = Subject::Terminal("t".into());
+    app.driver.click(&list::listed_tab_menu_button(&own));
+    app.settle();
+    let menu = list::listed_tab_menu(&own);
+    app.driver.click(&Name::of(menu.as_str(), "rename"));
+    app.settle();
+    let dialog = names::rename_terminal("t");
+    assert!(app.is_there(&dialog));
+    app.driver.type_text("Plan");
+    app.driver.press("enter");
+    app.driver.wait(WHILE);
+    app.settle();
+    assert_eq!(wanted(&app), ["rename t Plan"]);
+    assert!(!app.is_there(&dialog));
+    assert!(app.is_there(&list::SWITCHER_NEW_TERMINAL), "it stays");
+
+    app.driver.click(&list::SWITCHER_NEW_AGENT);
+    app.settle();
+    assert!(!app.is_there(&list::SWITCHER_NEW_AGENT));
+    assert!(app.is_there(&composer::TEXT));
+    app.driver.click(&list::SWITCHER_BUTTON);
+    app.settle();
+    assert!(app.is_there(&list::SWITCHER_NEW_AGENT));
+    app.driver.press("escape");
+    app.settle();
+    assert!(!app.is_there(&list::SWITCHER_NEW_AGENT));
 }
 
 #[test]

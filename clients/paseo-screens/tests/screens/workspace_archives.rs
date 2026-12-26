@@ -11,6 +11,7 @@ use paseo_workspaces::Abilities as WorkspaceAbilities;
 use paseo_workspaces_view::names as list;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::task::Waker;
 use std::time::Duration;
 
 use super::{App, Asked, WIDE, agents, directory, from, row};
@@ -34,8 +35,16 @@ impl ArchivesWorkspaces for Asked {
         let Some(losses) = self.losses.borrow().clone() else {
             return Box::pin(std::future::pending());
         };
+        let waits = match workspaces.as_slice() {
+            [one] if one == "one" => self.inspects_later.clone(),
+            _ => Default::default(),
+        };
         let all = workspaces.into_iter().map(|id| (id, losses.clone()));
-        self.answer(all.collect())
+        let answer = self.answer(all.collect());
+        Box::pin(async move {
+            super::until_taken(waits).await;
+            answer.await
+        })
     }
 
     fn archive_workspace(&self, workspace: &str, force: bool) -> Answer<Archived> {
@@ -183,6 +192,45 @@ fn a_daemon_that_looks_for_long_is_waited_for() {
     app.driver.press(ARCHIVE);
     app.driver.press(ARCHIVE);
     assert_eq!(app.archived(), ["inspect one"], "once is enough");
+}
+
+impl App {
+    /// "one" is open, and the daemon has not yet said what its archive would lose.
+    fn open_while_inspected() -> Self {
+        let mut app = Self::open_to_archive(&[]);
+        let waits = Some(Waker::noop().clone());
+        app.asked.inspects_later.replace(waits);
+        app.driver.press(ARCHIVE);
+        assert_eq!(app.archived(), ["inspect one"]);
+        app
+    }
+
+    fn inspected(&mut self) {
+        let waker = self.asked.inspects_later.take().expect("it waits");
+        waker.wake();
+        self.settle();
+    }
+}
+
+#[test]
+fn a_workspace_that_was_opened_meanwhile_stays_open() {
+    let mut app = App::open_while_inspected();
+    app.driver.click(&row("two"));
+    app.inspected();
+    assert_eq!(app.archived(), ["archive one"]);
+    app.tell_all_of(without("one"));
+    app.settle();
+    assert!(app.is_there(&super::agent_tab("c")));
+}
+
+#[test]
+fn another_workspace_can_be_archived_meanwhile() {
+    let mut app = App::open_while_inspected();
+    app.driver.click(&row("two"));
+    app.driver.press(ARCHIVE);
+    assert_eq!(app.archived(), ["inspect two", "archive two"]);
+    app.inspected();
+    assert_eq!(app.archived(), ["archive one"]);
 }
 
 #[test]

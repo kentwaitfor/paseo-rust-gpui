@@ -243,3 +243,39 @@ fn a_link_in_a_chat_opens_at_the_side_if_the_user_chose_that() {
     let tab = app.place(&file_tab("src/a.rs")).center();
     assert!(app.place(&right()).contains(&tab));
 }
+
+/// Where the link leads, beside the only link of the only text.
+fn has_tooltip(app: &mut App) -> bool {
+    app.is_there(&Name::of("link-tooltip", format!("{}-0-0", usize::MAX / 2)))
+}
+
+#[test]
+fn where_a_link_leads_does_not_show_over_the_file_that_it_opened() {
+    let mut app = said("[there](/repo/src/a.rs)");
+    let link = start(&mut app);
+    for _ in 0..2 {
+        app.driver.move_mouse(link);
+        app.driver.wait(Duration::from_millis(500));
+        app.driver.wait(Duration::ZERO);
+        assert!(has_tooltip(&mut app));
+        app.look_away();
+        assert!(!has_tooltip(&mut app));
+    }
+    app.driver.move_mouse(link);
+    app.driver.wait(Duration::from_millis(500));
+    app.driver.wait(Duration::ZERO);
+    press(&mut app);
+    app.find_file("src/a.rs", "x");
+    assert!(app.is_there(&file::FILE_CURSOR));
+    assert!(!has_tooltip(&mut app));
+
+    app.driver.click(&agent_tab("a"));
+    app.look_away();
+    app.driver.move_mouse(link);
+    app.driver.wait(Duration::from_millis(500));
+    app.driver.wait(Duration::ZERO);
+    assert!(has_tooltip(&mut app));
+    app.driver.click(&file_tab("src/a.rs"));
+    settle(&mut app);
+    assert!(!has_tooltip(&mut app));
+}

@@ -87,3 +87,33 @@ fn a_workspace_picked_over_the_settings_of_a_phone_leaves_them() {
     app.driver.wait(Duration::from_millis(300));
     assert!(!app.is_there(&row("one")) && !is_in_settings(&mut app));
 }
+
+/// Paseo once showed the box at its greatest height for a moment.
+#[test]
+fn the_tab_and_the_box_are_the_same_after_the_settings() {
+    let mut app = App::open(WIDE);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.driver.click(&agent_tab("b"));
+    app.load("b", Status::Ready, true);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Keep this");
+    let place = app.driver.find(&composer::BOX).expect("the box");
+    open_settings(&mut app);
+    assert!(!app.is_there(&composer::BOX));
+    app.driver.update(|window, cx| {
+        let shell = window.root::<Shell>().flatten().expect("a shell");
+        shell.update(cx, |shell, cx| shell.leave_front(window, cx));
+    });
+    for _ in 0..16 {
+        if let Some(now) = app.driver.find(&composer::BOX) {
+            assert_eq!(now, place);
+        }
+        app.driver.wait(Duration::from_millis(16));
+    }
+    assert_eq!(app.driver.find(&composer::BOX), Some(place));
+    app.asked.take();
+    app.driver.click(&composer::SEND);
+    let asked = app.asked.take();
+    assert!(asked.contains(&"send b: Keep this".to_owned()), "{asked:?}");
+}

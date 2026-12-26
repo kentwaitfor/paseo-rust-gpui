@@ -8,6 +8,12 @@ pub(crate) const REOPEN: &str = if cfg!(target_os = "macos") {
     "ctrl-shift-t"
 };
 
+const CLOSE: &str = if cfg!(target_os = "macos") {
+    "cmd-w"
+} else {
+    "alt-shift-w"
+};
+
 /// Agents without their terminals, with the first one to see.
 pub(crate) fn with_agents(all: Vec<Agent>) -> App {
     let mut app = App::open(WIDE);
@@ -219,4 +225,56 @@ fn an_agent_that_does_not_come_back_says_why() {
     app.driver.press(REOPEN);
     app.driver.wait(Duration::ZERO);
     assert!(app.said().starts_with("Reloaded agent, but"));
+}
+
+/// The daemon hears less of it, because the connection puts such wishes together.
+#[test]
+fn closing_and_reopening_fast_leaves_everything_in_its_place() {
+    let mut app = with_agents(["a", "b", "c"].map(there).to_vec());
+    app.driver.click(&agent_tab("b"));
+    app.load("b", Status::Ready, true);
+    for _ in 0..5 {
+        app.driver.press(CLOSE);
+        assert_eq!(row_of_tabs(&mut app), "ac");
+        app.driver.press(REOPEN);
+        assert_eq!(row_of_tabs(&mut app), "abc");
+    }
+    app.driver.wait(Duration::from_secs(1));
+    assert!(app.is_there(&composer::TEXT));
+    assert!(!app.is_there(&names::ARCHIVED));
+    assert!(!app.is_there(&names::UNARCHIVING));
+    assert!(!app.is_there(&names::AGENT_ARCHIVED));
+
+    app.driver.press(CLOSE);
+    app.tell(vec![there("a"), gone("b"), there("c")]);
+    assert_eq!(row_of_tabs(&mut app), "ac");
+    app.driver.press(REOPEN);
+    assert_eq!(row_of_tabs(&mut app), "abc");
+    app.tell(["a", "b", "c"].map(there).to_vec());
+    app.load("b", Status::Ready, true);
+    assert_eq!(row_of_tabs(&mut app), "abc");
+    assert!(app.is_there(&composer::TEXT));
+}
+
+/// In a workspace of its own, a subagent is there because of its tab.
+#[test]
+fn a_subagent_of_another_workspace_is_archived_with_its_tab() {
+    let helper = json!({ "labels": { "paseo.parent-agent-id": "a" } });
+    let mut app = App::open(WIDE);
+    app.tell(vec![
+        there("a"),
+        agent("c", "two", &helper),
+        agent("d", "two", &json!({})),
+    ]);
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    assert_eq!(row_of_tabs(&mut app), "a");
+    assert!(app.is_there(&list::SUBAGENTS));
+    app.driver.click(&row("two"));
+    assert_eq!(row_of_tabs(&mut app), "cd");
+    app.asked.take();
+    close_agent(&mut app, "c");
+    assert_eq!(archived(&app), ["archive c"]);
+    assert_eq!(archive_message(&mut app), "Agent archived");
+    assert_eq!(row_of_tabs(&mut app), "d");
 }
