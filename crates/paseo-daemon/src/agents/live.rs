@@ -615,7 +615,10 @@ impl Live {
             state.leaves(End::Archived, by)
         };
         // The provider ends with its conversation, so this only makes the end a better one.
-        if let Err(error) = self.cancel().await {
+        // As in Paseo, a turn has no end if the agent is put away with another thing.
+        if matches!(away, Away::Itself)
+            && let Err(error) = self.cancel().await
+        {
             tracing::warn!(%error, "an agent was archived in the middle of a turn");
         }
         let _lane = self.alone().await;
@@ -636,6 +639,12 @@ impl Live {
             departure.missed = state.waiting();
             state.drop_queue();
             state.updates.publish(Update::Left(Box::new(departure)));
+        }
+        if matches!(away, Away::WithOther)
+            && let Some(follower) = lock(&self.follower).take()
+        {
+            // Nobody hears that the provider's program ends in the middle of its work.
+            follower.abort();
         }
         self.shut().await;
         // From now on clients read what is saved, and that does not have what only an open conversation knows.
