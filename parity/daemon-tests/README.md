@@ -94,6 +94,22 @@ network and files stay as they are, and the daemon does not run as root.
 With `timelinePlugin`, the daemon gets the plugin in `stand-ins/timeline-plugin`. It is a provider that puts any entry in
 a timeline.
 
+## Made-up actions
+
+`crates/paseo-daemon/tests/random.rs` makes up series of actions, such as creating an agent, switching a branch or restarting
+the daemon. `random/play.ts` plays each one on Paseo and on the Rust daemon, with the stand-ins above, and compares what a
+client can read after every action. When the two differ, the test looks for the shortest series that still shows it.
+Some actions don't wait for the one before them to end. Two clients are connected, and what they hear is compared too.
+
+```sh
+cargo test -p paseo-daemon --test random -- --ignored --nocapture                              # as in the checks
+DAEMON_RANDOM_SEED=2 DAEMON_RANDOM_CASES=200 cargo test -p paseo-daemon --test random -- --ignored --nocapture
+```
+
+A failure prints its series as a line of JSON. Give that line to `PARITY_DAEMON=<program> node random/play.ts` to play it
+again. With `PARITY_ITSELF=1`, Paseo is compared with itself, which shows whether a difference is only chance.
+`random/masks.ts` says what does not count, such as ids and times.
+
 ## Rules for moving a test
 
 - Keep the scenario and every assertion. Change only the setup, and say at the top of the file what changed.

@@ -25,12 +25,12 @@ test("saved pictures and speed results need no other check", () => {
   assert.deepEqual(names(["parity/screens/a.png", "parity/speed/a.json"]), []);
 });
 
-test("a crate outside the protocol leaves wire-schema and parity alone", () => {
-  assert.deepEqual(names(["crates/daemon/src/main.rs"]), ["format", "lint", "test"]);
+test("a crate outside the protocol leaves wire-schema and the other checks of parity alone", () => {
+  assert.deepEqual(names(["crates/daemon/src/main.rs"]), ["format", "lint", "test", "daemon-random"]);
 });
 
 test("the protocol crate and the lock file also call for wire-schema", () => {
-  const expected = ["format", "lint", "test", "wire-schema"];
+  const expected = ["format", "lint", "test", "wire-schema", "daemon-random"];
   assert.deepEqual(names(["crates/paseo-protocol/src/lib.rs"]), [...expected, ...CLIENT]);
   assert.ok(CLIENT.every((name) => names(["crates/paseo-screen/src/lib.rs"]).includes(name)));
   assert.deepEqual(names(["Cargo.lock"]), expected);
@@ -62,7 +62,12 @@ test("new recordings test the crates and the comparison tool", () => {
 });
 
 test("the comparison tool is tested on Linux only", () => {
-  assert.deepEqual(names(["parity/src/rules.ts"], { system: "darwin" }), ["original-daemon"]);
+  assert.deepEqual(names(["parity/src/rules.ts"], { system: "darwin" }), ["original-daemon", "daemon-random"]);
+});
+
+test("the stand-ins of the daemon tests call for the made-up actions, and the tests do not", () => {
+  assert.deepEqual(names(["parity/daemon-tests/stand-ins/codex.ts"]), ["daemon-random"]);
+  assert.deepEqual(names(["parity/daemon-tests/tests/agent-basics.e2e.test.ts"]), []);
 });
 
 test("a change to the checks runs everything that exists", () => {
@@ -114,9 +119,9 @@ test("on GitHub every check that builds the clients first gets the libraries tha
 test("a run loads only the build caches that its checks can use", () => {
   const caches = (changed) => cachesOf(choose(changed, { system: "linux" })).join(" ");
   assert.equal(caches(["docs/port-plan.md"]), "");
-  assert.equal(caches(["crates/paseo-daemon/src/main.rs"]), "daemon");
+  assert.equal(caches(["crates/paseo-daemon/src/main.rs"]), "daemon npm");
   assert.equal(caches(["clients/paseo-ui/src/lib.rs"]), "clients npm");
-  assert.equal(caches(["parity/src/rules.ts"]), "npm");
+  assert.equal(caches(["parity/src/rules.ts"]), "daemon npm");
   assert.equal(caches(null), "clients daemon npm");
 });
 
