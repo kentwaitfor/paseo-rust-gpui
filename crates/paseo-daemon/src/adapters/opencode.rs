@@ -59,6 +59,7 @@ use super::child::lock;
 use super::installed as program_text;
 use super::program::{Launch, installed};
 use super::updater;
+use crate::adapters::starting::output_of;
 use crate::providers::{
     Changed, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
     ProviderError, Report, Rewound, Row, Search, Stop, Updater,
@@ -225,7 +226,7 @@ impl OpenCode {
 
     /// Refuses versions that work in another way. `None` if OpenCode is not installed.
     async fn version(&self) -> Result<Option<()>, ProviderError> {
-        let printed = self.launch.command().arg("--version").output();
+        let printed = output_of(self.launch.command().arg("--version"));
         let printed = tokio::time::timeout(VERSION_LIMIT, printed).await;
         let slow = |_| ProviderError("OpenCode took too long to say its version".into());
         let Some(printed) = installed("OpenCode", printed.map_err(slow)?)? else {
@@ -621,7 +622,6 @@ fn saved(id: &str, cwd: &str, title: Option<&str>, config: &Config, own: &str) -
 fn describe(state: &State, modes: Vec<Mode>) -> Session {
     let native = &state.session;
     let model = native.model.as_ref().map(wire::ModelRef::name);
-    let scope = model.as_deref().unwrap_or_default();
     let saved = state.saved.clone();
     Session {
         id: saved.id,
@@ -631,7 +631,7 @@ fn describe(state: &State, modes: Vec<Mode>) -> Session {
         modes,
         capabilities: CAPABILITIES,
         settings: options::settings(),
-        usage_scope: Some(format!("{}:{scope}", Uuid::new_v4())),
+        usage_scope: Some(Uuid::new_v4().to_string()),
         thinking: native
             .model
             .as_ref()

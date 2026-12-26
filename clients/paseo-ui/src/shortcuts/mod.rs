@@ -1,5 +1,6 @@
 //! The keyboard shortcuts of the app, as the interface needs them.
 
+mod dialog;
 mod store;
 
 use gpui::prelude::*;
@@ -11,6 +12,7 @@ use crate::pointer::Pointer;
 use crate::shortcut::{Keyboard, badge};
 use crate::theme::ActiveTheme;
 
+pub use dialog::{CONTENT, DIALOG, SEARCH, ShortcutsDialog, row_name};
 pub use store::{Recording, ShortcutStore};
 
 struct Runs(Platform);

@@ -5,10 +5,10 @@ use std::ops::Range;
 
 use url::form_urlencoded;
 
-use crate::Password;
 use crate::address::{Draft, Endpoint, NotATcpUri, Pasted, TcpUri, Typed};
 use crate::javascript::trim;
 use crate::offer::{Offer, is_pairing_link};
+use crate::{Password, RemoteSsh};
 
 const DEFAULT_PORT: &str = "6767";
 
@@ -72,6 +72,11 @@ pub enum Target {
     /// A link for pairing. Whoever has it can pair.
     Relay {
         link: String,
+        password: Option<Password>,
+    },
+    /// The password is the daemon's. SSH asks for none.
+    Ssh {
+        way: RemoteSsh,
         password: Option<Password>,
     },
 }

@@ -40,9 +40,11 @@ use paseo_screens::{
     Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, SendBehavior,
     SendKey, Sending, Setup, Switched, Told, Waited, Withdrawn, names,
 };
+use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
-use paseo_ui::device::Device;
+use paseo_ui::device::{Device, PhoneApp};
 use paseo_ui::driver::Driver;
+use paseo_ui::find_bar::Names;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
@@ -77,6 +79,8 @@ mod content_width;
 mod find;
 #[path = "screens/forks.rs"]
 mod forks;
+#[path = "screens/header_menu.rs"]
+mod header_menu;
 #[path = "screens/importing.rs"]
 mod importing;
 #[path = "screens/issues.rs"]
@@ -109,6 +113,8 @@ mod reading;
 mod removing;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/scripts.rs"]
+mod scripts;
 #[path = "screens/selecting.rs"]
 mod selecting;
 #[path = "screens/senders.rs"]
@@ -212,6 +218,13 @@ enum Started {
     Waits(Waker),
     Done(Result<String, Failure>),
 }
+
+/// What the original's daemon can do with terminals.
+const ALL: Abilities = Abilities {
+    restores: true,
+    owns_sizes: true,
+    owns_colors: true,
+};
 
 /// How long the daemon takes to answer.
 const WHILE: Duration = Duration::from_millis(100);
@@ -332,10 +345,22 @@ impl Daemon for Asked {
     fn create_terminal(
         &self,
         place: Place,
+        launch: Option<Launch>,
         _: TerminalDefaultColors,
         cx: &mut gpui::App,
     ) -> Task<Result<Option<Terminal>, String>> {
-        self.note(format!("create in {}", place.workspace));
+        let what = launch.map(
+            |Launch {
+                 name,
+                 command,
+                 args,
+             }| { format!(": {name}, {command} {}", args.join(" ")) },
+        );
+        self.note(format!(
+            "create in {}{}",
+            place.workspace,
+            what.unwrap_or_default()
+        ));
         self.answer_later(Some(named("new")), cx)
     }
 
@@ -355,6 +380,16 @@ impl Daemon for Asked {
 
     fn close_terminals(&self, ids: Vec<String>) {
         self.note(format!("close all {}", ids.join(" ")));
+    }
+
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>> {
+        self.note(format!("start {script} in {workspace}"));
+        self.answer(Some("run".into()))
+    }
+
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+        self.note(format!("stop {script} in {terminal}"));
+        self.answer(())
     }
 
     fn attach(
@@ -775,11 +810,7 @@ impl App {
             host: Some("host".into()),
             is_connected,
             has_times: true,
-            terminals: Abilities {
-                restores: true,
-                owns_sizes: true,
-                owns_colors: true,
-            },
+            terminals: ALL,
             has_queue: true,
             detaches: true,
             shows_subagents: true,
@@ -1218,7 +1249,7 @@ fn with_terminals(terminals: &[&str]) -> App {
 fn wanted(app: &App) -> Vec<String> {
     let mut told = app.asked.take();
     told.retain(|told| {
-        ["create", "rename", "close"]
+        ["create", "rename", "close", "start", "stop"]
             .iter()
             .any(|start| told.starts_with(start))
     });
@@ -1247,6 +1278,53 @@ fn a_new_terminal_is_to_see_at_once() {
     app.asked.take();
     app.driver.type_text("l");
     assert_eq!(app.asked.take(), ["type new l"]);
+}
+
+#[test]
+fn a_profile_starts_its_program() {
+    let mut app = App::open(WIDE);
+    let mine =
+        json!({ "id": "p", "name": "Mine", "command": "top", "args": ["-d", "{{{prompt}}}"] });
+    let mut told = Told {
+        host: Some("host".into()),
+        is_connected: true,
+        profiles: Profile::all(None),
+        directory: directory(vec![]),
+        ..Told::default()
+    };
+    app.follow(told.clone());
+    app.driver.click(&row("one"));
+    app.list("one", &[]);
+    app.driver.click(&list::NEW_TAB);
+    for profile in ["claude", "codex", "opencode", "pi"] {
+        assert!(app.is_there(&list::terminal_profile(profile)), "{profile}");
+    }
+    // The user changes them while the menu is open.
+    told.profiles = Profile::all(Some(&[from(mine)]));
+    app.follow(told.clone());
+    assert!(!app.is_there(&list::terminal_profile("claude")));
+    app.driver.click(&list::terminal_profile("p"));
+    assert_eq!(wanted(&app), ["create in one: Mine, top -d"]);
+
+    // One at a time.
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::terminal_profile("p"));
+    app.driver.click(&list::NEW_TERMINAL);
+    assert!(wanted(&app).is_empty());
+    app.driver.wait(WHILE);
+    app.driver.click(&list::terminal_profile("p"));
+    assert_eq!(wanted(&app), ["create in one: Mine, top -d"]);
+
+    // It waits for the daemon with what it is to start.
+    app.driver.wait(WHILE);
+    told.is_connected = false;
+    app.follow(told.clone());
+    app.driver.click(&list::NEW_TAB);
+    app.driver.click(&list::terminal_profile("p"));
+    assert!(wanted(&app).is_empty());
+    told.is_connected = true;
+    app.follow(told);
+    assert_eq!(wanted(&app), ["create in one: Mine, top -d"]);
 }
 
 #[test]
@@ -1380,6 +1458,8 @@ const SURFACE: Name = Name::new("terminal-surface");
 fn with_terminal() -> App {
     let mut app = with_terminals(&["t"]);
     app.show("t", granted("t"));
+    // The card beside the workspace would take Escape.
+    app.look_away();
     app.asked.take();
     app
 }
@@ -1484,6 +1564,172 @@ fn the_tabs_are_there_again_after_a_restart() {
     assert!(app.is_there(&terminal("t")));
     assert!(!app.is_there(&terminal("u")));
     assert_eq!(app.attached(), ["t"]);
+}
+
+const FIND: &str = if cfg!(target_os = "macos") {
+    "cmd-f"
+} else {
+    "ctrl-f"
+};
+
+fn found(app: &mut App) -> String {
+    let status = Names::found(&names::TERMINAL_FIND);
+    app.driver
+        .heard(&status)
+        .and_then(|heard| heard.value)
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_terminal_can_be_searched() {
+    let mut app = with_terminal();
+    let field = Names::field(&names::TERMINAL_FIND);
+    let output = b"\x01\x07One\r\nnone\r\nstone\r\n";
+    app.show("t", FromTerminal::Frame(output.as_slice().into()));
+    // The keys work also while nothing has the focus.
+    app.driver.update(|window, cx| window.blur(cx));
+    app.driver.press(FIND);
+    assert!(app.driver.has_focus(&field));
+    app.driver.type_text("one");
+    assert_eq!(found(&mut app), "3 of 3");
+    app.driver.press("enter");
+    assert_eq!(found(&mut app), "1 of 3");
+    app.driver.press("shift-enter shift-enter");
+    assert_eq!(found(&mut app), "2 of 3");
+    app.driver.type_text("x");
+    assert_eq!(found(&mut app), "No matches");
+    assert_eq!(app.asked.take(), [""; 0]);
+
+    app.driver.press("backspace escape");
+    assert!(!app.is_there(&names::TERMINAL_FIND));
+    app.driver.type_text("a");
+    assert_eq!(app.asked.take(), ["type t a"]);
+
+    // The text is still there, and is searched again.
+    app.driver.press(FIND);
+    assert_eq!(found(&mut app), "3 of 3");
+    app.show(
+        "t",
+        FromTerminal::Frame(b"\x01\x07one more".as_slice().into()),
+    );
+    assert_eq!(found(&mut app), "3 of 3");
+    app.driver.wait(Duration::from_millis(250));
+    assert_eq!(found(&mut app), "3 of 4");
+}
+
+#[test]
+fn a_terminal_is_not_searched_below_something_else() {
+    let mut app = with_terminal();
+    let own = Subject::Terminal("t".into());
+    app.driver.right_click(&terminal("t"));
+    app.driver.press(FIND);
+    app.driver.click(&list::tab_menu_item(&own, "rename"));
+    app.driver.wait(Duration::from_millis(50));
+    app.driver.press(FIND);
+    assert!(!app.is_there(&names::TERMINAL_FIND));
+
+    app.driver.press("escape");
+    app.driver.wait(Duration::from_secs(1));
+    app.driver.press(FIND);
+    assert!(app.is_there(&names::TERMINAL_FIND));
+}
+
+#[test]
+fn the_bar_does_not_cover_what_it_found() {
+    let mut app = with_terminal();
+    let mut output = b"\x01\x07left\r\n".to_vec();
+    output.resize(output.len() + 70, b' ');
+    output.extend(b"\x1b[1;999H\x1b[4Dright");
+    app.show("t", FromTerminal::Frame(output.into()));
+    app.driver.press(FIND);
+    app.driver.type_text("left");
+    let top = app.driver.find(&names::TERMINAL_FIND).unwrap().top();
+    app.driver.press("backspace backspace backspace backspace");
+    app.driver.type_text("right");
+    assert_eq!(found(&mut app), "1 of 1");
+    let low = app.driver.find(&names::TERMINAL_FIND).unwrap().top();
+    assert!(low > top + px(300.), "{top} {low}");
+}
+
+/// The same on a phone.
+fn with_keys() -> App {
+    let mut app = with_terminal();
+    app.driver.resize(PHONE);
+    app.driver.wait(Duration::from_secs(1));
+    app.asked.take();
+    app
+}
+
+fn typed(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| told.starts_with("type"));
+    told
+}
+
+#[test]
+fn a_phone_has_more_keys_below_a_terminal() {
+    let mut app = with_keys();
+    let key = names::terminal_key;
+    // A web page can't read the clipboard by itself.
+    assert!(!app.is_there(&names::TERMINAL_PASTE_KEY));
+    app.driver.click(&key("esc"));
+    app.driver.click(&key("up"));
+    assert_eq!(typed(&app), ["type t \x1b", "type t \x1b[A"]);
+    app.driver.click(&key("ctrl"));
+    app.driver.click(&key("left"));
+    // It went with the key.
+    app.driver.click(&key("left"));
+    assert_eq!(typed(&app), ["type t \x1b[1;5D", "type t \x1b[D"]);
+    app.driver.click(&key("ctrl"));
+    app.driver.type_text("cc");
+    assert_eq!(typed(&app), ["type t \x03", "type t c"]);
+    // A second press takes it back.
+    app.driver.click(&key("alt"));
+    app.driver.click(&key("alt"));
+    app.driver.type_text("x");
+    assert_eq!(typed(&app), ["type t x"]);
+}
+
+#[test]
+fn the_phone_app_copies_what_is_selected() {
+    let mut app = with_keys();
+    assert!(!app.is_there(&names::TERMINAL_PASTE_KEY));
+    app.driver.update(|_, cx| cx.set_global(PhoneApp(true)));
+    app.show("t", FromTerminal::Frame(b"\x01\x07word".as_slice().into()));
+    assert!(app.is_there(&names::TERMINAL_PASTE_KEY));
+    assert!(!app.is_there(&names::TERMINAL_COPY_KEY));
+    app.driver.right_click(&SURFACE);
+    app.driver.click(&names::TERMINAL_SELECT_ALL);
+    // The press must not reach the terminal, which would drop the selection.
+    app.driver.click(&names::TERMINAL_COPY_KEY);
+    let copied = app
+        .driver
+        .update(|_, cx| cx.read_from_clipboard())
+        .and_then(|item| item.text());
+    assert_eq!(copied.as_deref().map(str::trim_end), Some("word"));
+}
+
+#[test]
+fn a_button_gives_the_keyboard_to_the_terminal_and_takes_it() {
+    let mut app = with_keys();
+    let label = |app: &mut App| app.driver.heard(&names::TERMINAL_KEYBOARD).unwrap().label;
+    assert_eq!(label(&mut app).as_deref(), Some("Show keyboard"));
+    app.driver.click(&names::TERMINAL_KEYBOARD);
+    assert_eq!(label(&mut app).as_deref(), Some("Hide keyboard"));
+    app.driver.type_text("a");
+    app.driver.click(&names::TERMINAL_KEYBOARD);
+    assert_eq!(label(&mut app).as_deref(), Some("Show keyboard"));
+    app.driver.type_text("b");
+    assert_eq!(typed(&app), ["type t a"]);
+}
+
+#[test]
+fn a_wide_window_needs_no_more_keys() {
+    let mut app = with_terminal();
+    assert!(!app.is_there(&names::TERMINAL_KEYS));
+    app.driver.resize(PHONE);
+    app.driver.wait(Duration::ZERO);
+    assert!(app.is_there(&names::TERMINAL_KEYS));
 }
 
 #[test]

@@ -9,5 +9,9 @@ publish.workspace = true
 [dependencies]
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-screen = { path = "../../crates/paseo-screen" }
+regex = "1.13"
 serde_json = "1"
 url = "2"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }

@@ -24,6 +24,12 @@ pub(crate) const LINK: Parts = [
     names::LINK_REFUSAL_FROM_HOST,
 ];
 
+pub(crate) const SSH: Parts = [
+    names::SSH_REFUSAL,
+    names::SSH_REFUSAL_DESCRIPTION,
+    names::SSH_REFUSAL_FROM_HOST,
+];
+
 pub(crate) fn draw_refusal(
     refusal: &Refusal,
     [whole, own_words, words_of_host]: Parts,

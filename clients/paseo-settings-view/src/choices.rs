@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{App, Context, px};
-use paseo_settings::{Device, Kept, Settings, ThemeChoice, Write, load};
+use paseo_settings::{DESKTOP_SETTINGS, Desktop, Device, Kept, Settings, ThemeChoice, Write, load};
 use paseo_ui::font;
 use paseo_ui::storage::Storage;
 use paseo_ui::theme::{FontSizes, Preference, ThemeName, set_content_width, set_font_sizes};
@@ -11,6 +11,7 @@ use paseo_ui::theme::{FontSizes, Preference, ThemeName, set_content_width, set_f
 /// The choices. Who shows one of them observes this.
 pub struct Choices {
     kept: Kept,
+    desktop: Desktop,
     storage: Rc<dyn Storage>,
 }
 
@@ -19,6 +20,7 @@ impl Choices {
         let loaded = load(device, |name| storage.read(name));
         let this = Self {
             kept: loaded.kept,
+            desktop: Desktop::read(storage.read(DESKTOP_SETTINGS).as_deref()),
             storage,
         };
         for write in &loaded.writes {
@@ -35,6 +37,21 @@ impl Choices {
         let write = self.kept.change(change);
         self.write(&write);
         self.set_look(cx);
+        cx.notify();
+    }
+
+    /// What only a desktop has.
+    pub const fn desktop(&self) -> &Desktop {
+        &self.desktop
+    }
+
+    pub fn change_desktop(
+        &mut self,
+        change: impl FnOnce(&mut Desktop) -> Write,
+        cx: &mut Context<Self>,
+    ) {
+        let write = change(&mut self.desktop);
+        self.write(&write);
         cx.notify();
     }
 

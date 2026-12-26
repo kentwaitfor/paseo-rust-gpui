@@ -6,15 +6,16 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, KeyBinding,
-    KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription,
-    Window, actions, canvas, div, px, relative,
+    AnyElement, App, Bounds, Context, Div, Empty, Entity, EventEmitter, FocusHandle, Focusable,
+    KeyBinding, KeyDownEvent, Keystroke, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Window, actions, canvas, div, px, relative,
 };
 
 use super::header::{Heading, close_button, heading, search_row};
 use super::{Gone, Leave, Panel, Stops, panel};
 use crate::control::{Control, Press};
 use crate::curve::{ease, ease_out};
+use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{self, Name, Named};
 use crate::overlay::Overlay;
@@ -54,11 +55,21 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
     const IS_BARE: bool = false;
     /// Whether it stays, behind another sheet that opens. Otherwise the other one takes its place.
     const STAYS_BEHIND: bool = false;
+    /// Whether the field to search in has the keyboard from the start.
+    const STARTS_IN_SEARCH: bool = false;
     /// Whether the body scrolls by itself, inside the usual room around it. The dialog is as high as
     /// the body wants, until the window has no more.
     const SCROLLS_INSIDE: bool = false;
+    /// Whether a button in its corner closes it. Without one, it looks like a page of the sheet
+    /// behind it, and should have a way [back](Self::has_back).
+    const HAS_CLOSE: bool = true;
 
     fn title(&self) -> SharedString;
+
+    /// Before the title.
+    fn icon(&self) -> Option<Icon> {
+        None
+    }
 
     /// What stands below the title.
     fn subtitle(&self, _: Sizing, _: &Window, _: &Context<Self>) -> Option<AnyElement> {
@@ -126,6 +137,11 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
         false
     }
 
+    /// What the button says that goes back.
+    fn back_label(&self) -> &'static str {
+        "Back"
+    }
+
     fn go_back(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
     /// Escape was pressed. False if the sheet should close.
@@ -186,6 +202,10 @@ impl<F: Filling> Form<F> {
         let focus_before = window.focused(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let search = filling.read(cx).search();
+        if let Some(search) = search.filter(|_| F::STARTS_IN_SEARCH) {
+            window.focus(&search.focus_handle(cx), cx);
+        }
         let [low, high] = F::COVERS;
         let panel = cx.new(|cx| Panel::new(Stops::Two(low, high), cx).comes_back());
         Self {
@@ -328,10 +348,10 @@ impl<F: Filling> Form<F> {
             let go = move |_: &_, window: &mut Window, cx: &mut App| {
                 own.update(cx, |filling, cx| filling.go_back(window, cx));
             };
-            Box::new(go) as Press
+            (filling.back_label(), Box::new(go) as Press)
         });
         let is_filled = F::HEIGHT.is_some() || shape == Shape::Dialog && filling.is_long();
-        let (title, search) = (filling.title(), filling.search());
+        let (title, search, icon) = (filling.title(), filling.search(), filling.icon());
         let close = (names::SHEET_CLOSE, Self::press_close(cx));
         let (header, close) = if is_bare {
             let close = close_button(close, sizing, cx.theme());
@@ -342,12 +362,13 @@ impl<F: Filling> Form<F> {
                 (subtitle, filling.header_actions(sizing, window, cx))
             });
             let words = Heading {
-                icon: None,
+                icon: icon.map(|icon| (icon, cx.theme().colors.foreground)),
                 has_logo: F::IS_BARE,
                 title,
                 subtitle,
                 actions,
             };
+            let close = F::HAS_CLOSE.then_some(close);
             let header = heading(words, back, close, sizing, window, cx)
                 .children(search.map(|field| search_row(field, window, cx)));
             (Some(header), None)

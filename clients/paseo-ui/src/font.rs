@@ -196,8 +196,14 @@ pub fn lines(window: &Window) -> (Pixels, Pixels) {
 /// How far a browser's line of this size reaches above and below the line that letters stand on.
 /// It rounds both to whole pixels of the screen.
 pub(crate) fn reach(size: Pixels, window: &Window) -> (Pixels, Pixels) {
+    reach_of(&window.text_style().font(), size, window)
+}
+
+/// The same for a font that is known. What floats has to use it when it is painted, because GPUI
+/// then no longer knows the font around it, and the system's font is missing in browsers.
+pub(crate) fn reach_of(font: &Font, size: Pixels, window: &Window) -> (Pixels, Pixels) {
     let texts = window.text_system();
-    let font = texts.resolve_font(&window.text_style().font());
+    let font = texts.resolve_font(font);
     let scale = window.scale_factor();
     let round = |part: Pixels| px((f32::from(part) * scale).round() / scale);
     (

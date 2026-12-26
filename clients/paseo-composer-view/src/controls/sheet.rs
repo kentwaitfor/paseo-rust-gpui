@@ -369,6 +369,7 @@ fn choice(subject: &Subject, id: String) -> Choice {
 impl Filling for Sheet {
     const COVERS: [f32; 2] = [0.8, 0.9];
     const HAS_PAGES: bool = true;
+    const STAYS_BEHIND: bool = true;
 
     fn title(&self) -> SharedString {
         match &self.page {

@@ -416,6 +416,7 @@ fn controls() -> Controls {
         description: None,
         sign: ModeSign::Check,
         is_unattended: false,
+        only_plans: false,
     };
     Controls {
         has_provider: true,
@@ -432,6 +433,7 @@ fn controls() -> Controls {
         },
         modes: ["Build", "Plan"].map(mode).into(),
         mode: Some("Build".into()),
+        usual_mode: None,
         options: vec![Shape::Toggle(ToggleOption {
             key: "fast_mode".into(),
             label: "Fast".into(),

@@ -1,7 +1,7 @@
 //! The program with the real Chromium, without any window.
 //!
 //! `node browser/build.mjs --test` runs these. They load pages only from this machine.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 mod input;
 mod life;

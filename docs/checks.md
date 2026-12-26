@@ -39,7 +39,7 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   installed. On GitHub's Linux machines it installs the libraries that GPUI needs, `libfontconfig-dev`,
   `libxkbcommon-dev` and `libxkbcommon-x11-dev`. `client-original` compares the clients with the original client and daemon.
 - The program that runs Chromium, in `browser`, has a lock file and checks too. `browser-lint` needs none of Chromium's
-  files. `browser-test` downloads about 260 MB and starts Chromium, so it runs only at night and when `--only` names it.
+  files. `browser-test` downloads up to 320 MB and starts Chromium, so it runs only at night and when `--only` names it.
   [browser/README.md](../browser/README.md) says what your machine needs for it.
 - `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.

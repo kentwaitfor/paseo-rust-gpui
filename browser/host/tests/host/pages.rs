@@ -2,6 +2,8 @@
 
 use paseo_browser_link::{PageAsk, PageId, PageTell, View};
 
+#[cfg(target_os = "macos")]
+use crate::program::path;
 use crate::program::{Program, VIEW, serve};
 
 const RED: [u8; 3] = [255, 0, 0];
@@ -42,6 +44,19 @@ fn a_page_has_a_picture_an_address_and_a_title() {
             && picture.at(199, 299) == RED
             && picture.at(200, 0) == BLUE
     });
+}
+
+/// Without the name of a port, a Mac gives pictures as Linux does.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_can_give_files_too() {
+    let inbox = paseo_browser_surfaces::Inbox::open().unwrap();
+    let mut program = Program::start_plain(&path(), &[], inbox);
+    program.open(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
+    program.see(ONE, "both colors", |picture| {
+        picture.at(199, 299) == RED && picture.at(200, 0) == BLUE
+    });
+    program.of(ONE, PageAsk::Close);
 }
 
 #[test]
@@ -146,9 +161,15 @@ fn a_crash_ends_one_page_and_not_the_others() {
             address: "chrome://crash".into(),
         },
     );
-    program.wait_of(ONE, "the crash", |tell| {
-        matches!(tell, PageTell::PageCrashed { .. }).then_some(())
+    let reason = program.wait_of(ONE, "the crash", |tell| match tell {
+        PageTell::PageCrashed { reason } => Some(reason.clone()),
+        _ => None,
     });
+    // The signal alone. With 128 more, the system would have written the memory down first, which can take long.
+    #[cfg(target_os = "linux")]
+    assert!(reason.ends_with("code 11"), "{reason}");
+    #[cfg(not(target_os = "linux"))]
+    let _ = reason;
     assert_eq!(program.run(TWO, "window.mine"), Ok(1.into()));
     program.of(ONE, PageAsk::Reload);
     program.becomes(ONE, "document.title", "First");

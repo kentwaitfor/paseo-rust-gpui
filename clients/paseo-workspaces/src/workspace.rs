@@ -51,6 +51,8 @@ pub struct Workspace {
     pub is_archiving: bool,
     pub(crate) can: Abilities,
     pub(crate) is_background: bool,
+    /// Since when the daemon has it in its state, whatever its agents do.
+    pub(crate) entered: Option<Time>,
     pub(crate) created: Option<Time>,
     pub(crate) last_prompt: Option<Time>,
     /// As the daemon writes it.
@@ -63,6 +65,9 @@ pub struct Heading {
     pub title: String,
     /// The name of its project.
     pub project: Option<String>,
+    /// The path of its folder.
+    pub folder: Option<String>,
+    pub branch: Option<String>,
 }
 
 impl Heading {
@@ -70,6 +75,8 @@ impl Heading {
         Self {
             title: said.name.clone(),
             project: project_name(said),
+            folder: said.workspace_directory.clone(),
+            branch: branch(said),
         }
     }
 
@@ -82,6 +89,7 @@ impl Heading {
     }
 }
 
+/// The one that is checked out, if there is one.
 pub(crate) fn branch(said: &CreationSnapshotWorkspace) -> Option<String> {
     let git = said.git_runtime.as_ref().and_then(Option::as_ref);
     let branch = git
@@ -201,6 +209,7 @@ impl Workspace {
             is_archiving: flat(&said.archiving_at).is_some() || host.archiving.contains(&said.id),
             can: host.can,
             is_background: said.background == Some(true),
+            entered: time(flat(&said.status_entered_at).as_deref()),
             created: time(said.created_at.as_deref()),
             last_prompt: time(flat(&said.last_user_message_at).as_deref()),
             pinned: flat(&said.pinned_at).filter(|time| !time.is_empty()),
@@ -283,6 +292,8 @@ mod tests {
             let heading = Heading {
                 title: title.into(),
                 project: project.map(Into::into),
+                folder: None,
+                branch: None,
             };
             assert_eq!(heading.is_project_news(), is_news, "{title:?} {project:?}");
         }

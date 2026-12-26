@@ -3794,6 +3794,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -4067,6 +4068,7 @@ dependencies = [
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",
+ "paseo-own-daemon",
  "paseo-profiles-view",
  "paseo-protocol",
  "paseo-relay",
@@ -4075,6 +4077,7 @@ dependencies = [
  "paseo-settings-view",
  "paseo-setup",
  "paseo-setup-view",
+ "paseo-shell-environment",
  "paseo-terminal",
  "paseo-ui",
  "paseo-workspaces",
@@ -4084,6 +4087,15 @@ dependencies = [
  "uuid",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "paseo-archive"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4112,6 +4124,16 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-browser-surfaces"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "mach2",
+ "objc2-core-foundation",
+ "objc2-io-surface",
+ "paseo-browser-link",
 ]
 
 [[package]]
@@ -4186,6 +4208,65 @@ name = "paseo-command-center"
 version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-command-center-contents"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-archive",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-entries",
+ "paseo-command-center-view",
+ "paseo-protocol",
+ "paseo-text-match",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-command-center-entries"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-changes-view",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-view",
+ "paseo-composer",
+ "paseo-composer-view",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-settings",
+ "paseo-shortcuts",
+ "paseo-ui",
+ "paseo-workspaces",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-command-center-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-entries",
+ "paseo-composer",
+ "paseo-protocol",
+ "paseo-settings",
+ "paseo-shortcuts",
+ "paseo-text-match",
+ "paseo-ui",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
  "serde",
  "serde_json",
 ]
@@ -4353,6 +4434,7 @@ dependencies = [
  "paseo-client",
  "paseo-protocol",
  "paseo-relay",
+ "paseo-shell-environment",
  "paseo-terminal",
  "rusqlite",
  "rustls",
@@ -4586,6 +4668,8 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-protocol",
  "paseo-screen",
+ "regex",
+ "serde",
  "serde_json",
  "url",
 ]

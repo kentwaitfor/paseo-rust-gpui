@@ -19,6 +19,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use crate::adapters::lock_file::{Endpoints, LockFile};
 use crate::adapters::log_file::LogFile;
 use crate::adapters::program::How;
+use crate::adapters::starting::Start;
 use crate::adapters::{files, machine};
 use crate::config::LogPlace;
 use crate::lifecycle::{Notice, TerminalFate};
@@ -150,7 +151,7 @@ impl Worker {
             // A Ctrl-C in the terminal then only reaches the supervisor, which stops the worker in
             // good order.
             .process_group(0)
-            .spawn()
+            .start()
             .context("cannot start the worker")?;
         let errors = child.stderr.take();
         Ok(Self {

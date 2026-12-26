@@ -24,6 +24,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use super::profiles::{
     Act, ModelRow, ProfileAct, draw_create, draw_heading, draw_pencil, draw_profile,
+    draw_provider_pencil,
 };
 use super::rows::Rows;
 use super::{Asked, Hear};
@@ -364,6 +365,7 @@ impl ModelList {
         let pane = &self.list.pane;
         let act = Self::acts(cx);
         let state = self.draw_state(window, cx);
+        let provider = self.list.provider(&self.offer);
         let content = match state {
             Some(state) if pane.items().is_empty() => state,
             state => {
@@ -374,7 +376,7 @@ impl ModelList {
                     names::MODEL_ROWS,
                     pane,
                     |at| self.draw_row(at, &act, window, cx),
-                    |heading| draw_heading(heading, edits, window, cx),
+                    |heading| draw_heading(heading, edits, provider, window, cx),
                     div().pb_2().children(state),
                     window,
                 );
@@ -384,7 +386,10 @@ impl ModelList {
         let size = theme.font_sizes.sm;
         let title = pane.title().map(|title| {
             let has_pencil = self.offer.can_edit_profiles && matches!(pane, Pane::Profiles(_));
-            let pencil = has_pencil.then(|| draw_pencil(&act, window, cx));
+            let pencil = match provider {
+                Some(own) => Some(draw_provider_pencil(&own.id, &own.label, window, cx)),
+                None => has_pencil.then(|| draw_pencil(&act, window, cx)),
+            };
             let title = div().flex_1().min_w_0().truncate().child(title.to_owned());
             div()
                 .flex_none()

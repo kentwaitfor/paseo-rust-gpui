@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
+use crate::adapters::starting::output_of;
+
 pub use super::record::ProcessId;
 
 const LIMIT: Duration = Duration::from_secs(15);
@@ -45,7 +47,7 @@ async fn ps(arguments: &[&str]) -> io::Result<Option<String>> {
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(LIMIT, ps.output()).await??;
+    let output = tokio::time::timeout(LIMIT, output_of(&mut ps)).await??;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     match output.status.code() {
         Some(0) => Ok(Some(text)),

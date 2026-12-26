@@ -290,7 +290,9 @@ impl Directory {
 
     /// Compares the worktree of a workspace with `asked` from now on. Returns the full name of the new base.
     pub async fn set_base(&self, id: &str, asked: &str, at: &str) -> Result<String, NotChanged> {
-        let folder = self.find(id).await.map(|entry| entry.workspace.cwd);
+        let found = self.find(id).await.map(|entry| entry.workspace);
+        let active = found.filter(|one| one.archived_at.is_none());
+        let folder = active.map(|one| one.cwd);
         let state = self
             .repository(&folder.ok_or(NotChanged::NoWorkspace)?)
             .await;
@@ -301,6 +303,10 @@ impl Directory {
         }
         let mut known = self.known.lock().await;
         let mut next = known.clone();
+        let is_active = |one: &Workspace| one.workspace_id == id && one.archived_at.is_none();
+        if !next.workspaces.iter().any(is_active) {
+            return Err(NotChanged::NoWorkspace);
+        }
         let is_there = |one: &Workspace| {
             let there = one.worktree_root.as_ref().unwrap_or(&one.cwd);
             one.archived_at.is_none() && (one.workspace_id == id || *there == root)

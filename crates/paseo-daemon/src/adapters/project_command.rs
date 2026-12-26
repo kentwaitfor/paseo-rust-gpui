@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::child::ProcessGroup;
 use super::program;
+use crate::adapters::starting::Start;
 
 /// How many characters of its output are kept, from the end.
 const KEPT: usize = 64 * 1024;
@@ -41,7 +42,7 @@ pub async fn run(line: &str, folder: &str, variables: &[(&str, String)], limit: 
         .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
-    let mut child = match command.spawn() {
+    let mut child = match command.start() {
         Ok(child) => child,
         Err(error) => {
             let errors = match error.kind() {

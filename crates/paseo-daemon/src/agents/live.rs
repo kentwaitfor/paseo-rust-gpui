@@ -203,6 +203,17 @@ enum Given {
     Failed(AgentError),
 }
 
+/// A conversation that is opened again.
+#[derive(Clone, Copy)]
+enum Opens {
+    /// It was closed for a while. As in Paseo, the last error is forgotten then.
+    Closed,
+    /// It was only closed to open it anew.
+    Again,
+    /// Its program ended, and a turn goes on.
+    InTurn,
+}
+
 impl Live {
     pub fn new(
         agent: Snapshot,
@@ -304,7 +315,11 @@ impl Live {
             }
             self.forgotten().await;
         }
-        let handle = self.connect_again(false).await?;
+        self.open_anew(Opens::Closed).await
+    }
+
+    async fn open_anew(self: &Arc<Self>, what: Opens) -> Result<Arc<dyn Handle>, AgentError> {
+        let handle = self.connect_again(what).await?;
         self.judge_open_rewind(&*handle).await;
         Ok(handle)
     }
@@ -326,15 +341,17 @@ impl Live {
 
     /// Opens the conversation for a turn that has begun.
     async fn open_in_turn(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
-        let handle = self.connect_again(true).await?;
+        let handle = self.connect_again(Opens::InTurn).await?;
         self.judge_open_rewind(&*handle).await;
         self.settle_rewind(None).await?;
         Ok(handle)
     }
 
     /// Opens the provider's conversation again. Only called with the lane held.
-    async fn connect_again(self: &Arc<Self>, in_turn: bool) -> Result<Arc<dyn Handle>, AgentError> {
+    async fn connect_again(self: &Arc<Self>, what: Opens) -> Result<Arc<dyn Handle>, AgentError> {
         let mut agent: Agent = self.state.lock().await.agent.clone().into();
+        let in_turn = matches!(what, Opens::InTurn);
+        let forgets_error = matches!(what, Opens::Closed) && agent.status() == Status::Closed;
         let provider = self
             .catalogs
             .provider(&agent.provider)
@@ -388,6 +405,9 @@ impl Live {
             state.agent.reconnect(session);
         } else {
             state.agent.reopen(session, &now());
+            if forgets_error {
+                state.agent.last_error = None;
+            }
             state.publish_agent();
             for request in handle.waiting() {
                 state.agent.ask(request, &now());
@@ -615,7 +635,10 @@ impl Live {
             state.leaves(End::Archived, by)
         };
         // The provider ends with its conversation, so this only makes the end a better one.
-        if let Err(error) = self.cancel().await {
+        // As in Paseo, a turn has no end if the agent is put away with another thing.
+        if matches!(away, Away::Itself)
+            && let Err(error) = self.cancel().await
+        {
             tracing::warn!(%error, "an agent was archived in the middle of a turn");
         }
         let _lane = self.alone().await;
@@ -636,6 +659,12 @@ impl Live {
             departure.missed = state.waiting();
             state.drop_queue();
             state.updates.publish(Update::Left(Box::new(departure)));
+        }
+        if matches!(away, Away::WithOther)
+            && let Some(follower) = lock(&self.follower).take()
+        {
+            // Nobody hears that the provider's program ends in the middle of its work.
+            follower.abort();
         }
         self.shut().await;
         // From now on clients read what is saved, and that does not have what only an open conversation knows.
@@ -685,8 +714,12 @@ impl Live {
         if agent.session.id.is_empty() && self.handle().is_none() {
             return Err(AgentError::NoSession(agent.id.clone()));
         }
+        let what = match agent.status() {
+            Status::Closed => Opens::Closed,
+            _ => Opens::Again,
+        };
         self.shut().await;
-        self.open().await?;
+        self.open_anew(what).await?;
         let diverged = !self.catch_up().await?;
         let mut state = self.state.lock().await;
         state.publish_agent();
@@ -1717,7 +1750,9 @@ impl Live {
             let Some(asked) = asked else {
                 let provider = self.catalogs.provider(&state.agent.provider);
                 let gone = || AgentError::NoRequest(request.into());
-                return Ok(provider.ok_or_else(gone)?.answered_in_vain(request)?);
+                provider.ok_or_else(gone)?.answered_in_vain(request)?;
+                state.agent.updated_at = now();
+                return Ok(());
             };
             state.answering.insert(request.into(), asked);
         }
@@ -1759,7 +1794,7 @@ impl Live {
         let asked = waiting.iter().find(|asked| asked.id == request);
         let kinds = [RequestKind::Plan, RequestKind::Question];
         if asked.is_some_and(|asked| kinds.contains(&asked.kind)) && self.reopens_in_turn().await {
-            self.connect_again(true).await?;
+            self.connect_again(Opens::InTurn).await?;
         }
         Ok(())
     }
@@ -2131,7 +2166,8 @@ impl State {
         Ok(conversations.create(id, provider, &epoch)?)
     }
 
-    /// Calls `read` with the agent and its conversation, as they are at one moment.
+    /// Calls `read` with the agent and its conversation, as they are at one moment. That of an archived
+    /// agent does not stay in memory.
     pub fn look<T>(
         &mut self,
         read: impl FnOnce(&Agent, &Conversation) -> rusqlite::Result<T>,
@@ -2141,7 +2177,9 @@ impl State {
             Some(history) => history,
             None => self.load_history()?,
         });
-        Ok(read(&self.agent, history)?)
+        let found = read(&self.agent, history);
+        self.let_go();
+        Ok(found?)
     }
 
     /// What was said about a message that came before, if it did.
@@ -2295,7 +2333,11 @@ impl State {
     fn group(&mut self, item: Item, turn: String) {
         let turn = Some(turn).filter(|turn| !turn.is_empty());
         for (item, turn) in self.grouping.add(item, turn, Instant::now()) {
+            let is_of_user = matches!(item, Item::UserMessage { .. });
             self.record(item, turn.as_deref());
+            if is_of_user {
+                self.publish_agent();
+            }
         }
     }
 
@@ -2306,7 +2348,12 @@ impl State {
     }
 
     fn record(&mut self, item: Item, turn: Option<&str>) {
-        self.record_at(item, turn, now());
+        let at = now();
+        // Not for what the provider's own history adds.
+        if matches!(item, Item::UserMessage { .. }) {
+            self.agent.heard_user(&at);
+        }
+        self.record_at(item, turn, at);
     }
 
     fn record_at(&mut self, item: Item, turn: Option<&str>, at: String) {

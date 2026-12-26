@@ -47,6 +47,8 @@ pub struct Tabs {
     starting: BTreeMap<String, String>,
     /// What new agents start with, by the same names. Most start with what the user chose last.
     setups: BTreeMap<String, DraftSetup>,
+    /// The terminals of scripts that have just started, which no list has yet.
+    started: BTreeSet<String>,
 }
 
 /// What a tab shows.
@@ -79,6 +81,7 @@ impl Tabs {
             leaving: BTreeSet::new(),
             starting: BTreeMap::new(),
             setups: BTreeMap::new(),
+            started: BTreeSet::new(),
         }
     }
 
@@ -99,6 +102,7 @@ impl Tabs {
             leaving: BTreeSet::new(),
             starting: BTreeMap::new(),
             setups,
+            started: BTreeSet::new(),
         }
     }
 
@@ -173,6 +177,18 @@ impl Tabs {
     /// What this new agent starts with, if its tab came from another agent.
     pub fn setup(&self, draft: &str) -> Option<&DraftSetup> {
         self.setups.get(draft)
+    }
+
+    /// Goes to the terminal of a script that has just started. Its tab stays although no list has it
+    /// yet, until [`Self::forget_started`].
+    pub fn go_to_started(&mut self, terminal: String) {
+        self.started.insert(terminal.clone());
+        self.go_to(Subject::Terminal(terminal));
+    }
+
+    /// There is a new list of terminals, which has all that have started before.
+    pub fn forget_started(&mut self) {
+        self.started.clear();
     }
 
     /// The user is done with these.
@@ -319,12 +335,16 @@ impl Tabs {
     /// tab by themselves.
     pub fn follow_terminals(&mut self, list: &terminals::List, scripts: &[WorkspaceScriptPayload]) {
         if list.progress == Progress::Ready {
+            let started = self.started.clone();
             self.close_unless(|subject| match subject {
                 Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) => true,
-                Subject::Terminal(id) => list.get(id).is_some(),
+                Subject::Terminal(id) => list.get(id).is_some() || started.contains(id),
             });
         }
         let runs_script = |id: &String| {
+            if self.started.contains(id) {
+                return true;
+            }
             let mut terminals = scripts.iter().map(|script| &script.terminal_id);
             terminals.any(|own| own.as_ref().and_then(Option::as_ref) == Some(id))
         };
@@ -469,7 +489,7 @@ fn workspace_id(agent: &Agent) -> Option<&str> {
 }
 
 /// The original starts agents with a name that says nothing.
-pub(crate) fn own_title(title: &str) -> Option<String> {
+pub fn own_title(title: &str) -> Option<String> {
     let title = title.trim();
     let says_nothing = title.is_empty() || title.to_lowercase() == "new agent";
     (!says_nothing).then(|| title.into())
@@ -782,6 +802,20 @@ mod tests {
         assert!(tabs.open().is_empty());
         tabs.follow([agent("a", "here", 1, &json!({}))].iter(), true);
         assert_eq!(tabs.open(), own(&["a"]));
+    }
+
+    #[test]
+    fn the_tab_of_a_script_that_starts_waits_for_the_next_list() {
+        let mut tabs = tabs();
+        let before = list(Progress::Ready, &[]);
+        tabs.go_to_started("t".into());
+        tabs.follow_terminals(&before, &[]);
+        assert_eq!(tabs.selected(), Some(&Subject::Terminal("t".into())));
+        tabs.forget_started();
+        tabs.follow_terminals(&list(Progress::Ready, &["t"]), &[]);
+        assert_eq!(tabs.open().len(), 1);
+        tabs.follow_terminals(&before, &[]);
+        assert!(tabs.open().is_empty());
     }
 
     #[test]

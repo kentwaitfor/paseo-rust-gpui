@@ -56,6 +56,10 @@ name = "pickers"
 required-features = ["driver"]
 
 [[example]]
+name = "shortcuts"
+required-features = ["driver"]
+
+[[example]]
 name = "menus"
 required-features = ["driver"]
 

@@ -46,6 +46,7 @@ pub mod shell;
 mod shrink;
 pub mod skills;
 pub mod ssh;
+pub mod starting;
 pub mod storage;
 pub mod suggest;
 mod updater;

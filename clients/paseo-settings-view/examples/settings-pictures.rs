@@ -11,10 +11,11 @@ use std::time::Duration;
 
 use gpui::{Pixels, Point, point, px, size};
 use paseo_settings::project::ScriptId;
-use paseo_settings_view::{AppPage, Page, names};
+use paseo_settings_view::{AppPage, HostPage, LocalHost, Page, names};
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::names::Name;
 use paseo_ui::theme::{Preference, ThemeName};
+use sample::local::Fake;
 use sample::{Place, keys, looks, shell, way};
 
 /// Where the original has it in a window of this size.
@@ -68,6 +69,25 @@ fn main() {
     }
     if !only.is_empty() {
         return;
+    }
+    for (kind, window) in [("wide", (1200., 1100.)), ("phone", (390., 1400.))] {
+        for theme in [ThemeName::Light, ThemeName::Dark] {
+            let file = folder.join(format!("local-daemon-{kind}-{theme:?}.png").to_lowercase());
+            let window = size(px(window.0), px(window.1));
+            let steps = [Step::Wait(Duration::from_secs(1))];
+            let theme = Preference::Always(theme);
+            picture_after(&steps, &file, window, theme, |window, cx| {
+                let (shell, app) = shell(window, cx);
+                app.screen.update(cx, |screen, cx| {
+                    let daemon = Fake::new(true);
+                    daemon.found.borrow_mut().version = Some("0.1.0".into());
+                    let host = LocalHost::Is(daemon.host.clone());
+                    screen.set_local_daemon(Some(daemon), host, cx);
+                    screen.open(Page::Host(HostPage::Daemon), cx);
+                });
+                shell
+            });
+        }
     }
     // The original was not measured with these.
     for (kind, window) in [("wide", (1200., 900.)), ("phone", (390., 844.))] {

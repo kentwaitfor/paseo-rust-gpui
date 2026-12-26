@@ -200,3 +200,30 @@ fn nothing_can_be_changed_without_a_connection() {
     assert!(!person.has(&names::PROMPT_ROW));
     assert!(person.has(&names::SKILLS_UNAVAILABLE));
 }
+
+#[test]
+fn skills_that_were_not_saved_can_be_tried_again() {
+    let mut person = Person::new(|_| {});
+    person.click(&names::CHOOSE_SKILLS);
+    person.app.settings.refusal.set(Some("no room"));
+    person.click(&names::SAVE_SKILLS);
+    assert!(person.has(&names::SKILLS_SHEET));
+    let problem = paseo_ui::card::text_name("Could not save your skill selection.");
+    assert!(person.has(&problem));
+    person.click(&names::SAVE_SKILLS);
+    assert!(!person.has(&names::SKILLS_SHEET));
+}
+
+#[test]
+fn what_was_not_saved_is_not_chosen_the_next_time() {
+    let mut person = Person::new(|_| {});
+    person.click(&names::CHOOSE_SKILLS);
+    person.click(&names::ALL_SKILLS);
+    person.click(&names::skill("paseo-plugin"));
+    person.click(&names::CANCEL_SKILLS);
+    person.click(&names::CHOOSE_SKILLS);
+    // Nothing has to be deleted, as all are still wanted.
+    person.click(&names::SAVE_SKILLS);
+    assert!(!person.has(&names::SKILLS_SHEET));
+    assert_eq!(person.app.settings.agreed.take(), [Vec::<String>::new()]);
+}

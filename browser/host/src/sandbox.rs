@@ -7,11 +7,17 @@
 /// as Ubuntu allows it for each program by its path.
 pub const TRY: &str = "--try-sandbox";
 
-#[cfg(target_os = "linux")]
 pub fn is_there() -> bool {
     use std::process::{Command, Stdio};
 
-    Command::new("/proc/self/exe")
+    // On Linux this names the file that runs, also when another one took its place.
+    let program = if cfg!(target_os = "linux") {
+        Ok("/proc/self/exe".into())
+    } else {
+        std::env::current_exe()
+    };
+    let Ok(program) = program else { return false };
+    Command::new(program)
         .arg(TRY)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -34,13 +40,16 @@ pub fn attempt() -> bool {
     .all(|own| unsafe { unshare_unsafe(own) }.is_ok())
 }
 
-/// Other systems always have one.
-#[cfg(not(target_os = "linux"))]
-pub fn is_there() -> bool {
-    true
-}
-
-#[cfg(not(target_os = "linux"))]
+/// Ask for a sandbox that forbids everything. A Mac always has one, except inside of another one.
+#[cfg(target_os = "macos")]
 pub fn attempt() -> bool {
-    true
+    use std::ffi::{c_char, c_int};
+
+    unsafe extern "C" {
+        fn sandbox_init(profile: *const c_char, flags: u64, error: *mut *mut c_char) -> c_int;
+    }
+
+    let mut error = std::ptr::null_mut();
+    // SAFETY: the profile is a string that ends with a zero. The error stays until the program ends, which is now.
+    unsafe { sandbox_init(c"(version 1)(deny default)".as_ptr(), 0, &mut error) == 0 }
 }

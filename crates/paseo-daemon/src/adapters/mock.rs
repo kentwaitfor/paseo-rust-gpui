@@ -92,7 +92,7 @@ impl Provider for Mock {
                     mode: Some(mode),
                     modes: modes(),
                     capabilities: CAPABILITIES,
-                    usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
+                    usage_scope: Some(Uuid::new_v4().to_string()),
                     model: Some(model),
                     native_handle: None,
                     metadata: metadata.as_object().cloned().unwrap_or_default(),
