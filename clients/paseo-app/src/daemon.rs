@@ -18,6 +18,7 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::Address;
 use paseo_client::chat::Place;
+use paseo_client::checkouts::branches::lists_worktrees;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
@@ -61,6 +62,7 @@ use crate::profiles;
 use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
+use crate::workspaces::describe;
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -680,11 +682,17 @@ fn now(_: &App) -> Zoned {
 }
 
 /// `is_near` if the daemon is on this machine.
-fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
+fn told(
+    client: &Client,
+    is_near: bool,
+    machine: paseo_screens::Machine,
+    directory: directory::Shown,
+) -> Told {
     let status = client.status();
     let server = status.server.as_ref();
     let can = |feature| server.is_some_and(|server| server.can(feature));
     Told {
+        machine,
         host: server.map(|server| server.server_id.clone()),
         is_connected: status.state == State::Connected,
         name: server.and_then(|server| server.hostname.clone()),
@@ -696,6 +704,8 @@ fn told(client: &Client, is_near: bool, directory: directory::Shown) -> Told {
         forks_by_row: can("agentForkContextCursor"),
         adds_workspaces: can("workspaceMultiplicity"),
         adds_loose_workspaces: can("projectlessWorkspaces"),
+        lists_worktrees: server.is_some_and(|server| lists_worktrees(server)),
+        chooses_actions: can("worktreeRefActions"),
         detaches: can("agentDetach"),
         shows_subagents: can("projectedSubagentTimeline"),
         terminals: Abilities {
@@ -720,6 +730,7 @@ fn show_screens(
     shell: &Entity<Shell>,
     client: &Client,
     is_near: bool,
+    machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
 ) -> [Task<()>; 6] {
@@ -739,11 +750,11 @@ fn show_screens(
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());
 
-    let (own, view) = (client.clone(), screens.clone());
+    let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
     let mut directory = client.directory();
     let directories = window.spawn(cx, async move |cx| {
         while let Some(shown) = directory.changed().await {
-            let told = told(&own, is_near, shown);
+            let told = told(&own, is_near, here.clone(), shown);
             // There may be no window any more.
             let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
         }
@@ -756,7 +767,7 @@ fn show_screens(
         let mut has_changed = true;
         loop {
             if has_changed {
-                let told = told(&own, is_near, directory.shown());
+                let told = told(&own, is_near, machine.clone(), directory.shown());
                 let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
             }
             let Some(news) = news.recv().await else {
@@ -866,6 +877,7 @@ pub(crate) fn connect(
             }),
             // The screens, the settings or the menu for help hear it.
             Asked::AddProject
+            | Asked::NewWorkspace
             | Asked::OpenSettings
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}
@@ -1269,10 +1281,14 @@ impl Daemons {
         let (Some(link), Some(shell)) = (self.links.get(&id), self.shell.upgrade()) else {
             return;
         };
-        self.shown = Some((
-            id,
-            show_screens(&shell, &link.client, is_near(&link.connection), window, cx),
-        ));
+        let machine = describe(
+            &link.client,
+            self.hosts.read(cx).at(&link.connection),
+            &link.connection,
+        );
+        let is_near = is_near(&link.connection);
+        let screens = show_screens(&shell, &link.client, is_near, machine, window, cx);
+        self.shown = Some((id, screens));
         if !self.waits_for_setup(id, cx) {
             shell.update(cx, |shell, cx| shell.start(cx));
         }
@@ -1389,7 +1405,7 @@ const fn reach_of(state: &State) -> Reach {
 }
 
 /// The kind of machine that the daemon says it runs on.
-fn machine(status: &Status) -> Option<&str> {
+pub(crate) fn machine(status: &Status) -> Option<&str> {
     let server = status.server.as_ref()?;
     server.all.get("machineKind")?.as_str()
 }

@@ -4332,6 +4332,7 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "uuid",
  "web-time",
 ]
 

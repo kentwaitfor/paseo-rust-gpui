@@ -2,7 +2,6 @@
 
 use gpui::{App, Context, Task};
 use paseo_composer_view::Repository;
-use paseo_workspaces::Subject;
 
 use crate::daemon::Hear;
 use crate::screens::Screens;
@@ -15,6 +14,13 @@ pub(crate) struct Followed {
     forge: Option<String>,
     _remote: Task<()>,
     follows_forge: Option<Task<()>>,
+}
+
+impl Followed {
+    /// Whether it is hosted there, as far as the daemon told.
+    pub(crate) fn is_at(&self, forge: &str) -> bool {
+        self.forge.as_deref() == Some(forge)
+    }
 }
 
 impl Screens {
@@ -34,10 +40,9 @@ impl Screens {
 
     /// Where the agent works whose box is to see.
     fn shown_folder(&self) -> Option<String> {
-        let folder = match self.shown_tab()? {
-            Subject::Agent(id) => self.agent(id)?.said.cwd.clone(),
-            Subject::Draft(id) => self.folder_of_new(id)?,
-            Subject::Terminal(_) | Subject::Subagent(_) => return None,
+        let folder = match self.shown_draft() {
+            Some(draft) => self.folder_of_new(draft)?,
+            None => self.agent(&self.shown_agent()?)?.said.cwd.clone(),
         };
         Some(folder.trim().into())
     }
@@ -66,7 +71,8 @@ impl Screens {
                 }
             });
         let own = self.shown_box();
-        if !own.is_some_and(|own| own.read(cx).wants_forge(cx)) {
+        let is_wanted = own.is_some_and(|own| own.read(cx).wants_forge(cx));
+        if !is_wanted && !self.page_wants_forge() {
             known.follows_forge = None;
         } else if known.follows_forge.is_none() {
             let hear = self.hear_repository(&known.folder, |known, forge| known.forge = forge, cx);
@@ -92,6 +98,7 @@ impl Screens {
                         return;
                     };
                     take(known, told);
+                    screens.show_page(window, cx);
                     screens.refresh_shown_box(window, cx);
                 })
             });
