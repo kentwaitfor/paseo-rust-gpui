@@ -28,6 +28,7 @@ pub fn providers(
     home: &Path,
 ) -> IndexMap<String, Arc<dyn Provider>> {
     let mut providers = IndexMap::new();
+    let helper = claude::SharedHelper::default();
     let mut changes = IndexMap::new();
     let test = development.then_some(mock::ID);
     let own = [claude::ID, codex::ID, opencode::ID, omp::ID]
@@ -35,7 +36,7 @@ pub fn providers(
         .chain(test);
     for id in own.chain([antigravity::ID]) {
         let change = settings.shift_remove(id).unwrap_or_default();
-        let made = Configured::make(id, id, change.clone(), instructions, home);
+        let made = Configured::make(id, id, change.clone(), instructions, home, &helper);
         providers.extend(made.map(|new| (id.into(), new)));
         changes.insert(id, change);
     }
@@ -49,7 +50,7 @@ pub fn providers(
             Some(change) => over(change, own),
             None => own,
         };
-        let made = Configured::make(&id, &base, own, instructions, home);
+        let made = Configured::make(&id, &base, own, instructions, home, &helper);
         let Some(made) = made else {
             tracing::warn!(id, base, "this daemon cannot run such a provider yet");
             continue;
@@ -93,6 +94,7 @@ impl Configured {
         mut settings: ProviderSettings,
         instructions: &str,
         home: &Path,
+        helper: &claude::SharedHelper,
     ) -> Option<Arc<dyn Provider>> {
         let command = settings.command.take();
         let environment = settings.env.take().unwrap_or_default();
@@ -102,6 +104,7 @@ impl Configured {
                 launch,
                 disallowed_tools: std::mem::take(&mut settings.disallowed_tools),
                 instructions: instructions.into(),
+                helper: helper.clone(),
             }),
             codex::ID => Box::new(codex::Codex {
                 // As in Paseo, the plain `codex` never gets one.

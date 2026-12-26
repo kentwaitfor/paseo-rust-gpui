@@ -1,11 +1,14 @@
-// Runs Anthropic's Claude Agent SDK for the daemon. One helper has one conversation.
+// Runs Anthropic's Claude Agent SDK for the daemon. All conversations share one helper, as they share
+// one process in Paseo.
 //
 // It only passes things on, one JSON message a line, and knows none of Paseo's rules:
-//   in:  {id, command, ...}, with a command from `commands` below
+//   in:  {id, conversation, command, ...}, with a command from `commands` below. "open" begins a
+//        conversation under a number that the daemon chose, and "close" ends it
 //   out: {reply: id, ok: true, result} | {reply: id, ok: false, error}
-//        {event: "message" | "asked" | "withdrawn" | "thinks" | "stops" | "finished", ...}
+//        {conversation, event: "started" | "wrote" | "message" | "asked" | "withdrawn" | "thinks" |
+//        "stops" | "finished", ...}
 // If Claude Code cannot be opened, "finished" comes before the reply.
-// The end of stdin ends the conversation.
+// The end of stdin ends all conversations.
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -47,55 +50,6 @@ function messageQueue() {
 }
 
 const LONGEST_WORDS = 4000;
-const messages = messageQueue();
-const requests = new Map();
-let conversation = null;
-/** The end of what Claude Code wrote for people. */
-let words = "";
-
-function canUseTool(tool, input, { signal, ...options }) {
-  const request = `permission-${randomUUID()}`;
-  return new Promise((resolve, reject) => {
-    const settle = (finish) => (value) => {
-      signal.removeEventListener("abort", withdraw);
-      requests.delete(request);
-      finish(value);
-    };
-    const withdraw = () => {
-      settle(reject)(new Error("Permission request aborted"));
-      send({ event: "withdrawn", request });
-    };
-    requests.set(request, {
-      answer: settle(resolve),
-      cancel: () => settle(reject)(new Error("Permission request canceled")),
-    });
-    send({ event: "asked", request, tool, input, options });
-    if (signal.aborted) withdraw();
-    else signal.addEventListener("abort", withdraw, { once: true });
-  });
-}
-
-/** Says how hard one of Claude's own helpers thinks. Only a hook hears of it, and it changes nothing. */
-const watchEffort = {
-  hooks: [
-    async ({ agent_id: helper, effort }) => {
-      if (helper && effort?.level) send({ event: "thinks", helper, effort: effort.level });
-      return {};
-    },
-  ],
-};
-
-/** Says what Claude Code will wake up for at the end of a turn. An older one does not tell. */
-const watchTimers = {
-  hooks: [
-    async ({ session_crons: timers }) => {
-      send({ event: "stops", timers: timers ? timers.length : null });
-      return {};
-    },
-  ],
-};
-
-let isOver = false;
 
 /** Posts one message to the daemon's tools, and resolves with the messages that come back. A tool may take long. */
 const post = ({ url, headers }, message) =>
@@ -149,106 +103,206 @@ const withOwnTools = (servers) =>
     ]),
   );
 
-async function passOn() {
-  let error = null;
-  try {
-    for await (const message of conversation) send({ event: "message", message });
-  } catch (reason) {
-    error = describe(reason);
+/** One conversation with everything that belongs to it. None of them sees anything of another one. */
+class Conversation {
+  #number;
+  #messages = messageQueue();
+  #requests = new Map();
+  #query = null;
+  /** The end of what Claude Code wrote for people. */
+  #words = "";
+  #isOver = false;
+
+  constructor(number) {
+    this.#number = number;
   }
-  isOver = true;
-  send({ event: "finished", error, words });
-}
 
-function keepWords(text) {
-  console.error(text.trimEnd());
-  words = `${words}${text}`.slice(-LONGEST_WORDS);
-}
+  #tell(event, details) {
+    send({ conversation: this.#number, event, ...details });
+  }
 
-/** Starts Claude Code with the arguments that the user's own command has. */
-const startWith =
-  (own) =>
-  ({ command, args, cwd, env, signal }) => {
-    const program = spawn(command, [...own, ...args], { cwd, env, signal, stdio: "pipe" });
-    program.stderr.setEncoding("utf8").on("data", keepWords);
-    return program;
+  #canUseTool(tool, input, { signal, ...options }) {
+    const request = `permission-${randomUUID()}`;
+    return new Promise((resolve, reject) => {
+      const settle = (finish) => (value) => {
+        signal.removeEventListener("abort", withdraw);
+        this.#requests.delete(request);
+        finish(value);
+      };
+      const withdraw = () => {
+        settle(reject)(new Error("Permission request aborted"));
+        this.#tell("withdrawn", { request });
+      };
+      this.#requests.set(request, {
+        answer: settle(resolve),
+        cancel: () => settle(reject)(new Error("Permission request canceled")),
+      });
+      this.#tell("asked", { request, tool, input, options });
+      if (signal.aborted) withdraw();
+      else signal.addEventListener("abort", withdraw, { once: true });
+    });
+  }
+
+  /** Says how hard one of Claude's own helpers thinks. Only a hook hears of it, and it changes nothing. */
+  #watchEffort = {
+    hooks: [
+      async ({ agent_id: helper, effort }) => {
+        if (helper && effort?.level) this.#tell("thinks", { helper, effort: effort.level });
+        return {};
+      },
+    ],
   };
 
-const commands = {
+  /** Says what Claude Code will wake up for at the end of a turn. An older one does not tell. */
+  #watchTimers = {
+    hooks: [
+      async ({ session_crons: timers }) => {
+        this.#tell("stops", { timers: timers ? timers.length : null });
+        return {};
+      },
+    ],
+  };
+
+  /** Starts Claude Code with the arguments that the user's own command has. */
+  #start(own, { command, args, cwd, env, signal }) {
+    // It leads a group of its own, so that the daemon can end it with all that it started.
+    const program = spawn(command, [...own, ...args], { cwd, env, signal, stdio: "pipe", detached: true });
+    if (program.pid) this.#tell("started", { process: program.pid });
+    program.stderr.setEncoding("utf8").on("data", (text) => {
+      this.#tell("wrote", { text });
+      this.#words = `${this.#words}${text}`.slice(-LONGEST_WORDS);
+    });
+    return program;
+  }
+
+  #finish(error) {
+    this.#isOver = true;
+    this.#tell("finished", { error, words: this.#words });
+  }
+
+  async #passOn() {
+    let error = null;
+    try {
+      for await (const message of this.#query) this.#tell("message", { message });
+    } catch (reason) {
+      error = describe(reason);
+    }
+    this.#finish(error);
+  }
+
   async open({ options, flags, arguments: own, environment }) {
-    if (conversation) throw new Error("The conversation is already open");
-    conversation = query({
-      prompt: messages,
+    this.#query = query({
+      prompt: this.#messages,
       options: {
         ...options,
         ...(options.mcpServers ? { mcpServers: withOwnTools(options.mcpServers) } : {}),
-        canUseTool,
+        canUseTool: (...asked) => this.#canUseTool(...asked),
         hooks: {
-          PreToolUse: [watchEffort],
-          PostToolUse: [watchEffort],
-          SubagentStop: [watchEffort],
-          Stop: [watchTimers],
+          PreToolUse: [this.#watchEffort],
+          PostToolUse: [this.#watchEffort],
+          SubagentStop: [this.#watchEffort],
+          Stop: [this.#watchTimers],
         },
         env: { ...process.env, ...environment },
-        ...(own.length > 0 ? { spawnClaudeCodeProcess: startWith(own) } : { stderr: keepWords }),
+        spawnClaudeCodeProcess: (launch) => this.#start(own, launch),
       },
     });
     try {
-      await conversation.initializationResult();
-      if (flags) await conversation.applyFlagSettings(flags);
+      await this.#query.initializationResult();
+      if (flags) await this.#query.applyFlagSettings(flags);
     } catch (reason) {
-      conversation.close();
+      this.#query.close();
       // The SDK adds what the program wrote for people, which the daemon gets by itself.
       const error = describe(reason).replace(/^(Claude Code process .*?)\. stderr: .*$/s, "$1");
-      send({ event: "finished", error, words });
+      this.#finish(error);
       throw new Error(error);
     }
-    void passOn();
-  },
+    void this.#passOn();
+  }
+
   prompt({ uuid, content, priority }) {
-    messages.push({
+    this.#messages.push({
       type: "user",
       message: { role: "user", content },
       parent_tool_use_id: null,
       uuid,
       ...(priority ? { priority } : {}),
     });
-  },
+  }
+
   permission({ request, reply }) {
-    const waiting = requests.get(request);
+    const waiting = this.#requests.get(request);
     if (!waiting) throw new Error("That permission request is no longer waiting");
     waiting.answer(reply);
-  },
+  }
+
   async interrupt({ unread }) {
-    for (const { cancel } of requests.values()) cancel();
+    for (const { cancel } of this.#requests.values()) cancel();
     // The SDK has this, but does not list it among its types. Claude may have read one meanwhile.
     for (const uuid of unread) {
-      await conversation.cancelAsyncMessage?.(uuid)?.catch((error) => console.error(describe(error)));
+      await this.#query.cancelAsyncMessage?.(uuid)?.catch((error) => console.error(describe(error)));
     }
-    return conversation.interrupt();
-  },
-  async stop_task({ task }) {
+    return this.#query.interrupt();
+  }
+
+  async stopTask({ task }) {
     try {
-      await conversation.stopTask(task);
+      await this.#query.stopTask(task);
     } catch (error) {
       // If Claude Code ended, the daemon hears that the work is over from "finished", which comes at the same moment.
       await new Promise(setImmediate);
-      if (!isOver) throw error;
+      if (!this.#isOver) throw error;
     }
-  },
-  rewind_files: ({ message }) => conversation.rewindFiles(message, { dryRun: false }),
-  commands: () => conversation.supportedCommands(),
-  set_mode: ({ mode }) => conversation.setPermissionMode(mode),
-  set_model: ({ model }) => conversation.setModel(model ?? undefined),
-  set_flags: ({ flags }) => conversation.applyFlagSettings(flags),
+  }
+
+  get query() {
+    return this.#query;
+  }
+
+  /** Claude Code gets a moment to save the conversation. */
+  close() {
+    this.#messages.end();
+    this.#query?.close();
+  }
+}
+
+/** Those that are open, by their number. */
+const conversations = new Map();
+
+const commands = {
+  prompt: (conversation, details) => conversation.prompt(details),
+  permission: (conversation, details) => conversation.permission(details),
+  interrupt: (conversation, details) => conversation.interrupt(details),
+  stop_task: (conversation, details) => conversation.stopTask(details),
+  rewind_files: ({ query }, { message }) => query.rewindFiles(message, { dryRun: false }),
+  commands: ({ query }) => query.supportedCommands(),
+  set_mode: ({ query }, { mode }) => query.setPermissionMode(mode),
+  set_model: ({ query }, { model }) => query.setModel(model ?? undefined),
+  set_flags: ({ query }, { flags }) => query.applyFlagSettings(flags),
 };
 
+/** Opens or closes a conversation, or has it do something. */
+function run(number, command, details) {
+  if (command === "open") {
+    if (conversations.has(number)) throw new Error("The conversation is already open");
+    const opened = new Conversation(number);
+    conversations.set(number, opened);
+    return opened.open(details);
+  }
+  const conversation = conversations.get(number);
+  if (command === "close") {
+    conversations.delete(number);
+    return conversation?.close();
+  }
+  if (!Object.hasOwn(commands, command)) throw new Error(`Unknown command: ${command}`);
+  if (!conversation) throw new Error("No conversation is open");
+  return commands[command](conversation, details);
+}
+
 async function obey(line) {
-  const { id, command, ...details } = JSON.parse(line);
+  const { id, conversation, command, ...details } = JSON.parse(line);
   try {
-    if (!Object.hasOwn(commands, command)) throw new Error(`Unknown command: ${command}`);
-    if (!conversation && command !== "open") throw new Error("No conversation is open");
-    send({ reply: id, ok: true, result: (await commands[command](details)) ?? null });
+    send({ reply: id, ok: true, result: (await run(conversation, command, details)) ?? null });
   } catch (error) {
     send({ reply: id, ok: false, error: describe(error) });
   }
@@ -257,8 +311,6 @@ async function obey(line) {
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 input.on("line", (line) => void obey(line));
 input.on("close", () => {
-  messages.end();
-  conversation?.close();
-  // Claude Code gets a moment to save the conversation.
+  for (const conversation of conversations.values()) conversation.close();
   setTimeout(() => process.exit(0), 500);
 });

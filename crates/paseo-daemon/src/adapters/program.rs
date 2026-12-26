@@ -338,6 +338,11 @@ impl Program {
         self.replies.are_expected()
     }
 
+    /// Ends the program and everything it started at once. Whoever listens hears of it.
+    pub fn kill(&self) {
+        self.group.kill();
+    }
+
     /// Ends the program's input, which makes it save and end. After `limit` it is ended by force.
     pub async fn close(&self, limit: Duration) {
         let group = Arc::clone(&self.group);
@@ -353,7 +358,7 @@ impl Program {
 
 impl Drop for Program {
     fn drop(&mut self) {
-        self.group.kill();
+        self.kill();
     }
 }
 
