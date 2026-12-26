@@ -10,6 +10,7 @@ mod client;
 mod creation;
 mod files;
 mod folders;
+mod labels;
 mod network;
 mod projects;
 mod prompts;
@@ -43,6 +44,7 @@ pub use client::{
 };
 pub use files::{FileNews, OpenFile, WritesHeld};
 pub use folders::WorkspaceFolders;
+pub use labels::{LookAgain, WorkspaceLabels};
 #[cfg(target_family = "wasm")]
 pub use pictures::Pictures;
 pub use prompts::{Delivered, Missed, Queue, Shows, Undelivered};

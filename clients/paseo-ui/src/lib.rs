@@ -13,6 +13,7 @@ pub mod content;
 pub mod control;
 pub mod curve;
 pub mod device;
+pub mod dragging;
 pub mod drop_zone;
 pub mod dropdown;
 pub mod elapsed;

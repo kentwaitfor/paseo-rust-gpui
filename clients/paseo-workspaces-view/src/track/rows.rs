@@ -182,7 +182,7 @@ fn buttons(
         .gap_1()
         // The row around them would open the subagent.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .when(!sizes.shows_all, |buttons| {
+        .when(!sizes.shows_all(), |buttons| {
             buttons
                 .opacity(0.)
                 .group_hover(group.clone(), |buttons| buttons.opacity(1.))

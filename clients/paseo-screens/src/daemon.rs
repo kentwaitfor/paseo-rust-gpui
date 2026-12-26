@@ -29,6 +29,7 @@ use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 use crate::adding::AddsProjects;
 use crate::changing::ChangesWorkspaces;
 use crate::importing::ImportsSessions;
+use crate::labels::LabelsWorkspaces;
 use crate::removing::RemovesProjects;
 use crate::workspace_archives::ArchivesWorkspaces;
 
@@ -88,6 +89,7 @@ pub trait Daemon:
     + BackgroundWork
     + ChangesWorkspaces
     + ImportsSessions
+    + LabelsWorkspaces
     + RemovesProjects
     + Workspaces
 {
@@ -271,5 +273,7 @@ pub struct Told {
     /// And with the sessions of its providers.
     pub sessions: importing::Abilities,
     pub workspaces: WorkspaceAbilities,
+    /// Whether its workspaces can have labels.
+    pub has_labels: bool,
     pub directory: directory::Shown,
 }

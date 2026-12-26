@@ -238,6 +238,9 @@ fn the_mouse_opens_a_submenu_and_has_time_to_reach_it() {
     let row = own.driver.find(&SORT).expect("the row");
     let submenu = own.driver.find(&SORT_MENU).expect("the submenu");
     assert_eq!(submenu.top(), row.top());
+    own.driver.hover(&BY_AGE);
+    own.wait(500);
+    assert!(own.sees(&SORT_MENU), "a fast mouse is in it at once");
 
     own.driver.hover(&COPY);
     own.wait(200);

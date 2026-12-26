@@ -29,13 +29,14 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::Notice;
+use paseo_workspaces::Shown;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
     Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
     WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
-    HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
+    Display, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
 use crate::adding::Projects;
@@ -44,12 +45,17 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::importing::Sessions;
+use crate::labels::Labels;
+use crate::managing;
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
 use crate::reading::Reading;
 use crate::removing::Removals;
+use crate::selecting::Selecting;
 use crate::sending::Sending;
+use crate::sidebar_order;
+use crate::sidebar_view;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
@@ -59,10 +65,12 @@ use crate::{last, names, waiting};
 
 pub(crate) type Clock = Rc<dyn Fn(&App) -> Zoned>;
 
-/// What the daemon works on, by the ids. The list tells it.
+/// What the list tells besides the workspaces of the daemon: what it works on, by the ids, and which
+/// labels there are.
 pub(crate) struct Going {
     archiving: BTreeSet<String>,
     removing: BTreeSet<String>,
+    labels: paseo_workspaces::Catalog,
 }
 
 /// It draws what is below the header of the open workspace.
@@ -76,6 +84,10 @@ pub struct Screens {
     pub(crate) loaded: chats::Shown,
     activities: Activities,
     arrangement: Arrangement,
+    /// What rows show.
+    shown: Shown,
+    /// What is kept with the arrangement.
+    arranged: sidebar_view::Rest,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
     /// The one that was open last, also after that.
@@ -130,6 +142,9 @@ pub struct Screens {
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
     pub(crate) removals: Removals,
+    pub(crate) workspace_labels: Labels,
+    pub(crate) managing: managing::Open,
+    pub(crate) selecting: Option<Selecting>,
     pub(crate) window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
@@ -141,7 +156,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 11],
 }
 
 impl Screens {
@@ -160,6 +175,8 @@ impl Screens {
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
+        let (mut arrangement, arranged) = sidebar_view::read(&*storage(cx));
+        arrangement.order = sidebar_order::read(&*storage(cx));
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
@@ -179,6 +196,7 @@ impl Screens {
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
+                    cx.observe(&list, Self::follow_display),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
@@ -211,7 +229,9 @@ impl Screens {
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),
-                arrangement: Arrangement::default(),
+                arrangement,
+                shown: Shown::default(),
+                arranged,
                 selected: None,
                 last: None,
                 open_project: None,
@@ -245,6 +265,9 @@ impl Screens {
                 pinning: BTreeSet::new(),
                 archives: Archives::default(),
                 removals: Removals::new(),
+                workspace_labels: Labels::default(),
+                managing: managing::Open::default(),
+                selecting: None,
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -353,6 +376,7 @@ impl Screens {
         Going {
             archiving: self.archives.slow(),
             removing: removing.map(|(home, _)| home.id.clone()).collect(),
+            labels: self.catalog(),
         }
     }
 
@@ -373,6 +397,7 @@ impl Screens {
             adds_workspaces: self.told.adds_workspaces,
             adds_loose_workspaces: self.told.adds_loose_workspaces,
             can: self.told.workspaces,
+            labels: &going.labels,
         }
     }
 
@@ -414,10 +439,22 @@ impl Screens {
         self.follow_agents();
         self.follow_terminals();
         self.keep_tabs(cx);
+        let order = self.arrangement.order.clone();
         let list = self.list();
-        let selected = self.selected.clone();
-        self.list
-            .update(cx, |view, cx| view.show(list, selected, cx));
+        if self.arrangement.order != order {
+            sidebar_order::write(&*storage(cx), &self.arrangement.order);
+        }
+        let (selected, labels) = (self.selected.clone(), self.catalog());
+        self.follow_selection(cx);
+        self.follow_managing(cx);
+        let display = Display::new(&self.arrangement, &self.shown);
+        let selection = self.selecting.as_ref().map(Selecting::selection);
+        self.list.update(cx, |view, cx| {
+            view.show_selection(selection, cx);
+            view.show_labels(&labels, cx);
+            view.show_display(display, cx);
+            view.show(list, selected, cx);
+        });
 
         let heading = self.selected.as_ref().filter(|_| self.is_here());
         let heading = heading.and_then(|key| self.told.directory.workspaces.get(&key.id));
@@ -826,11 +863,15 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::OpenFolder(folder) => Self::open_folder(folder, cx),
             ListEvent::AddProject => self.ask_for_project(window, cx),
+            ListEvent::Pick(key) => self.pick(key, None),
+            ListEvent::PickUpTo(key, visible) => self.pick(key, Some(visible)),
             ListEvent::Act(key, action) => self.act_on(key, *action, window, cx),
             ListEvent::RemoveProject(project, name) => {
                 self.remove_project(project, name, |_, _, _| {}, window, cx);
             }
+            ListEvent::Label(key, own) => self.label(key, own, window, cx),
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             ListEvent::NewWorkspace(project) => {
                 self.await_no_agent();
@@ -838,8 +879,16 @@ impl Screens {
                 return;
             }
             ListEvent::ImportSession => self.ask_for_session(None, window, cx),
-            // This has no screen yet.
-            ListEvent::ClearFilters => return,
+            ListEvent::Arrange(choice) => {
+                self.arrangement.apply(choice);
+                sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+            }
+            ListEvent::Reorder(new) => {
+                self.arrangement.reorder(new.clone());
+                sidebar_order::write(&*storage(cx), &self.arrangement.order);
+            }
+            ListEvent::Show(choice) => self.shown.apply(*choice),
+            ListEvent::ManageLabels => self.manage_labels(window, cx),
         }
         self.show(window, cx);
     }

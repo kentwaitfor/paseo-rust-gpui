@@ -190,6 +190,7 @@ impl Page {
             name: "",
             archiving: &std::collections::BTreeSet::new(),
             removing: &std::collections::BTreeSet::new(),
+            labels: &paseo_workspaces::Catalog::default(),
             told: Some(Told {
                 projects: self.start.known.projects.iter().collect(),
                 workspaces: vec![],

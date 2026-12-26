@@ -2,9 +2,11 @@
 //! each kind has its own space around its box.
 
 use gpui::{Pixels, Window, px};
-use paseo_ui::layout::{Sizing, Viewport};
-use paseo_ui::pointer::Pointer;
+use paseo_ui::layout::Sizing;
+use paseo_ui::pointer;
 use paseo_ui::theme::icon;
+
+use crate::adding::is_compact;
 
 /// Between the items.
 pub(crate) const GAP: Pixels = px(2.);
@@ -28,21 +30,16 @@ pub(crate) enum Item {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sizes {
     pub(crate) sizing: Sizing,
-    /// There is nothing that could rest over an item to see what it hides.
-    pub(crate) shows_all: bool,
+    /// On a phone, or in a window as narrow as one. There is less room for everything, and the
+    /// sidebar covers the rest.
+    pub(crate) is_compact: bool,
 }
 
 impl Sizes {
     pub(crate) fn new(window: &Window, cx: &gpui::App) -> Self {
-        let size = window.viewport_size();
-        let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
         Self {
-            sizing: if is_compact {
-                Sizing::Touch
-            } else {
-                Sizing::Pointer
-            },
-            shows_all: is_compact || Pointer::of(cx).is_finger(),
+            sizing: pointer::sizing(window, cx),
+            is_compact: is_compact(window),
         }
     }
 
@@ -55,6 +52,11 @@ impl Sizes {
 
     pub(crate) fn is_touch(self) -> bool {
         self.sizing == Sizing::Touch
+    }
+
+    /// There is nothing that could rest over an item to see what it hides.
+    pub(crate) fn shows_all(self) -> bool {
+        self.is_touch()
     }
 
     pub(crate) fn tiny_icon(self) -> Pixels {
@@ -142,7 +144,7 @@ mod tests {
         ] {
             let sizes = Sizes {
                 sizing,
-                shows_all: false,
+                is_compact: false,
             };
             let items = [Item::Row, Item::Group, Item::Link];
             assert_eq!(items.map(|item| sizes.before(item)), before.map(px));

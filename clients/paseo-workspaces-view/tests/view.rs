@@ -337,6 +337,65 @@ fn a_project_has_a_menu_at_the_mouse() {
     assert_eq!(events(&mut driver, &app), []);
 }
 
+#[test]
+fn folders_open_only_from_a_daemon_on_this_machine() {
+    let (mut driver, app) = started(&look("projects"));
+    let project = driver.update(|_, cx| {
+        let Body::Groups(groups) = app.update(cx, |app, _| app.list()).workspaces.body else {
+            panic!("no groups");
+        };
+        let mut keys = groups.into_iter().filter_map(|own| match own.key {
+            GroupKey::Project(key) => Some(key),
+            _ => None,
+        });
+        keys.next().unwrap()
+    });
+    let (key, header) = (
+        workspace("w1"),
+        names::group_header(&GroupKey::Project(project.clone())),
+    );
+    let of_workspace = names::menu_item("open-folder", &key);
+    let of_project = names::open_project_folder(&project);
+    for is_near in [false, true] {
+        driver.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.is_near = is_near;
+                app.show(cx);
+            });
+        });
+        driver.right_click(&header);
+        driver.wait(Duration::from_secs(1));
+        assert_eq!(driver.find(&of_project).is_some(), is_near);
+        driver.press("escape");
+        driver.wait(Duration::from_secs(1));
+        driver.right_click(&names::row(&key));
+        driver.wait(Duration::from_secs(1));
+        assert_eq!(driver.find(&of_workspace).is_some(), is_near);
+        if !is_near {
+            driver.press("escape");
+            driver.wait(Duration::from_secs(1));
+        }
+    }
+    // Below the labels.
+    let top = |driver: &mut Driver, what| driver.find(&names::menu_item(what, &key)).unwrap().top();
+    let tops = ["labels", "open-folder", "select"].map(|what| top(&mut driver, what));
+    assert!(tops.is_sorted(), "{tops:?}");
+    driver.click(&of_workspace);
+    driver.wait(Duration::from_secs(1));
+    assert_eq!(
+        events(&mut driver, &app),
+        [ListEvent::Act(key, Action::OpenFolder)]
+    );
+    driver.right_click(&header);
+    driver.wait(Duration::from_secs(1));
+    driver.click(&of_project);
+    let events = events(&mut driver, &app);
+    let [ListEvent::OpenFolder(folder)] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert!(folder.starts_with('/'), "{folder}");
+}
+
 fn begin_to_rename(driver: &mut Driver, key: &WorkspaceKey) {
     driver.right_click(&names::row(key));
     driver.wait(Duration::from_secs(1));
@@ -381,6 +440,78 @@ fn a_title_is_written_in_its_row() {
         .collect();
     assert_eq!(renamed, [ListEvent::Rename(key, "new".into())]);
     assert!(driver.find(&field).is_some(), "it waits for the daemon");
+}
+
+/// The daemon says what somebody else did to the title, and what became of ours.
+#[test]
+fn a_title_from_elsewhere_does_not_end_the_writing_of_another() {
+    let (mut driver, app) = started(&look("projects"));
+    let key = workspace("w10");
+    let (title, field) = (names::title(&key), names::rename_field(&key));
+    let entitle = |driver: &mut Driver, text: &str| {
+        driver.update(|_, cx| app.update(cx, |app, cx| app.entitle("w10", text, cx)));
+        driver.wait(FRAME);
+    };
+    let accept = |driver: &mut Driver, text: &str| {
+        driver.update(|_, cx| {
+            let view = app.read(cx).view.clone();
+            view.update(cx, |view, cx| {
+                view.renamed(&key, Some(Some(text.into())), cx);
+            });
+        });
+        driver.wait(FRAME);
+    };
+    let renamed = |driver: &mut Driver| {
+        let mut all = events(driver, &app);
+        all.retain(|event| matches!(event, ListEvent::Rename(..)));
+        all
+    };
+
+    // Nothing was written, so the title of the other one stays.
+    begin_to_rename(&mut driver, &key);
+    entitle(&mut driver, "elsewhere");
+    assert!(driver.has_focus(&field));
+    driver.click(&names::LIST);
+    driver.wait(FRAME);
+    assert!(driver.find(&title).is_some());
+    assert_eq!(renamed(&mut driver), []);
+
+    // The same title as that of the other one: nothing more comes.
+    begin_to_rename(&mut driver, &key);
+    entitle(&mut driver, "same");
+    driver.type_text("same");
+    driver.press("enter");
+    driver.wait(FRAME);
+    if driver.find(&field).is_some() {
+        accept(&mut driver, "same");
+    }
+    assert!(driver.find(&title).is_some());
+
+    // Another title arrives before the answer, and ours after it.
+    renamed(&mut driver);
+    begin_to_rename(&mut driver, &key);
+    driver.type_text("ours");
+    driver.press("enter");
+    assert_eq!(
+        renamed(&mut driver),
+        [ListEvent::Rename(key.clone(), "ours".into())]
+    );
+    entitle(&mut driver, "theirs");
+    accept(&mut driver, "ours");
+    assert!(driver.find(&field).is_some(), "ours is still to come");
+    entitle(&mut driver, "ours");
+    assert!(driver.find(&title).is_some());
+
+    // A later one takes the place of ours.
+    begin_to_rename(&mut driver, &key);
+    driver.type_text("lost");
+    driver.press("enter");
+    accept(&mut driver, "lost");
+    assert!(driver.find(&field).is_some());
+    entitle(&mut driver, "later");
+    assert!(driver.find(&title).is_some());
+    begin_to_rename(&mut driver, &key);
+    assert!(driver.has_focus(&field));
 }
 
 #[test]

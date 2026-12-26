@@ -1,4 +1,4 @@
-//! The card beside the row under the mouse: more about the workspace, some of it to copy.
+//! The card beside the row that the mouse or the keyboard is on: more about the workspace, some of it to copy.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -34,6 +34,8 @@ enum Part {
 struct Card {
     key: WorkspaceKey,
     count: usize,
+    /// The keyboard is on its row, so it stays wherever the mouse is.
+    has_keyboard: bool,
     /// The mouse is away, and it goes at the end of this.
     going: Option<Task<()>>,
     copied: Vec<(Part, Task<()>)>,
@@ -59,6 +61,10 @@ impl ListView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if self.selection.is_some() || self.moving.own.read(cx).is_dragging() {
+            // It would cover the rows that the user picks next, or moves something to.
+            return;
+        }
         // After a key GPUI tells that the mouse left and came again, though it only moved.
         let mouse = window.mouse_position();
         self.cards.dismissed.take_if(|row| !row.contains(&mouse));
@@ -94,6 +100,7 @@ impl ListView {
         self.cards.open = Some(Card {
             key: key.clone(),
             count: self.cards.count,
+            has_keyboard: false,
             going: None,
             copied: vec![],
             row: Rc::default(),
@@ -118,11 +125,33 @@ impl ListView {
         cx.notify();
     }
 
+    /// The keyboard came to a row, or left it.
+    pub(crate) fn focus_card(
+        &mut self,
+        key: &WorkspaceKey,
+        is_on: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if is_on {
+            self.cards.dismissed = None;
+            self.open_card(key, window, cx);
+        }
+        let Some(card) = self.cards.open.as_mut().filter(|card| card.key == *key) else {
+            return;
+        };
+        card.has_keyboard = is_on;
+        if !is_on {
+            let count = card.count;
+            self.follow_mouse(count, false, cx);
+        }
+    }
+
     fn follow_mouse(&mut self, count: usize, is_near: bool, cx: &mut Context<Self>) {
         let Some(card) = self.cards.open.as_mut().filter(|own| own.count == count) else {
             return;
         };
-        if is_near {
+        if is_near || card.has_keyboard {
             card.going = None;
         } else if card.going.is_none() {
             card.going = Some(cx.spawn(async move |view, cx| {
@@ -141,7 +170,8 @@ impl ListView {
         let is_busy = self.fields.contains_key(key) || self.open_menu_of(key, cx) == Some(true);
         let own = self.workspace(key);
         let is_there = own.is_some_and(|own| !own.is_archiving);
-        if look.sizes.shows_all || is_busy || !is_there {
+        let is_picking = self.selection.is_some();
+        if look.sizes.shows_all() || is_busy || is_picking || !is_there {
             self.cards.open = None;
         }
     }

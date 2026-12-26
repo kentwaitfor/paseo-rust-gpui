@@ -30,15 +30,15 @@ use paseo_client::upload::File;
 use paseo_client::{Failure, Settings};
 use paseo_network::{
     Client, Event, FileNews, Followed, FollowedChats, FollowedConfig, NewTerminal, Providers,
-    Queue, Shelf, Shows, Subscription, Synced, Watched, WorkspaceTerminals,
+    Queue, Shelf, Shows, Subscription, Synced, Watched, WorkspaceLabels, WorkspaceTerminals,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentSnapshotPayload, AgentStatus, ArchiveWorkspaceRequest,
     CreateAgentRequestMessage, CreationSnapshotWorkspace, FetchWorkspacesRequestMessage,
     OpenProjectRequest, ProviderSnapshotEntry, ProviderSnapshotEntryStatus,
     SendAgentMessageRequest, SessionOutboundMessage, SetDaemonConfigRequestMessage,
-    SubscribeTerminalRequest, WSClientType, WorkspaceCreateRequestSource,
-    WorkspaceUpdateMessagePayload,
+    SubscribeTerminalRequest, WSClientType, WorkspaceCreateRequestSource, WorkspaceLabelColor,
+    WorkspaceLabelDefinition, WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, TerminalId};
 use paseo_terminal::claims::Intent as SizeIntent;
@@ -1935,6 +1935,96 @@ async fn a_session_becomes_an_agent() {
     assert_eq!(listed.filtered_already_imported_count, Some(1));
 
     drop(client);
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn labels_follow_the_daemon() {
+    /// Waits until these are all the labels.
+    async fn are(labels: &mut WorkspaceLabels, wanted: &[&WorkspaceLabelDefinition]) {
+        let done = async {
+            while !labels.all().iter().eq(wanted.iter().copied()) {
+                labels.changed().await.expect("an open client").unwrap();
+            }
+        };
+        let done = tokio::time::timeout(PATIENCE, done).await;
+        done.unwrap_or_else(|_| panic!("{:?}", labels.all()));
+    }
+    let label = |name: &str, color| WorkspaceLabelDefinition {
+        name: name.into(),
+        color,
+    };
+
+    let mut daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-labels-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let client = daemon.client("reader", None);
+    let mut directory = client.directory();
+    let mut labels = client.workspace_labels();
+    client.connect().await.unwrap();
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    let workspace = open_project(&writer, &folder).await;
+    let has = |shown: &directory::Shown, names: &[&str]| {
+        let own = shown.workspaces.get(&workspace);
+        own.is_some_and(|own| own.labels.iter().flatten().eq(names))
+    };
+
+    // The daemon keeps the first way to write it, and its color.
+    let urgent = label("Urgent", WorkspaceLabelColor::Red);
+    let again = label("urgent", WorkspaceLabelColor::Sky);
+    let later = label("Later", WorkspaceLabelColor::Teal);
+    for own in [&urgent, &again, &later] {
+        let set = writer.label_workspace(&workspace, own.clone(), true);
+        set.await.unwrap();
+    }
+    are(&mut labels, &[&urgent, &later]).await;
+    looks(&mut directory, |shown| has(shown, &["Urgent", "Later"])).await;
+
+    // One that no workspace has any more is still there to choose.
+    let taken = writer.label_workspace(&workspace, again, false);
+    taken.await.unwrap();
+    looks(&mut directory, |shown| has(shown, &["Later"])).await;
+    are(&mut labels, &[&urgent, &later]).await;
+
+    let refused = client
+        .label_workspace("nowhere", urgent.clone(), true)
+        .await;
+    assert!(
+        matches!(refused, Err(Failure::Refused { .. })),
+        "{refused:?}"
+    );
+
+    // They stay while the daemon is away, and changes after that come too.
+    let lost = client.until(|status| status.state != State::Connected);
+    tokio::join!(daemon.order("restart"), lost);
+    assert_eq!(labels.all().len(), 2);
+    let more = label("More", WorkspaceLabelColor::Blue);
+    writer.connect().await.unwrap();
+    let set = writer.label_workspace(&workspace, more.clone(), true);
+    set.await.unwrap();
+    are(&mut labels, &[&urgent, &later, &more]).await;
+
+    // A change is for all workspaces that have the label.
+    assert_eq!(writer.count_labelled("later").await.unwrap(), 1);
+    assert_eq!(writer.count_labelled("Urgent").await.unwrap(), 0);
+    let taken = writer.update_label("Later", Some("Urgent".into()), None);
+    let taken = taken.await;
+    assert!(matches!(taken, Err(Failure::Refused { .. })), "{taken:?}");
+    let soon = label("Soon", WorkspaceLabelColor::Pink);
+    let change = writer.update_label("Later", Some("Soon".into()), Some(soon.color));
+    change.await.unwrap();
+    // With another name it is the last one, as in Paseo's app.
+    are(&mut labels, &[&urgent, &more, &soon]).await;
+    looks(&mut directory, |shown| has(shown, &["Soon", "More"])).await;
+    writer.delete_label("Soon").await.unwrap();
+    are(&mut labels, &[&urgent, &more]).await;
+    looks(&mut directory, |shown| has(shown, &["More"])).await;
+
+    drop((client, writer, labels));
+    std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
 
