@@ -1,4 +1,6 @@
 //! How high lines are in the font that the person chose, with the fonts of this machine.
+//!
+//! It has a `main` of its own, because macOS only gives its fonts to the first thread.
 
 use std::sync::Arc;
 
@@ -17,8 +19,7 @@ impl Render for Page {
     }
 }
 
-#[test]
-fn lines_are_as_high_as_the_chosen_font_asks_for() {
+fn main() {
     let fonts = gpui_platform::current_platform(true).text_system();
     let mut app = HeadlessAppContext::with_platform(fonts, Arc::new(()), || Ok(None));
     app.update(|cx| shell::init(Preference::Auto, Device::forgetful(), cx));
