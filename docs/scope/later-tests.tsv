@@ -53,6 +53,9 @@ packages/server/src/server/daemon-client.e2e.test.ts	DaemonClient delivers uploa
 packages/server/src/server/daemon-e2e/agent-rpc-durability.e2e.test.ts	MCP discovery enforces compact output, cross-workspace search, inspect_workspace, and >200 remote parity	7	Connected hosts and the daemon's tools for agents
 packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	measures real wire bytes and latency over local E2EE relay (ProtectedChannel Noise_NK) on Paseo-shaped workloads	3	The relay
 packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	compresses large timeline and file reads across a routed host channel with Web Streams codec	7	Connected hosts
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled fx requires a config entry and lists models instead of its providers	7	The fx provider
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled Hoplite requires a config entry and removal survives restart	7	The Hoplite provider
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled goose lists configured providers and switches models across providers	7	The goose provider
 packages/server/src/server/owned-subscriptions.e2e.test.ts	browser capability advertisement is passive and explicit hosts own command delivery	7	The in-app browser
 packages/server/src/server/owned-subscriptions.e2e.test.ts	dictation failure belongs only to its requesting source and releases speech demand	7	Voice
 packages/server/src/server/owned-subscriptions.e2e.test.ts	Hub bootstrap sends its server ID before the producer's synchronous snapshot	7	Hub
