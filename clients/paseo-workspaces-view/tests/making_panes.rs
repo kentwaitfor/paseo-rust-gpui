@@ -253,6 +253,84 @@ fn a_drag_needs_some_way_and_escape_ends_it() {
     assert_eq!(own.let_go(far), None);
 }
 
+impl Person {
+    fn focus(&mut self, id: &str) {
+        for _ in 0..20 {
+            if self.driver.has_focus(&tab(&terminal(id))) {
+                return;
+            }
+            self.driver.update(|window, cx| window.focus_next(cx));
+            self.driver.wait(std::time::Duration::ZERO);
+        }
+        panic!("the keyboard does not come to {id}");
+    }
+
+    fn dropped(&mut self) -> Option<TabDrop> {
+        self.let_go(point(px(500.), px(300.)))
+    }
+}
+
+#[test]
+fn the_keyboard_drags_a_tab_between_others() {
+    let mut own = Person::beside();
+    let right = own.panes()[1].clone();
+    own.focus("a");
+    own.driver.press("space");
+    assert!(own.driver.find(&names::DRAGGED_TAB).is_some());
+    assert_eq!(own.wanted.take(), [], "it is no press");
+    let over = own.place("c");
+    own.driver.press("right right");
+    let ghost = own.driver.find(&names::DRAGGED_TAB).expect("it moves");
+    assert!(
+        (ghost.left() - over.left()).abs() < px(3.),
+        "{ghost:?} {over:?}"
+    );
+    // The mouse does nothing meanwhile.
+    own.driver.move_mouse(point(px(300.), px(300.)));
+    assert_eq!(own.driver.find(&names::DRAGGED_TAB), Some(ghost));
+    own.driver.press("tab");
+    let place = Insertion { mark: 1, index: 1 };
+    let drop = TabDrop::InRow {
+        pane: right.clone(),
+        place,
+    };
+    assert_eq!(own.dropped(), Some(drop));
+    assert_eq!(own.row_of(&right), ["c", "a", "d"].map(terminal));
+    assert_eq!(own.driver.find(&names::DRAGGED_TAB), None);
+}
+
+/// As in Paseo, where it is a mistake.
+#[test]
+fn space_and_enter_press_a_tab_that_is_in_the_air() {
+    for key in ["space", "enter"] {
+        let mut own = Person::beside();
+        own.focus("a");
+        own.driver.press(key);
+        assert_eq!(own.wanted.take(), []);
+        own.driver.press(key);
+        assert_eq!(own.wanted.take(), [TabsEvent::Select(terminal("a"))]);
+        assert!(own.driver.find(&names::DRAGGED_TAB).is_some());
+        own.driver.press("escape");
+        assert_eq!(own.driver.find(&names::DRAGGED_TAB), None);
+        assert_eq!(own.dropped(), None);
+    }
+}
+
+#[test]
+fn a_window_of_another_size_ends_a_drag() {
+    let mut own = Person::beside();
+    own.focus("a");
+    own.driver.press("enter");
+    own.driver.resize(size(px(1011.), px(436.)));
+    assert_eq!(own.driver.find(&names::DRAGGED_TAB), None);
+    let far = point(px(250.), px(236.));
+    own.carry("a", far);
+    assert!(own.driver.find(&names::DRAGGED_TAB).is_some());
+    own.driver.resize(size(px(1001.), px(436.)));
+    assert_eq!(own.driver.find(&names::DRAGGED_TAB), None);
+    assert_eq!(own.let_go(far), None);
+}
+
 #[test]
 fn a_tab_that_is_held_at_the_end_of_a_full_row_scrolls_it() {
     let mut tabs = Person::beside().tabs;

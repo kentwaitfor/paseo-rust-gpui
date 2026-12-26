@@ -54,8 +54,8 @@ use paseo_network::{
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
-    AgentSnapshotPayload, ListCommandsResponsePayloadCommandsItem, SessionInboundMessage,
-    SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
+    AgentSnapshotPayload, FetchAgentRequestMessage, ListCommandsResponsePayloadCommandsItem,
+    SessionInboundMessage, SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
     UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::SetupAbilities;
@@ -64,8 +64,8 @@ use paseo_screens::{
     History, OpenFile, Page, Prompts, Screens, Setup, Switched, Told, Tree, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
-    Host, HostChange, Known, Problem, ProjectStore, Reach, SettingsScreen, SetupAgain, Speed,
-    Updates, Way,
+    Host, HostChange, Known, Problem, ProjectStore, Projects, Reach, SettingsScreen, SetupAgain,
+    Speed, Updates, Way,
 };
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
@@ -80,6 +80,7 @@ use web_time::Instant;
 use crate::download;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::{Destination, Hosts};
+use crate::icons::CUSTOM_ICONS;
 use crate::profiles;
 use crate::project_config::{Overheard, Remote, projects};
 use crate::say;
@@ -606,6 +607,28 @@ impl Daemon for Shared {
         Box::pin(async move { folders.search(&text, MOST).await })
     }
 
+    fn find_agent(&self, agent: &AgentId) -> Answer<Option<String>> {
+        let (client, agent_id) = (self.client.clone(), agent.to_string());
+        Box::pin(async move {
+            let question = FetchAgentRequestMessage {
+                r#type: Default::default(),
+                request_id: String::new(),
+                agent_id,
+            };
+            let answer = client.ask(question).await?;
+            let said = &answer.payload;
+            match said.error.clone().filter(|why| !why.is_empty()) {
+                Some(why) => Err(Failure::Refused {
+                    error: why,
+                    code: None,
+                    request: Some("fetch_agent_request".into()),
+                    in_answer: true,
+                }),
+                None => Ok(said.agent.as_ref().and_then(|own| own.workspace_id.clone())),
+            }
+        })
+    }
+
     fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>> {
         let (folders, ending) = (self.client.folders(folder), ending.to_owned());
         Box::pin(async move { folders.search_ending(&ending).await })
@@ -990,6 +1013,7 @@ impl Connected {
                 opens_folders: is_near,
             },
             has_labels: can("workspaceLabels"),
+            has_custom_icons: server.map(|server| server.can(CUSTOM_ICONS)),
             profiles: Profile::all(profiles),
             url_host: self.client.address().direct_host().map(Into::into),
             archive: paseo_command_center_contents::Can::of(can),
@@ -1715,11 +1739,11 @@ impl Daemons {
         let screens = self.shown.as_ref().map(|shown| shown.screens.downgrade());
         let store: Rc<dyn ProjectStore> = match screens {
             Some(screens) => Rc::new(Overheard {
-                store: Remote(client),
+                store: Remote(client.clone()),
                 host: HostId(server.as_str().into()),
                 screens,
             }),
-            None => Rc::new(Remote(client)),
+            None => Rc::new(Remote(client.clone())),
         };
         self.settings.update(cx, |settings, cx| {
             settings.set_project_store(Some(store), cx);
@@ -1728,7 +1752,14 @@ impl Daemons {
         cx.spawn(async move |_, cx| {
             let mut next = Some(directory.shown());
             while let Some(shown) = next {
-                let projects = projects(server.as_str(), &name, &shown);
+                let takes_icons = client
+                    .status()
+                    .server
+                    .is_some_and(|own| own.can(CUSTOM_ICONS));
+                let projects = Projects {
+                    takes_icons,
+                    ..projects(server.as_str(), &name, &shown)
+                };
                 let told = settings.update(cx, |settings, cx| settings.set_projects(projects, cx));
                 if told.is_err() {
                     break;

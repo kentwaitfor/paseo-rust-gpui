@@ -118,11 +118,16 @@ fn draw(
     let sign = Icon::of_provider(&row.provider);
     let icon = mark::tab_icon((sign, icon::SM), muted, &backdrop, theme);
     let icon = mark::tab(icon, Some(row.state), &backdrop, theme);
+    let other = shown.other_host.as_ref();
     let place = shown
         .elsewhere
         .as_ref()
-        .filter(|place| !place.is_empty())
+        .filter(|place| other.is_some() || !place.is_empty())
         .map(|place| {
+            let badge = other.map(|own| {
+                let badge = own.badge.clone().draw(theme);
+                badge.named(names::host_badge(&own.id)).into_any_element()
+            });
             let page = place.change.as_ref().map(|change| change.url.clone());
             let view = view.clone();
             let open = Box::new(move |_: &_, _: &mut Window, cx: &mut App| {
@@ -130,9 +135,12 @@ fn draw(
                     say(&view, TrackEvent::OpenPage(page), cx);
                 }
             });
-            let line = meta::elsewhere(place, open, sizes, window, theme);
+            let line = meta::elsewhere(place, badge, open, sizes, window, theme);
             line.named(row_name(names::SUBAGENT_PLACE, row))
         });
+    // Nothing is known of its workspace.
+    let host = other.filter(|_| shown.elsewhere.is_none());
+    let host = host.map(|own| small(own.label.clone(), window, theme));
     let facts = shown.facts.clone().map(|facts| {
         small(facts.into(), window, theme).named(row_name(names::SUBAGENT_FACTS, row))
     });
@@ -142,6 +150,7 @@ fn draw(
         .min_w_0()
         .child(title(label(row), window, theme))
         .children(place)
+        .children(host)
         .children(facts);
     let mut all = vec![icon.into_any_element(), text.into_any_element()];
     all.extend(buttons(shown, detaches, view, group, sizes, theme).map(Div::into_any_element));

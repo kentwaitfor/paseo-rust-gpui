@@ -11,6 +11,7 @@ mod kept;
 mod notifications;
 mod number;
 pub mod project;
+pub mod project_icon;
 pub mod providers;
 mod settings;
 mod sidebar;

@@ -10,7 +10,7 @@ use paseo_content::links::{
     FileTarget, Mentioned, Search, full_path, is_absolute, is_same_folder, mentioned, relative_path,
 };
 use paseo_ui::leaving;
-use paseo_ui::shell::Asked;
+use paseo_ui::shell::{Asked, SettingsWanted};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{AgentId, AgentKey, FileSpot, HostId, OpensIn, Subject, Wish, WorkspaceKey};
 
@@ -305,25 +305,31 @@ impl Screens {
         match place {
             Place::Agent { server, agent } => {
                 let agent = AgentKey::new(HostId(server.clone()), AgentId::new(&**agent));
-                if self.agent(&agent).is_some() {
-                    self.open_agent(&agent, window, cx);
-                }
+                self.follow_agent(agent, window, cx);
             }
             Place::Workspace { server, workspace } => {
                 let key = WorkspaceKey {
                     host: HostId(server.clone()),
                     id: workspace.clone(),
                 };
+                if !self.hosts.knows(&key.host) {
+                    return self.go_to_first_host(window, cx);
+                }
                 self.visit(key, window, cx);
                 self.show(window, cx);
             }
-            Place::New => self.new_workspace(window, cx),
-            Place::OpenProject => self.ask_for_project(window, cx),
-            Place::Settings(_) => {
+            // The original has no page for projects any more.
+            Place::New | Place::OpenProject => self.new_workspace(window, cx),
+            Place::Settings(page) => {
                 // Without the shell there is nothing left to show them in.
-                let _ = self.shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
+                let _ = self.shell.update(cx, |_, cx| match page {
+                    Some(page) => cx.emit(SettingsWanted(*page)),
+                    None => cx.emit(Asked::OpenSettings),
+                });
             }
-            Place::Sessions | Place::Schedules => {}
+            // Nor one for agents.
+            Place::Sessions => self.go_to_last(None, window, cx),
+            Place::Schedules => {}
         }
     }
 

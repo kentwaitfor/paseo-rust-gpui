@@ -1,9 +1,12 @@
-//! The picture of a project that has no icon of its own: a letter on a color.
+//! The picture of a project: its icon, or a letter on a color if it has none.
+
+use std::collections::HashMap;
 
 use gpui::prelude::*;
-use gpui::{Div, Pixels, div};
+use gpui::{App, Div, Global, Pixels, StyleRefinement, Window, div, px};
 
 use crate::color::Color;
+use crate::content::{Picture, thumbnail};
 
 /// The order is part of it: with another one, every project would change its color.
 const IDENTITIES: [Color; 10] = [
@@ -41,9 +44,65 @@ pub fn initial(name: &str) -> Option<String> {
     first.to_uppercase().next().map(String::from)
 }
 
-/// `key` decides the color. The size of the letter is up to whoever draws it.
-pub fn project_tile(key: &str, initial: Option<String>, size: Pixels) -> Div {
-    div()
+/// A project of a daemon, by the ids of both.
+type Home = (String, String);
+
+/// The icons that are loaded, for everything that draws a [`project_tile`].
+#[derive(Debug, Default)]
+pub struct ProjectIcons {
+    all: HashMap<Home, Picture>,
+    /// Several daemons can have the same project. This one shows for its key.
+    homes: HashMap<String, Home>,
+}
+
+impl Global for ProjectIcons {}
+
+impl ProjectIcons {
+    pub fn show(&mut self, host: &str, project: &str, picture: Picture) {
+        self.all.insert((host.into(), project.into()), picture);
+    }
+
+    /// The letter shows again.
+    pub fn clear(&mut self, host: &str, project: &str) {
+        self.all.remove(&(host.into(), project.into()));
+    }
+
+    pub fn forget_host(&mut self, host: &str) {
+        self.all.retain(|(own, _), _| own != host);
+    }
+
+    /// Takes the host and the id of the project that shows for each key.
+    pub fn stand_for(&mut self, homes: HashMap<String, (String, String)>) {
+        self.homes = homes;
+    }
+
+    pub fn of(&self, host: &str, project: &str) -> Option<&Picture> {
+        self.all.get(&(host.into(), project.into()))
+    }
+
+    pub fn of_key(&self, key: &str) -> Option<&Picture> {
+        self.all.get(self.homes.get(key)?)
+    }
+}
+
+/// Its styles count for the letter only.
+#[derive(IntoElement)]
+pub struct ProjectTile {
+    key: String,
+    shows: Shows,
+    size: Pixels,
+    letter: Div,
+}
+
+enum Shows {
+    IconOfKey,
+    IconOf(Home),
+    Given(Option<Picture>),
+}
+
+/// `key` decides the color, and which icon it is. The size of the letter is up to whoever draws it.
+pub fn project_tile(key: &str, initial: Option<String>, size: Pixels) -> ProjectTile {
+    let letter = div()
         .size(size)
         .flex_none()
         .flex()
@@ -52,7 +111,56 @@ pub fn project_tile(key: &str, initial: Option<String>, size: Pixels) -> Div {
         .rounded((size / 4.).round())
         .bg(identity(key))
         .text_color(Color::WHITE)
-        .children(initial)
+        .children(initial);
+    ProjectTile {
+        key: key.into(),
+        shows: Shows::IconOfKey,
+        size,
+        letter,
+    }
+}
+
+impl ProjectTile {
+    /// With the icon that the project has on this host.
+    #[must_use]
+    pub fn on(mut self, host: &str, project: &str) -> Self {
+        self.shows = Shows::IconOf((host.into(), project.into()));
+        self
+    }
+
+    /// In place of the icon that the project has. `None` for the letter.
+    #[must_use]
+    pub fn showing(mut self, picture: Option<Picture>) -> Self {
+        self.shows = Shows::Given(picture);
+        self
+    }
+}
+
+impl Styled for ProjectTile {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.letter.style()
+    }
+}
+
+impl RenderOnce for ProjectTile {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let icons = cx.try_global::<ProjectIcons>();
+        let picture = match &self.shows {
+            Shows::IconOfKey => icons.and_then(|icons| icons.of_key(&self.key)),
+            Shows::IconOf((host, project)) => icons.and_then(|icons| icons.of(host, project)),
+            Shows::Given(picture) => picture.as_ref(),
+        };
+        let place = div().size(self.size).flex_none();
+        match picture {
+            // The corners are the user's own.
+            Some(Picture::Ready(bitmap)) => {
+                place.child(thumbnail(bitmap.clone(), self.size, px(0.)))
+            }
+            // A browser leaves the place empty, and an iPhone shows the letter.
+            Some(Picture::Unavailable) if !cfg!(target_os = "ios") => place,
+            _ => self.letter,
+        }
+    }
 }
 
 #[cfg(test)]

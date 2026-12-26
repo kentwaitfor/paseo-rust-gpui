@@ -514,6 +514,7 @@ impl Default for PanesView {
 
 impl Render for PanesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.leave_in_other_size(window);
         self.drop = self.tab_drop(window, cx);
         self.scroll_row(window, cx);
         let maximized = self.maximized().cloned().map(Node::Pane);

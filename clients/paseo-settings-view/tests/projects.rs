@@ -278,6 +278,56 @@ fn a_project_gets_a_name_of_its_own() {
 }
 
 #[test]
+fn a_project_gets_the_icon_of_a_website() {
+    let mut person = Person::at("shop");
+    person.click(&names::EDIT_PROJECT);
+    let problem = names::field_problem(&names::PROJECT_ICON);
+    person.write(&names::PROJECT_NAME, "Store");
+    person.write(&names::PROJECT_ICON_ADDRESS, "https://example.org");
+    person.click(&names::SAVE_PROJECT_NAME);
+    assert!(person.has(&problem));
+    // Nothing was changed yet.
+    assert!(person.app.files.renamed.borrow().is_empty());
+    person.write(&names::PROJECT_ICON_ADDRESS, " https://example.com ");
+    assert!(!person.has(&problem));
+    person.click(&names::SAVE_PROJECT_NAME);
+    assert!(!person.has(&names::PROJECT_SHEET));
+    let set = person.app.files.icons.borrow().clone();
+    assert_eq!(set, [("shop".into(), Some(sample::ICON.into()))]);
+    assert_eq!(person.app.files.renamed.borrow().len(), 1);
+}
+
+#[test]
+fn an_own_icon_can_go_away_again() {
+    let mut person = Person::at("shop");
+    person.click(&names::EDIT_PROJECT);
+    person.write(&names::PROJECT_ICON_ADDRESS, "https://example.com");
+    person.click(&names::AUTOMATIC_PROJECT_ICON);
+    assert!(!person.has(&names::AUTOMATIC_PROJECT_ICON));
+    person.click(&names::SAVE_PROJECT_NAME);
+    let set = person.app.files.icons.borrow().clone();
+    assert_eq!(set, [("shop".into(), None)]);
+    assert!(person.app.files.renamed.borrow().is_empty());
+}
+
+#[test]
+fn a_host_that_takes_no_icons_has_no_field_for_one() {
+    let mut person = Person::at_list(WIDE);
+    let screen = person.app.screen.clone();
+    person.driver.update(|_, cx| {
+        let projects = Projects {
+            takes_icons: false,
+            ..projects()
+        };
+        screen.update(cx, |screen, cx| screen.set_projects(projects, cx));
+    });
+    person.click(&names::project(&project_key("shop")));
+    person.click(&names::EDIT_PROJECT);
+    assert!(person.has(&names::PROJECT_NAME));
+    assert!(!person.has(&names::CHOOSE_PROJECT_ICON));
+}
+
+#[test]
 fn something_else_can_open_a_project() {
     let mut person = Person::at_list(WIDE);
     let screen = person.app.screen.clone();
