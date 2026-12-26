@@ -216,14 +216,14 @@ mod tests {
         all.add(&one, &part("a", ""));
         all.review(&one, From::Explorer, Some(review()));
         assert_eq!(*all.0[&one].parts, [review()]);
-        all.leave(&one, From::Tab);
+        all.leave(&one, From::Tab(0));
         assert_eq!(all.0[&one].parts.len(), 1, "the explorer told them");
         all.add(&one, &part("a", ""));
         all.review(&one, From::Explorer, Some(review()));
         assert_eq!(all.0[&one].parts.len(), 2, "they are the same");
         all.leave(&one, From::Explorer);
         assert_eq!(all.0[&one].parts.len(), 2, "something was added since");
-        all.review(&one, From::Tab, None);
+        all.review(&one, From::Tab(0), None);
         assert!(all.0[&one].parts.is_empty());
     }
 }

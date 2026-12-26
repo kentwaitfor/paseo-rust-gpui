@@ -160,12 +160,7 @@ pub struct TabsView {
 impl EventEmitter<TabsEvent> for TabsView {}
 
 /// What the button for a new tab offers.
-fn new_tabs(
-    can_reopen: bool,
-    shows_changes: bool,
-    new: &NewTabs,
-    now: &Zoned,
-) -> Vec<Entry<TabsEvent>> {
+fn new_tabs(can_reopen: bool, new: &NewTabs, now: &Zoned) -> Vec<Entry<TabsEvent>> {
     let item = |name: Name, label: &'static str, icon: Icon, event: TabsEvent| {
         Item::new(name, label, event).icon_of(icon, icon::SM)
     };
@@ -184,8 +179,7 @@ fn new_tabs(
     let changes = TabsEvent::New(NewTab::Changes);
     let changes = item(names::NEW_DIFF, "Diff", Icon::FileDiff, changes);
     let changes = changes.shortcut(Action::ShowChanges);
-    // A pane has it only once.
-    let changes = (new.has_changes && !shows_changes).then_some(changes);
+    let changes = new.has_changes.then_some(changes);
     let archived = new.archived.as_ref();
     let archived = archived.map(|archived| submenu(archived, now, TabsEvent::Archived));
     let mut entries = vec![
@@ -295,8 +289,7 @@ impl TabsView {
     }
 
     fn show_new_tabs(&self, cx: &mut Context<Self>) {
-        let shows_changes = self.tabs.iter().any(|tab| tab.subject == Subject::Changes);
-        let entries = new_tabs(self.can_reopen, shows_changes, &self.new, &(self.clock)(cx));
+        let entries = new_tabs(self.can_reopen, &self.new, &(self.clock)(cx));
         self.new_tab.update(cx, |menu, cx| menu.show(entries, cx));
     }
 
@@ -406,7 +399,9 @@ impl TabsView {
             }
             Subject::Subagent(_) => vec![],
             Subject::File(path) => self.entries_of_file(subject, path),
-            Subject::Changes | Subject::Commit(_) | Subject::Setup(_) | Subject::New(_) => vec![],
+            Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) | Subject::New(_) => {
+                vec![]
+            }
         };
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -762,7 +757,7 @@ fn title(tab: &Tab) -> &str {
         Subject::Terminal(_) => "Terminal",
         Subject::Draft(_) => "New Agent",
         Subject::New(_) => "New tab",
-        Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => "",
+        Subject::File(_) | Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
@@ -785,7 +780,7 @@ pub(crate) fn picture_of(
         Subject::Terminal(_) => Icon::Terminal,
         Subject::Draft(_) => Icon::SquarePen,
         Subject::New(_) => Icon::Plus,
-        Subject::Changes => Icon::FileDiff,
+        Subject::Changes(_) => Icon::FileDiff,
         Subject::Commit(_) => Icon::GitCommit,
         Subject::Setup(_) => match tab.setup {
             Some(Status::Completed) => Icon::CircleCheck,
@@ -899,7 +894,7 @@ fn draw_tab(
             says(whole)
         }
         Subject::File(path) => says(path.clone()),
-        Subject::Changes => says("Working tree diff".into()),
+        Subject::Changes(_) => says("Working tree diff".into()),
         Subject::Commit(sha) => says(sha.clone()),
         Subject::Setup(_) => says(Status::title(tab.setup).into()),
     };

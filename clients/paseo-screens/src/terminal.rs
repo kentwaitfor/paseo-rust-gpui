@@ -48,7 +48,11 @@ const SIZE: Size = Size::new(24, 80).expect("both are more than zero");
 pub(crate) type View = TerminalView<SharedEngine>;
 
 /// Somebody pressed a path that leads to this file or folder.
-pub(crate) struct OpenPath(pub(crate) FileTarget);
+pub(crate) struct OpenPath {
+    pub(crate) file: FileTarget,
+    /// Beside the terminal.
+    pub(crate) is_beside: bool,
+}
 
 impl EventEmitter<OpenPath> for TerminalPane {}
 
@@ -196,10 +200,12 @@ impl TerminalPane {
                 self.look_up(paths.clone(), cx);
                 return;
             }
-            // Nothing can stand beside a terminal yet.
-            TerminalEvent::OpenPath { path, .. } => {
+            TerminalEvent::OpenPath { path, beside } => {
                 if let Some(file) = self.leads.get(path) {
-                    cx.emit(OpenPath(file.clone()));
+                    cx.emit(OpenPath {
+                        file: file.clone(),
+                        is_beside: *beside,
+                    });
                 }
                 return;
             }

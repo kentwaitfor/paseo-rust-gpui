@@ -2351,6 +2351,10 @@ mod agent_tab;
 mod programs;
 #[path = "screens/request.rs"]
 mod request;
+#[path = "screens/sheets.rs"]
+mod sheets;
+#[path = "screens/side.rs"]
+mod side;
 #[path = "screens/sidebar.rs"]
 mod sidebar;
 #[path = "screens/sidebar_order.rs"]

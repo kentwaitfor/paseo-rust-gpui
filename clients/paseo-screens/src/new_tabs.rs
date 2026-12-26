@@ -12,7 +12,7 @@ use paseo_composer::new_draft;
 use paseo_new_tab_view::{Chosen, NewTabView, Offer, Profile};
 use paseo_shortcuts::Action;
 use paseo_ui::icon::Icon;
-use paseo_workspaces::{Dock, Launch, Subject, Surroundings, TabKey};
+use paseo_workspaces::{Dock, Launch, Subject, Surroundings, TabKey, Tabs};
 use paseo_workspaces_view::{Archived, ArchivedAgent, ArchivedEvent, MOST_ARCHIVED};
 
 use crate::screens::Screens;
@@ -149,7 +149,10 @@ impl Screens {
                 }
                 return;
             }
-            Chosen::Launch(Launch::Diff) => Subject::Changes,
+            Chosen::Launch(Launch::Diff) => {
+                let changes = self.shown_tabs().map(Tabs::new_changes);
+                changes.unwrap_or(Subject::CHANGES)
+            }
             // Only the explorer offers the first two, and the others are not offered yet.
             Chosen::Launch(
                 Launch::Changes | Launch::Files | Launch::Browser | Launch::PullRequest,
@@ -213,9 +216,7 @@ impl Screens {
     ) {
         match event {
             ArchivedEvent::Open(id) => {
-                if let Some(tabs) = self.open_tabs() {
-                    tabs.go_to(Subject::Agent(id.clone()));
-                }
+                self.go_to_subject(Subject::Agent(id.clone()), None);
                 self.show(window, cx);
             }
             ArchivedEvent::All => self.show_archived_agents(window, cx),

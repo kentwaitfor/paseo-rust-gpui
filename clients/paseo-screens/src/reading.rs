@@ -1,7 +1,9 @@
-//! What the user chose for chats and files.
+//! What the user chose for chats and files, and where they open.
 
 use gpui::{App, Global};
 use paseo_chat_view::Shows;
+
+use crate::side::Beside;
 
 /// Set this whenever the user chooses something else. Without it, all is as in a new app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,6 +13,8 @@ pub struct Reading {
     pub has_outline: bool,
     /// In the editor for files.
     pub has_vim_keys: bool,
+    /// What opens in a pane at the side.
+    pub beside: Beside,
 }
 
 impl Default for Reading {
@@ -19,6 +23,7 @@ impl Default for Reading {
             shows: Shows::default(),
             has_outline: true,
             has_vim_keys: false,
+            beside: Beside::default(),
         }
     }
 }

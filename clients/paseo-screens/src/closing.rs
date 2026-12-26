@@ -15,7 +15,10 @@ use crate::screens::Screens;
 
 impl Screens {
     pub(crate) fn close_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(shown) = self.shown_tab().cloned() {
+        let sheets = self.shown_tabs().map(Tabs::sheets).unwrap_or_default();
+        if let Some(sheet) = sheets.last().map(|sheet| sheet.subject().clone()) {
+            self.close_tabs(Closing::Itself, &sheet, window, cx);
+        } else if let Some(shown) = self.shown_tab().cloned() {
             self.close_tabs(Closing::Itself, &shown, window, cx);
         }
     }
@@ -45,7 +48,12 @@ impl Screens {
         let row = paned
             .zip(pane.as_ref())
             .map(|(paned, pane)| paned.row(pane));
-        let tabs = closing.of(row.unwrap_or_default(), subject);
+        let row = match self.tabs.get(&key) {
+            // A sheet has no others beside it.
+            Some(tabs) if tabs.is_in_sheet(subject) => std::slice::from_ref(subject),
+            _ => row.unwrap_or_default(),
+        };
+        let tabs = closing.of(row, subject);
         if tabs.is_empty() {
             return;
         }
@@ -84,6 +92,9 @@ impl Screens {
                         false => file.let_go(cx),
                     });
                 }
+                if !is_yes {
+                    screens.sheets.stay(&own, window, cx);
+                }
                 if is_yes {
                     screens.close_now(&key, &tabs, is_one, window, cx);
                     if let Some((pane, tabs)) = pane.zip(screens.tabs.get_mut(&key)) {
@@ -102,7 +113,7 @@ impl Screens {
             Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
             Subject::Draft(_) | Subject::Subagent(_) | Subject::New(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
-            Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => {
+            Subject::File(_) | Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) => {
                 Loss::Nothing
             }
             Subject::Agent(id) => {
@@ -165,6 +176,7 @@ impl Screens {
         if let Some(tabs) = self.tabs.get_mut(key) {
             let subjects: Vec<_> = closed.iter().map(|(tab, _)| tab.clone()).collect();
             tabs.close(&subjects);
+            subjects.iter().for_each(|own| tabs.close_sheet(own));
         }
         self.archive_closed(key, agents, is_one, window, cx);
         let terminal = |(tab, _): &(Subject, Loss)| match tab {

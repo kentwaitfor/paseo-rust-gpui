@@ -53,9 +53,9 @@ impl Screens {
         }
     }
 
-    /// Whether the user can write to the agent.
+    /// Whether the user can write to the agent. A sheet is only for looking.
     pub(crate) fn has_box(&self, agent: &AgentKey) -> bool {
-        self.standing(agent) == Standing::Active
+        self.standing(agent) == Standing::Active && !self.is_in_sheet(agent)
     }
 
     fn unarchive(&mut self, agent: &AgentKey, window: &Window, cx: &mut Context<Self>) {

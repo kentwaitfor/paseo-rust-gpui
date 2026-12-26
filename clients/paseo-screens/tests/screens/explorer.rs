@@ -502,7 +502,7 @@ pub fn sees_changes(kept: &Rc<Memory>) -> App {
 #[test]
 fn changes_open_in_a_tab_and_compare_the_same() {
     let mut app = sees_changes(&Rc::default());
-    let tab = list::tab(&Subject::Changes);
+    let tab = list::tab(&Subject::CHANGES);
     app.driver.click(&pressed(&changes::file(0)));
     assert!(app.is_there(&tab));
     app.driver.wait(Duration::from_secs(1));
@@ -515,7 +515,7 @@ fn changes_open_in_a_tab_and_compare_the_same() {
 
     // The explorer finds the comparison again.
     app.driver.hover(&tab);
-    app.driver.click(&list::close_tab(&Subject::Changes));
+    app.driver.click(&list::close_tab(&Subject::CHANGES));
     assert!(!app.is_there(&tab));
     assert_eq!(app.of_explorer(), ["changes nothing", "no commits"]);
     app.driver.click(&shell::EXPLORER_TOGGLE);
@@ -537,7 +537,7 @@ fn a_commit_shows_its_files_in_a_tab() {
     assert_eq!(asked, files, "each once");
 
     // What a commit changed stays the same, but the daemon may have more of the other by now.
-    app.driver.click(&list::tab(&Subject::Changes));
+    app.driver.click(&list::tab(&Subject::CHANGES));
     app.driver.click(&tab);
     assert_eq!(app.of_explorer(), files[1..]);
     drop(app);
@@ -546,7 +546,7 @@ fn a_commit_shows_its_files_in_a_tab() {
     let mut app = App::open_again(WIDE, &kept);
     app.tell_files(agents(), true);
     app.driver.wait(Duration::from_secs(1));
-    assert!(app.is_there(&list::tab(&Subject::Changes)));
+    assert!(app.is_there(&list::tab(&Subject::CHANGES)));
     assert!(!app.is_there(&tab));
 }
 

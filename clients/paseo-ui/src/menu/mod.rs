@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Empty, Entity, EventEmitter, FontWeight,
+    AnyElement, AnyView, App, ClickEvent, Context, Div, Empty, Entity, EventEmitter, FontWeight,
     KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, Size,
     Stateful, Subscription, Task, Toggled, Window, div, px,
 };
@@ -48,13 +48,15 @@ use crate::popup::{
     IS_NATIVE, MENU_LINE, MENU_MARGIN, Opening, backdrop, coming, focus_beside, is_compact,
     menu_frame, menu_spot, most_of_menu,
 };
-use crate::sheet::{Gone, Leave, Panel, Stops, panel};
+use crate::sheet::{Gone, Leave, Panel, Stops, TALL, panel};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::tight::tight;
 
 pub const BACK: Name = Name::new("menu-sheet-back");
 
 const LEAST_WIDTH: Pixels = px(180.);
+/// How high the sheet of a phone is with the entries.
+const LIST: Stops = Stops::Content(0.8);
 /// The height of a label, whatever the font.
 const LINE: Pixels = px(18.);
 /// A submenu covers this much of the menu that it belongs to.
@@ -106,6 +108,8 @@ pub struct Menu<A> {
     most: Option<Size<Pixels>>,
     /// In a narrow window it is a sheet, with this title.
     title: Option<Option<SharedString>>,
+    /// It fills the sheet in place of the entries.
+    page: Option<AnyView>,
     entries: Vec<Entry<A>>,
     path: Path,
     active: Option<Active>,
@@ -131,11 +135,11 @@ impl<A: 'static> EventEmitter<OpenedSubmenu> for Menu<A> {}
 
 impl<A: Clone + PartialEq + 'static> Menu<A> {
     pub fn new(name: Name, opens: Opens, cx: &mut Context<Self>) -> Self {
-        let sheet = cx.new(|cx| Panel::new(Stops::Content(0.8), cx));
+        let sheet = cx.new(|cx| Panel::new(LIST, cx));
         Self {
             _sheet: [
                 cx.observe(&sheet, |_, _, cx| cx.notify()),
-                cx.subscribe(&sheet, |_, _, _: &Gone, cx| cx.notify()),
+                cx.subscribe(&sheet, |menu, _, _: &Gone, cx| menu.show_page(None, cx)),
             ],
             sheet,
             name,
@@ -145,6 +149,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             width: None,
             most: None,
             title: None,
+            page: None,
             entries: Vec::new(),
             path: Path::default(),
             active: None,
@@ -210,6 +215,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         }
     }
 
+    /// Fills the sheet of a phone with something that an item opened, or shows the entries again. It
+    /// scrolls by itself, begins with a [`TabHeader`](crate::sheet::TabHeader), and is gone when the
+    /// menu closes.
+    pub fn show_page(&mut self, page: Option<AnyView>, cx: &mut Context<Self>) {
+        let stops = if page.is_some() { TALL } else { LIST };
+        self.sheet.update(cx, |sheet, _| sheet.set_stops(stops));
+        self.page = page;
+        self.active = None;
+        cx.notify();
+    }
+
     pub fn is_open(&self) -> bool {
         self.opening.is_open()
     }
@@ -241,6 +257,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             self.opening.give_back_to_nobody();
         }
         self.at = place;
+        self.show_page(None, cx);
         self.first.set(None);
         self.path = Path::default();
         self.active = None;
@@ -513,6 +530,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             return self.hear_from_content(key, window, cx);
         }
         let is_sheet = self.is_sheet(window);
+        if is_sheet && self.page.is_some() && key.key != "escape" {
+            return false;
+        }
         let back = key.modifiers.shift;
         let step = match key.key.as_str() {
             "escape" => {
@@ -918,6 +938,15 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     }
 
     fn draw_in_sheet(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        if let Some(page) = &self.page {
+            return div()
+                .named(self.name.clone())
+                .track_focus(self.opening.focus())
+                .on_key_down(cx.listener(Self::hear_key_down))
+                .size_full()
+                .child(page.clone())
+                .into_any_element();
+        }
         let theme = cx.theme();
         let depth = self.path.len();
         let opener = self.path.menu(depth, &self.entries);

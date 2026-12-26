@@ -18,25 +18,25 @@ use paseo_ui::font::lines;
 use paseo_ui::names::Named;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::subagents::{Parent, name_of};
+use paseo_workspaces::{AgentKey, TabSheet, WorkspaceKey};
 use paseo_workspaces::{Folder, HostId, ParentKey, State, SubagentOnHost, Subject, TabKey};
-use paseo_workspaces_view::{Callout, callout, subtitle};
+use paseo_workspaces_view::{Callout, callout, names as of_view, subtitle};
 
 use crate::names;
 use crate::screens::Screens;
 
 impl Screens {
     pub(crate) fn open_subagents(&self) -> impl Iterator<Item = SubagentOnHost> {
-        self.tabs.iter().flat_map(|(workspace, tabs)| {
-            let open = tabs.paned().all();
-            open.filter_map(|open| match open {
-                Subject::Subagent(key) => Some(workspace.beside(key.clone())),
-                _ => None,
-            })
-        })
-    }
-
-    pub(crate) fn shown_subagent(&self) -> Option<SubagentOnHost> {
-        self.shown_key()?.subagent()
+        let of = |workspace: &WorkspaceKey, open: &Subject| match open {
+            Subject::Subagent(key) => Some(workspace.beside(key.clone())),
+            _ => None,
+        };
+        let tabs = self.tabs.iter().flat_map(move |(workspace, tabs)| {
+            let sheets = tabs.sheets().iter().map(TabSheet::subject);
+            let open = tabs.paned().all().chain(sheets);
+            open.filter_map(move |open| of(workspace, open))
+        });
+        tabs.chain(self.sheets.pages().filter_map(TabKey::subagent))
     }
 
     /// Those whose chats are to see.
@@ -161,24 +161,16 @@ impl Screens {
         let told = self.said_of(key).and_then(|said| said.subtitle.as_ref());
         let told = told.and_then(Option::as_deref).map(str::trim);
         let told = told.filter(|told| !told.is_empty());
-        let agent = self.agent(&key.agent());
-        let own = Callout {
-            label: name_of(agent),
-            provider: agent.map(|agent| agent.said.provider.clone()),
-            state: agent.map(State::of),
-        };
-        let (screens, id) = (cx.weak_entity(), key.agent());
-        let open: Press = Box::new(move |_, window, cx| {
-            // It is there, because somebody pressed something in it.
-            let _ = screens.update(cx, |screens, cx| screens.open_agent(&id, window, cx));
-        });
+        let subject = Subject::Subagent(key.id().clone());
         let chat: Option<Entity<_>> = self.subagents.chats.get(key).cloned();
         div()
             .named(names::SUBAGENT)
             .size_full()
             .flex()
             .flex_col()
-            .children(told.map(|told| subtitle(told.to_owned(), window, cx)))
+            .children(
+                told.map(|told| subtitle(of_view::PANE_SUBTITLE, told.to_owned(), window, cx)),
+            )
             .child(
                 div()
                     .relative()
@@ -187,8 +179,36 @@ impl Screens {
                     .children(chat)
                     .children(self.track_of(&parent_of(key))),
             )
-            .child(callout(own, open, window, cx))
+            .child(self.way_to(key.agent(), subject, window, cx))
             .into_any_element()
+    }
+}
+
+impl Screens {
+    /// The way back from `subject` to the agent that started it.
+    pub(crate) fn way_to(
+        &self,
+        starter: AgentKey,
+        subject: Subject,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let agent = self.agent(&starter);
+        let own = Callout {
+            label: name_of(agent),
+            provider: agent.map(|agent| agent.said.provider.clone()),
+            state: agent.map(State::of),
+        };
+        let screens = cx.weak_entity();
+        let open: Press = Box::new(move |_, window, cx| {
+            // It is there, because somebody pressed something in it.
+            let _ = screens.update(cx, |screens, cx| {
+                if !screens.leave_sheet(&subject, &starter, window, cx) {
+                    screens.open_agent(&starter, window, cx);
+                }
+            });
+        });
+        callout(own, open, window, cx)
     }
 }
 

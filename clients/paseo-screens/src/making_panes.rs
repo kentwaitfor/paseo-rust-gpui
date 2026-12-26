@@ -2,7 +2,7 @@
 
 use gpui::{Context, Window};
 use paseo_ui::shell::Asked;
-use paseo_workspaces::{Side, Subject};
+use paseo_workspaces::Side;
 use paseo_workspaces_view::PaneKey;
 
 use crate::screens::Screens;
@@ -32,11 +32,13 @@ impl Screens {
         self.show(window, cx);
     }
 
-    /// What changed in the open workspace, in the pane with the focus.
+    /// What changed in the open workspace, in the pane with the focus. As in the original, each time in
+    /// another tab.
     pub(crate) fn show_changes_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tabs) = self.open_tabs() {
             let pane = tabs.paned().panes().focused().clone();
-            tabs.go_to_in(&pane, &Subject::Changes);
+            let changes = tabs.new_changes();
+            tabs.go_to_in(&pane, &changes);
         }
         self.show(window, cx);
     }
