@@ -17,7 +17,7 @@ impl App {
         app
     }
 
-    fn provide(&mut self) {
+    pub(crate) fn provide(&mut self) {
         self.provide_in("/");
     }
 

@@ -47,8 +47,10 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(asked, Asked::AddProject) {
-            self.ask_for_project(window, cx);
+        match asked {
+            Asked::AddProject => self.ask_for_project(window, cx),
+            Asked::NewWorkspace => self.new_workspace(window, cx),
+            _ => {}
         }
     }
 
@@ -154,8 +156,8 @@ impl Screens {
         cx.spawn_in(window, async move |screens, cx| {
             let added = added.await;
             let _ = sheet.update_in(cx, |sheet, window, cx| match added {
-                // The original opens the page for a new workspace now, which is not here yet. The
-                // project is in the list.
+                // The original opens the page for a new workspace now. Here the project is just in
+                // the list.
                 Ok(()) => {
                     let location = wish.location().map(str::to_owned);
                     if sheet.succeed(attempt, cx)
