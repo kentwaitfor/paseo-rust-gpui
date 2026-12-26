@@ -25,7 +25,10 @@ impl Screens {
             self.choose(agent, choice, window, cx);
             return;
         }
-        let answer = self.daemon.choose(agent.id(), choice.clone());
+        let Some((daemon, id)) = self.hosts.daemon_of(agent) else {
+            return;
+        };
+        let answer = daemon.choose(id, choice.clone());
         let agent = agent.clone();
         cx.spawn_in(window, async move |screens, cx| {
             let result = answer.await;
@@ -46,11 +49,12 @@ impl Screens {
     }
 
     fn keep_choice(&mut self, agent: &AgentKey, choice: &Choice, cx: &mut Context<Self>) {
-        let Some(agent) = self.told.agent(agent) else {
+        let told = self.hosts.told(agent.host());
+        let Some(agent) = self.hosts.agent(agent) else {
             return;
         };
         let last = &mut self.new_agents.last;
-        last.choose_for(&self.told.directory.wanted.of(&agent.said), choice);
+        last.choose_for(&told.directory.wanted.of(&agent.said), choice);
         storage(cx).write(LastUsed::NAME, &last.write());
     }
 }

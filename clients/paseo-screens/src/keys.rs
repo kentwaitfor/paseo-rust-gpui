@@ -291,12 +291,10 @@ impl Screens {
             cycle: key.map(|key| shown_key(&key).into()),
         });
         let current = self.open_one(cx).cloned();
-        let id = self.host();
-        let going = id.as_ref().map(|id| self.going(id));
-        let host = id.as_ref().zip(going.as_ref());
-        let host = host.map(|(id, going)| self.told_host(id, going));
+        let going = self.all_going();
+        let hosts = self.told_hosts(&going);
         let visited = &self.switching.visited;
-        let offered = || candidates(host.as_slice(), visited, current.as_ref());
+        let offered = || candidates(&hosts, visited, current.as_ref());
         let view = self.switching.view.clone();
         let was_open = view.read(cx).is_open();
         let is_open = view.update(cx, |view, cx| {
@@ -312,11 +310,9 @@ impl Screens {
     /// Without a key that is held.
     pub(crate) fn switch_until_chosen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.open_one(cx).cloned();
-        let id = self.host();
-        let going = id.as_ref().map(|id| self.going(id));
-        let host = id.as_ref().zip(going.as_ref());
-        let host = host.map(|(id, going)| self.told_host(id, going));
-        let offered = candidates(host.as_slice(), &self.switching.visited, current.as_ref());
+        let going = self.all_going();
+        let hosts = self.told_hosts(&going);
+        let offered = candidates(&hosts, &self.switching.visited, current.as_ref());
         self.switching.held = None;
         self.switching.view.update(cx, |view, cx| {
             view.show_until_chosen(current.as_ref(), offered, window, cx);
@@ -331,11 +327,9 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let RecentEvent::Open(key) = event;
-        let id = self.host();
-        let going = id.as_ref().map(|id| self.going(id));
-        let host = id.as_ref().zip(going.as_ref());
-        let host = host.map(|(id, going)| self.told_host(id, going));
-        if can_switch_to(host.as_slice(), key) {
+        let going = self.all_going();
+        let hosts = self.told_hosts(&going);
+        if can_switch_to(&hosts, key) {
             self.switch_to(Some(key.clone()), window, cx);
         }
     }

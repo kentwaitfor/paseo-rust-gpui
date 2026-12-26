@@ -76,8 +76,9 @@ impl Screens {
         let seen = self.focused_agent().filter(|_| window.is_window_active());
         let agent = seen.as_ref().and_then(|key| self.agent(key));
         let chat = seen.as_ref().and_then(|key| self.chat_of(key));
+        let told = seen.as_ref().map(|key| self.hosts.told(key.host()));
         let is_ready = agent.is_some()
-            && self.told.is_connected
+            && told.is_some_and(|told| told.is_connected)
             && chat.is_some_and(|chat| chat.status == Status::Ready);
         let is_wanted = agent.is_some_and(|agent| {
             let reason = agent.said.attention_reason.as_ref();
@@ -92,7 +93,10 @@ impl Screens {
     }
 
     fn tell_seen(&self, agent: AgentKey, window: &Window, cx: &Context<Self>) {
-        let answer = self.daemon.clear_attention(agent.id());
+        let Some((daemon, id)) = self.hosts.daemon_of(&agent) else {
+            return;
+        };
+        let answer = daemon.clear_attention(id);
         cx.spawn_in(window, async move |screens, cx| {
             let result = answer.await;
             // The app may be closing.

@@ -153,8 +153,11 @@ impl Screens {
             SendBehavior::Steer => ActiveTurnBehavior::Steer,
             SendBehavior::Interrupt | SendBehavior::Queue => ActiveTurnBehavior::Interrupt,
         };
+        let Some(daemon) = self.daemon_here() else {
+            return;
+        };
         let agent = AgentId::new(&*feedback.to.agent);
-        let answer = self.daemon.send(&agent, draft, When::Now(turn));
+        let answer = daemon.send(&agent, draft, When::Now(turn));
         let (reviews, feedback) = (self.reviews.clone(), feedback.clone());
         cx.spawn(async move |_, cx| {
             let result = answer.await.result.map_err(|why| Some(why.to_string()));

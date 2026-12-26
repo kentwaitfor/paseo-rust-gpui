@@ -19,14 +19,14 @@ use paseo_client::providers::Catalog;
 use paseo_composer::{For, Form, Known, LastUsed, Setup, Start, new_draft};
 use paseo_composer_view::{BoxEvent, Feed, MessageBox, ProfileAct, Purpose};
 use paseo_ui::storage::{Storage, storage};
-use paseo_workspaces::{DraftSetup, Folder, FolderKey, OnHost, Subject, WorkspaceKey};
+use paseo_workspaces::{DraftSetup, Folder, FolderKey, HostId, OnHost, Subject, WorkspaceKey};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::boxes::{Writes, dock};
-use crate::daemon::Told;
+use crate::hosts::Hosts;
 use crate::new_workspace::{Origin, Page};
 use crate::parts::parts_of;
-use crate::profiles::Profiles;
+
 use crate::screens::Screens;
 
 pub(crate) struct NewAgents {
@@ -92,17 +92,19 @@ fn start(setup: &DraftSetup) -> Start {
 
 /// An empty folder stands for none, which only happens without a project.
 pub(crate) fn known<'a>(
-    told: &Told,
+    hosts: &'a Hosts,
     providers: &'a BTreeMap<FolderKey, Catalog>,
-    profiles: &'a Profiles,
+    host: Option<&HostId>,
     folder: Option<&FolderKey>,
 ) -> Known<'a> {
+    let own = folder.map(OnHost::host).or(host);
+    let own = own.and_then(|host| hosts.at(host));
     let providers = folder.and_then(|folder| match folder.id().as_str() {
-        "" => profiles.providers.as_ref(),
+        "" => own?.profiles.providers.as_ref(),
         _ => providers.get(folder),
     });
     Known {
-        is_connected: told.is_connected,
+        is_connected: own.is_some_and(|own| own.told.is_connected),
         providers: providers.map(|all| &**all),
     }
 }
@@ -191,7 +193,8 @@ impl Screens {
             return;
         }
         let (folder, start) = (self.folder_of_new(draft), self.setup_of(draft).map(start));
-        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
+        let host = self.host();
+        let known = known(&self.hosts, &self.providers, host.as_ref(), folder.as_ref());
         let mut there = self.new_agents.all.get_mut(draft);
         let mut form = match (&mut there, start) {
             // It comes back below.
@@ -203,7 +206,12 @@ impl Screens {
         let path = path_of(folder.as_ref());
         let question = form.question(known, path);
         let commanded = commanded(&form, known, path);
-        let controls = self.with_profiles(form.controls(known));
+        let is_connected = known.is_connected;
+        let controls = form.controls(known);
+        let controls = match folder.as_ref().map(OnHost::host).or(host.as_ref()) {
+            Some(host) => self.with_profiles(host, controls),
+            None => controls,
+        };
         let is_in_command = |own: &Entity<MessageBox>| own.read(cx).is_in_command(cx);
         if let Some(setup) = &commanded
             && self.new_agents.box_of(draft).is_some_and(is_in_command)
@@ -222,7 +230,7 @@ impl Screens {
                 .as_ref()
                 .is_some_and(|page| self.is_ordered(page.whom())),
             controls: Some(controls),
-            is_connected: self.told.is_connected,
+            is_connected,
             offers: self.offers_of_new(folder.as_ref(), commanded.as_ref()),
             repository: self.repository(folder.as_ref()),
             // They are of a workspace, which is still to come there.
@@ -266,7 +274,10 @@ impl Screens {
     }
 
     fn ask_for_options(&self, draft: &str, setup: Setup, window: &Window, cx: &Context<Self>) {
-        let answer = self.daemon.options(setup.clone());
+        let folder = self.folder_of_new(draft);
+        let daemon = folder.and_then(|folder| self.hosts.daemon(folder.host()));
+        let Some(daemon) = daemon else { return };
+        let answer = daemon.options(setup.clone());
         let draft = draft.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
             // As in Paseo, there are no options if the daemon does not tell them.
@@ -310,7 +321,10 @@ impl Screens {
             }
             BoxEvent::OpenChanges => self.open_changes(cx),
             BoxEvent::Dropped(part) => self.drop_part(part, cx),
-            BoxEvent::Attach(wanted) => Self::choose_attachments(own, *wanted, window, cx),
+            BoxEvent::Attach(wanted) => {
+                let host = self.folder_of_new(draft).map(|folder| folder.host().clone());
+                Self::choose_attachments(host, own, *wanted, window, cx);
+            }
             BoxEvent::AttachPictures(paths) => {
                 Self::attach_pictures(own, paths.clone(), FAILED_TO_PASTE, window, cx);
             }
@@ -337,10 +351,12 @@ impl Screens {
                 });
             }
             BoxEvent::RetryProvider(provider) => {
-                let Some(folder) = self.folder_of_new(draft) else {
+                let folder = self.folder_of_new(draft);
+                let of = folder.as_ref().and_then(|folder| self.hosts.daemon_of(folder));
+                let Some((daemon, folder)) = of else {
                     return;
                 };
-                let answer = self.daemon.retry_provider(folder.id(), provider);
+                let answer = daemon.retry_provider(folder, provider);
                 cx.spawn(async move |_, cx| {
                     // If it still fails, the list says why.
                     let _ = answer.await;
@@ -350,12 +366,14 @@ impl Screens {
             }
             BoxEvent::Profile(act) => self.hear_profile_of_new(draft, act, window, cx),
             BoxEvent::SearchFiles(query) => {
-                let folder = self.folder_of_new(draft);
-                self.search_files(&own, path_of(folder.as_ref()), query, cx);
+                if let Some(folder) = self.folder_of_new(draft) {
+                    self.search_files(&own, &folder, query, cx);
+                }
             }
             BoxEvent::SearchReferences(text) => {
-                let folder = self.folder_of_new(draft);
-                self.search_references(&own, path_of(folder.as_ref()), text, cx);
+                if let Some(folder) = self.folder_of_new(draft) {
+                    self.search_references(&own, &folder, text, cx);
+                }
             }
             BoxEvent::ListedReferences => self.follow_repositories(cx),
             BoxEvent::LinkedChange => self.expect_change(),
@@ -393,7 +411,8 @@ impl Screens {
 
     fn commanded_by(&self, draft: &str) -> Option<Setup> {
         let folder = self.folder_of_new(draft)?;
-        let known = known(&self.told, &self.providers, &self.profiles, Some(&folder));
+        let host = self.host();
+        let known = known(&self.hosts, &self.providers, host.as_ref(), Some(&folder));
         commanded(
             &self.new_agents.all.get(draft)?.form,
             known,
@@ -410,7 +429,10 @@ impl Screens {
     ) {
         match act {
             ProfileAct::Apply(id) => {
-                if let Some(profile) = self.profiles.get(id).cloned() {
+                let folder = self.folder_of_new(draft);
+                let own = folder.and_then(|folder| self.hosts.at(folder.host()));
+                let profile = own.and_then(|own| own.profiles.get(id));
+                if let Some(profile) = profile.cloned() {
                     self.change_new_agent(draft, window, cx, |form, known, last| {
                         form.apply(known, last, &profile);
                     });
@@ -418,7 +440,9 @@ impl Screens {
             }
             // They have nothing to do with the agent.
             ProfileAct::Create(_) | ProfileAct::Edit(_) | ProfileAct::EditAll => {
-                self.manage_profile(act, window, cx);
+                if let Some(folder) = self.folder_of_new(draft) {
+                    self.manage_profile(folder.host(), act, window, cx);
+                }
             }
         }
     }
@@ -432,7 +456,8 @@ impl Screens {
         change: impl FnOnce(&mut Form, Known<'_>, &mut LastUsed),
     ) {
         let folder = self.folder_of_new(draft);
-        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
+        let host = self.host();
+        let known = known(&self.hosts, &self.providers, host.as_ref(), folder.as_ref());
         let NewAgents { all, last } = &mut self.new_agents;
         if let Some(new) = all.get_mut(draft) {
             change(&mut new.form, known, last);
@@ -451,7 +476,8 @@ impl Screens {
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         let folder = self.folder_of_new(draft);
-        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
+        let host = self.host();
+        let known = known(&self.hosts, &self.providers, host.as_ref(), folder.as_ref());
         let NewAgents { all, last } = &mut self.new_agents;
         let Some(new) = all.get(draft) else {
             return Ok(());
@@ -475,12 +501,16 @@ impl Screens {
         let Some(workspace) = &new.workspace else {
             return Ok(());
         };
+        let daemon = self.hosts.daemon(&workspace.host).cloned();
+        let Some(daemon) = daemon else {
+            return Ok(());
+        };
         let wanted = new.form.agent(known, draft, &workspace.id, folder, prompt);
         if let Some(tabs) = self.tabs.get_mut(workspace) {
             tabs.start(draft, text);
         }
         self.show_first_chat(draft, &wanted, window, cx);
-        let answer = self.daemon.start_agent(wanted);
+        let answer = daemon.start_agent(wanted);
         let draft = draft.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
             let result = answer.await;
@@ -615,7 +645,10 @@ impl Screens {
             .flex_col()
             .child(div().flex_1().min_h_0().children(chat))
             .child(dock(new.own.clone(), Sides::PLAIN, window, cx));
-        self.with_drops(draft, Some(new.own.clone()), whole, cx)
+        let host = self
+            .folder_of_new(draft)
+            .map(|folder| folder.host().clone());
+        self.with_drops(draft, host, Some(new.own.clone()), whole, cx)
             .into_any_element()
     }
 }

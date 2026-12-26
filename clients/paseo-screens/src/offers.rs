@@ -41,6 +41,13 @@ pub(crate) enum Whose {
 }
 
 impl Whose {
+    fn host(&self) -> &HostId {
+        match self {
+            Self::Agent(agent) => agent.host(),
+            Self::New(setup) => setup.host(),
+        }
+    }
+
     fn new(host: &HostId, setup: &Setup) -> Self {
         let setup = serde_json::to_string(setup).unwrap_or_default();
         Self::New(OnHost::new(host.clone(), setup))
@@ -158,7 +165,7 @@ impl Screens {
                 .map(|agent| provider_label(self.providers_of(id), &agent.provider).to_owned()),
             has_own: agent.is_some(),
             has_files: agent.is_some_and(|agent| !agent.cwd.trim().is_empty()),
-            is_connected: self.told.is_connected,
+            is_connected: self.hosts.told(id.host()).is_connected,
         }
     }
 
@@ -184,7 +191,7 @@ impl Screens {
             // They are about an agent that exists.
             has_own: false,
             has_files: setup.is_some(),
-            is_connected: self.told.is_connected,
+            is_connected: self.told().is_connected,
         }
     }
 
@@ -217,8 +224,9 @@ impl Screens {
         let entry = entry.cloned();
         let now = cx.background_executor().now();
         let whose = Whose::Agent(id.clone());
+        let is_connected = self.hosts.told(id.host()).is_connected;
         let known = self.boxes.commands.entry(whose.clone()).or_default();
-        if known.follow(entry.as_ref(), self.told.is_connected, has_come, now) {
+        if known.follow(entry.as_ref(), is_connected, has_come, now) {
             self.ask_for_commands(whose, id.id(), None, window, cx);
         }
     }
@@ -244,8 +252,9 @@ impl Screens {
         self.boxes.commands.retain(|own, known| {
             matches!(own, Whose::Agent(_)) || *own == whose || known.is_kept(now)
         });
+        let is_connected = self.hosts.told(folder.host()).is_connected;
         let known = self.boxes.commands.entry(whose.clone()).or_default();
-        if known.follow(entry.as_ref(), self.told.is_connected, has_come, now) {
+        if known.follow(entry.as_ref(), is_connected, has_come, now) {
             self.ask_for_commands(whose, &AgentId::new(draft), Some(setup.clone()), window, cx);
         }
     }
@@ -307,7 +316,8 @@ impl Screens {
                 // The app may be closing, or it was asked again.
                 let answer = screens.update(cx, |screens, _| {
                     let is_last = screens.boxes.commands.get(&whose)?.round == round;
-                    is_last.then(|| screens.daemon.list_commands(&id, setup.as_ref()))
+                    let daemon = screens.hosts.daemon(whose.host())?;
+                    is_last.then(|| daemon.list_commands(&id, setup.as_ref()))
                 });
                 let Ok(Some(answer)) = answer else { return };
                 let result = answer.await;
@@ -337,11 +347,14 @@ impl Screens {
     pub(crate) fn search_files(
         &self,
         own: &Entity<MessageBox>,
-        folder: &str,
+        folder: &FolderKey,
         query: &str,
         cx: &Context<Self>,
     ) {
-        let answer = self.daemon.search_files(folder.trim(), query);
+        let Some((daemon, folder)) = self.hosts.daemon_of(folder) else {
+            return;
+        };
+        let answer = daemon.search_files(folder.as_str().trim(), query);
         let query = query.to_owned();
         tell(own, answer, cx, move |own, result, cx| {
             let result = result.map(files).map_err(|why| why.to_string());
@@ -353,11 +366,14 @@ impl Screens {
     pub(crate) fn search_references(
         &self,
         own: &Entity<MessageBox>,
-        folder: &str,
+        folder: &FolderKey,
         text: &str,
         cx: &Context<Self>,
     ) {
-        let answer = self.daemon.search_references(folder.trim(), text);
+        let Some((daemon, folder)) = self.hosts.daemon_of(folder) else {
+            return;
+        };
+        let answer = daemon.search_references(folder.as_str().trim(), text);
         let text = text.to_owned();
         tell(own, answer, cx, move |own, result, cx| {
             own.found_references(&text, result.ok(), cx);

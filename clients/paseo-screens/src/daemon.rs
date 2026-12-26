@@ -16,7 +16,7 @@ use paseo_client::checkouts::{
     Action, ActionKind, Activity, CheckoutStatus, Commits, Fetched, Progress, PullRequestStatus,
 };
 use paseo_client::creation::{Boundary, NewAgent};
-use paseo_client::directory::{Agent, ArchiveWish, Choice, Notice, Wanted};
+use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::folders::{Change as FileChange, Folders, Found, Listed, NotChanged};
 use paseo_client::files::open::{News, Trouble, Version};
 use paseo_client::files::{FileRead, Folder, Read, ReadFile};
@@ -38,8 +38,7 @@ use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::download;
 use paseo_workspaces::{
-    Abilities as WorkspaceAbilities, AgentId, AgentKey, Folder as FolderId, HostId, OnHost,
-    TerminalId, adding, importing,
+    Abilities as WorkspaceAbilities, AgentId, Folder as FolderId, TerminalId, adding, importing,
 };
 
 use crate::adding::AddsProjects;
@@ -428,28 +427,6 @@ pub struct Told {
     pub can: Can,
     pub setups: SetupAbilities,
     pub directory: directory::Shown,
-}
-
-impl Told {
-    /// Whether this is what that daemon told.
-    pub(crate) fn is_of(&self, host: &HostId) -> bool {
-        self.host.as_ref() == Some(&host.0)
-    }
-
-    /// What this daemon calls it. `None` if it belongs to another one.
-    pub(crate) fn own<'a, T>(&self, key: &'a OnHost<T>) -> Option<&'a T> {
-        self.is_of(key.host()).then(|| key.id())
-    }
-
-    pub(crate) fn agent(&self, key: &AgentKey) -> Option<&Agent> {
-        self.directory.agents.get(self.own(key)?.as_str())
-    }
-
-    /// Whether the agent is about to be archived, or to be active again.
-    pub(crate) fn archiving(&self, key: &AgentKey) -> Option<Wanted> {
-        let own = self.own(key)?.as_str();
-        self.directory.archiving.get(own).copied()
-    }
 }
 
 /// What a daemon can do with folders. Older ones can't do all of it.

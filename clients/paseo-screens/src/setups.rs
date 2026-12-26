@@ -136,7 +136,8 @@ impl Screens {
     }
 
     pub(crate) fn can_show_setup(&self) -> bool {
-        self.workspace().is_some() && can_show_setup(self.setup_status(), self.told.setups.observes)
+        self.workspace().is_some()
+            && can_show_setup(self.setup_status(), self.told().setups.observes)
     }
 
     pub(crate) fn show_setup(&mut self, cx: &mut Context<Self>) {
@@ -149,15 +150,14 @@ impl Screens {
 
     /// A setup that failed gets a tab when the user is in its workspace.
     pub(crate) fn open_failed_setup(&mut self) {
-        let Some(host) = self.host() else {
-            return;
-        };
-        for workspace in self.told.directory.workspaces.iter() {
-            let key = WorkspaceKey {
-                host: host.clone(),
-                id: workspace.id.clone(),
-            };
-            self.failed_setups.follow(&key, status_of(workspace));
+        for (host, own) in self.hosts.known() {
+            for workspace in own.told.directory.workspaces.iter() {
+                let key = WorkspaceKey {
+                    host: host.clone(),
+                    id: workspace.id.clone(),
+                };
+                self.failed_setups.follow(&key, status_of(workspace));
+            }
         }
         let status = self.setup_status();
         if let Some(key) = self.selected.clone()
@@ -185,12 +185,18 @@ impl Screens {
         let seen: BTreeSet<_> = seen.collect();
         let is_active = window.is_window_active() && self.is_here();
         for key in alive {
-            let (is_seen, can) = (is_active && seen.contains(&key), self.told.setups);
-            let pane = self.setups.entry(key).or_insert_with_key(|key| {
-                let daemon = self.daemon.clone();
-                cx.new(|cx| SetupPane::new(&key.id, daemon, cx))
-            });
-            pane.update(cx, |pane, cx| pane.follow(can, is_seen, cx));
+            let can = self.hosts.told(&key.host).setups;
+            let is_seen = is_active && seen.contains(&key);
+            if !self.setups.contains_key(&key) {
+                let Some(daemon) = self.hosts.daemon(&key.host).cloned() else {
+                    continue;
+                };
+                let pane = cx.new(|cx| SetupPane::new(&key.id, daemon, cx));
+                self.setups.insert(key.clone(), pane);
+            }
+            if let Some(pane) = self.setups.get(&key) {
+                pane.update(cx, |pane, cx| pane.follow(can, is_seen, cx));
+            }
         }
     }
 }

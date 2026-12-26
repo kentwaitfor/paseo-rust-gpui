@@ -15,7 +15,7 @@ use paseo_ui::shell::{Asked, Shell};
 use serde_json::{Value, json};
 
 use super::new_agents::NEW_AGENT;
-use super::{App, agent, directory, from};
+use super::{App, agent, directory, folder, from, host};
 
 impl App {
     /// Opens a chat with an agent whose daemon has these profiles.
@@ -32,9 +32,9 @@ impl App {
         let screens = app.screens.clone();
         app.driver.update(|window, cx| {
             screens.update(cx, |own, cx| {
-                own.follow_providers("/", all.clone(), window, cx);
-                own.follow_host_providers(all, window, cx);
-                own.follow_profiles(Some(from(profiles)), window, cx);
+                own.follow_providers(folder("/"), all.clone(), window, cx);
+                own.follow_host_providers(&host(), all, window, cx);
+                own.follow_profiles(&host(), Some(from(profiles)), window, cx);
             });
         });
         app
@@ -155,7 +155,7 @@ fn a_new_profile_can_be_changed_or_removed_at_once() {
     let screens = app.screens.clone();
     app.driver.update(|window, cx| {
         screens.update(cx, |own, cx| {
-            own.follow_profiles(Some(vec![made]), window, cx)
+            own.follow_profiles(&host(), Some(vec![made]), window, cx)
         });
     });
     app.asked.take();

@@ -12,7 +12,7 @@ use paseo_workspaces::{GroupId, PaneId};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
-use super::{App, Memory, PHONE, WIDE, agent, agent_tab, granted, row, terminal};
+use super::{App, Memory, PHONE, WIDE, agent, agent_tab, granted, host, row, terminal};
 
 const LAYOUTS: &str = "workspace-layout-state";
 
@@ -86,7 +86,9 @@ impl App {
         let chats: chats::Shown = agents.iter().map(chat).collect();
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
-            screens.update(cx, |screens, cx| screens.follow_chats(chats, window, cx));
+            screens.update(cx, |screens, cx| {
+                screens.follow_chats(&host(), chats, window, cx)
+            });
         });
     }
 

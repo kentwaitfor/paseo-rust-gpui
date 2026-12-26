@@ -69,7 +69,7 @@ impl App {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| {
-                screens.follow_background_work(shown, window, cx);
+                screens.follow_background_work(&host(), shown, window, cx);
             });
         });
     }

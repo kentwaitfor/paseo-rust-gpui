@@ -26,7 +26,7 @@ use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{AgentId, AgentKey, Folder, FolderKey, OnHost, WorkspaceKey};
+use paseo_workspaces::{AgentKey, Folder, FolderKey, HostId, WorkspaceKey};
 
 use crate::archived::Standing;
 use crate::attach::FAILED_TO_PASTE;
@@ -168,15 +168,13 @@ impl Screens {
     /// Takes over which messages wait for an agent.
     pub fn follow_queue(
         &mut self,
-        agent: &str,
+        agent: &AgentKey,
         queue: Shown<AgentQueue>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(host) = self.host() else { return };
-        let agent = OnHost::new(host, AgentId::new(agent));
         self.boxes.queues.insert(agent.clone(), queue);
-        self.refresh_box(&agent, window, cx);
+        self.refresh_box(agent, window, cx);
     }
 
     /// Shows what is new in the box, if it is to see.
@@ -196,13 +194,11 @@ impl Screens {
     /// Takes over which providers there are for agents in a folder.
     pub fn follow_providers(
         &mut self,
-        folder: &str,
+        folder: FolderKey,
         providers: Catalog,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(host) = self.host() else { return };
-        let folder = OnHost::new(host, Folder::new(folder));
         let labels = Arc::new(Provider::all(&providers));
         self.labels.insert(folder.clone(), labels);
         self.providers.insert(folder, providers);
@@ -228,7 +224,7 @@ impl Screens {
     /// What is staged for an agent, if the daemon can do that.
     fn switching(&self, agent: &AgentKey) -> Option<&Switching> {
         let own = self.boxes.switching.get(agent);
-        own.filter(|_| self.told.switches_providers)
+        own.filter(|_| self.hosts.told(agent.host()).switches_providers)
     }
 
     fn has_staged(&self, agent: &AgentKey) -> bool {
@@ -239,24 +235,26 @@ impl Screens {
 
     /// Asks for the options of a provider that is staged, if they are not known.
     fn follow_switching(&mut self, id: &AgentKey, window: &Window, cx: &Context<Self>) {
-        let agent = self.told.agent(id);
+        let agent = self.hosts.agent(id);
         let own = self.boxes.switching.get_mut(id);
         let (Some(agent), Some(own)) = (agent, own) else {
             return;
         };
         own.follow(&agent.said);
-        if !self.told.is_connected {
+        let told = self.hosts.told(id.host());
+        if !told.is_connected {
             own.disconnected();
         }
-        if !self.told.is_connected || !self.told.switches_providers {
+        if !told.is_connected || !told.switches_providers {
             return;
         }
         let folder = id.beside(Folder::new(&*agent.said.cwd));
         let providers = self.providers.get(&folder).map(|all| &**all);
-        let Some(setup) = own.question(&agent.said, providers) else {
+        let setup = own.question(&agent.said, providers);
+        let Some((setup, daemon)) = setup.zip(self.hosts.daemon(id.host())) else {
             return;
         };
-        let answer = self.daemon.options(setup.clone());
+        let answer = daemon.options(setup.clone());
         let id = id.clone();
         cx.spawn_in(window, async move |screens, cx| {
             // As in Paseo, there are no options if the daemon does not tell them.
@@ -277,19 +275,21 @@ impl Screens {
         let agent = &self.agent(id)?.said;
         let providers = self.providers_of(id);
         if let Some(staged) = self.switching(id).and_then(|own| own.staged(agent)) {
-            return Some(self.with_profiles(Controls::staged(staged, providers)));
+            let controls = Controls::staged(staged, providers);
+            return Some(self.with_profiles(id.host(), controls));
         }
-        let agent = self.told.directory.wanted.of(agent);
-        let can_switch = self.told.switches_providers;
-        Some(self.with_profiles(Controls::of(&agent, providers, can_switch)))
+        let told = self.hosts.told(id.host());
+        let agent = told.directory.wanted.of(agent);
+        let controls = Controls::of(&agent, providers, told.switches_providers);
+        Some(self.with_profiles(id.host(), controls))
     }
 
     fn box_feed(&self, id: &AgentKey, chat: &OpenChat) -> Feed {
-        let agent = self.agent(id);
+        let (told, agent) = (self.hosts.told(id.host()), self.agent(id));
         let rows = &chat.chat.rows;
         let queue = self.boxes.queues.get(id);
         let titles = Titles {
-            agents: &self.told.directory.agents,
+            agents: &told.directory.agents,
             providers: self.providers_of(id),
         };
         let queue = queue.map(|queue| present(queue, &in_chat(rows), &titles));
@@ -302,7 +302,7 @@ impl Screens {
         Feed {
             purpose: Purpose::Send,
             controls: self.controls(id),
-            is_connected: self.told.is_connected,
+            is_connected: told.is_connected,
             is_locked: false,
             is_blocked: self.rewinding.contains(id),
             is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
@@ -312,7 +312,7 @@ impl Screens {
                 is_working,
                 waits_for_permission: agent
                     .is_some_and(|agent| !agent.said.pending_permissions.is_empty()),
-                has_queue: self.told.has_queue,
+                has_queue: told.has_queue,
                 switches: self.has_staged(id),
             },
             context: Some(Held::of(usage)),
@@ -384,7 +384,9 @@ impl Screens {
     ) -> Entity<MessageBox> {
         let unsent = self.boxes.unsent.clone();
         let (text, items) = unsent.update(cx, |unsent, cx| unsent.look(host, whom, cx));
-        let album = self.album.clone();
+        // The box of a new workspace stays while the user goes from one daemon to another.
+        let host = Some(HostId(host.into())).filter(|host| !host.0.is_empty());
+        let album = self.album(host.or_else(|| self.host()).as_ref());
         let own = cx.new(|cx| {
             let draft = (&*text, items);
             MessageBox::new(whom.id(), feed, draft, album, window, cx)
@@ -456,6 +458,9 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some((daemon, id)) = self.hosts.daemon_of(agent) else {
+            return;
+        };
         match event {
             BoxEvent::Changed => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
@@ -468,7 +473,8 @@ impl Screens {
             BoxEvent::Focused => self.focus_chat(agent, window, cx),
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
-                    Self::choose_attachments(own, *wanted, window, cx);
+                    let host = Some(agent.host().clone());
+                    Self::choose_attachments(host, own, *wanted, window, cx);
                 }
             }
             BoxEvent::AttachPictures(paths) => {
@@ -491,7 +497,7 @@ impl Screens {
                 self.send(agent, draft, parts, *when, window, cx);
             }
             BoxEvent::Stop => {
-                let answer = self.daemon.stop(agent.id());
+                let answer = daemon.stop(id);
                 self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
                     if let Err(why) = result {
                         toast::show(Toast::error(why.to_string()), cx);
@@ -525,14 +531,14 @@ impl Screens {
                 let Some(folder) = self.folder_of(agent) else {
                     return;
                 };
-                let answer = self.daemon.retry_provider(folder.id(), provider);
+                let answer = daemon.retry_provider(folder.id(), provider);
                 self.answer(agent, answer, window, cx, |own, _, _, _, cx| {
                     // If it still fails, the list says why.
                     own.retried(cx);
                 });
             }
             BoxEvent::Edit(message) => {
-                let answer = self.daemon.withdraw(agent.id(), message, false);
+                let answer = daemon.withdraw(id, message, false);
                 self.answer(
                     agent,
                     answer,
@@ -550,7 +556,7 @@ impl Screens {
                 );
             }
             BoxEvent::Cancel(message) => {
-                let answer = self.daemon.withdraw(agent.id(), message, true);
+                let answer = daemon.withdraw(id, message, true);
                 self.answer(agent, answer, window, cx, |own, result, _, _, cx| {
                     taken_back(own, result, cx);
                 });
@@ -560,7 +566,7 @@ impl Screens {
                     SendBehavior::Interrupt => ActiveTurnBehavior::Interrupt,
                     SendBehavior::Steer | SendBehavior::Queue => ActiveTurnBehavior::Steer,
                 };
-                let answer = self.daemon.send_now(agent.id(), message, if_working);
+                let answer = daemon.send_now(id, message, if_working);
                 self.answer(
                     agent,
                     answer,
@@ -572,15 +578,15 @@ impl Screens {
                     },
                 );
             }
-            BoxEvent::RetryQueue => self.daemon.retry_queue(agent.id()),
+            BoxEvent::RetryQueue => daemon.retry_queue(id),
             BoxEvent::SearchFiles(query) => {
                 if let Some((own, folder)) = self.box_and_folder(agent) {
-                    self.search_files(own, folder, query, cx);
+                    self.search_files(own, &folder, query, cx);
                 }
             }
             BoxEvent::SearchReferences(text) => {
                 if let Some((own, folder)) = self.box_and_folder(agent) {
-                    self.search_references(own, folder, text, cx);
+                    self.search_references(own, &folder, text, cx);
                 }
             }
             BoxEvent::ListedReferences => self.follow_repositories(cx),
@@ -598,9 +604,8 @@ impl Screens {
         }
     }
 
-    fn box_and_folder(&self, agent: &AgentKey) -> Option<(&Entity<MessageBox>, &str)> {
-        let folder = &self.agent(agent)?.said.cwd;
-        Some((self.boxes.all.get(agent)?, folder))
+    fn box_and_folder(&self, agent: &AgentKey) -> Option<(&Entity<MessageBox>, FolderKey)> {
+        Some((self.boxes.all.get(agent)?, self.folder_of(agent)?))
     }
 
     fn pick_model(
@@ -611,12 +616,12 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(said) = self.told.agent(agent).map(|agent| &agent.said) else {
+        let Some(said) = self.hosts.agent(agent).map(|agent| &agent.said) else {
             return;
         };
         let folder = agent.beside(Folder::new(&*said.cwd));
         let providers = self.providers.get(&folder).map(|all| &**all);
-        let wanted = self.told.directory.wanted.of(said);
+        let wanted = self.hosts.told(agent.host()).directory.wanted.of(said);
         let own = self.boxes.switching.entry(agent.clone()).or_default();
         if let Some(choice) = own.pick(&wanted, providers, provider, model) {
             self.choose_and_keep(agent, choice, window, cx);
@@ -631,7 +636,10 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let answer = self.daemon.choose(agent.id(), choice);
+        let Some((daemon, id)) = self.hosts.daemon_of(agent) else {
+            return;
+        };
+        let answer = daemon.choose(id, choice);
         self.answer(agent, answer, window, cx, |_, result, _, _, cx| {
             let toast = match result {
                 Ok(Some(notice)) => toast_of(notice),
@@ -652,6 +660,9 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(daemon) = self.hosts.daemon(agent.host()).cloned() else {
+            return;
+        };
         let said = self.agent(agent).map(|agent| &agent.said);
         let staged = said.and_then(|said| self.switching(agent)?.next(said));
         let leaves = staged.is_some() && when != When::Later;
@@ -664,7 +675,7 @@ impl Screens {
             self.refresh_box(agent, window, cx);
         }
         draft.switch = staged.as_ref().map(|staged| staged.switch.clone());
-        let answer = self.daemon.send(agent.id(), draft, when);
+        let answer = daemon.send(agent.id(), draft, when);
         let agent = agent.clone();
         cx.spawn_in(window, async move |screens, cx| {
             let Delivery { result, switched } = answer.await;
@@ -816,7 +827,7 @@ impl Screens {
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
         let own = self.boxes.all.get(agent);
-        let has_outline = self.has_outline();
+        let has_outline = self.has_outline(agent.host());
         let sides = self.boxes.sides(agent);
         let (screens, id) = (cx.weak_entity(), agent.clone());
         // The next frame uses the width. This one is drawn already.

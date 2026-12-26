@@ -58,7 +58,10 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let (done, sheet) = (self.daemon.update_label(change), sheet.downgrade());
+        let Some(daemon) = self.daemon_here() else {
+            return;
+        };
+        let (done, sheet) = (daemon.update_label(change), sheet.downgrade());
         cx.spawn_in(window, async move |_, cx| {
             let end = done.await.map_or_else(failed, |()| End::Done);
             let _ = sheet.update_in(cx, |sheet, window, cx| sheet.settle(end, window, cx));
@@ -74,7 +77,10 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let (daemon, sheet, label) = (self.daemon.clone(), sheet.downgrade(), label.clone());
+        let Some(daemon) = self.daemon_here().cloned() else {
+            return;
+        };
+        let (sheet, label) = (sheet.downgrade(), label.clone());
         let counted = daemon.count_labelled(&label);
         cx.spawn_in(window, async move |_, cx| {
             let end = match counted.await {

@@ -54,7 +54,8 @@ impl Screens {
         let archived =
             (self.agent(agent)).and_then(|agent| agent.said.archived_at.iter().flatten().next());
         let is_archived = archived.is_some();
-        match Sync::of(&chat.status, self.told.is_connected, is_archived) {
+        let is_connected = self.hosts.told(agent.host()).is_connected;
+        match Sync::of(&chat.status, is_connected, is_archived) {
             // The rows of a new chat are only what happened since.
             Sync::Updating if !was_there(chat) => Sync::Current,
             sync => sync,
@@ -92,7 +93,7 @@ impl Screens {
         let theme = cx.theme();
         let base = theme.font_sizes.base;
         let sides = self.boxes.sides(agent);
-        let (daemon, agent) = (self.daemon.clone(), agent.clone());
+        let (daemon, agent) = (self.hosts.daemon(agent.host())?.clone(), agent.clone());
         let retry: Press = Box::new(move |_, _, _| daemon.retry(agent.id()));
         let label = if is_retrying { "Retrying…" } else { "Retry" };
         let button = waiting::button(names::UPDATE_AGAIN, label, window, cx);

@@ -33,6 +33,7 @@ impl App {
             "models": [model("small"), model("large")],
         }));
         let screens = self.screens.clone();
+        let folder = OnHost::new(self.host.clone(), FolderId::new(folder));
         self.driver.update(|window, cx| {
             let all = vec![provider].into();
             screens.update(cx, |own, cx| own.follow_providers(folder, all, window, cx));

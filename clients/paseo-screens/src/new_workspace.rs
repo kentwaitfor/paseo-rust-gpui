@@ -28,7 +28,7 @@ use paseo_workspaces::new_workspace::{
     Around, Base, Bases, Candidate, Candidates, Choice, Choosing, Isolation, Kind, Offer, Place,
     Setup, Target, Wish, folder_name, usual_base,
 };
-use paseo_workspaces::{DraftSetup, Folder, FolderKey, OnHost, ProjectKey};
+use paseo_workspaces::{DraftSetup, Folder, FolderKey, HostId, OnHost, ProjectKey};
 use paseo_workspaces_view::new_workspace::{
     BaseField, Daemon as Machine, Fields, FieldsEvent, FieldsView, Launches, Link, Way,
 };
@@ -149,7 +149,8 @@ const fn nothing_to_show() -> Fields {
 impl Screens {
     /// By the button, whose workspace is not for a certain project.
     pub(crate) fn new_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wish = self.workspace().map(|said| self.wish_beside(said));
+        let open = self.selected.as_ref().zip(self.workspace());
+        let wish = open.map(|(key, said)| self.wish_beside(&key.host, said));
         self.open_page(wish.unwrap_or_default(), window, cx);
     }
 
@@ -161,6 +162,7 @@ impl Screens {
     /// The first agent goes on from the chat of another one, and gets to know what was `said`.
     pub(crate) fn fork_to_workspace(
         &mut self,
+        host: &HostId,
         agent: &Agent,
         said: AgentAttachmentText,
         window: &mut Window,
@@ -176,28 +178,27 @@ impl Screens {
         });
         self.uncover_page(window, cx);
         let draft = origin.draft.clone();
-        self.show_new_page(origin, forked, self.wish_of(agent), window, cx);
+        self.show_new_page(origin, forked, self.wish_of(host, agent), window, cx);
         if let Some(own) = self.new_agents.box_of(&draft).cloned() {
             own.update(cx, |own, cx| own.add(vec![Item::Chat(said)], cx));
         }
     }
 
     /// The new workspace is where the agent is.
-    fn wish_of(&self, agent: &Agent) -> Wish {
+    fn wish_of(&self, host: &HostId, agent: &Agent) -> Wish {
         let project = match &agent.placement {
             Placement::Nowhere => {
                 return Wish {
                     project: None,
-                    no_project: self.told.adds_loose_workspaces,
+                    no_project: self.hosts.told(host).adds_loose_workspaces,
                 };
             }
             Placement::Unsaid => None,
             Placement::Project(project) => {
                 let id = Some(project.project_key.trim()).filter(|id| !id.is_empty());
-                let (host, source) = (self.told.host.as_deref(), source_of(agent));
-                let known = host.zip(id).zip(source);
-                known.map(|((host, id), source)| {
-                    Candidate::untold(host, id, &project.project_name, &source)
+                let known = id.zip(source_of(agent));
+                known.map(|(id, source)| {
+                    Candidate::untold(&host.0, id, &project.project_name, &source)
                 })
             }
         };
@@ -244,10 +245,9 @@ impl Screens {
         let (id, folder) = (&said.project_id, &said.project_root_path);
         let told = self.candidates().all.into_iter();
         let mut told = told.filter(|project| project.id == *id);
-        let untold = |host| Candidate::untold(host, id, &said.project_display_name, folder);
-        let project = told
-            .next()
-            .or_else(|| self.told.host.as_deref().map(untold));
+        let untold =
+            |host: HostId| Candidate::untold(&host.0, id, &said.project_display_name, folder);
+        let project = told.next().or_else(|| self.host().map(untold));
         let wish = Wish {
             project,
             no_project: false,
@@ -256,7 +256,7 @@ impl Screens {
     }
 
     /// One more like this one.
-    fn wish_beside(&self, said: &CreationSnapshotWorkspace) -> Wish {
+    fn wish_beside(&self, host: &HostId, said: &CreationSnapshotWorkspace) -> Wish {
         let Some(id) = &said.project_id else {
             return Wish {
                 no_project: true,
@@ -269,28 +269,15 @@ impl Screens {
         }
         let told = all.into_iter().find(|project| project.id == *id);
         Wish {
-            project: told.or_else(|| self.project_of(said)),
+            project: told.or_else(|| project_of(host, said)),
             no_project: false,
         }
     }
 
-    /// As its workspace tells of it, which can be gone from the list already.
-    fn project_of(&self, said: &CreationSnapshotWorkspace) -> Option<Candidate> {
-        let text = |text: &Option<String>| text.clone().unwrap_or_default();
-        let own_name = said.project_custom_name.clone().flatten();
-        let name = own_name.unwrap_or_else(|| text(&said.project_display_name));
-        Some(Candidate::untold(
-            self.told.host.as_deref()?,
-            said.project_id.as_deref()?,
-            &name,
-            &text(&said.project_root_path),
-        ))
-    }
-
     /// Remembers it for when the daemon does not have the open workspace any more.
     pub(crate) fn remember_project(&mut self) {
-        if let Some(said) = self.workspace() {
-            self.open_project = self.project_of(said);
+        if let Some((key, said)) = self.selected.as_ref().zip(self.workspace()) {
+            self.open_project = project_of(&key.host, said);
         }
     }
 
@@ -309,8 +296,8 @@ impl Screens {
     pub(crate) fn needs_page(&self) -> bool {
         self.selected.is_none()
             && self.page.is_none()
-            && self.told.host.is_some()
-            && self.told.directory.workspaces_progress == Progress::Ready
+            && self.told().host.is_some()
+            && self.told().directory.workspaces_progress == Progress::Ready
     }
 
     fn open_page(&mut self, wish: Wish, window: &mut Window, cx: &mut Context<Self>) {
@@ -368,29 +355,44 @@ impl Screens {
     }
 }
 
+/// As its workspace tells of it, which can be gone from the list already.
+fn project_of(host: &HostId, said: &CreationSnapshotWorkspace) -> Option<Candidate> {
+    let text = |text: &Option<String>| text.clone().unwrap_or_default();
+    let own_name = said.project_custom_name.clone().flatten();
+    let name = own_name.unwrap_or_else(|| text(&said.project_display_name));
+    Some(Candidate::untold(
+        &host.0,
+        said.project_id.as_deref()?,
+        &name,
+        &text(&said.project_root_path),
+    ))
+}
+
 /// What the page shows.
 impl Screens {
     pub(crate) fn candidates(&self) -> Candidates {
         let Some(id) = self.host() else {
             return Candidates::default();
         };
-        Candidates::of(&self.told_host(&id, &self.going(&id)))
+        let going = self.going(&id);
+        let host = self.told_host(&id, &going);
+        host.map_or_else(Candidates::default, |host| Candidates::of(&host))
     }
 
     fn offer<'a>(&self, projects: &'a Candidates) -> Offer<'a> {
         Offer {
             projects,
-            is_complete: self.told.directory.workspaces_progress == Progress::Ready,
-            has_no_project: self.told.adds_loose_workspaces,
+            is_complete: self.told().directory.workspaces_progress == Progress::Ready,
+            has_no_project: self.told().adds_loose_workspaces,
         }
     }
 
     /// The project of the workspace that was open last.
     fn last_project(&self) -> Option<String> {
-        let last = self.last.as_ref();
-        let last = last.filter(|key| Some(&*key.host.0) == self.told.host.as_deref())?;
-        let said = self.told.directory.workspaces.get(&last.id)?;
-        said.project_id.clone()
+        self.hosts
+            .workspace(self.last.as_ref()?)?
+            .project_id
+            .clone()
     }
 
     pub(crate) fn choice(&self, page: &Page) -> Choice {
@@ -410,8 +412,8 @@ impl Screens {
         };
         Around {
             worktrees,
-            makes_worktrees: is_git && self.told.adds_workspaces,
-            chooses_action: self.told.chooses_actions,
+            makes_worktrees: is_git && self.told().adds_workspaces,
+            chooses_action: self.told().chooses_actions,
         }
     }
 
@@ -423,7 +425,7 @@ impl Screens {
 
     /// Whether the workspace gets a new worktree. Old daemons can't do anything else.
     pub(crate) fn makes_worktree(&self, page: &Page, choice: &Choice) -> bool {
-        !self.told.adds_workspaces || self.chosen_place(page, choice) == Place::NewWorktree
+        !self.told().adds_workspaces || self.chosen_place(page, choice) == Place::NewWorktree
     }
 
     pub(crate) fn chosen_base(page: &Page) -> Option<Base> {
@@ -476,8 +478,8 @@ impl Screens {
         });
         Fields {
             projects,
-            has_no_project: self.told.adds_loose_workspaces,
-            host: self.told.host.clone().unwrap_or_default(),
+            has_no_project: self.told().adds_loose_workspaces,
+            host: self.told().host.clone().unwrap_or_default(),
             hosts: self.machine().into_iter().collect(),
             place: self.chosen_place(page, &choice),
             makes_worktrees: around.makes_worktrees,
@@ -503,14 +505,14 @@ impl Screens {
     }
 
     fn machine(&self) -> Option<Machine> {
-        let id = self.told.host.clone()?;
-        let machine = &self.told.machine;
+        let id = self.told().host.clone()?;
+        let machine = &self.told().machine;
         let label = Some(&machine.label).filter(|label| !label.is_empty());
         Some(Machine {
             label: label.unwrap_or(&id).clone().into(),
             id,
             icon: machine.icon.unwrap_or(Icon::Server),
-            link: if self.told.is_connected {
+            link: if self.told().is_connected {
                 Link::Online
             } else {
                 Link::Connecting
@@ -536,15 +538,17 @@ impl Screens {
         let folder = OnHost::new(host, Folder::new(&*project.folder));
         let (key, folder) = (&folder, &*project.folder);
         self.follow_git(page, key, cx);
-        if !self.told.is_connected {
+        let told = self.hosts.told(key.host());
+        let daemon = self.hosts.daemon(key.host());
+        let Some(daemon) = daemon.filter(|_| told.is_connected) else {
             page.branches.leave();
             page.changes.leave();
             page.worktrees.leave();
             return;
-        }
+        };
         let now = cx.background_executor().now();
-        if self.told.lists_worktrees && page.worktrees.want(key, "", now) {
-            let answer = self.daemon.list_worktrees(folder);
+        if told.lists_worktrees && page.worktrees.want(key, "", now) {
+            let answer = daemon.list_worktrees(folder);
             Self::ask(
                 page,
                 key,
@@ -559,7 +563,7 @@ impl Screens {
         if seeks.is_some() || self.makes_worktree(page, choice) {
             let text = seeks.clone().unwrap_or_default();
             if page.branches.want(key, &text, now) {
-                let answer = self.daemon.list_branches(folder, &text);
+                let answer = daemon.list_branches(folder, &text);
                 Self::ask(
                     page,
                     key,
@@ -573,7 +577,7 @@ impl Screens {
         }
         match seeks {
             Some(text) if page.changes.want(key, &text, now) => {
-                let answer = self.daemon.search_changes(folder, &text);
+                let answer = daemon.search_changes(folder, &text);
                 Self::ask(
                     page,
                     key,
@@ -619,6 +623,9 @@ impl Screens {
         if page.git.as_ref().is_some_and(|own| own.folder == *folder) {
             return;
         }
+        let Some((daemon, id)) = self.hosts.daemon_of(folder) else {
+            return;
+        };
         let (screens, window) = (cx.weak_entity(), self.window);
         let (draft, own) = (page.origin.draft.clone(), folder.clone());
         let hear = move |git, cx: &mut App| {
@@ -640,9 +647,7 @@ impl Screens {
         page.git = Some(Followed {
             folder: folder.clone(),
             git: None,
-            _follow: self
-                .daemon
-                .follow_git(folder.id().as_str(), Box::new(hear), cx),
+            _follow: daemon.follow_git(id.as_str(), Box::new(hear), cx),
         });
     }
 }
@@ -827,7 +832,7 @@ impl Screens {
             )
         };
         let whole = whole.named(names::NEW_WORKSPACE);
-        self.with_drops(&page.origin.draft, takes_files, whole, cx)
+        self.with_drops(&page.origin.draft, self.host(), takes_files, whole, cx)
             .into_any_element()
     }
 }

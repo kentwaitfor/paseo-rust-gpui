@@ -42,7 +42,7 @@ pub(crate) enum Standing {
 
 impl Screens {
     pub(crate) fn standing(&self, agent: &AgentKey) -> Standing {
-        let wanted = self.told.archiving(agent);
+        let wanted = self.hosts.archiving(agent);
         let own = self.agent(agent);
         let archived = own.and_then(|agent| agent.said.archived_at.iter().flatten().next());
         match (archived, wanted) {
@@ -59,11 +59,13 @@ impl Screens {
     }
 
     fn unarchive(&mut self, agent: &AgentKey, window: &Window, cx: &mut Context<Self>) {
-        if !self.told.is_connected || self.standing(agent) != Standing::Archived {
+        let is_connected = self.hosts.told(agent.host()).is_connected;
+        let daemon = self.hosts.daemon(agent.host()).filter(|_| is_connected);
+        let Some(daemon) = daemon.filter(|_| self.standing(agent) == Standing::Archived) else {
             return;
-        }
+        };
         self.failures.remove(agent);
-        let answer = self.daemon.archive(ArchiveWish {
+        let answer = daemon.archive(ArchiveWish {
             shows: false,
             ..ArchiveWish::new(agent.id().as_str(), Wanted::Active)
         });
@@ -134,7 +136,7 @@ impl Screens {
             }));
             let button = TextButton::new(names::UNARCHIVE, "Unarchive", Look::Second)
                 .icon_of(Icon::ArchiveRestore, icon::SM)
-                .disabled(!self.told.is_connected);
+                .disabled(!self.hosts.told(agent.host()).is_connected);
             row.child("This agent is archived")
                 .child(button.draw(sizing, window, cx).on_click(press))
         };

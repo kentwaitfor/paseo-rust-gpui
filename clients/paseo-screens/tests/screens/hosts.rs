@@ -14,11 +14,17 @@ fn told_by(host: &str) -> Told {
 }
 
 impl App {
-    /// The host takes the place of the one before, and the user opens its first workspace.
+    /// Adds a second host beside the one that is there.
+    fn add_second(&mut self) {
+        self.add_host(&HostId(SECOND.into()));
+    }
+
+    /// The user opens the first workspace of this host.
     fn turn_to(&mut self, host: &str) {
+        self.host = HostId(host.into());
         self.follow(told_by(host));
         self.driver.click(&list::row(&WorkspaceKey {
-            host: HostId(host.into()),
+            host: self.host.clone(),
             id: "one".into(),
         }));
     }
@@ -27,6 +33,7 @@ impl App {
 #[test]
 fn what_is_written_to_an_agent_stays_on_its_host() {
     let mut app = App::open_chat(Turn::default());
+    app.add_second();
     app.driver.type_text("To the first");
 
     app.turn_to(SECOND);
@@ -53,6 +60,7 @@ fn what_is_written_to_an_agent_stays_on_its_host() {
 #[test]
 fn messages_wait_for_the_agent_of_one_host() {
     let mut app = App::open_chat(Turn::default());
+    app.add_second();
     let waits = composer::QUEUE;
     app.queue("a", &["m"]);
     assert!(app.is_there(&waits));
@@ -65,6 +73,7 @@ fn messages_wait_for_the_agent_of_one_host() {
 #[test]
 fn a_host_hears_of_its_own_agents_only() {
     let mut app = App::open(WIDE);
+    app.add_second();
     app.turn_to(FIRST);
     app.driver.click(&row("two"));
     assert_eq!(
@@ -85,6 +94,7 @@ fn a_host_hears_of_its_own_agents_only() {
 #[test]
 fn a_terminal_that_ended_on_one_host_runs_on_the_other() {
     let mut app = App::open(WIDE);
+    app.add_second();
     app.turn_to(FIRST);
     app.list("one", &["t"]);
     app.driver.click(&terminal("t"));
@@ -104,6 +114,7 @@ fn a_terminal_that_ended_on_one_host_runs_on_the_other() {
 #[test]
 fn a_folder_has_the_providers_of_its_host() {
     let mut app = App::open_chat(Turn::default());
+    app.add_second();
     app.provide();
     let model = composer::MODEL;
     let offers = |app: &mut App| {
@@ -121,4 +132,56 @@ fn a_folder_has_the_providers_of_its_host() {
     assert!(!offers(&mut app));
     app.provide();
     assert!(offers(&mut app));
+}
+
+#[test]
+fn workspaces_of_two_hosts_stand_beside_each_other() {
+    let mut app = App::open(WIDE);
+    app.add_second();
+    let rows = |app: &mut App| {
+        [FIRST, SECOND].map(|host| {
+            app.is_there(&list::row(&WorkspaceKey {
+                host: HostId(host.into()),
+                id: "two".into(),
+            }))
+        })
+    };
+    app.turn_to(FIRST);
+    assert_eq!(rows(&mut app), [true, false], "the second has told nothing");
+    app.load("a", Status::Ready, true);
+    assert!(app.is_there(&composer::TEXT));
+
+    app.turn_to(SECOND);
+    assert_eq!(rows(&mut app), [true, true]);
+    assert!(!app.is_there(&composer::TEXT), "its chat is not loaded");
+    app.load("a", Status::Ready, true);
+    assert!(app.is_there(&composer::TEXT));
+}
+
+#[test]
+fn a_host_that_goes_away_leaves_the_workspace_of_another_alone() {
+    let mut app = App::open(WIDE);
+    app.add_second();
+    app.turn_to(SECOND);
+    app.turn_to(FIRST);
+    app.load("a", Status::Ready, true);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Hello");
+
+    // The second one has no workspaces any more, and then can't be reached.
+    app.host = HostId(SECOND.into());
+    let empty = Told {
+        directory: directory_with(vec![], &[]),
+        ..told_by(SECOND)
+    };
+    app.follow(empty.clone());
+    app.follow(Told {
+        is_connected: false,
+        ..empty
+    });
+    assert_eq!(app.written(), "Hello");
+    app.asked.take();
+    app.driver.press("enter");
+    let asked = app.asked.take();
+    assert!(asked.iter().any(|what| what.contains("Hello")), "{asked:?}");
 }

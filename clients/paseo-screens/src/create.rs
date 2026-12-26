@@ -49,7 +49,8 @@ impl Screens {
         let folder = self.folder_of_new(draft);
         self.keep_target(&Target::Chat, cx);
         let has_message = !text.is_empty() || !items.is_empty();
-        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
+        let host = self.host();
+        let known = known(&self.hosts, &self.providers, host.as_ref(), folder.as_ref());
         let Some(new) = self.new_agents.all.get(draft) else {
             return Ok(());
         };
@@ -73,7 +74,7 @@ impl Screens {
                 .agent(known, draft, "", path_of(folder.as_ref()), prompt)
         });
         let source = self.source()?;
-        let host = self.host().filter(|_| self.told.is_connected);
+        let host = self.host().filter(|_| self.told().is_connected);
         let host = host.ok_or("Host is not connected")?;
         let order = Order {
             origin,
@@ -93,7 +94,7 @@ impl Screens {
             Choice::Project(project) => project,
             Choice::Gone(_) => return Err("Choose a host for this project".into()),
             Choice::NoProject => return Ok(loose_source()),
-            Choice::Nothing if self.told.adds_loose_workspaces => {
+            Choice::Nothing if self.told().adds_loose_workspaces => {
                 return Err("Choose a project".into());
             }
             Choice::Nothing => {
@@ -125,6 +126,9 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(daemon) = self.hosts.daemon(&order.host).cloned() else {
+            return;
+        };
         let new = NewWorkspace {
             draft: order.origin.draft.clone(),
             source,
@@ -147,7 +151,7 @@ impl Screens {
                 })
             });
         };
-        let answer = self.daemon.make_workspace(new, Box::new(ready), cx);
+        let answer = daemon.make_workspace(new, Box::new(ready), cx);
         cx.spawn_in(window, async move |screens, cx| {
             let result = answer.await.map_err(|why| why.to_string());
             // The app may be closing.

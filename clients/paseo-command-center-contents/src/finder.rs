@@ -76,6 +76,16 @@ pub enum Ask {
     Files(HostId, DirectorySuggestionsRequest, FilesTicket),
 }
 
+impl Ask {
+    /// The one that has to answer.
+    pub fn host(&self) -> &HostId {
+        match self {
+            Self::Workspaces(host, ..) | Self::History(host, ..) | Self::Files(host, ..) => host,
+            Self::Agents(place, ..) => &place.host,
+        }
+    }
+}
+
 /// The answer to an [`Ask`], with what came along.
 #[derive(Debug)]
 pub enum Answer {
