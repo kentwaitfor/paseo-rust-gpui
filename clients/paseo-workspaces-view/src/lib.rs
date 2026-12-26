@@ -40,7 +40,7 @@ mod tabs;
 mod track;
 mod view;
 
-pub use adding::{AddProject, AddProjectEvent, Asks};
+pub use adding::{AddProject, AddProjectEvent, Asks, Home};
 pub use ago::{ago, until};
 pub use archived::{Archived, ArchivedAgent, ArchivedEvent, MOST_ARCHIVED};
 pub use callout::{Callout, callout, subtitle};

@@ -13,38 +13,38 @@ use paseo_ui::pointer::sizing;
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 
 /// In a narrow window.
-pub(super) const HEIGHT: Pixels = px(56.);
+pub(crate) const HEIGHT: Pixels = px(56.);
 /// Of a field in a row.
 const MOST: Pixels = px(240.);
 const PALE: f32 = 0.6;
 
 /// How high the row of them is, where there is room for one.
-pub(super) fn row_height(window: &Window, cx: &App) -> Pixels {
+pub(crate) fn row_height(window: &Window, cx: &App) -> Pixels {
     match sizing(window, cx) {
         Sizing::Pointer => px(28.),
         Sizing::Touch => px(32.),
     }
 }
 
-pub(super) struct Field {
-    pub(super) name: Name,
+pub(crate) struct Field {
+    pub(crate) name: Name,
     /// Only a narrow window shows it.
-    pub(super) label: &'static str,
+    pub(crate) label: &'static str,
     /// What a screen reader says in place of the label.
-    pub(super) spoken: Option<&'static str>,
-    pub(super) hint: Tooltip,
-    pub(super) icon: AnyElement,
+    pub(crate) spoken: Option<&'static str>,
+    pub(crate) hint: Tooltip,
+    pub(crate) icon: AnyElement,
     /// A word before the value, for where the label can't be seen.
-    pub(super) before: Option<&'static str>,
-    pub(super) value: SharedString,
+    pub(crate) before: Option<&'static str>,
+    pub(crate) value: SharedString,
     /// What tells more of it.
-    pub(super) after: Option<SharedString>,
-    pub(super) is_disabled: bool,
+    pub(crate) after: Option<SharedString>,
+    pub(crate) is_disabled: bool,
 }
 
 impl Field {
     /// `group` is for an icon that changes together with it.
-    pub(super) fn draw(
+    pub(crate) fn draw(
         self,
         group: SharedString,
         is_compact: bool,

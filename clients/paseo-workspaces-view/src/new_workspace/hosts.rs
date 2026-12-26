@@ -34,14 +34,14 @@ pub struct Daemon {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Pick {
+pub(crate) enum Pick {
     Host(String),
     Add,
 }
 
 /// The machine, with how the connection to it is in the corner. The field with the name `group` is
 /// behind it.
-pub(super) fn mark(
+pub(crate) fn mark(
     host: &Daemon,
     group: SharedString,
     is_compact: bool,
@@ -79,7 +79,7 @@ fn lead() -> Div {
 }
 
 /// One of the list. `hosts` are all of them.
-pub(super) fn draw(
+pub(crate) fn draw(
     choice: &Choice<Pick>,
     look: Look,
     hosts: &[Daemon],

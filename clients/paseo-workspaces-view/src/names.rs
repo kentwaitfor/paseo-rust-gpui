@@ -487,6 +487,9 @@ pub const ADDING_LOCATIONS: Name = Name::new("add-project-flow-locations");
 pub const ADDING_PROBLEM: Name = Name::new("add-project-flow-error");
 pub const ADDING_SUBMIT: Name = Name::new("add-project-flow-submit");
 pub const ADDING_ADD_HOST: Name = Name::new("add-project-flow-add-host");
+pub const ADDING_HOST: Name = Name::new("add-project-flow-host-trigger");
+/// The original has no name for it.
+pub const ADDING_HOSTS: Name = Name::new("add-project-flow-hosts");
 
 pub const IMPORTING: Name = Name::new("import-session-sheet");
 pub const IMPORTING_SCOPE: Name = Name::new("import-session-scope");
@@ -535,6 +538,10 @@ pub fn adding_field_frame() -> Name {
 /// A folder that is there.
 pub fn adding_folder(path: &str) -> Name {
     Name::of("add-project-flow-folder", encoded(path))
+}
+
+pub fn adding_host(id: &str) -> Name {
+    Name::of("add-project-flow-host", id)
 }
 
 pub fn adding_repository(id: &str) -> Name {

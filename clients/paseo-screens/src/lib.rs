@@ -44,6 +44,7 @@ mod new_agent;
 mod new_tabs;
 mod new_workspace;
 mod offers;
+mod page_host;
 mod paned;
 mod parts;
 mod profile_sheet;

@@ -31,7 +31,7 @@ use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
 use paseo_workspaces::importing::Goal;
-use paseo_workspaces::new_workspace::Candidate;
+use paseo_workspaces::new_workspace::{Candidate, HostChoice};
 use paseo_workspaces::subagents::Parent;
 use paseo_workspaces::{
     AgentKey, Arrangement, ClosedTabs, FailedSetups, FileSpot, FolderKey, Heading, Host, HostId,
@@ -109,6 +109,8 @@ pub struct Screens {
     pub(crate) selected: Option<WorkspaceKey>,
     /// The one that was open last, also after that.
     pub(crate) last: Option<WorkspaceKey>,
+    /// For the page for a new workspace, while that is open.
+    pub(crate) page_host: HostChoice,
     /// The project of the open one, for when the daemon does not have it any more.
     pub(crate) open_project: Option<Candidate>,
     /// The daemon made it a moment ago, and may not have told of it with all others yet.
@@ -280,6 +282,7 @@ impl Screens {
                 arranged,
                 selected: None,
                 last: None,
+                page_host: HostChoice::default(),
                 open_project: None,
                 awaited: None,
                 away: None,

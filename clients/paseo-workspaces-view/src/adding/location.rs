@@ -11,6 +11,7 @@ use paseo_ui::picker::{Choice, Finds, Opens, Picker, PickerEvent, Searched};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 use paseo_workspaces::adding::{Page, Search, locations, short};
 
+use super::host::known;
 use super::{AddProject, AddProjectEvent, Asks};
 use crate::names;
 
@@ -114,7 +115,8 @@ impl AddProject {
         let (found, is_pending, problem) = findings.map_or((&[][..], false, None), |findings| {
             (findings.found, findings.is_pending, findings.problem)
         });
-        let folders = locations(&chosen, &self.projects, found, typed);
+        let projects = known(&self.homes, self.adding.target()).projects;
+        let folders = locations(&chosen, projects, found, typed);
         let waits = is_pending && !folders.first().is_some_and(|folder| folder.is_typed);
         let nothing: SharedString = match problem {
             Some(problem) => problem.to_owned().into(),

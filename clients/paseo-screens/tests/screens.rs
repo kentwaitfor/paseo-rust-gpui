@@ -81,6 +81,8 @@ mod center;
 mod center_entries;
 #[path = "screens/changing.rs"]
 mod changing;
+#[path = "screens/choosing_host.rs"]
+mod choosing_host;
 #[path = "screens/commands.rs"]
 mod commands;
 #[path = "screens/comments.rs"]
