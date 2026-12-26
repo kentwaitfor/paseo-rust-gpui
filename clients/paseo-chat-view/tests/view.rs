@@ -653,6 +653,99 @@ fn an_open_call_stays_open_when_it_becomes_a_group() {
     assert!(chat.has(&names::details(&call)));
 }
 
+/// Pictures come one after another, so what moves has time for it.
+fn arrive(chat: &mut Chat) {
+    for _ in 0..60 {
+        chat.driver.wait(FRAME);
+    }
+}
+
+#[test]
+fn a_phone_shows_calls_in_sheets() {
+    let first = shell(19, 9, "ls", "a");
+    let calls = [first.clone(), shell(20, 9, "pwd", "b")];
+    let mut chat = Chat::open(PHONE, running(calls.clone()));
+    let group = row_name(names::group, 19);
+    let line = chat.place(&names::toggle(&group));
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    assert_eq!(chat.place(&names::toggle(&group)), line, "it stays closed");
+    // Paseo's sheet covers 60 % of the window at first.
+    assert_eq!(chat.place(&names::GROUP_SHEET).top(), px(280.));
+    let inner = row_name(names::call, 20);
+    let place = chat.place(&inner);
+    assert_eq!((place.left(), place.size.width), (px(0.), px(390.)));
+    let between = place.top() - chat.place(&row_name(names::call, 19)).top();
+    assert_eq!(between, px(36.));
+
+    chat.driver.click(&names::toggle(&inner));
+    arrive(&mut chat);
+    assert_eq!(chat.place(&names::CALL_SHEET).top(), px(280.));
+    assert!(chat.has(&names::details(&names::CALL_SHEET)));
+    assert!(!chat.has(&names::details(&inner)), "nothing opens in it");
+    chat.driver.click(&names::CALL_SHEET_CLOSE);
+    arrive(&mut chat);
+    assert!(!chat.has(&names::CALL_SHEET));
+    assert!(chat.has(&names::GROUP_SHEET), "the group is still there");
+    chat.driver.press("escape");
+    arrive(&mut chat);
+    assert!(!chat.has(&names::GROUP_SHEET));
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    assert!(chat.has(&names::GROUP_SHEET), "it opens again");
+}
+
+#[test]
+fn a_call_in_a_sheet_stays_as_it_was() {
+    let mut chat = Chat::open(PHONE, running([shell(19, 9, "ls", "a")]));
+    let own = row_name(names::call, 19);
+    chat.driver.click(&names::toggle(&own));
+    arrive(&mut chat);
+    let details = names::details(&names::CALL_SHEET);
+    let before = chat.place(&details);
+    // More comes, and then the turn folds.
+    let output = "A line of the output.\n".repeat(30);
+    chat.show(running([shell(19, 9, "ls", &output)]));
+    assert_eq!(chat.place(&details), before);
+    chat.show(feed(turns(1..9)));
+    assert_eq!(chat.place(&details), before);
+}
+
+#[test]
+fn the_sheet_of_a_group_goes_to_its_last_call() {
+    let calls = |count: i64| (0..count).map(|at| shell(19 + at, 9, "ls", "a"));
+    let mut chat = Chat::open(PHONE, running(calls(20)));
+    let group = row_name(names::group, 19);
+    chat.driver.click(&names::toggle(&group));
+    arrive(&mut chat);
+    let end = chat.place(&names::GROUP_SHEET).bottom();
+    assert_eq!(end, px(700.));
+    let below = |chat: &mut Chat, at| end - chat.place(&row_name(names::call, at)).bottom();
+    assert_eq!(below(&mut chat, 38), px(24.));
+    chat.show(running(calls(21)));
+    arrive(&mut chat);
+    assert_eq!(below(&mut chat, 39), px(24.));
+}
+
+#[test]
+fn a_group_is_a_sheet_only_while_the_window_is_narrow() {
+    let calls = [shell(19, 9, "ls", "a"), shell(20, 9, "pwd", "b")];
+    let mut chat = Chat::open(PHONE, running(calls));
+    chat.driver
+        .click(&names::toggle(&row_name(names::group, 19)));
+    arrive(&mut chat);
+    chat.driver.resize(DESKTOP);
+    arrive(&mut chat);
+    assert!(!chat.has(&names::GROUP_SHEET));
+    assert!(
+        chat.has(&row_name(names::call, 20)),
+        "it is open in the chat"
+    );
+    chat.driver.resize(PHONE);
+    arrive(&mut chat);
+    assert!(chat.has(&names::GROUP_SHEET));
+}
+
 fn done(calls: [Row; 2]) -> Feed {
     let mut rows = turns(1..2);
     rows.push(prompt(4, 2, "Do it."));
