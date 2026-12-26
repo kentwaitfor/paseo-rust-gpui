@@ -62,7 +62,9 @@ const explorerPaneId = () => selectExplorerSidebarPaneId(own(), workspaceKey);
 const layout = () => own().layoutByWorkspace[workspaceKey];
 const panes = () => layouts.collectAllPanes(layout().root).filter((pane) => pane.id !== explorerPaneId());
 const docked = () => layouts.findPaneById(layout().root, explorerPaneId());
-const tabs = () => [...panes(), docked()].flatMap((pane) => pane.tabs);
+/** The original loses the last pane or the explorer in some moves. */
+const hosts = () => [...panes(), docked()].filter((pane) => pane !== null);
+const tabs = () => hosts().flatMap((pane) => pane.tabs);
 
 /** New tabs have random IDs, so they get numbers in the order in which they come. */
 const news = new Map();
@@ -84,11 +86,12 @@ const seen = () => {
   const row = (pane) => ({ tabs: pane.tabs.map(nameOf), selected: nameOfId(pane.focusedTabId) });
   const isThere = (id) => tabs().some((tab) => tab.tabId === id);
   const parents = Object.entries(layout().parentTabIdByTabId ?? {}).filter((pair) => pair.every(isThere));
+  const focused = panes().findIndex((pane) => pane.id === layout().focusedPaneId);
   return {
     panes: panes().map(row),
-    focused: panes().findIndex((pane) => pane.id === layout().focusedPaneId),
-    explorer: row(docked()),
-    isOpen: docked().hidden !== true,
+    focused: focused < 0 ? null : focused,
+    explorer: docked() && row(docked()),
+    isOpen: docked() !== null && docked().hidden !== true,
     parents: Object.fromEntries(parents.map(([child, parent]) => [nameOfId(child), nameOfId(parent)])),
   };
 };
@@ -107,7 +110,7 @@ function step() {
     ...["go", "go", "goFrom", "goIn", "new", "view", "request", "found", "toggle", "terminals", "takeOver"],
     ...["select", "select", "close", "close", "close", "reopen", "closePane", "move", "move", "move", "drop", "drop", "splitWith", "split"],
   ]);
-  const all = [...panes(), docked()];
+  const all = hosts();
   const at = Math.floor(random() * (random() < 0.5 ? all.length : 1) + (random() < 0.4 ? all.length - 1 : 0)) % all.length;
   const pane = all[at];
   const target = some();
@@ -145,7 +148,7 @@ function step() {
       return { kind, place };
     }
     case "toggle":
-      if (docked().hidden) own().showExplorerSidebar(workspaceKey);
+      if (docked() === null || docked().hidden) own().showExplorerSidebar(workspaceKey);
       else own().hideExplorerSidebar(workspaceKey);
       return { kind };
     case "terminals": {
@@ -163,8 +166,10 @@ function step() {
       own().focusTab(workspaceKey, tabId);
       break;
     case "takeOver": {
+      // Only what the user picks takes over a tab.
+      if (tab.target.kind !== "new_tab") return null;
       const isThere = tabs().some((other) => nameOf(other) === nameOf({ target }));
-      const dock = docked().tabIds.includes(tabId) ? "explorer" : "main";
+      const dock = docked()?.tabIds.includes(tabId) ? "explorer" : "main";
       if (isThere || !supportsHost(target.kind, dock)) return null;
       own().replaceTab(workspaceKey, tabId, target);
       return { kind, target: done.target, by: target };
@@ -192,7 +197,7 @@ function step() {
       return { kind, target };
     }
     case "closePane":
-      if (at !== all.length - 1) return null;
+      if (pane.id !== explorerPaneId()) return null;
       own().closePane(workspaceKey, pane.id);
       return { kind, pane: at };
     case "move":
@@ -221,7 +226,7 @@ function step() {
   return done;
 }
 
-stories: for (let count = Number(values.stories); count > 0; count--) {
+for (let count = Number(values.stories); count > 0; count--) {
   useWorkspaceLayoutStore.setState({
     layoutByWorkspace: { [workspaceKey]: layouts.createWorkspaceLayoutWithExplorerSidebar() },
     explorerSidebarPaneIdByWorkspace: {},
@@ -233,17 +238,8 @@ stories: for (let count = Number(values.stories); count > 0; count--) {
   closed.clear();
   const begin = seen();
   const steps = [];
-  const terminalsBeside = () => docked().tabs.filter((tab) => tab.target.kind === "terminal").length;
   for (let left = 4 + Math.floor(random() * 24); left > 0; left--) {
-    const before = terminalsBeside();
     const done = step();
-    // The original can lose its last pane to the explorer, and shows nothing there until the next start. The port
-    // keeps one, so such a story is left out.
-    // It also loses the explorer that way. The next one starts with a new tab, which the port has there at once.
-    if (panes().length === 0 || !docked()) continue stories;
-    // If the last tab of the last pane closes by itself and was opened from the explorer, terminals that come at the
-    // same moment go there. In the port they come to the panes as always.
-    if (done?.kind === "terminals" && terminalsBeside() > before) continue stories;
     if (done) steps.push({ ...done, seen: seen() });
   }
   const kept = JSON.parse(JSON.stringify(globalThis.kept.partialize(own())));

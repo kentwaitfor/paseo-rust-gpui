@@ -89,7 +89,7 @@ pub use on_host::{
     AgentId, AgentKey, Folder, FolderKey, OnHost, ParentKey, SubagentOnHost, TabKey, TerminalId,
     TerminalKey,
 };
-pub use paned_tabs::{PanedTabs, TabPlace};
+pub use paned_tabs::{Lost, PanedTabs, TabPlace};
 pub use panes::{Direction, Group as PaneGroup, GroupId, Node, PaneId, Panes, Part, Side, moved};
 pub use project::{Host, Placed, Told, pictured, placed};
 pub use recent::{RECENT, Recent};

@@ -186,7 +186,7 @@ impl Node {
 
     /// Without this pane, and without the groups that they leave with a single part. `None` if
     /// nothing is left.
-    fn without(&self, pane: &PaneId) -> Option<Self> {
+    pub(crate) fn without(&self, pane: &PaneId) -> Option<Self> {
         match self {
             Self::Pane(own) => (own != pane).then(|| self.clone()),
             Self::Group(_) if !self.panes().contains(&pane) => Some(self.clone()),
@@ -480,6 +480,22 @@ impl Panes {
         if let Some(first) = main.or(open.first()).map(|pane| (*pane).clone()) {
             self.focused = first;
         }
+    }
+
+    /// Puts the docked pane at the right of the one with the focus, if there is a place for it. Gives
+    /// back its name, which is a new one then. As in the original, the user is in the first pane after
+    /// it.
+    pub(crate) fn dock_again(&mut self) -> Option<PaneId> {
+        let (number, new, around) = self.new_names();
+        let mut root = self.root.without(self.docked.as_ref()?)?;
+        root.put_beside(&self.focused, Side::Right, &new, &around);
+        if root.depth() <= DEEPEST {
+            self.root = root;
+            self.named = number;
+            self.docked = Some(new);
+        }
+        self.focus_first();
+        self.docked.clone()
     }
 
     /// Puts a new pane beside another one and gives it the focus. `None` if there is no such pane,

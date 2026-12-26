@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{List, Terminal};
 use paseo_workspaces::{
-    HostId, Insertion, Layouts, OpensRequest, PaneId, Side, Subject, TabDrop, TabPlace, Tabs,
+    HostId, Insertion, Layouts, Lost, OpensRequest, PaneId, Side, Subject, TabDrop, TabPlace, Tabs,
     WorkspaceKey,
 };
 use serde::Deserialize;
@@ -143,8 +143,9 @@ impl From<Place> for OpensRequest {
 #[serde(rename_all = "camelCase")]
 struct Seen {
     panes: Vec<SeenPane>,
-    focused: usize,
-    explorer: SeenPane,
+    focused: Option<usize>,
+    /// `None` if the original lost it.
+    explorer: Option<SeenPane>,
     is_open: bool,
     parents: BTreeMap<String, String>,
 }
@@ -201,11 +202,15 @@ impl News {
             selected: paned.selected_in(&pane).map(|tab| self.name(tab)),
         };
         let mut panes: Vec<_> = panes(tabs).into_iter().map(pane).collect();
+        let explorer = match paned.lost() {
+            Some(Lost::Explorer) => None,
+            _ => panes.pop(),
+        };
         let parents = (paned.all()).filter_map(|own| Some((own, paned.parent_of(own)?)));
         Seen {
-            explorer: panes.pop().unwrap(),
+            explorer,
             panes,
-            focused: focused.unwrap(),
+            focused: focused.filter(|_| paned.lost() != Some(Lost::Panes)),
             is_open: tabs.explorer().is_open,
             parents: parents
                 .map(|(own, parent)| (self.name(own), self.name(parent)))
@@ -216,8 +221,11 @@ impl News {
 
 fn panes(tabs: &Tabs) -> Vec<PaneId> {
     let panes = tabs.paned().panes();
+    let lost = tabs.paned().lost();
     let open = panes.open().into_iter();
-    open.chain(panes.docked()).cloned().collect()
+    let open = open.filter(|_| lost != Some(Lost::Panes));
+    let docked = panes.docked().filter(|_| lost != Some(Lost::Explorer));
+    open.chain(docked).cloned().collect()
 }
 
 fn key() -> WorkspaceKey {
@@ -321,33 +329,4 @@ fn tabs_are_in_the_explorer_as_in_the_original() {
         let seen = News::default().seen(&again);
         assert_eq!(seen, story.restored, "story {at}, kept");
     }
-}
-
-#[test]
-fn the_only_pane_stays_without_its_last_tab() {
-    let mut tabs = Tabs::new(key());
-    tabs.go_to_request(OpensRequest::Main);
-    tabs.open_explorer(true);
-    tabs.go_to_in_explorer(&Subject::PULL_REQUEST);
-    let docked = tabs.paned().panes().docked();
-    assert_eq!(tabs.paned().pane_of(&Subject::PULL_REQUEST), docked);
-    assert!(matches!(tabs.selected(), Some(Subject::New(_))));
-}
-
-#[test]
-fn the_explorer_closes_when_it_gives_its_last_tab_away() {
-    let mut tabs = Tabs::new(key());
-    tabs.open_explorer(true);
-    let docked = tabs.paned().panes().docked().cloned().unwrap();
-    let [main] = &panes(&tabs)[..1] else {
-        unreachable!("there is always a pane");
-    };
-    let terminal = Subject::Terminal("x".into());
-    tabs.go_to_in(&docked, &terminal);
-    tabs.close(&[Subject::FILES, Subject::CHANGES_TREE]);
-    assert!(tabs.explorer().is_open);
-    tabs.go_to_in(main, &terminal);
-    assert_eq!(tabs.paned().pane_of(&terminal), Some(main));
-    assert!(!tabs.explorer().is_open);
-    assert!(matches!(tabs.paned().row(&docked), [Subject::New(_)]));
 }

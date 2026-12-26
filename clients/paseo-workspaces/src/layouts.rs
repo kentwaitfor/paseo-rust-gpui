@@ -10,8 +10,8 @@ use serde_json::{Map, Value, json};
 use crate::draft_setup::DraftSetup;
 use crate::explorer::{Explorer, ExplorerView};
 use crate::key::WorkspaceKey;
-use crate::paned_tabs::PanedTabs;
-use crate::panes::{PaneId, Panes};
+use crate::paned_tabs::{Lost, PanedTabs};
+use crate::panes::{Node, PaneId, Panes};
 use crate::tabs::{ChangesTab, FileSpot, Lines, Subject, Tabs, WantedFile};
 use crate::tree;
 
@@ -76,6 +76,8 @@ impl Layouts {
         let mut layout = self.of(LAYOUTS, &id).clone();
         if had.is_none() && !layout["root"].is_null() {
             layout["root"] = beside(layout["root"].take(), new_explorer(0));
+            // As in the original, the first pane has the focus then.
+            layout["focusedPaneId"] = Value::Null;
         }
         let docked = match &had {
             Some(pane) => text_of(&pane["id"]),
@@ -182,7 +184,16 @@ impl Layouts {
         let (paned, panes) = (tabs.paned(), tabs.paned().panes());
         let had = self.explorer_pane(&id).unwrap_or_default();
         let explorer = paned.explorer();
-        let root = tree::write(panes.root(), &|pane| {
+        let docked = panes.docked();
+        let left = docked.and_then(|docked| match paned.lost()? {
+            Lost::Panes => Some(Node::Pane(docked.clone())),
+            Lost::Explorer => panes.root().without(docked),
+        });
+        let focused = match paned.lost() {
+            Some(Lost::Panes) => Value::Null,
+            _ => panes.focused().0.clone().into(),
+        };
+        let root = tree::write(left.as_ref().unwrap_or(panes.root()), &|pane| {
             let row = paned.row(pane).iter().filter(|own| own.lasts());
             let mut row: Vec<_> = row.map(kept).collect();
             let is_docked = Some(pane) == panes.docked();
@@ -209,7 +220,7 @@ impl Layouts {
         }
         let had_request = explorer.had_request.then_some(Value::Bool(true));
         self.set(HAD_REQUEST, &id, had_request);
-        let mut layout = json!({ "root": root, "focusedPaneId": panes.focused().0 });
+        let mut layout = json!({ "root": root, "focusedPaneId": focused });
         let parents = paned.lasting_parents();
         let parents = parents.map(|(child, parent)| (tab_id(child), tab_id(parent).into()));
         let parents: Map<_, _> = parents.collect();
@@ -219,6 +230,12 @@ impl Layouts {
         self.set(LAYOUTS, &id, Some(layout));
         let sizes = tree::sizes(panes);
         self.set(SIZES, &id, sizes);
+        let docked = panes.docked().filter(|docked| docked.0 != EXPLORER);
+        self.set(
+            EXPLORERS[0],
+            &id,
+            docked.map(|docked| docked.0.clone().into()),
+        );
         let side = paned.side().map(|side| side.0.clone().into());
         self.set(SIDES, &id, side);
         let asked: Vec<_> = tabs.asked().cloned().collect();

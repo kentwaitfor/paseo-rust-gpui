@@ -347,10 +347,11 @@ fn a_layout_without_a_place_for_the_files_gets_one() {
     };
     let mut layouts = read();
     let mut tabs = layouts.tabs(&key());
-    assert_eq!(tabs.selected(), Some(&Subject::Agent("b".into())));
+    // The original puts the new pane there, and then the first one has the focus.
+    assert_eq!(tabs.selected(), Some(&Subject::Agent("a".into())));
     tabs.go_to(Subject::Setup("here".into()));
     assert!(layouts.keep(&tabs, 0));
-    let kept = ["agent_a", "agent_b", "setup_here"].map(String::from);
+    let kept = ["agent_a", "setup_here", "agent_b"].map(String::from);
     assert_eq!(all(&layouts), (kept.to_vec(), 2));
     // Once more, now that it has one.
     tabs.go_to(Subject::Agent("c".into()));
@@ -362,7 +363,7 @@ fn a_layout_without_a_place_for_the_files_gets_one() {
     assert!(!tabs.explorer().is_open);
     tabs.open_explorer(true);
     assert!(layouts.keep(&tabs, 0));
-    assert_eq!(all(&layouts), (kept[..2].to_vec(), 2));
+    assert_eq!(all(&layouts), (vec![kept[0].clone(), kept[2].clone()], 2));
     let again = Layouts::read(Some(&layouts.text())).tabs(&key());
     assert_eq!(again.explorer(), tabs.explorer());
     assert_eq!(beside(&again), beside(&tabs));

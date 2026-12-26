@@ -124,6 +124,17 @@ pub struct TabPlace {
     at: usize,
 }
 
+/// What the original takes out of a workspace by mistake when a tab moves and leaves nothing behind.
+/// It is still here with a new tab, but nothing can use it before it comes back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// The only pane gave its last tab to the explorer. Until the next start, or until the user opens
+    /// something at the side, all tabs go to the explorer.
+    Panes,
+    /// It gave its last tab away. It comes back when the user opens it.
+    Explorer,
+}
+
 /// The panes of a workspace with their tabs. No tab is there twice.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PanedTabs {
@@ -139,6 +150,10 @@ pub struct PanedTabs {
     explorer: Explorer,
     /// The user went to a tab of the explorer and has to see it.
     goes_to_explorer: bool,
+    lost: Option<Lost>,
+    /// While tabs close and open by themselves, the last tab of a pane led back to the explorer.
+    /// What comes then goes there too.
+    leads_to_explorer: bool,
 }
 
 impl Default for PanedTabs {
@@ -170,6 +185,8 @@ impl PanedTabs {
             side: None,
             explorer,
             goes_to_explorer: false,
+            lost: None,
+            leads_to_explorer: false,
         };
         let ids: Vec<_> = tabs.panes.root().panes().into_iter().cloned().collect();
         for id in ids {
@@ -207,6 +224,7 @@ impl PanedTabs {
             lasting(self, pane) == lasting(other, pane) && self.kept_in(pane) == other.kept_in(pane)
         };
         self.panes == other.panes
+            && self.lost == other.lost
             && self.side() == other.side()
             && self.explorer == other.explorer
             && self.lasting_parents().eq(other.lasting_parents())
@@ -225,6 +243,10 @@ impl PanedTabs {
     pub(crate) fn lasting_parents(&self) -> impl Iterator<Item = (&Subject, &Subject)> {
         let parents = self.parents.iter();
         parents.filter(|(child, parent)| child.lasts() && parent.lasts())
+    }
+
+    pub const fn lost(&self) -> Option<Lost> {
+        self.lost
     }
 
     pub const fn panes(&self) -> &Panes {
@@ -276,21 +298,29 @@ impl PanedTabs {
 
     /// Whether tabs can go there.
     fn has_pane(&self, pane: &PaneId) -> bool {
-        self.rows.contains_key(pane)
+        let lost = match self.dock_of(pane) {
+            Dock::Main => Lost::Panes,
+            Dock::Explorer => Lost::Explorer,
+        };
+        self.rows.contains_key(pane) && self.lost != Some(lost)
     }
 
     /// Where a tab goes that is meant for this pane. If it can't be there, that is the first pane in
     /// which it can be, and then the explorer although that is closed.
-    fn place_for(&self, subject: &Subject, pane: &PaneId) -> PaneId {
+    fn place_for(&self, subject: &Subject, pane: &PaneId) -> Option<PaneId> {
         let fits = |pane: &PaneId| subject.fits(self.dock_of(pane));
         if self.has_pane(pane) && fits(pane) {
-            return pane.clone();
+            return Some(pane.clone());
         }
-        let is_seen = |pane: &PaneId| self.explorer.is_open || self.dock_of(pane) == Dock::Main;
+        let is_seen = |pane: &PaneId| match self.dock_of(pane) {
+            Dock::Main => self.has_pane(pane),
+            Dock::Explorer => self.explorer.is_open,
+        };
         let mut all = self.panes.root().panes().into_iter();
         let first = all.find(|pane| is_seen(pane) && fits(pane));
-        let docked = self.panes.docked().filter(|_| !subject.fits(Dock::Main));
-        first.or(docked).unwrap_or(self.panes.focused()).clone()
+        let docked = self.panes.docked();
+        let docked = docked.filter(|docked| self.has_pane(docked) && fits(docked));
+        first.or(docked).cloned()
     }
 
     /// The tabs that stay as they are: of each pane, what it shows and some that it showed before.
@@ -325,14 +355,16 @@ impl PanedTabs {
     /// Opens it in the pane with the focus, behind what that shows. Nothing changes if it is open
     /// somewhere.
     pub(crate) fn add(&mut self, subject: Subject) {
-        let pane = self.panes.focused().clone();
+        let docked = self.panes.docked().filter(|_| self.leads_to_explorer);
+        let pane = docked.unwrap_or(self.panes.focused()).clone();
         self.add_in(&pane, subject);
     }
 
     /// The same in this pane, or in the first one if it can't be there.
     pub(crate) fn add_in(&mut self, pane: &PaneId, subject: Subject) {
-        if self.pane_of(&subject).is_none() {
-            let pane = self.place_for(&subject, pane);
+        if self.pane_of(&subject).is_none()
+            && let Some(pane) = self.place_for(&subject, pane)
+        {
             self.insert(&pane, subject, |row| row.len());
         }
     }
@@ -414,6 +446,7 @@ impl PanedTabs {
                 row.settle(before);
             }
         }
+        self.leads_to_explorer = false;
     }
 
     pub(crate) fn place_of(&self, subject: &Subject) -> Option<TabPlace> {
@@ -451,6 +484,12 @@ impl PanedTabs {
     /// from one another. If that one is open already, the tab closes and the user goes to the other
     /// one.
     pub(crate) fn replace(&mut self, before: &Subject, after: &Subject) {
+        if self
+            .pane_of(before)
+            .is_some_and(|pane| !self.has_pane(pane))
+        {
+            return;
+        }
         let parents = std::mem::take(&mut self.parents);
         let is_new = self.pane_of(after).is_none();
         let renamed = |subject: Subject| match is_new && subject == *before {
@@ -506,7 +545,7 @@ impl PanedTabs {
         if row.open.is_empty() {
             let is_docked = dock == Dock::Explorer;
             if is_docked && closes == Closes::ByUser {
-                self.explorer.is_open = false;
+                self.open_explorer(false);
             }
             if is_docked || pane.0 == Panes::MAIN || !self.panes.is_split() {
                 self.fill(&pane);
@@ -520,8 +559,11 @@ impl PanedTabs {
             }
             if let Some(parent) = parent {
                 self.select(&parent);
+                let leads_to = self.pane_of(&parent).map(|pane| self.dock_of(pane));
+                self.leads_to_explorer |=
+                    closes == Closes::ByItself && leads_to == Some(Dock::Explorer);
             }
-        } else if dock == Dock::Explorer && was_shown && closes == Closes::ByUser {
+        } else if dock == Dock::Explorer && was_shown {
             // As in the original, going to another tab than the last one opens it.
             let row = self.row_mut(&pane);
             let goes_there = row.selected.as_ref() != row.open.last();
@@ -534,7 +576,7 @@ impl PanedTabs {
     /// tabs.
     pub(crate) fn close_pane(&mut self, pane: &PaneId) {
         if self.dock_of(pane) == Dock::Explorer {
-            self.explorer.is_open = false;
+            self.open_explorer(false);
         } else if self.panes.close(pane) {
             self.rows.remove(pane);
             self.tidy();
@@ -549,7 +591,11 @@ impl PanedTabs {
         if !self.has_pane(pane) || !subject.fits(dock) {
             return;
         }
-        let from = self.pane_of(subject).filter(|from| *from != pane).cloned();
+        let own = self.pane_of(subject).cloned();
+        if own.as_ref().is_some_and(|own| !self.has_pane(own)) {
+            return;
+        }
+        let from = own.filter(|from| from != pane);
         if let Some(from) = from.filter(|_| dock == Dock::Main)
             && self.rows[&from].only_new().is_some()
         {
@@ -560,16 +606,31 @@ impl PanedTabs {
     }
 
     /// The user goes to it in another pane than its own, so it moves there. Here, a pane also goes if
-    /// it gives its last tab to the explorer. It stays where it is while that is closed. The
-    /// explorer closes when it gives its last one away.
+    /// it gives its last tab to the explorer. It stays where it is while that is closed. If it was the
+    /// last one of the explorer or of all panes, see [`Lost`].
     pub(crate) fn bring(&mut self, subject: &Subject, pane: &PaneId) {
         let is_open = self.dock_of(pane) == Dock::Main || self.explorer.is_open;
         if is_open && self.has_pane(pane) && subject.fits(self.dock_of(pane)) {
-            let docked = self.panes.docked().filter(|own| *own != pane);
-            let is_last = docked.is_some_and(|own| self.row(own) == [subject.clone()]);
+            let is_same = self.pane_of(subject) == Some(pane);
+            let lost = self.last_of(subject).filter(|_| !is_same);
             self.carry(subject, pane, false);
-            self.explorer.is_open &= !is_last;
+            self.lose(lost);
         }
+    }
+
+    /// Of what it is the last tab.
+    fn last_of(&self, subject: &Subject) -> Option<Lost> {
+        let pane = self.pane_of(subject)?;
+        match self.dock_of(pane) {
+            _ if self.row(pane).len() > 1 => None,
+            Dock::Explorer => Some(Lost::Explorer),
+            Dock::Main => (!self.panes.is_split()).then_some(Lost::Panes),
+        }
+    }
+
+    fn lose(&mut self, lost: Option<Lost>) {
+        self.explorer.is_open &= lost != Some(Lost::Explorer);
+        self.lost = self.lost.or(lost);
     }
 
     fn carry(&mut self, subject: &Subject, pane: &PaneId, stays: bool) {
@@ -602,6 +663,13 @@ impl PanedTabs {
         }
         let side = self.panes.split_all()?;
         self.fill(&side);
+        if self.lost == Some(Lost::Panes) {
+            self.lost = None;
+            let others = self.panes.open().into_iter().filter(|own| **own != side);
+            for other in others.cloned().collect::<Vec<_>>() {
+                self.close_pane(&other);
+            }
+        }
         self.side = Some(side.clone());
         Some(side)
     }
@@ -614,10 +682,13 @@ impl PanedTabs {
         side: Side,
         subject: Option<&Subject>,
     ) -> Option<PaneId> {
-        if subject.is_some_and(|subject| !subject.fits(Dock::Main)) {
+        let has_no_place = subject.is_some_and(|subject| !subject.fits(Dock::Main));
+        if has_no_place || !self.has_pane(pane) {
             return None;
         }
+        let lost = subject.and_then(|subject| self.last_of(subject));
         let mut next = self.clone();
+        next.lose(lost.filter(|lost| *lost == Lost::Explorer));
         let parents = match subject {
             Some(subject) => next.take(subject, pane, false)?,
             None => next.parents.clone(),
@@ -649,7 +720,20 @@ impl PanedTabs {
     }
 
     /// The user opens the explorer in a wide window, or closes it.
-    pub(crate) const fn open_explorer(&mut self, is_open: bool) {
+    pub(crate) fn open_explorer(&mut self, is_open: bool) {
+        match self.lost {
+            Some(Lost::Panes) if !is_open => return,
+            Some(Lost::Explorer) if is_open => {
+                let before = self.panes.docked().cloned();
+                let after = self.panes.dock_again();
+                let row = before.and_then(|before| self.rows.remove(&before));
+                if let (Some(row), Some(after)) = (row, after) {
+                    self.rows.insert(after, row);
+                }
+                self.lost = None;
+            }
+            _ => {}
+        }
         self.explorer.is_open = is_open;
     }
 
@@ -675,11 +759,15 @@ impl PanedTabs {
         let docked = self.panes.docked().cloned();
         let focused = self.panes.focused().clone();
         let pane = match place {
+            OpensRequest::Explorer if self.lost == Some(Lost::Explorer) => None,
             OpensRequest::Explorer => docked.clone(),
             OpensRequest::Main => Some(PaneId(Panes::MAIN.into())),
             OpensRequest::Side => self.ensure_side(),
         };
-        let pane = self.place_for(&subject, &pane.unwrap_or_else(|| focused.clone()));
+        let pane = pane.unwrap_or_else(|| focused.clone());
+        let Some(pane) = self.place_for(&subject, &pane) else {
+            return true;
+        };
         let is_docked = docked.as_ref() == Some(&pane);
         self.insert(&pane, subject, |row| {
             let mut row = row.iter().filter(|_| is_docked);
@@ -729,8 +817,9 @@ impl Tabs {
         self.paned.explorer()
     }
 
-    /// The user opens the explorer in a wide window, or closes it.
-    pub const fn open_explorer(&mut self, is_open: bool) {
+    /// The user opens the explorer in a wide window, or closes it. It can't close if it is all that
+    /// is left, see [`Lost`].
+    pub fn open_explorer(&mut self, is_open: bool) {
         self.paned.open_explorer(is_open);
     }
 
@@ -756,6 +845,10 @@ impl Tabs {
     /// Goes to the pull request. If it has no tab, it gets one here.
     pub fn go_to_request(&mut self, place: OpensRequest) {
         let subject = Subject::PULL_REQUEST;
+        if place == OpensRequest::Explorer && self.paned.lost() == Some(Lost::Explorer) {
+            // The new one shows at once, wherever the tab is.
+            self.open_explorer(true);
+        }
         let docked = self.paned.panes().docked().cloned();
         match (place, docked) {
             (OpensRequest::Explorer, Some(docked)) => self.paned.add_in(&docked, subject.clone()),
