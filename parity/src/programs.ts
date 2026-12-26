@@ -60,17 +60,35 @@ export function refuseRealOnes(env: Readonly<Record<string, string | undefined>>
   }
 }
 
-/** Refuses to start a daemon that would listen at the usual address, because neither its variables nor its settings say more. */
+/**
+ * Refuses to start a daemon that would listen at the usual address, because neither its variables nor its settings say
+ * more. With settings that are not JSON, no daemon gets as far as an address.
+ */
 export function refuseWithoutAddress(env: Readonly<Record<string, string | undefined>>): void {
-  const settings = path.join(env.PASEO_HOME || path.join(env.HOME ?? "", ".paseo"), "config.json");
-  let listen = env.PASEO_LISTEN;
-  try {
-    listen ||= JSON.parse(readFileSync(settings, "utf8")).daemon?.listen;
-  } catch {
-    // No settings, or damaged ones, name no address.
-  }
+  const settings = settingsOf(env);
+  if (settings === "damaged") return refuseRealOnes(env);
+  const listen = env.PASEO_LISTEN || settings?.listen;
   if (!listen) throw new Error("Not started: the test gives this daemon no address of its own");
   refuseRealOnes({ ...env, PASEO_LISTEN: String(listen) });
+}
+
+/** Refuses to turn the relay on, unless the variables or the settings name one on this machine. Paseo's own is the usual one. */
+export function refuseHostedRelay(env: Readonly<Record<string, string | undefined>>): void {
+  const endpoint = env.PASEO_RELAY_ENDPOINT || settingsOf(env)?.relay?.endpoint;
+  if (!/^(localhost|127\.0\.0\.1|\[::1\]):/.test(String(endpoint))) {
+    throw new Error("Not started: the test turns the relay on, but names none on this machine");
+  }
+}
+
+/** The part of a daemon's settings about itself, if it has settings. */
+function settingsOf(env: Readonly<Record<string, string | undefined>>) {
+  const file = path.join(env.PASEO_HOME || path.join(env.HOME ?? "", ".paseo"), "config.json");
+  if (!existsSync(file)) return undefined;
+  try {
+    return JSON.parse(readFileSync(file, "utf8")).daemon;
+  } catch {
+    return "damaged";
+  }
 }
 
 /** Without links, if it is there and the sandbox lets the tests look at it. */
