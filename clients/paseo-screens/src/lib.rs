@@ -40,6 +40,7 @@ pub mod names;
 mod near;
 mod new_agent;
 mod new_workspace;
+mod notified;
 mod offers;
 mod parts;
 mod profile_sheet;
