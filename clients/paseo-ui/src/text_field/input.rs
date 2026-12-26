@@ -9,6 +9,7 @@ use gpui::{
 
 use super::edited::utf16;
 use super::{DOT, Kind, TextField, TextFieldEvent};
+use crate::activity;
 
 impl EntityInputHandler for TextField {
     fn text_for_range(
@@ -80,6 +81,7 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        activity::wrote(window, cx);
         if self.is_disabled {
             return;
         }
@@ -102,6 +104,7 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        activity::wrote(window, cx);
         if self.is_disabled {
             return;
         }

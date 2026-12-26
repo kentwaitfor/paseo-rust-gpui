@@ -22,6 +22,7 @@ use paseo_client::directory::{
 };
 use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Folder, Read, ReadFile};
+use paseo_client::presence::Focus;
 use paseo_client::prompts::{Draft, When};
 use paseo_client::questions::Failure;
 use paseo_client::references::Found as Reference;
@@ -185,6 +186,8 @@ mod two_windows;
 mod unreachable;
 #[path = "screens/web.rs"]
 mod web;
+#[path = "screens/whereabouts.rs"]
+mod whereabouts;
 #[path = "screens/workspace_archives.rs"]
 mod workspace_archives;
 #[path = "screens/writing.rs"]
@@ -200,6 +203,8 @@ struct Asked {
     page: new_workspace::AskedByPage,
     background_work: background_work::Wishes,
     notes: Rc<RefCell<Vec<String>>>,
+    /// What it heard of where the user is, apart from the notes.
+    focuses: RefCell<Vec<Focus>>,
     explorer: explorer::Folders,
     files: files::Files,
     archive: RefCell<away::Archive>,
@@ -255,6 +260,7 @@ impl Default for Asked {
             icons: Default::default(),
             archive: Default::default(),
             notes: Rc::default(),
+            focuses: RefCell::default(),
             explorer: Default::default(),
             files: Default::default(),
             folders: RefCell::default(),
@@ -405,6 +411,10 @@ impl Daemon for Asked {
 
     fn view(&self, agents: &BTreeSet<AgentId>) {
         self.note(format!("view {}", all(agents.iter().map(AgentId::as_str))));
+    }
+
+    fn set_focus(&self, focus: Focus) {
+        self.focuses.borrow_mut().push(focus);
     }
 
     fn keep_open(&self, agents: Vec<AgentId>) {

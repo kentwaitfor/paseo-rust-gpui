@@ -16,6 +16,7 @@ use gpui::{
 
 pub use paseo_content::links::SettingsPage;
 
+use crate::activity::{self, Active};
 use crate::content;
 use crate::control::Press;
 use crate::device::Device;
@@ -209,6 +210,7 @@ pub struct ProjectSettingsWanted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowWanted(pub String);
 
+impl EventEmitter<Active> for Shell {}
 impl EventEmitter<Asked> for Shell {}
 impl EventEmitter<ProjectSettingsWanted> for Shell {}
 impl EventEmitter<WindowWanted> for Shell {}
@@ -1342,7 +1344,10 @@ impl Render for Shell {
         let has_grips = drawn && !window.is_maximized();
         let theme = cx.theme();
         let root = div()
-            .capture_key_down(keys::hear_key)
+            .capture_key_down(cx.listener(|_, event, window, cx| {
+                cx.emit(Active);
+                keys::hear_key(event, window, cx);
+            }))
             .on_modifiers_changed(|event, window, cx| keys::hold(event.modifiers, window, cx))
             .track_focus(&self.focus)
             .relative()
@@ -1351,7 +1356,8 @@ impl Render for Shell {
             .text_color(theme.colors.foreground)
             .font_family(font::interface(cx))
             .text_size(theme.font_sizes.base)
-            .child(follow_mouse());
+            .child(follow_mouse())
+            .child(activity::hear(cx.weak_entity()));
         let sheets: Vec<_> = self.sheets.iter().map(|sheet| sheet.view.clone()).collect();
         let toasts = toast::place(&viewport(window), &layout, self.has_tabs && !is_focused)
             .child(self.toasts.clone());

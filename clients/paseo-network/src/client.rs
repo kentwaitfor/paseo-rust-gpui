@@ -20,6 +20,7 @@ use paseo_client::files::open::OpenFiles;
 use paseo_client::files::{self, Folder, Read, ReadFile};
 use paseo_client::hello::Rejection;
 use paseo_client::hello::{Introduction, ServerInfo};
+use paseo_client::presence::{Focus, Presence};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::subagents::{self, Subagents};
 use paseo_client::synced::{Collection, Lists, Overlay, OverlayId, Resource, Shown, WatchId};
@@ -96,6 +97,7 @@ type FileWork = Box<dyn FnOnce(&mut OpenFiles, &mut Connection, Moment) + Send>;
 type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
 type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
 type InBackground = Box<dyn FnOnce(&mut BackgroundWork, &mut Connection, Moment) + Send>;
+type PresenceWork = Box<dyn FnOnce(&mut Presence, &mut Connection, Moment) + Send>;
 type SubagentWork = Box<dyn FnOnce(&mut Subagents, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
@@ -132,6 +134,7 @@ pub(crate) enum Order {
     WithTerminals(TerminalWork),
     WithSubagents(SubagentWork),
     WithBackgroundWork(InBackground),
+    WithPresence(PresenceWork),
     FollowConfig,
     ChangeConfig(daemon_config::Change, daemon_config::Written),
 }
@@ -196,6 +199,38 @@ impl Client {
     /// Call this when the user comes back to the app, or the network does.
     pub fn came_to_front(&self) {
         let _ = self.orders.send(Order::CameToFront);
+    }
+
+    /// What the user is with in the app. The daemon hears it at once, and whether they are there
+    /// again and again.
+    pub fn set_focus(&self, focus: Focus) {
+        self.with_presence(|presence, connection, now| {
+            presence.set_focus(now, connection, focus);
+        });
+    }
+
+    /// Call this whenever the user presses, types or scrolls, or comes to the window.
+    pub fn did_something(&self) {
+        self.with_presence(|presence, connection, now| presence.did_something(now, connection));
+    }
+
+    /// Whether anything of the app is to see on the screen. Until this is called, it counts as so.
+    pub fn set_visible(&self, is_visible: bool) {
+        self.with_presence(move |presence, connection, now| {
+            presence.set_visible(now, connection, is_visible);
+        });
+    }
+
+    /// How long nobody used the computer, whichever app they were in.
+    pub fn set_idle(&self, idle: Duration) {
+        self.with_presence(move |presence, _, now| presence.set_idle(now, idle));
+    }
+
+    fn with_presence(
+        &self,
+        act: impl FnOnce(&mut Presence, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithPresence(Box::new(act)));
     }
 
     /// Whether to connect again by itself after a loss.
@@ -882,6 +917,13 @@ pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+fn moment(started: Instant) -> Moment {
+    Moment {
+        steady: started.elapsed(),
+        wall: wall_time(),
+    }
+}
+
 /// Runs a connection: carries out its effects and tells it what happens.
 struct Driver<N: Network> {
     connection: Connection,
@@ -894,6 +936,7 @@ struct Driver<N: Network> {
     terminals: Terminals,
     subagents: Subagents,
     background_work: BackgroundWork,
+    presence: Presence,
     config: DaemonConfig,
     /// How many want the directory.
     wanting: usize,
@@ -949,7 +992,9 @@ impl<N: Network> Driver<N> {
         let (shown_config, config) = watch::channel(daemon_config::Shown::default());
         let address = Arc::new(settings.address.clone());
         let (answers, answered) = unbounded_channel();
+        let started = Instant::now();
         let mut driver = Self {
+            presence: Presence::new(moment(started)),
             connection: Connection::new(settings),
             lists: Lists::default(),
             directory: Directory::default(),
@@ -971,7 +1016,7 @@ impl<N: Network> Driver<N> {
             config: DaemonConfig::default(),
             shown_config,
             network,
-            started: Instant::now(),
+            started,
             socket: None,
             reports,
             reported,
@@ -1011,10 +1056,7 @@ impl<N: Network> Driver<N> {
     }
 
     fn now(&self) -> Moment {
-        Moment {
-            steady: self.started.elapsed(),
-            wall: wall_time(),
-        }
+        moment(self.started)
     }
 
     async fn run(mut self) {
@@ -1022,7 +1064,8 @@ impl<N: Network> Driver<N> {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
             let checkouts = self.checkouts.wake_at();
             let (directory, chats) = (self.directory.wake_at(), self.chats.wake_at());
-            let wake = [own, lists, checkouts, directory, chats]
+            let presence = self.presence.wake_at();
+            let wake = [own, lists, checkouts, directory, chats, presence]
                 .into_iter()
                 .flatten()
                 .min();
@@ -1066,6 +1109,8 @@ impl<N: Network> Driver<N> {
                         self.checkouts.tick(now, &mut self.connection);
                     } else if wake == directory {
                         self.directory.tick(now, &mut self.connection);
+                    } else if wake == presence {
+                        self.presence.tick(now, &mut self.connection);
                     } else {
                         self.chats.tick(now);
                     }
@@ -1181,6 +1226,7 @@ impl<N: Network> Driver<N> {
             Order::WithBackgroundWork(act) => {
                 act(&mut self.background_work, &mut self.connection, now);
             }
+            Order::WithPresence(act) => act(&mut self.presence, &mut self.connection, now),
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -1265,6 +1311,7 @@ impl<N: Network> Driver<N> {
         while let Some(effect) = self.connection.next_effect() {
             let now = self.now();
             let connection = &mut self.connection;
+            let effect = self.presence.hear(now, connection, effect);
             let effect = self
                 .lists
                 .hear(now, connection, effect)

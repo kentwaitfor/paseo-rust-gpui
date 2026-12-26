@@ -81,6 +81,7 @@ mod unreachable;
 mod unsent;
 mod waiting;
 mod web;
+mod whereabouts;
 mod workspace_archives;
 mod workspaces;
 

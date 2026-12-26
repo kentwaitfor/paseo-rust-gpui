@@ -70,6 +70,7 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
 paseo-editor-launcher = { path = "../paseo-editor-launcher" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEventSource", "CGEventTypes"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

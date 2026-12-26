@@ -4029,6 +4029,7 @@ dependencies = [
  "js-sys",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit",
  "paseo-archive",
@@ -4154,6 +4155,7 @@ name = "paseo-client"
 version = "0.22.4-alpha.1"
 dependencies = [
  "flate2",
+ "jiff",
  "paseo-protocol",
  "serde",
  "serde_json",

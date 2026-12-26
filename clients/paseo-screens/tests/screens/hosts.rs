@@ -22,7 +22,7 @@ impl App {
     }
 
     /// The user opens the first workspace of this host.
-    fn turn_to(&mut self, host: &str) {
+    pub(crate) fn turn_to(&mut self, host: &str) {
         self.host = HostId(host.into());
         self.follow(told_by(host));
         self.driver.click(&list::row(&WorkspaceKey {

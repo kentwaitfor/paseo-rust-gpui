@@ -40,6 +40,7 @@ use crate::files::{self, Files};
 use crate::key_bar::{self, Button, KeyBar};
 use crate::names;
 use crate::search::Search;
+use crate::whereabouts::TookKeyboard;
 
 /// How many lines above the screen are kept. The user can't choose it yet.
 const HISTORY: u32 = 10_000;
@@ -56,6 +57,7 @@ pub(crate) struct OpenPath {
 }
 
 impl EventEmitter<OpenPath> for TerminalPane {}
+impl EventEmitter<TookKeyboard> for TerminalPane {}
 
 pub(crate) struct TerminalPane {
     /// Where the workspace is, once somebody knows.
@@ -66,7 +68,7 @@ pub(crate) struct TerminalPane {
     daemon: Rc<dyn Daemon>,
     session: Session,
     /// `None` without a connection. A new one starts empty, until the daemon sends what is there.
-    view: Option<(Entity<View>, Subscription)>,
+    view: Option<(Entity<View>, [Subscription; 2])>,
     /// What the daemon sends comes for as long as this is there.
     attached: Option<Task<()>>,
     place: Place,
@@ -162,7 +164,7 @@ impl TerminalPane {
         }
     }
 
-    fn draw_anew(window: &mut Window, cx: &mut Context<Self>) -> (Entity<View>, Subscription) {
+    fn draw_anew(window: &mut Window, cx: &mut Context<Self>) -> (Entity<View>, [Subscription; 2]) {
         let theme = cx.theme();
         let palette = palette(&theme.colors.terminal);
         let font = TerminalFont::new(None, Some(theme.font_sizes.code.into()), cx);
@@ -176,7 +178,9 @@ impl TerminalPane {
             }
         });
         let events = cx.subscribe_in(&view, window, Self::hear_view);
-        (view, events)
+        let keyboard = view.focus_handle(cx);
+        let keyboard = cx.on_focus(&keyboard, window, |_, _, cx| cx.emit(TookKeyboard));
+        (view, [events, keyboard])
     }
 
     fn hear_view(

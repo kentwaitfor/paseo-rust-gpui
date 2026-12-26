@@ -8,6 +8,7 @@ use paseo_client::creation::{NewAgent, NewWorkspace};
 use paseo_client::files::ReadFile;
 use paseo_client::files::download::NotDownloaded;
 use paseo_client::hello::{ClientId, Introduction};
+use paseo_client::presence::Focus;
 use paseo_client::prompts::Draft;
 use paseo_client::{Failure, Settings};
 use paseo_network::{Client, FollowedSubagents, News};
@@ -193,6 +194,7 @@ async fn the_daemon_hears_when_the_last_copy_is_gone() {
     drop(client);
     assert_eq!(copy.status().state, State::Connected);
     drop(copy);
+    hears(&mut socket, "client_heartbeat").await;
     let last = tokio::time::timeout(PATIENCE, socket.next()).await;
     let Some(Ok(Message::Close(Some(frame)))) = last.unwrap() else {
         panic!("no goodbye");
@@ -585,15 +587,14 @@ async fn hands_out(answer: &'static [u8]) -> Result<Vec<u8>, String> {
     let (connected, mut socket) = tokio::join!(client.connect(), welcome(&listener));
     connected.unwrap();
     let daemon = tokio::spawn(async move {
-        let question = socket.next().await.unwrap().unwrap();
-        let question: Value = serde_json::from_str(question.to_text().unwrap()).unwrap();
+        let question = hears(&mut socket, "file_download_token_request").await;
         let granted = json!({
             "type": "session",
             "message": {
                 "type": "file_download_token_response",
                 "payload": {
                     "cwd": "/repo", "path": "a", "token": "t&1", "fileName": "a", "mimeType": null,
-                    "size": 5, "error": null, "requestId": question["message"]["requestId"],
+                    "size": 5, "error": null, "requestId": question["requestId"],
                 },
             },
         });
@@ -734,4 +735,24 @@ async fn a_daemon_without_usage_is_not_asked() {
         listed.unwrap_err().to_string(),
         "Update the host to see usage."
     );
+}
+
+#[tokio::test]
+async fn the_daemon_hears_where_the_user_is_with_each_connection() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    client.set_reconnects(true);
+    client.set_focus(Focus {
+        agent: None,
+        terminal: Some("t".into()),
+    });
+    client.set_visible(false);
+    client.came_to_front();
+    for _ in 0..2 {
+        let mut socket = welcome(&listener).await;
+        let told = hears(&mut socket, "client_heartbeat").await;
+        assert_eq!(told["focusedTerminalId"], "t");
+        assert_eq!(told["appVisible"], false);
+        socket.close(None).await.unwrap();
+    }
 }

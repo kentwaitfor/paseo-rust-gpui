@@ -83,6 +83,7 @@ use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy, copy_id};
 use crate::unsent::Unsent;
 use crate::web::Web;
+use crate::whereabouts::{TookKeyboard, Whereabouts};
 use crate::workspace_archives::Archives;
 use crate::{last, names, waiting};
 
@@ -211,6 +212,7 @@ pub struct Screens {
     viewed: BTreeSet<AgentKey>,
     folders: BTreeSet<FolderKey>,
     kept_open: BTreeSet<AgentKey>,
+    pub(crate) whereabouts: Whereabouts,
     /// What each chat waits for that is to see.
     pub(crate) notices: BTreeMap<AgentKey, Entity<Notice>>,
     _subscriptions: [Subscription; 15],
@@ -260,8 +262,11 @@ impl Screens {
                     cx.observe_window_activation(window, Self::show),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
                     cx.observe(&own_shell, |screens, shell, cx| {
-                        let is_covered = shell.read(cx).is_covered();
+                        let shell = shell.read(cx);
+                        let (is_covered, has_front) = (shell.is_covered(), shell.has_front());
                         screens.cover_box(is_covered, cx);
+                        screens.whereabouts.is_behind = has_front;
+                        screens.tell_focus();
                     }),
                     cx.observe_global_in::<Reading>(window, |screens, window, cx| {
                         screens.reading = Reading::of(cx);
@@ -357,6 +362,7 @@ impl Screens {
                 viewed: BTreeSet::new(),
                 folders: BTreeSet::new(),
                 kept_open: BTreeSet::new(),
+                whereabouts: Whereabouts::default(),
             };
             if let Some(key) = selected {
                 screens.switching.visit(&key, &*storage(cx));
@@ -722,6 +728,7 @@ impl Screens {
         self.show_tracks(window, cx);
         self.show_subagent_chats(window, cx);
         self.tell_daemons();
+        self.tell_focus();
         self.clear_attention(window, cx);
         self.show_syncing(cx);
         self.follow_center(window, cx);
@@ -905,6 +912,11 @@ impl Screens {
                 let daemon = host.daemon.clone();
                 let pane = cx.new(|cx| TerminalPane::new(key.id().as_str(), daemon, cx));
                 cx.subscribe(&pane, Self::hear_terminal).detach();
+                let key = key.clone();
+                cx.subscribe(&pane, move |screens, _, _: &TookKeyboard, _| {
+                    screens.hear_keyboard(key.clone());
+                })
+                .detach();
                 pane
             });
             let place = Place {
@@ -1272,6 +1284,7 @@ impl Screens {
         self.viewed.retain(|key| key.host() != host);
         self.folders.retain(|key| key.host() != host);
         self.kept_open.retain(|key| key.host() != host);
+        self.whereabouts.forget(host);
         self.subagents.viewed.retain(|key| key.host() != host);
     }
 

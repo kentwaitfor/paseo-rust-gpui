@@ -14,6 +14,7 @@ mod icons;
 mod importing;
 mod labels;
 mod motion;
+mod presence;
 mod profiles;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod programs;

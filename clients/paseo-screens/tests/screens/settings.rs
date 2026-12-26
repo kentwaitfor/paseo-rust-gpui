@@ -37,7 +37,7 @@ pub(super) fn open_settings(app: &mut App) {
     app.driver.wait(Duration::from_millis(300));
 }
 
-fn leave_settings(app: &mut App) {
+pub(super) fn leave_settings(app: &mut App) {
     app.driver.update(|window, cx| {
         let shell = window.root::<Shell>().flatten().expect("a shell");
         shell.update(cx, |shell, cx| shell.leave_front(window, cx));
