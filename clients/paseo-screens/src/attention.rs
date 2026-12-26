@@ -49,8 +49,12 @@ impl Attention {
 impl Screens {
     /// The user did something in the chat of this agent.
     pub(crate) fn focus_chat(&mut self, agent: &AgentKey, window: &Window, cx: &Context<Self>) {
-        if self.focused_agent().as_ref() == Some(agent) {
-            self.attention.focus();
+        let is_front = self.focused_agent().as_ref() == Some(agent);
+        if is_front || self.agent_beside().as_ref() == Some(agent) {
+            match is_front {
+                true => self.attention.focus(),
+                false => self.attention_beside.focus(),
+            }
             self.clear_attention(window, cx);
         }
     }
@@ -72,8 +76,25 @@ impl Screens {
         self.front_key()?.agent().filter(|_| self.is_here())
     }
 
+    /// The one in the explorer.
+    fn agent_beside(&self) -> Option<AgentKey> {
+        self.explorer_key()?.agent().filter(|_| self.is_here())
+    }
+
     pub(crate) fn clear_attention(&mut self, window: &Window, cx: &Context<Self>) {
-        let seen = self.focused_agent().filter(|_| window.is_window_active());
+        let (front, beside) = (self.focused_agent(), self.agent_beside());
+        self.clear_attention_of(front, |own| &mut own.attention, window, cx);
+        self.clear_attention_of(beside, |own| &mut own.attention_beside, window, cx);
+    }
+
+    fn clear_attention_of(
+        &mut self,
+        seen: Option<AgentKey>,
+        attention: fn(&mut Self) -> &mut Attention,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        let seen = seen.filter(|_| window.is_window_active());
         let agent = seen.as_ref().and_then(|key| self.agent(key));
         let chat = seen.as_ref().and_then(|key| self.chat_of(key));
         let told = seen.as_ref().map(|key| self.hosts.told(key.host()));
@@ -86,13 +107,19 @@ impl Screens {
             let is_question = reason.is_some_and(|reason| *reason == Reason::Permission);
             agent.said.requires_attention == Some(true) && !is_question
         });
-        let clears = self.attention.follow(seen.as_ref(), is_ready, is_wanted);
+        let clears = attention(self).follow(seen.as_ref(), is_ready, is_wanted);
         if let Some(agent) = seen.filter(|_| clears) {
-            self.tell_seen(agent, window, cx);
+            self.tell_seen(agent, attention, window, cx);
         }
     }
 
-    fn tell_seen(&self, agent: AgentKey, window: &Window, cx: &Context<Self>) {
+    fn tell_seen(
+        &self,
+        agent: AgentKey,
+        attention: fn(&mut Self) -> &mut Attention,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
         let Some((daemon, id)) = self.hosts.daemon_of(&agent) else {
             return;
         };
@@ -101,7 +128,7 @@ impl Screens {
             let result = answer.await;
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, _, cx| {
-                screens.attention.answered(&agent);
+                attention(screens).answered(&agent);
                 if let Err(why) = result {
                     complain(&why, cx);
                 }

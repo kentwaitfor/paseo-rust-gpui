@@ -8,15 +8,15 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, MouseDownEvent,
-    Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window, canvas,
-    container_query, div, linear_color_stop, linear_gradient, px,
+    AnyElement, App, ClickEvent, Context, DispatchPhase, Div, Entity, EventEmitter, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, WeakEntity, Window, canvas, container_query, div, linear_color_stop,
+    linear_gradient, px,
 };
 use jiff::Zoned;
 use paseo_content::links::{full_path, relative_path};
-use paseo_shortcuts::Action;
 use paseo_ui::color::Color;
-use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
+use paseo_ui::control::{Control, Details, Press, Ring};
 use paseo_ui::file_icon::FileIcon;
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
@@ -30,17 +30,19 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{buttons_beside_tabs, header_in};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::worktree_setup::Status;
-use paseo_workspaces::{Closing, PaneId, Subject, Tab, row_scrolls, tab_widths};
+use paseo_workspaces::{Closing, Dock, ExplorerView, PaneId, Subject, Tab, share_row};
 
 use crate::ago::{ago, in_words};
-use crate::archived::{Archived, ArchivedEvent, submenu};
-use crate::explorer::loading;
+use crate::archived::ArchivedEvent;
 use crate::mark::{self, Backdrop};
 use crate::names;
+use crate::new_tab_menu::{NewTab, NewTabs, new_tabs};
 use crate::pane_buttons::{
     self, FOR_EXIT, FOR_MAXIMIZE, FOR_MENU, exit_focus_mode, opens_menu, pane_buttons,
 };
 use crate::panes::PanesView;
+use crate::shade::shades;
+use crate::sizes::Sizes;
 use crate::tab_dragging::spot;
 
 /// With the line below it.
@@ -62,6 +64,8 @@ pub(crate) const SPARE: f32 = 4.;
 const UNSAVED: Pixels = px(8.);
 /// What the dot takes, with the space before it.
 const FOR_UNSAVED: f32 = 8. + 4.;
+/// Of the bar that stands for a title.
+const LOADING: Pixels = px(96.);
 const DELAY: Duration = Duration::from_millis(400);
 /// Of what a tab tells while a mouse rests on it.
 const DETAILS: Pixels = px(720.);
@@ -101,18 +105,6 @@ pub enum TabsEvent {
     Archived(ArchivedEvent),
 }
 
-/// What a new tab can be about.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NewTab {
-    Agent,
-    /// With the user's shell.
-    Terminal,
-    /// With what the profile with this ID starts.
-    Profile(String),
-    /// What changed in the files.
-    Changes,
-}
-
 /// What this device does with files of the workspace. Nothing, if the daemon is on another one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NearFiles {
@@ -121,25 +113,9 @@ pub struct NearFiles {
     pub opens_by_default: bool,
 }
 
-/// What the menu for new tabs offers.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct NewTabs {
-    pub profiles: Vec<TerminalProfile>,
-    /// Another terminal is still being made.
-    pub is_making_terminal: bool,
-    pub has_changes: bool,
-    /// The agents of the workspace that were archived. `None` if the daemon can't list them.
-    pub archived: Option<Archived>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TerminalProfile {
-    pub id: String,
-    pub name: String,
-    pub icon: Option<Icon>,
-}
-
+/// The row of a pane, or that of the explorer.
 pub struct TabsView {
+    dock: Dock,
     tabs: Vec<Tab>,
     /// Of the workspace.
     folder: Option<String>,
@@ -164,66 +140,6 @@ pub struct TabsView {
 
 impl EventEmitter<TabsEvent> for TabsView {}
 
-/// What the button for a new tab offers.
-fn new_tabs(can_reopen: bool, new: &NewTabs, now: &Zoned) -> Vec<Entry<TabsEvent>> {
-    let item = |name: Name, label: &'static str, icon: Icon, event: TabsEvent| {
-        Item::new(name, label, event).icon_of(icon, icon::SM)
-    };
-    let agent = TabsEvent::New(NewTab::Agent);
-    let agent = item(names::NEW_AGENT, "Agent", Icon::SquarePen, agent).shortcut(Action::NewAgent);
-    let terminal = TabsEvent::New(NewTab::Terminal);
-    let terminal = item(
-        names::NEW_TERMINAL,
-        "Terminal",
-        Icon::SquareTerminal,
-        terminal,
-    );
-    let terminal = terminal.shortcut(Action::NewTerminal);
-    let (label, event) = ("Reopen closed tab", TabsEvent::Reopen);
-    let reopen = item(names::REOPEN_CLOSED, label, Icon::RotateCcw, event);
-    let changes = TabsEvent::New(NewTab::Changes);
-    let changes = item(names::NEW_DIFF, "Diff", Icon::FileDiff, changes);
-    let changes = changes.shortcut(Action::ShowChanges);
-    let changes = new.has_changes.then_some(changes);
-    let archived = new.archived.as_ref();
-    let archived = archived.map(|archived| submenu(archived, now, TabsEvent::Archived));
-    let mut entries = vec![
-        agent.into(),
-        terminal.disabled(new.is_making_terminal).into(),
-    ];
-    entries.extend(changes.map(Entry::from));
-    entries.extend([
-        Entry::Separator,
-        reopen
-            .shortcut(Action::ReopenTab)
-            .disabled(!can_reopen)
-            .into(),
-    ]);
-    entries.extend(archived.map(Entry::from));
-    if !new.profiles.is_empty() {
-        entries.extend([Entry::Separator, Entry::Label("Terminal profiles".into())]);
-    }
-    entries.extend(new.profiles.iter().map(|profile| {
-        let event = TabsEvent::New(NewTab::Profile(profile.id.clone()));
-        let name = names::terminal_profile(&profile.id);
-        let item = Item::new(name, profile.name.clone(), event).disabled(new.is_making_terminal);
-        let item = match profile.icon {
-            Some(own) => item.icon_of(own, icon::SM),
-            None => item.room_for_icon(),
-        };
-        item.into()
-    }));
-    if !new.profiles.is_empty() {
-        let edit = Item::new(
-            names::EDIT_PROFILES,
-            "Edit profiles",
-            TabsEvent::EditProfiles,
-        );
-        entries.extend([Entry::Separator, edit.into()]);
-    }
-    entries
-}
-
 impl TabsView {
     /// `clock` tells the time where the user is.
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
@@ -234,6 +150,7 @@ impl TabsView {
         });
         let split = cx.new(pane_buttons::menu);
         let own = Self {
+            dock: Dock::Main,
             _heard: [&new_tab, &split].map(|menu| cx.subscribe(menu, Self::hear_menu)),
             _panes: None,
             pane: None,
@@ -260,6 +177,13 @@ impl TabsView {
         self.pane = Some((pane, panes.downgrade()));
         self._panes = Some(cx.observe(panes, |_, _, cx| cx.notify()));
         cx.notify();
+    }
+
+    /// This row is in the explorer. There it is to see in narrow windows too.
+    pub fn in_explorer(&mut self, pane: PaneId, panes: &Entity<PanesView>, cx: &mut Context<Self>) {
+        self.dock = Dock::Explorer;
+        self.in_pane(pane, panes, cx);
+        self.show_new_tabs(cx);
     }
 
     pub fn show(&mut self, tabs: Vec<Tab>, cx: &mut Context<Self>) {
@@ -294,7 +218,9 @@ impl TabsView {
     }
 
     fn show_new_tabs(&self, cx: &mut Context<Self>) {
-        let entries = new_tabs(self.can_reopen, &self.new, &(self.clock)(cx));
+        let tabs = self.tabs.iter().map(|tab| &tab.subject);
+        let now = (self.clock)(cx);
+        let entries = new_tabs(self.dock, tabs, self.can_reopen, &self.new, &now);
         self.new_tab.update(cx, |menu, cx| menu.show(entries, cx));
     }
 
@@ -369,6 +295,24 @@ impl TabsView {
         }
     }
 
+    /// After its menu, nothing tells that the mouse leaves the tab if it was not above it any more.
+    fn unlit_elsewhere(subject: &Subject, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (view, subject) = (cx.weak_entity(), subject.clone());
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && !bounds.contains(&event.position) {
+                        // Without the row there is no tab.
+                        let _ = view.update(cx, |view, cx| view.left(&subject, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
     fn entries_of(&self, subject: &Subject) -> Vec<Entry<TabsEvent>> {
         let item = |name: &str, label: &'static str, icon: Icon, event: TabsEvent| {
             Item::new(names::tab_menu_item(subject, name), label, event).icon_of(icon, icon::MD)
@@ -402,11 +346,13 @@ impl TabsView {
             Subject::Terminal(id) => {
                 vec![copy("copy-terminal-id", "Copy terminal id", id), rename()]
             }
-            Subject::Subagent(_) => vec![],
+            Subject::Subagent(_) | Subject::Browser(_) => vec![],
             Subject::File(path) => self.entries_of_file(subject, path),
-            Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) | Subject::New(_) => {
-                vec![]
-            }
+            Subject::Changes(_)
+            | Subject::Commit(_)
+            | Subject::Setup(_)
+            | Subject::View(_)
+            | Subject::New(_) => vec![],
         };
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -504,9 +450,10 @@ impl TabsView {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let colors = &cx.theme().colors;
+        let fills = Fills::of(self.dock, cx.theme());
         let filled = match look.is_live {
-            true => colors.surface_selected,
-            false => colors.surface_hover,
+            true => fills.live,
+            false => fills.hovered,
         };
         let is_closing = self.closing.contains(&tab.subject);
         let is_lit = look.is_lit;
@@ -573,20 +520,25 @@ impl TabsView {
 
     fn draw_new_tab(&self, size: Pixels, cx: &Context<Self>) -> impl IntoElement {
         let label = "New tab";
-        let named = (names::NEW_TAB, label);
-        let tooltip = Tooltip::new(label, Side::Bottom);
-        opens_menu(named, Icon::Plus, tooltip, size, &self.new_tab, cx)
+        let name = match self.dock {
+            Dock::Main => names::NEW_TAB,
+            Dock::Explorer => names::EXPLORER_NEW_TAB,
+        };
+        opens_menu((name, label), Icon::Plus, size, &self.new_tab, cx)
     }
 
     /// The workspace has the whole window, and this row is at its top.
     fn has_focus_mode(&self, cx: &App) -> bool {
+        if self.dock == Dock::Explorer {
+            return false;
+        }
         let panes = self.pane.as_ref().and_then(|(_, panes)| panes.upgrade());
         panes.is_some_and(|panes| panes.read(cx).has_focus_mode())
     }
 
     /// Hides the other panes, or brings them back. `None` without another one.
     fn maximizes(&self, cx: &App) -> Option<(bool, Press)> {
-        let (pane, panes) = self.pane.clone()?;
+        let (pane, panes) = self.pane.clone().filter(|_| self.dock == Dock::Main)?;
         let is_maximized = panes.upgrade()?.read(cx).is_maximized(&pane)?;
         let press: Press = Box::new(move |_, _, cx| {
             // They are there, because somebody pressed something in one.
@@ -642,6 +594,7 @@ impl TabsView {
 
     fn draw(&self, room: Pixels, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let sizes = Sizes::new(window, cx);
         let titles = self.tabs.iter().map(|tab| {
             let letters = text_width(title(tab), theme.font_sizes.base, window);
             let dot = if tab.is_unsaved { FOR_UNSAVED } else { 0. };
@@ -651,6 +604,7 @@ impl TabsView {
         let has_focus_mode = self.has_focus_mode(cx);
         let maximizes = self.maximizes(cx);
         let for_buttons = match (has_focus_mode, &maximizes) {
+            _ if self.dock == Dock::Explorer => FOR_NEW_TAB,
             (true, _) => FOR_NEW_TAB + FOR_EXIT,
             (false, Some(_)) => FOR_NEW_TAB + FOR_MENU + FOR_MAXIMIZE,
             (false, None) => FOR_NEW_TAB + FOR_MENU,
@@ -659,7 +613,10 @@ impl TabsView {
         let panes = self.pane.as_ref();
         let panes = panes.and_then(|(pane, panes)| Some((pane, panes.upgrade()?)));
         let panes = panes.as_ref().map(|(pane, panes)| (*pane, panes.read(cx)));
-        let is_focused = panes.is_none_or(|(pane, panes)| panes.is_focused(pane));
+        let is_focused = panes.is_none_or(|(pane, panes)| {
+            // The one of the explorer never gets the focus.
+            self.dock == Dock::Explorer || panes.is_focused(pane)
+        });
         let dragged = panes.and_then(|(_, panes)| panes.dragged_tab());
         let mark = panes.and_then(|(pane, panes)| panes.mark_in(pane));
         if let Some((pane, panes)) = panes {
@@ -667,17 +624,26 @@ impl TabsView {
             scrolls.insert(pane.clone(), self.scroll.clone());
         }
         let count = self.tabs.len();
-        let is_scrolling = row_scrolls(room, self.tabs.len());
-        let widths = tab_widths(room, &titles.collect::<Vec<_>>());
+        let shared = share_row(room, &titles.collect::<Vec<_>>(), sizes.is_compact);
+        let is_scrolling = shared.scrolls;
+        let height = sizes.chip();
         let now = (self.clock)(cx);
-        let tabs = self.tabs.iter().zip(widths).enumerate();
+        let tabs = self.tabs.iter().zip(shared.widths).enumerate();
         let tabs = tabs.map(|(at, (tab, width))| {
             let look = Look {
                 is_live: tab.is_selected && is_focused,
                 is_quiet: tab.is_selected && !is_focused,
                 is_lit: self.lit.as_ref() == Some(&tab.subject),
             };
-            let button = draw_tab(tab, look, px(width), &now, window, theme);
+            let button = draw_tab(
+                tab,
+                look,
+                (px(width), height),
+                &now,
+                self.dock,
+                window,
+                theme,
+            );
             let line = || {
                 let line = div()
                     .named(names::DROP_MARK)
@@ -695,7 +661,8 @@ impl TabsView {
             let left = tab.subject.clone();
             let button = button.on_click(Self::on_press(TabsEvent::Select(menu.clone()), cx));
             let button = self.held_by_keys(tab, button);
-            let cross = self.draw_cross(tab, look, group.clone(), cx);
+            let has_cross = !sizes.is_compact && tab.subject.has_cross();
+            let cross = has_cross.then(|| self.draw_cross(tab, look, group.clone(), cx));
             let frame = div().named(Name::of(group.as_ref(), "frame"));
             self.measure(tab, frame)
                 .group(group)
@@ -722,7 +689,8 @@ impl TabsView {
                     }
                 }))
                 .child(button)
-                .child(cross)
+                .children(cross)
+                .children(look.is_lit.then(|| Self::unlit_elsewhere(&tab.subject, cx)))
                 .children(before)
                 .children(after)
         });
@@ -730,19 +698,24 @@ impl TabsView {
             div()
                 .flex_none()
                 .px_1()
-                .child(self.draw_new_tab(px(28.), cx))
+                .child(self.draw_new_tab(height, cx))
         });
-        let beside = is_scrolling.then(|| self.draw_new_tab(px(20.), cx).into_any_element());
-        let split = (!has_focus_mode).then_some(&self.split);
+        let beside_size = px(if sizes.is_touch() { 44. } else { 20. });
+        let beside = is_scrolling.then(|| self.draw_new_tab(beside_size, cx).into_any_element());
+        let split = self.dock == Dock::Main && !has_focus_mode;
+        let split = split.then_some(&self.split);
         let has_buttons = beside.is_some() || maximizes.is_some() || split.is_some();
         let beside = has_buttons.then(|| pane_buttons(beside, maximizes, split, cx));
         let exit = has_focus_mode
             .then(|| exit_focus_mode(Self::on_press(TabsEvent::ExitFocusMode, cx), cx));
+        let (scroll, behind) = match self.dock {
+            Dock::Main => (names::TABS_SCROLL, theme.colors.surface0),
+            Dock::Explorer => (names::EXPLORER_TABS_SCROLL, theme.colors.surface_sidebar),
+        };
+        let shades = is_scrolling.then(|| shades(&self.scroll, behind));
         let tabs = div()
-            .named(names::TABS_SCROLL)
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .named(scroll)
+            .size_full()
             .overflow_x_scroll()
             .track_scroll(&self.scroll)
             .flex()
@@ -750,6 +723,13 @@ impl TabsView {
             .px_1()
             .children(tabs)
             .children(inline);
+        let tabs = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(tabs)
+            .children(shades.into_iter().flatten());
         let menu = self.of_tab.as_ref().map(|(menu, _)| menu.clone());
         div()
             .relative()
@@ -757,19 +737,29 @@ impl TabsView {
             .flex()
             .items_center()
             .children(exit)
-            .child(tabs)
-            .children(beside)
+            .child(keeps_window(tabs))
+            .children(beside.map(|beside| keeps_window(div().flex_none()).child(beside)))
             .children(menu)
     }
 }
 
 impl Render for TabsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if header_in(window, cx) == Header::Compact {
+        if self.dock == Dock::Main && header_in(window, cx) == Header::Compact {
             return div().into_any_element();
         }
         let theme = cx.theme();
         let view = cx.entity();
+        let tabs = container_query(move |size, window, cx| {
+            view.update(cx, |view, cx| {
+                view.draw(size.width, window, cx).into_any_element()
+            })
+        });
+        // What is around it has a color, a height and a line below.
+        if self.dock == Dock::Explorer {
+            let row = div().named(names::EXPLORER_TABS).size_full().pb(px(1.));
+            return row.child(tabs).into_any_element();
+        }
         // They are over the row then.
         let has_focus_mode = self.has_focus_mode(cx);
         let (left, right) = match has_focus_mode {
@@ -784,17 +774,23 @@ impl Render for TabsView {
             .border_b_1()
             .border_color(theme.colors.border)
             .bg(theme.colors.surface0)
-            .child(container_query(move |size, window, cx| {
-                view.update(cx, |view, cx| {
-                    view.draw(size.width, window, cx).into_any_element()
-                })
-            }));
+            .child(tabs);
         let around = div().w_full().flex_none().pl(px(left)).pr(px(right));
         match has_focus_mode {
             true => moves_window(around).child(row).into_any_element(),
             false => row.into_any_element(),
         }
     }
+}
+
+/// What moves the window does not do so by this part of it.
+fn keeps_window(part: Div) -> Div {
+    part.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+fn loading(color: Color) -> Div {
+    let bar = div().w(LOADING).min_w_0().h(px(10.));
+    bar.rounded(radius::FULL).bg(color).opacity(0.9)
 }
 
 /// While it has none, its tab is as wide as this needs.
@@ -804,7 +800,13 @@ fn title(tab: &Tab) -> &str {
         Subject::Terminal(_) => "Terminal",
         Subject::Draft(_) => "New Agent",
         Subject::New(_) => "New tab",
-        Subject::File(_) | Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) => "",
+        Subject::Browser(_) => "Browser",
+        Subject::View(ExplorerView::PullRequest) => "Pull request",
+        Subject::File(_)
+        | Subject::Changes(_)
+        | Subject::Commit(_)
+        | Subject::Setup(_)
+        | Subject::View(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
@@ -829,6 +831,10 @@ pub(crate) fn picture_of(
         Subject::New(_) => Icon::Plus,
         Subject::Changes(_) => Icon::FileDiff,
         Subject::Commit(_) => Icon::GitCommit,
+        Subject::Browser(_) => Icon::Globe,
+        Subject::View(ExplorerView::Files) => Icon::Files,
+        Subject::View(ExplorerView::Changes) => Icon::FileDiff,
+        Subject::View(ExplorerView::PullRequest) => Icon::GitPullRequest,
         Subject::Setup(_) => match tab.setup {
             Some(Status::Completed) => Icon::CircleCheck,
             Some(Status::Failed | Status::Blocked) => Icon::CircleAlert,
@@ -873,18 +879,40 @@ struct Look {
     is_lit: bool,
 }
 
+/// What fills a tab.
+struct Fills {
+    hovered: Color,
+    live: Color,
+}
+
+impl Fills {
+    fn of(dock: Dock, theme: &Theme) -> Self {
+        let colors = &theme.colors;
+        let (hovered, live) = match dock {
+            Dock::Main => (colors.surface_hover, colors.surface_selected),
+            Dock::Explorer => (
+                colors.surface_sidebar_hover,
+                colors.surface_sidebar_selected,
+            ),
+        };
+        Self { hovered, live }
+    }
+}
+
 fn draw_tab(
     tab: &Tab,
     look: Look,
-    width: Pixels,
+    (width, height): (Pixels, Pixels),
     now: &Zoned,
+    dock: Dock,
     window: &Window,
     theme: &Theme,
 ) -> Control {
     let name = names::tab(&tab.subject);
     let group = SharedString::from(name.as_str().to_owned());
     let colors = &theme.colors;
-    let (hovered, foreground) = (colors.surface_hover, colors.foreground);
+    let Fills { hovered, live } = Fills::of(dock, theme);
+    let foreground = colors.foreground;
     let base = theme.font_sizes.base;
     let is_filled = look.is_lit || look.is_quiet;
     let color = match look.is_live || look.is_lit {
@@ -905,45 +933,36 @@ fn draw_tab(
             .into_any_element(),
         None => loading(colors.surface3).into_any_element(),
     };
-    let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
-    let backdrop = Backdrop::of_tab(group.clone(), look.is_live, is_filled);
+    let told = one_line(&told(tab));
+    let backdrop = Backdrop::of_tab(group.clone(), dock, look.is_live, is_filled);
     let picture = picture_of(tab, color, &backdrop, theme);
     let button = div()
         .named(name.clone())
         .role(Role::Button)
-        .aria_label(whole.clone())
+        .aria_label(told.clone())
         .aria_selected(tab.is_selected)
         .w(width)
-        .h(px(28.))
+        .h(height)
         .px_2()
         .rounded(radius::MD)
         .flex()
         .items_center()
         .gap_1()
         .map(|button| match look.is_live {
-            true => button.bg(colors.surface_selected),
+            true => button.bg(live),
             false if is_filled => button.bg(hovered),
             false => button.group_hover(group.clone(), move |button| button.bg(hovered)),
         })
         .child(mark::tab(picture, tab.state, &backdrop, theme))
         .child(label)
         .children(tab.is_unsaved.then(|| draw_unsaved(tab, theme)));
-    let says = |text: String| {
-        div()
+    let details = match &tab.subject {
+        Subject::Agent(id) => details_of_agent(id, tab, told, now, window, theme),
+        _ => div()
             .text_size(base)
             .line_height(line_height(base, window))
             .text_color(foreground)
-            .child(text)
-    };
-    let details = match &tab.subject {
-        Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
-        Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::New(_) => {
-            says(whole)
-        }
-        Subject::File(path) => says(path.clone()),
-        Subject::Changes(_) => says("Working tree diff".into()),
-        Subject::Commit(sha) => says(sha.clone()),
-        Subject::Setup(_) => says(Status::title(tab.setup).into()),
+            .child(told),
     };
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {
         side: Side::Bottom,
@@ -953,7 +972,28 @@ fn draw_tab(
     })
 }
 
-/// What a tab tells while a mouse rests on it.
+/// What a tab says of itself to somebody who does not see it, or rests the mouse on it.
+fn told(tab: &Tab) -> String {
+    let Some(title) = &tab.title else {
+        return "Loading...".into();
+    };
+    match &tab.subject {
+        Subject::File(path) => path.clone(),
+        Subject::Changes(_) | Subject::View(ExplorerView::Changes) => "Working tree diff".into(),
+        Subject::View(ExplorerView::Files) => "Browse workspace files".into(),
+        Subject::Commit(sha) => sha.clone(),
+        Subject::Browser(_) => tab.address.as_ref().unwrap_or(title).clone(),
+        Subject::Setup(_) => Status::title(tab.setup).into(),
+        Subject::Agent(_)
+        | Subject::Terminal(_)
+        | Subject::Subagent(_)
+        | Subject::Draft(_)
+        | Subject::View(ExplorerView::PullRequest)
+        | Subject::New(_) => title.clone(),
+    }
+}
+
+/// What the tab of an agent tells while a mouse rests on it.
 fn details_of_agent(
     id: &str,
     tab: &Tab,

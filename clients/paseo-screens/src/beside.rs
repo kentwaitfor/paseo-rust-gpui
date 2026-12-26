@@ -8,7 +8,9 @@ use paseo_files::Target;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
-use paseo_workspaces::{ExplorerView, Subject, Tab, Tabs, WantedFile, Wish, WorkspaceKey};
+use paseo_workspaces::{
+    Dock, ExplorerView, PanedTabs, Subject, Tab, Tabs, ToldOfTree, WantedFile, Wish, WorkspaceKey,
+};
 
 use crate::download::download;
 use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
@@ -38,14 +40,15 @@ impl Screens {
         self.explorers.get(open)
     }
 
-    pub(crate) fn beside(&self, cx: &App) -> Option<Explorer> {
-        let pane = self.explorer()?;
-        let own = pane.read(cx);
+    pub(crate) fn beside(&self) -> Option<Explorer> {
+        self.explorer()?;
+        let own = self.shown_tabs()?.explorer();
+        let (tabs, body) = self.paned.explorer();
         Some(Explorer {
-            tabs: own.row().clone().into(),
-            body: pane.clone().into(),
-            is_open: own.left.is_open,
-            width: own.left.width,
+            tabs,
+            body,
+            is_open: own.is_open,
+            width: own.width,
         })
     }
 
@@ -55,12 +58,55 @@ impl Screens {
         Some(cx.new(|_| Buttons(open, pane)).into())
     }
 
+    /// Whether the explorer of the open workspace is to see.
+    pub(crate) fn sees_explorer(&self) -> bool {
+        let is_open = self
+            .shown_tabs()
+            .is_some_and(|tabs| tabs.explorer().is_open);
+        match self.is_compact {
+            true => self.explorer_covers,
+            false => is_open && !self.wants_focus_mode,
+        }
+    }
+
+    /// It opens when the user goes to one of its tabs, and may close when it loses the last one.
+    pub(crate) fn follow_way_to_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_tabs().is_some_and(Tabs::take_way_to_explorer) {
+            self.open_explorer(window, cx);
+        }
+        // The shell may be the one that makes the screens now.
+        let screens = cx.weak_entity();
+        cx.defer(move |cx| {
+            // Without them there is nothing to follow.
+            let Some(screens) = screens.upgrade() else {
+                return;
+            };
+            let screens = screens.read(cx);
+            let own = screens.shown_tabs().filter(|_| !screens.is_compact);
+            if let Some(is_open) = own.map(|tabs| tabs.explorer().is_open) {
+                // Without the shell there is nothing left to show it in.
+                let shell = screens.shell.clone();
+                let _ = shell.update(cx, |shell, cx| shell.follow_explorer(is_open, cx));
+            }
+        });
+    }
+
+    fn open_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Without the shell there is nothing left to show it in.
+        let _ = self
+            .shell
+            .update(cx, |shell, cx| shell.open_explorer(window, cx));
+        if let Some(tabs) = self.open_tabs().filter(|_| !is_compact(window)) {
+            tabs.open_explorer(true);
+        }
+    }
+
     /// Only the open workspace has something to follow.
     pub(crate) fn follow_explorers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let is_compact = is_compact(window);
         let near = self.near(cx);
         let seen = self.seen_tabs();
-        let has_focus_mode = self.wants_focus_mode;
+        let sees_explorer = self.sees_explorer();
         let around = Around {
             clock: &self.clock,
             folder: self.folder(),
@@ -74,7 +120,7 @@ impl Screens {
                 .collect(),
             shown: seen.iter().map(|tab| &tab.subject).collect(),
             changed: self.shown_tabs().map(Tabs::changed_files),
-            agents: self.recipients(),
+            agents: self.recipients(cx),
             near,
         };
         for (key, pane) in &self.explorers {
@@ -84,26 +130,48 @@ impl Screens {
                 continue;
             }
             pane.update(cx, |pane, cx| {
-                let is_shown = match is_compact {
-                    true => self.explorer_covers,
-                    false => pane.left.is_open && !has_focus_mode,
-                };
                 let can_be_seen = can_be_seen(window);
                 let seen = Seen {
-                    explorer: is_shown && can_be_seen,
+                    explorer: sees_explorer && can_be_seen,
                     tab: can_be_seen,
                     is_wide: !is_compact,
                 };
                 pane.follow(&around, seen, window, cx);
             });
         }
+        self.find_request(cx);
+    }
+
+    /// The pull request gets a tab by itself, once for each workspace.
+    fn find_request(&mut self, cx: &mut Context<Self>) {
+        let explorer = self.explorer().filter(|_| self.is_here());
+        if explorer.is_none_or(|pane| !pane.read(cx).gives_request()) {
+            return;
+        }
+        let place = self.request_opens_in();
+        if self
+            .open_tabs()
+            .is_some_and(|tabs| tabs.found_request(place))
+        {
+            self.show_soon(cx);
+        }
+    }
+
+    /// What the tabs of the open workspace show that nobody tells about them.
+    pub(crate) fn told_of_tree(&self, cx: &App) -> ToldOfTree {
+        let explorer = self.explorer().map(|pane| pane.read(cx));
+        ToldOfTree {
+            setup: self.setup_status(),
+            request: explorer.and_then(ExplorerPane::request_title).cloned(),
+        }
     }
 
     /// The agents with a tab in the open workspace.
-    fn recipients(&self) -> Vec<Recipient> {
+    fn recipients(&self, cx: &App) -> Vec<Recipient> {
         let paned = self.shown_tabs().map(Tabs::paned);
-        let panes = paned.into_iter().flat_map(|paned| paned.panes().open());
-        let tabs = panes.flat_map(|pane| self.tabs_of(pane));
+        let panes = paned.into_iter().map(PanedTabs::panes);
+        let panes = panes.flat_map(|panes| panes.open().into_iter().chain(panes.docked()));
+        let tabs = panes.flat_map(|pane| self.tabs_of(pane, cx));
         let agent = |tab: Tab| match tab.subject {
             Subject::Agent(agent) => Some(Recipient {
                 agent,
@@ -117,11 +185,13 @@ impl Screens {
 
     /// The lines above a message box lead to the explorer, and from there to the tab.
     pub(crate) fn open_changed_lines(&mut self, cx: &mut Context<Self>) {
-        let explorer = self.explorer().map(|pane| pane.read(cx).left.is_open);
-        if self.is_compact || cfg!(target_os = "ios") || explorer == Some(true) {
+        let is_open = self
+            .shown_tabs()
+            .is_some_and(|tabs| tabs.explorer().is_open);
+        if !self.has_panes() || is_open {
             self.open_changes(cx);
         } else {
-            self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::Changes, cx), cx);
+            self.open_beside_soon(ExplorerView::Changes, |_, _, _| {}, cx);
         }
     }
 
@@ -135,12 +205,7 @@ impl Screens {
                 let size = Viewport::new(size.width.into(), size.height.into());
                 screens.update(cx, |screens, cx| {
                     if size.is_compact() || cfg!(target_os = "ios") {
-                        screens.open_beside(
-                            |pane, _, cx| pane.go_to(ExplorerView::Changes, cx),
-                            window,
-                            cx,
-                        );
-                        return;
+                        return screens.open_beside(ExplorerView::Changes, window, cx);
                     }
                     let place = screens.opens_in(|beside| beside.changes);
                     if let Some(tabs) = screens.open_tabs() {
@@ -195,7 +260,8 @@ impl Screens {
             (Wanted::Reveal(path), _) => self.reveal_elsewhere(path.clone(), cx),
             (Wanted::EditFolder(path), _) => self.edit_folder(path.clone(), cx),
             (Wanted::Request, _) => {
-                self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::PullRequest, cx), cx);
+                self.go_to_request(cx);
+                self.show_soon(cx);
             }
             (Wanted::Download(file), _) => {
                 if let Some(daemon) = self.hosts.daemon(&key.host) {
@@ -209,6 +275,21 @@ impl Screens {
                 }
                 self.show_soon(cx);
             }
+        }
+    }
+
+    /// Goes to the pull request, where the user wants to have it.
+    fn go_to_request(&mut self, cx: &mut Context<Self>) {
+        let place = self.request_opens_in();
+        let Some(tabs) = self.open_tabs() else {
+            return;
+        };
+        tabs.go_to_request(place);
+        let paned = tabs.paned();
+        let pane = paned.pane_of(&Subject::PULL_REQUEST);
+        if pane.is_some_and(|pane| paned.dock_of(pane) == Dock::Main) {
+            // Without the shell there is nothing left that is covered.
+            let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
         }
     }
 
@@ -229,8 +310,14 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if view == ExplorerView::Files || self.git(cx).is_some() {
-            self.open_beside(|pane, _, cx| pane.go_to(view, cx), window, cx);
+        match view {
+            ExplorerView::Files => self.open_beside(view, window, cx),
+            _ if self.git(cx).is_none() => {}
+            ExplorerView::Changes => self.open_beside(view, window, cx),
+            ExplorerView::PullRequest => {
+                self.go_to_request(cx);
+                self.show(window, cx);
+            }
         }
     }
 
@@ -242,11 +329,8 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let entry = Target::Entry(path);
-        self.open_beside(
-            |pane, window, cx| pane.reveal(entry, window, cx),
-            window,
-            cx,
-        );
+        self.open_beside(ExplorerView::Files, window, cx);
+        self.reveal(entry, window, cx);
     }
 
     /// The user wants to see a folder of the open workspace. Its path is from the workspace on, and "." is all of it.
@@ -255,22 +339,23 @@ impl Screens {
             path: path.to_owned(),
             is_selected: false,
         };
-        self.open_beside_soon(|pane, window, cx| pane.reveal(folder, window, cx), cx);
+        let reveal = |screens: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            screens.reveal(folder, window, cx);
+        };
+        self.open_beside_soon(ExplorerView::Files, reveal, cx);
     }
 
-    /// Opens the explorer and goes to something in it.
-    fn open_beside(
-        &mut self,
-        go: impl FnOnce(&mut ExplorerPane, &mut Window, &mut Context<ExplorerPane>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Without the shell there is nothing left to show it in.
-        let _ = self
-            .shell
-            .update(cx, |shell, cx| shell.open_explorer(window, cx));
+    fn reveal(&self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.explorer().cloned() {
-            pane.update(cx, |pane, cx| go(pane, window, cx));
+            pane.update(cx, |pane, cx| pane.reveal(target, window, cx));
+        }
+    }
+
+    /// Opens the explorer and goes to this tab in it.
+    fn open_beside(&mut self, view: ExplorerView, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_explorer(window, cx);
+        if let Some(tabs) = self.open_tabs() {
+            tabs.go_to_in_explorer(&Subject::View(view));
         }
         self.show(window, cx);
     }
@@ -278,14 +363,18 @@ impl Screens {
     /// The same, once the window is done with what led here.
     fn open_beside_soon(
         &self,
-        go: impl FnOnce(&mut ExplorerPane, &mut Window, &mut Context<ExplorerPane>) + 'static,
+        view: ExplorerView,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
         let (window, screens) = (self.window, cx.weak_entity());
         cx.defer(move |cx| {
             // There may be no window any more.
             let _ = window.update(cx, |_, window, cx| {
-                screens.update(cx, |screens, cx| screens.open_beside(go, window, cx))
+                screens.update(cx, |screens, cx| {
+                    screens.open_beside(view, window, cx);
+                    then(screens, window, cx);
+                })
             });
         });
     }
@@ -297,16 +386,11 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pane = self.explorer().cloned();
-        let change = |change: &dyn Fn(&mut paseo_workspaces::Explorer), cx: &mut App| {
-            if let Some(pane) = &pane {
-                pane.update(cx, |pane, _| change(&mut pane.left));
-            }
-        };
-        match *moved {
-            ExplorerMoved::Open(is_open) => change(&|left| left.is_open = is_open, cx),
-            ExplorerMoved::Width(width) => change(&|left| left.width = width, cx),
-            ExplorerMoved::Over(covers) => self.explorer_covers = covers,
+        match (*moved, self.open_tabs()) {
+            (ExplorerMoved::Open(is_open), Some(tabs)) => tabs.open_explorer(is_open),
+            (ExplorerMoved::Width(width), Some(tabs)) => tabs.widen_explorer(width),
+            (ExplorerMoved::Over(covers), _) => self.explorer_covers = covers,
+            (_, None) => {}
         }
         self.show(window, cx);
     }

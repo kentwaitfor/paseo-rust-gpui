@@ -71,7 +71,7 @@ pub use dragging::{Arrow, Scrolled, Spot, Step, TabDrop, TabPlaces, row_speed};
 pub use drops::{DropPlace, Insertion};
 pub use elsewhere::{Elsewhere, changed_lines};
 pub use everywhere::{Everywhere, Found};
-pub use explorer::{Explorer, ExplorerView};
+pub use explorer::{Explorer, ExplorerView, OpensRequest};
 pub use failed_setups::{FailedSetups, can_show_setup};
 pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
@@ -89,7 +89,7 @@ pub use on_host::{
     AgentId, AgentKey, Folder, FolderKey, OnHost, ParentKey, SubagentOnHost, TabKey, TerminalId,
     TerminalKey,
 };
-pub use paned_tabs::{PanedTabs, TabPlace};
+pub use paned_tabs::{Lost, PanedTabs, TabPlace};
 pub use panes::{Direction, Group as PaneGroup, GroupId, Node, PaneId, Panes, Part, Side, moved};
 pub use project::{Host, Placed, Told, pictured, placed};
 pub use recent::{RECENT, Recent};
@@ -107,6 +107,6 @@ pub use state::State;
 pub use tab_sheets::TabSheet;
 pub use tabs::own_title;
 pub use tabs::{
-    ChangesTab, FileSpot, Lines, Subject, Tab, Tabs, WantedFile, row_scrolls, tab_widths,
+    ChangesTab, FileSpot, Lines, Subject, Tab, Tabs, ToldOfTree, WantedFile, share_row,
 };
 pub use workspace::{Heading, Kind, Service, Workspace};

@@ -60,6 +60,7 @@ impl Look {
             contents: panes()
                 .map(|(at, own)| (pane(at), spot(own.content)))
                 .collect(),
+            ..TabPlaces::default()
         }
     }
 

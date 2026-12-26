@@ -33,6 +33,7 @@ use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::Named;
 use paseo_ui::theme::{self, ActiveTheme, Terminal as Theme};
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::Dock;
 
 use crate::daemon::{Daemon, FromTerminal};
 use crate::files::{self, Files};
@@ -71,7 +72,7 @@ pub(crate) struct TerminalPane {
     /// What the daemon sends comes for as long as this is there.
     attached: Option<Task<()>>,
     place: Place,
-    has_focused: bool,
+    has_focused: Option<Dock>,
     menu: Option<(Entity<Menu<Act>>, Subscription)>,
     files: Files,
     /// It stays when it is closed, with the text.
@@ -102,7 +103,7 @@ impl TerminalPane {
             view: None,
             attached: None,
             place: Place::default(),
-            has_focused: false,
+            has_focused: None,
             menu: None,
             files: Files::default(),
             search: None,
@@ -118,12 +119,12 @@ impl TerminalPane {
     }
 
     /// Takes over where the user is, and what the daemon can do if it is connected. A terminal that
-    /// comes to see gets the keyboard if `takes_focus` says so.
+    /// comes to see gets the keyboard if `takes_focus` says where the user is with it.
     pub(crate) fn follow(
         &mut self,
         daemon: Option<Abilities>,
         place: Place,
-        takes_focus: bool,
+        takes_focus: Option<Dock>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -152,11 +153,14 @@ impl TerminalPane {
             cx.notify();
         }
         // Only once each time, so that the user can put it elsewhere.
-        if !(place.open && place.focused && takes_focus) {
-            self.has_focused = false;
-        } else if let Some((view, _)) = self.view.as_ref().filter(|_| !self.has_focused) {
+        let takes_focus = takes_focus.filter(|_| place.open && place.focused);
+        if takes_focus.is_none() {
+            self.has_focused = None;
+        } else if self.has_focused != takes_focus
+            && let Some((view, _)) = &self.view
+        {
             view.focus_handle(cx).focus(window, cx);
-            self.has_focused = true;
+            self.has_focused = takes_focus;
         }
     }
 

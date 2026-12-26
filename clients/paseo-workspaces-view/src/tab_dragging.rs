@@ -1,4 +1,5 @@
-//! Dragging a tab to another place in its row, to another pane or into a pane of its own.
+//! Dragging a tab to another place in its row, to another pane or into a pane of its own. As in
+//! Paseo, the app of a phone has none of that.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -24,6 +25,7 @@ use crate::tabs::{one_line, picture_of};
 
 /// The mouse has to move further than this.
 const STARTS: f64 = 8.;
+const MOBILE_APP: bool = cfg!(target_os = "ios");
 const WIDEST: Pixels = px(200.);
 /// Above and below what the picture of a tab shows, with its border.
 const AROUND: Pixels = px(2. * (4. + 1.));
@@ -108,7 +110,7 @@ fn scrolled(rows: &RefCell<BTreeMap<PaneId, ScrollHandle>>, pane: &PaneId) -> Op
 impl PanesView {
     /// The mouse went down on a tab.
     pub(crate) fn hold_tab(&mut self, tab: &Tab, pressed: Point<Pixels>, window: &Window) {
-        if self.is_held_by_keys() {
+        if MOBILE_APP || self.is_held_by_keys() {
             return;
         }
         self.held = self.place_of(tab).map(|from| TabGrab {
@@ -121,7 +123,7 @@ impl PanesView {
 
     /// The keyboard takes hold of a tab. False if it can't, or has one already.
     pub(crate) fn lift_tab(&mut self, tab: &Tab, window: &Window, cx: &mut Context<Self>) -> bool {
-        let is_free = !self.is_held_by_keys();
+        let is_free = !MOBILE_APP && !self.is_held_by_keys();
         let Some(from) = self.place_of(tab).filter(|_| is_free) else {
             return false;
         };
@@ -315,10 +317,6 @@ impl PanesView {
             By::Mouse { way, .. } => Some(way.as_ref()?.pointer),
             By::Keys { .. } => None,
         };
-        // What is beside the panes takes no tabs.
-        if pointer.is_some_and(|pointer| pointer.x > self.area.get().right()) {
-            return None;
-        }
         let pointer = pointer.map(|pointer| (pointer.x.into(), pointer.y.into()));
         let places = self.places.borrow();
         places.drop_of(&held.tab.subject, pointer, shown)

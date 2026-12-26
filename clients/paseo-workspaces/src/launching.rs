@@ -17,7 +17,7 @@ pub enum Launch {
 }
 
 /// Where the new tab is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Dock {
     /// In a pane.
     #[default]

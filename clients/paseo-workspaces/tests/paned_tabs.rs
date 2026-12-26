@@ -210,6 +210,7 @@ fn name(subject: &Subject) -> String {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
         Subject::File(path) => format!("file_{path}"),
+        Subject::View(view) => view.kind().into(),
         other => unreachable!("no story has {other:?}"),
     }
 }
@@ -421,7 +422,12 @@ fn some_tabs_of_each_pane_stay_as_they_are() {
     let side = tabs.split_with(&agent("d"), &main, Side::Right).unwrap();
     tabs.go_to(agent("e"));
     let alive = |tabs: &Tabs| {
-        let mut alive: Vec<_> = tabs.alive().map(name).collect();
+        let mut alive: Vec<_> = tabs
+            .open()
+            .iter()
+            .filter(|tab| tabs.alive().any(|own| own == *tab))
+            .map(name)
+            .collect();
         alive.sort();
         alive
     };

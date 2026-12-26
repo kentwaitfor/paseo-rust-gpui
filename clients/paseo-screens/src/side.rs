@@ -1,7 +1,7 @@
 //! What opens in a pane at the side instead of the one where the user is.
 
 use gpui::Context;
-use paseo_workspaces::{OpensIn, Subject, Wish};
+use paseo_workspaces::{OpensIn, OpensRequest, Subject, Wish};
 
 use crate::screens::Screens;
 
@@ -18,6 +18,7 @@ pub struct Beside {
     pub changed_files: bool,
     /// What an agent started.
     pub subagents: bool,
+    pub pull_request: OpensRequest,
 }
 
 const fn place(is_beside: bool) -> OpensIn {
@@ -36,6 +37,14 @@ impl Screens {
     /// Where this opens, by what the user chose for it.
     pub(crate) fn opens_in(&self, chosen: impl Fn(&Beside) -> bool) -> OpensIn {
         place(self.has_panes() && chosen(&self.reading.beside))
+    }
+
+    /// Where the pull request opens.
+    pub(crate) fn request_opens_in(&self) -> OpensRequest {
+        match self.has_panes() {
+            true => self.reading.beside.pull_request,
+            false => OpensRequest::Explorer,
+        }
     }
 
     /// Goes to something in the open workspace that the user picked in a list or among the changes.

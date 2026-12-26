@@ -96,6 +96,8 @@ mod comments;
 mod content_width;
 #[path = "screens/explorer.rs"]
 mod explorer;
+#[path = "screens/explorer_tabs.rs"]
+mod explorer_tabs;
 #[path = "screens/files.rs"]
 mod files;
 #[path = "screens/filtering_hosts.rs"]

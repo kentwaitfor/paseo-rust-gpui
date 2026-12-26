@@ -12,9 +12,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle,
-    SharedString, Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, px,
-    size,
+    AnyView, App, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle, SharedString, Stateful,
+    Subscription, Window, div, px, size,
 };
 use jiff::Zoned;
 use paseo_client::background_work::Wish;
@@ -32,13 +31,13 @@ use paseo_workspaces::subagents::{Child, Part, Row, summary};
 use paseo_workspaces::{Elsewhere, HostId, State};
 
 use crate::card::changed_lines;
+use crate::shade::shades;
 use crate::sizes::Sizes;
 use crate::{mark, names};
 
 pub use background::Background;
 
 const BESIDE: Pixels = px(16.);
-const SHADE: Pixels = px(24.);
 
 /// Tells the time where the user is.
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
@@ -339,31 +338,6 @@ impl TrackView {
             cx,
         ))
     }
-
-    /// It shows that there is more on this side.
-    fn draw_shade(&self, is_left: bool, cx: &App) -> Option<AnyElement> {
-        let (at, most) = (-self.scroll.offset().x, self.scroll.max_offset().x);
-        let is_needed = if is_left {
-            at > px(1.)
-        } else {
-            at < most - px(1.)
-        };
-        let color = cx.theme().colors.surface0;
-        let shade = linear_gradient(
-            if is_left { 90. } else { 270. },
-            linear_color_stop(color, 0.),
-            linear_color_stop(color.alpha(0.), 1.),
-        );
-        let place = div().absolute().top_0().bottom_0().w(SHADE).bg(shade);
-        is_needed.then(|| {
-            if is_left {
-                place.left_0()
-            } else {
-                place.right_0()
-            }
-            .into_any_element()
-        })
-    }
 }
 
 impl Render for TrackView {
@@ -409,8 +383,7 @@ impl Render for TrackView {
                     .max_w(cx.theme().content_width)
                     .flex()
                     .child(row)
-                    .children(self.draw_shade(true, cx))
-                    .children(self.draw_shade(false, cx)),
+                    .children(shades(&self.scroll, cx.theme().colors.surface0)),
             )
             .into_any_element()
     }

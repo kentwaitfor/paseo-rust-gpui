@@ -113,6 +113,7 @@ fn tab(id: &str, title: Option<&str>, state: State) -> Tab {
         setup: None,
         provider: None,
         last_activity: Some(Time(5 * MINUTE)),
+        address: None,
     }
 }
 
@@ -224,6 +225,7 @@ fn a_terminal_has_a_tab_as_an_agent_does() {
     let terminal = Tab {
         subject: subject.clone(),
         last_activity: None,
+        address: None,
         ..tab("", Some("zsh"), State::Running)
     };
     let (mut driver, views) = opened(WIDE, None, vec![terminal]);
@@ -303,11 +305,9 @@ fn a_tab_looks_hovered_while_its_menu_is_open() {
     driver.right_click(&chip);
     driver.wait(Duration::ZERO);
     assert!(driver.find(&cross).is_some());
-    // As in the original, it stays so until the mouse has been on it again.
+    // As in the original, it stays so until the mouse moves elsewhere.
     driver.press("escape");
-    driver.hover(&names::tab(&agent("a")));
     assert!(driver.find(&cross).is_some());
-    driver.hover(&chip);
     driver.hover(&names::tab(&agent("a")));
     assert!(driver.find(&cross).is_none());
 }
