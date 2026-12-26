@@ -1253,6 +1253,10 @@ impl Handle for Talk {
         })
     }
 
+    fn can_stop_work(&self) -> bool {
+        true
+    }
+
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(self.background.stop(&self.server, id))
     }

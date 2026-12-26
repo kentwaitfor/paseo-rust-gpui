@@ -15,8 +15,8 @@ impl Agents {
         cwd: String,
         mut config: Config,
     ) -> Result<(Vec<Setting>, Map<String, Value>), AgentError> {
-        let known = self.provider(provider)?;
         check_folder(&cwd).await?;
+        let known = self.provider(provider)?;
         let own = config.provider_options.clone().unwrap_or_default();
         known.check(&own).map_err(AgentError::BadOptions)?;
         let options = known.options(own);

@@ -1047,6 +1047,10 @@ impl Handle for Talk {
         Box::pin(self.saved_messages())
     }
 
+    fn can_stop_work(&self) -> bool {
+        true
+    }
+
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(self.end_work(id))
     }

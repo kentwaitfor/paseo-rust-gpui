@@ -307,6 +307,11 @@ impl Screens {
                 ..std::mem::take(&mut self.told)
             }
         };
+        if let Some(editor) = self.profiles.editor.as_ref()
+            && !self.told.is_connected
+        {
+            editor.form.update(cx, |form, _| form.disconnected());
+        }
         let workspaces = &self.told.directory.workspaces;
         let awaited = self.awaited.take();
         self.awaited = awaited.filter(|key| workspaces.get(&key.id).is_none());

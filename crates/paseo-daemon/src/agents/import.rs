@@ -61,7 +61,6 @@ impl Agents {
     /// Makes an agent that goes on with a conversation, also if another agent has it. That one
     /// comes back if it is archived. Returns the new one with the number of its rows.
     pub async fn resume(&self, asked: Resumption) -> Result<(Agent, usize), AgentError> {
-        self.provider(&asked.provider)?;
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         let mut owner: Option<(Arc<Live>, Agent)> = None;
         for live in live {
@@ -119,8 +118,16 @@ impl Agents {
             tool_policy: (asked.config.tool_policy.or(before.tool_policy)).or(policy),
         };
         let cwd = asked.cwd.or_else(|| owner.map(|agent| agent.cwd.clone()));
-        let cwd = cwd.or_else(|| saved("cwd")).unwrap_or_default();
-        check_folder(&cwd).await?;
+        let cwd = cwd.or_else(|| saved("cwd")).filter(|cwd| !cwd.is_empty());
+        if let Some(cwd) = &cwd {
+            check_folder(cwd).await?;
+        }
+        self.provider(&asked.provider)
+            .map_err(|error| match error {
+                AgentError::NoProvider(id) => AgentError::NoClient(id),
+                error => error,
+            })?;
+        let cwd = cwd.ok_or(AgentError::NoPlace)?;
         let plan = Plan {
             id: Uuid::new_v4().to_string(),
             provider: asked.provider,

@@ -25,6 +25,7 @@ mod near;
 mod new_agent;
 mod new_workspace;
 mod offers;
+mod profile_sheet;
 mod profiles;
 mod provider_subagent;
 mod reading;
