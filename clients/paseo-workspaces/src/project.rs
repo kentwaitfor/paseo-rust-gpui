@@ -97,6 +97,12 @@ pub fn placed(host: &HostId, told: &Told<'_>) -> Vec<Placed> {
 }
 
 impl Host<'_> {
+    /// For a menu. One without a name goes by its id.
+    pub(crate) fn choice(&self) -> (HostId, String) {
+        let name = Some(self.name.trim()).filter(|name| !name.is_empty());
+        (self.id.clone(), name.unwrap_or(&self.id.0).to_owned())
+    }
+
     /// The folder, if this machine can show it.
     pub(crate) fn near_folder(&self, folder: &str) -> Option<String> {
         let folder = folder.trim();

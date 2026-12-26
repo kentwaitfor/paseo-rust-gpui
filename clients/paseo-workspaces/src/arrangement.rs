@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::filter::{Filter, Labelled};
-use crate::key::{ProjectKey, WorkspaceKey};
+use crate::key::{HostId, ProjectKey, WorkspaceKey};
 use crate::list::GroupKey;
 use crate::project::Project;
 
@@ -104,12 +104,15 @@ pub enum Arrange {
     Sort(Sort),
     /// Shows what works in the background, or no longer.
     Background,
+    /// Wants to see this daemon too, or no longer.
+    Host(HostId),
+    AllHosts,
     /// Wants to see this project too, or no longer.
     Project(ProjectKey),
     AllProjects,
     Label(Labelled),
     AnyLabel,
-    /// Nothing is hidden any more because of its project or labels.
+    /// Nothing is hidden any more because of its project or labels. The daemons stay as they are.
     Unfiltered,
 }
 
@@ -144,11 +147,13 @@ impl Arrangement {
             Arrange::Group(grouping) => self.group_by(*grouping),
             Arrange::Sort(sort) => self.sort = *sort,
             Arrange::Background => self.shows_background = !self.shows_background,
+            Arrange::Host(host) => self.filter.toggle_host(host),
+            Arrange::AllHosts => self.filter.hosts.clear(),
             Arrange::Project(project) => self.filter.toggle_project(project),
             Arrange::AllProjects => self.filter.projects.clear(),
             Arrange::Label(label) => self.filter.toggle_label(label),
             Arrange::AnyLabel => self.filter.labels.clear(),
-            Arrange::Unfiltered => self.filter = Filter::default(),
+            Arrange::Unfiltered => self.filter.clear(),
         }
     }
 

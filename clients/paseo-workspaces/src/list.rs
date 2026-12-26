@@ -26,6 +26,8 @@ pub struct List {
 /// What the user can choose for the list, beside what is in the arrangement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choices {
+    /// All daemons with their names, also those that the user does not want to see.
+    pub hosts: Vec<(HostId, String)>,
     /// All projects with their names, also those that the user does not want to see.
     pub projects: Vec<(ProjectKey, String)>,
     /// What of the filter fits something now.
@@ -131,9 +133,10 @@ pub fn list(
     arrangement: &mut Arrangement,
     selected: Option<&WorkspaceKey>,
 ) -> List {
-    let has_times = hosts.iter().all(|host| host.has_times);
+    let seen = arrangement.filter.hosts_of(hosts);
+    let has_times = seen.iter().all(|host| host.has_times);
     let sort = arrangement.project_sort(has_times);
-    let mut all = Everything::of(hosts, sort);
+    let mut all = Everything::of(&seen, sort);
     arrangement.take_in(&all.projects, sort);
     put_in_order(&mut all, arrangement, sort);
 
@@ -142,6 +145,7 @@ pub fn list(
     let projects = all.projects.iter();
     let projects = projects.map(|project| (project.key.clone(), project.name.clone()));
     let choices = Choices {
+        hosts: hosts.iter().map(Host::choice).collect(),
         projects: projects.collect(),
         filter,
         has_times,
@@ -152,7 +156,7 @@ pub fn list(
         Some(Empty::Hidden)
     } else if had_some {
         None
-    } else if hosts.iter().any(|host| host.told.is_none()) {
+    } else if seen.iter().any(|host| host.told.is_none()) {
         Some(Empty::Loading)
     } else {
         Some(Empty::NoProjects)
