@@ -1719,15 +1719,15 @@ fn a_terminal_gets_another_name() {
 }
 
 #[test]
-fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
+fn a_tab_has_the_keyboard_after_its_menu() {
     let mut app = with_terminals(&["t"]);
     app.show("t", granted("t"));
     app.asked.take();
     app.driver.right_click(&terminal("t"));
     app.driver.press("escape");
     app.driver.type_text("x");
-    assert!(app.asked.take().is_empty());
-    assert!(!app.driver.has_focus(&terminal("t")));
+    assert!(app.asked.take().is_empty(), "the terminal hears nothing");
+    assert!(app.driver.has_focus(&terminal("t")));
 }
 
 const SURFACE: Name = Name::new("terminal-surface");

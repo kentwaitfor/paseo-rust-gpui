@@ -77,9 +77,9 @@ impl Opening {
         self.covered = Some(covered);
     }
 
-    /// Nobody has the keyboard after it.
-    pub(crate) fn give_back_to_nobody(&mut self) {
-        self.before = None;
+    /// Who has the keyboard after it, if anybody has it.
+    pub(crate) fn give_back_to(&mut self, before: Option<FocusHandle>) {
+        self.before = before;
     }
 }
 

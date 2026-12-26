@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div,
-    Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, Stateful,
-    Subscription, Task, WeakFocusHandle, Window, div, px,
+    Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString,
+    Stateful, Subscription, Task, WeakFocusHandle, Window, div, px,
 };
 
 use crate::floating::{Align, Side, Spot, beside, beside_made, over};
@@ -236,6 +236,17 @@ pub fn has_focus(window: &Window, cx: &App) -> bool {
     let latest = cx.try_global::<Latest>();
     let latest = latest.and_then(|latest| latest.0.upgrade());
     latest.is_some_and(|control| control.is_focused(window))
+}
+
+/// The control that the right button was pressed on last, and where in the window.
+struct Asked(WeakFocusHandle, Point<Pixels>);
+
+impl Global for Asked {}
+
+/// The control of which somebody opens the menu now, with the right button at this place.
+pub(crate) fn asked_at(place: Point<Pixels>, cx: &App) -> Option<FocusHandle> {
+    let Asked(control, at) = cx.try_global::<Asked>()?;
+    (*at == place).then(|| control.upgrade()).flatten()
 }
 
 struct State {
@@ -524,9 +535,12 @@ impl RenderOnce for Control {
         let mut button = button.relative();
         let cursor = button.style().mouse_cursor;
         let button = if !is_disabled {
-            let own = focus.clone();
+            let (own, asked) = (focus.clone(), focus.downgrade());
             let cursor = cursor.unwrap_or(CursorStyle::PointingHand);
             let button = button.track_focus(focus).cursor(cursor).children(ring);
+            let button = button.on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                cx.set_global(Asked(asked.clone(), event.position));
+            });
             // A press gives it the focus at once, but `on_focus` comes only when the window draws.
             button.on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 cx.set_global(Latest(own.downgrade()));

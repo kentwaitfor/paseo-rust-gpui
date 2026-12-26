@@ -143,6 +143,7 @@ fn a_row_opens_as_soon_as_the_mouse_is_down_on_it() {
         own.driver.press("escape");
         own.settle();
         assert_eq!(own.events(), []);
+        assert!(own.driver.has_focus(&row("w3")), "it has the keyboard now");
 
         own.point_at("w4");
         let kebab = own.middle(&names::kebab(&workspace("w4")));

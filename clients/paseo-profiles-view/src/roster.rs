@@ -14,7 +14,7 @@ use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::reorder::reorderable;
 use paseo_ui::theme::{ActiveTheme, icon, radius};
-use paseo_ui::toolbar::toolbar_button;
+use paseo_ui::toolbar::menu_button;
 
 use crate::names;
 use crate::page::{ProfilesPage, RowAct};
@@ -306,16 +306,17 @@ impl ProfilesPage {
         let is_own = self.menu_row.as_ref() == Some(&id);
         let is_open = is_own && self.menu.read(cx).is_open();
         let named = (names::menu(&id), format!("Actions for {}", entry.name));
-        let button = toolbar_button(named, Icon::EllipsisVertical, sizing, cx.theme())
-            .highlighted(is_open, cx.theme())
-            .on_click(Box::new(cx.listener(move |page, _, window, cx| {
+        let icon = Icon::EllipsisVertical;
+        let button = menu_button(named, icon, is_open, sizing, cx.theme()).on_click(Box::new(
+            cx.listener(move |page, _, window, cx| {
                 page.menu_row = Some(id.clone());
                 page.menu.update(cx, |menu, cx| {
                     menu.show(entries(&id, place), cx);
                     menu.toggle(window, cx);
                 });
                 cx.notify();
-            })));
+            }),
+        ));
         div()
             .relative()
             .flex_none()

@@ -12,7 +12,7 @@ use paseo_ui::names::Named;
 use paseo_ui::overlay::focus_beside;
 use paseo_ui::shell::{FocusNext, FocusPrevious, Room};
 use paseo_ui::theme::{ActiveTheme, icon};
-use paseo_ui::toolbar::toolbar_button;
+use paseo_ui::toolbar::{menu_button, toolbar_button};
 
 use crate::look::Shape;
 use crate::names;
@@ -75,8 +75,9 @@ impl ProfilesPage {
             let label = format!("Actions for {title}");
             let opened = self.more.clone();
             let named = (names::MORE, label);
-            let button = toolbar_button(named, Icon::EllipsisVertical, sizing, cx.theme())
-                .highlighted(self.more.read(cx).is_open(), cx.theme())
+            let is_open = self.more.read(cx).is_open();
+            let icon = Icon::EllipsisVertical;
+            let button = menu_button(named, icon, is_open, sizing, cx.theme())
                 .disabled(is_saving)
                 .on_click(Box::new(move |_, window, cx| {
                     opened.update(cx, |menu, cx| {

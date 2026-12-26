@@ -11,7 +11,9 @@ use paseo_ui::menu::{Entry, Item, Menu, Opens};
 use paseo_ui::names::Name;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::theme::icon::SM;
-use paseo_ui::toolbar::{End, busy, controls, label_button, lead, toolbar, toolbar_button};
+use paseo_ui::toolbar::{
+    End, busy, controls, label_button, lead, menu_button, toolbar, toolbar_button,
+};
 
 use crate::counts::counts;
 use crate::names;
@@ -267,8 +269,7 @@ impl Bar {
             let is_open = menu.read(cx).is_open();
             let toggled = menu.clone();
             let named = (names::OPTIONS, "Diff options");
-            let button = toolbar_button(named, Icon::Ellipsis, sizing, theme)
-                .highlighted(is_open, theme)
+            let button = menu_button(named, Icon::Ellipsis, is_open, sizing, theme)
                 .on_click(Box::new(move |_, window, cx| {
                     toggled.update(cx, |menu, cx| menu.toggle(window, cx));
                 }))

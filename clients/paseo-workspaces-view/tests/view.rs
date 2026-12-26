@@ -656,6 +656,8 @@ fn the_card_goes_when_something_else_happens() {
 
     driver.move_mouse(row.bottom_right() + point(px(200.), px(0.)));
     point_at(&mut driver, "w4");
+    // The other row had the keyboard after its menu, and so its card.
+    driver.wait(fade);
     assert!(driver.find(&names::CARD).is_some());
     driver.update(|_, cx| {
         app.update(cx, |app, cx| {

@@ -82,6 +82,19 @@ pub fn toolbar_button_in(
         .tooltip(Tooltip::new(label, Side::Bottom).small())
 }
 
+/// Like [`toolbar_button`], for one that opens a menu. No tooltip says its name, as in the original:
+/// there it waits for a place that such a button never tells.
+pub fn menu_button(
+    (name, label): (Name, impl Into<SharedString>),
+    icon: Icon,
+    is_open: bool,
+    sizing: Sizing,
+    theme: &Theme,
+) -> Control {
+    let color = theme.colors.foreground_extra_muted;
+    icon_button((name, label), icon, color, Place::Block, sizing, theme).highlighted(is_open, theme)
+}
+
 /// In place of a button that is at work, and does nothing else meanwhile.
 pub fn busy(name: Name, place: Place, sizing: Sizing, theme: &Theme) -> Div {
     let color = theme.colors.foreground_extra_muted;

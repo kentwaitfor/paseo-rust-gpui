@@ -274,6 +274,16 @@ fn a_submenu_to_write_in_ignores_where_the_mouse_is() {
 }
 
 #[test]
+fn nothing_has_the_keyboard_after_a_right_click_beside_the_controls() {
+    let mut own = Person::new(WINDOW, Opens::Below, point(px(100.), px(100.)));
+    own.click_right(point(px(300.), px(300.)));
+    assert!(own.driver.has_focus(&MENU));
+    own.driver.press("escape");
+    assert!(!own.is_open());
+    assert!(own.driver.update(|window, cx| window.focused(cx).is_none()));
+}
+
+#[test]
 fn the_keyboard_goes_round_and_into_a_submenu() {
     let mut own = Person::at_menu();
     assert!(own.driver.has_focus(&MENU));

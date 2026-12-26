@@ -33,7 +33,7 @@ pub use self::row::{Draw, Row};
 use crate::clamped::clamped;
 use crate::color::Color;
 use crate::content::thumbnail;
-use crate::control::{Tipped, Tooltip};
+use crate::control::{Tipped, Tooltip, asked_at};
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::{self, lines};
 use crate::host_icon::host_icon;
@@ -235,28 +235,28 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         self.open_from(None, window, cx);
     }
 
-    /// Opens it at a point of the window, as after a right click. As in the original, nothing has the
-    /// keyboard once it has closed.
+    /// Opens it at a point of the window, as after a right click. As in the original, the control that
+    /// was clicked has the keyboard once it has closed. Otherwise nothing has it.
     pub fn open_at(&mut self, place: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         // A browser tells where a mouse was pressed in whole points.
-        let place = place.map(|side| side.floor());
-        self.open_from(Some(place), window, cx);
+        let whole = place.map(|side| side.floor());
+        if self.open_from(Some(whole), window, cx) {
+            self.opening.give_back_to(asked_at(place, cx));
+        }
     }
 
+    /// False if it was open already.
     fn open_from(
         &mut self,
         place: Option<Point<Pixels>>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !self.opening.open(window, cx) {
-            return;
+            return false;
         }
         self.opening
             .closes_with(cx.observe_global_in::<Covered>(window, Self::close));
-        if place.is_some() {
-            self.opening.give_back_to_nobody();
-        }
         self.at = place;
         self.show_page(None, cx);
         self.first.set(None);
@@ -270,6 +270,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         }
         cx.emit(MenuEvent::Opened);
         cx.notify();
+        true
     }
 
     /// Nothing closes it while something that it started is going on.

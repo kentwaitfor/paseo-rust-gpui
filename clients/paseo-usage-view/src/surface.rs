@@ -296,7 +296,6 @@ impl Surface {
         }
         let theme = cx.theme();
         let muted = theme.colors.foreground_muted;
-        let says = |label| Tooltip::new(label, Side::Bottom).small();
         let refresh = match view {
             View::Off(_) | View::Unavailable(_) => None,
             _ => {
@@ -316,20 +315,16 @@ impl Surface {
                     icon_button(named, Icon::RotateCw, muted, place, sizing, theme)
                         .on_click(Box::new(cx.listener(|this, _, _, cx| this.refresh_all(cx))))
                 };
-                Some(button.tooltip(says("Refresh all")))
+                Some(button.tooltip(Tooltip::new("Refresh all", Side::Bottom).small()))
             }
         };
+        // As in the original, no tooltip says the name of a button with a menu.
         let is_open = self.menu.read(cx).is_open();
         let named = (names::OPTIONS, "Settings");
         let options = icon_button(named, Icon::Settings, muted, place, sizing, theme)
             .highlighted(is_open, theme)
             .expanded(is_open)
             .on_click(self.press_options());
-        let options = if is_open {
-            options
-        } else {
-            options.tooltip(says("Settings"))
-        };
         refresh
             .into_iter()
             .chain([options.child(self.menu.clone())])
