@@ -12,7 +12,7 @@ use paseo_content::links::{
 use paseo_ui::leaving;
 use paseo_ui::shell::Asked;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{AgentId, AgentKey, FileSpot, HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{AgentId, AgentKey, FileSpot, HostId, OpensIn, Subject, Wish, WorkspaceKey};
 
 use crate::file::{FilePane, FromFile};
 use crate::screens::Screens;
@@ -25,7 +25,9 @@ pub(crate) enum Text {
     Chat,
     File,
     /// Each press opens something here, also if the one before is still on its way.
-    Terminal,
+    Terminal {
+        is_beside: bool,
+    },
 }
 
 /// A text with links.
@@ -145,7 +147,7 @@ impl Screens {
             });
         });
         match text {
-            Text::Terminal => opening.detach(),
+            Text::Terminal { .. } => opening.detach(),
             Text::Chat | Text::File => self.links.opening = Some(opening),
         }
     }
@@ -169,7 +171,7 @@ impl Screens {
         };
         let moved = match around.text {
             Text::Chat => Search::moved(&file, folder),
-            Text::File | Text::Terminal => None,
+            Text::File | Text::Terminal { .. } => None,
         };
         let moved = moved.zip(folder.map(String::from));
         let daemon = self.daemon_here().cloned();
@@ -201,14 +203,21 @@ impl Screens {
         };
         let path = match (around.text, mentioned(&file.path, around.folder())) {
             // As in the original, a file can have two tabs because of this.
-            (Text::Terminal, _) => file.path,
+            (Text::Terminal { .. }, _) => file.path,
             (_, Some(Mentioned::File(path))) => path,
             (_, Some(Mentioned::Folder(_)) | None) => return,
         };
         let spot = FileSpot::new(&path, file.lines.start, file.lines.end);
         if let Some((spot, key)) = spot.zip(self.selected.clone()) {
             let from = self.front_key().map(|tab| tab.subject);
-            self.open_file(key, spot, from.as_ref(), cx);
+            let place = match around.text {
+                Text::Terminal { is_beside: true } if self.has_panes() => {
+                    return self.open_at_side(&Wish::File(spot), from.as_ref(), cx);
+                }
+                Text::Terminal { .. } => OpensIn::Main,
+                Text::Chat | Text::File => self.opens_in(|beside| beside.chat_files),
+            };
+            self.open_file(key, spot, (place, from.as_ref()), cx);
         }
     }
 
@@ -322,11 +331,13 @@ impl Screens {
     pub(crate) fn hear_terminal(
         &mut self,
         _: Entity<TerminalPane>,
-        OpenPath(file): &OpenPath,
+        OpenPath { file, is_beside }: &OpenPath,
         cx: &mut Context<Self>,
     ) {
         let around = Around {
-            text: Text::Terminal,
+            text: Text::Terminal {
+                is_beside: *is_beside,
+            },
             folder: self.folder().map(String::from),
         };
         self.open_mentioned(file.clone(), around, cx);

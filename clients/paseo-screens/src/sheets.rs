@@ -16,7 +16,8 @@ use paseo_ui::icon::Icon;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::subagents::{Child, Parent};
 use paseo_workspaces::{
-    AgentKey, Closing, ParentKey, Subject, TabKey, TabSheet, Tabs, WorkspaceKey, is_started_here,
+    AgentKey, Closing, OpensIn, ParentKey, Subject, TabKey, TabSheet, Tabs, Wish, WorkspaceKey,
+    is_started_here,
 };
 use paseo_workspaces_view::Track;
 
@@ -140,6 +141,16 @@ impl Screens {
     /// Goes to it in the open workspace, in a sheet if it belongs there. The user came from another
     /// tab, if there is `from`.
     pub(crate) fn go_to_subject(&mut self, subject: Subject, from: Option<&Subject>) {
+        self.go_to_subject_in(OpensIn::Main, subject, from);
+    }
+
+    /// The same, where a window with panes has it in this one.
+    pub(crate) fn go_to_subject_in(
+        &mut self,
+        place: OpensIn,
+        subject: Subject,
+        from: Option<&Subject>,
+    ) {
         let Some(key) = &self.selected else {
             return;
         };
@@ -148,10 +159,9 @@ impl Screens {
         let Some(tabs) = self.open_tabs() else {
             return;
         };
-        match (is_compact, from) {
-            (true, _) => tabs.go_to_in_narrow(subject, from, is_started_here),
-            (false, Some(from)) => tabs.go_to_from(from, subject),
-            (false, None) => tabs.go_to(subject),
+        match is_compact {
+            true => tabs.go_to_in_narrow(subject, from, is_started_here),
+            false => tabs.open_in(place, &Wish::Other(subject), from),
         }
     }
 

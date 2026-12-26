@@ -8,7 +8,7 @@ use paseo_files::Target;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
-use paseo_workspaces::{ExplorerView, Subject, Tab, Tabs, WantedFile, WorkspaceKey};
+use paseo_workspaces::{ExplorerView, Subject, Tab, Tabs, WantedFile, Wish, WorkspaceKey};
 
 use crate::download::download;
 use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
@@ -141,8 +141,9 @@ impl Screens {
                         );
                         return;
                     }
+                    let place = screens.opens_in(|beside| beside.changes);
                     if let Some(tabs) = screens.open_tabs() {
-                        tabs.go_to_changes(None);
+                        tabs.open_in(place, &Wish::Changes(None), None);
                     }
                     screens.show(window, cx);
                 })
@@ -166,18 +167,25 @@ impl Screens {
             return;
         }
         match (wanted, from) {
-            (Wanted::File(file), From::Explorer) => self.look_at_file(key, file, cx),
-            (Wanted::File(file), From::Tab) => {
-                let from = self.shown_tab().cloned();
-                self.open_file(key.clone(), file.clone(), from.as_ref(), cx);
+            (Wanted::File(file), from) => {
+                let place = self.opens_in(|beside| match from {
+                    From::Files => beside.explorer_files,
+                    From::Explorer => beside.changes,
+                    From::Tab => beside.changed_files,
+                });
+                self.look_at(place, &Wish::File(file.clone()), cx);
+            }
+            (Wanted::FileBeside(file), _) => {
+                self.open_at_side(&Wish::File(file.clone()), None, cx);
             }
             (Wanted::Changes(file), _) => {
-                let at = (self.clock)(cx).timestamp().as_millisecond();
-                let file = file.clone().map(|path| WantedFile { path, at });
-                if let Some(tabs) = self.open_tabs() {
-                    tabs.go_to_changes(file);
-                }
-                self.show_soon(cx);
+                let place = self.opens_in(|beside| beside.changes);
+                let wish = self.changes_at(file.clone(), cx);
+                self.look_at(place, &wish, cx);
+            }
+            (Wanted::ChangesBeside(file), _) => {
+                let wish = self.changes_at(Some(file.clone()), cx);
+                self.open_at_side(&wish, None, cx);
             }
             (Wanted::Attach(parts), _) => self.attach_parts(key, parts, cx),
             (Wanted::Review(review), _) => self.attach_review(key, from, review.clone(), cx),
@@ -201,6 +209,11 @@ impl Screens {
                 self.show_soon(cx);
             }
         }
+    }
+
+    fn changes_at(&self, file: Option<String>, cx: &App) -> Wish {
+        let at = (self.clock)(cx).timestamp().as_millisecond();
+        Wish::Changes(file.map(|path| WantedFile { path, at }))
     }
 
     /// What Git can do in the open workspace. `None` without Git.

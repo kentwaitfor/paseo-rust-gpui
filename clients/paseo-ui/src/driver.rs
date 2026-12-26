@@ -126,7 +126,12 @@ impl Driver {
     }
 
     pub fn click_at(&mut self, place: Point<Pixels>) {
-        self.window.simulate_click(place, Modifiers::default());
+        self.click_at_holding(place, Modifiers::default());
+    }
+
+    /// The same while these keys are held.
+    pub fn click_at_holding(&mut self, place: Point<Pixels>, keys: Modifiers) {
+        self.window.simulate_click(place, keys);
     }
 
     /// Moves the mouse to the middle of an element.

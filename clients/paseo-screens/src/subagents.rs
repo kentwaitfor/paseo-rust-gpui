@@ -18,8 +18,8 @@ use paseo_workspaces::subagents::{
     Child, Doubt, Parent, Row, before_archiving, before_detaching, name_of, rows, starter_of,
 };
 use paseo_workspaces::{
-    AgentId, AgentKey, Elsewhere, HostId, OnHost, ParentKey, Retry, State, SubagentOnHost, Subject,
-    TabKey, WorkspaceKey,
+    AgentId, AgentKey, Elsewhere, HostId, OnHost, OpensIn, ParentKey, Retry, State, SubagentOnHost,
+    Subject, TabKey, WorkspaceKey,
 };
 use paseo_workspaces_view::{OpenChanges, PageClosed};
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
@@ -246,12 +246,14 @@ impl Screens {
             }
             TrackEvent::Open(Child::Agent(id)) => {
                 let from = own_subject(parent);
-                self.open_agent_from(&beside(id), Some(&from), window, cx);
+                let place = self.opens_in(|beside| beside.subagents);
+                self.open_agent_from(&beside(id), (place, Some(&from)), window, cx);
             }
             TrackEvent::Open(Child::OfProvider(id)) => {
                 let (agent, id) = (agent.id().to_string(), id.clone());
                 let subject = Subject::Subagent(SubagentKey { agent, id });
-                self.go_to_subject(subject, Some(&own_subject(parent)));
+                let place = self.opens_in(|beside| beside.subagents);
+                self.go_to_subject_in(place, subject, Some(&own_subject(parent)));
                 self.show(window, cx);
             }
             // Its provider can't let go of it.
@@ -280,29 +282,30 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_agent_from(key, None, window, cx);
+        self.open_agent_from(key, (OpensIn::Main, None), window, cx);
     }
 
     /// The same from a tab of the open workspace.
     fn open_agent_from(
         &mut self,
         key: &AgentKey,
-        mut from: Option<&Subject>,
+        (mut place, mut from): (OpensIn, Option<&Subject>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let place = self.agent(key).and_then(|agent| {
+        let workspace = self.agent(key).and_then(|agent| {
             let id = agent.said.workspace_id.clone().filter(|id| !id.is_empty());
             Some(WorkspaceKey {
                 host: key.host().clone(),
                 id: id?,
             })
         });
-        if let Some(place) = place.filter(|place| self.selected.as_ref() != Some(place)) {
-            self.visit(place, window, cx);
-            from = None;
+        let elsewhere = workspace.filter(|own| self.selected.as_ref() != Some(own));
+        if let Some(workspace) = elsewhere {
+            self.visit(workspace, window, cx);
+            (place, from) = (OpensIn::Main, None);
         }
-        self.go_to_subject(Subject::Agent(key.id().to_string()), from);
+        self.go_to_subject_in(place, Subject::Agent(key.id().to_string()), from);
         self.attention.focus();
         self.show(window, cx);
     }

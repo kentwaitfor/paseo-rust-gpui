@@ -37,6 +37,8 @@ pub(crate) struct ChangesPane {
     offers: Vec<FileAction>,
     /// The program that shows files in their folders.
     file_manager: Option<SharedString>,
+    /// The changes can open in a pane at the side.
+    opens_beside: bool,
     /// What is written about the changes, and where that belongs.
     reviews: (Entity<Reviews>, Place),
     agents: Vec<Recipient>,
@@ -76,6 +78,7 @@ impl ChangesPane {
             layout,
             offers: vec![],
             file_manager: None,
+            opens_beside: false,
             reviews,
             agents: vec![],
         };
@@ -145,8 +148,10 @@ impl ChangesPane {
     }
 
     pub(crate) fn set_near(&mut self, near: &Near, cx: &mut Context<Self>) {
-        if self.file_manager != near.file_manager {
+        let opens_beside = near.has_panes && self.place == Watcher::Explorer;
+        if self.file_manager != near.file_manager || self.opens_beside != opens_beside {
             self.file_manager.clone_from(&near.file_manager);
+            self.opens_beside = opens_beside;
             self.offers.clear();
             self.tell(cx);
         }
@@ -166,6 +171,9 @@ impl ChangesPane {
             FileAction::CopyRelativePath,
             FileAction::Download,
         ];
+        if self.opens_beside {
+            offers.push(FileAction::OpenToSide);
+        }
         if self.file_manager.is_some() {
             offers.push(FileAction::Reveal);
         }
@@ -299,6 +307,7 @@ impl ChangesPane {
                     cx.emit(Wanted::File(file));
                 }
             }
+            FileAction::OpenToSide => cx.emit(Wanted::ChangesBeside(path.to_owned())),
             FileAction::Reveal => cx.emit(Wanted::Reveal(place.full(path))),
             FileAction::CopyPath => copy(&place.full(path), "Path", cx),
             FileAction::CopyRelativePath => {

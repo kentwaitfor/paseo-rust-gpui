@@ -35,7 +35,8 @@ use paseo_workspaces::new_workspace::{Candidate, HostChoice};
 use paseo_workspaces::subagents::Parent;
 use paseo_workspaces::{
     AgentKey, Arrangement, ClosedTabs, FailedSetups, FileSpot, FolderKey, Heading, Host, HostId,
-    List, PaneId, Subject, Tab, TabKey, Tabs, TerminalId, TerminalKey, WorkspaceKey, list,
+    List, OpensIn, PaneId, Subject, Tab, TabKey, Tabs, TerminalId, TerminalKey, Wish, WorkspaceKey,
+    list,
 };
 use paseo_workspaces_view::{
     Display, HeaderEvent, HeaderOffers, HeaderView, ListEvent, ListView, NewTab, PanesEvent,
@@ -930,7 +931,7 @@ impl Screens {
         &mut self,
         key: WorkspaceKey,
         file: FileSpot,
-        from: Option<&Subject>,
+        (place, from): (OpensIn, Option<&Subject>),
         cx: &mut Context<Self>,
     ) {
         if self.selected.as_ref() != Some(&key) {
@@ -938,38 +939,15 @@ impl Screens {
         }
         let is_compact = self.is_compact;
         if let Some(tabs) = self.open_tabs() {
-            match (is_compact, from) {
-                (true, _) => tabs.go_to_file_in_narrow(&file, from),
-                (false, Some(from)) => tabs.go_to_file_from(from, &file),
-                (false, None) => tabs.go_to_file(&file),
+            match is_compact {
+                true => tabs.go_to_file_in_narrow(&file, from),
+                false => tabs.open_in(place, &Wish::File(file.clone()), from),
             }
         }
         let own = (key, file.path().to_owned());
         if let (Some(pane), Some(lines)) = (self.files.get(&own), file.lines()) {
             pane.update(cx, |pane, cx| pane.show_line(lines.start, cx));
         }
-        self.show_soon(cx);
-    }
-
-    /// The user picked a file in the explorer.
-    pub(crate) fn look_at_file(
-        &mut self,
-        key: &WorkspaceKey,
-        file: &FileSpot,
-        cx: &mut Context<Self>,
-    ) {
-        if self.selected.as_ref() != Some(key) {
-            return;
-        }
-        let is_compact = self.is_compact;
-        if let Some(tabs) = self.open_tabs() {
-            match is_compact {
-                true => tabs.go_to_file_in_narrow(file, None),
-                false => tabs.look_at_file(file),
-            }
-        }
-        // Without the shell there is nothing left that is covered.
-        let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
         self.show_soon(cx);
     }
 

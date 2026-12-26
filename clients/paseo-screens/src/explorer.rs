@@ -32,6 +32,9 @@ pub(crate) enum Wanted {
     File(FileSpot),
     /// Everything that changed, at this file if there is one.
     Changes(Option<String>),
+    /// The same for a file in the pane at the side.
+    ChangesBeside(String),
+    FileBeside(FileSpot),
     Commit(String),
     /// In the explorer.
     Request,
@@ -53,6 +56,9 @@ pub(crate) enum Wanted {
 /// Where somebody wants it from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum From {
+    /// The tree of all files.
+    Files,
+    /// What changed.
     Explorer,
     Tab,
 }
@@ -425,7 +431,7 @@ impl ExplorerPane {
             let daemon = self.daemon.clone();
             let pane = cx.new(|cx| FilesPane::new(key, &folder, &*daemon, window, cx));
             cx.subscribe(&pane, |_, _, wanted: &Wanted, cx| {
-                cx.emit(ExplorerEvent::Open(From::Explorer, wanted.clone()));
+                cx.emit(ExplorerEvent::Open(From::Files, wanted.clone()));
             })
             .detach();
             self.parts.files = Some(pane);

@@ -37,6 +37,8 @@ pub trait Programs {
 pub(crate) struct Near {
     pub(crate) editor: Option<SharedString>,
     pub(crate) file_manager: Option<SharedString>,
+    /// A file can open in a pane at the side.
+    pub(crate) has_panes: bool,
 }
 
 #[derive(Default)]
@@ -162,6 +164,7 @@ impl Screens {
         Near {
             editor: editor(&offers, self.wanted_program(cx).as_deref()).map(label),
             file_manager: file_manager(&offers).map(label),
+            has_panes: self.has_panes(),
         }
     }
 

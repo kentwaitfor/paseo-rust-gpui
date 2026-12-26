@@ -27,8 +27,8 @@ use paseo_ui::shortcuts::{Answers, ShortcutStore, platform, run};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::importing::Goal;
 use paseo_workspaces::{
-    Action as OfWorkspace, Closing, ExplorerView, FileSpot, Folder, FolderKey, HostId, Subject,
-    WorkspaceKey,
+    Action as OfWorkspace, Closing, ExplorerView, FileSpot, Folder, FolderKey, HostId, OpensIn,
+    Subject, WorkspaceKey,
 };
 
 use crate::archiving::DIVERGED;
@@ -464,7 +464,7 @@ impl Screens {
             Row::File(path) => {
                 let open = self.open_one(cx).cloned();
                 if let Some((key, file)) = open.zip(FileSpot::new(path, None, None)) {
-                    self.open_file(key, file, None, cx);
+                    self.open_file(key, file, (OpensIn::Main, None), cx);
                 }
             }
             // It stays archived.
