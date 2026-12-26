@@ -404,6 +404,63 @@ fn folders_open_only_from_a_daemon_on_this_machine() {
     assert!(folder.starts_with('/'), "{folder}");
 }
 
+#[test]
+fn a_project_leads_to_its_settings_and_opens_in_a_window_if_the_app_has_several() {
+    let (mut driver, app) = started(&look("projects"));
+    let (key, home) = driver.update(|_, cx| {
+        let Body::Groups(groups) = app.update(cx, |app, _| app.list()).workspaces.body else {
+            panic!("no groups");
+        };
+        let mut projects = groups.into_iter().filter_map(|own| match own.key {
+            GroupKey::Project(key) => Some((key, own.homes[0].clone())),
+            _ => None,
+        });
+        projects.next().unwrap()
+    });
+    let header = names::group_header(&GroupKey::Project(key.clone()));
+    let (settings, window) = (
+        names::open_project_settings(&key),
+        names::open_project_window(&key),
+    );
+    for (is_near, has_windows) in [(false, true), (true, false), (true, true)] {
+        driver.update(|_, cx| {
+            app.update(cx, |app, cx| {
+                app.is_near = is_near;
+                app.show(cx);
+                let view = app.view.clone();
+                view.update(cx, |view, cx| view.offer_windows(has_windows, cx));
+            });
+        });
+        driver.right_click(&header);
+        driver.wait(Duration::from_secs(1));
+        assert!(driver.find(&settings).is_some());
+        assert_eq!(driver.find(&window).is_some(), is_near && has_windows);
+        driver.press("escape");
+        driver.wait(Duration::from_secs(1));
+    }
+    driver.right_click(&header);
+    driver.wait(Duration::from_secs(1));
+    let order = [
+        settings.clone(),
+        window.clone(),
+        names::open_project_folder(&key),
+        names::remove_project(&key),
+    ];
+    let tops = order.map(|name| driver.find(&name).unwrap().top());
+    assert!(tops.is_sorted(), "{tops:?}");
+    driver.click(&settings);
+    driver.wait(Duration::from_secs(1));
+    let wanted = [ListEvent::OpenProjectSettings(home)];
+    assert_eq!(events(&mut driver, &app), wanted);
+    driver.right_click(&header);
+    driver.wait(Duration::from_secs(1));
+    driver.click(&window);
+    assert!(matches!(
+        &events(&mut driver, &app)[..],
+        [ListEvent::OpenWindow(folder)] if folder.starts_with('/')
+    ));
+}
+
 fn begin_to_rename(driver: &mut Driver, key: &WorkspaceKey) {
     driver.right_click(&names::row(key));
     driver.wait(Duration::from_secs(1));

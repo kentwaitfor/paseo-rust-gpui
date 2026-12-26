@@ -90,3 +90,8 @@ pub fn rename_terminal(id: &str) -> Name {
 pub const PROFILE_SAVED: Name = Name::new("model-profile-created-toast");
 pub const PROFILE_EDIT: Name = Name::new("model-profile-created-edit");
 pub const PROFILE_UNDO: Name = Name::new("model-profile-created-undo");
+
+/// Over the footer of the sidebar, while this project has no setup for worktrees.
+pub fn setup_notice(project: &str) -> Name {
+    Name::of("worktree-setup-callout", project)
+}

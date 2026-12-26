@@ -31,6 +31,14 @@ pub struct Menus {
     pub more: Option<AnyView>,
 }
 
+/// What comes from outside.
+pub(crate) struct Contents<'a> {
+    pub(crate) list: Option<AnyView>,
+    /// What the app has to say, over the footer.
+    pub(crate) callout: Option<AnyView>,
+    pub(crate) menus: &'a Menus,
+}
+
 const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
 
 /// Of the bar over the end of a phone's list, without what the system covers.
@@ -47,13 +55,17 @@ pub(crate) struct Presses {
 /// Beside the main area, or over it in a wide window.
 pub(crate) fn wide(
     layout: &Layout,
-    list: Option<AnyView>,
-    menus: &Menus,
+    contents: Contents<'_>,
     has_usage: bool,
     toggle: Press,
     presses: Presses,
     cx: &App,
 ) -> Div {
+    let Contents {
+        list,
+        callout,
+        menus,
+    } = contents;
     let theme = cx.theme();
     let insets = layout.sidebar.region.insets;
     div()
@@ -85,6 +97,7 @@ pub(crate) fn wide(
                 )))
                 .child(toast::over_list(0., cx)),
         )
+        .children(callout.map(|callout| div().flex_none().w_full().child(callout)))
         .child(footer(layout, menus, has_usage, presses.settings, theme))
 }
 
