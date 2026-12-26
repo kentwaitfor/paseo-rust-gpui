@@ -28,6 +28,8 @@ impl Name {
 }
 
 pub const STARTUP_SPLASH: Name = Name::new("startup-splash");
+/// Not in Paseo, where it has no name.
+pub const QUITTING: Name = Name::new("quitting");
 
 pub const WELCOME: Name = Name::new("welcome-screen");
 pub const WELCOME_SCAN: Name = Name::new("welcome-scan-qr");
