@@ -140,7 +140,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         agents,
         followers,
         icons: Icons::new(&config.home),
-        installations: Installations::default(),
+        installations: Arc::new(Installations::new(Arc::clone(&updates))),
         home: config.home.clone(),
         code_hosts: CodeHosts::default(),
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
@@ -245,7 +245,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                 }
             }
         };
-        tokio::join!(daemon.agents.close(), terminals);
+        let updates = daemon.installations.updates.stop();
+        tokio::join!(daemon.agents.close(), terminals, updates);
     };
     let ended = tokio::time::timeout(LIMIT, end).await;
     drop((notice, socket));

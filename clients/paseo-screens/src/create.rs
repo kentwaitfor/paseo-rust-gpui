@@ -4,27 +4,35 @@ use gpui::{App, Context, Window};
 use paseo_attachments::{Item, split};
 use paseo_client::creation::{NewAgent, NewWorkspace};
 use paseo_client::prompts::Draft;
-use paseo_composer::LastUsed;
+use paseo_composer::{For, LastUsed};
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceCreateRequestSource as Source};
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::new_workspace::{At, Choice, Place, loose_source, source};
-use paseo_workspaces::{HostId, Subject, WorkspaceKey};
+use paseo_workspaces::new_workspace::{At, Choice, Place, loose_source, moved, source};
+use paseo_workspaces::{DraftSetup, HostId, WorkspaceKey};
 
 use crate::new_agent::known;
+use crate::new_workspace::{Forked, Origin};
 use crate::screens::Screens;
 
 /// A workspace that the daemon makes now.
 struct Order {
-    /// The client's name for it.
-    draft: String,
+    origin: Origin,
+    forked: Option<Forked>,
     host: HostId,
     agent: Option<NewAgent>,
     /// What was in the box, to know later whether the user has changed it.
-    written: (String, Vec<Item>),
+    written: Written,
 }
 
+type Written = (String, Vec<Item>);
+
 impl Screens {
+    /// Whether the daemon makes one now from what was written there.
+    pub(crate) fn is_ordered(&self, whom: For<'_>) -> bool {
+        self.ordered.iter().any(|origin| origin.whom() == whom)
+    }
+
     /// Fails with what the user has to do first.
     pub(crate) fn create_workspace(
         &mut self,
@@ -36,10 +44,11 @@ impl Screens {
         let Some(page) = &self.page else {
             return Ok(());
         };
-        let (draft, folder) = (page.draft.clone(), self.folder_of_page(page));
+        let (origin, folder) = (page.origin.clone(), self.folder_of_page(page));
+        let (draft, forked) = (&origin.draft, page.forked.clone());
         let has_message = !text.is_empty() || !items.is_empty();
         let known = known(&self.told, &self.providers, &self.profiles, Some(&folder));
-        let Some(new) = self.new_agents.all.get(&draft) else {
+        let Some(new) = self.new_agents.all.get(draft) else {
             return Ok(());
         };
         let last = &mut self.new_agents.last;
@@ -57,12 +66,13 @@ impl Screens {
             attachments,
             switch: None,
         };
-        let agent = has_message.then(|| new.form.agent(known, &draft, "", &folder, prompt));
+        let agent = has_message.then(|| new.form.agent(known, draft, "", &folder, prompt));
         let source = self.source()?;
         let host = self.host().filter(|_| self.told.is_connected);
         let host = host.ok_or("Host is not connected")?;
         let order = Order {
-            draft,
+            origin,
+            forked,
             host,
             agent,
             written,
@@ -104,16 +114,16 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let new = NewWorkspace {
-            draft: order.draft.clone(),
+            draft: order.origin.draft.clone(),
             source,
             agent: order.agent.clone(),
         };
         if let Some(page) = &mut self.page {
             page.is_pending = true;
         }
-        self.ordered = Some(order.draft.clone());
+        self.ordered.push(order.origin.clone());
         let (screens, handle) = (cx.weak_entity(), self.window);
-        let (draft, written) = (order.draft.clone(), order.written.clone());
+        let (origin, written) = (order.origin.clone(), order.written.clone());
         let mut order = Some(order);
         let ready = move |workspace: CreationSnapshotWorkspace, cx: &mut App| {
             let Some(order) = order.take() else { return };
@@ -129,7 +139,7 @@ impl Screens {
             let result = answer.await.map_err(|why| why.to_string());
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, window, cx| {
-                screens.finish_order(&draft, &written, result, window, cx);
+                screens.finish_order(&origin, &written, result, window, cx);
                 screens.show(window, cx);
             });
         })
@@ -148,10 +158,11 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let page = self.page.as_ref();
-        if page.is_none_or(|page| page.draft != order.draft) {
+        if page.is_none_or(|page| page.origin != order.origin) {
             return;
         }
-        self.ordered = None;
+        self.ordered.retain(|origin| *origin != order.origin);
+        let draft = &order.origin.draft;
         let key = WorkspaceKey {
             host: order.host,
             id: workspace.id.clone(),
@@ -159,14 +170,16 @@ impl Screens {
         self.awaited = Some(key.clone());
         self.go_to(key.clone(), cx);
         if let Some(agent) = order.agent
-            && let Some(own) = self.new_agents.box_of(&order.draft).cloned()
+            && let Some(own) = self.new_agents.box_of(draft).cloned()
         {
             if let Some(tabs) = self.open_tabs() {
-                tabs.go_to(Subject::Draft(order.draft.clone()));
-                tabs.start(&order.draft, &agent.prompt.text);
+                let forked = order.forked.as_ref();
+                let setup = forked.map(|forked| setup_in(workspace, forked, &agent));
+                tabs.go_to_new(draft, setup);
+                tabs.start(draft, &agent.prompt.text);
             }
-            self.move_new_agent(&order.draft, key, &agent, window, cx);
-            self.forget_workspace_draft(cx);
+            self.move_new_agent(draft, key, &agent, window, cx);
+            self.forget_workspace_draft(order.origin.whom(), cx);
             own.update(cx, |own, cx| own.hand_over(window, cx));
         }
         self.show(window, cx);
@@ -174,13 +187,14 @@ impl Screens {
 
     fn finish_order(
         &mut self,
-        draft: &str,
-        written: &(String, Vec<Item>),
+        origin: &Origin,
+        written: &Written,
         result: Result<Option<String>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ordered.as_deref() != Some(draft) {
+        let draft = &origin.draft;
+        if !self.ordered.contains(origin) {
             // The user is in the workspace, where the agent has a tab.
             match result {
                 Ok(Some(agent)) => self.started(draft, agent, window, cx),
@@ -189,8 +203,8 @@ impl Screens {
             }
             return;
         }
-        self.ordered = None;
-        let page = self.page.as_mut().filter(|page| page.draft == draft);
+        self.ordered.retain(|other| other != origin);
+        let page = self.page.as_mut().filter(|page| page.origin == *origin);
         match (result, page) {
             (Err(why), Some(page)) => {
                 page.is_pending = false;
@@ -202,18 +216,20 @@ impl Screens {
             (Err(why), None) => {
                 toast::show(Toast::error(why), cx);
             }
-            (Ok(_), _) => self.clear_written(written, window, cx),
+            (Ok(_), _) => self.clear_written(origin.whom(), written, window, cx),
         }
     }
 
     /// The user is elsewhere, so what was sent only goes if nothing else is written by now.
     fn clear_written(
         &mut self,
-        (text, items): &(String, Vec<Item>),
+        whom: For<'_>,
+        (text, items): &Written,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let page = self.page.as_ref();
+        let page = self.page.as_ref().map(|page| &page.origin);
+        let page = page.filter(|page| page.whom() == whom);
         let own = page.and_then(|page| self.new_agents.box_of(&page.draft));
         if let Some(own) = own.cloned() {
             own.update(cx, |own, cx| {
@@ -221,8 +237,33 @@ impl Screens {
                     own.put_back("", vec![], window, cx);
                 }
             });
-        } else if self.has_workspace_draft(text) {
-            self.forget_workspace_draft(cx);
+        } else if self.has_workspace_draft(whom, text) {
+            self.forget_workspace_draft(whom, cx);
         }
+    }
+}
+
+/// With what an agent goes on if it does not start at once: as the user set it up, in the same folder
+/// as the agent before.
+fn setup_in(
+    workspace: &CreationSnapshotWorkspace,
+    forked: &Forked,
+    agent: &NewAgent,
+) -> DraftSetup {
+    let own = workspace.workspace_directory.as_deref();
+    let folder = own.or(workspace.project_root_path.as_deref());
+    let options = agent.options.clone().into_iter();
+    DraftSetup {
+        provider: agent.provider.clone(),
+        folder: moved(
+            &forked.setup.folder,
+            forked.source.as_deref(),
+            folder.unwrap_or_default(),
+        ),
+        mode: agent.mode.clone(),
+        model: agent.model.clone(),
+        thinking: agent.thinking.clone(),
+        options: options.collect(),
+        system_prompt: agent.system_prompt.clone(),
     }
 }

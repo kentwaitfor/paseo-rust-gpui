@@ -23,7 +23,6 @@ use paseo_chat::{
 };
 use paseo_client::chat::{Content, Place, Prompt as Written, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
-use paseo_client::creation::Boundary;
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
@@ -45,7 +44,7 @@ use crate::attached::{self, Attached};
 use crate::edits::edits;
 use crate::find::Search;
 use crate::footer::{self, Clock};
-use crate::fork::{Fork, Forks, TurnEnd};
+use crate::fork::{Fork, ForkWish, Forks, TurnEnd};
 use crate::known::Known;
 use crate::message::{self, Prompt};
 use crate::opened::{Fold, Opened};
@@ -123,7 +122,7 @@ pub enum ChatEvent {
     /// The rows around this place are needed.
     Jump(Place),
     /// Another agent goes on from here. Tell that it is over with [`ChatView::forked`].
-    Fork { turn: TurnEnd, boundary: Boundary },
+    Fork(ForkWish),
 }
 
 pub struct ChatView {

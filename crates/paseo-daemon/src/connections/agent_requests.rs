@@ -88,7 +88,7 @@ pub enum ListError {
     #[error(transparent)]
     Terminals(#[from] Newer),
     #[error(transparent)]
-    Setup(#[from] NeedsNewer),
+    Old(#[from] NeedsNewer),
 }
 
 pub async fn list(
