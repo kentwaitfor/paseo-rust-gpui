@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use paseo_core::timeline::{Item, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 
+use super::questions;
+
 #[derive(Default)]
 pub struct Texts {
     /// The text of each message and thought that arrived in pieces.
@@ -48,6 +50,9 @@ impl Texts {
         let id = item["id"].as_str()?;
         match item["type"].as_str()? {
             "agentMessage" => {
+                if let Some(asks) = questions::row(item) {
+                    return Some(Some(asks));
+                }
                 let whole = item["text"].as_str().unwrap_or_default();
                 let streamed = self.streamed.remove(id).unwrap_or_default();
                 let streamed = Some(&*streamed).filter(|text| !text.trim().is_empty());
@@ -104,8 +109,15 @@ impl Texts {
 }
 
 pub fn compaction(started: bool) -> Item {
+    compaction_for(started, false)
+}
+
+/// `by_user` tells that the user asked for it.
+pub fn compaction_for(started: bool, by_user: bool) -> Item {
     let status = if started { "loading" } else { "completed" };
+    let trigger = by_user.then_some(("trigger", "manual"));
     let fields = [("type", "compaction"), ("status", status)];
+    let fields = fields.into_iter().chain(trigger);
     let fields = fields.map(|(name, value)| (name.to_owned(), value.into()));
-    Item::Other(fields.into_iter().collect())
+    Item::Other(fields.collect())
 }

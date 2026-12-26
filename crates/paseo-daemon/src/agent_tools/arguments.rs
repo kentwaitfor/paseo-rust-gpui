@@ -4,6 +4,9 @@ use serde_json::{Map, Value};
 
 use super::creation::mistake;
 
+/// `Number.MAX_SAFE_INTEGER`
+const MOST: f64 = 9_007_199_254_740_991.0;
+
 /// Finds a mistake in a field that the schema says nothing about.
 type Own<'a> = &'a dyn Fn(&str, &mut String) -> Option<&'static str>;
 
@@ -17,6 +20,14 @@ pub fn check(tool: &str, schema: &Value, arguments: &mut Map<String, Value>) -> 
     } else {
         Err(mistakes.join(", "))
     }
+}
+
+/// Where the first mistake is, and what it is.
+pub fn first_mistake(schema: &Value, given: &Map<String, Value>) -> Option<(String, String)> {
+    let mut mistakes = vec![];
+    object(schema, &mut given.clone(), "", None, &mut mistakes);
+    let (path, problem) = mistakes.first()?.split_once(": ")?;
+    Some((path.to_owned(), problem.to_owned()))
 }
 
 fn object(
@@ -85,6 +96,15 @@ fn below(path: &str, name: &str) -> String {
 }
 
 fn check_value(schema: &Value, value: &mut Value, path: &str, mistakes: &mut Vec<String>) {
+    // Something, or `null`.
+    if let Some([schema, nothing]) = schema["anyOf"].as_array().map(Vec::as_slice)
+        && nothing["type"] == "null"
+    {
+        if !value.is_null() {
+            check_value(schema, value, path, mistakes);
+        }
+        return;
+    }
     if let Some(options) = schema["enum"].as_array() {
         if !options.contains(value) {
             mistakes.push(wrong(path, schema, ""));
@@ -110,6 +130,8 @@ fn check_value(schema: &Value, value: &mut Value, path: &str, mistakes: &mut Vec
         return;
     }
     let mut size = |kind: &str, unit: &str, found: f64| {
+        // Beyond the whole numbers that JavaScript knows exactly.
+        let kind = if found > MOST { "int" } else { kind };
         let limits = [
             ("exclusiveMinimum", "Too small", ">"),
             ("minimum", "Too small", ">="),

@@ -11,23 +11,22 @@ use gpui::{
     Window, actions, canvas, div, px, relative,
 };
 
-use super::{Gone, Leave, Panel, Stops, header, panel};
-use crate::control::Press;
+use super::header::{Heading, close_button, heading};
+use super::{Gone, Leave, Panel, Stops, panel};
+use crate::control::{Control, Press};
+use crate::curve::{ease, ease_out};
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
-use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
-use crate::slide::{ease, ease_out};
+use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
 use crate::theme::{ActiveTheme, radius};
 
 actions!(sheet, [CloseSheet]);
 
 const CONTEXT: &str = "Sheet";
 const FADE: Duration = Duration::from_millis(160);
-/// The most of a wide window that a dialog takes.
-const WIDTH: Pixels = px(520.);
 const HEIGHT: f32 = 0.85;
 const HEIGHT_WITH_PAGES: f32 = 0.8;
 
@@ -39,11 +38,35 @@ pub(crate) fn init(cx: &mut App) {
 pub trait Filling: EventEmitter<Done> + Sized + 'static {
     /// How much of a phone the sheet covers at first, and at most.
     const COVERS: [f32; 2] = [0.65, 0.9];
+    /// How high the dialog is if that does not depend on what is in it. Then the body fills it, and
+    /// scrolls by itself.
+    const HEIGHT: Option<Pixels> = None;
+    /// The most of a wide window that the dialog takes.
+    const WIDTH: Pixels = px(520.);
     /// Whether it has pages. They take turns in the sheet and scroll by themselves, with the room
     /// around them that they want. The dialog is always as high as it can be then.
     const HAS_PAGES: bool = false;
+    /// Whether the dialog shows neither title nor footer. The body draws all up to the edges and
+    /// scrolls by itself, and the button that closes the dialog is over its corner. It needs a
+    /// [`Self::HEIGHT`]. A phone has all parts, and there the title comes with Paseo's logo.
+    const IS_BARE: bool = false;
+    /// Whether it stays, behind another sheet that opens. Otherwise the other one takes its place.
+    const STAYS_BEHIND: bool = false;
+    /// Whether the body scrolls by itself, inside the usual room around it. The dialog is as high as
+    /// the body wants, until the window has no more.
+    const SCROLLS_INSIDE: bool = false;
 
     fn title(&self) -> SharedString;
+
+    /// A line below the title.
+    fn subtitle(&self) -> Option<SharedString> {
+        None
+    }
+
+    /// The buttons beside the one that closes the sheet.
+    fn header_actions(&mut self, _: Sizing, _: &mut Window, _: &mut Context<Self>) -> Vec<Control> {
+        Vec::new()
+    }
 
     /// What scrolls between the title and the footer.
     fn body(
@@ -278,7 +301,8 @@ impl<F: Filling> Form<F> {
     ) -> Stateful<Div> {
         let sizing = sizing(window, cx);
         let filling = self.filling.read(cx);
-        let (title, has_footer) = (filling.title(), filling.has_footer());
+        let is_bare = shape == Shape::Dialog && F::IS_BARE;
+        let has_footer = filling.has_footer() && !is_bare;
         let back = filling.has_back().then(|| {
             let own = self.filling.clone();
             let go = move |_: &_, window: &mut Window, cx: &mut App| {
@@ -286,25 +310,55 @@ impl<F: Filling> Form<F> {
             };
             Box::new(go) as Press
         });
-        let header = header(title, back, Self::press_close(cx), sizing, window, cx);
+        let close = Self::press_close(cx);
+        let (header, close) = if is_bare {
+            let close = close_button(close, sizing, cx.theme());
+            (None, Some(div().absolute().top_4().right_4().child(close)))
+        } else {
+            let words = Heading {
+                icon: None,
+                has_logo: F::IS_BARE,
+                title: filling.title(),
+                subtitle: filling.subtitle(),
+                actions: self
+                    .filling
+                    .update(cx, |filling, cx| filling.header_actions(sizing, window, cx)),
+            };
+            (Some(heading(words, back, close, sizing, window, cx)), None)
+        };
         let (body, footer) = self.filling.update(cx, |filling, cx| {
             let body = filling.body(sizing, window, cx).into_any_element();
             let footer = has_footer.then(|| filling.footer(sizing, window, cx).into_any_element());
             (body, footer)
         });
         let theme = cx.theme();
+        let fills = F::HAS_PAGES || F::IS_BARE;
+        let is_filled = F::HEIGHT.is_some();
         let content = div()
             .id("sheet-body")
-            .flex_grow(if shape == Shape::Sheet || F::HAS_PAGES {
+            .flex_grow(if shape == Shape::Sheet || is_filled || fills {
                 1.
             } else {
                 0.
             })
             .flex_shrink(1.)
             .min_h_0();
-        let content = if F::HAS_PAGES {
-            // Nothing of its height depends on the page.
+        let content = if fills {
+            // Nothing of its height depends on what is in it.
             content.flex_basis(px(0.)).flex().flex_col().child(body)
+        } else if F::SCROLLS_INSIDE {
+            let content = match shape {
+                Shape::Sheet => content.flex_basis(px(0.)),
+                Shape::Dialog => content,
+            };
+            content.flex().flex_col().p_6().child(body)
+        } else if is_filled {
+            let room = div().p_6().flex().flex_col().gap_4().child(body);
+            content
+                .flex_basis(px(0.))
+                .flex()
+                .flex_col()
+                .child(room.flex_1().min_h_0())
         } else {
             content
                 .overflow_y_scroll()
@@ -315,7 +369,7 @@ impl<F: Filling> Form<F> {
             .flex_col()
             .overflow_hidden()
             .bg(theme.colors.surface0)
-            .child(header)
+            .children(header)
             .child(content)
             .children(footer.map(|footer| {
                 div()
@@ -329,6 +383,7 @@ impl<F: Filling> Form<F> {
                     .border_color(theme.colors.border)
                     .child(footer)
             }))
+            .children(close)
     }
 
     fn backdrop(&self) -> Name {
@@ -349,11 +404,12 @@ impl<F: Filling> Form<F> {
         let card = div()
             .named(self.card())
             .w_full()
-            .max_w(WIDTH)
+            .max_w(F::WIDTH)
             .map(|card| match F::HAS_PAGES {
                 true => card.h(relative(HEIGHT_WITH_PAGES)),
                 false => card.max_h(relative(HEIGHT)),
             })
+            .when_some(F::HEIGHT, Styled::h)
             .flex_shrink(1.)
             .min_h_0()
             .occlude()
@@ -446,6 +502,7 @@ impl<F: Filling> Render for Form<F> {
             }))
             // What is behind it stays as it is.
             .on_action(|_: &ToggleSidebar, _, _| {})
+            .on_action(|_: &AddProject, _, _| {})
             .children(self.is_new.then(|| Self::after_first_picture(cx)))
             .child(content)
     }

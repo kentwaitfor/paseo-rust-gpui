@@ -30,10 +30,10 @@ pub struct Choices {
 }
 
 impl Choices {
-    /// What the app uses as long as the user chose nothing.
+    /// What the user chose in the settings, or else what the app uses.
     pub fn of(cx: &App) -> Self {
         Self {
-            ui: font::family(),
+            ui: font::interface(cx),
             mono: font::code(cx),
             syntax: paseo_highlight::Theme::One,
         }
@@ -67,6 +67,8 @@ pub(crate) struct Style {
     /// How selected text looks, and how it does where the original leaves this to the system.
     pub selected: Marking,
     pub selected_plainly: Marking,
+    /// How a match looks that somebody looked for.
+    pub found: Marking,
     admonitions: [Hsla; 5],
 }
 
@@ -162,6 +164,10 @@ impl Style {
                 letters: None,
             },
             selected_plainly: Marking::of_the_system(),
+            found: Marking {
+                ground: colors.signals.status_warning.into(),
+                letters: Some(colors.surface0.into()),
+            },
             admonitions: [
                 colors.accent_bright.into(),
                 colors.signals.status_success.into(),

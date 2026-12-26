@@ -34,6 +34,11 @@ impl Network for Browser {
         password: Option<&Password>,
         reports: Reports,
     ) -> BrowserSocket {
+        if address.socket().is_some() {
+            let reason = "A browser can't connect to a local socket";
+            reports.send(Report::Failed(Some(reason.into())));
+            return BrowserSocket(None);
+        }
         let socket = match subprotocol(password) {
             Some(protocol) => WebSocket::new_with_str(address.as_str(), &protocol),
             None => WebSocket::new(address.as_str()),

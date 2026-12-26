@@ -2,6 +2,11 @@
 // the mode by itself when a message says "change".
 const readline = require("node:readline");
 
+if (process.argv.includes("--version")) {
+  console.log("1.5.25");
+  process.exit(0);
+}
+
 const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 const offer = {
   models: {

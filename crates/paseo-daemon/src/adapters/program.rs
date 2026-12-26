@@ -47,6 +47,10 @@ impl Launch {
     /// The same for one agent. What the program starts can find out where it belongs.
     pub fn for_agent(&self, opening: &Opening) -> Self {
         let mut launch = self.clone();
+        let chosen = opening.variables.iter();
+        let chosen = chosen.filter(|(name, _)| !FOREIGN.contains(name));
+        let chosen = chosen.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        launch.environment.extend(chosen);
         let mut tell = |name: &str, value: &str| {
             launch.environment.insert(name.into(), value.into());
         };
@@ -318,6 +322,11 @@ impl Program {
         let (id, reply) = self.replies.expect()?;
         self.send(&message(id))?;
         reply.wait(limit).await
+    }
+
+    /// Whether somebody waits for an answer of the program.
+    pub fn is_asked(&self) -> bool {
+        self.replies.are_expected()
     }
 
     /// Ends the program's input, which makes it save and end. After `limit` it is ended by force.

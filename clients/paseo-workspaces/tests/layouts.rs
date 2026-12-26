@@ -2,8 +2,9 @@
 //! `compare/record-layouts.mjs` recorded it.
 
 use paseo_client::directory::Progress;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals::{List, Terminal};
-use paseo_workspaces::{HostId, Layouts, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces::{DraftSetup, HostId, Layouts, Subject, Tabs, WorkspaceKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -23,6 +24,8 @@ enum Step {
     Select(Target),
     Close(Target),
     Terminals(Vec<String>),
+    /// A draft became this agent.
+    Started(String, String),
 }
 
 #[derive(Deserialize)]
@@ -32,8 +35,16 @@ enum Step {
     rename_all_fields = "camelCase"
 )]
 enum Target {
-    Agent { agent_id: String },
-    Terminal { terminal_id: String },
+    Agent {
+        agent_id: String,
+    },
+    Terminal {
+        terminal_id: String,
+    },
+    Draft {
+        draft_id: String,
+        setup: Option<Value>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -47,6 +58,7 @@ impl From<Target> for Subject {
         match target {
             Target::Agent { agent_id } => Self::Agent(agent_id),
             Target::Terminal { terminal_id } => Self::Terminal(terminal_id),
+            Target::Draft { draft_id, .. } => Self::Draft(draft_id),
         }
     }
 }
@@ -60,9 +72,14 @@ fn key() -> WorkspaceKey {
 
 fn run(step: Step, tabs: &mut Tabs) {
     match step {
+        Step::Go(Target::Draft { draft_id, setup }) => {
+            let setup = setup.as_ref().and_then(DraftSetup::read);
+            tabs.go_to_new(&draft_id, setup);
+        }
         Step::Go(target) => tabs.go_to(target.into()),
         Step::Select(target) => tabs.select(&target.into()),
         Step::Close(target) => tabs.close(&[target.into()]),
+        Step::Started(draft, agent) => tabs.started(&draft, &agent),
         Step::Terminals(ids) => {
             let terminal = |id: String| Terminal {
                 name: id.clone(),
@@ -84,6 +101,8 @@ fn name(subject: &Subject) -> String {
     match subject {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
+        Subject::Draft(id) => id.clone(),
+        Subject::Subagent(_) => unreachable!("the stories have none"),
     }
 }
 
@@ -109,7 +128,11 @@ fn tabs_are_kept_as_in_the_original() {
             assert!(tabs.open().is_empty(), "story {at}");
         }
         let mut again = Layouts::read(Some(&layouts.text()));
-        assert_eq!(again.tabs(&key()).open(), tabs.open(), "story {at}");
+        let restored = again.tabs(&key());
+        assert_eq!(restored.open(), tabs.open(), "story {at}");
+        for draft in tabs.drafts() {
+            assert_eq!(restored.setup(draft), tabs.setup(draft), "story {at}");
+        }
         assert!(!again.keep(&tabs, 0), "story {at}");
     }
 }
@@ -192,4 +215,25 @@ fn what_can_not_be_read_counts_as_nothing() {
         assert!(layouts.keep(&tabs, 0));
         assert_eq!(layouts.tabs(&key()).open(), tabs.open(), "{text}");
     }
+}
+
+#[test]
+fn the_tab_of_a_providers_subagent_comes_back() {
+    let subagent = Subject::Subagent(SubagentKey {
+        agent: "a".into(),
+        id: "tool é".into(),
+    });
+    let mut tabs = Tabs::new(key());
+    tabs.go_to(subagent.clone());
+    let mut layouts = Layouts::default();
+    assert!(layouts.keep(&tabs, 5));
+    let pane = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["group"]["children"]
+        [0]["pane"];
+    assert_eq!(pane["focusedTabId"], "provider_subagent_1_a_6_tool é");
+    assert_eq!(
+        pane["tabs"][0]["target"],
+        json!({ "kind": "provider_subagent", "parentAgentId": "a", "subagentId": "tool é" })
+    );
+    let mut again = Layouts::read(Some(&layouts.text()));
+    assert_eq!(again.tabs(&key()).open(), [subagent]);
 }

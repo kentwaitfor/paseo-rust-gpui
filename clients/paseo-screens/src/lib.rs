@@ -3,20 +3,42 @@
 //!
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
+mod adding;
+mod archiving;
+mod attach;
 mod attention;
 mod boxes;
 mod closing;
 mod daemon;
 mod files;
+mod fork;
 mod last;
 pub mod names;
+mod new_agent;
+mod offers;
+mod profiles;
+mod provider_subagent;
+mod references;
+mod rewind;
 mod screens;
+mod sending;
+mod subagents;
 mod terminal;
 mod terminals;
 mod waiting;
+mod web;
 
-pub use daemon::{Answer, Daemon, Delivery, FromTerminal, Hear, Switched, Told, Withdrawn};
+pub use adding::{Added, AddsProjects, Matches};
+pub use daemon::{
+    Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
+};
 pub use last::last_host;
-pub use paseo_composer::{Available, Setup};
+pub use paseo_attachments::There;
+pub use paseo_attachments_view::Fetched;
+pub use paseo_chat::find::Page;
+pub use paseo_chat::outline::Prompts;
+pub use paseo_composer::{Available, SendBehavior, SendKey, Setup};
 pub use screens::Screens;
-pub use terminals::{CloseTab, NewTerminal, init};
+pub use sending::Sending;
+pub use terminals::{CloseTab, Find, NewAgent, NewTerminal, ReopenTab, init};
+pub use web::Web;

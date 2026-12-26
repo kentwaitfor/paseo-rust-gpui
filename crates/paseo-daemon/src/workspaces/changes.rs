@@ -180,25 +180,37 @@ impl Directory {
         Ok(Some(result))
     }
 
-    /// Gives a workspace a better title than the start of its first message, which is `first`. Does
-    /// nothing if the user chose another one.
+    /// Gives a workspace a better title than the start of its first message, which is `first`. A title that
+    /// the user chose stays. `branch` is the new name of its branch, if that got one too.
     pub async fn name_better(
         &self,
         id: &str,
         title: String,
+        branch: Option<String>,
         first: Option<&str>,
         at: &str,
     ) -> io::Result<()> {
+        let can_change = |workspace: &Workspace| {
+            let now = workspace.title.as_deref().filter(|now| !now.is_empty());
+            now.is_none_or(|now| Some(now) == first)
+        };
         let found = self.find(id).await;
-        let now = found.as_ref().map(|entry| entry.workspace.title.as_deref());
-        if now.is_some_and(|now| now.is_none_or(|now| now.is_empty() || Some(now) == first)) {
-            self.rename(id, Some(title), at).await?;
+        let is_better = found.is_some_and(|entry| can_change(&entry.workspace));
+        if !is_better && branch.is_none() {
+            return Ok(());
         }
-        Ok(())
+        let better = |workspace: &mut Workspace| {
+            if can_change(workspace) {
+                workspace.title = Some(title);
+            }
+            workspace.branch = branch.or(workspace.branch.take());
+        };
+        self.edit(id, at, better).await.map(drop)
     }
 
-    /// Puts a workspace away. Its folder stays as it is.
-    pub async fn archive(&self, id: &str, at: &str) -> io::Result<()> {
+    /// Puts a workspace away. Its folder stays as it is. `merged` is the address of the pull request, if this happens
+    /// because it was merged.
+    pub async fn archive(&self, id: &str, at: &str, merged: Option<&str>) -> io::Result<()> {
         let found = self.find(id).await.map(|entry| entry.workspace);
         let head = match found.filter(|found| found.kind == WorkspaceKind::Worktree) {
             Some(found) => git::head(found.worktree_root.as_ref().unwrap_or(&found.cwd)).await,
@@ -207,6 +219,9 @@ impl Directory {
         let mut known = self.known.lock().await;
         let mut next = known.clone();
         if next.archive(id, at, head) {
+            if let Some(url) = merged {
+                next.note_merge(id, url);
+            }
             self.save(&mut known, next)?;
             self.setups.forget(id);
             drop(known);
@@ -236,6 +251,16 @@ impl Directory {
             Ok(_) => Ok(since),
             Err(OpenError::NotFound(_)) => Ok(None),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Remembers that the pull request at `url` was merged, so that it does not archive the workspace again.
+    pub async fn note_merge(&self, id: &str, url: &str) -> io::Result<()> {
+        let mut known = self.known.lock().await;
+        let mut next = known.clone();
+        match next.note_merge(id, url) {
+            true => self.save(&mut known, next),
+            false => Ok(()),
         }
     }
 

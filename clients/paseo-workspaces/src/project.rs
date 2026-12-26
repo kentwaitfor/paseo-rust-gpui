@@ -49,6 +49,42 @@ pub struct Host<'a> {
     pub adds_loose_workspaces: bool,
 }
 
+/// A project as a daemon knows it, for its settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placed {
+    pub key: ProjectKey,
+    /// What the daemon calls it.
+    pub id: String,
+    pub name: String,
+    /// The name that somebody gave it.
+    pub own_name: Option<String>,
+    /// The folder with its `paseo.json`.
+    pub root: String,
+}
+
+/// All projects of a daemon, in the order of their names.
+pub fn placed(host: &HostId, told: &Told<'_>) -> Vec<Placed> {
+    let mut keys = Keys::new(told.projects.iter().copied());
+    let keys = keys.of_host(host, told);
+    let placed = told.projects.iter().map(|project| {
+        let id = &*project.project_id;
+        let mut own = told.workspaces.iter();
+        let own = own.find(|workspace| workspace.project_id.as_deref() == Some(id));
+        let root = own.and_then(|workspace| workspace.project_root_path.clone());
+        let root = root.filter(|root| !root.is_empty());
+        Placed {
+            key: keys[id].clone(),
+            id: id.into(),
+            name: project.project_display_name.clone(),
+            own_name: project.project_custom_name.clone().flatten(),
+            root: root.unwrap_or_else(|| project.project_root_path.clone()),
+        }
+    });
+    let mut placed: Vec<_> = placed.collect();
+    placed.sort_by(|a, b| by_name(&a.name, &b.name).then_with(|| by_text(&a.key.0, &b.key.0)));
+    placed
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Project {
     pub(crate) key: ProjectKey,
@@ -145,7 +181,7 @@ fn add(
     let Some(known) = projects.get_mut(key) else {
         let project = Project {
             key: key.clone(),
-            name: own_name.unwrap_or_else(|| said.project_display_name.clone()),
+            name: name_of(said),
             adds_workspaces: adds,
             workspaces: vec![],
             has_own_name,
@@ -163,20 +199,31 @@ fn add(
     }
 }
 
+pub(crate) fn name_of(said: &WorkspaceProjectDescriptorPayload) -> String {
+    let own = said.project_custom_name.clone().flatten();
+    own.unwrap_or_else(|| said.project_display_name.clone())
+}
+
 /// Finds a key for each project. The same repository on two daemons gets the same.
-struct Keys {
+pub(crate) struct Keys {
     taken: BTreeSet<String>,
 }
 
 impl Keys {
-    fn new<'a>(all: impl Iterator<Item = &'a WorkspaceProjectDescriptorPayload>) -> Self {
+    pub(crate) fn new<'a>(
+        all: impl Iterator<Item = &'a WorkspaceProjectDescriptorPayload>,
+    ) -> Self {
         let shared = all.filter_map(shared_key).map(Into::into);
         Self {
             taken: shared.collect(),
         }
     }
 
-    fn of_host<'a>(&mut self, host: &HostId, all: &Told<'a>) -> BTreeMap<&'a str, ProjectKey> {
+    pub(crate) fn of_host<'a>(
+        &mut self,
+        host: &HostId,
+        all: &Told<'a>,
+    ) -> BTreeMap<&'a str, ProjectKey> {
         let mut counts = BTreeMap::new();
         for key in all.projects.iter().copied().filter_map(shared_key) {
             *counts.entry(key).or_insert(0) += 1;
@@ -202,7 +249,7 @@ impl Keys {
     }
 }
 
-fn shared_key(project: &WorkspaceProjectDescriptorPayload) -> Option<&str> {
+pub(crate) fn shared_key(project: &WorkspaceProjectDescriptorPayload) -> Option<&str> {
     project.project_key.as_deref().filter(|key| !key.is_empty())
 }
 

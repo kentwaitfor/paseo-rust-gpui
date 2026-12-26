@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::changes::changed_projects;
+use super::missing::Seen;
 use super::{Directory, real_path};
 use crate::adapters::git::{Arrivals, Mark};
 use crate::updates::Update;
@@ -27,8 +28,8 @@ const TRIES: (usize, Duration) = (5, Duration::from_millis(500));
 const READS: usize = 4;
 
 impl Directory {
-    /// Runs until the daemon ends.
-    pub async fn follow_repositories(&self) {
+    /// Runs until the daemon ends. `archived` hears which workspaces are archived because their folders are gone.
+    pub async fn follow_repositories(&self, archived: impl Fn(&str)) {
         let told = Arc::new(Notify::new());
         let news = Arc::clone(&told);
         self.repositories.updates.listen(move |update| {
@@ -66,7 +67,10 @@ impl Directory {
                 unsure.1 = 0;
             }
             if read_all_at <= Instant::now() {
-                self.take_over(|_| true).await;
+                let seen = self.archive_missing(&archived).await;
+                let is_there =
+                    |folder: &Path| seen.get(&*folder.to_string_lossy()) == Some(&Seen::Folder);
+                self.take_over(is_there).await;
                 read_all_at = Instant::now() + AGAIN;
             } else if !changed.is_empty() {
                 let is_there = |folder: &Path| changed.iter().any(|root| folder.starts_with(root));
@@ -268,7 +272,7 @@ mod tests {
         // This one came before anybody watched.
         commands(early, &["init -q -b main"]).await;
         let followed = Arc::clone(&directory);
-        let follow = tokio::spawn(async move { followed.follow_repositories().await });
+        let follow = tokio::spawn(async move { followed.follow_repositories(|_| {}).await });
         let with = (ProjectKind::Git, WorkspaceKind::LocalCheckout);
         let without = (ProjectKind::NonGit, WorkspaceKind::Directory);
         becomes(&directory, early, with).await;

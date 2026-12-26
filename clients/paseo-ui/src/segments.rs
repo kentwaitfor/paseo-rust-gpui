@@ -1,7 +1,7 @@
 //! A row of choices of which one is taken.
 
 use gpui::prelude::*;
-use gpui::{App, Div, Role, SharedString, Stateful, Window, div, point, px};
+use gpui::{App, Div, Pixels, Role, SharedString, Stateful, Window, div, point, px};
 
 use crate::control::{Control, Press, Ring, Tooltip};
 use crate::font::lines;
@@ -11,7 +11,7 @@ use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::theme::{ActiveTheme, icon, radius};
 
-const INSET: gpui::Pixels = px(2.);
+const INSET: Pixels = px(2.);
 
 /// One of the choices.
 pub struct Segment {
@@ -21,10 +21,28 @@ pub struct Segment {
     pub is_selected: bool,
     /// It can't be taken now, and a mouse that rests on it learns why.
     pub why_not: Option<Tooltip>,
+    /// What a mouse that rests on one that can be taken learns.
+    pub tooltip: Option<Tooltip>,
     /// It can't be taken now, for a reason that all of them share.
     pub is_disabled: bool,
     /// Only for one that is not selected yet.
     pub on_choose: Press,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Usual,
+    Small,
+}
+
+impl Size {
+    fn height(self, sizing: Sizing) -> Pixels {
+        match (self, sizing) {
+            (Self::Usual, _) => form::height(sizing),
+            (Self::Small, Sizing::Pointer) => px(28.),
+            (Self::Small, Sizing::Touch) => px(32.),
+        }
+    }
 }
 
 /// They share the width equally.
@@ -36,7 +54,7 @@ pub fn segments(
     cx: &App,
 ) -> Stateful<Div> {
     let equal = |choice: Control| choice.flex_1().min_w_0();
-    row(name, choices, equal, sizing, window, cx)
+    row(name, choices, equal, Size::Usual, sizing, window, cx)
 }
 
 /// Each is as wide as what it says.
@@ -48,20 +66,33 @@ pub fn close_segments(
     cx: &App,
 ) -> Stateful<Div> {
     let own = |choice: Control| choice.flex_none();
-    row(name, choices, own, sizing, window, cx)
+    row(name, choices, own, Size::Usual, sizing, window, cx)
+}
+
+/// As [`close_segments`], for a row with other small things.
+pub fn small_segments(
+    name: Name,
+    choices: impl IntoIterator<Item = Segment>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let own = |choice: Control| choice.flex_none();
+    row(name, choices, own, Size::Small, sizing, window, cx)
 }
 
 fn row(
     name: Name,
     choices: impl IntoIterator<Item = Segment>,
     fit: impl Fn(Control) -> Control,
+    size: Size,
     sizing: Sizing,
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
     let row = div()
         .named(name)
-        .h(form::height(sizing))
+        .h(size.height(sizing))
         .p(INSET)
         .flex()
         .gap(INSET)
@@ -70,11 +101,11 @@ fn row(
     row.children(
         choices
             .into_iter()
-            .map(|choice| fit(segment(choice, sizing, window, cx))),
+            .map(|choice| fit(segment(choice, size, sizing, window, cx))),
     )
 }
 
-fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Control {
+fn segment(choice: Segment, own: Size, sizing: Sizing, window: &Window, cx: &App) -> Control {
     let theme = cx.theme();
     let colors = &theme.colors;
     let Segment {
@@ -83,6 +114,7 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         icon,
         is_selected,
         why_not,
+        tooltip,
         is_disabled,
         on_choose,
     } = choice;
@@ -93,7 +125,11 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         colors.foreground_muted
     };
     let (hovered, pressed) = (colors.interaction_highlight, colors.surface3);
-    let size = theme.font_sizes.base;
+    let ((line, small_line), sizes) = (lines(window), &theme.font_sizes);
+    let (size, line, beside) = match own {
+        Size::Usual => (sizes.base, line, px(12.)),
+        Size::Small => (sizes.sm, small_line, px(8.)),
+    };
     let shadow = theme.shadows.sm;
     let button = div()
         .named(name.clone())
@@ -101,7 +137,7 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         .aria_label(label.clone())
         .aria_selected(is_selected)
         .h_full()
-        .px_3()
+        .px(beside)
         .flex()
         .items_center()
         .justify_center()
@@ -109,7 +145,7 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         .rounded(radius::FULL)
         .border_1()
         .text_size(size)
-        .line_height(lines(window).0)
+        .line_height(line)
         .text_color(color)
         .map(|button| {
             if is_selected {
@@ -136,8 +172,8 @@ fn segment(choice: Segment, sizing: Sizing, window: &Window, cx: &App) -> Contro
         .children(icon.map(|icon| icon.draw(icon::SM, sizing).text_color(color)))
         .child(div().min_w_0().truncate().child(label));
     let control = Control::new(name, button, Ring::Around(radius::FULL)).disabled(is_disabled);
-    let control = match why_not {
-        Some(why) => control.tooltip(why),
+    let control = match why_not.or(tooltip) {
+        Some(tooltip) => control.tooltip(tooltip),
         None => control,
     };
     if is_selected {

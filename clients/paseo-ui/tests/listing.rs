@@ -11,8 +11,9 @@ use gpui::{
 };
 use paseo_content::changes;
 use paseo_content::markdown::prepare::Options;
+use paseo_ui::color::Color;
 use paseo_ui::content::{
-    Choices, Density, Listing, Markdown, Place, Rows, Selection, Tone, selectable,
+    Choices, Density, Listing, Markdown, Place, Rows, Selection, Tone, Wrapped, selectable,
 };
 use paseo_ui::driver::Driver;
 use paseo_ui::theme::Preference;
@@ -51,6 +52,10 @@ struct Person {
 
 impl Person {
     fn reads(rows: Rows) -> Self {
+        Self::reads_in(rows, |listing| listing)
+    }
+
+    fn reads_in(rows: Rows, look: impl FnOnce(Listing) -> Listing + 'static) -> Self {
         let shown = Rc::new(RefCell::new(None));
         let view = shown.clone();
         let window = size(px(900.), px(700.));
@@ -66,8 +71,8 @@ impl Person {
                 message: 1,
                 part: 0,
             };
-            let listing = cx
-                .new(|cx| Listing::new(rows.clone(), choices()).selected_in(&selection, place, cx));
+            let listing = Listing::new(rows.clone(), choices());
+            let listing = cx.new(|cx| look(listing).selected_in(&selection, place, cx));
             *view.borrow_mut() = Some((selection.clone(), listing.clone()));
             Chat {
                 selection,
@@ -251,7 +256,7 @@ fn a_selection_goes_from_a_message_into_a_change() {
     let mut person = change("edit-diff");
     let end = person.find("+1,8", 0.);
     person.drags(point(px(0.), px(2.)), end, 1);
-    assert_eq!(person.copies(), "Before **it**\n@@ -1,7 ");
+    assert_eq!(person.copies(), "Before it\n\n@@ -1,7 ");
 }
 
 #[test]
@@ -286,4 +291,27 @@ fn a_tab_goes_on_to_the_next_of_its_places() {
     let letter = person.find("last line", 1.).x - start;
     let columns = f32::from(person.find("the middle", 0.).x - start) / f32::from(letter);
     assert!((columns - 24.).abs() < 0.1, "{columns}");
+}
+
+#[test]
+fn a_long_line_goes_on_in_the_next_one_if_it_may() {
+    let long = "word ".repeat(300);
+    let rows = Rows::text(&[(&format!("one\n{long}\nlast"), Tone::Plain)]);
+    let mut person = Person::reads_in(rows, |listing| {
+        listing.wrapped(Wrapped {
+            size: None,
+            line_height: px(20.),
+            color: Color::WHITE,
+        })
+    });
+    let listing = person.listing.clone();
+    let (size, places) = person
+        .driver
+        .update(|window, cx| listing.update(cx, |listing, cx| listing.places(window, cx)));
+    let lines = places.len() as f32;
+    assert!(lines > 4., "{lines}");
+    assert!(size[0] <= 800., "{size:?}");
+    assert_eq!(size[1], lines * 20.);
+    // A copy has only the line breaks that were there.
+    assert_eq!(person.selects("one", "last"), format!("one\n{long}\n"));
 }

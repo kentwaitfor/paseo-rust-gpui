@@ -25,6 +25,15 @@ pub async fn answer(
         Request::ListCommandsRequest(request) => {
             provider_requests::commands(daemon, *request).await
         }
+        Request::ProviderControlsListRequest(request) => {
+            provider_requests::controls(daemon, *request).await
+        }
+        Request::ListProviderFeaturesRequest(request) => {
+            provider_requests::features(daemon, *request).await
+        }
+        Request::ListAvailableProvidersRequest(request) => {
+            provider_requests::available(daemon, *request).await
+        }
         Request::GetProvidersSnapshotRequest(request) => {
             provider_requests::list(daemon, *request, outbox.form)
         }

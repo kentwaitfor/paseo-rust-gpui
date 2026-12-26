@@ -6,7 +6,7 @@ use paseo_core::agents::caller::{InMode, check_labels};
 use paseo_core::agents::creating::Beginner;
 use paseo_core::agents::following::Beginning;
 use paseo_core::agents::news::about_waiting;
-use paseo_core::agents::{Agent, Config, Plan, Visibility, title_from};
+use paseo_core::agents::{Agent, Config, Plan, Variables, Visibility, title_from};
 use paseo_core::workspaces::Wishes;
 use serde_json::{Map, json};
 use uuid::Uuid;
@@ -175,7 +175,7 @@ impl Tools {
         let made = workspaces.create_for_agent(&cwd, wishes).await;
         let workspace = made.map_err(|error| error.to_string())?.workspace;
         let first = Words::from(&*asked.prompt);
-        naming::after(&self.daemon, None, &first, None)(&workspace);
+        naming::after(&self.daemon, None, &first, None).name(&workspace);
         Ok(Seat {
             workspace: workspace.workspace_id,
             cwd: workspace.cwd,
@@ -237,6 +237,7 @@ impl Tools {
                 instructions: Some(instructions).filter(|text| !text.is_empty()),
                 ..Config::default()
             },
+            variables: Variables::default(),
             visibility: match hidden {
                 true => Visibility::Background,
                 false => Visibility::default(),
@@ -266,6 +267,6 @@ impl Tools {
     }
 }
 
-fn is_hidden(agent: &Agent) -> bool {
+pub(super) fn is_hidden(agent: &Agent) -> bool {
     agent.visibility == Visibility::Background
 }

@@ -2,8 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length, Pixels,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, TruncateFrom, Window, px, size,
+    App, Bounds, ContentMask, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length,
+    Pixels, ShapedLine, SharedString, Style, TextAlign, TextRun, TruncateFrom, Window, px, size,
 };
 use std::slice;
 
@@ -45,10 +45,30 @@ impl Shaped {
         }
         let system = window.text_system();
         let runs = [self.run.clone()];
-        let (text, runs) = system
+        let whole = self.line.text.clone();
+        let (text, _) = system
             .line_wrapper(self.run.font.clone(), self.font_size)
-            .truncate_line(self.line.text.clone(), width, "…", &runs, TruncateFrom::End);
-        self.line = system.shape_line(text, self.font_size, &runs, None);
+            .truncate_line(whole.clone(), width, "…", &runs, TruncateFrom::End);
+        let shape = |start: &str| {
+            let text = format!("{start}…");
+            let run = TextRun {
+                len: text.len(),
+                ..self.run.clone()
+            };
+            system.shape_line(text.into(), self.font_size, &[run], None)
+        };
+        // GPUI adds up the letters one by one, and beside each other they can be narrower.
+        let mut end = text.trim_end_matches('…').len();
+        let mut line = shape(&whole[..end]);
+        while let Some(letter) = whole[end..].chars().next() {
+            end += letter.len_utf8();
+            let longer = shape(&whole[..end]);
+            if longer.width > width {
+                break;
+            }
+            line = longer;
+        }
+        self.line = line;
     }
 }
 
@@ -121,14 +141,19 @@ impl Element for Tight {
         if self.shortens {
             shaped.shorten(bounds.size.width, window);
         }
-        // Without its letters there is only an empty place.
-        let _ = shaped.line.paint(
-            bounds.origin,
-            shaped.height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
+        // Where there is not even room for "…", nothing of it goes beyond.
+        let has_room = !self.shortens || shaped.line.width <= bounds.size.width + px(0.5);
+        let mask = (!has_room).then_some(ContentMask { bounds });
+        window.with_content_mask(mask, |window| {
+            // Without its letters there is only an empty place.
+            let _ = shaped.line.paint(
+                bounds.origin,
+                shaped.height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        });
     }
 }

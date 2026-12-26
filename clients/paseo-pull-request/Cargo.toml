@@ -1,0 +1,13 @@
+[package]
+name = "paseo-pull-request"
+description = "What there is to see of the pull request of a workspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-git-actions = { path = "../paseo-git-actions" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -1,0 +1,13 @@
+[package]
+name = "paseo-editors"
+description = "Which editors a person can open a workspace in, and how each is started"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }

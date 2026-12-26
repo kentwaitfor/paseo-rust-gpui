@@ -3,17 +3,21 @@
 
 use std::collections::{HashMap, HashSet};
 
-use paseo_core::agents::{Answer, Change, Outcome, Prompt, Saved, Usage};
+use paseo_core::agents::{Answer, Change, Outcome, Prompt, Request, Saved, Usage};
 use paseo_core::timeline::{Item, Task, ToolCall, ToolStatus};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::compactions::Compactions;
+use super::hooks::Admission;
 use super::items;
+use super::plans::{self, Plan};
+use super::questions::{self, QUESTIONS, Questions, Resolution};
 use super::requests::{Kind, Pending};
 use super::rewind::Messages;
 use super::subagents::{Subagents, asked};
-use super::texts::{Texts, compaction};
-use crate::providers::{Event, What};
+use super::texts::Texts;
+use crate::providers::{Event, ProviderError, Row, Unanswered, What};
 
 pub struct Conversation {
     /// Codex's name for the conversation, which it calls a thread.
@@ -29,18 +33,25 @@ pub struct Conversation {
     over: Option<Turn>,
     usage: Option<Usage>,
     pending: Vec<Pending>,
+    /// The plan that waits for the user, also after its turn.
+    plan: Option<Plan>,
+    /// What Codex asked without waiting for the answer.
+    questions: Questions,
     /// What the turn was given and Codex did not name yet.
     unnamed: Vec<Given>,
     /// The user's messages. Codex says each twice.
     messages: Messages,
     warnings: HashSet<String>,
     subagents: Subagents,
+    compactions: Compactions,
 }
 
 struct Given {
     messages: Vec<String>,
     /// `None` for the message that began the turn, which can only be the first one.
     text: Option<String>,
+    /// Whether the conversation does not show it yet.
+    is_hidden: bool,
 }
 
 #[derive(Default)]
@@ -60,7 +71,10 @@ struct Turn {
     late: Vec<String>,
     /// The tool calls that ended.
     ended: HashSet<String>,
+    /// The latest plan that Codex made in planning mode.
+    plan: Option<String>,
     retry: Option<Retry>,
+    admission: Admission,
 }
 
 /// Codex lost its model for a moment. One line shows the latest try.
@@ -91,6 +105,7 @@ impl Conversation {
     ) -> Self {
         Self {
             subagents: Subagents::new(thread.clone(), cwd.clone()),
+            questions: Questions::read(metadata.get(QUESTIONS)),
             thread,
             cwd,
             metadata,
@@ -100,9 +115,11 @@ impl Conversation {
             over: None,
             usage: None,
             pending: vec![],
+            plan: None,
             unnamed: vec![],
             messages: Messages::default(),
             warnings: HashSet::new(),
+            compactions: Compactions::default(),
         }
     }
 
@@ -156,17 +173,27 @@ impl Conversation {
             id: turn.into(),
             ..Turn::default()
         });
-        self.unnamed = vec![Given {
+        // Without an id nobody sent it from here, and the conversation has to show it.
+        let sent = (!prompt.ids.is_empty()).then(|| Given {
             messages: prompt.ids.clone(),
             text: None,
-        }];
+            is_hidden: false,
+        });
+        self.unnamed = sent.into_iter().collect();
+    }
+
+    /// The user asks Codex to make the conversation shorter, or Codex refused that.
+    pub fn compacts(&mut self, asked: bool) {
+        self.compactions.ask(asked);
     }
 
     /// Codex is about to get another message for the turn.
-    pub fn add(&mut self, prompt: &Prompt, text: String) {
+    /// `is_hidden` says that the conversation does not show it yet.
+    pub fn add(&mut self, prompt: &Prompt, text: String, is_hidden: bool) {
         self.unnamed.push(Given {
             messages: prompt.ids.clone(),
             text: Some(text),
+            is_hidden,
         });
     }
 
@@ -204,11 +231,6 @@ impl Conversation {
         }
     }
 
-    pub fn is_stopping(&self, turn: &str) -> bool {
-        let current = self.turn.as_ref().filter(|current| current.id == turn);
-        current.is_some_and(|current| current.stopping)
-    }
-
     /// The commands that started after their turn was told to stop, since the last call.
     pub fn late_processes(&mut self) -> Vec<String> {
         let turns = self.turn.iter_mut().chain(&mut self.over);
@@ -232,9 +254,14 @@ impl Conversation {
             let news = self.subagents.notice(thread, method, params);
             return events(self.current(), news);
         }
-        if ["item/started", "item/completed"].contains(&method)
-            && let Some(news) = self.subagents.item(&params["item"])
-        {
+        let is_item = ["item/started", "item/completed"].contains(&method);
+        if is_item && let Some(turn) = &mut self.turn {
+            let native = params["turnId"].as_str();
+            if native.is_none() || turn.is(native) {
+                turn.admission.saw(&params["item"]);
+            }
+        }
+        if is_item && let Some(news) = self.subagents.item(&params["item"]) {
             return events(self.current(), news);
         }
         if method == "thread/tokenUsage/updated" {
@@ -249,6 +276,12 @@ impl Conversation {
         }
         if method == "turn/started" {
             return self.turn_started(&params["turn"]);
+        }
+        if method == "thread/compacted"
+            || (is_item && params["item"]["type"] == "contextCompaction")
+        {
+            // This can come after its turn.
+            return self.compacted(method, &params["item"]);
         }
         let native = params["turnId"].as_str().or(params["turn"]["id"].as_str());
         if native.is_some()
@@ -273,6 +306,20 @@ impl Conversation {
             let id = turn.id.clone();
             return events(&id, self.message(item, native));
         }
+        if self.plans_only {
+            let plan = match method {
+                "turn/plan/updated" => plans::from_steps(&params["plan"]),
+                "item/completed" if item["type"] == "plan" => {
+                    plans::tidy(item["text"].as_str().unwrap_or_default())
+                }
+                _ => String::new(),
+            };
+            if !plan.is_empty() {
+                // The user is asked about it after the turn.
+                turn.plan = Some(plan);
+                return vec![];
+            }
+        }
         let mut out = vec![];
         match method {
             "item/agentMessage/delta" | "item/reasoning/summaryTextDelta" => {
@@ -284,8 +331,18 @@ impl Conversation {
                 if started {
                     turn.resumed(&mut out);
                     turn.note_late(item);
+                } else if let Some(request) = self.questions.receive(item) {
+                    self.metadata
+                        .insert(QUESTIONS.into(), self.questions.saved());
+                    let saved = Saved {
+                        id: self.thread.clone(),
+                        native_handle: Some(self.thread.as_str().into()),
+                        metadata: self.metadata.clone(),
+                    };
+                    out.extend([What::Remembered(saved), What::Asked(Box::new(request))]);
                 }
-                out.extend(turn.item(item, started, &self.cwd).map(What::Item));
+                let shown = turn.item(item, started, &self.cwd);
+                out.extend(shown.map(What::Item));
             }
             "turn/plan/updated" if !self.plans_only => {
                 let items = params["plan"].as_array().into_iter().flatten();
@@ -307,11 +364,13 @@ impl Conversation {
             "warning" => {
                 let message = text(&params["message"]).unwrap_or_default();
                 if self.warnings.insert(message.clone()) {
-                    let notification =
-                        json!({ "type": "notification", "level": "warning", "message": message });
-                    let fields = notification.as_object().cloned().unwrap_or_default();
-                    out.push(What::Item(Item::Other(fields)));
+                    out.push(What::Item(notification("warning", message)));
                 }
+            }
+            "hook/completed" if native.is_some() => {
+                let refusal = turn.admission.hook(&params["run"]);
+                let shown = refusal.map(|why| What::Item(notification("error", why)));
+                out.extend(shown);
             }
             "turn/completed" => return self.turn_ended(&params["turn"]),
             _ => tracing::trace!(method, "Codex said more than a conversation shows"),
@@ -321,7 +380,7 @@ impl Conversation {
     }
 
     /// The user's message, as Codex has it. One that the user did not send from here is news.
-    fn message(&mut self, item: &Value, turn: Option<&str>) -> Option<What> {
+    fn message(&mut self, item: &Value, turn: Option<&str>) -> Vec<What> {
         let Item::UserMessage {
             text,
             message_id: Some(name),
@@ -329,10 +388,10 @@ impl Conversation {
             images,
         } = asked(item)
         else {
-            return None;
+            return vec![];
         };
         if !self.messages.add(&name, turn) {
-            return None;
+            return vec![];
         }
         let find = |fits: &dyn Fn(&Given) -> bool| self.unnamed.iter().position(fits);
         let place = match &sent_as {
@@ -345,19 +404,48 @@ impl Conversation {
                 exactly.or_else(|| find(&|given| has(given, &|given| given.trim() == text.trim())))
             }
         };
-        Some(match place {
-            Some(place) => What::Named {
-                messages: self.unnamed.remove(place).messages,
-                name,
-                text,
-            },
-            None => What::Item(Item::UserMessage {
+        let Some(place) = place else {
+            return vec![What::Item(Item::UserMessage {
                 text,
                 message_id: Some(name),
                 client_message_id: sent_as,
                 images,
-            }),
-        })
+            })];
+        };
+        let given = self.unnamed.remove(place);
+        let first = given.messages.first().filter(|_| given.is_hidden);
+        let shown = first.map(|id| {
+            What::Item(Item::UserMessage {
+                text: text.clone(),
+                message_id: Some(id.clone()),
+                client_message_id: Some(id.clone()),
+                images,
+            })
+        });
+        let named = What::Named {
+            messages: given.messages.clone(),
+            name,
+            text,
+        };
+        shown.into_iter().chain([named]).collect()
+    }
+
+    /// News about how the conversation gets shorter.
+    fn compacted(&mut self, method: &str, item: &Value) -> Vec<Event> {
+        let mut out = vec![];
+        let row = match (method, item["id"].as_str()) {
+            ("item/started", Some(id)) => {
+                if let Some(turn) = &mut self.turn {
+                    turn.resumed(&mut out);
+                }
+                Some(self.compactions.started(id))
+            }
+            ("item/completed", Some(id)) => self.compactions.ended(id),
+            ("thread/compacted", _) => self.compactions.news(),
+            _ => None,
+        };
+        out.extend(row.map(What::Item));
+        events(self.current(), out)
     }
 
     /// The turn that runs, or an empty name.
@@ -388,6 +476,9 @@ impl Conversation {
     }
 
     fn turn_ended(&mut self, ended: &Value) -> Vec<Event> {
+        // Some versions of Codex end the turn without ending this.
+        let compacted = self.compactions.end_all().into_iter();
+        let mut out = events(self.current(), compacted.map(What::Item));
         let failed = ended["status"] == "failed";
         let outcome = if failed {
             // The daemon withdraws all questions of a failed turn.
@@ -407,22 +498,57 @@ impl Conversation {
             Outcome::Canceled {
                 reason: "interrupted".into(),
             }
+        } else if let Some(why) = self.turn.as_ref().and_then(|turn| turn.admission.refusal()) {
+            self.pending.clear();
+            Outcome::Failed {
+                error: why.into(),
+                code: None,
+                details: None,
+            }
         } else {
             Outcome::Completed {
                 usage: self.usage,
                 metrics: vec![],
             }
         };
-        self.end(outcome)
+        out.extend(self.end(outcome));
+        out
     }
 
-    /// The server is gone.
+    /// The server is gone. A plan goes on waiting, unless a turn fails with it.
     pub fn lost(&mut self, why: &str) -> Vec<Event> {
-        self.end(Outcome::Failed {
-            error: why.into(),
-            code: None,
-            details: None,
-        })
+        let turn = self.current().to_owned();
+        let has_turn = self.has_turn();
+        let plan = self.plan.take_if(|_| has_turn);
+        let plan = plan.map(|plan| plan.given_up(&turn));
+        let ended = self.end(match self.turn.as_ref().is_some_and(|turn| turn.stopping) {
+            true => Outcome::Canceled {
+                reason: "interrupted".into(),
+            },
+            false => Outcome::Failed {
+                error: why.into(),
+                code: None,
+                details: None,
+            },
+        });
+        plan.into_iter().flatten().chain(ended).collect()
+    }
+
+    /// Goes on with a plan that an earlier server made.
+    pub fn keep_plan(&mut self, waiting: Vec<Unanswered>) {
+        self.plan = waiting.into_iter().find_map(Plan::of);
+    }
+
+    /// Takes the plan that waits back, because of something else that the user did.
+    pub fn dismiss_plan(&mut self, why: &str) -> Vec<Event> {
+        let plan = self.plan.take();
+        let dismissed = plan.map(|plan| plan.answered(Answer::too_late(why), self.current()));
+        dismissed.into_iter().flatten().collect()
+    }
+
+    /// The plan with this id, if it waits. It does not any more.
+    pub fn take_plan(&mut self, request: &str) -> Option<Plan> {
+        self.plan.take_if(|plan| plan.id() == request)
     }
 
     fn end(&mut self, outcome: Outcome) -> Vec<Event> {
@@ -437,6 +563,7 @@ impl Conversation {
             out.push(pending.answered(Answer::too_late("Interrupted")));
         }
         self.subagents.turn_ended();
+        self.compactions.forget();
         if let Some(retry) = turn.retry.take() {
             out.push(match &outcome {
                 Outcome::Completed { .. } => retry.line(ToolStatus::Completed, None),
@@ -446,8 +573,24 @@ impl Conversation {
                 Outcome::Canceled { .. } => retry.line(ToolStatus::Canceled, None),
             });
         }
-        out.push(What::Ended(outcome));
-        let out = events(&turn.id, out);
+        let mut out = events(&turn.id, out);
+        if let Outcome::Canceled { .. } = outcome {
+            for request in self.questions.waiting() {
+                let answer = Answer::too_late("Interrupted");
+                out.extend(self.settle_question(&request.id, Resolution::NO, answer, &turn.id));
+            }
+        }
+        let is_done = matches!(outcome, Outcome::Completed { .. });
+        if let Some(text) = turn.plan.take().filter(|_| is_done && self.plans_only) {
+            if let Some(earlier) = self.plan.take() {
+                let why = Answer::too_late("Superseded by a newer plan");
+                out.extend(earlier.answered(why, &turn.id));
+            }
+            let plan = Plan::new(&turn.id, text);
+            out.extend(events(&turn.id, plan.asked()));
+            self.plan = Some(plan);
+        }
+        out.extend(events(&turn.id, [What::Ended(outcome)]));
         self.over = Some(turn);
         out
     }
@@ -511,7 +654,71 @@ impl Conversation {
             .pending
             .iter()
             .map(|pending| pending.request.id.clone());
-        ids.collect()
+        let plan = self.plan.iter().map(|plan| plan.id().to_owned());
+        ids.chain(plan).collect()
+    }
+
+    /// Like [`Self::waiting`], with what a message does not settle.
+    pub fn is_waiting(&self) -> bool {
+        !self.waiting().is_empty() || !self.questions.waiting().is_empty()
+    }
+
+    /// The questions and the plan that wait for the user, also without a turn.
+    pub fn open_requests(&self) -> Vec<Request> {
+        let plan = self.plan.iter().map(|plan| plan.request().clone());
+        plan.chain(self.questions.waiting()).collect()
+    }
+
+    /// What the answer means for questions that Codex did not wait for. The text is for Codex.
+    /// `None` if the request is about something else.
+    pub fn resolve_question(
+        &self,
+        request: &str,
+        answer: &Answer,
+    ) -> Option<Result<(Resolution, Option<String>), ProviderError>> {
+        self.questions.resolve(request, answer)
+    }
+
+    /// `turn` is the one that runs now.
+    pub fn settle_question(
+        &mut self,
+        request: &str,
+        resolution: Resolution,
+        answer: Answer,
+        turn: &str,
+    ) -> Vec<Event> {
+        let Some(row) = self.questions.settle(request, resolution) else {
+            return vec![];
+        };
+        let request = request.into();
+        self.metadata
+            .insert(QUESTIONS.into(), self.questions.saved());
+        let remembered = What::Remembered(self.saved());
+        let whats = [
+            What::Item(row),
+            remembered,
+            What::Answered { request, answer },
+        ];
+        events(turn, whats)
+    }
+
+    /// Forgets the questions that are not in the conversation any more.
+    pub fn retain_questions(&mut self, rows: &[Row]) -> Vec<Event> {
+        let asked = rows.iter().filter_map(|row| questions::asked_in(&row.item));
+        let gone = self.questions.retain(&asked.collect());
+        self.metadata
+            .insert(QUESTIONS.into(), self.questions.saved());
+        let gone = gone.into_iter().map(|request| What::Answered {
+            request,
+            answer: Answer::too_late("Removed by rewind"),
+        });
+        events(self.current(), gone)
+    }
+
+    /// The turn that runs, with Codex's own name for it once that is known.
+    pub fn running(&self) -> Option<(String, Option<String>)> {
+        let turn = self.turn.as_ref()?;
+        Some((turn.id.clone(), turn.native.clone()))
     }
 
     /// The events for the user's answer, and what the server gets for it.
@@ -532,6 +739,17 @@ impl Conversation {
         let events = events(self.current(), line.into_iter().chain([answered]));
         Some((events, id, reply))
     }
+}
+
+/// A line of the daemon in the conversation.
+fn notification(level: &str, message: String) -> Item {
+    let fields = [
+        ("type", "notification".into()),
+        ("level", level.into()),
+        ("message", message.into()),
+    ];
+    let fields = fields.map(|(name, value): (&str, Value)| (name.to_owned(), value));
+    Item::Other(Map::from_iter(fields))
 }
 
 impl Turn {
@@ -560,9 +778,6 @@ impl Turn {
 
     fn item(&mut self, item: &Value, started: bool, cwd: &str) -> Option<Item> {
         let id = item["id"].as_str()?;
-        if item["type"] == "contextCompaction" {
-            return Some(compaction(started));
-        }
         if !started && let Some(rest) = self.texts.finished(item) {
             return rest;
         }
@@ -706,9 +921,9 @@ mod tests {
         let mut codex = conversation();
         codex.begin("t1", &prompt("one"));
         codex.identify("t1", "n1");
-        codex.add(&prompt("two"), "Look\n".into());
-        codex.add(&prompt("three"), "Look there".into());
-        codex.add(&prompt("four"), "Never mind".into());
+        codex.add(&prompt("two"), "Look\n".into(), false);
+        codex.add(&prompt("three"), "Look there".into(), false);
+        codex.add(&prompt("four"), "Never mind".into(), false);
         codex.not_added(&prompt("four"));
         let mut said = |id: &str, text: &str, sent_as: Option<&str>| {
             let content = json!([{ "type": "text", "text": text }]);
@@ -878,7 +1093,6 @@ mod tests {
         say(&mut codex, "item/started", run());
         ask(&mut codex);
         codex.stopping("t1", true);
-        assert!(codex.is_stopping("t1"));
         assert_eq!(codex.processes("t1"), ["77"]);
         assert_eq!(
             say(
@@ -936,6 +1150,50 @@ mod tests {
         let link = json!({ "threadId": "thread", "serverName": "s", "mode": "url", "message": "" });
         let (_, response) = codex.request(json!(2), "mcpServer/elicitation/request", &link);
         assert!(matches!(response, Response::Now(answer) if answer["action"] == "decline"));
+    }
+
+    /// Lets Codex make a plan in a turn of its own.
+    fn plan(codex: &mut Conversation, turn: &str, text: &str) -> Vec<What> {
+        let about = |more: Value| json!({ "threadId": "thread", "turn": more });
+        codex.notice("turn/started", &about(json!({ "id": turn })));
+        let item = json!({ "type": "plan", "id": "p", "text": text });
+        let params = json!({ "threadId": "thread", "turnId": turn, "item": item });
+        assert!(codex.notice("item/completed", &params).is_empty());
+        let ended = about(json!({ "id": turn, "status": "completed" }));
+        whats(codex.notice("turn/completed", &ended))
+    }
+
+    #[test]
+    fn only_the_newest_plan_waits_and_a_failed_turn_takes_it_along() {
+        let mut codex = conversation();
+        codex.plans_only = true;
+        finish(&mut codex, json!({ "id": "n1", "status": "completed" }));
+        let asked = plan(&mut codex, "n2", "one");
+        assert!(matches!(
+            &asked[..],
+            [What::Item(_), What::Asked(_), What::Ended(_)]
+        ));
+        let first = codex.waiting();
+
+        let asked = plan(&mut codex, "n3", "two");
+        assert!(matches!(&asked[1], What::Answered { request, .. } if *request == first[0]));
+        assert_eq!(asked.len(), 5);
+        assert_eq!(codex.waiting().len(), 1);
+        assert!(codex.take_plan(&first[0]).is_none());
+
+        // It can still be answered without the server, but not if a turn failed with it.
+        assert!(codex.lost("gone").is_empty());
+        assert_eq!(codex.waiting().len(), 1);
+        codex.notice(
+            "turn/started",
+            &json!({ "threadId": "thread", "turn": { "id": "n4" } }),
+        );
+        let lost = whats(codex.lost("gone"));
+        let [What::Item(Item::ToolCall(row)), What::Answered { .. }, ..] = &lost[..] else {
+            panic!("{lost:?}");
+        };
+        assert_eq!(row.status, ToolStatus::Canceled);
+        assert!(codex.waiting().is_empty());
     }
 
     #[test]

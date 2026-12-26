@@ -1,15 +1,20 @@
 //! The settings that clients can change while the daemon runs. The user's file keeps them, with
 //! everything else that is in it.
 
-use std::path::{Path, PathBuf};
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use anyhow::Context;
 use indexmap::IndexMap;
+use paseo_core::git::Limits;
+use paseo_protocol::MutableDaemonConfig;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{ProviderSettings, RESUME, open_file, profiles, providers};
-use crate::adapters::files;
+use super::reload::{self, Files, Reloaded, Variables};
+use super::{ProviderSettings, RESUME, Resolved, file, profiles, providers, saved_settings};
 
 /// What clients can change, by the part of `config.json` that it is in. It has the same names
 /// there as in a request.
@@ -63,8 +68,6 @@ pub enum SettingsError {
 #[derive(Debug, Default)]
 pub struct Settings {
     file: PathBuf,
-    /// The page of the web app.
-    pub app: String,
     /// Web pages that may use this daemon.
     pub origins: Vec<String>,
     chosen: Mutex<Map<String, Value>>,
@@ -72,6 +75,17 @@ pub struct Settings {
     relay_is_fixed: bool,
     /// Held during a change, so that each one starts from the one before.
     changing: tokio::sync::Mutex<()>,
+    variables: Variables,
+    seen: Mutex<Seen>,
+}
+
+/// What the file had.
+#[derive(Debug, Default)]
+struct Seen {
+    /// When the daemon started.
+    at_start: Value,
+    /// When the daemon last read or changed it, without what the user edited since.
+    known: Value,
 }
 
 impl Settings {
@@ -94,6 +108,10 @@ impl Settings {
                 }
             }
         }
+        if chosen["tools"]["enabled"].is_boolean() && chosen["mcp"]["enabled"] == false {
+            // The newer switch counts instead of both older ones.
+            chosen["mcp"]["enabled"] = true.into();
+        }
         if let Some(limit) = saved["agents"][LIMIT].as_u64() {
             chosen[LIMIT] = limit.into();
         }
@@ -108,14 +126,29 @@ impl Settings {
         } else if let Some(chosen) = chosen.as_object_mut() {
             chosen.shift_remove(PROFILES);
         }
+        chosen["app"] = json!({ "baseUrl": app });
+        chosen["pluginsEnabled"] = saved["pluginsEnabled"].as_bool().unwrap_or(false).into();
+        if let Some(selection) = saved.pointer("/agents/skills/selection") {
+            chosen["skills"] = json!({ "selection": selection });
+        }
         Self {
             file,
-            app,
             origins,
             chosen: Mutex::new(object(chosen)),
             relay_is_fixed: false,
             changing: tokio::sync::Mutex::default(),
+            variables: Variables::default(),
+            seen: Mutex::new(Seen {
+                at_start: saved.clone(),
+                known: saved.clone(),
+            }),
         }
+    }
+
+    /// `variables` are those that the daemon was started with.
+    pub fn with_variables(mut self, variables: Variables) -> Self {
+        self.variables = variables;
+        self
     }
 
     /// `enabled` can come from the start of the daemon instead of from the file.
@@ -135,6 +168,30 @@ impl Settings {
         self
     }
 
+    /// The daemon was started with an option that turns its tools off, for everybody or only for
+    /// agents. In the second case clients can turn them on again.
+    pub fn without_tools(self, for_all: bool, for_agents: bool) -> Self {
+        let mut off = Map::new();
+        if for_all || for_agents {
+            off.insert("tools".into(), json!({ "enabled": false }));
+        }
+        if for_all {
+            off.insert("mcp".into(), json!({ "enabled": false }));
+        }
+        merge(&mut self.lock(), off);
+        self
+    }
+
+    /// How many Git commands there may be. Clients see it.
+    pub fn with_git(self, limits: Limits) -> Self {
+        let git = json!({
+            "maxProcessesPerSecond": limits.per_second,
+            "maxProcessConcurrency": limits.at_once,
+        });
+        self.lock().insert("git".into(), git);
+        self
+    }
+
     pub fn wants_relay(&self) -> bool {
         self.lock()
             .get("relay")
@@ -151,9 +208,13 @@ impl Settings {
         self.lock().get("enableTerminalAgentHooks") == Some(&Value::Bool(true))
     }
 
+    pub fn archives_after_merge(&self) -> bool {
+        self.lock().get("autoArchiveAfterMerge") == Some(&Value::Bool(true))
+    }
+
     /// What the file has now, also what clients cannot change.
     pub fn saved(&self) -> anyhow::Result<Value> {
-        Ok(open_file(&self.file)?.unwrap_or_default())
+        Ok(file::open(&self.file)?.unwrap_or_default())
     }
 
     /// What agents are told after a restart. `None` if they do not go on by themselves.
@@ -170,9 +231,21 @@ impl Settings {
         Ok((providers::read(saved.as_ref())?, saved.unwrap_or_default()))
     }
 
+    /// The page of the web app.
+    pub fn app(&self) -> String {
+        let chosen = self.lock();
+        let page = chosen.get("app").and_then(|app| app["baseUrl"].as_str());
+        page.unwrap_or_default().to_owned()
+    }
+
     /// How long a provider may take to say what it offers. `None` if the user chose nothing.
     pub fn catalog_limit(&self) -> Option<Duration> {
         catalog_limit(self.lock().get(LIMIT)?.as_u64()?)
+    }
+
+    /// Whether the program of an agent that does nothing for a while is stopped.
+    pub fn stops_idle_agents(&self) -> bool {
+        self.lock().get("idleRuntimeCleanup") != Some(&Value::Bool(false))
     }
 
     /// The user's own instructions for every agent. Empty if there are none.
@@ -203,6 +276,7 @@ impl Settings {
 
         let before = self.chosen();
         let mut next = before.clone();
+        follow_older_names(&mut next, &patch);
         let written = patch.remove(PROFILES);
         merge(&mut next, patch.clone());
         if let Some(Value::Array(written)) = written {
@@ -229,9 +303,8 @@ impl Settings {
         if !changed && removed.is_empty() && !patch.contains_key(PROFILES) {
             return Ok(false);
         }
-        let file = self.file.clone();
-        let saved = tokio::task::spawn_blocking(move || save(&file, patch, &removed));
-        saved.await.map_err(anyhow::Error::from)??;
+        self.save(move |file| changed_file(file, patch.clone(), &removed))
+            .await?;
         *self.lock() = next;
         Ok(changed)
     }
@@ -239,9 +312,73 @@ impl Settings {
     /// Keeps the hash of the password that clients need, or takes it away.
     pub async fn save_password(&self, hash: Option<String>) -> Result<(), SettingsError> {
         let _one = self.changing.lock().await;
-        let file = self.file.clone();
-        let saved = tokio::task::spawn_blocking(move || save_password(&file, hash));
-        Ok(saved.await.map_err(anyhow::Error::from)??)
+        let change = move |file| with_password(file, hash.clone());
+        self.save(change.clone()).await?;
+        // The new one counts already.
+        let mut seen = self.seen();
+        seen.at_start = change(seen.at_start.take());
+        Ok(())
+    }
+
+    /// Changes the file as it is now, because the user may have edited it.
+    async fn save(
+        &self,
+        change: impl Fn(Value) -> Value + Clone + Send + 'static,
+    ) -> anyhow::Result<()> {
+        let path = self.file.clone();
+        let of_file = change.clone();
+        let saved = tokio::task::spawn_blocking(move || {
+            let changed = of_file(file::open(&path)?.unwrap_or_default());
+            file::save(&path, &changed)
+        });
+        saved.await??;
+        let mut seen = self.seen();
+        seen.known = change(seen.known.take());
+        Ok(())
+    }
+
+    /// Reads the file again and takes over what can change while the daemon runs. If anything in
+    /// it is wrong, everything stays as it is.
+    pub async fn reload(&self) -> Result<Reloaded, SettingsError> {
+        let _one = self.changing.lock().await;
+        let path = self.file.clone();
+        let saved = tokio::task::spawn_blocking(move || saved_settings(&path));
+        let now = saved.await.map_err(anyhow::Error::from)??;
+        let variable = |name: &str| self.variables.get(name);
+        let next = Resolved::read(self.file.clone(), &now, variable)?;
+        let next = next.settings.chosen();
+        serde_json::from_value::<MutableDaemonConfig>(reload::resolved(&next))
+            .context("config.json has a wrong setting")?;
+
+        let mut seen = self.seen();
+        let files = Files {
+            at_start: &seen.at_start,
+            known: &seen.known,
+            now: &now,
+        };
+        let mut chosen = self.lock();
+        let reloaded = reload::compare(&files, &chosen, &next, &self.variables);
+        *chosen = next;
+        seen.known = now;
+        Ok(reloaded)
+    }
+
+    /// How many Git commands there may be.
+    pub fn git(&self) -> Limits {
+        let usual = Limits::default();
+        let chosen = self.lock();
+        let limit = |name: &str| {
+            let limit = chosen.get("git")?.get(name)?;
+            NonZeroUsize::deserialize(limit).ok()
+        };
+        Limits {
+            at_once: limit("maxProcessConcurrency").unwrap_or(usual.at_once),
+            per_second: limit("maxProcessesPerSecond").unwrap_or(usual.per_second),
+        }
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Seen> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Map<String, Value>> {
@@ -250,9 +387,9 @@ impl Settings {
     }
 }
 
-/// Changes the file as it is now, because the user may have edited it.
-fn save(path: &Path, patch: Map<String, Value>, removed: &[String]) -> anyhow::Result<()> {
-    let mut file = object(open_file(path)?.unwrap_or_default());
+/// The file with the fields of `patch`.
+fn changed_file(file: Value, patch: Map<String, Value>, removed: &[String]) -> Value {
+    let mut file = object(file);
     let mut parts = [Map::new(), Map::new()];
     for (name, value) in patch {
         parts[usize::from(AGENTS.contains(&&*name))].insert(name, value);
@@ -293,14 +430,11 @@ fn save(path: &Path, patch: Map<String, Value>, removed: &[String]) -> anyhow::R
         }
         file.insert("agents".into(), part.into());
     }
-    Ok(files::write_private(
-        path,
-        format!("{:#}\n", Value::Object(file)),
-    )?)
+    file.into()
 }
 
-fn save_password(path: &Path, hash: Option<String>) -> anyhow::Result<()> {
-    let mut file = object(open_file(path)?.unwrap_or_default());
+fn with_password(file: Value, hash: Option<String>) -> Value {
+    let mut file = object(file);
     let mut daemon = object(file.remove("daemon").unwrap_or_default());
     let mut auth = object(daemon.remove("auth").unwrap_or_default());
     match hash {
@@ -313,8 +447,7 @@ fn save_password(path: &Path, hash: Option<String>) -> anyhow::Result<()> {
     if !daemon.is_empty() {
         file.insert("daemon".into(), daemon.into());
     }
-    let text = format!("{:#}\n", Value::Object(file));
-    Ok(files::write_private(path, text)?)
+    file.into()
 }
 
 /// Two switches for the daemon's tools had other names before. The present ones count if the file
@@ -432,7 +565,7 @@ mod tests {
         }
 
         fn file(&self) -> Value {
-            open_file(&self.settings.file).unwrap().unwrap()
+            file::open(&self.settings.file).unwrap().unwrap()
         }
 
         fn chosen(&self) -> Value {
@@ -444,7 +577,7 @@ mod tests {
     async fn a_change_leaves_the_rest_of_the_file_alone() {
         let test = Test::new(&json!({
             "version": 1,
-            "own": true,
+            "$schema": "own",
             "daemon": { "listen": "127.0.0.1:1", "auth": { "password": "hash" } },
         }));
         let patch = json!({ "autoArchiveAfterMerge": true, "resumeOnStartup": true, "new": 1 });
@@ -452,7 +585,7 @@ mod tests {
         assert_eq!(test.change(patch).await, Ok(false));
         let expected = json!({
             "version": 1,
-            "own": true,
+            "$schema": "own",
             "daemon": {
                 "listen": "127.0.0.1:1",
                 "auth": { "password": "hash" },

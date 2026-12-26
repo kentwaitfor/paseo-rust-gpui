@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use paseo_protocol::{SessionInboundMessage as Request, SessionOutboundMessage};
 
-use super::{Reply, broken, failed, refused, unless_missing};
+use super::{Reply, broken, failed, not_done, refused};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, change_requests, import_requests, keeping_requests, queue_requests,
@@ -19,12 +19,12 @@ pub async fn answer(
     outbox: &Outbox,
 ) -> Result<Reply, Request> {
     Ok(match request {
-        Request::AgentCreateRequest(request) => {
-            unless_missing(text, agent_requests::create(daemon, *request, outbox).await)
-        }
+        Request::AgentCreateRequest(request) => agent_requests::create(daemon, *request, outbox)
+            .await
+            .into(),
         Request::CreateAgentRequest(request) => {
-            let created = agent_requests::create_as_before(daemon, *request, outbox).await;
-            unless_missing(text, created.map(|()| Reply::Nothing))
+            agent_requests::create_as_before(daemon, *request, outbox).await;
+            Reply::Nothing
         }
         Request::FetchRecentProviderSessionsRequest(request) => {
             let earlier = import_requests::earlier(daemon, *request).await;
@@ -52,6 +52,11 @@ pub async fn answer(
             let frame = refreshed.unwrap_or_else(|e| failed(text, "agent_refresh_failed", e));
             frame.into()
         }
+        Request::AgentTimelineAppendRequest(_) => not_done(
+            text,
+            "Only plugin sessions can append plugin timeline items",
+        )
+        .into(),
         Request::AgentUnarchiveRequest(request) => {
             keeping_requests::unarchive(daemon, *request).await.into()
         }
@@ -119,8 +124,9 @@ pub async fn answer(
             agent_requests::seen(daemon, *request).await.into()
         }
         Request::SendAgentMessageRequest(request) => {
-            let sent = agent_requests::send(daemon, *request, outbox.form.steers).await;
-            unless_missing(text, sent)
+            agent_requests::send(daemon, *request, outbox.form.steers)
+                .await
+                .into()
         }
         Request::AgentProviderSwitchRequest(request) => {
             agent_requests::switch(daemon, *request).await.into()
@@ -143,7 +149,11 @@ pub async fn answer(
                 // Old clients get this once, as news.
                 Ok(_) if outbox.form.old.is_some() => Reply::Nothing,
                 Ok(answer) => answer.into(),
-                Err(error) => failed(text, "handler_error", error).into(),
+                Err(error) => {
+                    let what = format!("Failed to respond to permission: {error}");
+                    outbox.log(&what).await;
+                    not_done(text, &error).into()
+                }
             }
         }
         Request::WaitForFinishRequest(request) => {

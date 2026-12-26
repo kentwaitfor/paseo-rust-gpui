@@ -52,7 +52,7 @@ pub(super) struct Button {
     /// For a screen reader.
     pub(super) label: SharedString,
     pub(super) tooltip: Option<Tooltip>,
-    pub(super) icon: Icon,
+    pub(super) icon: Option<Icon>,
     pub(super) highlight: Option<Highlight>,
     /// Without one, only the icon shows.
     pub(super) text: Option<SharedString>,
@@ -66,7 +66,7 @@ pub(super) struct Button {
 }
 
 /// Its tooltip comes at once.
-pub(super) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
+pub(crate) fn tooltip(label: impl Into<SharedString>) -> Tooltip {
     Tooltip::new(label, Side::Top).at_once()
 }
 
@@ -93,6 +93,10 @@ impl Button {
             let line = div().text_size(size).line_height(line_height(size, window));
             line.child(text)
         };
+        let icon = self.icon.map(|icon| {
+            let icon = icon.draw(sizes.glyph, sizes.sizing);
+            icon.text_color(shade)
+        });
         let text = self.text.map(|text| {
             let text = line(text).text_color(colors.foreground_muted);
             text.min_w_0().truncate()
@@ -123,7 +127,7 @@ impl Button {
                 true => button.min_w_0().px_2().gap_1(),
                 false => button.flex_none().w(sizes.disc).justify_center(),
             })
-            .child(self.icon.draw(sizes.glyph, sizes.sizing).text_color(shade))
+            .children(icon)
             .children(text)
             .children(more)
             .children(arrow)

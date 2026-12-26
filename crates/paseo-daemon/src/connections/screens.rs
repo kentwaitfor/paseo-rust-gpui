@@ -3,12 +3,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use paseo_core::agents::notices::{self, Presence, Subject};
+use paseo_core::agents::notices::{self, Presence, Recipient, Subject};
 use uuid::Uuid;
 
 use super::outbox::{Looks, Outbox};
 use crate::terminals::Places;
-use crate::updates::{Notice, TerminalNotice};
+use crate::updates::{Notice, TerminalNotice, Told};
 
 #[derive(Default)]
 pub struct Screens {
@@ -42,41 +42,43 @@ impl Screens {
         looks
     }
 
-    /// The connection that notifies the user, which is decided once.
-    pub fn notifies(&self, notice: &Notice) -> Option<Uuid> {
+    /// Who tells the user, which is decided once.
+    pub fn told(&self, notice: &Notice) -> Told {
         let subject = Subject::Agent(&notice.agent);
-        *notice.notifies.get_or_init(|| {
+        *notice.told.get_or_init(|| {
             let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
             let since = notice.unread_since.as_ref();
             if since.is_some() && heard.get(&notice.agent) == since {
-                return None;
+                return Told::Nobody;
             }
-            let picked = self.pick(subject, Outbox::presence)?;
-            if let Some(since) = since {
+            let told = self.pick(subject, Outbox::presence);
+            if let Some(since) = since.filter(|_| told != Told::Nobody) {
                 heard.insert(notice.agent.clone(), since.clone());
             }
-            Some(picked)
+            told
         })
     }
 
     /// The same for a terminal.
-    pub fn notifies_of_terminal(&self, notice: &TerminalNotice, places: &Places) -> Option<Uuid> {
+    pub fn told_of_terminal(&self, notice: &TerminalNotice, places: &Places) -> Told {
         let subject = Subject::Terminal(notice.terminal.id.as_str());
         let presence = |outbox: &Outbox| outbox.presence_for(&notice.terminal, places);
-        *notice.notifies.get_or_init(|| self.pick(subject, presence))
+        *notice.told.get_or_init(|| self.pick(subject, presence))
     }
 
-    fn pick(
-        &self,
-        subject: Subject,
-        presence: impl Fn(&Outbox) -> Option<Presence>,
-    ) -> Option<Uuid> {
+    fn pick(&self, subject: Subject, presence: impl Fn(&Outbox) -> Option<Presence>) -> Told {
         let open = lock(&self.open);
         let presences: Vec<_> = open.iter().map(presence).collect();
         let presences = presences.iter().map(Option::as_ref);
         let now = jiff::Timestamp::now().as_millisecond();
-        let index = notices::recipient(presences, subject, now)?;
-        open.get(index).map(|outbox| outbox.id)
+        match notices::recipient(presences, subject, now) {
+            Recipient::Nobody => Told::Nobody,
+            Recipient::Away => Told::Phones,
+            // It is one of those that were just given.
+            Recipient::Client(index) => open
+                .get(index)
+                .map_or(Told::Nobody, |outbox| Told::Client(outbox.id)),
+        }
     }
 }
 

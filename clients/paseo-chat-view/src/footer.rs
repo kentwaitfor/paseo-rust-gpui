@@ -12,6 +12,7 @@ use gpui::{Div, IntoElement};
 use jiff::Zoned;
 use paseo_chat::Footer;
 use paseo_client::chat::{Content, Time};
+use paseo_ui::control::Control;
 use paseo_ui::loader::SyncedLoader;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
@@ -19,6 +20,7 @@ use paseo_ui::theme::ActiveTheme;
 
 use crate::copy::CopyButton;
 use crate::names;
+use crate::stats::StatsButton;
 use crate::when::when;
 
 /// The size of texts that tell about messages.
@@ -42,7 +44,23 @@ fn slot() -> Div {
         .items_center()
 }
 
-pub(crate) fn completed(footer: &Footer, now: &Zoned, cx: &App) -> Stateful<Div> {
+/// A button as high as the row.
+fn action(button: impl IntoElement) -> Div {
+    div()
+        .h(HEIGHT)
+        .flex()
+        .flex_none()
+        .items_center()
+        .child(button)
+}
+
+/// `fork` is the button that goes on from here in another chat.
+pub(crate) fn completed(
+    footer: &Footer,
+    fork: Option<Control>,
+    now: &Zoned,
+    cx: &App,
+) -> Stateful<Div> {
     let replies = footer.replies.clone();
     let copies = !replies.is_empty();
     let copy = CopyButton::new(names::copy_turn(&footer.id), "Copy turn", move || {
@@ -70,7 +88,12 @@ pub(crate) fn completed(footer: &Footer, now: &Zoned, cx: &App) -> Stateful<Div>
                 .min_h(HEIGHT)
                 .when(copies, |row| {
                     let copy = div().flex_none().ml(px(-4.)).child(copy);
-                    row.child(div().h(HEIGHT).flex().items_center().child(copy))
+                    row.child(action(copy))
+                })
+                .children(fork.map(action))
+                .when(!footer.metrics.is_empty(), |row| {
+                    let stats = StatsButton::new(&footer.id, &footer.metrics);
+                    row.child(action(stats))
                 })
                 .children(label),
         )
@@ -157,7 +180,12 @@ impl Label {
     }
 }
 
-pub(crate) fn working(since: Option<Time>, clock: Clock, cx: &App) -> Stateful<Div> {
+pub(crate) fn working(
+    fork: Option<Control>,
+    since: Option<Time>,
+    clock: Clock,
+    cx: &App,
+) -> Stateful<Div> {
     slot()
         .child(
             div()
@@ -170,6 +198,7 @@ pub(crate) fn working(since: Option<Time>, clock: Clock, cx: &App) -> Stateful<D
                         .ml(px(-2.))
                         .child(SyncedLoader::new(px(14.), cx.theme().colors.foreground)),
                 )
+                .children(fork)
                 .children(since.map(|since| Elapsed { since, clock })),
         )
         .named(names::WORKING)

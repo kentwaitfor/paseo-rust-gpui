@@ -29,7 +29,7 @@ mod workspaces;
 
 pub use git::worktree;
 pub use terminals::typed;
-pub use workspaces::{fetch_workspaces, wanted};
+pub use workspaces::{fetch_workspaces, first as first_workspaces, wanted};
 
 /// What the client gets for a request.
 pub enum Reply {
@@ -124,7 +124,6 @@ pub async fn list(daemon: &Daemon, list: List, text: &str, outbox: &Outbox) -> O
 
 fn refused(text: &str, error: ListError) -> DaemonFrame {
     let code = match error {
-        ListError::Missing(_) => "unsupported",
         ListError::Invalid(_) => "invalid_request",
         ListError::Setup(_) => "handler_error",
         ListError::Cursor(_) => "invalid_cursor",

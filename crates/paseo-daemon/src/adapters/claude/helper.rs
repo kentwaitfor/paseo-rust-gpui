@@ -41,6 +41,11 @@ pub enum Incoming {
         helper: String,
         effort: String,
     },
+    /// A turn is about to end, and Claude Code has so many timers that wake it up. `None` if it
+    /// does not tell.
+    Stops {
+        timers: Option<u64>,
+    },
     /// Claude Code ended, and the helper is about to.
     Finished {
         error: Option<String>,
@@ -271,6 +276,9 @@ fn read(mut message: Value) -> Line<Incoming> {
         Some("thinks") => Incoming::Thinks {
             helper: text(&message["helper"]),
             effort: text(&message["effort"]),
+        },
+        Some("stops") => Incoming::Stops {
+            timers: message["timers"].as_u64(),
         },
         Some("finished") => Incoming::Finished {
             error: message["error"].as_str().map(str::to_owned),

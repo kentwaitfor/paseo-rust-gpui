@@ -13,13 +13,14 @@ use paseo_ui::theme::{Theme, icon, radius};
 use crate::host::{Host, status_icon};
 use crate::names;
 use crate::page::{AppPage, HostPage, Page};
-use crate::parts::line;
+use paseo_ui::card::line;
 
 /// The groups of the list. A press on a row gives its page to `open`.
 pub(crate) fn groups(
     open_page: Option<Page>,
     host: Option<&Host>,
     open: impl Fn(Page) -> Press,
+    has_keyboard: bool,
     room: &Room,
     theme: &Theme,
     window: &Window,
@@ -36,6 +37,7 @@ pub(crate) fn groups(
     };
     let app = AppPage::ALL
         .iter()
+        .filter(|page| has_keyboard || **page != AppPage::Shortcuts)
         .map(|own| row(Page::App(*own), names::app_page(*own), own.icon()));
     let app = look.group(Some("This device"), app);
     let Some(host) = host else {

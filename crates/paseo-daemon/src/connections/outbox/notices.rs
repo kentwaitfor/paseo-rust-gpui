@@ -14,7 +14,7 @@ use crate::connections::provider_requests::Old;
 use crate::connections::server_info::session;
 use crate::connections::{Daemon, describe_agent};
 use crate::terminals::Places;
-use crate::updates::{Notice, TerminalNotice};
+use crate::updates::{Notice, TerminalNotice, Told};
 
 impl Outbox {
     /// Notes what the client says about its user.
@@ -31,6 +31,15 @@ impl Outbox {
         if before.and_then(|before| before.agent) != agent {
             self.looks_elsewhere();
         }
+    }
+
+    /// Notes the address of the phone that this client is on.
+    pub fn on_phone(&self, token: Option<String>) {
+        self.wanted().phone = token;
+    }
+
+    pub fn phone(&self) -> Option<String> {
+        self.wanted().phone.clone()
     }
 
     /// Where the user is. `None` if this client does not notify them about agents.
@@ -69,8 +78,8 @@ impl Outbox {
     ) -> Vec<DaemonFrame> {
         let event = Event::TerminalAttentionRequired;
         let places = daemon.workspaces.places().await;
-        let notifies = daemon.screens.notifies_of_terminal(notice, &places);
-        let mut notifies = notifies == Some(self.id);
+        let notifies = daemon.screens.told_of_terminal(notice, &places);
+        let mut notifies = notifies == Told::Client(self.id);
         let followers = match self.form.old {
             Some(_) if self.wanted().lists(&notice.terminal, &places) => vec![None],
             Some(_) => vec![],
@@ -81,9 +90,9 @@ impl Outbox {
             let may = id.as_ref().is_none_or(|id| self.may_notify(id, event));
             let notify = notifies && may;
             notifies &= !notify;
-            let (reason, title) = match notice.reason {
-                Attention::Finished => (TerminalReason::Finished, "Terminal finished"),
-                Attention::NeedsInput => (TerminalReason::NeedsInput, "Terminal needs input"),
+            let reason = match notice.reason {
+                Attention::Finished => TerminalReason::Finished,
+                Attention::NeedsInput => TerminalReason::NeedsInput,
             };
             let terminal = notice.terminal.clone();
             let message = TerminalAttentionRequired {
@@ -95,7 +104,7 @@ impl Outbox {
                     cwd: terminal.cwd,
                     workspace_id: Some(terminal.workspace),
                     reason,
-                    title: title.into(),
+                    title: notice.title().into(),
                     body: terminal.name,
                     should_notify: notify,
                 },
@@ -110,7 +119,7 @@ impl Outbox {
 
     /// Tells the client that the user should look at an agent. One subscription at most notifies.
     pub(super) fn notice(&self, notice: &Notice, daemon: &Daemon) -> Vec<DaemonFrame> {
-        let mut notifies = daemon.screens.notifies(notice) == Some(self.id);
+        let mut notifies = daemon.screens.told(notice) == Told::Client(self.id);
         let server = &daemon.identity.server_id;
         let mut messages = vec![];
         for id in self.followers(Event::AgentAttentionRequired) {
@@ -137,7 +146,7 @@ impl Outbox {
         daemon: &Daemon,
     ) -> Vec<DaemonFrame> {
         // The connection that notifies the user is decided for every client.
-        let notifies = daemon.screens.notifies(notice) == Some(self.id);
+        let notifies = daemon.screens.told(notice) == Told::Client(self.id);
         let Ok(agent) = daemon.agents.get(&notice.agent).await else {
             return vec![];
         };

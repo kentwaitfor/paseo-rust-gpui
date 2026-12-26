@@ -50,7 +50,7 @@ impl Acp {
         let home = home.to_string_lossy();
         let begun = Instant::now();
         let started = if launch.find().is_some() {
-            Server::spawn(&launch, &home, Errors::Explained)
+            Server::spawn(&launch, Some(&home), Errors::Explained)
         } else {
             let why = format!("Error: spawn {} ENOENT", launch.program);
             Err(ProviderError(why))

@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Bounds, ClipboardItem, Entity, Pixels, Size, point, px, size};
 use paseo_hosts::{Refusal, Target};
-use paseo_hosts_view::{AddHost, Connect, names};
+use paseo_hosts_view::{AddHost, Connect, Connecting, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SHEET_CLOSE};
 use paseo_ui::shell::Shell;
@@ -232,6 +232,22 @@ fn an_address_goes_to_the_fields_when_the_user_leaves_the_host() {
     assert_eq!(form.text(&names::HOST), "studio");
     assert_eq!(form.text(&names::PORT), "443");
     assert!(form.driver.find(&names::TLS_CHECKED).is_some());
+}
+
+#[test]
+fn return_leaves_the_host_and_does_not_connect() {
+    let mut form = Try::open(DESKTOP);
+    form.write(&names::HOST, "https://studio:443");
+    form.driver.press("enter");
+    form.driver.wait(Duration::ZERO);
+    assert!(!form.driver.has_focus(&names::HOST));
+    assert_eq!(form.text(&names::HOST), "studio");
+    assert_eq!(form.text(&names::PORT), "443");
+    assert!(form.asked.borrow().is_empty());
+    // The keyboard still reaches the sheet.
+    form.driver.press("escape");
+    form.settle();
+    assert!(!form.is_open());
 }
 
 #[test]

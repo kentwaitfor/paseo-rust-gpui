@@ -6,6 +6,7 @@ use paseo_protocol::{
 };
 
 use crate::models::Offer;
+use crate::own_options::Available;
 use crate::switching::{Staged, find, usual_mode};
 
 use super::options::shapes;
@@ -75,8 +76,35 @@ fn name(
     model_name(provider, chosen.model.as_deref(), is_loading)
 }
 
+/// All modes of a provider.
+fn modes_of(provider: Option<&ProviderSnapshotEntry>) -> Vec<Mode> {
+    let modes = provider.and_then(|provider| provider.modes.as_ref());
+    let modes = modes.into_iter().flatten().map(|mode| Mode {
+        id: mode.id.clone(),
+        label: mode_label(&mode.id, Some(&mode.label)),
+        description: mode.description.clone(),
+        sign: ModeSign::of(Some(mode)),
+        is_unattended: is_unattended(mode, None),
+    });
+    modes.collect()
+}
+
+/// What is chosen for an agent that is not there yet. Empty where nothing is.
+pub(crate) struct Drafted<'a> {
+    pub providers: Option<&'a [ProviderSnapshotEntry]>,
+    /// The models are still to come.
+    pub is_loading: bool,
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub thinking: &'a str,
+    pub mode: &'a str,
+    pub options: &'a Available,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Controls {
+    /// Only a new agent can be without one, until the user picks a model.
+    pub has_provider: bool,
     /// The name of the model.
     pub model: String,
     /// All that it could have instead.
@@ -112,6 +140,7 @@ impl Controls {
             }
         });
         Self {
+            has_provider: true,
             models: offer(providers, &agent.provider, chosen.model.as_deref()),
             model: name(providers, provider, &chosen),
             chosen,
@@ -125,23 +154,34 @@ impl Controls {
     pub fn staged(staged: &Staged, providers: Option<&[ProviderSnapshotEntry]>) -> Self {
         let provider = find(providers, &staged.provider);
         let chosen = Chosen::of(provider, staged.runs());
-        let modes = provider.and_then(|provider| provider.modes.as_ref());
-        let modes = modes.into_iter().flatten().map(|mode| Mode {
-            id: mode.id.clone(),
-            label: mode_label(&mode.id, Some(&mode.label)),
-            description: mode.description.clone(),
-            sign: ModeSign::of(Some(mode)),
-            is_unattended: is_unattended(mode, None),
-        });
         let mode = staged.mode.as_deref();
         let options = staged.options();
         Self {
+            has_provider: true,
             models: Offer::all(providers, &staged.provider, chosen.model.as_deref()),
             model: name(providers, provider, &chosen),
             chosen,
-            modes: modes.collect(),
+            modes: modes_of(provider),
             mode: mode.or(provider.and_then(usual_mode)).map(Into::into),
             options: shapes(&options.controls, |key| options.options.get(key)),
+        }
+    }
+
+    /// The same for an agent that is not there yet.
+    pub(crate) fn drafted(draft: &Drafted<'_>) -> Self {
+        let text = |text: &str| Some(text.to_owned()).filter(|text| !text.is_empty());
+        let provider = find(draft.providers, draft.provider);
+        let chosen = Chosen::exactly(provider, draft.model, draft.thinking);
+        Self {
+            has_provider: !draft.provider.is_empty(),
+            models: Offer::all(draft.providers, draft.provider, chosen.model.as_deref()),
+            model: model_name(provider, chosen.model.as_deref(), draft.is_loading),
+            chosen,
+            modes: modes_of(provider),
+            mode: text(draft.mode),
+            options: shapes(&draft.options.controls, |key| {
+                draft.options.options.get(key)
+            }),
         }
     }
 
