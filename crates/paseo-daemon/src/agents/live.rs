@@ -407,15 +407,15 @@ impl Live {
         if in_turn {
             state.agent.reconnect(session);
         } else {
-            state.agent.reopen(session, &now());
+            state.agent.reopen(session);
             if forgets_error {
                 state.agent.last_error = None;
             }
             state.publish_agent();
+            state.agent.reopened();
             for request in handle.waiting() {
                 state.agent.ask(request, &now());
             }
-            state.agent.ready(&now());
             state.publish_agent();
         }
         state.tell_of_opening(&*provider);

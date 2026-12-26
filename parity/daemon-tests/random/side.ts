@@ -95,6 +95,8 @@ export class Side {
   readonly #agents: string[] = [];
   readonly #terminals: string[] = [];
   readonly #schedules: string[] = [];
+  /** When the state was read. */
+  readonly #looks: number[] = [];
   /** Agents that got the prompt whose turn does not end by itself. */
   readonly #slow = new Set<string>();
 
@@ -558,15 +560,17 @@ export class Side {
     });
   }
 
-  /** The last changed first. Agents of one workspace are archived at once, so which of them is first is chance. */
+  /** The last changed first. What changed between two looks can have run at once, so its order is chance. */
   #lately(entries: { agent: { id: string; updatedAt: string } }[]): string[] {
     const place = (id: string) => this.#agents.indexOf(id);
-    const groups: { id: string; updatedAt: string }[][] = [];
+    const round = (at: string) => this.#looks.filter((look) => look < Date.parse(at)).length;
+    const groups: { id: string; round: number }[][] = [];
     for (const { agent } of entries) {
-      const last = groups.at(-1);
-      if (last && Date.parse(last.at(-1)!.updatedAt) - Date.parse(agent.updatedAt) < 50) last.push(agent);
-      else groups.push([agent]);
+      const one = { id: agent.id, round: round(agent.updatedAt) };
+      if (groups.at(-1)?.[0]!.round === one.round) groups.at(-1)!.push(one);
+      else groups.push([one]);
     }
+    this.#looks.push(Date.now());
     return groups.flatMap((group) => group.map(({ id }) => id).sort((a, b) => place(a) - place(b)));
   }
 

@@ -421,11 +421,17 @@ impl Agent {
         self.background = None;
     }
 
-    /// Takes over the provider's conversation after it was opened again.
-    pub fn reopen(&mut self, session: Session, now: &str) {
+    /// Takes over the provider's conversation after it was opened again. That is no use of the
+    /// agent, so it keeps its place among the others.
+    pub fn reopen(&mut self, session: Session) {
         self.session = session;
         self.status = Status::Initializing;
-        self.updated_at = now.into();
+    }
+
+    /// What was opened again can take messages.
+    pub fn reopened(&mut self) {
+        self.settle();
+        self.status = Status::Idle;
     }
 
     /// The same in the middle of a turn, which goes on.
@@ -519,8 +525,7 @@ impl Agent {
     }
 
     pub fn ready(&mut self, now: &str) {
-        self.settle();
-        self.status = Status::Idle;
+        self.reopened();
         self.updated_at = now.into();
     }
 
@@ -737,8 +742,9 @@ mod tests {
             settled: map(json!({ "speed": "default" })),
             ..Session::default()
         };
-        agent.reopen(session, "2");
-        agent.ready("3");
+        agent.reopen(session);
+        agent.reopened();
+        assert_eq!(agent.updated_at, "1");
         let own = map(json!({ "speed": "default" }));
         assert_eq!(agent.config.provider_options, Some(own));
         assert_eq!(
@@ -1022,8 +1028,8 @@ mod tests {
         let attention = failed.attention().cloned();
         let mut back = agent().restore(attention, Some("t".into()));
         assert_eq!(back.standing(), Standing::Failed);
-        back.reopen(Session::default(), "4");
-        back.ready("4");
+        back.reopen(Session::default());
+        back.reopened();
         assert_eq!((back.status(), back.last_turn()), (Status::Idle, Some("t")));
         assert_eq!(back.standing(), Standing::Failed);
     }
