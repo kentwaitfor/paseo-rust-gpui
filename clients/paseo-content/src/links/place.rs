@@ -1,6 +1,6 @@
 //! Where a file is, by the path that somebody has of it and the folder of a workspace.
 
-use super::file::{clean_folder, is_absolute, is_in_home, starts_with_drive};
+use super::file::{FileTarget, clean_folder, is_absolute, is_in_home, starts_with_drive};
 use super::picture::{absolute, without_dots};
 use crate::characters::trim;
 
@@ -95,6 +95,29 @@ pub fn relative_path(path: &str, workspace: &str) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
+/// Whether both full paths lead to the same folder.
+pub fn is_same_folder(path: &str, folder: &str) -> bool {
+    let both = absolute(trim(path)).zip(absolute(trim(folder)));
+    both.is_some_and(|(path, folder)| after(&path, &folder) == Some(""))
+}
+
+/// What a link to a file says about where it leads.
+pub fn shown_path(target: &FileTarget, workspace: Option<&str>) -> String {
+    let path = &target.path;
+    let mut shown = match workspace {
+        Some(workspace) if is_same_folder(path, workspace) => ".".to_owned(),
+        Some(workspace) => relative_path(path, workspace).unwrap_or_else(|| path.clone()),
+        None => path.clone(),
+    };
+    if let Some(start) = target.lines.start {
+        shown += &format!(":{start}");
+        if let Some(end) = target.lines.end.filter(|end| *end != start) {
+            shown += &format!("-{end}");
+        }
+    }
+    shown
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,5 +179,31 @@ mod tests {
         assert_eq!(read(" "), None);
         assert_eq!(mentioned("C:/W/a", Some("c:/w")), file("a"));
         assert_eq!(mentioned("/a", Some("/")), file("a"));
+    }
+
+    #[test]
+    fn a_link_shows_the_shortest_path() {
+        use crate::links::Lines;
+        let shown = |path: &str, start, end| {
+            let target = FileTarget {
+                raw: String::new(),
+                path: path.into(),
+                lines: Lines { start, end },
+            };
+            shown_path(&target, Some("/work/"))
+        };
+        assert_eq!(shown("/work/src/a.rs", None, None), "src/a.rs");
+        assert_eq!(shown("/work/src/a.rs", Some(3), Some(3)), "src/a.rs:3");
+        assert_eq!(shown("/work/src/a.rs", Some(3), Some(9)), "src/a.rs:3-9");
+        assert_eq!(shown("/work", None, None), ".");
+        assert_eq!(shown("/worker/a.rs", None, None), "/worker/a.rs");
+        assert_eq!(shown("~/a.rs", None, None), "~/a.rs");
+        let target = FileTarget {
+            raw: String::new(),
+            path: "C:/Users/Me/Repo/src/a.ts".into(),
+            lines: Lines::default(),
+        };
+        assert_eq!(shown_path(&target, Some("c:\\users\\me\\repo")), "src/a.ts");
+        assert_eq!(shown_path(&target, None), target.path);
     }
 }

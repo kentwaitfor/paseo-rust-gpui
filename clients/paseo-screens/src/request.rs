@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, Subscription, Task, Window};
-use paseo_attachments::Part;
+use paseo_attachments::{Body, Part};
 use paseo_client::checkouts::checks::{About, Telling};
 use paseo_pull_request::{Check, ForChat, ForChatKind, Number};
 use paseo_pull_request_view::{Jobs, Panel, PanelEvent, Shown, Told};
@@ -252,7 +252,7 @@ fn part(of: &ForChat) -> Part {
         key: format!("{kind}:{}", of.id),
         title: of.title.clone(),
         label: label.into(),
-        text: of.text.clone(),
+        body: Body::Text(of.text.clone()),
     }
 }
 

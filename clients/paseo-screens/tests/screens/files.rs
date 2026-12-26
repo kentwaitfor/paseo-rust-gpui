@@ -1,9 +1,12 @@
 //! Files in the tabs of a workspace.
 
+use std::task::Waker;
+
 use paseo_client::chat::{Content, Row, Time, ToolCall, ToolStatus};
-use paseo_client::files::open::{self, News};
+use paseo_client::files::open::{self, News, Trouble};
 use paseo_files_view::names as file;
-use paseo_screens::OpenFile;
+use paseo_screens::{OpenFile, Reading};
+use paseo_ui::question;
 use paseo_ui::storage::Storage;
 
 use super::*;
@@ -14,9 +17,45 @@ pub struct Files {
     pub heard: Heard<News>,
     /// What is in each file. The daemon can read no other.
     texts: Rc<RefCell<BTreeMap<String, String>>>,
+    /// Where files are, by the ends of their paths.
+    pub places: RefCell<BTreeMap<String, String>>,
+    /// The paths that lead to folders.
+    pub folders: RefCell<BTreeSet<String>>,
+    /// Whether nobody hears yet what is a folder.
+    pub waits: Rc<Cell<bool>>,
+    waker: Rc<RefCell<Option<Waker>>>,
 }
 
 impl Files {
+    pub fn find(&self, ending: &str) -> Option<String> {
+        self.places.borrow().get(ending).cloned()
+    }
+
+    pub fn answer_now(&self) {
+        self.waits.set(false);
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+
+    pub fn list(&self, path: &str) -> Answer<Folder> {
+        let is_there = self.folders.borrow().contains(path);
+        let (waits, waker) = (self.waits.clone(), self.waker.clone());
+        Box::pin(async move {
+            poll_fn(|cx| match waits.get() {
+                true => {
+                    *waker.borrow_mut() = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+                false => Poll::Ready(()),
+            })
+            .await;
+            is_there
+                .then(|| from(json!({ "path": "", "entries": [] })))
+                .ok_or_else(|| Failure::TimedOut("No such folder".into()))
+        })
+    }
+
     pub fn open(
         &self,
         asked: ReadFile,
@@ -63,6 +102,28 @@ impl OpenFile for Opened {
             bytes: text.as_bytes().into(),
         }))
     }
+
+    /// As if somebody else had changed a file whose text is "theirs".
+    fn write(
+        &self,
+        text: &str,
+        force: bool,
+        _: &mut gpui::App,
+    ) -> Task<Result<open::Version, Trouble>> {
+        let over = if force { " over all" } else { "" };
+        let note = format!("write {text:?} to {}{over}", self.path);
+        self.notes.borrow_mut().push(note);
+        let mut texts = self.texts.borrow_mut();
+        if !force && texts.get(&self.path).is_some_and(|text| text == "theirs") {
+            return Task::ready(Err(Trouble::Changed));
+        }
+        texts.insert(self.path.clone(), text.into());
+        Task::ready(Ok(open::Version {
+            size: text.len() as u64,
+            modified_at: TIME.into(),
+            revision: Some(text.into()),
+        }))
+    }
 }
 
 fn about(path: &str, text: &str) -> AboutFile {
@@ -85,7 +146,7 @@ impl App {
         });
     }
 
-    fn load_rows(&mut self, agent: &str, rows: Vec<Row>) {
+    pub fn load_rows(&mut self, agent: &str, rows: Vec<Row>) {
         let mut open = OpenChat::default();
         open.is_synced = true;
         open.chat.rows.settled = rows.into_iter().map(Arc::new).collect();
@@ -99,7 +160,7 @@ impl App {
     }
 
     /// The daemon finds an open file with this in it.
-    fn find_file(&mut self, path: &str, text: &str) {
+    pub fn find_file(&mut self, path: &str, text: &str) {
         let texts = &self.asked.files.texts;
         texts.borrow_mut().insert(path.into(), text.into());
         self.tell_file(path, News::Shown(open::Shown::Ready(about(path, text))));
@@ -134,7 +195,7 @@ pub fn with_files(files: &[Value]) -> App {
     app
 }
 
-fn of_files(app: &App) -> Vec<String> {
+pub fn of_files(app: &App) -> Vec<String> {
     let mut told = app.asked.take();
     told.retain(|told| !told.starts_with("view") && !told.starts_with("keep"));
     told
@@ -226,7 +287,8 @@ fn a_file_opens_at_its_line() {
 #[test]
 fn a_chat_and_a_text_lead_to_files() {
     let mut app = App::open(WIDE);
-    app.tell_files(agents(), true);
+    let own = agent("a", "one", &json!({ "cwd": "/repo" }));
+    app.tell_files(vec![own], true);
     app.driver.click(&row("one"));
     let detail = json!({ "type": "read", "filePath": "/repo/docs/a.md", "content": "x" });
     let call = ToolCall {
@@ -256,7 +318,11 @@ fn a_chat_and_a_text_lead_to_files() {
     app.driver.click(&chat::open_file(&own));
     assert_eq!(
         of_files(&app),
-        ["open docs/a.md in /repo", "look at docs/a.md"]
+        [
+            "list docs/a.md in /repo",
+            "open docs/a.md in /repo",
+            "look at docs/a.md"
+        ]
     );
     app.find_file("docs/a.md", "[there](b.rs#L2)\n\n![c](c.svg)");
     assert_eq!(
@@ -273,4 +339,101 @@ fn a_chat_and_a_text_lead_to_files() {
             "look at docs/b.rs"
         ]
     );
+}
+
+/// A file of a workspace with its caret at the end.
+fn with_editor(text: &str) -> App {
+    let mut app = with_files(&[json!({ "path": "b.txt" }), json!({ "path": "a.txt" })]);
+    app.find_file("a.txt", text);
+    app.driver.click(&file::EDITOR);
+    app.driver.press("secondary-down");
+    app.asked.take();
+    app
+}
+
+#[test]
+fn what_is_typed_in_a_file_is_saved() {
+    let mut app = with_editor("one");
+    let dot = list::tab_unsaved(&Subject::File("a.txt".into()));
+    assert!(!app.is_there(&dot));
+    app.driver.type_text(" two");
+    assert!(app.is_there(&dot));
+    assert_eq!(
+        app.label(&file::FILE_STATUS).as_deref(),
+        Some("Unsaved changes")
+    );
+    app.driver.wait(Duration::from_secs(2));
+    assert_eq!(of_files(&app), ["write \"one two\" to a.txt"]);
+    assert!(!app.is_there(&dot));
+
+    // Somebody else was faster.
+    let texts = app.asked.files.texts.clone();
+    texts.borrow_mut().insert("a.txt".into(), "theirs".into());
+    app.driver.type_text("!");
+    app.driver.wait(Duration::from_secs(2));
+    assert!(app.is_there(&file::FILE_CONFLICT));
+    assert!(app.is_there(&dot));
+    assert_eq!(of_files(&app), ["write \"one two!\" to a.txt"]);
+}
+
+#[test]
+fn a_file_with_changes_closes_only_after_a_question() {
+    let mut app = with_editor("one");
+    let own = Subject::File("a.txt".into());
+    let close = |app: &mut App| {
+        app.driver.hover(&list::tab(&own));
+        app.driver.click(&list::close_tab(&own));
+        app.driver.wait(Duration::from_secs(5));
+    };
+    app.driver.type_text(" two");
+    close(&mut app);
+    let asked = app.label(&question::QUESTION).unwrap();
+    assert!(asked.contains("Unsaved changes"), "{asked}");
+    assert!(of_files(&app).is_empty(), "nothing is saved meanwhile");
+    app.driver.click(&NO);
+    app.driver.wait(Duration::from_secs(2));
+    assert!(app.is_there(&file_tab("a.txt")));
+    assert_eq!(of_files(&app), ["write \"one two\" to a.txt"]);
+
+    app.driver.click(&file::EDITOR);
+    app.driver.press("secondary-down");
+    app.driver.type_text(" three");
+    close(&mut app);
+    app.driver.click(&YES);
+    app.driver.wait(Duration::from_secs(5));
+    assert!(!app.is_there(&file_tab("a.txt")));
+    let told = of_files(&app);
+    assert!(
+        !told.iter().any(|told| told.starts_with("write")),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_text_is_found_in_a_file() {
+    let mut app = with_editor("one two one");
+    super::find::find(&mut app);
+    app.driver.type_text("one");
+    app.driver.wait(Duration::from_millis(200));
+    let found = app.driver.heard(&Names::found(&file::FILE_FIND));
+    let found = found.and_then(|found| found.value);
+    assert!(
+        found
+            .as_deref()
+            .is_some_and(|found| found.ends_with("of 2")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn an_open_file_follows_the_choice_of_vims_keys() {
+    let mut app = with_editor("one");
+    assert!(!app.is_there(&file::FILE_VIM_MODE));
+    let reading = Reading {
+        has_vim_keys: true,
+        ..Reading::default()
+    };
+    app.driver.update(|_, cx| reading.set(cx));
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.is_there(&file::FILE_VIM_MODE));
 }

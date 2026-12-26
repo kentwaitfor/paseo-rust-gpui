@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 flate2 = "1"
+indexmap = { version = "2", features = ["serde"] }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-relay = { path = "../../crates/paseo-relay" }
 serde = { version = "1", features = ["derive"] }

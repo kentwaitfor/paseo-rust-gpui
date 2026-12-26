@@ -1,7 +1,8 @@
-//! The key that looks for a text in the chat or the terminal.
+//! The key that looks for a text in the chat, the terminal or the file.
 
 use gpui::{App, Context, Entity, KeyBinding, Window, actions};
 use paseo_chat_view::ChatView;
+use paseo_files_view::FileView;
 use paseo_ui::overlay;
 use paseo_ui::shortcut::Keyboard;
 use paseo_workspaces::Subject;
@@ -25,10 +26,15 @@ impl Screens {
     pub(crate) fn hear_find(window: &Window, cx: &mut Context<Self>) {
         let (window, screens) = (window.window_handle(), cx.weak_entity());
         App::on_action(cx, move |_: &Find, cx| {
-            let shown =
-                |screens: &Screens, _: &App| (screens.shown_chat(), screens.shown_terminal());
-            let (chat, pane) = screens.read_with(cx, shown).unwrap_or_default();
-            if overlay::is_open(cx) || chat.is_none() && pane.is_none() {
+            let shown = |screens: &Screens, cx: &App| {
+                let file = screens
+                    .shown_view(cx)
+                    .filter(|file| file.read(cx).can_find());
+                (screens.shown_chat(), screens.shown_terminal(), file)
+            };
+            let (chat, pane, file) = screens.read_with(cx, shown).unwrap_or_default();
+            let has_none = chat.is_none() && pane.is_none() && file.is_none();
+            if overlay::is_open(cx) || has_none {
                 // Something else may have a use for the key.
                 cx.propagate();
                 return;
@@ -40,6 +46,8 @@ impl Screens {
                         chat.update(cx, |chat, cx| chat.find(window, cx));
                     } else if let Some(pane) = pane {
                         pane.update(cx, |pane, cx| pane.open_search(window, cx));
+                    } else if let Some(file) = file {
+                        file.update(cx, |file, cx| file.find(window, cx));
                     }
                 });
             });
@@ -48,6 +56,10 @@ impl Screens {
 
     fn shown_chat(&self) -> Option<Entity<ChatView>> {
         self.chats.get(&self.shown_agent()?).cloned()
+    }
+
+    fn shown_view(&self, cx: &App) -> Option<Entity<FileView>> {
+        Some(self.files.get(&self.shown_file()?)?.read(cx).view())
     }
 
     fn shown_terminal(&self) -> Option<Entity<TerminalPane>> {

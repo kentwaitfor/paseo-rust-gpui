@@ -72,6 +72,10 @@ pub enum TabsEvent {
     /// Its path in the workspace.
     CopyRelativePath(String),
     Rename(Subject),
+    /// The command that goes on with this agent's chat in a terminal.
+    CopyResumeCommand(String),
+    /// Let the daemon load this agent again.
+    Reload(String),
 }
 
 /// What a new tab can be about.
@@ -296,15 +300,23 @@ impl TabsView {
             let event = TabsEvent::CopyId(subject.clone());
             item(name, label, Icon::Copy, event).hint(start).into()
         };
+        let rename = || {
+            let event = TabsEvent::Rename(subject.clone());
+            item("rename", "Rename", Icon::Pencil, event).into()
+        };
         let mut entries = match subject {
             Subject::Draft(_) => vec![],
-            Subject::Agent(id) => vec![copy("copy-agent-id", "Copy agent id", id)],
-            Subject::Terminal(id) => {
-                let rename = TabsEvent::Rename(subject.clone());
+            Subject::Agent(id) => {
+                let resume = TabsEvent::CopyResumeCommand(id.clone());
+                let label = "Copy resume command";
                 vec![
-                    copy("copy-terminal-id", "Copy terminal id", id),
-                    item("rename", "Rename", Icon::Pencil, rename).into(),
+                    item("copy-resume-command", label, Icon::Copy, resume).into(),
+                    copy("copy-agent-id", "Copy agent id", id),
+                    rename(),
                 ]
+            }
+            Subject::Terminal(id) => {
+                vec![copy("copy-terminal-id", "Copy terminal id", id), rename()]
             }
             Subject::Subagent(_) => vec![],
             Subject::File(path) => self.entries_of_file(subject, path),
@@ -332,8 +344,14 @@ impl TabsView {
                 Icon::CopyX,
                 Closing::Others,
             ),
-            close("close", "Close", Icon::X, Closing::Itself),
         ]);
+        if let Subject::Agent(id) = subject {
+            let event = TabsEvent::Reload(id.clone());
+            let reload = item("reload-agent", "Reload agent", Icon::RotateCw, event);
+            let why = "Reload agent to update skills, MCPs or login status.";
+            entries.push(reload.tooltip(why).into());
+        }
+        entries.push(close("close", "Close", Icon::X, Closing::Itself));
         entries
     }
 

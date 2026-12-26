@@ -407,7 +407,13 @@ impl Screens {
             Do::Tab(TabDo::CopyPath | TabDo::RevealInFiles) => {
                 matches!(self.shown_tab(), Some(Subject::File(_)))
             }
-            Do::Tab(TabDo::Rename) => matches!(self.shown_tab(), Some(Subject::Terminal(_))),
+            Do::Tab(TabDo::Rename) => {
+                let tab = self.shown_tab();
+                matches!(tab, Some(Subject::Agent(_) | Subject::Terminal(_)))
+            }
+            Do::Tab(TabDo::Reload | TabDo::CopyResumeCommand) => {
+                matches!(self.shown_tab(), Some(Subject::Agent(_)))
+            }
             _ => false,
         }
     }
@@ -547,12 +553,22 @@ impl Screens {
                 return;
             }
             TabDo::Rename => {
-                if let Subject::Terminal(id) = &tab {
-                    self.rename_terminal(id, window, cx);
+                match &tab {
+                    Subject::Agent(id) => self.rename_agent(id, window, cx),
+                    Subject::Terminal(id) => self.rename_terminal(id, window, cx),
+                    _ => {}
                 }
                 return;
             }
-            _ => return,
+            TabDo::Reload | TabDo::CopyResumeCommand => {
+                if let Subject::Agent(id) = &tab {
+                    match what {
+                        TabDo::Reload => self.reload_agent(id, cx),
+                        _ => self.copy_resume_command(id, cx),
+                    }
+                }
+                return;
+            }
         };
         self.close_tabs(closing, &tab, window, cx);
     }

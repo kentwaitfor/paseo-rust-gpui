@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::slice;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Div, Entity, Pixels, Task, WeakEntity, Window, canvas, div, px};
 use jiff::Timestamp;
-use paseo_attachments::{Item, split};
+use paseo_attachments::{Item, Part, split};
 use paseo_chat_view::{Provider, Sides, reported};
 use paseo_client::Failure;
 use paseo_client::chats::{Activity, OpenChat};
@@ -35,7 +34,7 @@ use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::new_workspace::Page;
 use crate::offers::{Known, Whose};
-use crate::parts::keys;
+use crate::parts::parts_of;
 use crate::references::Followed;
 use crate::screens::Screens;
 
@@ -426,7 +425,8 @@ impl Screens {
                 }
                 self.follow_repository(cx);
             }
-            BoxEvent::Dropped(part) => self.forget_parts(slice::from_ref(part), cx),
+            BoxEvent::OpenChanges => self.open_changes(cx),
+            BoxEvent::Dropped(part) => self.drop_part(part, cx),
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
                     Self::choose_attachments(own, *wanted, window, cx);
@@ -441,7 +441,7 @@ impl Screens {
                 if *when != When::Later {
                     self.go_to_end(agent, cx);
                 }
-                let parts = keys(items);
+                let parts = parts_of(items);
                 let (pictures, attachments) = split(items.clone());
                 let draft = Draft {
                     text: text.clone(),
@@ -607,7 +607,7 @@ impl Screens {
         &mut self,
         agent: &str,
         mut draft: Draft,
-        parts: Vec<String>,
+        parts: Vec<Part>,
         when: When,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -631,7 +631,7 @@ impl Screens {
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, window, cx| {
                 if result.is_ok() {
-                    screens.forget_parts(&parts, cx);
+                    screens.parts_went(&parts, cx);
                 }
                 if let Some(own) = screens.boxes.all.get(&agent).cloned() {
                     let result = result.map_err(|why| describe(&why));

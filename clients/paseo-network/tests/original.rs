@@ -833,6 +833,16 @@ async fn a_chat_stays_up_to_date() {
     prompt(&writer, &agent, "two").await;
     tells(&mut chats, &agent, &["one", "two"]).await;
 
+    // The daemon starts the agent's program again, and the chat stays as it is.
+    assert_eq!(client.reload_agent(&agent).await, Ok(false));
+    tells(&mut chats, &agent, &["one", "two"]).await;
+    client.rename_agent(&agent, "Echo").await.unwrap();
+    let renamed = |shown: &directory::Shown| {
+        let echo = shown.agents.get(&agent);
+        echo.is_some_and(|echo| echo.said.title.as_deref() == Some("Echo"))
+    };
+    looks(&mut directory, renamed).await;
+
     // A chat that nobody looks at any more stays up to date, also over a lost connection.
     drop(viewer);
     client.set_reconnects(false);

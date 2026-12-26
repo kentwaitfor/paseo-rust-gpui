@@ -19,7 +19,7 @@ use gpui::{
     Entity, EventEmitter, FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString,
     Subscription, Window, canvas, div, ease_in_out, point, px,
 };
-use paseo_attachments::{Basket, Item, Part, Upload, picture_type};
+use paseo_attachments::{Basket, Body, Item, Part, Upload, picture_type};
 use paseo_attachments_view::{Album, Line, LineEvent, Room};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
@@ -125,6 +125,8 @@ pub enum BoxEvent {
     Changed,
     /// The user does not want this part of the workspace any more, by its key.
     Dropped(String),
+    /// The user wants to see the changes that comments are about.
+    OpenChanges,
     /// The user wants to choose something that goes with the message.
     Attach(Wanted),
     /// These files go with the message, if they are pictures.
@@ -545,8 +547,14 @@ impl MessageBox {
     fn hear_line(&mut self, _: Entity<Line>, event: &LineEvent, cx: &mut Context<Self>) {
         match event {
             LineEvent::View(picture) => cx.emit(Enlarge(picture.clone())),
-            LineEvent::Remove(key) if self.basket.is_part(key) => {
-                cx.emit(BoxEvent::Dropped(key.clone()));
+            LineEvent::Remove(key) if self.basket.part(key).is_some() => {
+                let is_review = |part: &Part| matches!(part.body, Body::Review(..));
+                if self.basket.part(key).is_some_and(is_review) {
+                    self.basket.hide_part(key);
+                    self.changed(cx);
+                } else {
+                    cx.emit(BoxEvent::Dropped(key.clone()));
+                }
             }
             LineEvent::Remove(key) => {
                 let gone = self.basket.remove(key);
@@ -554,6 +562,10 @@ impl MessageBox {
                     self.references.update(cx, |own, _| own.refuse(reference));
                 }
                 self.changed(cx);
+            }
+            // Only the comments on changes among them open.
+            LineEvent::Open(key) if self.basket.part(key).is_some() => {
+                cx.emit(BoxEvent::OpenChanges);
             }
             LineEvent::Open(key) => {
                 if let Some(address) = self.basket.address(key) {

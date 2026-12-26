@@ -614,6 +614,39 @@ async fn an_older_daemon_only_hides_subagents() {
 }
 
 #[tokio::test]
+async fn an_agent_is_loaded_again_and_then_its_chat() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome(&listener));
+    connected.unwrap();
+    for (has_diverged, chat_comes) in [(false, true), (true, true), (false, false)] {
+        let daemon = async {
+            let asked = hears(&mut socket, "refresh_agent_request").await;
+            assert_eq!(asked["agentId"], "a");
+            let mut answer = json!({
+                "requestId": asked["requestId"], "agentId": "a", "status": "agent_refreshed",
+            });
+            if has_diverged {
+                answer["historyDiverged"] = true.into();
+            }
+            says(&mut socket, "status", answer).await;
+            let asked = hears(&mut socket, "fetch_agent_timeline_request").await;
+            assert_eq!(asked["direction"], "tail");
+            let answer = json!({
+                "requestId": asked["requestId"], "agentId": "a", "agent": null, "direction": "tail",
+                "projection": "projected", "epoch": "e", "reset": false, "staleCursor": false,
+                "gap": false, "window": { "minSeq": 0, "maxSeq": 0, "nextSeq": 1 },
+                "startCursor": null, "endCursor": null, "hasOlder": false, "hasNewer": false,
+                "entries": [], "error": if chat_comes { Value::Null } else { json!("No such agent") },
+            });
+            says(&mut socket, "fetch_agent_timeline_response", answer).await;
+        };
+        let (reloaded, ()) = tokio::join!(client.reload_agent("a"), daemon);
+        assert_eq!(reloaded.ok(), chat_comes.then_some(has_diverged));
+    }
+}
+
+#[tokio::test]
 async fn the_daemon_can_refuse_to_detach_an_agent() {
     let (listener, port) = listener().await;
     let client = client(port);

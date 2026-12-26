@@ -44,6 +44,8 @@ pub enum NotWritten {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
     Changed(Version),
+    /// Somebody else wrote it, and whoever tells this does not know which version it is now.
+    Rewritten,
     Deleted,
 }
 
@@ -279,7 +281,7 @@ impl Draft {
     pub fn hear(&mut self, news: News) {
         if !self.is_open() {
             // It may be there by now.
-            if let News::Changed(_) = news {
+            if news != News::Deleted {
                 self.reload();
             }
             return;
@@ -293,8 +295,8 @@ impl Draft {
             // What this wrote itself, for one.
             News::Changed(version) if self.version.as_ref() == Some(&version) && !is_deleted => {}
             News::Deleted if is_deleted => {}
-            // Programs may delete a file for a moment while they write it, so this looks again in both cases.
-            News::Changed(_) | News::Deleted => self.ask(Reason::Compare),
+            // Programs may delete a file for a moment while they write it, so this always looks again.
+            News::Changed(_) | News::Rewritten | News::Deleted => self.ask(Reason::Compare),
         }
     }
 

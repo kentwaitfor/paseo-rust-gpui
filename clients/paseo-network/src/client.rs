@@ -29,8 +29,9 @@ use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
     AgentSnapshotPayload, CreationSnapshotWorkspace, FileUploadRequest, FileUploadResponsePayload,
-    MutableDaemonConfig, MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalResponsePayload, UploadedFileAttachment, WorkspaceProjectDescriptorPayload,
+    MutableDaemonConfig, MutableDaemonConfigPatch, RefreshAgentRequestMessage,
+    SessionInboundMessage, SessionOutboundMessage, SubscribeTerminalResponsePayload,
+    UploadedFileAttachment, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -136,6 +137,7 @@ pub(crate) enum Order {
     Archive(Wishes),
     HurryArchiving,
     WithChats(ChatWork),
+    ReloadChat(String, oneshot::Sender<Result<(), Failure>>),
     WithCheckouts(CheckoutWork),
     WithFiles(FileWork),
     WatchChanges(Ticket, Wish, watch::Sender<Diff>),
@@ -523,6 +525,21 @@ impl Client {
             let _ = tell.send(());
         });
         told.await.map_err(|_| Failure::Closed)
+    }
+
+    /// Lets the daemon load an agent again, so that it knows of new skills, tools or a new sign-in. Its chat stays, with
+    /// what is new in it. `true` if the provider has another history than the daemon, which then keeps its own.
+    pub async fn reload_agent(&self, agent: &str) -> Result<bool, Failure> {
+        let question = RefreshAgentRequestMessage {
+            r#type: Default::default(),
+            agent_id: agent.into(),
+            request_id: String::new(),
+        };
+        let answer = self.ask(question).await?;
+        let has_diverged = answer.payload.extra.get("historyDiverged") == Some(&true.into());
+        self.order(|done| Order::ReloadChat(agent.into(), done))
+            .await?;
+        Ok(has_diverged)
     }
 
     fn with_chats(&self, act: impl FnOnce(&mut Chats, &mut Around<'_>) + Send + 'static) {
@@ -922,6 +939,7 @@ struct Driver<N: Network> {
     asked: HashMap<QuestionId, Answered>,
     reading: HashMap<QuestionId, oneshot::Sender<Result<Read, Failure>>>,
     measuring: HashMap<MeasurementId, oneshot::Sender<Result<Duration, Failure>>>,
+    reloading: HashMap<u64, oneshot::Sender<Result<(), Failure>>>,
     tickets: HashMap<Ticket, SubscriptionId>,
     subscribed: HashMap<SubscriptionId, UnboundedSender<Heard>>,
     /// The numbers under which the daemon sends terminals over this connection.
@@ -1008,6 +1026,7 @@ impl<N: Network> Driver<N> {
             asked: HashMap::new(),
             reading: HashMap::new(),
             measuring: HashMap::new(),
+            reloading: HashMap::new(),
             tickets: HashMap::new(),
             subscribed: HashMap::new(),
             slots: HashMap::new(),
@@ -1221,6 +1240,15 @@ impl<N: Network> Driver<N> {
                 };
                 act(&mut self.chats, &mut around);
             }
+            Order::ReloadChat(agent, done) => {
+                let mut around = Around {
+                    now,
+                    connection: &mut self.connection,
+                    directory: &mut self.directory,
+                };
+                let number = self.chats.reload(&mut around, &agent);
+                self.reloading.insert(number, done);
+            }
         }
     }
 
@@ -1375,6 +1403,11 @@ impl<N: Network> Driver<N> {
         if self.chats.take_changed() {
             self.shown_chats
                 .send_replace(self.chats.shown(&self.connection));
+        }
+        for (number, result) in self.chats.take_reloaded() {
+            if let Some(done) = self.reloading.remove(&number) {
+                let _ = done.send(result);
+            }
         }
         self.changes.publish(&self.connection);
         if self.terminals.take_changed() {

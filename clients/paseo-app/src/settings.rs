@@ -51,6 +51,7 @@ fn reading(settings: &Settings) -> Reading {
             thoughts: settings.expands_thoughts,
         },
         has_outline: settings.has_outline,
+        has_vim_keys: settings.has_vim_keys,
     }
 }
 

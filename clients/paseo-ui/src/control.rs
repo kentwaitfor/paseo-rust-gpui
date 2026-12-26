@@ -493,6 +493,49 @@ impl RenderOnce for Control {
     }
 }
 
+/// Lies over something that hears the mouse and the keyboard by itself, and only adds a tooltip to it.
+#[derive(IntoElement)]
+pub(crate) struct Tipped {
+    name: Name,
+    tooltip: Tooltip,
+    distance: Pixels,
+}
+
+impl Tipped {
+    pub(crate) const fn new(name: Name, tooltip: Tooltip, distance: Pixels) -> Self {
+        Self {
+            name,
+            tooltip,
+            distance,
+        }
+    }
+}
+
+impl RenderOnce for Tipped {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let name = Name::of(self.name.as_str(), "tooltip");
+        let place = div().id(name.shared()).absolute().inset_0();
+        if Pointer::of(cx).is_finger() {
+            return place;
+        }
+        let id = Name::of(name.as_str(), "stage").shared();
+        let stage = window.use_keyed_state(id, cx, |_, _| Stage::Hidden);
+        let leaving = stage.read(cx).shown();
+        let (side, delay) = (self.tooltip.side, self.tooltip.delay);
+        place
+            .on_hover(move |is_over, _, cx| {
+                stage.update(cx, |stage, cx| match is_over {
+                    true => stage.enter(delay, cx),
+                    false => stage.leave(cx),
+                });
+            })
+            .when_some(leaving, |place, leaving| {
+                let tooltip = self.tooltip.draw(name, window, cx);
+                place.child(beside(side, self.distance, faded(tooltip, leaving)))
+            })
+    }
+}
+
 impl Tooltip {
     fn draw(self, name: Name, window: &Window, cx: &App) -> Stateful<Div> {
         let theme = cx.theme();

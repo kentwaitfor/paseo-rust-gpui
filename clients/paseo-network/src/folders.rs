@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use paseo_client::Failure;
 use paseo_client::files::folders::{self, Change, Folders, Found, Listed, NotChanged, ROOT};
+use paseo_protocol::DirectorySuggestionsResponsePayloadEntriesItemKind as Kind;
 use tokio::sync::watch;
 
 use crate::client::Client;
@@ -74,6 +75,14 @@ impl WorkspaceFolders {
     pub async fn search(&self, text: &str, at_most: u32) -> Result<Vec<Found>, Failure> {
         let question = folders::search(&self.workspace, text, at_most);
         folders::found(&self.client.ask(question).await?.payload)
+    }
+
+    /// A file whose path ends with a text, such as one that somebody named.
+    pub async fn search_ending(&self, ending: &str) -> Result<Option<String>, Failure> {
+        let question = folders::search_ending(&self.workspace, ending);
+        let found = folders::found(&self.client.ask(question).await?.payload)?;
+        let mut files = found.into_iter().filter(|found| found.kind == Kind::File);
+        Ok(files.next().map(|file| file.path))
     }
 
     /// Changes a file or a folder, and lists the folder that it is in again. Says where it is now.

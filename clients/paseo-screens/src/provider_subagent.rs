@@ -79,10 +79,12 @@ impl Screens {
         cx.subscribe_in(
             &view,
             window,
-            move |screens, _, event, window, cx| match event {
+            move |screens, view, event, window, cx| match event {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
-                ChatEvent::OpenFile(path) => screens.open_mentioned(path, cx),
+                ChatEvent::OpenFile(_) | ChatEvent::OpenFound(_) | ChatEvent::LookUp(_) => {
+                    screens.hear_links(view, event, cx);
+                }
                 // These are only for the chats of agents.
                 ChatEvent::WriteCommand(_)
                 | ChatEvent::Answer { .. }

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::{App, Task};
 use paseo_changes::{File, Wish};
 use paseo_client::checkouts::Action;
-use paseo_client::checkouts::branches::NotSwitched;
+use paseo_client::checkouts::branches::{NotSwitched, Stash};
 use paseo_client::checkouts::checks::About;
 use paseo_client::files::folders::{Change, Folders, Found, Listed, NotChanged};
 use paseo_network::{ChangesWishes, Client, WorkspaceFolders};
@@ -257,14 +257,24 @@ impl Checkout for ShownCheckout {
         cx.spawn(async move |_| checkout.branches().await.map_err(why))
     }
 
-    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), String>> {
+    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), NotSwitched>> {
         let (checkout, branch) = (self.checkout.clone(), branch.to_owned());
-        cx.spawn(async move |_| {
-            let switched = checkout.switch(&branch).await;
-            switched.map_err(|not| match not {
-                NotSwitched::Uncommitted(failure) | NotSwitched::Failed(failure) => why(failure),
-            })
-        })
+        cx.spawn(async move |_| checkout.switch(&branch).await)
+    }
+
+    fn put_aside(&self, branch: Option<&str>, cx: &mut App) -> Task<Result<(), String>> {
+        let (checkout, branch) = (self.checkout.clone(), branch.map(String::from));
+        cx.spawn(async move |_| checkout.put_aside(branch.as_deref()).await.map_err(why))
+    }
+
+    fn stash_of(&self, branch: &str, cx: &mut App) -> Task<Result<Option<Stash>, String>> {
+        let (checkout, branch) = (self.checkout.clone(), branch.to_owned());
+        cx.spawn(async move |_| checkout.stash_of(&branch).await.map_err(why))
+    }
+
+    fn bring_back(&self, stash: Stash, cx: &mut App) -> Task<Result<(), String>> {
+        let checkout = self.checkout.clone();
+        cx.spawn(async move |_| checkout.bring_back(stash).await.map_err(why))
     }
 
     fn bases(&self, text: &str, cx: &mut App) -> Task<Result<Vec<String>, String>> {

@@ -12,6 +12,7 @@ use gpui::{
 use jiff::Zoned;
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Answered};
+use paseo_changes_view::Reviews;
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Colleague, Feed, Forks, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
@@ -19,7 +20,6 @@ use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
-use paseo_content::links::{Mentioned, mentioned};
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
 use paseo_terminal::session::Place;
 use paseo_ui::content::Bitmap;
@@ -35,7 +35,7 @@ use paseo_workspaces::Shown;
 use paseo_workspaces::importing::Goal;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
-    Activities, Arrangement, ClosedTabs, FileSpot, Heading, Host, HostId, List, Subject, Tabs,
+    Activities, Arrangement, ClosedTabs, FileSpot, Heading, Host, HostId, List, Subject, Tab, Tabs,
     WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
@@ -51,11 +51,12 @@ use crate::boxes::Boxes;
 use crate::center::Finding;
 use crate::daemon::{Daemon, Told};
 use crate::explorer::{ExplorerEvent, ExplorerPane};
-use crate::file::{FilePane, Open};
+use crate::file::FilePane;
 use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
 use crate::keys::Switching;
 use crate::labels::Labels;
+use crate::links::Links;
 use crate::managing;
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
@@ -88,6 +89,7 @@ pub(crate) struct Going {
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
+    web: Rc<dyn Web>,
     pub(crate) clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) sending: Sending,
@@ -144,8 +146,11 @@ pub struct Screens {
     enlarged_in: Option<Subject>,
     /// The scripts that the user starts and stops.
     pub(crate) runs: Runs,
+    pub(crate) links: Links,
     pub(crate) boxes: Boxes,
     pub(crate) attached: Attached,
+    /// What the user writes about changes.
+    pub(crate) reviews: Entity<Reviews>,
     pub(crate) new_agents: NewAgents,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -218,6 +223,7 @@ impl Screens {
                 let read = wanted.map(|wanted| files.read_file(ReadFile { unless, ..wanted }));
                 Box::pin(async move { read?.await.ok() })
             };
+            let own_web = web.clone();
             let load = move |address: String| web.load(&address);
             let subagents = Subagents::new(clock.clone(), cx);
             let mut screens = Self {
@@ -239,6 +245,7 @@ impl Screens {
                         screens.reading = Reading::of(cx);
                         screens.show_chats(window, cx);
                         screens.show_subagent(window, cx);
+                        screens.show_files(window, cx);
                         cx.notify();
                     }),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
@@ -255,6 +262,7 @@ impl Screens {
                 daemon,
                 finding: Finding::new(clock.clone(), window, cx),
                 switching: Switching::new(clock.clone(), window, cx),
+                web: own_web,
                 clock,
                 shell: weak,
                 sending: Sending::of(cx),
@@ -285,12 +293,14 @@ impl Screens {
                 closing: BTreeSet::new(),
                 rewinding: BTreeSet::new(),
                 runs: Runs::default(),
+                links: Links::default(),
                 window: window.window_handle(),
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),
                 attached: Attached::default(),
+                reviews: cx.new(|cx| Reviews::new(storage(cx))),
                 new_agents: NewAgents::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 subagents,
@@ -471,7 +481,8 @@ impl Screens {
         self.last = Some(key.clone());
         if !self.explorers.contains_key(&key) {
             let (left, daemon) = (self.layouts.explorer(&key), self.daemon.clone());
-            let pane = cx.new(|cx| ExplorerPane::new(key.clone(), left, daemon, cx));
+            let reviews = self.reviews.clone();
+            let pane = cx.new(|cx| ExplorerPane::new(key.clone(), left, daemon, reviews, cx));
             let own = key.clone();
             cx.subscribe(&pane, move |screens, _, event, cx| match event {
                 ExplorerEvent::Moved => screens.show_soon(cx),
@@ -553,17 +564,23 @@ impl Screens {
         cx.notify();
     }
 
-    pub(crate) fn show_tabs(&self, cx: &mut Context<Self>) {
+    /// Those of the open workspace.
+    pub(crate) fn tabs_to_show(&self) -> Vec<Tab> {
         let none = terminals::List::default();
         let tabs = self.selected.as_ref().and_then(|key| {
             let terminals = self.lists.get(key).unwrap_or(&none);
             let tabs = self.tabs.get(key)?;
             Some(tabs.shown(|id| self.agent(id), terminals, &self.subagents.shown))
         });
-        let mut tabs = tabs.unwrap_or_default();
+        tabs.unwrap_or_default()
+    }
+
+    pub(crate) fn show_tabs(&self, cx: &mut Context<Self>) {
+        let mut tabs = self.tabs_to_show();
         for tab in &mut tabs {
             tab.is_unsaved = match &tab.subject {
                 Subject::Draft(id) => self.has_written(id, cx),
+                Subject::File(path) => self.has_changed(path, cx),
                 _ => false,
             };
         }
@@ -667,13 +684,16 @@ impl Screens {
         }
         self.terminals.retain(|id, _| alive.contains_key(id));
         let daemon = self.told.is_connected.then_some(self.told.terminals);
+        let folder = self.folder().map(String::from);
         let size = window.viewport_size();
         // There, a keyboard would come up with it.
         let takes_focus = !Viewport::new(size.width.into(), size.height.into()).is_compact();
         for (id, (is_open, is_shown)) in alive {
             let pane = self.terminals.entry(id).or_insert_with_key(|id| {
                 let daemon = self.daemon.clone();
-                cx.new(|cx| TerminalPane::new(id, daemon, cx))
+                let pane = cx.new(|cx| TerminalPane::new(id, daemon, cx));
+                cx.subscribe(&pane, Self::hear_terminal).detach();
+                pane
             });
             let place = Place {
                 open: is_open,
@@ -681,6 +701,10 @@ impl Screens {
                 focused: is_shown,
             };
             pane.update(cx, |pane, cx| {
+                // The paths in it start there.
+                if is_open && folder.is_some() {
+                    pane.folder.clone_from(&folder);
+                }
                 pane.follow(daemon, place, takes_focus, window, cx);
             });
         }
@@ -700,13 +724,9 @@ impl Screens {
             && !self.files.contains_key(file)
             && let Some(folder) = self.folder()
         {
-            let daemon = self.daemon.clone();
-            let pane = cx.new(|cx| FilePane::new(&file.1, folder, daemon, cx));
-            let key = file.0.clone();
-            cx.subscribe(&pane, move |screens, _, Open(file), cx| {
-                screens.open_file(key.clone(), file.clone(), cx);
-            })
-            .detach();
+            let (daemon, web) = (self.daemon.clone(), self.web.clone());
+            let pane = cx.new(|cx| FilePane::new(&file.1, folder, (daemon, web), cx));
+            cx.subscribe_in(&pane, window, Self::hear_file).detach();
             let lines = self.tabs.get(&file.0).and_then(|tabs| tabs.lines(&file.1));
             if let Some(lines) = lines {
                 pane.update(cx, |pane, cx| pane.show_line(lines.start, cx));
@@ -717,11 +737,22 @@ impl Screens {
         for (file, pane) in &self.files {
             let is_seen = is_active && self.is_here() && shown.as_ref() == Some(file);
             let is_connected = self.told.is_connected;
-            pane.update(cx, |pane, cx| pane.follow(is_connected, is_seen, cx));
+            let has_vim_keys = self.reading.has_vim_keys;
+            pane.update(cx, |pane, cx| {
+                pane.set_vim_keys(has_vim_keys, cx);
+                pane.follow(is_connected, is_seen, cx);
+            });
         }
     }
 
-    fn shown_file(&self) -> Option<(WorkspaceKey, String)> {
+    /// Whether a file of the open workspace has changes that are not saved yet.
+    pub(crate) fn has_changed(&self, path: &str, cx: &App) -> bool {
+        let key = self.selected.clone().zip(Some(path.to_owned()));
+        let pane = key.and_then(|key| self.files.get(&key));
+        pane.is_some_and(|pane| pane.read(cx).is_modified(cx))
+    }
+
+    pub(crate) fn shown_file(&self) -> Option<(WorkspaceKey, String)> {
         match self.shown_tab()? {
             Subject::File(path) => Some((self.selected.clone()?, path.clone())),
             _ => None,
@@ -920,7 +951,9 @@ impl Screens {
     ) {
         match event {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
-            ChatEvent::OpenFile(path) => self.open_mentioned(path, cx),
+            ChatEvent::OpenFile(_) | ChatEvent::OpenFound(_) | ChatEvent::LookUp(_) => {
+                self.hear_links(view, event, cx);
+            }
             ChatEvent::Enlarge(picture) => {
                 let picture = picture.clone();
                 self.enlarge(picture, window, cx);
@@ -970,16 +1003,6 @@ impl Screens {
                 })
                 .detach();
             }
-        }
-    }
-
-    /// Goes to a file that an agent wrote the path of. A folder has nowhere to be seen yet.
-    pub(crate) fn open_mentioned(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(Mentioned::File(path)) = mentioned(path, self.folder())
-            && let Some(file) = FileSpot::new(&path, None, None)
-            && let Some(key) = self.selected.clone()
-        {
-            self.open_file(key, file, cx);
         }
     }
 
@@ -1108,8 +1131,11 @@ impl Screens {
             TabsEvent::CopyPath(path) => copy(path, "Path", cx),
             TabsEvent::CopyRelativePath(path) => copy(path, "Relative path", cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),
-            // The first is still to come, and the others have no name to change.
+            TabsEvent::Rename(Subject::Agent(id)) => self.rename_agent(id, window, cx),
+            // The others have no name to change.
             TabsEvent::Rename(_) => {}
+            TabsEvent::CopyResumeCommand(id) => self.copy_resume_command(id, cx),
+            TabsEvent::Reload(id) => self.reload_agent(id, cx),
         }
     }
 

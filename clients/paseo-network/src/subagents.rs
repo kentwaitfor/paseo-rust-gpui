@@ -2,7 +2,9 @@
 
 use paseo_client::Failure;
 use paseo_client::subagents::{Shown, SubagentKey};
-use paseo_protocol::{AgentDetachRequestMessage, ProviderSubagentsArchiveRequestMessage};
+use paseo_protocol::{
+    AgentDetachRequestMessage, ProviderSubagentsArchiveRequestMessage, UpdateAgentRequestMessage,
+};
 use tokio::sync::watch;
 
 use crate::client::Client;
@@ -109,6 +111,23 @@ impl Client {
         let error = answer.payload.error.clone();
         let error = error.unwrap_or_else(|| "detachAgent rejected".into());
         Err(refused::<AgentDetachRequestMessage>(error))
+    }
+
+    pub async fn rename_agent(&self, agent: &str, name: &str) -> Result<(), Failure> {
+        let asked = UpdateAgentRequestMessage {
+            r#type: Default::default(),
+            agent_id: agent.into(),
+            name: Some(name.into()),
+            labels: None,
+            request_id: String::new(),
+        };
+        let answer = self.ask(asked).await?;
+        if answer.payload.accepted {
+            return Ok(());
+        }
+        let error = answer.payload.error.clone();
+        let error = error.unwrap_or_else(|| "updateAgent rejected".into());
+        Err(refused::<UpdateAgentRequestMessage>(error))
     }
 }
 

@@ -197,9 +197,9 @@ impl Reviews {
         cx.notify();
     }
 
-    /// All comments went with a message.
-    pub fn clear(&mut self, key: &Key, cx: &mut Context<Self>) {
-        if self.drafts.clear(key) {
+    /// All comments under this name went with a message.
+    pub fn clear(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.drafts.clear(&Key::known(name)) {
             self.keep(cx);
         }
     }
