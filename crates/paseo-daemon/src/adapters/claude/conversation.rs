@@ -603,7 +603,7 @@ impl Conversation {
             }
             Change::Thinking(_) | Change::Options(_) => {}
         }
-        change.note(&mut self.metadata);
+        change.note(&mut self.metadata, false);
     }
 
     /// Another program started for the conversation.

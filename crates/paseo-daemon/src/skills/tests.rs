@@ -168,3 +168,18 @@ async fn changes_at_the_same_time_follow_each_other() {
         Some(custom(&["paseo", "paseo-help"]))
     );
 }
+
+#[tokio::test]
+async fn a_start_repairs_skills_but_installs_no_first_one() {
+    let setting = Setting::new();
+    let start = || setting.skills.repair_installed(&setting.settings);
+    let first = start().await.unwrap();
+    assert_eq!(first.status.state, State::NotInstalled);
+    assert_eq!(setting.installed(".agents"), [""; 0]);
+    let skill = setting.home.0.join(".claude/skills/paseo");
+    fs::create_dir_all(&skill).unwrap();
+    let repaired = start().await.unwrap();
+    assert_eq!(repaired.status.state, State::UpToDate);
+    assert_eq!(setting.installed(".agents/skills").len(), 6);
+    assert!(skill.join("SKILL.md").exists());
+}

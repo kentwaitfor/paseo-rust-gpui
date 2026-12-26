@@ -161,6 +161,7 @@ pub async fn all(
         provider: request.expected_provider,
     };
     let made = match daemon.agents.get(&target.agent).await {
+        Ok(agent) if agent.archived_at.is_some() => Err(AgentError::Archived(agent.id)),
         Ok(_) => target
             .change(daemon, changes(request.config))
             .await

@@ -8,6 +8,8 @@ mod help;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
+mod importing;
+mod labels;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod log;
 #[cfg(target_os = "macos")]

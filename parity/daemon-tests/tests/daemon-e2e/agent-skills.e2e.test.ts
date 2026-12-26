@@ -1,7 +1,8 @@
 // The skills that a daemon installs for agent programs, always in the home folder that the test made.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -110,4 +111,29 @@ test("takes over the selection of an older app once", async () => {
   const second = await ctx.client.importLegacyAgentSkillsSelection(all);
   expect(second).toMatchObject({ imported: false, selection: custom("paseo") });
   expect(await installed()).toEqual([[], [], [], []]);
+});
+
+test("a daemon that starts repairs installed skills, and neither removes one nor installs the first", async () => {
+  // Nothing is there after the first start.
+  expect(await installed()).toEqual([[], [], [], []]);
+  const home = await mkdtemp(path.join(os.tmpdir(), "paseo-agent-skills-"));
+  const file = (...parts: string[]) => path.join(home, ...parts, "SKILL.md");
+  for (const name of ["paseo", "paseo-loop"]) {
+    await mkdir(path.dirname(file(".claude/skills", name)), { recursive: true });
+    await writeFile(file(".claude/skills", name), "old");
+  }
+  await mkdir(path.join(home, ".paseo"));
+  const config = { version: 1, agents: { skills: { selection: custom("paseo") } } };
+  await writeFile(path.join(home, ".paseo", "config.json"), JSON.stringify(config));
+  const second = await createDaemonTestContext({ paseoHomeRoot: home });
+  try {
+    await expect.poll(() => existsSync(file(".gemini/config/skills", "paseo"))).toBe(true);
+    const status = await second.client.getAgentSkillsStatus();
+    expect(status).toMatchObject({ state: "drift", installed: ["paseo", "paseo-loop"] });
+    expect(kinds(status.ops)).toEqual(["delete paseo-loop"]);
+    expect(await readFile(file(".claude/skills", "paseo"), "utf8")).toContain("name: paseo");
+  } finally {
+    await second.cleanup();
+    await rm(home, { recursive: true, force: true });
+  }
 });

@@ -101,11 +101,12 @@ pub async fn answer(
     };
     let wanted = request.subscribe.as_ref();
     let named = wanted.and_then(|wanted| wanted.subscription_id.as_deref());
-    let update = lists.queue(daemon, &agent, after).await;
-    let update = update.map_err(|error| match error {
-        AgentError::NotFound(id) => format!("Unknown agent '{id}'"),
-        error => error.to_string(),
-    });
+    let update = async {
+        queue_requests::there(daemon, &agent).await?;
+        let update = lists.queue(daemon, &agent, after).await;
+        update.map_err(|error| error.to_string())
+    };
+    let update = update.await;
     // As in Paseo, an unknown agent is the first thing to complain about.
     let update = update.and_then(|update| match subscription_id::allow(outbox.form, named) {
         Ok(()) => Ok(update),

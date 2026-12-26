@@ -373,6 +373,7 @@ impl Claude {
             settled,
             usage_scope: Some(scope),
             model: config.model.clone(),
+            thinking_left_out: true,
             ..Session::default()
         };
         let saved = resume.as_ref().map(|resume| resume.metadata.clone());
@@ -1044,6 +1045,10 @@ impl Handle for Talk {
 
     fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
         Box::pin(self.saved_messages())
+    }
+
+    fn can_stop_work(&self) -> bool {
+        true
     }
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

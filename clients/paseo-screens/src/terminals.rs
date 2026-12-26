@@ -124,7 +124,11 @@ impl Screens {
     }
 
     fn shown_chat(&self) -> Option<Entity<ChatView>> {
-        self.chats.get(&self.shown_agent()?).cloned()
+        let chat = match self.shown_subagent() {
+            Some(key) => self.subagents.chats.get(&key),
+            None => self.chats.get(&self.shown_agent()?),
+        };
+        chat.cloned()
     }
 
     /// Where terminals of the open workspace start, if the daemon said so.

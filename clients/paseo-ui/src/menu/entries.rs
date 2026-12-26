@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use gpui::{Pixels, SharedString};
+use gpui::{AnyView, Pixels, SharedString};
 
 use crate::color::Color;
 use crate::content::Bitmap;
@@ -25,6 +25,11 @@ pub enum Entry<A> {
     Hint(SharedString, Option<SharedString>),
     /// Lines like hints, close to each other.
     Facts(Vec<Fact>),
+    /// Why something did not work.
+    Problem(Name, SharedString),
+    /// Something of its own, such as a field to write in. It has the keyboard first, so tell the
+    /// menu what it does not need: see [`Menu::hear_from_content`](super::Menu::hear_from_content).
+    Content(AnyView),
 }
 
 /// What something is called, and what is known of it.
@@ -80,6 +85,7 @@ pub(super) enum Front {
     Swatch(Option<Color>),
     /// As large as an icon.
     Picture(Arc<Bitmap>),
+    Dot(Color),
 }
 
 /// Whether an item is chosen, for one that can be.
@@ -154,6 +160,13 @@ impl<A> Item<A> {
     #[must_use]
     pub fn icon(self, icon: Icon) -> Self {
         self.icon_of(icon, icon::MD)
+    }
+
+    /// A dot of this color in place of an icon, for what is known by its color.
+    #[must_use]
+    pub fn colored(mut self, color: Color) -> Self {
+        self.front = Some(Front::Dot(color));
+        self
     }
 
     /// Paseo draws some of them smaller than others.

@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Task, Window};
 use paseo_hosts::{Appearance, Connection, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
-use paseo_settings::host::{Change, HostSettings, RESUME_PROMPT, Resume, Runtime, Tools};
+use paseo_settings::host::{Change, HostSettings, Metadata, RESUME_PROMPT, Resume, Runtime, Tools};
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
 use paseo_settings::providers::{Chosen, Model, Provider, Status};
 use paseo_settings::skills::{Saved, Selection, Skills, State};
@@ -373,6 +373,7 @@ pub fn way(look: &str) -> Vec<Name> {
         "script" => vec![project("shop"), names::text("dev")],
         "tool-groups" => vec![names::TOOLS_ROW],
         "prompt" => vec![names::EDIT_PROMPT],
+        "instructions" => vec![names::INSTRUCTIONS_ROW],
         "skills" => vec![names::CHOOSE_SKILLS],
         "resume" => vec![names::EDIT_RESUME],
         "shortcut-menu" => vec![names::shortcut_actions(SHORTCUT)],
@@ -434,6 +435,10 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
             runtime,
             tools,
             terminal_profiles: Some(profiles()),
+            metadata: Some(Metadata {
+                model: None,
+                instructions: Some(String::new()),
+            }),
             ..HostSettings::default()
         };
         screen.set_host_settings(own, cx);
@@ -466,6 +471,7 @@ pub fn host(has_mcp_server: bool) -> Host {
         reach: Reach::Online,
         has_mcp_server,
         has_skills: true,
+        keeps_profiles: true,
         keeps_terminals: true,
         updates: Updates::No,
     }

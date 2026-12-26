@@ -29,7 +29,7 @@ pub use self::entries::{Entry, Fact, Item};
 pub use self::row::{Draw, Row};
 use crate::color::Color;
 use crate::content::thumbnail;
-use crate::floating::{Align, Side, Spot, beside_at, over};
+use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
@@ -37,7 +37,7 @@ use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
-use crate::popup::{IS_NATIVE, Opening, backdrop, frame, is_compact};
+use crate::popup::{IS_NATIVE, Opening, backdrop, focus_beside, frame, is_compact};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -104,6 +104,8 @@ pub struct Menu<A> {
     active: Option<Active>,
     /// Where it was opened, if not by its button.
     at: Option<Point<Pixels>>,
+    /// What it changes can move its button.
+    first: First,
     opening: Opening,
     is_held: bool,
     sheet: Entity<Panel>,
@@ -113,6 +115,12 @@ pub struct Menu<A> {
 }
 
 impl<A: 'static> EventEmitter<MenuEvent<A>> for Menu<A> {}
+
+/// The item with this name opened its menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenedSubmenu(pub Name);
+
+impl<A: 'static> EventEmitter<OpenedSubmenu> for Menu<A> {}
 
 impl<A: Clone + PartialEq + 'static> Menu<A> {
     pub fn new(name: Name, opens: Opens, cx: &mut Context<Self>) -> Self {
@@ -134,6 +142,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             path: Path::default(),
             active: None,
             at: None,
+            first: First::default(),
             opening: Opening::new(cx),
             is_held: false,
             opens_soon: None,
@@ -221,6 +230,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             self.opening.give_back_to_nobody();
         }
         self.at = place;
+        self.first.set(None);
         self.path = Path::default();
         self.active = None;
         if self.is_sheet(window) {
@@ -280,7 +290,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             | Entry::Label(_)
             | Entry::Separator
             | Entry::Hint(..)
-            | Entry::Facts(_) => None,
+            | Entry::Facts(_)
+            | Entry::Problem(..)
+            | Entry::Content(_) => None,
         }
     }
 
@@ -308,13 +320,25 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     }
 
     fn open_submenu(&mut self, depth: usize, name: Name, window: &Window, cx: &mut Context<Self>) {
-        if self.path.open(depth, name) {
-            if self.is_sheet(window) {
-                self.active = None;
-            } else {
+        if self.path.open(depth, name.clone()) {
+            self.active = None;
+            if !self.is_sheet(window) {
                 self.go_to_first(depth + 1);
             }
+            cx.emit(OpenedSubmenu(name));
             cx.notify();
+        }
+    }
+
+    /// Closes the last submenu that is open, as after something was done in it.
+    pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(depth) = self.path.len().checked_sub(1) {
+            self.close_submenu(depth, cx);
+            self.opening.focus().focus(window, cx);
+            if !self.is_sheet(window) {
+                // As in Paseo, where the keyboard comes back to the first menu.
+                self.go_to_first(0);
+            }
         }
     }
 
@@ -376,30 +400,28 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         .detach();
     }
 
-    /// The mouse came to an item with a menu, or left it.
-    fn hover_item(&mut self, depth: usize, name: &Name, is_on: bool, cx: &mut Context<Self>) {
-        if !is_on {
-            self.leave_soon(depth, cx);
-            return;
-        }
+    /// The mouse is on an item with a menu now.
+    fn come_to(&mut self, depth: usize, name: Name, cx: &mut Context<Self>) {
         self.closes_soon = None;
         let opens_on_hover = self
             .path
             .menu(depth, &self.entries)
             .is_some_and(|(_, entries)| {
                 entries.iter().any(|entry| {
-                    matches!(entry, Entry::Item(item) if item.name == *name && matches!(item.does, Does::Open { on_hover: true, .. }))
+                    matches!(entry, Entry::Item(item) if item.name == name && matches!(item.does, Does::Open { on_hover: true, .. }))
                 })
             });
         if !opens_on_hover {
             return;
         }
-        let (name, wait) = (name.clone(), cx.background_executor().timer(OPEN_AFTER));
+        let wait = cx.background_executor().timer(OPEN_AFTER);
         self.opens_soon = Some(cx.spawn(async move |menu, cx| {
             wait.await;
             let _ = menu.update(cx, |menu, cx| {
-                if menu.is_open() && menu.path.open(depth, name) {
+                if menu.is_open() && menu.path.open(depth, name.clone()) {
+                    menu.active = None;
                     menu.go_to_first(depth + 1);
+                    cx.emit(OpenedSubmenu(name));
                     cx.notify();
                 }
             });
@@ -430,8 +452,53 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         }));
     }
 
+    /// Something in an [`Entry::Content`] has the keyboard.
+    fn is_in_content(&self, window: &Window) -> bool {
+        !self.opening.focus().is_focused(window)
+    }
+
+    /// A key that was pressed in an [`Entry::Content`]. True if it was for the menu, so that nothing
+    /// else should have it.
+    pub fn hear_from_content(
+        &mut self,
+        key: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let step = match key.key.as_str() {
+            "escape" => {
+                self.close(window, cx);
+                return true;
+            }
+            "tab" => {
+                let focus = self.opening.focus().clone();
+                focus_beside(&focus, key.modifiers.shift, window, cx);
+                return true;
+            }
+            _ if self.is_sheet(window) => return false,
+            "down" | "home" => Step::First,
+            "up" | "end" => Step::Last,
+            _ => return false,
+        };
+        let depth = self.path.len();
+        let reachable = self.reachable(depth);
+        let Some(place) = step.from(None, reachable.len()) else {
+            return false;
+        };
+        self.active = Some(Active {
+            depth,
+            index: reachable[place],
+        });
+        self.opening.focus().focus(window, cx);
+        cx.notify();
+        true
+    }
+
     /// True if the key was for the menu.
     fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_in_content(window) {
+            return self.hear_from_content(key, window, cx);
+        }
         let is_sheet = self.is_sheet(window);
         let back = key.modifiers.shift;
         let step = match key.key.as_str() {
@@ -521,6 +588,10 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 }
                 Front::Swatch(color) => swatch(color, theme).into_any_element(),
                 Front::Picture(picture) => thumbnail(picture, icon::MD, px(0.)).into_any_element(),
+                Front::Dot(color) => {
+                    let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
+                    dot.into_any_element()
+                }
             }),
         };
         let (label, is_idle) = match &item.status {
@@ -713,6 +784,15 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     });
                     row.draw(is_active, window, cx).on_click(press).into_any()
                 }
+                Entry::Problem(name, text) => small()
+                    .named(name.clone())
+                    .role(Role::Label)
+                    .aria_label(text.clone())
+                    .px_3()
+                    .py_2()
+                    .child(div().truncate().child(text.clone()))
+                    .into_any(),
+                Entry::Content(content) => content.clone().into_any_element(),
                 Entry::Item(item) => {
                     let row = self.draw_item(item, (depth, index), window, cx);
                     if is_sheet || matches!(item.does, Does::Act { .. }) {
@@ -726,7 +806,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                         .relative()
                         .when(tracks_mouse, |opener| {
                             opener.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| {
-                                menu.hover_item(depth, &name, *is_on, cx);
+                                if !*is_on {
+                                    return menu.leave_soon(depth, cx);
+                                }
+                                let name = name.clone();
+                                after_leaving(cx, move |menu, cx| menu.come_to(depth, name, cx));
                             }))
                         })
                         .child(row)
@@ -751,12 +835,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         let tracks_mouse = !Pointer::of(cx).is_finger();
         self.surface(name, (None, None), content, window, cx)
             .when(tracks_mouse, |menu| {
-                menu.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| {
-                    if *is_on {
-                        menu.closes_soon = None;
-                    } else {
-                        menu.leave_soon(depth, cx);
-                    }
+                menu.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| match is_on {
+                    true => after_leaving(cx, |menu, _| menu.closes_soon = None),
+                    false => menu.leave_soon(depth, cx),
                 }))
             })
             .with_animation("coming", Animation::new(COMING), Styled::opacity)
@@ -877,6 +958,18 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     }
 }
 
+/// One movement of the mouse can leave something and come to something else, and GPUI may tell of
+/// the latter first. This does what comes with it after all that comes with leaving.
+fn after_leaving<A: 'static>(
+    cx: &mut Context<Menu<A>>,
+    act: impl FnOnce(&mut Menu<A>, &mut Context<Menu<A>>) + 'static,
+) {
+    let menu = cx.weak_entity();
+    cx.defer(move |cx| {
+        let _ = menu.update(cx, act);
+    });
+}
+
 /// In every theme.
 const DONE: Color = Color::hex(0x22_c5_5e);
 
@@ -955,6 +1048,7 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
             own.update(cx, |menu, cx| menu.draw(window, cx))
         })
         .opened_at(self.at)
+        .stays_at(self.first.clone())
         .into_any_element()
     }
 }

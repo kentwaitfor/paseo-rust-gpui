@@ -7,8 +7,10 @@
 mod sample;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use paseo_ui::driver::picture;
+use gpui::{point, px, size};
+use paseo_ui::driver::{Step, picture, picture_after};
 use paseo_ui::theme::{Preference, ThemeName};
 use sample::{measured, shell};
 
@@ -35,5 +37,19 @@ fn main() {
                 },
             );
         }
+    }
+    // Something that the mouse holds. `measure-dragging.mjs` takes the same pictures.
+    let far = Duration::from_secs(1);
+    for (name, from, down) in [("pinned-down", 107., 29.), ("projects-up", 391., -107.)] {
+        let look = sample::look("projects");
+        let from = point(px(159.5), px(from));
+        let to = from + point(px(0.), px(down));
+        picture_after(
+            &[Step::Hold(from, to), Step::Wait(far), Step::Wait(far)],
+            &folder.join(format!("dragged-{name}.png")),
+            size(px(1200.), px(1500.)),
+            Preference::Always(ThemeName::Dark),
+            sample::shell(&look, sample::Handle::default()),
+        );
     }
 }

@@ -7,6 +7,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { readDaemonInstance } from "@getpaseo/server/daemon-control";
+import * as pty from "node-pty";
 import { refuseHostedRelay, refuseRealOnes, refuseWithoutAddress, withoutProviders } from "../../src/programs.ts";
 import { daemonUnderTest, type TestDaemon } from "./daemon-program.ts";
 
@@ -44,6 +45,33 @@ export async function runLocalPaseo(
   cwd = userHome(),
 ): Promise<CliResult> {
   return run(args, local(env), cwd, 60_000);
+}
+
+/** Like [`runLocalPaseo`], for a command that asks its questions in a terminal. Each question gets the next answer. */
+export async function answerLocalPaseo(
+  args: string[],
+  answers: Record<string, string>,
+  env: NodeJS.ProcessEnv = {},
+): Promise<{ exitCode: number; output: string }> {
+  const all = local({ TERM: "xterm", ...env });
+  refuseRealOnes(all);
+  const terminal = pty.spawn(process.execPath, [...PASEO, ...args], { cols: 200, rows: 50, cwd: userHome(), env: all });
+  const waiting = Object.entries(answers);
+  let output = "";
+  let read = 0;
+  terminal.onData((data) => {
+    output += data;
+    const [question, answer] = waiting[0] ?? [];
+    if (question === undefined || !output.slice(read).includes(question)) return;
+    waiting.shift();
+    read = output.length;
+    terminal.write(`${answer}\r`);
+  });
+  const limit = setTimeout(() => terminal.kill("SIGKILL"), 60_000);
+  const exitCode = await new Promise<number>((resolve) => terminal.onExit((end) => resolve(end.exitCode)));
+  clearTimeout(limit);
+  if (waiting.length > 0) throw new Error(`The command did not ask "${waiting[0]![0]}":\n${output}`);
+  return { exitCode, output };
 }
 
 function local(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

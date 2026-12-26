@@ -13,6 +13,7 @@ use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::{ActiveTheme, Theme, icon};
 
+use super::super::Asked;
 use super::super::models::{
     draw_fold, draw_model, loading, nothing, nothing_found, retry_button, sign,
 };
@@ -144,10 +145,9 @@ impl Sheet {
             Pane::Failed { provider, why, .. } => {
                 let mark = sign(Icon::TriangleAlert, icon::MD, cx.theme());
                 let provider = provider.clone();
-                let retry = cx.listener(move |own, _, _, cx| {
-                    let row = &own.row;
-                    let ask = row.update(cx, |row, cx| row.retry_provider(&provider, cx));
-                    own.is_retrying = ask.is_ok();
+                let retry = cx.listener(move |own, _, window, cx| {
+                    own.is_retrying = true;
+                    (own.hear)(Asked::Retry(provider.clone()), window, cx);
                     cx.notify();
                 });
                 let retry = retry_button(self.is_retrying, Box::new(retry), window, cx);
@@ -201,8 +201,8 @@ impl Sheet {
                 own.models.toggle_fold(provider, was_open);
                 own.changed(cx);
             }
-            Active::Profile(id) => own.act(ProfileAct::Apply(id.clone()), cx),
-            Active::CreateProfile => own.act(ProfileAct::EditAll, cx),
+            Active::Profile(id) => own.act(ProfileAct::Apply(id.clone()), window, cx),
+            Active::CreateProfile => own.act(ProfileAct::EditAll, window, cx),
         });
         let line = match item {
             Item::Model { row, fold } => {

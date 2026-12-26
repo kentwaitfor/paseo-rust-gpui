@@ -34,8 +34,8 @@ export class SideBySide {
     this.#undo = undo;
   }
 
-  /** Opens a workspace in both. Pictures go into the folder. */
-  static async open(world: World, workspace: string, folder: string, size: Size): Promise<SideBySide> {
+  /** Opens a workspace in both, or none. Pictures go into the folder. */
+  static async open(world: World, workspace: string | null, folder: string, size: Size): Promise<SideBySide> {
     await mkdir(folder, { recursive: true });
     const undo: (() => unknown)[] = [];
     try {
@@ -54,18 +54,21 @@ export class SideBySide {
 
       const data = path.join(world.root, "app-data");
       await mkdir(data);
-      const last = JSON.stringify({ serverId: "srv_parity", workspaceId: workspace });
-      await writeFile(path.join(data, "paseo:last-workspace-route-selection.json"), last);
+      if (workspace !== null) {
+        const last = JSON.stringify({ serverId: "srv_parity", workspaceId: workspace });
+        await writeFile(path.join(data, "paseo:last-workspace-route-selection.json"), last);
+      }
       const own = { PASEO_LOCAL_DAEMON: endpoint, PASEO_APP_DATA: data, GPUI_X11_SCALE_FACTOR: String(SCALE) };
       const env = { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: "", ...own };
       const app = spawn(APP, [], { stdio: "ignore", env });
       undo.push(() => app.kill());
 
-      await page.goto(`http://${endpoint}/h/srv_parity/workspace/${workspace}`);
+      await page.goto(`http://${endpoint}/${workspace === null ? "" : `h/srv_parity/workspace/${workspace}`}`);
       await page.getByTestId("sidebar-add-project").first().waitFor({ timeout: 20_000 });
       await delay(4_000);
       const window = run(display, "xdotool", "search", "--name", "Paseo").trim().split("\n").at(-1) as string;
       run(display, "xdotool", "windowmove", window, "0", "0", "windowfocus", window);
+      await page.evaluate(actAsDesktop);
       const both = new SideBySide(page, folder, display, window, undo);
       await both.resize(size);
       return both;
@@ -140,6 +143,23 @@ function run(display: string, program: string, ...args: string[]): string {
   const { status, stdout, stderr } = spawnSync(program, args, { encoding: "utf8", env: { ...process.env, DISPLAY: display } });
   if (status !== 0) throw new Error(`${program} ${args.join(" ")}: ${stderr}`);
   return stdout;
+}
+
+/**
+ * Our app is Paseo's desktop app, which shows more than its web app if the daemon is on the same computer. This has what
+ * its menus ask for. In full screen it draws no buttons for the window, which are not in our pictures either.
+ */
+function actAsDesktop(): void {
+  const daemon = { serverId: "srv_parity", status: "running", home: "" };
+  const files = { id: "file-manager", label: "Files", kind: "file-manager", icon: { kind: "symbol", name: "folder" } };
+  const invoke = async (command: string) => {
+    if (command === "desktop_daemon_status") return daemon;
+    throw new Error(`No stand-in for ${command}`);
+  };
+  const editor = { listTargets: async () => [files], openTarget: async () => {} };
+  const screen = { isFullscreen: async () => true, onResized: () => () => {} };
+  const bridge = { platform: "linux", invoke, editor, window: { getCurrentWindow: () => screen } };
+  Object.assign(window, { paseoDesktop: bridge });
 }
 
 /** Runs in the page before the app: it knows the daemon and has seen the introduction. */

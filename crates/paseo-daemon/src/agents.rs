@@ -27,7 +27,7 @@ use paseo_core::agents::mailbox::{Haste, Mail};
 use paseo_core::agents::news::End;
 use paseo_core::agents::{
     Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
-    Target, ToolPolicy, Visibility, parent_in,
+    Target, ToolPolicy, Visibility, is_full_id, parent_in,
 };
 use paseo_core::timeline::{Entry, Item, Part, Retirement};
 use serde_json::json;
@@ -56,10 +56,14 @@ const START_LIMIT: Duration = Duration::from_secs(120);
 pub enum AgentError {
     #[error("Agent not found: {0}")]
     NotFound(String),
+    #[error("Agent is archived: {0}")]
+    Archived(String),
     #[error("{0}")]
     Unnamed(#[from] NoAgent),
     #[error("archiveAgent: agentId must be a UUID")]
     NoId,
+    #[error("requireAgent: agentId must be a UUID")]
+    NoAgentId,
     #[error("Provider subagent not found")]
     NoSubagent,
     #[error("Background work cannot be stopped")]
@@ -78,6 +82,9 @@ pub enum AgentError {
     NoClient(String),
     #[error("Provider '{0}' is disabled")]
     Disabled(String),
+    /// Nobody said where a conversation should go on. The words are those of Paseo's runtime.
+    #[error("The \"path\" argument must be of type string. Received undefined")]
+    NoPlace,
     #[error("Working directory does not exist: {0}")]
     NoFolder(String),
     #[error("Working directory is not a directory: {0}")]
@@ -831,7 +838,7 @@ impl Agents {
         extent: Extent,
         by: Option<Uuid>,
     ) -> Result<(), AgentError> {
-        let live = self.find(id).await?;
+        let live = self.known(id).await?;
         if live.state.lock().await.history()?.is_from_before(message)? {
             return Err(SwitchError::EarlierProvider.into());
         }
@@ -847,7 +854,7 @@ impl Agents {
 
     /// Answers something that the agent asked.
     pub async fn answer(&self, id: &str, request: &str, answer: &Answer) -> Result<(), AgentError> {
-        self.find(id).await?.answer(request, answer).await
+        self.known(id).await?.answer(request, answer).await
     }
 
     /// Changes an agent, which opens its conversation if it is closed. `expected` is the provider
@@ -1040,6 +1047,14 @@ impl Agents {
             return Err(AgentError::UnknownAgent(id.into()));
         }
         Ok(live)
+    }
+
+    /// Like [`Agents::find`], for the requests that Paseo refuses in other words.
+    async fn known(&self, id: &str) -> Result<Arc<Live>, AgentError> {
+        self.find(id).await.map_err(|_| match is_full_id(id) {
+            true => AgentError::UnknownAgent(id.into()),
+            false => AgentError::NoAgentId,
+        })
     }
 
     async fn find(&self, id: &str) -> Result<Arc<Live>, AgentError> {

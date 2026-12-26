@@ -18,7 +18,7 @@ use crate::screens::Screens;
 
 /// How long the user can take it back with the button.
 const UNDO: Duration = Duration::from_secs(6);
-const DIVERGED: &str =
+pub(crate) const DIVERGED: &str =
     "Reloaded agent, but the provider's history doesn't match this chat, so it wasn't synced";
 
 /// The tabs that closed together, while the message about it can be there.

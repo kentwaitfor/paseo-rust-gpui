@@ -5,6 +5,7 @@
 
 mod adding;
 mod answers;
+mod archived;
 mod archiving;
 mod attach;
 mod attention;
@@ -16,11 +17,17 @@ mod create;
 mod daemon;
 mod files;
 mod fork;
+mod importing;
+mod labels;
 mod last;
+mod live_choices;
+mod managing;
 pub mod names;
+mod near;
 mod new_agent;
 mod new_workspace;
 mod offers;
+mod profile_sheet;
 mod profiles;
 mod provider_subagent;
 mod reading;
@@ -28,7 +35,10 @@ mod references;
 mod removing;
 mod rewind;
 mod screens;
+mod selecting;
 mod sending;
+mod sidebar_order;
+mod sidebar_view;
 mod subagents;
 mod syncing;
 mod terminal;
@@ -44,6 +54,8 @@ pub use changing::ChangesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
+pub use importing::{Imported, ImportsSessions};
+pub use labels::LabelsWorkspaces;
 pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_attachments_view::Fetched;

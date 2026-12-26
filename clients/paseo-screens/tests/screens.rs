@@ -1,7 +1,7 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::poll_fn;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -23,13 +23,13 @@ use paseo_client::directory::{
 use paseo_client::files::folders::Found;
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
-use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
 use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
 use paseo_client::upload::{File, LARGEST_FILE};
+use paseo_composer::profiles::roster::Change;
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
@@ -57,8 +57,14 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/archived.rs"]
+mod archived;
 #[path = "screens/archiving.rs"]
 mod archiving;
+#[path = "screens/arranging.rs"]
+mod arranging;
+#[path = "screens/attention.rs"]
+mod attention;
 #[path = "screens/background_work.rs"]
 mod background_work;
 #[path = "screens/changing.rs"]
@@ -71,10 +77,14 @@ mod content_width;
 mod find;
 #[path = "screens/forks.rs"]
 mod forks;
+#[path = "screens/importing.rs"]
+mod importing;
 #[path = "screens/issues.rs"]
 mod issues;
 #[path = "screens/kept_pictures.rs"]
 mod kept_pictures;
+#[path = "screens/labels.rs"]
+mod labels;
 #[path = "screens/large_box.rs"]
 mod large_box;
 #[path = "screens/new_agent_box.rs"]
@@ -83,6 +93,8 @@ mod new_agent_box;
 mod new_agents;
 #[path = "screens/new_workspace.rs"]
 mod new_workspace;
+#[path = "screens/new_workspace_scenarios.rs"]
+mod new_workspace_scenarios;
 #[path = "screens/outline.rs"]
 mod outline;
 #[path = "screens/own_commands.rs"]
@@ -97,6 +109,8 @@ mod reading;
 mod removing;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/selecting.rs"]
+mod selecting;
 #[path = "screens/senders.rs"]
 mod senders;
 #[path = "screens/sending.rs"]
@@ -146,6 +160,8 @@ struct Asked {
     /// How the next archives end. All others are done.
     archives: RefCell<VecDeque<paseo_client::workspaces::Archived>>,
     removals: RefCell<VecDeque<paseo_client::workspaces::Removed>>,
+    /// The workspaces that can't be archived.
+    failures: RefCell<BTreeSet<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It refuses to archive agents or to make them active again, for this reason.
@@ -179,6 +195,7 @@ impl Default for Asked {
             losses: RefCell::default(),
             archives: RefCell::default(),
             removals: RefCell::default(),
+            failures: RefCell::default(),
             is_slow: Cell::default(),
             refuses: RefCell::default(),
             started: Rc::default(),
@@ -303,8 +320,9 @@ impl Daemon for Asked {
         self.note(format!("retry {agent}"));
     }
 
-    fn clear_attention(&self, agent: &str) {
+    fn clear_attention(&self, agent: &str) -> Answer<()> {
         self.note(format!("seen {agent}"));
+        self.answer(())
     }
 
     fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
@@ -678,14 +696,19 @@ impl Daemon for Asked {
         "new".into()
     }
 
-    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
-        self.note(format!("add profile {}", profile.id));
-        self.profile.replace(Some(profile));
-        self.answer(true)
-    }
-
-    fn remove_profile(&self, id: &str) -> Answer<bool> {
-        self.note(format!("remove profile {id}"));
+    fn change_profiles(&self, change: Change) -> Answer<bool> {
+        match change {
+            Change::Add(profile) => {
+                self.note(format!("add profile {}", profile.id));
+                self.profile.replace(Some(profile));
+            }
+            Change::Replace(profile) => {
+                self.note(format!("replace profile {}", profile.id));
+                self.profile.replace(Some(profile));
+            }
+            Change::Remove(id) => self.note(format!("remove profile {id}")),
+            other => self.note(format!("{other:?}")),
+        }
         self.answer(true)
     }
 }
@@ -744,7 +767,11 @@ impl App {
     }
 
     fn tell_while(&mut self, agents: Vec<Agent>, is_connected: bool) {
-        self.follow(Told {
+        self.follow(Self::told(agents, is_connected));
+    }
+
+    fn told(agents: Vec<Agent>, is_connected: bool) -> Told {
+        Told {
             host: Some("host".into()),
             is_connected,
             has_times: true,
@@ -756,6 +783,11 @@ impl App {
             has_queue: true,
             detaches: true,
             shows_subagents: true,
+            sessions: paseo_workspaces::importing::Abilities {
+                lists: true,
+                searches: true,
+                fills_workspaces: true,
+            },
             projects: paseo_workspaces::adding::Abilities {
                 adds: true,
                 browses: false,
@@ -767,7 +799,7 @@ impl App {
             keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
-        });
+        }
     }
 
     fn follow(&mut self, told: Told) {
@@ -890,6 +922,14 @@ fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
 }
 
 fn directory(agents: Vec<Agent>) -> Shown {
+    directory_with(agents, &["one", "two"])
+}
+
+fn directory_with(agents: Vec<Agent>, ids: &[&str]) -> Shown {
+    directory_in("/", agents, ids)
+}
+
+fn directory_in(folder: &str, agents: Vec<Agent>, ids: &[&str]) -> Shown {
     let project = |id: &str| {
         from(json!({
             "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
@@ -899,7 +939,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
     let workspace = |id: &str| {
         from(json!({
             "id": id, "projectId": "repo", "projectDisplayName": "repo",
-            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": folder,
             "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
             "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
             "archivingAt": null, "scripts": [], "createdAt": TIME,
@@ -908,7 +948,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
     Shown {
         archiving: Arc::default(),
         agents: agents.into_iter().collect::<Agents>(),
-        workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
+        workspaces: Workspaces::new([project("repo")], ids.iter().map(|id| workspace(id))),
         agents_progress: Progress::Ready,
         workspaces_progress: Progress::Ready,
         ..Shown::default()
@@ -1838,3 +1878,8 @@ fn a_box_that_sends_takes_no_files() {
     app.driver.drop_files(OVER_THE_CHAT);
     assert!(app.asked.take().is_empty());
 }
+
+#[path = "screens/sidebar.rs"]
+mod sidebar;
+#[path = "screens/sidebar_order.rs"]
+mod sidebar_order;

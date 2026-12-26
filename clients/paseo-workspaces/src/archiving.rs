@@ -1,6 +1,15 @@
 //! What would be lost with a workspace.
 
+use std::cmp::Reverse;
+
 use paseo_protocol::{WorkspaceArchiveWarning, WorkspaceArchiveWarningParamsValue as Value};
+
+/// One of several workspaces that the user archives together, and what would be lost with it.
+#[derive(Debug, Clone, Copy)]
+pub struct ToArchive<'a> {
+    pub name: &'a str,
+    pub warnings: &'a [WorkspaceArchiveWarning],
+}
 
 /// The title and the text of the question before a workspace is archived. `None` if nothing would
 /// be lost.
@@ -10,6 +19,35 @@ pub fn question_before_archiving(
 ) -> Option<(String, String)> {
     let losses: Vec<_> = warnings.iter().map(describe_loss).collect();
     (!losses.is_empty()).then(|| (format!("Archive \"{name}\"?"), losses.join("\n")))
+}
+
+/// The same for all of these at once. It names only those with something to lose.
+pub fn question_before_archiving_some(all: &[ToArchive<'_>]) -> Option<(String, String)> {
+    if let [own] = all {
+        return question_before_archiving(own.name, own.warnings);
+    }
+    let losers = all.iter().filter(|own| !own.warnings.is_empty());
+    let lines = losers.map(|own| {
+        let losses: Vec<_> = own.warnings.iter().map(describe_loss).collect();
+        format!("{}: {}", own.name, losses.join(", "))
+    });
+    let lines: Vec<_> = lines.collect();
+    (!lines.is_empty()).then(|| {
+        (
+            format!("Archive {} workspaces?", all.len()),
+            lines.join("\n"),
+        )
+    })
+}
+
+/// Puts those first whose folder is deeper, because a folder is only deleted once no workspace is
+/// left inside it. The others keep their order.
+pub fn deeper_first<T>(all: &mut [T], folder: impl Fn(&T) -> &str) {
+    let depth = |own: &T| {
+        let parts = folder(own).split(['/', '\\']);
+        parts.filter(|part| !part.is_empty()).count()
+    };
+    all.sort_by_key(|own| Reverse(depth(own)));
 }
 
 /// In the app's own words if it knows the warning, and otherwise in those of the daemon.
@@ -117,5 +155,44 @@ mod tests {
         let warnings: Vec<_> = serde_json::from_value(warnings).unwrap();
         let asked = question_before_archiving("one", &warnings);
         assert_eq!(asked, Some(("Archive \"one\"?".into(), "a\nb".into())));
+    }
+    #[test]
+    fn several_are_asked_about_at_once() {
+        let warnings: Vec<_> =
+            serde_json::from_value(json!([{ "message": "a" }, { "message": "b" }])).unwrap();
+        let own = |name, warnings| ToArchive { name, warnings };
+        let asked = question_before_archiving_some(&[
+            own("one", &warnings),
+            own("two", &[]),
+            own("three", &warnings[1..]),
+        ]);
+        let text = "one: a, b\nthree: b";
+        assert_eq!(asked, Some(("Archive 3 workspaces?".into(), text.into())));
+        assert_eq!(
+            question_before_archiving_some(&[own("one", &warnings)]),
+            Some(("Archive \"one\"?".into(), "a\nb".into()))
+        );
+        let nothing = [own("one", &[]), own("two", &[])];
+        assert_eq!(question_before_archiving_some(&nothing), None);
+    }
+
+    #[test]
+    fn what_is_inside_goes_first() {
+        let mut all = [
+            "/src/a",
+            "/src//b/",
+            "/src/a/x/y",
+            "C:\\src\\b\\c",
+            "/src/a/x",
+        ];
+        deeper_first(&mut all, |folder| folder);
+        let sorted = [
+            "/src/a/x/y",
+            "C:\\src\\b\\c",
+            "/src/a/x",
+            "/src/a",
+            "/src//b/",
+        ];
+        assert_eq!(all, sorted);
     }
 }

@@ -7,6 +7,7 @@ pub mod naming;
 mod older;
 mod remote;
 pub mod setup;
+mod taking;
 pub mod watching;
 mod worktrees;
 
@@ -20,6 +21,7 @@ use crate::git::Source;
 
 pub use older::Resident;
 pub use remote::project_key;
+pub use taking::Taken;
 pub use worktrees::NewWorktree;
 
 /// What Git says about a folder.
@@ -321,14 +323,16 @@ impl Workspaces {
     /// The active workspaces of a project, those in the deepest folders first. So nothing is put
     /// away before what is inside it.
     pub fn of_project(&self, id: &str) -> Vec<&Workspace> {
-        let mut found: Vec<_> = self
-            .workspaces
-            .iter()
-            .filter(|one| one.project_id.as_deref() == Some(id) && self.is_active(one))
-            .collect();
+        let mut found = self.listed_of_project(id);
         let depth = |one: &Workspace| one.cwd.split('/').filter(|part| !part.is_empty()).count();
         found.sort_by_key(|one| std::cmp::Reverse((depth(one), one.cwd.len())));
         found
+    }
+
+    /// The active workspaces of a project in their usual order.
+    pub fn listed_of_project(&self, id: &str) -> Vec<&Workspace> {
+        let here = |one: &&Workspace| one.project_id.as_deref() == Some(id) && self.is_active(one);
+        self.workspaces.iter().filter(here).collect()
     }
 
     /// Puts a workspace away. `head` is what its worktree was at: the full name of a branch, or a commit.

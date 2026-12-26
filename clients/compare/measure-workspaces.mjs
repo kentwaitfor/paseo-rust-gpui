@@ -96,6 +96,9 @@ const looks = [
   { name: "card-at-the-end", size: { width: 1200, height: 460 }, press: ["sidebar-pinned-section-header"], hover: "sidebar-workspace-row-srv_parity:w11" },
   { name: "nothing", size: WIDE, isEmpty: true },
   { name: "nothing-phone", size: PHONE, isEmpty: true },
+  // A finger is the main way to point there.
+  { name: "projects-tablet", size: WIDE, isTouch: true },
+  { name: "states-tablet", size: WIDE, isTouch: true, grouping: "status" },
 ];
 
 // Before the daemon, which would run on if there is no browser.
@@ -129,9 +132,9 @@ try {
   await rm(home, { recursive: true, force: true });
 }
 
-async function measure({ name, size, press = [], grouping = "project", isEmpty = false, hover }) {
+async function measure({ name, size, press = [], grouping = "project", isEmpty = false, isTouch = false, hover }) {
   const { host } = new URL(daemon.url);
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, colorScheme: "dark" });
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, colorScheme: "dark", hasTouch: isTouch });
   const page = await context.newPage();
   await page.clock.setFixedTime(NOW);
   await page.addInitScript((grouping) => {
@@ -175,7 +178,7 @@ async function measure({ name, size, press = [], grouping = "project", isEmpty =
     return Object.fromEntries(all.filter(isAlone));
   });
   await context.close();
-  return { name, size: [size.width, size.height], press, hover, grouping, isEmpty, places };
+  return { name, size: [size.width, size.height], press, hover, grouping, isEmpty, ...(isTouch && { isTouch }), places };
 }
 
 function madeUp(text) {

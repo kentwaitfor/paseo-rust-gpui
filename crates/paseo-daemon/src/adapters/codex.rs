@@ -503,6 +503,7 @@ impl Codex {
             usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
             model: Some(model),
             thinking: effort,
+            metadata_in_full: true,
             ..Session::default()
         };
         // Codex writes a conversation down with its first turn, so before that there is nothing
@@ -1250,6 +1251,10 @@ impl Handle for Talk {
             self.look_back().await?;
             Ok(lock(&self.conversation).messages().names())
         })
+    }
+
+    fn can_stop_work(&self) -> bool {
+        true
     }
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

@@ -39,6 +39,15 @@ fn date(time: Time, now: &Zoned) -> String {
     time.strftime("%b %-d").to_string()
 }
 
+/// What [`ago`] says, for a place with more room. Dates stay as they are.
+pub(crate) fn in_words(ago: String) -> String {
+    match &*ago {
+        "now" => "just now".into(),
+        _ if ago.starts_with(|first: char| first.is_ascii_digit()) => format!("{ago} ago"),
+        _ => ago,
+    }
+}
+
 pub(crate) fn until(time: Time, now: &Zoned) -> Duration {
     let rest = time.0 - now.timestamp().as_millisecond();
     Duration::from_millis(rest.try_into().unwrap_or(0))

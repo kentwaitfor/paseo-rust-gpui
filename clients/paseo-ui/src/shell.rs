@@ -154,6 +154,7 @@ pub struct Shell {
     menus: Menus,
     /// The screen needs the place of the header.
     is_header_hidden: bool,
+    is_display_open: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -197,7 +198,11 @@ pub enum Asked {
     ArchiveWorkspace,
     /// The last one, as long as that is offered.
     UndoArchive,
+    /// Of the list of workspaces, on a phone.
+    DisplayPreferences,
     OpenSettings,
+    /// The page about them in the settings.
+    AgentProfiles,
     /// By the key, which also leaves them.
     ToggleSettings,
     /// The report about the app.
@@ -268,6 +273,7 @@ impl Shell {
             has_usage: true,
             menus: Menus::default(),
             is_header_hidden: false,
+            is_display_open: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -407,6 +413,15 @@ impl Shell {
         }
     }
 
+    /// Tells whether the menu that [`Asked::DisplayPreferences`] asks for is open, which its button shows
+    /// on a phone.
+    pub fn show_display_open(&mut self, is_open: bool, cx: &mut Context<Self>) {
+        if self.is_display_open != is_open {
+            self.is_display_open = is_open;
+            cx.notify();
+        }
+    }
+
     pub const fn has_front(&self) -> bool {
         self.front.is_some()
     }
@@ -431,6 +446,10 @@ impl Shell {
             buttons_below,
             buttons_beside,
         }
+    }
+
+    pub const fn is_display_open(&self) -> bool {
+        self.is_display_open
     }
 
     /// Shows something over everything else, until the user or `filling` itself is done with it.
@@ -516,7 +535,7 @@ impl Shell {
         }
     }
 
-    fn is_sidebar_open(&self, window: &Window) -> bool {
+    pub fn is_sidebar_open(&self, window: &Window) -> bool {
         if viewport(window).is_compact() {
             self.intent.overlay == Overlay::Sidebar
         } else {
@@ -850,6 +869,13 @@ impl Shell {
         }
     }
 
+    fn press_display(shell: WeakEntity<Self>) -> Press {
+        Box::new(move |_, _, cx| {
+            // Without the shell nobody could hear it.
+            let _ = shell.update(cx, |_, cx| cx.emit(Asked::DisplayPreferences));
+        })
+    }
+
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let content = sidebar::wide(
             layout,
@@ -1007,7 +1033,15 @@ impl Shell {
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
-                    sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
+                    sidebar::top_of_list(
+                        layout,
+                        self.has_usage,
+                        !self.intent.touch,
+                        close,
+                        Self::press_display(cx.weak_entity()),
+                        self.is_display_open,
+                        theme,
+                    )
                 },
                 Self::sidebar_presses(cx),
                 cx,
@@ -1183,19 +1217,21 @@ struct TopOfList {
 impl Render for TopOfList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell = self.shell.upgrade();
-        let known = shell.map(|shell| {
-            let shell = shell.read(cx);
-            (shell.intent.clone(), shell.has_usage)
-        });
+        let shell = shell.as_ref().map(|shell| shell.read(cx));
+        let is_display_open = shell.is_some_and(|shell| shell.is_display_open);
+        let known = shell.map(|shell| (shell.intent.clone(), shell.has_usage));
         let (intent, has_usage) = known.unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
+            let display = Shell::press_display(self.shell.clone());
             top.child(sidebar::top_of_list(
                 &layout,
                 has_usage,
                 !intent.touch,
                 close,
+                display,
+                is_display_open,
                 cx.theme(),
             ))
         })

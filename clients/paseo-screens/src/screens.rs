@@ -19,7 +19,7 @@ use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
-use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
+use paseo_protocol::CreationSnapshotWorkspace;
 use paseo_terminal::session::Place;
 use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
@@ -29,26 +29,34 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::Notice;
+use paseo_workspaces::Shown;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
     Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
     WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
-    HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
+    Display, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
 };
 
 use crate::adding::Projects;
+use crate::archived::Failures;
 use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
+use crate::importing::Sessions;
+use crate::labels::Labels;
+use crate::managing;
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
 use crate::reading::Reading;
 use crate::removing::Removals;
+use crate::selecting::Selecting;
 use crate::sending::Sending;
+use crate::sidebar_order;
+use crate::sidebar_view;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
@@ -58,10 +66,12 @@ use crate::{last, names, waiting};
 
 pub(crate) type Clock = Rc<dyn Fn(&App) -> Zoned>;
 
-/// What the daemon works on, by the ids. The list tells it.
+/// What the list tells besides the workspaces of the daemon: what it works on, by the ids, and which
+/// labels there are.
 pub(crate) struct Going {
     archiving: BTreeSet<String>,
     removing: BTreeSet<String>,
+    labels: paseo_workspaces::Catalog,
 }
 
 /// It draws what is below the header of the open workspace.
@@ -75,6 +85,10 @@ pub struct Screens {
     pub(crate) loaded: chats::Shown,
     activities: Activities,
     arrangement: Arrangement,
+    /// What rows show.
+    shown: Shown,
+    /// What is kept with the arrangement.
+    arranged: sidebar_view::Rest,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
     /// The one that was open last, also after that.
@@ -122,24 +136,29 @@ pub struct Screens {
     pub(crate) closed: ClosedTabs,
     /// What the button of the last message about archived agents brings back.
     pub(crate) undo: Option<Undo>,
+    pub(crate) failures: Failures,
     pub(crate) attention: Attention,
     pub(crate) projects: Projects,
+    pub(crate) sessions: Sessions,
     /// The daemon was asked to pin these, or not to.
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
     pub(crate) removals: Removals,
+    pub(crate) workspace_labels: Labels,
+    pub(crate) managing: managing::Open,
+    pub(crate) selecting: Option<Selecting>,
     pub(crate) window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
     /// What the daemon knows of this.
-    viewed: Option<String>,
+    pub(crate) viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 11],
 }
 
 impl Screens {
@@ -158,6 +177,8 @@ impl Screens {
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let layouts = Layouts::read(storage(cx).read(Layouts::NAME).as_deref());
+        let (mut arrangement, arranged) = sidebar_view::read(&*storage(cx));
+        arrangement.order = sidebar_order::read(&*storage(cx));
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
@@ -177,6 +198,7 @@ impl Screens {
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
+                    cx.observe(&list, Self::follow_display),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
@@ -209,7 +231,9 @@ impl Screens {
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),
-                arrangement: Arrangement::default(),
+                arrangement,
+                shown: Shown::default(),
+                arranged,
                 selected: None,
                 last: None,
                 open_project: None,
@@ -237,11 +261,16 @@ impl Screens {
                 profiles: Profiles::default(),
                 closed: ClosedTabs::default(),
                 undo: None,
+                failures: Failures::new(),
                 attention: Attention::default(),
                 projects: Projects::default(),
+                sessions: Sessions::default(),
                 pinning: BTreeSet::new(),
                 archives: Archives::default(),
                 removals: Removals::new(),
+                workspace_labels: Labels::default(),
+                managing: managing::Open::default(),
+                selecting: None,
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -281,9 +310,15 @@ impl Screens {
                 ..std::mem::take(&mut self.told)
             }
         };
+        if let Some(editor) = self.profiles.editor.as_ref()
+            && !self.told.is_connected
+        {
+            editor.form.update(cx, |form, _| form.disconnected());
+        }
         let workspaces = &self.told.directory.workspaces;
         let awaited = self.awaited.take();
         self.awaited = awaited.filter(|key| workspaces.get(&key.id).is_none());
+        self.follow_import(window, cx);
         if self.is_gone() || self.needs_page() {
             self.replace_workspace(window, cx);
         } else {
@@ -302,7 +337,7 @@ impl Screens {
         self.loaded = chats;
         self.show_chats(window, cx);
         self.show_track(window, cx);
-        self.clear_attention(window);
+        self.clear_attention(window, cx);
         self.show_syncing(cx);
         cx.notify();
     }
@@ -349,6 +384,7 @@ impl Screens {
         Going {
             archiving: self.archives.slow(),
             removing: removing.map(|(home, _)| home.id.clone()).collect(),
+            labels: self.catalog(),
         }
     }
 
@@ -369,6 +405,7 @@ impl Screens {
             adds_workspaces: self.told.adds_workspaces,
             adds_loose_workspaces: self.told.adds_loose_workspaces,
             can: self.told.workspaces,
+            labels: &going.labels,
         }
     }
 
@@ -382,6 +419,7 @@ impl Screens {
         self.last = Some(key.clone());
         self.selected = Some(key);
         self.page = None;
+        self.attention.focus();
     }
 
     pub(crate) fn open_tabs(&mut self) -> Option<&mut Tabs> {
@@ -402,6 +440,7 @@ impl Screens {
 
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_arrival(cx);
         self.remember_project();
         self.show_page(window, cx);
         self.make_terminal(window, cx);
@@ -409,10 +448,22 @@ impl Screens {
         self.follow_agents();
         self.follow_terminals();
         self.keep_tabs(cx);
+        let order = self.arrangement.order.clone();
         let list = self.list();
-        let selected = self.selected.clone();
-        self.list
-            .update(cx, |view, cx| view.show(list, selected, cx));
+        if self.arrangement.order != order {
+            sidebar_order::write(&*storage(cx), &self.arrangement.order);
+        }
+        let (selected, labels) = (self.selected.clone(), self.catalog());
+        self.follow_selection(cx);
+        self.follow_managing(cx);
+        let display = Display::new(&self.arrangement, &self.shown);
+        let selection = self.selecting.as_ref().map(Selecting::selection);
+        self.list.update(cx, |view, cx| {
+            view.show_selection(selection, cx);
+            view.show_labels(&labels, cx);
+            view.show_display(display, cx);
+            view.show(list, selected, cx);
+        });
 
         let heading = self.selected.as_ref().filter(|_| self.is_here());
         let heading = heading.and_then(|key| self.told.directory.workspaces.get(&key.id));
@@ -425,7 +476,7 @@ impl Screens {
         self.show_track(window, cx);
         self.show_subagent(window, cx);
         self.tell_daemon();
-        self.clear_attention(window);
+        self.clear_attention(window, cx);
         self.show_syncing(cx);
         cx.notify();
     }
@@ -625,8 +676,13 @@ impl Screens {
     /// They forget what belongs to a chat that somebody sees.
     fn hide_others(&self, cx: &mut Context<Self>) {
         let shown = self.shown_agent();
-        let others = self.chats.iter();
-        for (_, chat) in others.filter(|(agent, _)| Some(*agent) != shown.as_ref()) {
+        let agents = self.chats.iter();
+        let agents = agents.filter(|(agent, _)| Some(*agent) != shown.as_ref());
+        let shown = self.shown_subagent();
+        let subagents = self.subagents.chats.iter();
+        let subagents = subagents.filter(|(key, _)| Some(*key) != shown.as_ref());
+        let subagents = subagents.map(|(_, chat)| chat);
+        for chat in agents.map(|(_, chat)| chat).chain(subagents) {
             chat.update(cx, ChatView::hide);
         }
     }
@@ -787,25 +843,6 @@ impl Screens {
         }
     }
 
-    fn clear_attention(&mut self, window: &Window) {
-        let seen = self.viewed.clone().filter(|_| window.is_window_active());
-        let agent = seen.as_deref().and_then(|id| self.agent(id));
-        let chat = seen.as_deref().and_then(|id| self.loaded.get(id));
-        let is_ready = agent.is_some()
-            && self.told.is_connected
-            && chat.is_some_and(|chat| chat.status == Status::Ready);
-        let is_wanted = agent.is_some_and(|agent| {
-            let reason = agent.said.attention_reason.as_ref();
-            let reason = reason.and_then(Option::as_ref);
-            let is_question = reason.is_some_and(|reason| *reason == Reason::Permission);
-            agent.said.requires_attention == Some(true) && !is_question
-        });
-        let clears = self.attention.follow(seen.as_deref(), is_ready, is_wanted);
-        if let Some(agent) = seen.filter(|_| clears) {
-            self.daemon.clear_attention(&agent);
-        }
-    }
-
     fn hear_list(
         &mut self,
         _: &Entity<ListView>,
@@ -814,22 +851,39 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::Open(key) => self.go_to(key.clone(), cx),
+            ListEvent::Open(key) => {
+                self.await_no_agent();
+                self.go_to(key.clone(), cx);
+            }
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::OpenFolder(folder) => Self::open_folder(folder, cx),
             ListEvent::AddProject => self.ask_for_project(window, cx),
+            ListEvent::Pick(key) => self.pick(key, None),
+            ListEvent::PickUpTo(key, visible) => self.pick(key, Some(visible)),
             ListEvent::Act(key, action) => self.act_on(key, *action, window, cx),
             ListEvent::RemoveProject(project, name) => {
                 self.remove_project(project, name, |_, _, _| {}, window, cx);
             }
+            ListEvent::Label(key, own) => self.label(key, own, window, cx),
             ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             ListEvent::NewWorkspace(project) => {
+                self.await_no_agent();
                 self.new_workspace_in(project.as_ref(), window, cx);
                 return;
             }
-            // These have no screens yet.
-            ListEvent::ImportSession | ListEvent::ClearFilters => return,
+            ListEvent::ImportSession => self.ask_for_session(None, window, cx),
+            ListEvent::Arrange(choice) => {
+                self.arrangement.apply(choice);
+                sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+            }
+            ListEvent::Reorder(new) => {
+                self.arrangement.reorder(new.clone());
+                sidebar_order::write(&*storage(cx), &self.arrangement.order);
+            }
+            ListEvent::Show(choice) => self.shown.apply(*choice),
+            ListEvent::ManageLabels => self.manage_labels(window, cx),
         }
         self.show(window, cx);
     }
@@ -844,10 +898,11 @@ impl Screens {
     ) {
         match event {
             TabsEvent::Select(tab) => {
-                self.attention.look_back();
+                self.await_no_agent();
                 if let Some(tabs) = self.open_tabs() {
                     tabs.select(tab);
                 }
+                self.attention.focus();
                 self.show(window, cx);
             }
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
@@ -864,7 +919,6 @@ impl Screens {
     /// Opens a workspace, and on a phone goes from the list to it.
     pub(crate) fn go_to(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
-        self.attention.look_back();
         self.open_workspace(key, cx);
         // Without the shell there is nothing left to show it in.
         let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
@@ -929,13 +983,18 @@ impl Screens {
                         .relative()
                         .flex_1()
                         .min_h_0()
+                        .capture_any_mouse_down(Self::hear_press(agent.clone(), cx))
                         .child(chat.clone())
                         .child(self.subagents.view.clone())
                         .child(self.notice.clone()),
                 )
                 .children(self.draw_not_updated(&agent, window, cx))
                 .children(self.draw_box(&agent, window, cx));
-            let own = self.boxes.of(&agent).cloned();
+            let own = self
+                .boxes
+                .of(&agent)
+                .filter(|_| self.has_box(&agent))
+                .cloned();
             return self.with_drops(&agent, own, whole, cx).into_any_element();
         }
         match self.loaded.get(&agent).map(|chat| &chat.status) {
@@ -970,16 +1029,7 @@ impl Render for Screens {
             .flex_col()
             .bg(cx.theme().colors.surface0)
             .children(self.page.is_none().then(|| self.row.clone()))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .capture_any_mouse_down(cx.listener(|screens, _, window, _| {
-                        screens.attention.look_back();
-                        screens.clear_attention(window);
-                    }))
-                    .child(self.body(window, cx)),
-            )
+            .child(div().flex_1().min_h_0().child(self.body(window, cx)))
             .child(self.lightbox.clone())
     }
 }

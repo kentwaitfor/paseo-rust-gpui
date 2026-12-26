@@ -1,0 +1,372 @@
+//! Rows that a mouse brings into another order.
+//!
+//! ```ignore
+//! let rows = reorder.update(cx, |reorder, _| reorder.order(&ids));
+//! let rows = rows.into_iter().map(|at| (ids[at].clone(), draw(at)));
+//! reorderable(&reorder, rows, window, cx)
+//! ```
+//!
+//! As in the original, the mouse takes a row anywhere once it has moved a little. The others make
+//! room, and the dropped order stays until the owner has it too, or another one.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, deferred, div, px,
+};
+use web_time::Instant;
+
+use crate::curve::ease;
+
+/// The mouse moves so far before it takes a row.
+const REACH: f32 = 6.;
+const SLIDE: Duration = Duration::from_millis(250);
+/// Of the row that the mouse has.
+const OPACITY: f32 = 0.9;
+
+/// The user dropped a row. All IDs in the new order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reordered(pub Vec<String>);
+
+/// From the top of a row to its bottom.
+type Span = (f32, f32);
+
+struct Held {
+    id: String,
+    /// Where it was and where the others were when the mouse went down.
+    at: usize,
+    ids: Vec<String>,
+    spans: Vec<Span>,
+    from: gpui::Point<Pixels>,
+    now: gpui::Point<Pixels>,
+    is_moving: bool,
+}
+
+impl Held {
+    fn distance(&self) -> f32 {
+        if self.is_moving {
+            f32::from(self.now.y - self.from.y)
+        } else {
+            0.
+        }
+    }
+
+    /// Whose place it would take.
+    fn over(&self) -> usize {
+        nearest(&self.spans, self.at, self.distance())
+    }
+}
+
+/// A row on its way to where it makes room.
+#[derive(Clone, Copy)]
+struct Slide {
+    from: f32,
+    to: f32,
+    since: Instant,
+}
+
+impl Slide {
+    fn at(self, now: Instant) -> f32 {
+        let part = now.duration_since(self.since).as_secs_f32() / SLIDE.as_secs_f32();
+        self.from + (self.to - self.from) * ease(part.min(1.))
+    }
+}
+
+struct Dropped {
+    order: Vec<String>,
+    /// What the owner had then.
+    replaces: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Reorder {
+    spans: HashMap<String, Span>,
+    held: Option<Held>,
+    slides: HashMap<String, Slide>,
+    dropped: Option<Dropped>,
+    ends_drag: bool,
+}
+
+impl EventEmitter<Reordered> for Reorder {}
+
+/// The row whose middle is nearest to that of the row `at` after it moved by `distance`.
+fn nearest(spans: &[Span], at: usize, distance: f32) -> usize {
+    let middle = |(top, bottom): Span| f32::midpoint(top, bottom);
+    let Some(own) = spans.get(at).copied().map(middle) else {
+        return at;
+    };
+    let far = |span: &Span| (middle(*span) - own - distance).abs();
+    let all = spans.iter().enumerate();
+    let nearest = all.min_by(|(_, one), (_, other)| far(one).total_cmp(&far(other)));
+    nearest.map_or(at, |(nearest, _)| nearest)
+}
+
+/// How far row `index` goes to make room when row `at`, which is so high, would take the place of
+/// row `over`.
+fn room(index: usize, at: usize, over: usize, height: f32) -> f32 {
+    if at < index && index <= over {
+        -height
+    } else if over <= index && index < at {
+        height
+    } else {
+        0.
+    }
+}
+
+impl Reorder {
+    /// In which order to draw the rows with these IDs, as their numbers.
+    pub fn order(&mut self, ids: &[String]) -> Vec<usize> {
+        let own = || (0..ids.len()).collect();
+        let Some(dropped) = &self.dropped else {
+            return own();
+        };
+        if dropped.replaces != ids {
+            // The owner has another order since.
+            self.dropped = None;
+            return own();
+        }
+        let place = |id| ids.iter().position(|own| own == id);
+        dropped.order.iter().filter_map(place).collect()
+    }
+
+    pub fn is_dragged(&self, id: &str) -> bool {
+        let held = self.held.as_ref();
+        held.is_some_and(|held| held.is_moving && held.id == id)
+    }
+
+    /// Whether a click is only the end of a drag.
+    pub fn ends_drag(&self) -> bool {
+        self.ends_drag
+    }
+
+    fn press(&mut self, id: &str, ids: &[String], place: gpui::Point<Pixels>) {
+        let at = ids.iter().position(|own| own == id);
+        let spans = ids.iter().map(|id| self.spans.get(id).copied());
+        self.held = at.zip(spans.collect()).map(|(at, spans)| Held {
+            id: id.into(),
+            at,
+            ids: ids.into(),
+            spans,
+            from: place,
+            now: place,
+            is_moving: false,
+        });
+    }
+
+    fn drag(&mut self, to: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        held.now = to;
+        let way = to - held.from;
+        held.is_moving |= f32::from(way.x).hypot(way.y.into()) > REACH;
+        if held.is_moving {
+            cx.notify();
+        }
+    }
+
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.held = None;
+        self.slides.clear();
+        cx.notify();
+    }
+
+    fn drop_row(&mut self, cx: &mut Context<Self>) {
+        let Some(held) = self.held.take() else {
+            return;
+        };
+        self.slides.clear();
+        if !held.is_moving {
+            return;
+        }
+        self.ends_drag = true;
+        let own = cx.entity();
+        cx.defer(move |cx| own.update(cx, |own, _| own.ends_drag = false));
+        let over = held.over();
+        if over != held.at {
+            let mut order = held.ids.clone();
+            let id = order.remove(held.at);
+            order.insert(over, id);
+            // What the owner has may be another order than the one to see.
+            let replaces = match self.dropped.take() {
+                Some(before) => before.replaces,
+                None => held.ids,
+            };
+            self.dropped = Some(Dropped {
+                order: order.clone(),
+                replaces,
+            });
+            cx.emit(Reordered(order));
+        }
+        cx.notify();
+    }
+
+    /// How far down the row is from its place, and whether it still moves by itself.
+    fn shift(&mut self, id: &str, now: Instant) -> (f32, bool) {
+        let Some(held) = self.held.as_ref().filter(|held| held.is_moving) else {
+            return (0., false);
+        };
+        if held.id == id {
+            return (held.distance(), false);
+        }
+        let Some(index) = held.ids.iter().position(|own| own == id) else {
+            return (0., false);
+        };
+        let (top, bottom) = held.spans[held.at];
+        let to = room(index, held.at, held.over(), bottom - top);
+        let slide = self.slides.get(id).copied();
+        let slide = match slide {
+            Some(slide) if slide.to == to => slide,
+            None if to == 0. => return (0., false),
+            before => Slide {
+                from: before.map_or(0., |before| before.at(now)),
+                to,
+                since: now,
+            },
+        };
+        self.slides.insert(id.into(), slide);
+        (slide.at(now), now < slide.since + SLIDE)
+    }
+}
+
+/// Draws the rows with their IDs, one below the other.
+pub fn reorderable(
+    state: &Entity<Reorder>,
+    rows: impl IntoIterator<Item = (String, AnyElement)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let rows: Vec<_> = rows.into_iter().collect();
+    let ids: Vec<_> = rows.iter().map(|(id, _)| id.clone()).collect();
+    let now = cx.background_executor().now();
+    let mut is_sliding = false;
+    let drawn: Vec<_> = rows
+        .into_iter()
+        .map(|(id, content)| {
+            let (shift, slides) = state.update(cx, |state, _| state.shift(&id, now));
+            is_sliding |= slides;
+            let is_dragged = state.read(cx).is_dragged(&id);
+            let (measured, pressed) = (state.clone(), state.clone());
+            let (own, ids) = (id.clone(), ids.clone());
+            let row = div()
+                .relative()
+                .top(px(shift))
+                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+                    pressed.update(cx, |state, _| state.press(&id, &ids, event.position));
+                })
+                .child(measure(measured, own))
+                .child(content);
+            if is_dragged {
+                // Over the others, also over those below it.
+                let row = row.opacity(OPACITY);
+                div().child(deferred(row)).into_any_element()
+            } else {
+                row.into_any_element()
+            }
+        })
+        .collect();
+    if is_sliding {
+        window.request_animation_frame();
+    }
+    div().relative().children(drawn).child(follow(state))
+}
+
+/// Learns where a row is while nothing moves.
+fn measure(state: Entity<Reorder>, id: String) -> impl IntoElement {
+    canvas(
+        move |bounds: Bounds<Pixels>, _, cx| {
+            state.update(cx, |state, _| {
+                if state.held.is_none() {
+                    let span = (bounds.top().into(), bounds.bottom().into());
+                    state.spans.insert(id, span);
+                }
+            });
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
+/// Follows the mouse wherever it goes while it has a row.
+fn follow(state: &Entity<Reorder>) -> impl IntoElement + use<> {
+    let state = state.clone();
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let (moved, released, cancelled) = (state.clone(), state.clone(), state.clone());
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() && moved.read(cx).held.is_some() {
+                    moved.update(cx, |state, cx| {
+                        if event.dragging() {
+                            state.drag(event.position, cx);
+                        } else {
+                            // It was released where nobody could hear it.
+                            state.cancel(cx);
+                        }
+                    });
+                }
+            });
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                if phase.capture() && released.read(cx).held.is_some() {
+                    released.update(cx, Reorder::drop_row);
+                }
+            });
+            window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
+                let is_moving = |held: &Held| held.is_moving;
+                if phase.capture()
+                    && event.keystroke.key == "escape"
+                    && cancelled.read(cx).held.as_ref().is_some_and(is_moving)
+                {
+                    cx.stop_propagation();
+                    cancelled.update(cx, Reorder::cancel);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPANS: [Span; 4] = [(0., 50.), (50., 130.), (130., 180.), (180., 230.)];
+
+    #[test]
+    fn a_row_takes_the_place_with_the_nearest_middle() {
+        assert_eq!(nearest(&SPANS, 0, 0.), 0);
+        assert_eq!(nearest(&SPANS, 0, 30.), 0);
+        assert_eq!(nearest(&SPANS, 0, 40.), 1);
+        assert_eq!(nearest(&SPANS, 0, 1000.), 3);
+        assert_eq!(nearest(&SPANS, 3, -120.), 1);
+        assert_eq!(nearest(&SPANS, 9, 10.), 9);
+    }
+
+    #[test]
+    fn the_rows_between_make_room() {
+        let down: Vec<_> = (0..4).map(|index| room(index, 0, 2, 50.)).collect();
+        assert_eq!(down, [0., -50., -50., 0.]);
+        let up: Vec<_> = (0..4).map(|index| room(index, 3, 1, 50.)).collect();
+        assert_eq!(up, [0., 50., 50., 0.]);
+    }
+
+    #[test]
+    fn the_dropped_order_stays_until_the_owner_has_another_one() {
+        let ids = |ids: &str| ids.chars().map(String::from).collect::<Vec<_>>();
+        let mut own = Reorder {
+            dropped: Some(Dropped {
+                order: ids("bca"),
+                replaces: ids("abc"),
+            }),
+            ..Reorder::default()
+        };
+        assert_eq!(own.order(&ids("abc")), [1, 2, 0]);
+        assert_eq!(own.order(&ids("bca")), [0, 1, 2]);
+        assert_eq!(own.order(&ids("abc")), [0, 1, 2]);
+    }
+}

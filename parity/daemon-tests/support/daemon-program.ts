@@ -33,6 +33,11 @@ export function daemonUnderTest(): DaemonProgram {
   return { name: path.basename(program), command: program, args: [], cwd: path.dirname(program) };
 }
 
+function withOpenFiles(program: DaemonProgram, limit: number): DaemonProgram {
+  const script = 'ulimit -Sn "$0" && exec "$@"';
+  return { ...program, command: "/bin/sh", args: ["-c", script, String(limit), program.command, ...program.args] };
+}
+
 export interface TestDaemonOptions {
   /** Start the original, whatever the daemon under test is. */
   original?: boolean;
@@ -71,6 +76,8 @@ export interface TestDaemonOptions {
   env?: Record<string, string | undefined>;
   /** More options for the daemon's command line. */
   args?: string[];
+  /** How many files it may have open at first. */
+  openFiles?: number;
 }
 
 export interface GitCall {
@@ -133,7 +140,8 @@ export class TestDaemon {
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
       }
       const program = options.original ? originalDaemon() : daemonUnderTest();
-      const daemon = await Daemon.start({ ...program, args: [...program.args, ...(options.args ?? [])] }, {
+      program.args = [...program.args, ...(options.args ?? [])];
+      const daemon = await Daemon.start(options.openFiles ? withOpenFiles(program, options.openFiles) : program, {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
         everywhere: options.everywhere,

@@ -1,6 +1,9 @@
 //! Profiles are named sets of choices for an agent: a provider, and maybe a model, a mode, a level
 //! of thinking and options. The daemon keeps them for all who use it.
 
+mod form;
+pub mod roster;
+
 use std::collections::BTreeSet;
 
 use paseo_client::daemon_config::unchanged;
@@ -11,9 +14,11 @@ use paseo_protocol::{
 };
 use serde_json::Value;
 
-use crate::controls::models::{selectable, usual};
+use crate::controls::models::{Model, selectable, usual};
 use crate::controls::{mode_label, thinking_label};
 use crate::switching::{Staged, find, usual_mode};
+
+pub use form::{Choice as FormChoice, Field, Form, Row, RowValue};
 
 /// A profile that the user can pick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,7 +133,10 @@ impl Profile {
             provider: kept.provider.clone(),
             model: text(kept.model.as_ref()).unwrap_or_default().into(),
             name: kept.name.clone(),
-            summary: summary(kept, find(providers, &kept.provider)),
+            summary: Details::of(kept, providers)
+                .all()
+                .collect::<Vec<_>>()
+                .join(" · "),
             look: Look {
                 glyph: Glyph::of(kept.icon.as_deref()),
                 hue: Hue::of(kept.color.as_deref()),
@@ -153,32 +161,70 @@ impl Profile {
     }
 }
 
-/// What is not known any more shows as its ID.
-fn summary(kept: &AgentProfile, provider: Option<&ProviderSnapshotEntry>) -> String {
-    let label = provider.and_then(|provider| provider.label.as_ref());
-    let mut parts = vec![label.unwrap_or(&kept.provider).clone()];
-    if let Some(id) = text(kept.model.as_ref()) {
-        let models = provider.and_then(|provider| provider.models.as_ref());
-        let model = models.into_iter().flatten().find(|model| model.id == id);
-        parts.push(model.map_or(id, |model| &model.label).into());
+const SYSTEM_PROMPT: &str = "System prompt";
+
+/// How many options a profile sets.
+fn features(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 feature".into()),
+        count => Some(format!("{count} features")),
     }
-    if let Some(id) = text(kept.mode_id.as_ref()) {
-        let modes = provider.and_then(|provider| provider.modes.as_ref());
-        let mode = modes.into_iter().flatten().find(|mode| mode.id == id);
-        parts.push(mode.map_or_else(|| id.into(), |mode| mode_label(&mode.id, Some(&mode.label))));
+}
+
+/// What is in a profile, for people. What is not known any more shows as its ID.
+struct Details {
+    provider: String,
+    model: Option<String>,
+    rest: Vec<String>,
+}
+
+impl Details {
+    fn of(kept: &AgentProfile, providers: Option<&[ProviderSnapshotEntry]>) -> Self {
+        let provider = find(providers, &kept.provider);
+        let label = provider.and_then(|provider| provider.label.as_ref());
+        let model = text(kept.model.as_ref()).map(|id| {
+            let models = provider.and_then(|provider| provider.models.as_ref());
+            let model = models.into_iter().flatten().find(|model| model.id == id);
+            model.map_or(id, |model| &model.label).into()
+        });
+        let mode = text(kept.mode_id.as_ref()).map(|id| {
+            let modes = provider.and_then(|provider| provider.modes.as_ref());
+            let mode = modes.into_iter().flatten().find(|mode| mode.id == id);
+            mode.map_or_else(|| id.into(), |mode| mode_label(&mode.id, Some(&mode.label)))
+        });
+        let thinking = text(kept.thinking_option_id.as_ref()).map(|id| thinking_label(id, None));
+        let options = kept.options.as_ref().map_or(0, |options| options.len());
+        let prompt = text(kept.system_prompt.as_ref()).map(|_| SYSTEM_PROMPT.into());
+        let rest = [mode, thinking, features(options), prompt];
+        Self {
+            provider: label.unwrap_or(&kept.provider).clone(),
+            model,
+            rest: rest.into_iter().flatten().collect(),
+        }
     }
-    if let Some(id) = text(kept.thinking_option_id.as_ref()) {
-        parts.push(thinking_label(id, None));
+
+    fn all(&self) -> impl Iterator<Item = &str> {
+        let first = [Some(&self.provider), self.model.as_ref()];
+        let all = first.into_iter().flatten().chain(&self.rest);
+        all.map(|text| &**text)
     }
-    match kept.options.as_ref().map_or(0, |options| options.len()) {
-        0 => {}
-        1 => parts.push("1 feature".into()),
-        count => parts.push(format!("{count} features")),
+
+    /// All but the model.
+    fn runtime(&self) -> String {
+        let all = [&*self.provider].into_iter();
+        let all = all.chain(self.rest.iter().map(|text| &**text));
+        all.collect::<Vec<_>>().join(" · ")
     }
-    if text(kept.system_prompt.as_ref()).is_some() {
-        parts.push("System prompt".into());
-    }
-    parts.join(" · ")
+}
+
+/// How much a model thinks if nobody says so.
+fn usual_level(model: &Model) -> Option<&str> {
+    let levels = model.thinking_options.as_deref().unwrap_or_default();
+    let usual = levels.iter().find(|level| level.is_default == Some(true));
+    let usual = usual.or(levels.first()).map(|level| &level.id);
+    let usual = model.default_thinking_option_id.as_ref().or(usual);
+    usual.map(|id| &**id)
 }
 
 fn options(kept: &AgentProfile) -> Vec<(String, Value)> {
@@ -243,12 +289,7 @@ impl Seed {
         let named = Some(self.model.trim()).filter(|model| !model.is_empty());
         let chosen = named.or(usual(&models).map(|model| &*model.id));
         let model = models.iter().find(|model| Some(&*model.id) == chosen);
-        let level = model.and_then(|model| {
-            let levels = model.thinking_options.as_deref().unwrap_or_default();
-            let usual = levels.iter().find(|level| level.is_default == Some(true));
-            let usual = usual.or(levels.first()).map(|level| &level.id);
-            model.default_thinking_option_id.as_ref().or(usual)
-        });
+        let level = model.and_then(|model| usual_level(model));
         let label = model.map(|model| &*model.label);
         let provider_label = provider.and_then(|provider| provider.label.as_deref());
         let names = [Some(self.name.trim()), label, chosen, provider_label];
@@ -261,7 +302,7 @@ impl Seed {
             provider: self.provider.clone(),
             model: chosen.map(Into::into),
             mode_id: provider.and_then(usual_mode).map(Into::into),
-            thinking_option_id: level.cloned(),
+            thinking_option_id: level.map(Into::into),
             feature_values: None,
             options: Some(Default::default()),
             system_prompt: None,

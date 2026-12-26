@@ -66,10 +66,10 @@ pub async fn answer(
             script_requests::stop(daemon, *request).await
         }
         Request::WorkspaceScriptTunnelOpenRequest(request) => {
-            script_requests::open_tunnel(*request)
+            script_requests::open_tunnel(daemon, *request).await
         }
         Request::WorkspaceScriptTunnelCloseRequest(request) => {
-            script_requests::close_tunnel(*request)
+            script_requests::close_tunnel(daemon, *request).await
         }
         Request::WorkspaceArchiveListRequest(request) => {
             archives::list(daemon, *request, outbox).await

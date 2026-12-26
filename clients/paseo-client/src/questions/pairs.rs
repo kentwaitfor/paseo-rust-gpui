@@ -120,6 +120,8 @@ pairs! {
         => WorkspaceArchiveInspectResponse(WorkspaceArchiveInspectResponse) = "workspace.archive.inspect.response",
     SendAgentMessageRequest(SendAgentMessageRequest) = "send_agent_message_request"
         => SendAgentMessageResponse(SendAgentMessageResponseMessage) = "send_agent_message_response" within 150,
+    ClearAgentAttention(ClearAgentAttentionMessage) = "clear_agent_attention"
+        => ClearAgentAttentionResponse(ClearAgentAttentionResponseMessage) = "clear_agent_attention_response",
     CancelAgentRequest(CancelAgentRequestMessage) = "cancel_agent_request"
         => CancelAgentResponse(CancelAgentResponseMessage) = "cancel_agent_response",
     AgentProviderSwitchRequest(AgentProviderSwitchRequest) = "agent.provider.switch.request"
@@ -374,6 +376,8 @@ pairs! {
         => WorkspaceCreateResponse(WorkspaceCreateResponse) = "workspace.create.response" as_long_as it_takes,
     AgentCreateRequest(AgentCreateRequest) = "agent.create.request"
         => AgentCreateResponse(AgentCreateResponse) = "agent.create.response" as_long_as it_takes,
+    ImportAgentRequest(ImportAgentRequestMessage) = "import_agent_request"
+        => Status(StatusMessage) = "status",
     // How agents were started before 0.8.
     CreateAgentRequest(CreateAgentRequestMessage) = "create_agent_request"
         => Status(StatusMessage) = "status" as_long_as it_takes,

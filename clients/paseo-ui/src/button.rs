@@ -6,11 +6,11 @@ use gpui::{
 };
 
 use crate::color::Color;
-use crate::control::{Control, Ring};
+use crate::control::{Control, PALE, Ring};
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
-use crate::loader::spinner_of;
+use crate::loader::{SpinnerSize, spinner, spinner_of};
 use crate::names::{Name, Named};
 use crate::shortcut::{Keyboard, Shortcut};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -67,7 +67,7 @@ pub fn icon_button(
     sizing: Sizing,
     theme: &Theme,
 ) -> Control {
-    let (size, glyph) = place.sizes(sizing);
+    let glyph = place.glyph(sizing);
     // Its two boxes fill more of the square than the other icons.
     let glyph = match (drawing, place) {
         (Icon::Server, Place::Footer) => glyph - px(1.),
@@ -81,13 +81,25 @@ pub fn icon_button(
             })
         },
     );
+    button_around((name, label), drawing, place, sizing, theme)
+}
+
+/// The same around something else than an icon.
+pub(crate) fn button_around(
+    (name, label): (Name, impl Into<SharedString>),
+    content: impl IntoElement,
+    place: Place,
+    sizing: Sizing,
+    theme: &Theme,
+) -> Control {
     let ring = match place {
         Place::Header | Place::Row | Place::Block | Place::Picture => Ring::Inside(radius::MD),
         Place::Footer => Ring::Around(px(0.)),
         Place::Section => Ring::Missing,
         Place::Capsule | Place::Sheet => Ring::Inside(radius::FULL),
     };
-    let button = frame((name.clone(), label), place, size, theme).child(drawing);
+    let size = place.size(sizing);
+    let button = frame((name.clone(), label), place, size, theme).child(content);
     Control::new(name, button, ring)
 }
 
@@ -136,14 +148,30 @@ pub fn floating_button(
 
 /// A small text that can be pressed, without a frame.
 pub fn ghost_button(
+    named: (Name, impl Into<SharedString>),
+    sizing: Sizing,
+    window: &Window,
+    theme: &Theme,
+) -> Control {
+    running_ghost_button(named, false, sizing, window, theme)
+}
+
+/// While what it began `is_running`, something turns in it, and a press does nothing.
+pub fn running_ghost_button(
     (name, label): (Name, impl Into<SharedString>),
+    is_running: bool,
     sizing: Sizing,
     window: &Window,
     theme: &Theme,
 ) -> Control {
     let label = label.into();
     let size = theme.font_sizes.sm;
+    let muted = theme.colors.foreground_muted;
     let bright = theme.colors.foreground;
+    let ring = is_running.then(|| {
+        let name = Name::of(name.as_str(), "spinner");
+        spinner(name, SpinnerSize::Small, muted)
+    });
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -156,15 +184,20 @@ pub fn ghost_button(
         .flex_none()
         .flex()
         .items_center()
+        .gap_2()
         .rounded(radius::FULL)
         .text_size(size)
         .line_height(line_height(size, window))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.colors.foreground_muted)
-        .hover(move |button| button.text_color(bright))
-        .active(|button| button.opacity(0.85))
+        .text_color(muted)
+        .when(!is_running, |button| {
+            button
+                .hover(move |button| button.text_color(bright))
+                .active(|button| button.opacity(0.85))
+        })
+        .children(ring)
         .child(label);
-    Control::new(name, button, Ring::Around(radius::FULL))
+    Control::new(name, button, Ring::Around(radius::FULL)).disabled(is_running)
 }
 
 /// A button in a header, for something that is not an icon of Lucide.
@@ -226,11 +259,22 @@ impl Look {
     }
 }
 
+/// Whether a button can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    Ready,
+    /// It is pale, and a press does nothing.
+    Disabled,
+    /// The same, while something turns in it.
+    Running,
+}
+
 /// A button for something that is not the first choice.
 pub(crate) fn text_button(
     (name, label): (Name, SharedString),
     look: Look,
     shortcut: Option<Shortcut>,
+    state: Use,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -238,6 +282,21 @@ pub(crate) fn text_button(
     let theme = cx.theme();
     let size = theme.font_sizes.sm;
     let line = line_height(size, window);
+    let (back, front) = (theme.colors.surface3, theme.colors.foreground);
+    let is_ready = state == Use::Ready;
+    // A browser fades the button as a whole. GPUI would fade the letters once more than what is
+    // behind them.
+    let (back, front) = match is_ready {
+        true => (back, front),
+        false => {
+            let pale = |color: Color| color.over(theme.colors.surface0, PALE);
+            (pale(back), pale(front))
+        }
+    };
+    let ring = (state == Use::Running).then(|| {
+        let name = Name::of(name.as_str(), "spinner");
+        spinner(name, SpinnerSize::Small, front)
+    });
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -251,17 +310,20 @@ pub(crate) fn text_button(
         .gap_2()
         .rounded(radius::FULL)
         .border_1()
-        .border_color(theme.colors.surface3)
-        .bg(theme.colors.surface3)
+        .border_color(back)
+        .bg(back)
         .text_size(size)
         .line_height(line)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.colors.foreground)
-        .active(|style| style.opacity(0.85))
+        .text_color(front)
+        .when(is_ready, |button| {
+            button.active(|style| style.opacity(0.85))
+        })
+        .children(ring)
         .child(label)
         .children(shortcut.map(|shortcut| {
             // The badge has room around it, which would come on top of the gap.
             shortcut.badge(Keyboard::of(cx), line, theme).ml(px(-4.))
         }));
-    Control::new(name, button, Ring::Around(radius::FULL))
+    Control::new(name, button, Ring::Around(radius::FULL)).inert(!is_ready)
 }

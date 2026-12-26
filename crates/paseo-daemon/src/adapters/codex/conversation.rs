@@ -159,7 +159,7 @@ impl Conversation {
 
     /// Takes over a change that counts from the next turn.
     pub fn change(&mut self, change: &Change, plans_only: bool) {
-        change.note(&mut self.metadata);
+        change.note(&mut self.metadata, true);
         self.plans_only = plans_only;
     }
 
