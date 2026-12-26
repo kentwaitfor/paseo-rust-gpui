@@ -4272,6 +4272,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-own-daemon"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "jiff",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-protocol"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4399,6 +4408,19 @@ name = "paseo-shortcuts"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "paseo-system-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "js-sys",
+ "notify-rust",
+ "paseo-notifications",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "zbus 6.8.0",
 ]
 
 [[package]]

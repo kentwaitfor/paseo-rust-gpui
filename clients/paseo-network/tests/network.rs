@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::creation::{NewAgent, NewWorkspace};
 use paseo_client::hello::{ClientId, Introduction};
@@ -11,8 +12,8 @@ use paseo_client::{Failure, Settings};
 use paseo_network::{Client, FollowedSubagents, News};
 use paseo_protocol::{CreationSnapshotWorkspace, WSClientType};
 use serde_json::{Value, json};
-use tokio::io::AsyncWriteExt;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_async};
@@ -46,7 +47,13 @@ async fn welcome(listener: &TcpListener) -> WebSocketStream<TcpStream> {
 }
 
 async fn welcome_with(listener: &TcpListener, features: Value) -> WebSocketStream<TcpStream> {
-    let mut socket = accept(listener).await;
+    welcomed(accept(listener).await, features).await
+}
+
+async fn welcomed<S: AsyncRead + AsyncWrite + Unpin>(
+    mut socket: WebSocketStream<S>,
+    features: Value,
+) -> WebSocketStream<S> {
     let hello = socket.next().await.unwrap().unwrap();
     assert!(hello.to_text().unwrap().contains("hello"));
     let info = json!({
@@ -75,6 +82,34 @@ async fn nobody_listens() {
     let port = 1;
     let failure = client(port).connect().await.unwrap_err();
     assert!(failure.to_string().contains("refused"), "{failure}");
+}
+
+fn client_at(address: Address) -> Client {
+    let introduction = Introduction::new(ClientId::new("test").unwrap(), WSClientType::Cli);
+    let client = Client::start_with(Settings::new(address, introduction, || "q".into()));
+    client.set_reconnects(false);
+    client
+}
+
+#[tokio::test]
+async fn a_socket_on_this_machine() {
+    // The path of a socket has to be short.
+    let path = std::env::temp_dir().join(format!("paseo-net-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let client = client_at(Address::at_socket(&path));
+    let failure = client.connect().await.unwrap_err().to_string();
+    let start = "Failed to connect to local daemon socket: ";
+    assert!(failure.starts_with(start), "{failure}");
+
+    let listener = UnixListener::bind(&path).unwrap();
+    let client = client_at(Address::at_socket(&path));
+    let daemon = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        welcomed(accept_async(stream).await.unwrap(), json!({})).await
+    };
+    let (connected, _socket) = tokio::join!(client.connect(), daemon);
+    connected.unwrap();
+    std::fs::remove_file(&path).unwrap();
 }
 
 #[tokio::test]
