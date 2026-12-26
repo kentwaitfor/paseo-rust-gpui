@@ -199,6 +199,7 @@ pub enum Icon {
     SquareSlash,
     SquareTerminal,
     Summary,
+    Tablet,
     Tag,
     Terminal,
     TextAlignJustify,
@@ -445,6 +446,7 @@ impl Icon {
             Self::SquarePlus => include_str!("../assets/icons/square-plus.svg"),
             Self::SquareTerminal => include_str!("../assets/icons/square-terminal.svg"),
             Self::Summary => include_str!("../assets/icons/summary.svg"),
+            Self::Tablet => include_str!("../assets/icons/tablet.svg"),
             Self::Tag => include_str!("../assets/icons/tag.svg"),
             Self::Terminal => include_str!("../assets/icons/terminal.svg"),
             Self::TextAlignJustify => {

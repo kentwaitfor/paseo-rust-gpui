@@ -1,0 +1,21 @@
+[package]
+name = "paseo-browser-view"
+description = "Draws the browser tabs of the clients: the bar with the address, and the page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel = "2"
+gpui = { version = "=0.3.0", default-features = false }
+image = { version = "0.25", default-features = false }
+paseo-browser = { path = "../paseo-browser" }
+paseo-browser-link = { path = "../paseo-browser-link" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
+paseo-ui = { path = "../paseo-ui" }
+
+[dev-dependencies]
+# On Linux there is only a font system together with a kind of window.
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }

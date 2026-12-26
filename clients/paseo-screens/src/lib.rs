@@ -14,6 +14,7 @@ mod away;
 mod background_work;
 mod beside;
 mod boxes;
+mod browsing;
 mod center;
 mod changes;
 mod changing;
@@ -89,6 +90,7 @@ mod workspaces;
 pub use adding::{Added, AddsProjects, Matches};
 pub use away::KnowsArchived;
 pub use background_work::BackgroundWork;
+pub use browsing::browse_with;
 pub use center::{LatestAgents, LatestWorkspaces, SearchesArchive};
 pub use changing::ChangesWorkspaces;
 pub use daemon::{

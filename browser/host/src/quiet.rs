@@ -9,6 +9,8 @@ use cef::{ImplPreferenceManager, ImplValue};
 const NOBODY: &str = "http://127.0.0.1:9/";
 
 pub const SWITCHES: &[&str] = &[
+    // A page that failed stays so until somebody loads it again.
+    "disable-auto-reload",
     "disable-background-networking",
     "disable-client-side-phishing-detection",
     "disable-component-update",

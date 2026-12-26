@@ -182,6 +182,11 @@ impl Screens {
             tabs.close(&subjects);
             subjects.iter().for_each(|own| tabs.close_sheet(own));
         }
+        for (tab, _) in closed {
+            if let Subject::Browser(id) = tab {
+                self.browsing.close(id, cx);
+            }
+        }
         self.archive_closed(key, agents, is_one, window, cx);
         let terminal = |(tab, _): &(Subject, Loss)| match tab {
             Subject::Terminal(id) => Some(id.clone()),

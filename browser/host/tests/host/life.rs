@@ -29,7 +29,7 @@ fn a_closed_page_is_gone_and_the_other_stays() {
     program.wait_of(ONE, "the end of the first page", closed);
     assert_eq!(program.run(TWO, "document.title"), Ok("Life".into()));
     // Nobody is there for this. It may not stop the ones after it.
-    program.of(ONE, PageAsk::Reload);
+    program.of(ONE, PageAsk::Reload { anew: false });
     assert_eq!(program.run(TWO, "1 + 1"), Ok(2.into()));
 }
 

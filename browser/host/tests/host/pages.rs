@@ -1,5 +1,9 @@
 //! What a page shows and tells.
 
+use std::net::TcpListener;
+use std::thread::sleep;
+use std::time::Duration;
+
 use paseo_browser_link::{PageAsk, PageId, PageTell, View};
 
 use crate::program::{Program, VIEW, serve};
@@ -117,6 +121,11 @@ fn a_page_that_is_not_there_says_why() {
     });
     assert_eq!(address, "http://nowhere.example/");
     assert_eq!(reason, "ERR_NAME_NOT_RESOLVED");
+    program.loaded(ONE);
+    // Chromium would try again by itself.
+    sleep(Duration::from_secs(2));
+    let again = program.now(ONE, |tell| matches!(tell, PageTell::LoadFailed { .. }));
+    assert!(!again);
 }
 
 #[test]
@@ -150,7 +159,7 @@ fn a_crash_ends_one_page_and_not_the_others() {
         matches!(tell, PageTell::PageCrashed { .. }).then_some(())
     });
     assert_eq!(program.run(TWO, "window.mine"), Ok(1.into()));
-    program.of(ONE, PageAsk::Reload);
+    program.of(ONE, PageAsk::Reload { anew: false });
     program.becomes(ONE, "document.title", "First");
 }
 
@@ -169,4 +178,81 @@ fn a_page_does_not_open_windows() {
     // These would wait for somebody in a window.
     let asked = program.run(ONE, "alert('Hello'); [confirm('Sure?'), prompt('Name?')]");
     assert_eq!(asked, Ok(serde_json::json!([false, null])));
+}
+
+#[test]
+fn a_page_leaves_only_for_the_web() {
+    let mut program = Program::start(&[]);
+    let at = format!("http://127.0.0.1:{}/", serve(PAGE));
+    program.open_fully(ONE, &at);
+    let leaves = |tell: &PageTell| match tell {
+        PageTell::Leaves { address } => Some(address.clone()),
+        _ => None,
+    };
+    assert_eq!(program.wait_of(ONE, "the first one", leaves), at);
+    let address = "mailto:somebody@example.com";
+    let script = format!("location.href = '{address}'; 0");
+    program.run(ONE, &script).unwrap();
+    assert_eq!(program.wait_of(ONE, address, leaves), address);
+    program.loaded(ONE);
+    assert_eq!(program.run(ONE, "location.href"), Ok(at.clone().into()));
+    let other = format!("{at}other");
+    program.run(ONE, "location.href = '/other'; 0").unwrap();
+    assert_eq!(program.wait_of(ONE, "the other one", leaves), other);
+    program.becomes(ONE, "location.href", other);
+}
+
+#[test]
+fn a_page_that_loads_can_be_stopped() {
+    // It takes the question and never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}/", silent.local_addr().unwrap());
+    let mut program = Program::start(&[]);
+    program.open(ONE, &at);
+    program.wait_of(ONE, "the start", |tell| {
+        matches!(tell, PageTell::Loading { loading: true, .. }).then_some(())
+    });
+    program.of(ONE, PageAsk::Stop);
+    program.loaded(ONE);
+}
+
+#[test]
+fn a_page_has_a_picture_of_its_own() {
+    let mut program = Program::start(&[]);
+    let page = "<!doctype html><link rel=icon href=/small.png>";
+    let at = format!("http://127.0.0.1:{}/", serve(page));
+    program.open(ONE, &at);
+    let icon = program.wait_of(ONE, "the picture", |tell| match tell {
+        PageTell::Icon { address } => address.clone(),
+        _ => None,
+    });
+    assert_eq!(icon, format!("{at}small.png"));
+}
+
+#[test]
+fn the_app_gets_the_picture_of_a_page() {
+    let mut program = Program::start(&[]);
+    let icon = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='16' height='32'/></svg>";
+    let page = format!("<!doctype html><link rel=icon href=\"{icon}\">");
+    program.open(ONE, &format!("http://127.0.0.1:{}/", serve(page)));
+    let (address, png) = program.wait_of(ONE, "the picture itself", |tell| match tell {
+        PageTell::IconPicture { address, png } => Some((address.clone(), png.clone())),
+        _ => None,
+    });
+    assert!(address.starts_with("data:image/svg+xml,"), "{address}");
+    // How every PNG starts, and then a square of 64 pixels with an opacity.
+    assert!(
+        png.starts_with("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAAC"),
+        "{png}"
+    );
+}
+
+#[test]
+fn a_page_without_a_background_is_clear() {
+    let mut program = Program::start(&[]);
+    let page = "<!doctype html><body style='margin:0'><div style='width:9px;height:9px;background:#f00'></div>";
+    program.open(ONE, &format!("http://127.0.0.1:{}/", serve(page)));
+    program.see(ONE, "a clear part", |picture| {
+        picture.at(4, 4) == RED && picture.is_clear(20, 20)
+    });
 }

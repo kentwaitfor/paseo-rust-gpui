@@ -1,8 +1,8 @@
 //! What the app and the program that runs Chromium say to each other.
 //!
 //! Each message is one line of JSON. The app writes to the standard input of the program and reads from its standard
-//! output. Pictures are too large for that: the program writes them into files that both sides map into their memory,
-//! and a message says which one is ready.
+//! output. Pictures are too large for that: the program puts them into memory that both sides see, and a message says
+//! which one is ready.
 //!
 //! All places and sizes are in the page's own units, unless a name says `pixels`.
 
@@ -62,7 +62,12 @@ pub enum PageAsk {
     Load {
         address: String,
     },
-    Reload,
+    /// `anew` also gets what Chromium kept of the page once more.
+    Reload {
+        anew: bool,
+    },
+    /// Stop loading, and keep what is there.
+    Stop,
     Back,
     Forward,
     /// The app has read this picture, and its buffer is free again.
@@ -176,11 +181,11 @@ pub enum Tell {
 pub enum PageTell {
     /// Buffers for pictures were made. Those from before are gone once the app has let go of them.
     Buffers {
-        files: Vec<PathBuf>,
+        memory: Memory,
         width_pixels: u32,
         height_pixels: u32,
     },
-    /// A picture is ready: BGRA, line after line, without gaps. `changed` is what differs from the last one.
+    /// A picture is ready: BGRA, line after line. `changed` is what differs from the last one.
     Picture {
         buffer: Buffer,
         changed: PixelArea,
@@ -188,8 +193,22 @@ pub enum PageTell {
     Cursor {
         cursor: Cursor,
     },
+    /// The page wants to go there, but need not arrive. Only pages from the web may be in a page, so another address
+    /// goes nowhere.
+    Leaves {
+        address: String,
+    },
     Address {
         address: String,
+    },
+    /// Where the picture of the page is, if it has one.
+    Icon {
+        address: Option<String>,
+    },
+    /// The picture from this address, as a PNG in base64.
+    IconPicture {
+        address: String,
+        png: String,
     },
     Title {
         title: String,
@@ -222,6 +241,20 @@ pub enum PageTell {
     },
     /// The page could not be opened, or is closed. Nothing more comes from it.
     Closed,
+}
+
+/// Where the buffers for pictures are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Memory {
+    /// Files that both sides map into their memory, in the order of [`Buffer::index`]. Lines have no gaps.
+    Files { files: Vec<PathBuf> },
+    /// Only on a Mac: so many surfaces of the graphics chip. They were sent to the app's port before this is told.
+    Surfaces { count: u8 },
 }
 
 /// The number of a buffer for pictures.
@@ -330,6 +363,31 @@ mod tests {
         let received: Vec<_> = receive::<Tell>(&b"noise\n{\"type\":\"noSandbox\"}\n"[..]).collect();
         assert!(received[0].is_err());
         assert_eq!(received[1].as_ref().unwrap(), &Tell::NoSandbox);
+    }
+
+    #[test]
+    fn the_kind_of_memory_is_told() {
+        for memory in [
+            Memory::Files {
+                files: vec!["/memory/one".into()],
+            },
+            Memory::Surfaces { count: 4 },
+        ] {
+            let told = Tell::Page {
+                page: PageId(1),
+                tell: PageTell::Buffers {
+                    memory,
+                    width_pixels: 20,
+                    height_pixels: 10,
+                },
+            };
+            let mut sent = Vec::new();
+            send(&mut sent, &told).unwrap();
+            assert_eq!(
+                receive::<Tell>(sent.as_slice()).next().unwrap().unwrap(),
+                told
+            );
+        }
     }
 
     #[test]

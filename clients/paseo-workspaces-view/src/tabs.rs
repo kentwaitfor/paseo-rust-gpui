@@ -37,6 +37,7 @@ use crate::archived::ArchivedEvent;
 use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::new_tab_menu::{NewTab, NewTabs, new_tabs};
+use crate::page_icon::PageIcon;
 use crate::pane_buttons::{
     self, FOR_EXIT, FOR_MAXIMIZE, FOR_MENU, exit_focus_mode, opens_menu, pane_buttons,
 };
@@ -831,7 +832,6 @@ pub(crate) fn picture_of(
         Subject::New(_) => Icon::Plus,
         Subject::Changes(_) => Icon::FileDiff,
         Subject::Commit(_) => Icon::GitCommit,
-        Subject::Browser(_) => Icon::Globe,
         Subject::View(ExplorerView::Files) => Icon::Files,
         Subject::View(ExplorerView::Changes) => Icon::FileDiff,
         Subject::View(ExplorerView::PullRequest) => Icon::GitPullRequest,
@@ -847,6 +847,10 @@ pub(crate) fn picture_of(
         Subject::File(_) => {
             let icon = FileIcon::new(title(tab), icon::SM);
             return (icon.into_any_element(), icon::SM);
+        }
+        Subject::Browser(ref id) => {
+            let (globe, size) = mark::tab_icon((Icon::Globe, icon::SM), color, backdrop, theme);
+            return (PageIcon::new(id, size, globe).into_any_element(), size);
         }
     };
     mark::tab_icon((icon, icon::SM), color, backdrop, theme)

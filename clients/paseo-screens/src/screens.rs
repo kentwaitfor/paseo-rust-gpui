@@ -49,6 +49,7 @@ use crate::archiving::Undo;
 use crate::attention::Attention;
 use crate::away::Away;
 use crate::boxes::{Boxes, is_compact};
+use crate::browsing::Browsing;
 use crate::center::Finding;
 use crate::daemon::Told;
 use crate::explorer::{ExplorerEvent, ExplorerPane};
@@ -139,6 +140,7 @@ pub struct Screens {
     pub(crate) files: BTreeMap<(WorkspaceKey, String), Entity<FilePane>>,
     /// How worktrees were prepared, where a tab shows it.
     pub(crate) setups: BTreeMap<WorkspaceKey, Entity<SetupPane>>,
+    pub(crate) browsing: Browsing,
     pub(crate) failed_setups: FailedSetups,
     pub(crate) setup_notice: SetupNotice,
     /// Those of the projects.
@@ -267,6 +269,7 @@ impl Screens {
                         screens.cover_box(is_covered, cx);
                         screens.whereabouts.is_behind = has_front;
                         screens.tell_focus();
+                        screens.cover_page(has_front, cx);
                     }),
                     cx.observe_global_in::<Reading>(window, |screens, window, cx| {
                         screens.reading = Reading::of(cx);
@@ -315,6 +318,7 @@ impl Screens {
                 terminals: BTreeMap::new(),
                 files: BTreeMap::new(),
                 setups: BTreeMap::new(),
+                browsing: Browsing::new(window, cx),
                 failed_setups: FailedSetups::default(),
                 setup_notice: SetupNotice::new(cx),
                 icons: Icons::of(cx),
@@ -721,6 +725,7 @@ impl Screens {
         self.show_terminals(window, cx);
         self.show_files(window, cx);
         self.show_setups(window, cx);
+        self.show_browsers(window, cx);
         self.follow_setup_notice(cx);
         self.follow_icons(cx);
         self.follow_explorers(window, cx);
@@ -781,6 +786,7 @@ impl Screens {
                     Subject::File(path) => self.has_changed(path, cx),
                     _ => false,
                 };
+                self.browsing.look_at(tab, cx);
             }
             // In a narrow window, one pane is to see.
             if focused.is_none_or(|focused| focused == pane) {
@@ -1626,8 +1632,10 @@ impl Screens {
                 let pane = self.setups.get(&setup_of(&tab.workspace, id));
                 pane.map_or_else(not_there, |pane| pane.clone().into_any_element())
             }
-            // Nothing opens one yet.
-            Subject::Browser(_) => div().into_any_element(),
+            Subject::Browser(id) => {
+                let pane = self.browsing.pane(id);
+                pane.map_or_else(not_there, |pane| pane.clone().into_any_element())
+            }
             Subject::Agent(id) => self.draw_chat(tab.workspace.agent(&**id), window, cx),
         }
     }

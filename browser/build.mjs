@@ -120,15 +120,19 @@ async function main() {
   const platform = CEF[process.platform]?.[process.arch];
   if (!platform) throw new Error(`There is no way yet to build it for ${process.platform} on ${process.arch}.`);
   const cef = await unpack(platform);
-  const cargo = (...args) =>
+  const cargo = (args, cwd = import.meta.dirname) =>
     run("cargo", args, {
-      cwd: import.meta.dirname,
+      cwd,
       env: { ...process.env, CEF_PATH: cef, CARGO_TARGET_DIR: TARGET, PASEO_BROWSER_HOST: path.join(folder, PROGRAM) },
     });
-  cargo("build", "--locked", "--release");
+  cargo(["build", "--locked", "--release"]);
   console.log(`Built ${await assemble(cef, folder)}`);
   // Each test starts a Chromium of its own.
-  if (options.test) cargo("test", "--locked", "--release", "--", "--test-threads=4");
+  if (options.test) {
+    cargo(["test", "--locked", "--release", "--", "--test-threads=4"]);
+    const clients = path.join(import.meta.dirname, "..", "clients");
+    cargo(["test", "--locked", "-p", "paseo-browser-program", "--test", "real", "--", "--ignored"], clients);
+  }
 }
 
 try {

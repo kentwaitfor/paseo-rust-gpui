@@ -100,8 +100,7 @@ impl Screens {
         Surroundings {
             is_repository: self.git(cx).is_some(),
             has_pull_request: explorer.is_some_and(ExplorerPane::has_request),
-            // There are no tabs for it yet.
-            has_browser: false,
+            has_browser: self.browsing.is_possible(cx),
             is_compact: self.is_compact,
         }
     }
@@ -127,14 +126,14 @@ impl Screens {
         if launch == Launch::Terminal {
             return self.new_terminal_for(goal, None, window, cx);
         }
-        if let (Some(subject), Some(tabs)) = (self.subject_of(launch), self.open_tabs()) {
+        if let (Some(subject), Some(tabs)) = (self.subject_of(launch, cx), self.open_tabs()) {
             tabs.go_to_in(pane, &subject);
         }
         self.show(window, cx);
     }
 
     /// What such a new tab shows. `None` for those that something else has to make first.
-    fn subject_of(&self, launch: Launch) -> Option<Subject> {
+    fn subject_of(&self, launch: Launch, cx: &mut Context<Self>) -> Option<Subject> {
         match launch {
             Launch::Agent => {
                 let now = Timestamp::now().as_duration().unsigned_abs();
@@ -147,8 +146,11 @@ impl Screens {
             Launch::Changes => Some(Subject::CHANGES_TREE),
             Launch::Files => Some(Subject::FILES),
             Launch::PullRequest => Some(Subject::PULL_REQUEST),
-            // Nothing opens a browser yet.
-            Launch::Terminal | Launch::Browser => None,
+            Launch::Browser => {
+                let is_possible = self.browsing.is_possible(cx);
+                is_possible.then(|| self.browsing.open(None, cx))
+            }
+            Launch::Terminal => None,
         }
     }
 
@@ -201,7 +203,7 @@ impl Screens {
                 }
                 return;
             }
-            Chosen::Launch(launch) => match self.subject_of(*launch) {
+            Chosen::Launch(launch) => match self.subject_of(*launch, cx) {
                 Some(subject) => subject,
                 None => return,
             },

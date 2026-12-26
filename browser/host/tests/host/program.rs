@@ -12,7 +12,7 @@ use std::thread::{panicking, sleep, spawn};
 use std::time::{Duration, Instant};
 
 use paseo_browser_link::{
-    Ask, Buffer, PageAsk, PageId, PageTell, ScriptId, Tell, View, receive, send,
+    Ask, Buffer, Memory, PageAsk, PageId, PageTell, ScriptId, Tell, View, receive, send,
 };
 use serde_json::Value;
 
@@ -70,6 +70,11 @@ impl Picture {
             self.bytes[start + 1],
             self.bytes[start],
         ]
+    }
+
+    pub fn is_clear(&self, x: u32, y: u32) -> bool {
+        let start = (y * self.width + x) as usize * 4;
+        self.bytes[start..start + 4] == [0; 4]
     }
 }
 
@@ -175,6 +180,16 @@ impl Program {
         })
     }
 
+    /// Whether such a message has come already.
+    pub fn now(&mut self, page: PageId, is_it: impl Fn(&PageTell) -> bool) -> bool {
+        while let Ok(tell) = self.told.try_recv() {
+            self.take(tell);
+        }
+        self.kept
+            .iter()
+            .any(|tell| matches!(tell, Tell::Page { page: of, tell } if *of == page && is_it(tell)))
+    }
+
     /// Read pictures as the app does, and keep the rest.
     fn take(&mut self, tell: Tell) {
         match tell {
@@ -182,7 +197,7 @@ impl Program {
                 page,
                 tell:
                     PageTell::Buffers {
-                        files,
+                        memory: Memory::Files { files },
                         width_pixels,
                         height_pixels,
                     },
@@ -342,7 +357,8 @@ impl Drop for Program {
 }
 
 /// Serves this page at every path. Gives the port.
-pub fn serve(page: &'static str) -> u16 {
+pub fn serve(page: impl Into<String>) -> u16 {
+    let page = page.into();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     spawn(move || {
@@ -350,6 +366,7 @@ pub fn serve(page: &'static str) -> u16 {
             let Ok(mut connection) = connection else {
                 continue;
             };
+            let page = page.clone();
             spawn(move || {
                 let mut start = [0; 4096];
                 let _ = connection.read(&mut start);
