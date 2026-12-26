@@ -53,6 +53,7 @@ relay for each daemon, and all other daemons have it off.
 | Codex | `stand-ins/codex.ts`, which speaks `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
 | Codex, if a test sets `codexSettings` | A copy of your own `codex`, without your settings and sign-in | Those of the test, through `support/own-model.ts` |
 | Claude, if a test asks for it | The real `claude` from the Agent SDK, with the scripted model below | The same |
+| OpenCode, if a test sets `realOpenCode` | The program in `PARITY_OPENCODE` | Those of `support/opencode-service.ts` |
 | OpenCode, in the tests of the command line | `stand-ins/opencode-cli.ts`, which answers like `opencode serve` of version 2 | Those of `stand-ins/replies.ts`. It calls no tools |
 | An ACP program, if a test names it in `providerOverrides` | `stand-ins/acp-echo-fixture.cjs`, from Paseo's own tests | The prompt again |
 
@@ -79,6 +80,10 @@ providers' programs.
 `tests/agent/providers/codex-app-server-agent.local.e2e.test.ts` and the others that need the real program are skipped on
 both daemons. Use version 0.180.0. Paseo's own checks install 0.105.0, but with that one several of these tests fail on
 Paseo as well.
+
+The tests that need the real OpenCode 2 are skipped too, unless `PARITY_OPENCODE` is the path of such a program. `npm test`
+never looks for one. Use version 2.4.2, which Paseo's own tests name: `npm install @opencode/cli@2.4.2` in an empty folder,
+then `node_modules/@opencode/cli-<system>-<processor>/bin/opencode`. With 2.6.7, one of these tests fails on Paseo as well.
 
 With `timelinePlugin`, the daemon gets the plugin in `stand-ins/timeline-plugin`. It is a provider that puts any entry in
 a timeline.
