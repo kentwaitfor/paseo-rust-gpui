@@ -101,7 +101,7 @@ use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
 use crate::code_hosts::CodeHosts;
-use crate::config::{HostNames, Settings};
+use crate::config::Settings;
 use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -153,10 +153,6 @@ pub struct Daemon {
     pub passwords: Passwords,
     /// The secrets of the agents that have an open conversation.
     pub agent_keys: Arc<AgentKeys>,
-    /// Web pages that may use this daemon, besides its own. `*` stands for all.
-    pub origins: Vec<String>,
-    /// What clients may call this machine.
-    pub host_names: HostNames,
     /// What clients can see and change.
     pub settings: Settings,
     /// Makes the providers that the settings ask for.
@@ -310,7 +306,9 @@ impl CutOff {
             && cuts.changed().await.is_ok()
         {
             let cut = cuts.borrow_and_update().clone();
-            if let Some(cut) = cut.filter(|cut| Some(&*cut.except) != session) {
+            if let Some(cut) =
+                cut.filter(|cut| cut.except.is_none() || cut.except.as_deref() != session)
+            {
                 return handshake::goodbye(match cut.had_one {
                     true => Refusal::IncorrectPassword,
                     false => Refusal::PasswordRequired,

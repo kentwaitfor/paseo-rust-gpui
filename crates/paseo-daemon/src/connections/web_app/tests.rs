@@ -3,6 +3,7 @@ use axum::http::HeaderName;
 
 use super::*;
 use crate::adapters::files::TestFolder;
+use crate::config::Proxies;
 
 const PAGE: &str = "<!DOCTYPE html><html><head></head><body>app</body></html>";
 const SCRIPT: &str = "/_expo/static/js/web/index-abc123def4567890.js";
@@ -23,6 +24,7 @@ impl Answer {
 /// A small web app, next to a file that nobody may read.
 struct Test {
     app: WebApp,
+    access: Access,
     _folder: TestFolder,
 }
 
@@ -44,9 +46,10 @@ impl Test {
             std::fs::write(app.join(path), text).unwrap();
         }
         Self {
-            app: WebApp {
-                folder: Some(app),
+            app: WebApp { folder: Some(app) },
+            access: Access {
                 proxies: Proxies::All,
+                ..Access::default()
             },
             _folder: folder,
         }
@@ -58,7 +61,7 @@ impl Test {
             request = request.header(name, *value);
         }
         let request = request.body(Body::empty()).unwrap();
-        let (parts, body) = answer(&self.app, "label", &request.into_parts().0)
+        let (parts, body) = answer(&self.app, &self.access, "label", &request.into_parts().0)
             .await
             .into_parts();
         let body = to_bytes(body, usize::MAX).await.unwrap();
@@ -136,7 +139,7 @@ async fn the_address_always_names_a_port() {
 #[tokio::test]
 async fn only_a_trusted_proxy_can_say_that_the_browser_used_https() {
     let mut test = Test::new();
-    test.app.proxies = Proxies::These(Vec::new());
+    test.access.proxies = Proxies::These(Vec::new());
     let secure = HeaderName::from_static("x-forwarded-proto");
     let headers = [(header::HOST, "a.example"), (secure, "https")];
     let page = test.ask(Method::GET, "/", &headers).await;
