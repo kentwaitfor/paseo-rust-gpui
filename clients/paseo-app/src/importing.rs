@@ -47,7 +47,7 @@ impl ImportsSessions for Shared {
             provider: wish.session.provider.clone(),
             handle: wish.session.handle.clone(),
             folder: wish.folder.clone(),
-            workspace: wish.workspace.clone(),
+            home: wish.home.clone(),
         };
         Box::pin(async move {
             let agent = client.import_session(&import).await?;

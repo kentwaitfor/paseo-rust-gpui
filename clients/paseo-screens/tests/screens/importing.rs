@@ -3,11 +3,12 @@
 use paseo_client::directory::{Shown, Workspaces};
 use paseo_screens::{Answer, Imported, ImportsSessions, Told};
 use paseo_ui::names::Name;
-use paseo_workspaces::importing::{self, Found, Question, Session, SessionKey};
+use paseo_workspaces::importing::{self, Found, Home, Question, Session, SessionKey};
 use paseo_workspaces_view::names as list;
 use serde_json::json;
 
-use super::{App, Asked, WIDE, agent, agents, directory, from, row};
+use super::new_workspace::{open_page, told};
+use super::*;
 
 impl ImportsSessions for Asked {
     fn list_sessions(&self, question: &Question) -> Answer<Found> {
@@ -30,7 +31,10 @@ impl ImportsSessions for Asked {
     }
 
     fn import_session(&self, wish: &importing::Wish) -> Answer<Imported> {
-        self.note(format!("import {}", wish.session.handle));
+        self.note(match &wish.home {
+            Home::OfFolder => format!("import {}", wish.session.handle),
+            home => format!("import {} into {home:?}", wish.session.handle),
+        });
         self.answer(Imported {
             agent: "d".into(),
             folder: wish.folder.clone(),
@@ -57,6 +61,20 @@ impl App {
             ..Told::default()
         });
     }
+
+    /// The daemon tells of one provider.
+    fn list_providers(&mut self) {
+        let screens = self.screens.clone();
+        let entry = json!({ "provider": "mock", "status": "ready", "label": "Mock" });
+        let catalog = vec![from(entry)].into();
+        self.driver.update(|window, cx| {
+            screens.update(cx, |screens, cx| {
+                screens.follow_session_providers(None, &catalog, window, cx);
+            });
+        });
+        self.settle();
+        assert_eq!(self.asked.take(), ["sessions of mock"]);
+    }
 }
 
 /// Opens the sheet over an empty list, with one session in it.
@@ -72,16 +90,7 @@ fn with_sessions() -> App {
     app.driver.click(&list::IMPORT_SESSION);
     app.settle();
     assert_eq!(app.asked.take(), ["providers Some(None)"]);
-    let screens = app.screens.clone();
-    let entry = json!({ "provider": "mock", "status": "ready", "label": "Mock" });
-    let catalog = vec![from(entry)].into();
-    app.driver.update(|window, cx| {
-        screens.update(cx, |screens, cx| {
-            screens.follow_session_providers(None, &catalog, window, cx);
-        });
-    });
-    app.settle();
-    assert_eq!(app.asked.take(), ["sessions of mock"]);
+    app.list_providers();
     app
 }
 
@@ -105,6 +114,51 @@ fn an_imported_session_opens_once_its_workspace_is_there() {
         agent("d", "two", &json!({})),
     ]);
     assert!(app.asked.take().contains(&"view d".to_owned()));
+}
+
+/// Also if there is a workspace for its folder already.
+#[test]
+fn the_page_for_a_new_workspace_imports_into_a_new_one() {
+    for size in [WIDE, PHONE] {
+        let mut app = open_page(size);
+        let told = Told {
+            sessions: importing::Abilities {
+                lists: true,
+                searches: true,
+                fills_workspaces: true,
+            },
+            ..told()
+        };
+        app.follow(told);
+        app.asked.take();
+        app.driver.click(&names::NEW_WORKSPACE_IMPORT);
+        app.settle();
+        assert_eq!(app.asked.take(), ["providers Some(None)"]);
+        app.list_providers();
+        app.driver.click(&session());
+        app.settle();
+        // The daemon has told of its workspace already.
+        let asked = app.asked.take();
+        let wanted = ["import s into New", "providers None", "add /", "view d"];
+        assert_eq!(asked[..4], wanted);
+        assert!(!app.is_there(&names::NEW_WORKSPACE));
+        assert!(!app.is_there(&names::NEW_WORKSPACE_IMPORT));
+    }
+}
+
+/// Measured in the original.
+#[test]
+fn the_button_for_importing_has_its_place() {
+    let mut app = open_page(size(px(1000.), px(800.)));
+    let own = app.driver.find(&composer::BOX).unwrap();
+    let button = app.driver.find(&names::NEW_WORKSPACE_IMPORT).unwrap();
+    assert_eq!(button.origin - own.bottom_left(), point(px(0.), px(16.)));
+    assert_eq!(button.size.height, px(32.));
+
+    let mut app = open_page(PHONE);
+    let button = app.driver.find(&names::NEW_WORKSPACE_IMPORT).unwrap();
+    assert_eq!((button.top(), button.right()), (px(14.), px(378.)));
+    assert_eq!(button.size.height, px(44.));
 }
 
 /// The user went to another workspace meanwhile.
