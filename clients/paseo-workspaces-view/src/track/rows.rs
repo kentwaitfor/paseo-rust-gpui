@@ -21,7 +21,12 @@ use crate::mark::{self, Backdrop};
 use crate::sizes::Sizes;
 use crate::{meta, names};
 
-pub(super) fn entries(track: &Track, cx: &Context<TrackView>) -> Vec<Entry<TrackEvent>> {
+/// Those that are `in_place` do not close the list.
+pub(super) fn entries(
+    track: &Track,
+    in_place: &[Child],
+    cx: &Context<TrackView>,
+) -> Vec<Entry<TrackEvent>> {
     let finished = track.rows.iter().filter(|row| row.row.is_finished).count();
     let mut entries = vec![];
     if finished > 0 || track.failed.is_some() {
@@ -35,7 +40,8 @@ pub(super) fn entries(track: &Track, cx: &Context<TrackView>) -> Vec<Entry<Track
             Rc::new(move |group, window, cx| draw(&shown, detaches, &view, group, window, cx));
         let name = row_name(names::SUBAGENT, &row.row);
         let open = TrackEvent::Open(row.row.child.clone());
-        Entry::Row(menu::Row::new(name, label(&row.row), open, draw))
+        let stays = in_place.contains(&row.row.child);
+        Entry::Row(menu::Row::new(name, label(&row.row), open, draw).stays_open(stays))
     });
     entries.extend(rows);
     entries

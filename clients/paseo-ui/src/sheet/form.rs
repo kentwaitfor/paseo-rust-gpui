@@ -359,11 +359,14 @@ impl<F: Filling> Form<F> {
         } else {
             let (subtitle, actions) = self.filling.update(cx, |filling, cx| {
                 let subtitle = filling.subtitle(sizing, window, cx);
-                (subtitle, filling.header_actions(sizing, window, cx))
+                let actions = filling.header_actions(sizing, window, cx);
+                let actions = actions.into_iter().map(IntoElement::into_any_element);
+                (subtitle, actions.collect())
             });
             let words = Heading {
                 icon: icon.map(|icon| (icon, cx.theme().colors.foreground)),
                 has_logo: F::IS_BARE,
+                mark: None,
                 title,
                 subtitle,
                 actions,
