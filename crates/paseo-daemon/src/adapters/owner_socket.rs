@@ -26,10 +26,13 @@ pub struct OwnerSocket {
 }
 
 impl OwnerSocket {
-    /// `home` must be absolute, since the name comes from it. Can wait half a second for an old
-    /// socket.
-    pub fn bind(home: &Path, runtime: Option<&str>) -> io::Result<(Self, UnixListener)> {
-        let path = place(home, runtime, &std::env::temp_dir());
+    /// Where it is. `home` must be absolute, since the name comes from it.
+    pub fn place(home: &Path, runtime: Option<&str>) -> PathBuf {
+        place(home, runtime, &std::env::temp_dir())
+    }
+
+    /// Can wait half a second for an old socket.
+    pub fn bind(path: PathBuf) -> io::Result<(Self, UnixListener)> {
         if let Some(folder) = path.parent() {
             own_folder(folder)?;
         }
@@ -79,24 +82,22 @@ fn own_folder(folder: &Path) -> io::Result<()> {
     fs::set_permissions(folder, fs::Permissions::from_mode(0o700))
 }
 
-/// Removes what a crashed daemon left, and nothing else.
-fn remove_old(path: &Path) -> io::Result<()> {
+/// Removes what a crashed daemon left, and nothing else. Can wait half a second.
+pub(super) fn remove_old(path: &Path) -> io::Result<()> {
     let found = match fs::symlink_metadata(path) {
         Ok(found) => found,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
     if !found.file_type().is_socket() {
-        return Err(io::Error::other(
-            "something else is where the owner socket goes",
-        ));
+        return Err(io::Error::other("something else is where the socket goes"));
     }
     let mut looks = 0;
     loop {
         match UnixStream::connect(path) {
             // A program that a crashed worker was just starting holds the socket for a moment.
             Ok(_) if looks < LOOKS => std::thread::sleep(PAUSE),
-            Ok(_) => return Err(io::Error::other("the owner socket is in use")),
+            Ok(_) => return Err(io::Error::other("the socket is in use")),
             Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => break,
             Err(error) => return Err(error),
         }
@@ -104,9 +105,7 @@ fn remove_old(path: &Path) -> io::Result<()> {
     }
     let now = fs::symlink_metadata(path)?;
     if (now.ino(), now.dev()) != (found.ino(), found.dev()) {
-        return Err(io::Error::other(
-            "the owner socket changed during the start",
-        ));
+        return Err(io::Error::other("the socket changed during the start"));
     }
     fs::remove_file(path)
 }
@@ -175,17 +174,17 @@ mod tests {
         // The system's own temporary folder has too long a name for a socket on a Mac.
         let folder = TestFolder(PathBuf::from("/tmp").join(uuid::Uuid::new_v4().to_string()));
         let runtime = folder.0.to_str();
-        let home = Path::new("/h");
-        let (first, listener) = OwnerSocket::bind(home, runtime).unwrap();
+        let at = || OwnerSocket::place(Path::new("/h"), runtime);
+        let (first, listener) = OwnerSocket::bind(at()).unwrap();
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&first.path), 0o600);
         assert_eq!(mode(first.path.parent().unwrap()), 0o700);
-        assert!(OwnerSocket::bind(home, runtime).is_err());
+        assert!(OwnerSocket::bind(at()).is_err());
         drop(listener);
-        let (second, _listener) = OwnerSocket::bind(home, runtime).unwrap();
+        let (second, _listener) = OwnerSocket::bind(at()).unwrap();
         drop(second);
         fs::write(&first.path, "").unwrap();
-        assert!(OwnerSocket::bind(home, runtime).is_err());
+        assert!(OwnerSocket::bind(at()).is_err());
         assert!(first.path.exists());
     }
 }

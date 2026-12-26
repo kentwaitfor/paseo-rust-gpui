@@ -4229,6 +4229,7 @@ dependencies = [
 name = "paseo-editors"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "paseo-shell-environment",
  "serde",
  "serde_json",
 ]
@@ -4293,6 +4294,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "paseo-content",
  "paseo-ui",
  "serde_json",
  "wasm-bindgen",
@@ -4484,6 +4486,15 @@ dependencies = [
  "paseo-settings-view",
  "paseo-setup",
  "paseo-ui",
+]
+
+[[package]]
+name = "paseo-shell-environment"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

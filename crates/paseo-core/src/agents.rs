@@ -33,7 +33,7 @@ use serde_json::{Map, Value};
 
 use crate::timeline::Metric;
 
-pub use background::{Going, Watch, Work};
+pub use background::{Errands, Going, Heartbeat, Watch, Work, is_the_daemons};
 pub use catalog::{About, Catalog, Command, CommandKind, Earlier, Model, OwnModel, Thinking};
 pub use change::{Change, patch};
 pub use family::parent_in;

@@ -116,6 +116,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
 | `clients/paseo-editors-view/src` | Written in Rust after the button of Paseo's app that opens a workspace in another program, with its texts, sizes and test IDs |
 | `clients/paseo-editors-view/assets` | The logos of editors and file managers in Paseo's desktop app, copied without changes. See [Logos of editors and file managers](#logos-of-editors-and-file-managers) |
+| `clients/paseo-shell-environment/src` | Written in Rust after the part of Paseo's desktop app that asks the user's shell for its variables, which has a source of its own: see "Visual Studio Code" below. `others.rs` is after the part of its server that takes out what other programs must not get |
+| `clients/paseo-shell-environment/tests/original-stories.jsonl` | How Paseo's desktop app asked 120 random made-up shells for their variables, recorded from its source |
 | `clients/paseo-own-daemon/src` | Written in Rust after the way Paseo's desktop app and server package read `paseo.pid`, start and stop a daemon, with their texts and their list of variables |
 | `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
@@ -658,6 +660,12 @@ Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugi
 | [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
 | [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
 | [zod](https://github.com/colinhacks/zod) 4.6.7 | MIT |
+
+## Visual Studio Code
+
+Paseo adapted the way to ask a shell for its variables, now in `clients/paseo-shell-environment/src`, from
+`src/vs/platform/shell/node/shellEnv.ts` of <https://github.com/microsoft/vscode>. It is available under the MIT License,
+with the same text as above, Copyright (c) 2015 - present Microsoft Corporation.
 
 ## Packages
 

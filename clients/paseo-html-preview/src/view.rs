@@ -23,7 +23,7 @@ pub struct HtmlPreview {
 }
 
 impl HtmlPreview {
-    /// `None` if this system can't show pages.
+    /// `None` if this system can't show pages. [`HtmlSource`](crate::HtmlSource) is for that.
     pub fn new(html: &str) -> Option<Self> {
         Some(Self::on(page::of_this_system()?, html))
     }
