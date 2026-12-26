@@ -1,18 +1,22 @@
 //! One terminal of the open workspace, with what there is to say about it.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, Focusable, Pixels, Point, Subscription, Task, Window, div, px, rgba,
+    App, Context, Entity, EventEmitter, Focusable, Pixels, Point, Subscription, Task, Window, div,
+    px, rgba,
 };
 use paseo_client::upload::File;
+use paseo_content::links::{FileTarget, Lead, Origin};
 use paseo_protocol::TerminalDefaultColors;
 use paseo_terminal::attachment::{Attachment, State, TerminalId};
 use paseo_terminal::colors::{Palette, Selection};
 use paseo_terminal::keyboard::Held;
 use paseo_terminal::paste::quote_path;
+use paseo_terminal::paths::MOST as MOST_LINKS;
 use paseo_terminal::screen::Rgb;
 use paseo_terminal::session::{Abilities, Order, Place, Session};
 use paseo_terminal::shared::SharedEngine;
@@ -43,7 +47,17 @@ const SIZE: Size = Size::new(24, 80).expect("both are more than zero");
 
 pub(crate) type View = TerminalView<SharedEngine>;
 
+/// Somebody pressed a path that leads to this file or folder.
+pub(crate) struct OpenPath(pub(crate) FileTarget);
+
+impl EventEmitter<OpenPath> for TerminalPane {}
+
 pub(crate) struct TerminalPane {
+    /// Where the workspace is, once somebody knows.
+    pub(crate) folder: Option<String>,
+    /// Where the paths under the mouse lead.
+    leads: HashMap<String, FileTarget>,
+    looking: Option<Task<()>>,
     daemon: Rc<dyn Daemon>,
     session: Session,
     /// `None` without a connection. A new one starts empty, until the daemon sends what is there.
@@ -74,6 +88,9 @@ impl TerminalPane {
     pub(crate) fn new(id: &str, daemon: Rc<dyn Daemon>, cx: &mut Context<Self>) -> Self {
         let colors = default_colors(&cx.theme().colors.terminal);
         Self {
+            folder: None,
+            leads: HashMap::new(),
+            looking: None,
             daemon,
             session: Session::new(TerminalId(id.into()), colors, HISTORY),
             view: None,
@@ -175,8 +192,17 @@ impl TerminalPane {
                 cx.open_url(page);
                 return;
             }
-            // Nothing here can open a file yet, so no path is a link.
-            TerminalEvent::LookUp(_) | TerminalEvent::OpenPath { .. } => return,
+            TerminalEvent::LookUp(paths) => {
+                self.look_up(paths.clone(), cx);
+                return;
+            }
+            // Nothing can stand beside a terminal yet.
+            TerminalEvent::OpenPath { path, .. } => {
+                if let Some(file) = self.leads.get(path) {
+                    cx.emit(OpenPath(file.clone()));
+                }
+                return;
+            }
             TerminalEvent::Menu { at, has_selection } => {
                 self.open_menu(*at, *has_selection, window, cx);
                 return;
@@ -196,6 +222,44 @@ impl TerminalPane {
             }
         };
         self.obey(orders, cx);
+    }
+
+    /// Asks one after the other, until enough of them lead somewhere.
+    fn look_up(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let daemon = self.daemon.clone();
+        self.looking = Some(cx.spawn(async move |pane, cx| {
+            let (mut leads, mut count) = (HashMap::new(), 0);
+            for path in &paths {
+                let file = match Lead::of(path, Origin::Code, Some(&folder), None) {
+                    Lead::File(file) => Some(file),
+                    Lead::LookFor(search) => {
+                        let found = daemon.find_file(&folder, &search.ending).await;
+                        let found = found.ok().flatten();
+                        found.map(|found| search.found(&folder, &found))
+                    }
+                    Lead::Nowhere | Lead::Outside => None,
+                };
+                if let Some(file) = file {
+                    leads.insert(path.clone(), file);
+                    count += 1;
+                }
+                if count == MOST_LINKS {
+                    break;
+                }
+            }
+            let _ = pane.update(cx, |pane, cx| {
+                pane.leads = leads;
+                let leads = &pane.leads;
+                if let Some((view, _)) = &pane.view {
+                    view.update(cx, |view, cx| {
+                        view.know_paths(&paths, |path| leads.contains_key(path), cx);
+                    });
+                }
+            });
+        }));
     }
 
     /// In the original it is a menu of the system, and only the desktop app has it.

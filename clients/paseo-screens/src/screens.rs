@@ -49,7 +49,7 @@ use crate::boxes::Boxes;
 use crate::center::Finding;
 use crate::daemon::{Daemon, Told};
 use crate::explorer::{ExplorerEvent, ExplorerPane};
-use crate::file::{FilePane, Open};
+use crate::file::FilePane;
 use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
 use crate::keys::Switching;
@@ -87,6 +87,7 @@ pub(crate) struct Going {
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
     pub(crate) daemon: Rc<dyn Daemon>,
+    web: Rc<dyn Web>,
     pub(crate) clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) sending: Sending,
@@ -216,6 +217,7 @@ impl Screens {
                 let read = wanted.map(|wanted| files.read_file(ReadFile { unless, ..wanted }));
                 Box::pin(async move { read?.await.ok() })
             };
+            let own_web = web.clone();
             let load = move |address: String| web.load(&address);
             let subagents = Subagents::new(clock.clone(), cx);
             let mut screens = Self {
@@ -254,6 +256,7 @@ impl Screens {
                 daemon,
                 finding: Finding::new(clock.clone(), window, cx),
                 switching: Switching::new(clock.clone(), window, cx),
+                web: own_web,
                 clock,
                 shell: weak,
                 sending: Sending::of(cx),
@@ -658,13 +661,16 @@ impl Screens {
         }
         self.terminals.retain(|id, _| alive.contains_key(id));
         let daemon = self.told.is_connected.then_some(self.told.terminals);
+        let folder = self.folder().map(String::from);
         let size = window.viewport_size();
         // There, a keyboard would come up with it.
         let takes_focus = !Viewport::new(size.width.into(), size.height.into()).is_compact();
         for (id, (is_open, is_shown)) in alive {
             let pane = self.terminals.entry(id).or_insert_with_key(|id| {
                 let daemon = self.daemon.clone();
-                cx.new(|cx| TerminalPane::new(id, daemon, cx))
+                let pane = cx.new(|cx| TerminalPane::new(id, daemon, cx));
+                cx.subscribe(&pane, Self::hear_terminal).detach();
+                pane
             });
             let place = Place {
                 open: is_open,
@@ -672,6 +678,10 @@ impl Screens {
                 focused: is_shown,
             };
             pane.update(cx, |pane, cx| {
+                // The paths in it start there.
+                if is_open && folder.is_some() {
+                    pane.folder.clone_from(&folder);
+                }
                 pane.follow(daemon, place, takes_focus, window, cx);
             });
         }
@@ -691,13 +701,9 @@ impl Screens {
             && !self.files.contains_key(file)
             && let Some(folder) = self.folder()
         {
-            let daemon = self.daemon.clone();
-            let pane = cx.new(|cx| FilePane::new(&file.1, folder, daemon, cx));
-            let key = file.0.clone();
-            cx.subscribe(&pane, move |screens, _, Open(file), cx| {
-                screens.open_file(key.clone(), file.clone(), cx);
-            })
-            .detach();
+            let (daemon, web) = (self.daemon.clone(), self.web.clone());
+            let pane = cx.new(|cx| FilePane::new(&file.1, folder, (daemon, web), cx));
+            cx.subscribe_in(&pane, window, Self::hear_file).detach();
             let lines = self.tabs.get(&file.0).and_then(|tabs| tabs.lines(&file.1));
             if let Some(lines) = lines {
                 pane.update(cx, |pane, cx| pane.show_line(lines.start, cx));

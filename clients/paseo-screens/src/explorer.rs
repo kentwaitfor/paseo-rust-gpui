@@ -20,6 +20,7 @@ use crate::daemon::{Can, Daemon};
 use crate::repository::{Repository, ToArchive, Watcher};
 use crate::tree::FilesPane;
 use crate::waiting;
+use paseo_files::Target;
 
 /// What the user wants to see in the main area, or to keep.
 #[derive(Debug, Clone)]
@@ -320,10 +321,10 @@ impl ExplorerPane {
     }
 
     /// Goes to a file or folder in the tree of all files.
-    pub(crate) fn reveal(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reveal(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.go_to(ExplorerView::Files, cx);
         if let Some(files) = self.files(window, cx) {
-            files.update(cx, |files, cx| files.reveal(path, window, cx));
+            files.update(cx, |files, cx| files.reveal(target, window, cx));
         }
     }
 }

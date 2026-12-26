@@ -2,8 +2,9 @@
 
 use paseo_client::chat::{Content, Position, Reply, Row, Time};
 use paseo_files_view::names as file;
+use paseo_ui::names as shell;
 
-use super::files::{file_tab, of_files};
+use super::files::{file_tab, of_files, with_files};
 use super::*;
 
 /// Workspace "one" with a chat, in which the agent said only this.
@@ -121,7 +122,14 @@ fn a_file_is_also_found_in_a_folder_below() {
 fn a_folder_opens_no_tab() {
     let mut app = said("[there](src)");
     app.asked.files.folders.borrow_mut().insert("src".into());
-    assert_eq!(press(&mut app), ["list src in /repo"]);
+    let told = press(&mut app);
+    assert_eq!(told.first().map(String::as_str), Some("list src in /repo"));
+    // The explorer opens it.
+    assert!(told.contains(&"tree of /repo".to_owned()), "{told:?}");
+    assert_eq!(told.last().map(String::as_str), Some("list src"));
+    let explorer = app.label(&shell::EXPLORER_TOGGLE);
+    assert_eq!(explorer.as_deref(), Some("Close Explorer sidebar"));
+    assert!(!app.is_there(&file_tab("src")));
     assert_eq!(message(&mut app), None);
 
     let mut app = said("[there](/etc)");
@@ -144,4 +152,67 @@ fn an_answer_that_comes_too_late_opens_nothing() {
     assert_eq!(of_files(&app), Vec::<String>::new());
     assert!(!app.is_there(&file_tab("a.rs")));
     assert_eq!(message(&mut app), None);
+}
+
+/// A file of workspace "one" with this text, and where its text starts.
+fn written(text: &str) -> (App, gpui::Point<Pixels>) {
+    let mut app = with_files(&[json!({ "path": "docs/a.md" })]);
+    app.find_file("docs/a.md", text);
+    app.look_away();
+    app.asked.take();
+    let page = app.driver.find(&file::MARKDOWN).expect("the page");
+    (app, page.origin + point(px(12.), px(12.)))
+}
+
+#[test]
+fn a_file_leads_to_others_like_a_chat() {
+    let (mut app, at) = written("`a.rs:7`");
+    let place = ("a.rs".into(), "deep/a.rs".into());
+    app.asked.files.places.borrow_mut().extend([place]);
+    app.driver.move_mouse(at);
+    settle(&mut app);
+    assert_eq!(of_files(&app), ["find a.rs in /repo"]);
+    app.driver.click_at(at);
+    settle(&mut app);
+    let told = of_files(&app);
+    assert_eq!(told[0], "open deep/a.rs in /repo", "it was found before");
+
+    // A folder starts from that of the file.
+    let (mut app, at) = written("[there](more)");
+    let folder = "docs/more".to_owned();
+    app.asked.files.folders.borrow_mut().insert(folder);
+    app.driver.click_at(at);
+    settle(&mut app);
+    let told = of_files(&app);
+    assert_eq!(told[0], "list docs/more in /repo");
+    assert_eq!(told.last().map(String::as_str), Some("list docs/more"));
+}
+
+#[test]
+fn a_file_shows_pictures_of_the_web() {
+    let mut app = with_files(&[json!({ "path": "a.md" })]);
+    app.find_file("a.md", "![A sun](https://example.com/sun.svg)");
+    let told = of_files(&app);
+    let load = "load https://example.com/sun.svg".to_owned();
+    assert!(told.contains(&load), "{told:?}");
+}
+
+#[test]
+fn a_path_in_a_terminal_opens_a_file() {
+    let mut app = with_terminal();
+    let place = ("b.rs".into(), "src/b.rs".into());
+    app.asked.files.places.borrow_mut().extend([place]);
+    let output = b"\x01\x07./b.rs:3 ./gone.rs";
+    app.show("t", FromTerminal::Frame(output.as_slice().into()));
+    settle(&mut app);
+    let surface = app.driver.find(&SURFACE).expect("the terminal");
+    let at = surface.origin + point(px(30.), px(12.));
+    app.asked.take();
+    app.driver.move_mouse(at);
+    settle(&mut app);
+    assert_eq!(app.asked.take(), ["find b.rs in /", "find gone.rs in /"]);
+    app.driver.click_at(at);
+    settle(&mut app);
+    let told = of_files(&app);
+    assert!(told.contains(&"open /src/b.rs in /".into()), "{told:?}");
 }

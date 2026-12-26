@@ -13,7 +13,7 @@ use gpui::{
 };
 use paseo_files::{Content, Link, Page, Reader, Source as Presentation, Viewer, size_text};
 use paseo_ui::content::{
-    Choices, Cursor, Enlarged, Followed, Form, Picture, Press as LinkPress, Source,
+    Choices, Cursor, Enlarged, Followed, Form, KnownPlace, Picture, Press as LinkPress, Source,
 };
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
@@ -77,6 +77,8 @@ pub enum FileEvent {
     Download,
     /// Somebody pressed a link in the text. It starts from the folder of the file.
     Followed(Followed, LinkPress),
+    /// The mouse is over a link in the text.
+    Hovered(Followed),
     /// Show this picture of the text larger.
     Enlarged(Enlarged),
     /// Get a picture of the text, and answer with [`FileView::set_picture`].
@@ -122,6 +124,7 @@ pub struct FileView {
     /// The pictures of the text that the owner was asked for.
     asked: BTreeSet<String>,
     is_compact: bool,
+    known: Option<KnownPlace>,
 }
 
 impl EventEmitter<FileEvent> for FileView {}
@@ -139,7 +142,15 @@ impl FileView {
             wanted_line: None,
             asked: BTreeSet::new(),
             is_compact: false,
+            known: None,
         }
+    }
+
+    /// Tells where the links of its text lead.
+    #[must_use]
+    pub fn known_places(mut self, known: KnownPlace) -> Self {
+        self.known = Some(known);
+        self
     }
 
     pub fn location(&self) -> &Location {
@@ -342,7 +353,9 @@ impl FileView {
             match &mut text.preview {
                 Some(preview) => preview.set_text(&whole, &self.location, cx),
                 None => {
-                    text.preview = Some(Preview::new(page, &whole, &self.location, look, cx));
+                    let known = self.known.clone();
+                    let preview = Preview::new(page, &whole, &self.location, look, known, cx);
+                    text.preview = Some(preview);
                 }
             }
             self.ask_for_pictures(cx);

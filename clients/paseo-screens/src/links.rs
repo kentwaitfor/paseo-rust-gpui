@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{App, Context, Entity, Task};
+use gpui::{App, Context, Entity, Task, Window};
 use paseo_chat_view::{ChatEvent, ChatView};
 use paseo_client::files::ReadFile;
 use paseo_content::links::{
@@ -11,17 +11,17 @@ use paseo_content::links::{
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{FileSpot, HostId, Subject, WorkspaceKey};
 
+use crate::file::{FilePane, FromFile};
 use crate::screens::Screens;
+use crate::terminal::{OpenPath, TerminalPane};
 
 /// Where somebody pressed a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Text {
     /// Agents often leave out the first folder of a path. Such a file is looked for.
     Chat,
-    #[allow(dead_code, reason = "files and terminals are still to be connected")]
     File,
     /// Each press opens something here, also if the one before is still on its way.
-    #[allow(dead_code, reason = "files and terminals are still to be connected")]
     Terminal,
 }
 
@@ -215,11 +215,6 @@ impl Screens {
         }
     }
 
-    /// The user wants to see a folder of the open workspace. Its path is from the workspace on, and "." is all of it.
-    /// There is no explorer yet that could show it.
-    #[expect(clippy::unused_self, reason = "the explorer is still to come")]
-    fn explore(&mut self, _path: &str, _: &mut Context<Self>) {}
-
     /// What a chat wants with the files that its texts mention.
     pub(crate) fn hear_links(
         &mut self,
@@ -244,5 +239,49 @@ impl Screens {
             }
             _ => {}
         }
+    }
+
+    /// What somebody wants with the links and pictures in a file.
+    pub(crate) fn hear_file(
+        &mut self,
+        pane: &Entity<FilePane>,
+        event: &FromFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let around = Around {
+            text: Text::File,
+            folder: self.folder().map(String::from),
+        };
+        match event {
+            FromFile::Open(file) => self.open_mentioned(file.clone(), around, cx),
+            FromFile::Find(search) => self.open_found(search.clone(), around, cx),
+            FromFile::LookUp(search) => {
+                let path = self.find_file(search, &around, cx);
+                let (pane, search) = (pane.downgrade(), search.clone());
+                cx.spawn(async move |_, cx| {
+                    if let Some(path) = path.await {
+                        // Its tab may be closed by then.
+                        let _ = pane.update(cx, |pane, cx| pane.found_file(&search, path, cx));
+                    }
+                })
+                .detach();
+            }
+            FromFile::Enlarge(picture) => self.enlarge(picture.clone(), window, cx),
+        }
+    }
+
+    /// Somebody pressed a path in a terminal.
+    pub(crate) fn hear_terminal(
+        &mut self,
+        _: Entity<TerminalPane>,
+        OpenPath(file): &OpenPath,
+        cx: &mut Context<Self>,
+    ) {
+        let around = Around {
+            text: Text::Terminal,
+            folder: self.folder().map(String::from),
+        };
+        self.open_mentioned(file.clone(), around, cx);
     }
 }

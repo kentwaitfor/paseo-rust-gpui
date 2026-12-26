@@ -8,8 +8,8 @@ use gpui::{
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_files::{FrontMatter, Page, front_matter};
 use paseo_ui::content::{
-    Choices, Density, Enlarged, Followed, Listing, Markdown, Picture, Place, Press, Rows,
-    Selection, selectable,
+    Choices, Density, Enlarged, Followed, Hovered, KnownPlace, Listing, Markdown, Picture, Place,
+    Press, Rows, Selection, selectable,
 };
 use paseo_ui::font::line_height;
 use paseo_ui::names::Named;
@@ -36,7 +36,7 @@ enum Kind {
     Markdown {
         header: Vec<FrontMatter>,
         body: Entity<Markdown>,
-        _events: [Subscription; 2],
+        _events: [Subscription; 3],
     },
     /// There is nothing that draws HTML here, so it shows the source, as Paseo does on GPUI.
     Html(Entity<Listing>, ScrollHandle),
@@ -62,20 +62,27 @@ impl Preview {
         text: &str,
         location: &Location,
         (choices, is_narrow): (Choices, bool),
+        known: Option<KnownPlace>,
         cx: &mut Context<FileView>,
     ) -> Self {
         let selection = cx.new(Selection::new);
         let kind = match page {
             Page::Markdown => {
                 let (header, body) = front_matter(text);
-                let body =
-                    cx.new(|cx| {
-                        Markdown::new(body, options(location), choices, density(is_narrow))
-                            .selected_in(&selection, Place::default(), cx)
-                    });
+                let body = cx.new(|cx| {
+                    let text = Markdown::new(body, options(location), choices, density(is_narrow))
+                        .selected_in(&selection, Place::default(), cx);
+                    match known {
+                        Some(known) => text.known_places(known),
+                        None => text,
+                    }
+                });
                 let follow = cx.subscribe(&body, |_, _, event: &(Followed, Press), cx| {
                     let (link, press) = event.clone();
                     cx.emit(FileEvent::Followed(link, press));
+                });
+                let hover = cx.subscribe(&body, |_, _, Hovered(link), cx| {
+                    cx.emit(FileEvent::Hovered(link.clone()));
                 });
                 let enlarge = cx.subscribe(&body, |_, _, picture: &Enlarged, cx| {
                     cx.emit(FileEvent::Enlarged(picture.clone()));
@@ -83,7 +90,7 @@ impl Preview {
                 Kind::Markdown {
                     header,
                     body,
-                    _events: [follow, enlarge],
+                    _events: [follow, hover, enlarge],
                 }
             }
             Page::Html => {

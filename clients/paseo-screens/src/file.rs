@@ -1,23 +1,32 @@
 //! One file of the open workspace, as the daemon tells of it.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, MouseButton, Subscription, Task, Window};
+use paseo_attachments::written_out;
 use paseo_client::files::open::{News, Shown};
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
-use paseo_content::links::{self, Address, Link as Mention, Mentioned, PicturePlace, mentioned};
+use paseo_content::links::{
+    Address, FileTarget, Lead, PicturePlace, Search, picture_place, shown_path,
+};
 use paseo_files::{Content, Link, Reader};
 use paseo_files_view::{Bytes, FileEvent, FileState, FileView, Location};
-use paseo_ui::content::{Choices, Followed, Picture, Press};
-use paseo_workspaces::FileSpot;
+use paseo_ui::content::{Bitmap, Choices, Enlarged, Followed, Picture, Press};
 
+use crate::Fetched;
 use crate::daemon::{Daemon, OpenFile};
 use crate::download::download;
+use crate::web::Web;
 
 pub(crate) struct FilePane {
     daemon: Rc<dyn Daemon>,
+    web: Rc<dyn Web>,
     view: Entity<FileView>,
+    found: Found,
     /// `None` if nobody can tell where it is.
     file: Option<Rc<dyn OpenFile>>,
     about: Option<AboutFile>,
@@ -30,17 +39,27 @@ pub(crate) struct FilePane {
     _events: Subscription,
 }
 
-/// The user wants to see another file, which a link leads to.
-pub(crate) struct Open(pub(crate) FileSpot);
+/// What somebody wants with the links and pictures of its text.
+pub(crate) enum FromFile {
+    Open(FileTarget),
+    /// The daemon has to look for it first.
+    Find(Search),
+    /// The same, but only to tell where the link leads.
+    LookUp(Search),
+    Enlarge(Arc<Bitmap>),
+}
 
-impl EventEmitter<Open> for FilePane {}
+impl EventEmitter<FromFile> for FilePane {}
+
+/// Where the daemon found files, by the ends of their paths.
+type Found = Rc<RefCell<HashMap<String, String>>>;
 
 impl FilePane {
     /// `folder` is where the workspace is.
     pub(crate) fn new(
         path: &str,
         folder: &str,
-        daemon: Rc<dyn Daemon>,
+        (daemon, web): (Rc<dyn Daemon>, Rc<dyn Web>),
         cx: &mut Context<Self>,
     ) -> Self {
         let location = Location {
@@ -52,7 +71,15 @@ impl FilePane {
             false => Reader::Computer,
         };
         let choices = Choices::of(cx);
-        let view = cx.new(|_| FileView::new(location, choices, reader));
+        let found = Found::default();
+        let known = {
+            let (location, found) = (location.clone(), found.clone());
+            move |link: &Followed, _: &App| known_place(&location, link, &found.borrow())
+        };
+        let view = cx.new(|_| {
+            let view = FileView::new(location, choices, reader);
+            view.known_places(Rc::new(known))
+        });
         let file = ReadFile::named(path, Some(folder)).map(|file| {
             let pane = cx.weak_entity();
             let hear = move |news, cx: &mut App| {
@@ -64,7 +91,9 @@ impl FilePane {
         Self {
             _events: cx.subscribe(&view, Self::hear_view),
             daemon,
+            web,
             view,
+            found,
             file,
             about: None,
             bytes: Bytes::Loading,
@@ -179,63 +208,72 @@ impl FilePane {
                     download(file, &*self.daemon, cx);
                 }
             }
-            // It is still to come.
-            FileEvent::Enlarged(_) => {}
+            FileEvent::Hovered(link) => {
+                if let Lead::LookFor(search) = lead(self.view.read(cx).location(), link)
+                    && !self.found.borrow().contains_key(&search.ending)
+                {
+                    cx.emit(FromFile::LookUp(search));
+                }
+            }
+            FileEvent::Enlarged(Enlarged(picture)) => {
+                cx.emit(FromFile::Enlarge(picture.clone()));
+            }
         }
     }
 
-    /// The menu of a link is still to come, and so is the search for a file by its bare name.
+    /// The menu of a link is still to come.
     fn go(&self, link: &Followed, press: Press, cx: &mut Context<Self>) {
         let is_plain = |button| matches!(button, MouseButton::Left | MouseButton::Middle);
         if !matches!(press, Press::Click { button, .. } if is_plain(button)) {
             return;
         }
-        let location = self.view.read(cx).location().clone();
-        let folder = location.path.rfind('/').map(|end| &location.path[..end]);
-        let context = links::Context {
-            workspace: location.workspace.as_deref(),
-            folder,
-            is_written_link: !link.is_found && !link.is_code,
-            is_address: !link.is_code,
-        };
-        let target = match links::classify(&link.url, context) {
-            Some(Mention::File(target) | Mention::MaybeFile(target)) => target,
-            Some(Mention::External) => {
+        match lead(self.view.read(cx).location(), link) {
+            Lead::File(file) => cx.emit(FromFile::Open(file)),
+            Lead::LookFor(search) => cx.emit(FromFile::Find(search)),
+            Lead::Outside => {
                 if let Address::Web(url) | Address::Program { url, .. } = Address::of(&link.url) {
                     cx.open_url(&url);
                 }
-                return;
             }
-            None => return,
-        };
-        let lines = target.lines;
-        if let Some(Mentioned::File(path)) = mentioned(&target.path, location.workspace.as_deref())
-            && let Some(file) = FileSpot::new(&path, lines.start, lines.end)
-        {
-            cx.emit(Open(file));
+            Lead::Nowhere => {}
         }
     }
 
-    /// Those from the web are still to come. Until then, the text shows what they are of.
+    /// The daemon has found what a [`FromFile::LookUp`] asked for, at this path of the workspace.
+    pub(crate) fn found_file(&self, search: &Search, path: String, cx: &mut Context<Self>) {
+        let mut found = self.found.borrow_mut();
+        found.insert(search.ending.clone(), path);
+        cx.notify();
+    }
+
     fn get_picture(&mut self, source: &str, cx: &mut Context<Self>) {
         let location = self.view.read(cx).location();
         let folder = location.workspace.as_deref();
-        let place = links::picture_place(source, Some(&location.path), folder);
-        let Some(PicturePlace::File { folder, path }) = place else {
-            self.view.update(cx, |view, cx| {
-                view.set_picture(source, Picture::Unavailable, cx);
-            });
-            return;
+        let bytes: Fetched = match picture_place(source, Some(&location.path), folder) {
+            Some(PicturePlace::File { folder, path }) => {
+                let read = self.daemon.read_file(ReadFile::new(folder, path));
+                Box::pin(async move {
+                    match read.await {
+                        Ok(Read::File(file)) => Some(file.bytes.to_vec().into()),
+                        Ok(Read::Same(_)) | Err(_) => None,
+                    }
+                })
+            }
+            Some(PicturePlace::Address(address)) => match written_out(&address) {
+                Some(bytes) => Box::pin(async move { Some(bytes.into()) }),
+                None if matches!(Address::of(&address), Address::Web(_)) => self.web.load(&address),
+                None => Box::pin(async { None }),
+            },
+            None => Box::pin(async { None }),
         };
-        let bytes = self.daemon.read_file(ReadFile::new(folder, path));
         let (renderer, source) = (cx.svg_renderer(), source.to_owned());
         self.pictures.push(cx.spawn(async move |pane, cx| {
             let picture = match bytes.await {
-                Ok(Read::File(file)) => {
-                    let reading = async move { Picture::read(file.bytes.to_vec(), &renderer) };
+                Some(bytes) => {
+                    let reading = async move { Picture::read(bytes.to_vec(), &renderer) };
                     cx.background_executor().spawn(reading).await
                 }
-                Ok(Read::Same(_)) | Err(_) => Picture::Unavailable,
+                None => Picture::Unavailable,
             };
             let _ = pane.update(cx, |pane, cx| {
                 pane.view
@@ -243,6 +281,27 @@ impl FilePane {
             });
         }));
     }
+}
+
+fn lead(location: &Location, link: &Followed) -> Lead {
+    let folder = location.path.rfind('/').map(|end| &location.path[..end]);
+    let workspace = location.workspace.as_deref();
+    Lead::of(&link.url, link.origin(), workspace, folder)
+}
+
+/// Where a link leads, as far as anybody knows.
+fn known_place(
+    location: &Location,
+    link: &Followed,
+    found: &HashMap<String, String>,
+) -> Option<String> {
+    let workspace = location.workspace.as_deref();
+    let file = match lead(location, link) {
+        Lead::File(file) => file,
+        Lead::LookFor(search) => search.found(workspace?, found.get(&search.ending)?),
+        Lead::Nowhere | Lead::Outside => return None,
+    };
+    Some(shown_path(&file, workspace))
 }
 
 fn content(kind: FileKind) -> Content {

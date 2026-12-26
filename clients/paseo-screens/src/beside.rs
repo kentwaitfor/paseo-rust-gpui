@@ -2,6 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Window};
+use paseo_files::Target;
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
 use paseo_workspaces::{Subject, Tabs, WantedFile, WorkspaceKey};
@@ -116,14 +117,53 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let entry = Target::Entry(path);
+        self.open_beside(
+            |pane, window, cx| pane.reveal(entry, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// The user wants to see a folder of the open workspace. Its path is from the workspace on, and "." is all of it.
+    pub(crate) fn explore(&self, path: &str, cx: &mut Context<Self>) {
+        let folder = Target::Folder {
+            path: path.to_owned(),
+            is_selected: false,
+        };
+        self.open_beside_soon(|pane, window, cx| pane.reveal(folder, window, cx), cx);
+    }
+
+    /// Opens the explorer and goes to something in it.
+    fn open_beside(
+        &mut self,
+        go: impl FnOnce(&mut ExplorerPane, &mut Window, &mut Context<ExplorerPane>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Without the shell there is nothing left to show it in.
         let _ = self
             .shell
             .update(cx, |shell, cx| shell.open_explorer(window, cx));
         if let Some(pane) = self.explorer().cloned() {
-            pane.update(cx, |pane, cx| pane.reveal(path, window, cx));
+            pane.update(cx, |pane, cx| go(pane, window, cx));
         }
         self.show(window, cx);
+    }
+
+    /// The same, once the window is done with what led here.
+    fn open_beside_soon(
+        &self,
+        go: impl FnOnce(&mut ExplorerPane, &mut Window, &mut Context<ExplorerPane>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let (window, screens) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            // There may be no window any more.
+            let _ = window.update(cx, |_, window, cx| {
+                screens.update(cx, |screens, cx| screens.open_beside(go, window, cx))
+            });
+        });
     }
 
     pub(crate) fn hear_explorer(
