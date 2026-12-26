@@ -155,6 +155,7 @@ pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
 pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+pub const NEW_BROWSER: Name = Name::new("workspace-new-tab-menu-browser");
 pub const NEW_DIFF: Name = Name::new("workspace-new-tab-menu-diff");
 pub const EDIT_PROFILES: Name = Name::new("workspace-new-tab-menu-edit-terminal-profiles");
 pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");

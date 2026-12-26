@@ -406,6 +406,7 @@ fn the_menu_for_new_tabs_has_what_a_workspace_offers() {
         }],
         is_making_terminal: false,
         has_changes: true,
+        has_browser: true,
         archived: Some(Archived::Agents(vec![agent])),
     };
     let rows: Vec<_> = own.rows.values().cloned().collect();

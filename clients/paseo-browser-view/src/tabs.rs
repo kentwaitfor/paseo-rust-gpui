@@ -8,7 +8,8 @@ use async_channel::Receiver;
 use gpui::{App, Context, EventEmitter, RenderImage, Task, Window};
 use paseo_browser::Viewport;
 use paseo_browser::{
-    Address, Browser, BrowserId, Browsers, Drawing, Engine, Heard, Pages, Running, Told, Trouble,
+    Address, Browser, BrowserId, Browsers, Drawing, Engine, Heard, Icons, Pages, Running, Told,
+    Trouble,
 };
 use paseo_browser_link::{PageAsk, View};
 use paseo_ui::storage::storage;
@@ -38,6 +39,7 @@ pub struct BrowserTabs {
     surfaces: BTreeMap<BrowserId, Surface>,
     /// As it was written last.
     kept: Option<String>,
+    kept_icons: Option<String>,
     _hearing: Task<()>,
 }
 
@@ -47,11 +49,16 @@ impl BrowserTabs {
     /// With the tabs from the last time. The program starts with the first page that is shown.
     pub fn new(start: Option<Start>, cx: &mut Context<Self>) -> Self {
         let kept = storage(cx).read(Browsers::NAME);
+        let icons = storage(cx).read(Icons::NAME);
         Self {
-            pages: Pages::new(Browsers::read(kept.as_deref())),
+            pages: Pages::new(
+                Browsers::read(kept.as_deref()),
+                Icons::read(icons.as_deref()),
+            ),
             start,
             surfaces: BTreeMap::new(),
             kept,
+            kept_icons: icons,
             _hearing: Task::ready(()),
         }
     }
@@ -63,6 +70,11 @@ impl BrowserTabs {
 
     pub fn get(&self, id: &BrowserId) -> Option<&Browser> {
         self.pages.browsers().get(id)
+    }
+
+    /// The picture of its page, as a PNG in base64.
+    pub fn icon(&self, id: &BrowserId) -> Option<&str> {
+        self.pages.icon(id)
     }
 
     pub(crate) fn trouble(&self) -> Option<Trouble> {
@@ -193,6 +205,11 @@ impl BrowserTabs {
         if self.kept.as_ref() != Some(&text) {
             storage(cx).write(Browsers::NAME, &text);
             self.kept = Some(text);
+        }
+        let icons = self.pages.icons().text();
+        if self.kept_icons.as_ref() != Some(&icons) {
+            storage(cx).write(Icons::NAME, &icons);
+            self.kept_icons = Some(icons);
         }
         cx.emit(BrowserEvent::Changed(id));
         cx.notify();

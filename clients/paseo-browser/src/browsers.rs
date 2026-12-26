@@ -57,6 +57,11 @@ impl Browsers {
         self.0.values()
     }
 
+    pub(crate) fn has_icon(&self, address: &str) -> bool {
+        self.all()
+            .any(|browser| browser.icon.as_deref() == Some(address))
+    }
+
     pub(crate) fn get_mut(&mut self, id: &BrowserId) -> Option<&mut Browser> {
         self.0.get_mut(id)
     }

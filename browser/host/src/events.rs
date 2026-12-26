@@ -239,9 +239,15 @@ wrap_display_handler! {
             }
         }
 
-        fn on_favicon_urlchange(&self, _browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
             let address = icon_urls.and_then(|icons| std::mem::take(icons).into_iter().next());
-            self.page.tell(PageTell::Icon { address });
+            self.page.tell(PageTell::Icon { address: address.clone() });
+            let host = browser.and_then(|browser| browser.host());
+            let address = address.filter(|address| is_from_the_web(address) || address.starts_with("data:"));
+            if let Some((host, address)) = host.zip(address) {
+                let mut ready = IconReady::new(self.page.clone(), address.clone());
+                host.download_image(Some(&address.as_str().into()), 1, ICON_SIZE, 0, Some(&mut ready));
+            }
         }
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -269,6 +275,28 @@ wrap_display_handler! {
             };
             self.page.tell(PageTell::Cursor { cursor });
             1
+        }
+    }
+}
+
+/// The largest picture of a page that the app gets. It draws them much smaller.
+const ICON_SIZE: u32 = 64;
+
+wrap_download_image_callback! {
+    struct IconReady {
+        page: Rc<Page>,
+        address: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _address: Option<&CefString>, _status: c_int, image: Option<&mut Image>) {
+            // The sharpest one that there is.
+            let png = image.and_then(|image| image.as_png(4., 1, Some(&mut 0), Some(&mut 0)));
+            let Some(png) = png else { return };
+            let mut bytes = vec![0; png.size()];
+            png.data(Some(&mut bytes), 0);
+            let png = CefString::from(&base64_encode(Some(&bytes))).to_string();
+            self.page.tell(PageTell::IconPicture { address: self.address.clone(), png });
         }
     }
 }

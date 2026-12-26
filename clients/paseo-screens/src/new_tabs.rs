@@ -105,9 +105,9 @@ impl Screens {
             dock: Dock::Main,
             around: Surroundings {
                 is_repository: self.git(cx).is_some(),
-                // There are no tabs for these yet.
+                // There is no tab for it yet.
                 has_pull_request: false,
-                has_browser: false,
+                has_browser: self.browsing.is_possible(cx),
                 is_compact: self.is_compact,
             },
             profiles: profiles.collect(),
@@ -153,10 +153,9 @@ impl Screens {
                 let changes = self.shown_tabs().map(Tabs::new_changes);
                 changes.unwrap_or(Subject::CHANGES)
             }
-            // Only the explorer offers the first two, and the others are not offered yet.
-            Chosen::Launch(
-                Launch::Changes | Launch::Files | Launch::Browser | Launch::PullRequest,
-            ) => return,
+            Chosen::Launch(Launch::Browser) => self.browsing.open(None, cx),
+            // Only the explorer offers the first two, and the other is not offered yet.
+            Chosen::Launch(Launch::Changes | Launch::Files | Launch::PullRequest) => return,
             Chosen::Archived(id) => Subject::Agent(id.clone()),
             Chosen::AllArchived => return self.show_archived_agents(window, cx),
             Chosen::ProfileSettings => return self.edit_profiles(cx),

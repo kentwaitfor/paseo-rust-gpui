@@ -38,7 +38,7 @@ fn new(number: u64) -> Name {
 
 impl App {
     /// Keys do this only on a Mac.
-    fn act(&mut self, action: Action) {
+    pub(super) fn act(&mut self, action: Action) {
         let did = self
             .driver
             .update(|window, cx| paseo_ui::shortcuts::run(action, window, cx));

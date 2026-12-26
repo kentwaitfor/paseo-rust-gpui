@@ -8,7 +8,7 @@ use std::thread::{sleep, spawn};
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
-use paseo_browser::{Browser, BrowserId, Browsers, Drawing, Heard, Pages, Running, Told};
+use paseo_browser::{Browser, BrowserId, Browsers, Drawing, Heard, Icons, Pages, Running, Told};
 use paseo_browser_link::{PageAsk, View};
 use paseo_browser_program::Program;
 
@@ -33,7 +33,10 @@ impl Tab {
             Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
         std::fs::create_dir_all(&data).unwrap();
         let (program, told) = Program::start(Path::new(&path), &data).unwrap();
-        let (mut pages, id) = (Pages::new(Browsers::default()), BrowserId("tab".into()));
+        let (mut pages, id) = (
+            Pages::new(Browsers::default(), Icons::default()),
+            BrowserId("tab".into()),
+        );
         pages.add(Browser::new(id.clone(), Some(address), 0));
         pages.runs(Running::Yes(Box::new(program)));
         pages.show(&id, VIEW);

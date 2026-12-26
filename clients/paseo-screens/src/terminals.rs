@@ -63,6 +63,7 @@ impl Screens {
             profiles: self.told().profiles.iter().map(offered).collect(),
             is_making_terminal: making.is_some(),
             has_changes: self.git(cx).is_some(),
+            has_browser: self.browsing.is_possible(cx),
             archived: self.archived_here(),
         };
         for (_, row) in self.paned.rows() {

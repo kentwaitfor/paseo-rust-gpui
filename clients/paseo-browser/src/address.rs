@@ -73,7 +73,7 @@ impl Address {
     }
 
     /// The name of its host, or all of it if it has none.
-    pub(crate) fn place(&self) -> String {
+    pub fn place(&self) -> String {
         let host = Url::parse(&self.0)
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned));

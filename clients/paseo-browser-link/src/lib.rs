@@ -205,6 +205,11 @@ pub enum PageTell {
     Icon {
         address: Option<String>,
     },
+    /// The picture from this address, as a PNG in base64.
+    IconPicture {
+        address: String,
+        png: String,
+    },
     Title {
         title: String,
     },

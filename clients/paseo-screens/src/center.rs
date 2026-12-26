@@ -397,6 +397,7 @@ impl Screens {
                     && self.can_archive_plain(key),
                 labels: own.as_ref().map_or(vec![], |own| self.label_choices(own)),
                 has_setup: self.can_show_setup(),
+                has_browser: self.browsing.is_possible(cx),
                 tabs: tabs.len(),
                 open,
                 ..Workspace::default()

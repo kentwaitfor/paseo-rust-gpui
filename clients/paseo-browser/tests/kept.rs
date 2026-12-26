@@ -1,6 +1,6 @@
 //! What is kept of the tabs is what Paseo keeps, so that both can read it.
 
-use paseo_browser::{Browser, BrowserId, Browsers, Device, Pages, Viewport};
+use paseo_browser::{Browser, BrowserId, Browsers, Device, Icons, Pages, Viewport};
 use serde_json::{Value, json};
 
 fn id(text: &str) -> BrowserId {
@@ -43,7 +43,7 @@ fn a_tab_comes_back_at_rest() {
 
 #[test]
 fn a_new_tab_has_all_that_paseo_wants() {
-    let mut pages = Pages::new(Browsers::default());
+    let mut pages = Pages::new(Browsers::default(), Icons::default());
     pages.add(Browser::new(id("one"), None, 5));
     pages.add(Browser::new(id("two"), Some("localhost:3000"), 5));
     let written: Value = serde_json::from_str(&pages.browsers().text()).unwrap();

@@ -77,6 +77,8 @@ mod attention;
 mod away;
 #[path = "screens/background_work.rs"]
 mod background_work;
+#[path = "screens/browsing.rs"]
+mod browsing;
 #[path = "screens/center.rs"]
 mod center;
 #[path = "screens/center_entries.rs"]

@@ -357,7 +357,8 @@ impl Drop for Program {
 }
 
 /// Serves this page at every path. Gives the port.
-pub fn serve(page: &'static str) -> u16 {
+pub fn serve(page: impl Into<String>) -> u16 {
+    let page = page.into();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     spawn(move || {
@@ -365,6 +366,7 @@ pub fn serve(page: &'static str) -> u16 {
             let Ok(mut connection) = connection else {
                 continue;
             };
+            let page = page.clone();
             spawn(move || {
                 let mut start = [0; 4096];
                 let _ = connection.read(&mut start);

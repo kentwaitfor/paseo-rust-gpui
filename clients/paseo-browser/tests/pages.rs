@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use paseo_browser::{
-    Address, Browser, BrowserId, Browsers, Engine, Heard, Pages, Running, Told, Trouble,
+    Address, Browser, BrowserId, Browsers, Engine, Heard, Icons, Pages, Running, Told, Trouble,
 };
 use paseo_browser_link::{Ask, PageAsk, PageId, PageTell, Tell, View};
 
@@ -33,7 +33,10 @@ impl Tab {
     /// Its page is number 1.
     fn at(address: Option<&str>) -> Self {
         let id = BrowserId("tab".into());
-        let (mut pages, asked) = (Pages::new(Browsers::default()), Asked::default());
+        let (mut pages, asked) = (
+            Pages::new(Browsers::default(), Icons::default()),
+            Asked::default(),
+        );
         pages.add(Browser::new(id.clone(), address, 0));
         pages.runs(Running::Yes(Box::new(asked.clone())));
         pages.show(&id, VIEW);
@@ -302,4 +305,28 @@ fn a_missing_sandbox_stays_the_reason_after_the_program_has_left() {
     ));
     assert!(matches!(tab.pages.ends(), Heard::Nothing));
     assert_eq!(tab.pages.trouble(), Some(Trouble::NoSandbox));
+}
+
+#[test]
+fn the_picture_of_a_page_is_kept_as_long_as_a_tab_has_it() {
+    let mut tab = Tab::at(None);
+    let id = tab.id.clone();
+    let icon = || address("https://example.com/icon");
+    let arrives = |tab: &mut Tab, address: String| {
+        let png = "png".into();
+        tab.told(PageTell::IconPicture { address, png });
+    };
+    tab.told(PageTell::Icon {
+        address: Some(icon()),
+    });
+    assert_eq!(tab.pages.icon(&id), None);
+    arrives(&mut tab, icon());
+    assert_eq!(tab.pages.icon(&id), Some("png"));
+    // That of a page that the tab has already left.
+    arrives(&mut tab, address("https://example.com/late"));
+    let kept = tab.pages.icons().text();
+    assert_eq!(kept, r#"{"https://example.com/icon":"png"}"#);
+    assert_eq!(Icons::read(Some(&kept)), *tab.pages.icons());
+    tab.pages.remove(&id);
+    assert_eq!(tab.pages.icons().text(), "{}");
 }

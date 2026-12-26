@@ -8,6 +8,7 @@ use crate::address::Address;
 use crate::browser::{Browser, BrowserId};
 use crate::browsers::Browsers;
 use crate::engine::{Engine, Pictures, Told};
+use crate::icons::Icons;
 use crate::viewport::Viewport;
 
 /// Whether the program with the pages is there.
@@ -73,6 +74,7 @@ enum State {
 /// All browser tabs, and the pages of those that were shown.
 pub struct Pages {
     browsers: Browsers,
+    icons: Icons,
     running: Running,
     pages: BTreeMap<BrowserId, Page>,
     /// How many pages there were. No number comes twice, also not after another start.
@@ -83,9 +85,10 @@ const CRASHED: &str = "This page crashed. Refresh it to load it again.";
 const FAILED: &str = "Failed to load page";
 
 impl Pages {
-    pub fn new(browsers: Browsers) -> Self {
+    pub fn new(browsers: Browsers, icons: Icons) -> Self {
         Self {
             browsers,
+            icons,
             running: Running::NotYet,
             pages: BTreeMap::new(),
             count: 0,
@@ -94,6 +97,15 @@ impl Pages {
 
     pub fn browsers(&self) -> &Browsers {
         &self.browsers
+    }
+
+    pub fn icons(&self) -> &Icons {
+        &self.icons
+    }
+
+    /// The picture of the page in a tab, as a PNG in base64.
+    pub fn icon(&self, id: &BrowserId) -> Option<&str> {
+        self.icons.get(self.browsers.get(id)?.icon.as_deref()?)
     }
 
     pub fn trouble(&self) -> Option<Trouble> {
@@ -123,6 +135,7 @@ impl Pages {
         self.ask(id, PageAsk::Close);
         self.pages.remove(id);
         self.browsers.remove(id);
+        self.icons.forget(&self.browsers);
     }
 
     /// Whether there is something to see of its page.
@@ -321,6 +334,10 @@ impl Pages {
                 browser.goes_to(Address::meant_by(&address));
             }
             PageTell::Icon { address } => browser.icon = address,
+            PageTell::IconPicture { address, png } => {
+                self.icons.add(address, png);
+                self.icons.forget(&self.browsers);
+            }
             PageTell::Title { title } => browser.title = title,
             PageTell::Loading {
                 loading,

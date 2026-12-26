@@ -37,6 +37,7 @@ use crate::archived::{Archived, ArchivedEvent, submenu};
 use crate::explorer::loading;
 use crate::mark::{self, Backdrop};
 use crate::names;
+use crate::page_icon::PageIcon;
 use crate::pane_buttons::{
     self, FOR_EXIT, FOR_MAXIMIZE, FOR_MENU, exit_focus_mode, opens_menu, pane_buttons,
 };
@@ -107,6 +108,8 @@ pub enum NewTab {
     Profile(String),
     /// What changed in the files.
     Changes,
+    /// Web pages.
+    Browser,
 }
 
 /// What this device does with files of the workspace. Nothing, if the daemon is on another one.
@@ -124,6 +127,7 @@ pub struct NewTabs {
     /// Another terminal is still being made.
     pub is_making_terminal: bool,
     pub has_changes: bool,
+    pub has_browser: bool,
     /// The agents of the workspace that were archived. `None` if the daemon can't list them.
     pub archived: Option<Archived>,
 }
@@ -181,6 +185,10 @@ fn new_tabs(can_reopen: bool, new: &NewTabs, now: &Zoned) -> Vec<Entry<TabsEvent
     let changes = item(names::NEW_DIFF, "Diff", Icon::FileDiff, changes);
     let changes = changes.shortcut(Action::ShowChanges);
     let changes = new.has_changes.then_some(changes);
+    let browser = TabsEvent::New(NewTab::Browser);
+    let browser = item(names::NEW_BROWSER, "Browser", Icon::Globe, browser);
+    let browser = browser.shortcut(Action::NewBrowser);
+    let browser = new.has_browser.then_some(browser);
     let archived = new.archived.as_ref();
     let archived = archived.map(|archived| submenu(archived, now, TabsEvent::Archived));
     let mut entries = vec![
@@ -188,6 +196,7 @@ fn new_tabs(can_reopen: bool, new: &NewTabs, now: &Zoned) -> Vec<Entry<TabsEvent
         terminal.disabled(new.is_making_terminal).into(),
     ];
     entries.extend(changes.map(Entry::from));
+    entries.extend(browser.map(Entry::from));
     entries.extend([
         Entry::Separator,
         reopen
@@ -812,7 +821,6 @@ pub(crate) fn picture_of(
         Subject::New(_) => Icon::Plus,
         Subject::Changes(_) => Icon::FileDiff,
         Subject::Commit(_) => Icon::GitCommit,
-        Subject::Browser(_) => Icon::Globe,
         Subject::Setup(_) => match tab.setup {
             Some(Status::Completed) => Icon::CircleCheck,
             Some(Status::Failed | Status::Blocked) => Icon::CircleAlert,
@@ -825,6 +833,10 @@ pub(crate) fn picture_of(
         Subject::File(_) => {
             let icon = FileIcon::new(title(tab), icon::SM);
             return (icon.into_any_element(), icon::SM);
+        }
+        Subject::Browser(ref id) => {
+            let (globe, size) = mark::tab_icon((Icon::Globe, icon::SM), color, backdrop, theme);
+            return (PageIcon::new(id, size, globe).into_any_element(), size);
         }
     };
     mark::tab_icon((icon, icon::SM), color, backdrop, theme)
