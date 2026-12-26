@@ -502,7 +502,17 @@ impl Chats {
         let agent = &*fetch.agent;
         let page = match &answer {
             Ok(message) => match &**message {
-                SessionOutboundMessage::FetchAgentTimelineResponse(answer) => Ok(&answer.payload),
+                SessionOutboundMessage::FetchAgentTimelineResponse(answer) => {
+                    match answer.payload.error.as_ref().filter(|why| !why.is_empty()) {
+                        Some(why) => Err(Failure::Refused {
+                            error: why.clone(),
+                            code: None,
+                            request: None,
+                            in_answer: true,
+                        }),
+                        None => Ok(&answer.payload),
+                    }
+                }
                 _ => Err(Failure::Broken("fetch_agent_timeline_response".into())),
             },
             Err(failure) => Err(failure.clone()),
