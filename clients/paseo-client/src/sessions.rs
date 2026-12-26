@@ -147,11 +147,6 @@ mod tests {
             assert!(matches!(answer(broken), Failure::Broken(_)));
         }
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn a_daemon_hears_where_the_agent_goes() {
