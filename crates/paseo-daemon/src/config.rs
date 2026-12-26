@@ -1,5 +1,6 @@
 //! Settings from the environment and `config.json`.
 
+mod access;
 mod file;
 mod host_names;
 mod log;
@@ -19,12 +20,13 @@ use paseo_core::git::Limits;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use self::access::Access;
 pub use self::host_names::HostNames;
 pub use self::log::{LogFormat, LogLevel, LogPlace, LogStyle};
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
 pub use self::relay::{RelayPlace, RelaySettings};
-pub use self::reload::Variables;
+pub use self::reload::{PASSWORD, Variables};
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 use crate::adapters::listening::Address;
@@ -79,18 +81,12 @@ pub struct Config {
     pub listen: Address,
     pub server_id: Option<String>,
     pub password: Password,
-    /// Web pages that may use this daemon, besides its own.
-    pub origins: Vec<String>,
-    /// What clients may call this machine.
-    pub host_names: HostNames,
     /// The folder with the web app that the daemon serves, if it does.
     pub web_app: Option<PathBuf>,
     /// The folder for new worktrees, if the user chose one.
     pub worktrees: Option<PathBuf>,
     /// How many Git commands there may be.
     pub git: Limits,
-    /// The proxies that may say how a browser reached them.
-    pub proxies: Proxies,
     pub relay: RelaySettings,
     /// Takes the place of the service that reaches phones, for tests.
     pub push_service: Option<String>,
@@ -138,13 +134,9 @@ impl Config {
         };
         let Resolved {
             settings,
-            origins,
-            proxies,
             relay,
             git,
         } = Resolved::read(file, &saved, &variable)?;
-        let host_names = variable("PASEO_HOSTNAMES").or_else(|| variable("PASEO_ALLOWED_HOSTS"));
-        let host_names = HostNames::read(host_names.as_deref(), &saved);
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
         Ok(Self {
@@ -152,12 +144,9 @@ impl Config {
             user_home,
             home,
             listen,
-            origins,
-            host_names,
             web_app,
             worktrees,
             git,
-            proxies,
             relay,
             push_service: variable("PASEO_PUSH_URL"),
             server_id: variable("PASEO_SERVER_ID"),
@@ -171,8 +160,6 @@ impl Config {
 /// What the file and the environment say together. The file can be read again while the daemon runs.
 struct Resolved {
     settings: Settings,
-    origins: Vec<String>,
-    proxies: Proxies,
     relay: RelaySettings,
     git: Limits,
 }
@@ -188,15 +175,11 @@ impl Resolved {
         let app = variable("PASEO_APP_BASE_URL")
             .or_else(|| text_at(saved, "/app/baseUrl"))
             .unwrap_or_else(|| WEB_APP.into());
-        let origins = origins(saved, variable("PASEO_CORS_ORIGINS"));
-        let proxies = Proxies::read(
-            variable("PASEO_TRUSTED_PROXIES").as_deref(),
-            saved.pointer("/daemon/trustedProxies"),
-        )
-        .context("daemon.trustedProxies")?;
+        let access = Access::read(saved, &variable)?;
         let relay = RelaySettings::read(saved, &variable)?;
         let git = git_limits(saved, &variable).context("config.json: daemon.git")?;
-        let settings = Settings::new(file, saved, app, origins.clone())
+        let settings = Settings::new(file, saved, app)
+            .with_access(access)
             .with_relay(relay.enabled, relay.is_fixed)
             .without_tools(
                 variable(NO_TOOLS).is_some(),
@@ -205,8 +188,6 @@ impl Resolved {
             .with_git(git);
         Ok(Self {
             settings,
-            origins,
-            proxies,
             relay,
             git,
         })
@@ -412,13 +393,16 @@ mod tests {
 
     #[test]
     fn web_pages_are_allowed_by_the_file_and_the_environment() {
-        assert_eq!(load(&[], None).unwrap().origins, [WEB_APP]);
+        let pages = |settings: &[(&str, &str)], saved| {
+            let access = load(settings, saved).unwrap().settings.access();
+            access.origins.clone()
+        };
+        assert_eq!(pages(&[], None), [WEB_APP]);
         let saved = r#"{"daemon":{"cors":{"allowedOrigins":["http://a.example"]}}}"#;
         let more = [("PASEO_CORS_ORIGINS", "http://b.example, ,http://c.example")];
-        let config = load(&more, Some(saved)).unwrap();
         let all = ["http://a.example", "http://b.example", "http://c.example"];
-        assert_eq!(config.origins, all);
-        assert!(load(&[], Some("{}")).unwrap().origins.is_empty());
+        assert_eq!(pages(&more, Some(saved)), all);
+        assert!(pages(&[], Some("{}")).is_empty());
     }
 
     #[test]
