@@ -36,6 +36,16 @@ pub fn sealed_length(length: usize) -> usize {
     length + parts(length) * (LENGTH + HEAD + TAG)
 }
 
+/// The longest message that has at most this length once it is encrypted, also as base64.
+pub fn longest_sealed_in(length: usize) -> usize {
+    let room = length / 4 * 3;
+    let mut fits = room;
+    while fits > 0 && sealed_length(fits) > room {
+        fits = room.saturating_sub(sealed_length(fits) - fits);
+    }
+    fits
+}
+
 pub fn seal(frame: &Frame, noise: &mut TransportState) -> Result<Vec<u8>, Wrong> {
     let data = frame.bytes();
     let whole = u32::try_from(data.len()).map_err(|_| Wrong("frame too large"))?;
@@ -221,6 +231,16 @@ mod tests {
         for (parts, reason) in wrong {
             assert_eq!(opened(parts), Err(Wrong(reason)), "{parts:?}");
         }
+    }
+
+    #[test]
+    fn the_longest_message_just_fits() {
+        // Paseo's own function gives these numbers.
+        for (wire, longest) in [(0, 0), (3, 0), (100_000, 74_952), (32 << 20, 25_156_584)] {
+            assert_eq!(longest_sealed_in(wire), longest);
+        }
+        let base64 = |length: usize| sealed_length(length).div_ceil(3) * 4;
+        assert!(base64(74_952) <= 100_000 && base64(74_953) > 100_000);
     }
 
     #[test]

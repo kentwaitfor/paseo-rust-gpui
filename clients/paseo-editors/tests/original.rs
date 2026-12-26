@@ -7,8 +7,8 @@ use std::io::{self, ErrorKind};
 use std::num::NonZeroU32;
 
 use paseo_editors::{
-    Disk, Entry, EntryKind, Icon, Kind, Launch, Machine, Preference, Refusal, Request, System,
-    chosen, launch, offered, open_by_default,
+    Disk, Entry, EntryKind, Icon, Kind, Launch, Machine, Offer, Preference, Refusal, Request,
+    System, chosen, editor, file_manager, launch, offered, open_by_default,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -177,4 +177,27 @@ fn it_finds_and_starts_what_the_original_does() {
         println!("story {number}");
         compare(&serde_json::from_str(story).unwrap());
     }
+}
+
+#[test]
+fn menus_name_the_editor_that_the_person_wants() {
+    let offer = |id, kind| Offer {
+        id,
+        label: id,
+        kind,
+        icon: Icon::Terminal,
+    };
+    let all = [
+        offer("finder", Kind::FileManager),
+        offer("cursor", Kind::Editor),
+        offer("zed", Kind::Editor),
+    ];
+    let named = |wants| editor(&all, wants).map(|offer| offer.id);
+    assert_eq!(named(Some("zed")), Some("zed"));
+    for other in [None, Some("gone"), Some("finder")] {
+        assert_eq!(named(other), Some("cursor"));
+    }
+    assert_eq!(editor(&all[..1], None), None);
+    assert_eq!(file_manager(&all).map(|offer| offer.id), Some("finder"));
+    assert_eq!(file_manager(&all[1..]), None);
 }

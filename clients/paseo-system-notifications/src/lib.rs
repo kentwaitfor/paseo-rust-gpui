@@ -1,5 +1,5 @@
-//! The [`System`](paseo_notifications::System) of [`paseo_notifications`] for Linux desktops and for
-//! browsers.
+//! The [`System`](paseo_notifications::System) of [`paseo_notifications`] for macOS, for
+//! Linux desktops and for browsers.
 //!
 //! Each reports what happens as an [`Event`], for the [`Board`](paseo_notifications::Board).
 
@@ -9,11 +9,15 @@ use paseo_notifications::NoticeId;
 mod browser;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod mac;
 
 #[cfg(target_family = "wasm")]
 pub use browser::Browser;
 #[cfg(target_os = "linux")]
 pub use linux::{App, Linux};
+#[cfg(target_os = "macos")]
+pub use mac::Mac;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
