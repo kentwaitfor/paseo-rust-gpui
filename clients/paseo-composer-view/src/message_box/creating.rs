@@ -13,6 +13,7 @@ impl MessageBox {
             Purpose::Send => false,
             // What the text has links to can still become what the workspace starts from.
             Purpose::Create => self.references.read(cx).is_busy(),
+            Purpose::Launch(_) => false,
         };
         waits || self.feed.is_blocked || self.is_busy()
     }
@@ -30,7 +31,7 @@ impl MessageBox {
     pub(super) fn submit(&mut self, when: When, window: &mut Window, cx: &mut Context<Self>) {
         match self.feed.purpose {
             Purpose::Send => self.send(when, window, cx),
-            Purpose::Create => self.create(when, cx),
+            Purpose::Create | Purpose::Launch(_) => self.create(when, cx),
         }
     }
 

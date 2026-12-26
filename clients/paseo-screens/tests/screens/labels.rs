@@ -39,7 +39,7 @@ impl LabelsWorkspaces for Asked {
 }
 
 impl App {
-    fn follow_labels(&mut self, all: &[WorkspaceLabelDefinition]) {
+    pub(super) fn follow_labels(&mut self, all: &[WorkspaceLabelDefinition]) {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| {

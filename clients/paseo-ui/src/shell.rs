@@ -1,6 +1,7 @@
 //! What fills a window: the sidebar and the explorer beside or over the main area.
 
 mod explorer;
+mod shortcuts;
 
 use std::time::Duration;
 
@@ -30,8 +31,7 @@ use crate::question;
 use crate::quitting::quitting;
 use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
-use crate::shortcut::Keyboard;
-use crate::shortcuts;
+use crate::shortcuts as keys;
 pub use crate::sidebar::Menus;
 use crate::sidebar::{self, Presses};
 use crate::slide::Slide;
@@ -45,20 +45,7 @@ use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
 pub use explorer::{Explorer, ExplorerMoved};
 
-actions!(
-    shell,
-    [
-        ToggleSidebar,
-        ToggleExplorer,
-        ToggleSidebars,
-        AddProject,
-        ArchiveWorkspace,
-        UndoArchive,
-        ToggleSettings,
-        FocusNext,
-        FocusPrevious
-    ]
-);
+actions!(shell, [FocusNext, FocusPrevious]);
 
 /// Sets up what every window needs.
 pub fn init(preference: Preference, device: Device, cx: &mut App) {
@@ -66,7 +53,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     cx.set_global(keyboard);
     cx.set_global(device.pointer);
     cx.set_global(Kept(device.storage));
-    shortcuts::init(cx);
+    keys::init(cx);
     font::init(cx);
     sheet::init(cx);
     theme::init(preference, cx);
@@ -74,31 +61,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     toast::init(cx);
     download::init(cx);
     content::init(keyboard, cx);
-    let [sidebar, explorer, both, undo, settings] = match keyboard {
-        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-z", "cmd-,"],
-        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-.", "ctrl-z", "ctrl-,"],
-    };
     cx.bind_keys([
-        KeyBinding::new(sidebar, ToggleSidebar, None),
-        KeyBinding::new(explorer, ToggleExplorer, None),
-        KeyBinding::new("ctrl-`", ToggleExplorer, None),
-        match keyboard {
-            Keyboard::Mac => KeyBinding::new("cmd-o", AddProject, None),
-            // In a terminal it belongs to the program.
-            Keyboard::Other => KeyBinding::new("ctrl-o", AddProject, Some("!Terminal")),
-        },
-        KeyBinding::new(both, ToggleSidebars, None),
-        match keyboard {
-            Keyboard::Mac => KeyBinding::new("cmd-shift-backspace", ArchiveWorkspace, None),
-            Keyboard::Other => {
-                KeyBinding::new("ctrl-shift-backspace", ArchiveWorkspace, Some("!Terminal"))
-            }
-        },
-        // Text has its own.
-        KeyBinding::new(undo, UndoArchive, Some("!Terminal && !TextField")),
-    ]);
-    cx.bind_keys([
-        KeyBinding::new(settings, ToggleSettings, None),
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
     ]);
@@ -154,12 +117,16 @@ pub struct Shell {
     explorer: Option<Explorer>,
     /// From the one behind all others to the one in front.
     sheets: Vec<OpenSheet>,
+    /// The list of the shortcuts, if it is open.
+    dialog: WeakEntity<keys::ShortcutsDialog>,
     /// Each covers all else while it has something to show.
     over: Vec<AnyView>,
     toasts: Entity<Toasts>,
     downloads: Entity<Downloads>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    /// At the end of the line at the top of a phone, for a screen without a header.
+    on_phones: Option<AnyView>,
     has_usage: bool,
     menus: Menus,
     /// The screen needs the place of the header.
@@ -205,15 +172,13 @@ pub enum Asked {
     AddProject,
     /// Not in a certain project.
     NewWorkspace,
-    /// The one that is open.
-    ArchiveWorkspace,
-    /// The last one, as long as that is offered.
-    UndoArchive,
     /// Of the list of workspaces, on a phone.
     DisplayPreferences,
     OpenSettings,
     /// The page about them in the settings.
     AgentProfiles,
+    /// The page about the profiles for terminals.
+    TerminalProfiles,
     /// By the key, which also leaves them.
     ToggleSettings,
     /// The report about the app.
@@ -273,6 +238,7 @@ impl Shell {
         let opened = cx.background_executor().now();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        keys::answer(&cx.entity(), window, cx);
         // Paseo's app for tablets starts without the sidebar.
         let panels = Panels::read(&*Kept::of(cx), !MOBILE_APP);
         Self {
@@ -285,10 +251,12 @@ impl Shell {
             workspaces: None,
             explorer: None,
             sheets: vec![],
+            dialog: WeakEntity::new_invalid(),
             over: vec![],
             toasts: Toasts::of_app(cx),
             downloads: Downloads::of(cx),
             has_tabs: false,
+            on_phones: None,
             has_usage: true,
             menus: Menus::default(),
             is_header_hidden: false,
@@ -317,6 +285,9 @@ impl Shell {
                 }),
                 // No finger is left half way, also not in the picture of the app that iOS keeps.
                 cx.observe_window_activation(window, |shell, window, cx| {
+                    if !window.is_window_active() {
+                        keys::lose_keys(cx);
+                    }
                     if !window.is_window_active() && !shell.swipes.is_empty() {
                         shell.swipes.clear();
                         shell.slide = shell.slide.arrived();
@@ -412,6 +383,13 @@ impl Shell {
             self.has_tabs = has_tabs;
             cx.notify();
         }
+    }
+
+    /// Puts something at the end of the line at the top, in a window as narrow as a phone. A screen
+    /// with a header has its own things there.
+    pub fn show_on_phones(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
+        self.on_phones = view;
+        cx.notify();
     }
 
     /// Fills the window, in place of the sidebar and the main area, until [`Self::leave_front`]. On
@@ -594,6 +572,7 @@ impl Shell {
     /// Closes the sidebar and the explorer if one of them is open, and otherwise opens both.
     fn toggle_sidebars(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.explorer.is_none() {
+            self.toggle_sidebar(window, cx);
             return;
         }
         let (sidebar, explorer) = (self.is_sidebar_open(window), self.is_explorer_open(window));
@@ -1179,6 +1158,7 @@ impl Shell {
         };
         let actions = self.screen.as_ref().and_then(|own| own.actions.clone());
         let actions = actions.filter(|_| !compact);
+        let on_phones = self.on_phones.clone().filter(|_| compact);
         let line = div()
             .h_full()
             .flex()
@@ -1192,6 +1172,7 @@ impl Shell {
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             )
             .children(actions)
+            .children(on_phones.map(|view| div().ml_auto().child(view)))
             .children(self.header_toggle(layout, buttons, cx));
         // A wide window without a header keeps its place.
         let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());
@@ -1330,8 +1311,8 @@ impl Render for Shell {
         let has_grips = drawn && !window.is_maximized();
         let theme = cx.theme();
         let root = div()
-            // A shortcut that leaves out the terminal needs some context to be heard in.
-            .key_context("Shell")
+            .capture_key_down(keys::hear_key)
+            .on_modifiers_changed(|event, window, cx| keys::hold(event.modifiers, window, cx))
             .track_focus(&self.focus)
             .relative()
             .size_full()
@@ -1382,15 +1363,13 @@ impl Render for Shell {
                 })
                 .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
                 .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
-                .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| {
-                    cx.emit(Asked::ToggleSettings);
-                }))
                 .child(front)
                 .when(is_over && covering, |root| {
                     root.child(self.covering_sidebar(&layout, buttons, cx))
                 })
                 .children(sheets)
                 .child(downloads)
+                .children(self.over.clone())
                 .child(toasts)
                 .children(quitting)
                 .children(window_buttons)
@@ -1402,74 +1381,61 @@ impl Render for Shell {
         let corner_toggle = Self::keeps_toggle_at_corner(&layout, buttons)
             .then(|| self.corner_toggle(&layout, cx))
             .flatten();
-        root.on_action(cx.listener(|shell, _: &ToggleSidebar, window, cx| {
-            shell.toggle_sidebar(window, cx);
-        }))
-        .on_action(cx.listener(|shell, _: &ToggleExplorer, window, cx| {
-            shell.toggle_explorer(window, cx);
-        }))
-        .on_action(cx.listener(|shell, _: &ToggleSidebars, window, cx| {
-            shell.toggle_sidebars(window, cx);
-        }))
-        .on_action(cx.listener(|_, _: &AddProject, _, cx| cx.emit(Asked::AddProject)))
-        .on_action(cx.listener(|_, _: &ArchiveWorkspace, _, cx| cx.emit(Asked::ArchiveWorkspace)))
-        .on_action(cx.listener(|_, _: &UndoArchive, _, cx| cx.emit(Asked::UndoArchive)))
-        .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
-        .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
-        .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| cx.emit(Asked::ToggleSettings)))
-        .when(can_swipe, |root| root.child(Self::follow_finger(cx)))
-        .child(
-            div()
-                .named(if layout.compact {
-                    names::COMPACT_SHELL
-                } else {
-                    names::WIDE_SHELL
-                })
-                .size_full()
-                .flex()
-                .when(docked, |row| row.child(self.docked_sidebar(&layout, cx)))
-                .when_some(layout.spine, |row, spine| {
-                    row.child(div().flex_none().w(px(spine.gap)))
-                })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .flex_col()
-                        .when(!self.is_header_hidden, |main| {
-                            main.child(self.header(&layout, buttons, cx))
-                        })
-                        .children(self.screen.as_ref().map(|screen| {
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_hidden()
-                                .child(screen.body.clone())
-                        })),
-                )
-                .children(self.docked_explorer(&layout, buttons, cx)),
-        )
-        .when(covering, |root| {
-            root.child(self.covering_sidebar(&layout, buttons, cx))
-        })
-        .when(layout.toggle_owner == ToggleOwner::Window, |root| {
-            root.child(self.window_toggle(&layout, cx))
-        })
-        .children(corner_toggle)
-        .children(explorer)
-        .when(self.resize.is_some(), |root| {
-            root.cursor(CursorStyle::ResizeColumn)
-                .child(Self::follow_pointer(cx))
-        })
-        .children(sheets)
-        .child(downloads)
-        .children(self.over.clone())
-        .child(toasts)
-        .children(quitting)
-        .children(window_buttons)
-        .children(grips)
-        .into_any_element()
+        root.on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
+            .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+            .when(can_swipe, |root| root.child(Self::follow_finger(cx)))
+            .child(
+                div()
+                    .named(if layout.compact {
+                        names::COMPACT_SHELL
+                    } else {
+                        names::WIDE_SHELL
+                    })
+                    .size_full()
+                    .flex()
+                    .when(docked, |row| row.child(self.docked_sidebar(&layout, cx)))
+                    .when_some(layout.spine, |row, spine| {
+                        row.child(div().flex_none().w(px(spine.gap)))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .when(!self.is_header_hidden, |main| {
+                                main.child(self.header(&layout, buttons, cx))
+                            })
+                            .children(self.screen.as_ref().map(|screen| {
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .overflow_hidden()
+                                    .child(screen.body.clone())
+                            })),
+                    )
+                    .children(self.docked_explorer(&layout, buttons, cx)),
+            )
+            .when(covering, |root| {
+                root.child(self.covering_sidebar(&layout, buttons, cx))
+            })
+            .when(layout.toggle_owner == ToggleOwner::Window, |root| {
+                root.child(self.window_toggle(&layout, cx))
+            })
+            .children(corner_toggle)
+            .children(explorer)
+            .when(self.resize.is_some(), |root| {
+                root.cursor(CursorStyle::ResizeColumn)
+                    .child(Self::follow_pointer(cx))
+            })
+            .children(sheets)
+            .child(downloads)
+            .children(self.over.clone())
+            .child(toasts)
+            .children(quitting)
+            .children(window_buttons)
+            .children(grips)
+            .into_any_element()
     }
 }

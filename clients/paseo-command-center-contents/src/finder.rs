@@ -108,6 +108,21 @@ enum For {
 }
 
 impl Look {
+    /// Of a tab where nothing is typed yet.
+    pub fn on(tab: Tab) -> Self {
+        Self {
+            tab: Some(tab),
+            ..Self::default()
+        }
+    }
+
+    pub fn for_files() -> Self {
+        Self {
+            is_for_files: true,
+            ..Self::default()
+        }
+    }
+
     /// `None` while the command center is closed.
     pub fn of(center: &CenterView<Paseo>) -> Option<Self> {
         Some(Self {

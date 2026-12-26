@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
 use paseo_changes_view::git_icon;
-use paseo_command_center::{Entry, Rank, SublistName};
+use paseo_command_center::{Entry, Rank, Shown, SublistName};
 use paseo_command_center_view::Glyph::{self, Usual};
 use paseo_git_actions::{Actions, Forge, Offer};
 use paseo_shortcuts::Action;
 use paseo_ui::icon::Icon;
+use paseo_workspaces::{Assignment, Choice as OfLabel};
 
-use crate::build::{Made, Section, action};
+use crate::build::{Choice, Made, Section, action};
 use crate::{Do, Panel, Paseo, Place, TabDo};
 
 /// How things are with the workspace that is open.
@@ -23,6 +24,8 @@ pub struct Workspace<'a> {
     /// `None` if its host has no pins.
     pub is_pinned: Option<bool>,
     pub has_setup: bool,
+    /// All that its host has, in order. None while the host is away.
+    pub labels: Vec<OfLabel>,
     /// How many tabs there are in the pane that has the focus.
     pub tabs: usize,
     pub open: Option<OpenTab>,
@@ -73,7 +76,29 @@ pub fn workspace(now: &Workspace<'_>) -> Vec<Rc<Entry<Paseo>>> {
     made.extend(git(now));
     made.extend(about(now));
     let made = made.into_iter().map(|made| WORKSPACE.action(made));
-    made.chain([FILES.action(search_files())]).collect()
+    made.chain(labels(now))
+        .chain([FILES.action(search_files())])
+        .collect()
+}
+
+/// Unlike the other choices, a workspace can have several, so choosing one that it has takes it away.
+fn labels(now: &Workspace<'_>) -> impl Iterator<Item = Rc<Entry<Paseo>>> {
+    (30..).zip(&now.labels).map(|(rank, own)| {
+        let name = own.label.name.as_str();
+        let choice = Choice {
+            id: format!("label:{name}"),
+            path: vec!["Labels".into(), name.into()],
+            icon: Glyph::Label(own.label.color),
+            is_chosen: own.is_assigned,
+            does: Do::Label(Assignment {
+                label: own.label.clone(),
+                is_assigned: !own.is_assigned,
+                is_new: false,
+            }),
+        };
+        let keywords = vec!["label".into(), "tag".into(), name.into()];
+        WORKSPACE.choice(Rank::from(rank), Shown::WhenTyped, keywords, choice)
+    })
 }
 
 /// The same list as its shortcut opens.

@@ -3,7 +3,9 @@
 use gpui::{Context, Window};
 use paseo_client::Failure;
 use paseo_protocol::WorkspaceLabelDefinition;
+use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Access, Assignment, Catalog, LabelChange, LabelName, WorkspaceKey};
+use paseo_workspaces::{Choice, Choosing, Workspace};
 
 use crate::daemon::Answer;
 use crate::screens::Screens;
@@ -61,6 +63,27 @@ impl Screens {
             Access::Offline
         };
         Catalog::new(&own.said, access)
+    }
+
+    /// The labels that a workspace can have, unless the daemon is away.
+    pub(crate) fn label_choices(&self, own: &Workspace) -> Vec<Choice> {
+        Choosing::default().choices(&self.catalog(), &own.labels)
+    }
+
+    /// Without the menu of its row, so the user hears only what went wrong.
+    pub(crate) fn label_quietly(
+        &self,
+        key: &WorkspaceKey,
+        own: &Assignment,
+        cx: &mut Context<Self>,
+    ) {
+        let done = self.daemon.label_workspace(&key.id, own);
+        cx.spawn(async move |_, cx| {
+            if let Err(why) = done.await {
+                cx.update(|cx| toast::show(Toast::error(reason(&why)), cx));
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn label(

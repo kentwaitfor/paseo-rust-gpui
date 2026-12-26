@@ -27,10 +27,12 @@ use paseo_ui::control::Press;
 use paseo_ui::layout::Viewport;
 use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
+use paseo_ui::shortcuts;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
+use paseo_workspaces::importing::Goal;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
     Activities, Arrangement, ClosedTabs, FileSpot, Heading, Host, HostId, List, Subject, Tabs,
@@ -45,12 +47,15 @@ use crate::adding::Projects;
 use crate::archived::Failures;
 use crate::archiving::Undo;
 use crate::attention::Attention;
+use crate::away::Away;
 use crate::boxes::Boxes;
+use crate::center::Finding;
 use crate::daemon::{Daemon, Told};
 use crate::explorer::{ExplorerEvent, ExplorerPane};
 use crate::file::{FilePane, Open};
 use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
+use crate::keys::Switching;
 use crate::labels::Labels;
 use crate::managing;
 use crate::new_agent::NewAgents;
@@ -90,8 +95,8 @@ pub struct Screens {
     pub(crate) reading: Reading,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
-    activities: Activities,
-    arrangement: Arrangement,
+    pub(crate) activities: Rc<Activities>,
+    pub(crate) arrangement: Arrangement,
     /// What rows show.
     shown: Shown,
     /// What is kept with the arrangement.
@@ -159,6 +164,8 @@ pub struct Screens {
     /// The daemon was asked to pin these, or not to.
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
+    /// The open workspace is not there.
+    pub(crate) away: Option<Away>,
     pub(crate) removals: Removals,
     pub(crate) workspace_labels: Labels,
     pub(crate) managing: managing::Open,
@@ -168,13 +175,15 @@ pub struct Screens {
     pub(crate) header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
+    pub(crate) switching: Switching,
+    pub(crate) finding: Finding,
     /// What the daemon knows of this.
     pub(crate) viewed: Option<String>,
     folder: Option<String>,
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 15],
+    _subscriptions: [Subscription; 14],
 }
 
 impl Screens {
@@ -204,7 +213,7 @@ impl Screens {
             let switcher = cx.new(SwitcherView::new);
             let header = cx.new(|cx| HeaderView::new(switcher.clone(), cx));
             let scripts = header.read(cx).scripts().clone();
-            Self::hear_keys(window, cx);
+            Self::hear_find(window, cx);
             let files = daemon.clone();
             let ask = move |file: There, unless: Option<String>| -> Answered {
                 let wanted = ReadFile::named(&file.path, file.folder.as_deref());
@@ -223,7 +232,6 @@ impl Screens {
                     cx.subscribe(&header, Self::hear_header),
                     cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
-                    cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
                     cx.observe(&own_shell, |screens, shell, cx| {
                         let is_covered = shell.read(cx).is_covered();
@@ -247,13 +255,15 @@ impl Screens {
                 ],
                 notice: cx.new(Notice::new),
                 daemon,
+                finding: Finding::new(clock.clone(), window, cx),
+                switching: Switching::new(clock.clone(), window, cx),
                 clock,
                 shell: weak,
                 sending: Sending::of(cx),
                 reading: Reading::of(cx),
                 told: Told::default(),
                 loaded: chats::Shown::default(),
-                activities: Activities::default(),
+                activities: Rc::default(),
                 arrangement,
                 shown: Shown::default(),
                 arranged,
@@ -261,6 +271,7 @@ impl Screens {
                 last: None,
                 open_project: None,
                 awaited: None,
+                away: None,
                 page: None,
                 ordered: vec![],
                 tabs: BTreeMap::new(),
@@ -308,11 +319,15 @@ impl Screens {
                 kept_open: BTreeSet::new(),
             };
             if let Some(key) = selected {
+                screens.switching.visit(&key, &*storage(cx));
                 screens.select(key, cx);
             }
             screens.show(window, cx);
             screens
         });
+        shortcuts::answer(&screens, window, cx);
+        shell.cover_with(screens.read(cx).finding.view.clone().into(), cx);
+        shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
         let own_is_open = own.selected.is_some();
@@ -336,6 +351,7 @@ impl Screens {
         if told.host.is_some() && told.host != self.told.host {
             self.album.update(cx, |album, _| album.forget_files());
         }
+        let was_there = self.workspace().is_some();
         self.told = if told.host.is_some() {
             told
         } else {
@@ -354,7 +370,15 @@ impl Screens {
         let awaited = self.awaited.take();
         self.awaited = awaited.filter(|key| workspaces.get(&key.id).is_none());
         self.follow_import(window, cx);
-        if self.is_gone() || self.needs_page() {
+        let is_gone = self.is_gone();
+        if let Some(key) = self
+            .selected
+            .clone()
+            .filter(|_| is_gone && self.is_lost(was_there))
+        {
+            self.lose(key, cx);
+            self.show(window, cx);
+        } else if is_gone || self.needs_page() {
             self.replace_workspace(window, cx);
         } else {
             self.show(window, cx);
@@ -370,6 +394,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.loaded = chats;
+        self.hear_arrival(window, cx);
         self.show_chats(window, cx);
         self.show_track(window, cx);
         self.clear_attention(window, cx);
@@ -404,7 +429,7 @@ impl Screens {
             return nothing();
         };
         let agents = &self.told.directory.agents;
-        self.activities.follow(agents.iter(), &id);
+        Rc::make_mut(&mut self.activities).follow(agents.iter(), &id);
         let mut arrangement = std::mem::take(&mut self.arrangement);
         let going = self.going(&id);
         let host = self.told_host(&id, &going);
@@ -460,6 +485,7 @@ impl Screens {
                 ExplorerEvent::Moved => screens.show_soon(cx),
                 ExplorerEvent::Open(from, wanted) => screens.open_wanted(&own, *from, wanted, cx),
                 ExplorerEvent::Archive => screens.archive_soon(own.clone(), cx),
+                ExplorerEvent::Repository => screens.show_center_soon(cx),
             })
             .detach();
             self.explorers.insert(key.clone(), pane);
@@ -474,7 +500,8 @@ impl Screens {
     }
 
     pub(crate) fn shown_tab(&self) -> Option<&Subject> {
-        self.tabs.get(self.selected.as_ref()?)?.selected()
+        let open = self.selected.as_ref().filter(|_| !self.lacks_workspace())?;
+        self.tabs.get(open)?.selected()
     }
 
     /// The agent whose chat is to see.
@@ -487,9 +514,11 @@ impl Screens {
 
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_away(window, cx);
         self.follow_arrival(cx);
         self.remember_project();
         self.show_page(window, cx);
+        self.show_launcher(window, cx);
         self.make_terminal(window, cx);
         self.restart_scripts(window, cx);
         self.list_terminals(cx);
@@ -529,6 +558,7 @@ impl Screens {
         self.tell_daemon();
         self.clear_attention(window, cx);
         self.show_syncing(cx);
+        self.follow_center(window, cx);
         cx.notify();
     }
 
@@ -1025,10 +1055,10 @@ impl Screens {
                 self.new_workspace_in(project.as_ref(), window, cx);
                 return;
             }
-            ListEvent::ImportSession => self.ask_for_session(None, window, cx),
+            ListEvent::ImportSession => self.ask_for_session(Goal::Open, window, cx),
             ListEvent::Arrange(choice) => {
                 self.arrangement.apply(choice);
-                sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+                self.keep_arrangement(cx);
             }
             ListEvent::Reorder(new) => {
                 self.arrangement.reorder(new.clone());
@@ -1049,6 +1079,10 @@ impl Screens {
         toast::show(Toast::copied(Some(what)), cx);
     }
 
+    pub(crate) fn keep_arrangement(&self, cx: &Context<Self>) {
+        sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+    }
+
     /// Of the row and of the list in the header.
     fn hear_tabs<V>(
         &mut self,
@@ -1058,14 +1092,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            TabsEvent::Select(tab) => {
-                self.await_no_agent();
-                if let Some(tabs) = self.open_tabs() {
-                    tabs.select(tab);
-                }
-                self.attention.focus();
-                self.show(window, cx);
-            }
+            TabsEvent::Select(tab) => self.go_to_tab(tab, window, cx),
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
             TabsEvent::New(NewTab::Terminal) => self.new_terminal(None, window, cx),
             TabsEvent::New(NewTab::Profile(id)) => self.start_profile(id, window, cx),
@@ -1087,7 +1114,7 @@ impl Screens {
         // Without the shell there is nothing in front.
         let _ = self
             .shell
-            .update(cx, |shell, cx| shell.leave_front(window, cx));
+            .update(cx, |shell, cx| shell.go_to_main(window, cx));
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
@@ -1099,16 +1126,21 @@ impl Screens {
     }
 
     pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
+        self.switching.visit(&key, &*storage(cx));
+        self.away = self.away.take().filter(|away| away.is_of(&key));
         self.select(key, cx);
         self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
     pub(crate) fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
         let body = cx.entity().into();
-        let has_tabs = self.selected.is_some();
+        let has_tabs = self.selected.is_some() && self.away.is_none();
         let (beside, actions) = (self.beside(cx), self.actions(cx));
+        // Only the page for a new workspace has no header.
+        let on_phones = header.is_none().then(|| Self::import_on_phones(cx));
         let _ = self.shell.update(cx, |shell, cx| {
             shell.show_tabs(has_tabs, cx);
+            shell.show_on_phones(on_phones, cx);
             let screen = Screen {
                 header,
                 actions,
@@ -1131,6 +1163,9 @@ impl Screens {
         }
         if self.selected.is_none() {
             return div().into_any_element();
+        }
+        if let Some(away) = self.draw_away(window, cx) {
+            return away;
         }
         if let Some(Subject::Terminal(id)) = self.shown_tab() {
             let pane = self.terminals.get(id).cloned();
@@ -1226,7 +1261,7 @@ impl Render for Screens {
             .flex()
             .flex_col()
             .bg(cx.theme().colors.surface0)
-            .children(self.page.is_none().then(|| self.row.clone()))
+            .children((self.page.is_none() && self.away.is_none()).then(|| self.row.clone()))
             .child(div().flex_1().min_h_0().child(self.body(window, cx)))
             .child(self.lightbox.clone())
     }

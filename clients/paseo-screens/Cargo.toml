@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }
 jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-archive = { path = "../paseo-archive" }
 paseo-attachments = { path = "../paseo-attachments" }
 paseo-attachments-view = { path = "../paseo-attachments-view" }
 paseo-chat = { path = "../paseo-chat" }
@@ -16,6 +17,10 @@ paseo-chat-view = { path = "../paseo-chat-view" }
 paseo-changes = { path = "../paseo-changes" }
 paseo-changes-view = { path = "../paseo-changes-view" }
 paseo-client = { path = "../paseo-client" }
+paseo-command-center = { path = "../paseo-command-center" }
+paseo-command-center-contents = { path = "../paseo-command-center-contents" }
+paseo-command-center-entries = { path = "../paseo-command-center-entries" }
+paseo-command-center-view = { path = "../paseo-command-center-view" }
 paseo-completion = { path = "../paseo-completion" }
 paseo-composer = { path = "../paseo-composer" }
 paseo-composer-view = { path = "../paseo-composer-view" }
@@ -27,6 +32,8 @@ paseo-profiles-view = { path = "../paseo-profiles-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-pull-request = { path = "../paseo-pull-request" }
 paseo-pull-request-view = { path = "../paseo-pull-request-view" }
+paseo-settings = { path = "../paseo-settings" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-terminal-view = { path = "../paseo-terminal-view" }
 paseo-ui = { path = "../paseo-ui" }

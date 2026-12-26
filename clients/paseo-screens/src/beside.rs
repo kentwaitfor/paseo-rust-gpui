@@ -2,9 +2,10 @@
 
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Window};
+use paseo_changes_view::GitButton;
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
-use paseo_workspaces::{Subject, Tabs, WantedFile, WorkspaceKey};
+use paseo_workspaces::{ExplorerView, Subject, Tabs, WantedFile, WorkspaceKey};
 
 use crate::download::download;
 use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
@@ -20,8 +21,10 @@ impl Render for Buttons {
 }
 
 impl Screens {
+    /// None beside the page of a workspace that is not there.
     pub(crate) fn explorer(&self) -> Option<&Entity<ExplorerPane>> {
-        self.explorers.get(self.selected.as_ref()?)
+        let open = self.selected.as_ref().filter(|_| self.away.is_none())?;
+        self.explorers.get(open)
     }
 
     pub(crate) fn beside(&self, cx: &App) -> Option<Explorer> {
@@ -54,7 +57,8 @@ impl Screens {
             changed: self.shown_tabs().and_then(Tabs::changed_file),
         };
         for (key, pane) in &self.explorers {
-            if self.selected.as_ref() != Some(key) || !self.is_here() {
+            let is_open = self.selected.as_ref() == Some(key) && self.away.is_none();
+            if !is_open || !self.is_here() {
                 pane.update(cx, |pane, cx| pane.rest(cx));
                 continue;
             }
@@ -101,7 +105,9 @@ impl Screens {
                 self.show_soon(cx);
             }
             (Wanted::Attach(parts), _) => self.attach_parts(key, parts, cx),
-            (Wanted::Request, _) => self.show_request_soon(cx),
+            (Wanted::Request, _) => {
+                self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::PullRequest, cx), cx);
+            }
             (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
             // As in Paseo, on a phone the explorer still covers it.
             (Wanted::Commit(sha), _) => {
@@ -113,25 +119,21 @@ impl Screens {
         }
     }
 
-    /// Opens the explorer at the pull request. The window is busy with what led here.
-    fn show_request_soon(&self, cx: &mut Context<Self>) {
-        let (window, screens) = (self.window, cx.weak_entity());
-        cx.defer(move |cx| {
-            let show = |screens: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                let open = |shell: &mut Shell, cx: &mut Context<Shell>| {
-                    shell.open_explorer(window, cx);
-                };
-                // Without the shell there is nothing left to show it in.
-                let _ = screens.shell.update(cx, open);
-                if let Some(pane) = screens.explorer().cloned() {
-                    pane.update(cx, |pane, cx| pane.show_request(cx));
-                }
-                screens.show(window, cx);
-            };
-            let _ = window.update(cx, |_, window, cx| {
-                screens.update(cx, |screens, cx| show(screens, window, cx))
-            });
-        });
+    /// What Git can do in the open workspace. `None` without Git.
+    pub(crate) fn git<'a>(&self, cx: &'a App) -> Option<&'a Entity<GitButton>> {
+        self.explorer()?.read(cx).git(cx)
+    }
+
+    /// The shortcut for the changes does nothing without Git.
+    pub(crate) fn open_view(
+        &mut self,
+        view: ExplorerView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if view == ExplorerView::Files || self.git(cx).is_some() {
+            self.open_beside(|pane, _, cx| pane.go_to(view, cx), window, cx);
+        }
     }
 
     /// Opens the explorer at a file or folder of the workspace.
@@ -141,14 +143,39 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_beside(|pane, window, cx| pane.reveal(path, window, cx), window, cx);
+    }
+
+    /// Opens the explorer and goes to something in it.
+    fn open_beside(
+        &mut self,
+        go: impl FnOnce(&mut ExplorerPane, &mut Window, &mut Context<ExplorerPane>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Without the shell there is nothing left to show it in.
         let _ = self
             .shell
             .update(cx, |shell, cx| shell.open_explorer(window, cx));
         if let Some(pane) = self.explorer().cloned() {
-            pane.update(cx, |pane, cx| pane.reveal(path, window, cx));
+            pane.update(cx, |pane, cx| go(pane, window, cx));
         }
         self.show(window, cx);
+    }
+
+    /// The same, once the window is done with what led here.
+    fn open_beside_soon(
+        &self,
+        go: impl FnOnce(&mut ExplorerPane, &mut Window, &mut Context<ExplorerPane>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let (window, screens) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            // There may be no window any more.
+            let _ = window.update(cx, |_, window, cx| {
+                screens.update(cx, |screens, cx| screens.open_beside(go, window, cx))
+            });
+        });
     }
 
     pub(crate) fn hear_explorer(

@@ -5,6 +5,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyView, App, Background, Div, Role, Stateful, div, linear_color_stop, linear_gradient, px, svg,
 };
+use paseo_shortcuts::Action;
 
 use crate::button::{Place, header_button, icon_button};
 use crate::control::{Control, Press, Ring, Tooltip};
@@ -14,8 +15,8 @@ use crate::grab::moves_window;
 use crate::icon::Icon;
 use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
-use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
+use crate::shortcuts::{self, KeyHint};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::toast;
 
@@ -213,7 +214,7 @@ fn top_line(layout: &Layout, press: Press, new: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
     let action = |(name, label): (Name, _), icon, key| {
         let color = theme.colors.foreground_muted;
-        let tooltip = Tooltip::new(label, Side::Bottom).shortcut(Shortcut::same(key));
+        let tooltip = Tooltip::new(label, Side::Bottom).shortcut(key);
         icon_button((name, label), icon, color, Place::Header, sizing, theme).tooltip(tooltip)
     };
     let beyond_icon = (Place::Header.size(sizing) - Place::Header.glyph(sizing)) / 2.;
@@ -238,12 +239,19 @@ fn top_line(layout: &Layout, press: Press, new: Press, theme: &Theme) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(action((names::SIDEBAR_SEARCH, "Search"), Icon::Search, "K"))
+                .child(
+                    action(
+                        (names::SIDEBAR_SEARCH, "Search"),
+                        Icon::Search,
+                        Action::ToggleCommandCenter,
+                    )
+                    .on_click(runs(Action::ToggleCommandCenter)),
+                )
                 .child(
                     action(
                         (names::SIDEBAR_NEW_WORKSPACE, "New workspace"),
                         Icon::Plus,
-                        "N",
+                        Action::NewWorkspace,
                     )
                     .on_click(new),
                 ),
@@ -318,6 +326,13 @@ fn usage(sizing: Sizing, theme: &Theme) -> Div {
     div().overflow_hidden().child(row)
 }
 
+/// A press does the same as the keys.
+fn runs(action: Action) -> Press {
+    Box::new(move |_, window, cx| {
+        shortcuts::run(action, window, cx);
+    })
+}
+
 fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, theme: &Theme) -> Div {
     let sizing = layout.sizing;
     let Footer { shown, rest } = layout.footer(has_usage);
@@ -333,13 +348,12 @@ fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, them
         }
         let label = action.label();
         let tooltip = Tooltip {
-            shortcut: action.shortcut(),
+            shortcut: action.shortcut().map(KeyHint::Of),
             ..Tooltip::new(label, Side::Top)
         };
-        let press: Option<Press> = match action {
-            FooterAction::AddProject => Some(Box::new(|_, window, cx| {
-                window.dispatch_action(Box::new(AddProject), cx);
-            })),
+        let press = match action {
+            FooterAction::AddProject => Some(runs(Action::OpenProject)),
+            FooterAction::Archived => Some(runs(Action::ShowArchived)),
             FooterAction::Settings => settings.take(),
             _ => None,
         };
@@ -476,7 +490,10 @@ fn floating_bar(inset: f32, presses: Presses, menus: &Menus, theme: &Theme) -> S
                 .justify_between()
                 .child(
                     capsule(theme)
-                        .child(button((names::SIDEBAR_SEARCH, "Search"), Icon::Search))
+                        .child(
+                            button((names::SIDEBAR_SEARCH, "Search"), Icon::Search)
+                                .on_click(runs(Action::ToggleCommandCenter)),
+                        )
                         .child(
                             button((names::SIDEBAR_SETTINGS, "Settings"), Icon::Settings)
                                 .on_click(presses.settings),

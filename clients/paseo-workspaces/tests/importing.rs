@@ -5,8 +5,8 @@
 
 use paseo_client::chat::Time;
 use paseo_workspaces::importing::{
-    Abilities, Attempt, Found, Importing, Page, Project, Provider, Question, Row, Scope, Session,
-    SessionKey, Target, describe, is_same,
+    Abilities, Attempt, Found, Goal, Home, Importing, Page, Project, Provider, Question, Row,
+    Scope, Session, SessionKey, Target, describe, is_same,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -126,7 +126,7 @@ impl Played {
         let text = |at: usize| step[at].as_str().unwrap();
         let importing = &mut self.importing;
         match text(0) {
-            "open" => importing.open(self.scope.clone()),
+            "open" => importing.open(self.scope.clone().map_or(Goal::Open, Goal::Fill)),
             "close" => importing.close(),
             "providers" => {
                 let said: Vec<SaidProvider> = read(&step[2]);
@@ -165,9 +165,14 @@ impl Played {
                 };
                 if let Some(wish) = importing.import(&key) {
                     let key = wish.session;
-                    let said = (key.provider, key.handle, wish.folder, wish.workspace);
-                    let (provider, handle, folder, workspace) = said;
-                    let said = json!(["import", provider, handle, folder, workspace]);
+                    let (provider, handle, folder, home) =
+                        (key.provider, key.handle, wish.folder, wish.home);
+                    let home = match home {
+                        Home::Workspace(id) => Some(id),
+                        Home::OfFolder => None,
+                        Home::New => panic!("nobody asked for a new one"),
+                    };
+                    let said = json!(["import", provider, handle, folder, home]);
                     self.done.push(said);
                 }
             }

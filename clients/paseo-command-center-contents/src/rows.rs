@@ -51,6 +51,8 @@ impl Rows {
                 can: Abilities::default(),
                 name: &host.name,
                 labels: &labels,
+                // The original lists those, too, until the user agreed to it. Then they are gone from
+                // the directory.
                 archiving: &nothing,
                 removing: &nothing,
             })

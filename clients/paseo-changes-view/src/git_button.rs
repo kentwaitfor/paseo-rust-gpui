@@ -14,7 +14,7 @@ use paseo_ui::loader::spinner_of;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::sizing;
-use paseo_ui::shortcut::Shortcut;
+use paseo_ui::shortcuts::KeyHint;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_ui::tight::tight;
 
@@ -40,7 +40,7 @@ pub struct GitButton {
     style: GitButtonStyle,
     actions: Actions,
     /// The keys that archive a workspace.
-    archives: Option<Shortcut>,
+    archives: Option<KeyHint>,
     menu: Entity<Menu<Action>>,
     _menu: Subscription,
 }
@@ -71,7 +71,7 @@ impl GitButton {
     }
 
     /// The keys that archive a workspace, to show them in the menu.
-    pub fn set_archives(&mut self, keys: Option<Shortcut>, cx: &mut Context<Self>) {
+    pub fn set_archives(&mut self, keys: Option<KeyHint>, cx: &mut Context<Self>) {
         if self.archives != keys {
             self.archives = keys;
             self.fill(cx);
@@ -124,7 +124,12 @@ impl GitButton {
         }
     }
 
-    fn press(&self, action: Action, cx: &mut Context<Self>) {
+    pub const fn actions(&self) -> &Actions {
+        &self.actions
+    }
+
+    /// As if the user chose it here.
+    pub fn press(&self, action: Action, cx: &mut Context<Self>) {
         let offer = self.actions.all().find(|offer| offer.action == action);
         let Some(offer) = offer.filter(|offer| !offer.is_disabled) else {
             return;

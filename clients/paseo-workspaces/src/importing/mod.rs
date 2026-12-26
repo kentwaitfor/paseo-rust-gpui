@@ -12,6 +12,7 @@ use std::time::Duration;
 pub use self::listings::{Attempt, Found, Question, Session, SessionKey};
 use self::listings::{FIRST_PAGE, Known, Listings, next_page};
 pub use self::place::{Project, describe, is_same, projects};
+pub use paseo_client::sessions::Home;
 
 /// What a daemon can do with sessions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -38,6 +39,18 @@ pub struct Scope {
     pub folder: String,
 }
 
+/// What the user wants to do with the sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Goal {
+    /// Each goes to the workspace of its own folder.
+    #[default]
+    Open,
+    /// They are for this workspace.
+    Fill(Scope),
+    /// Each gets a new workspace.
+    Begin,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Provider {
     pub id: String,
@@ -50,8 +63,7 @@ pub struct Provider {
 pub struct Wish {
     pub session: SessionKey,
     pub folder: String,
-    /// `None` leaves it to the daemon, by the folder.
-    pub workspace: Option<String>,
+    pub home: Home,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,7 +87,7 @@ struct Paging {
 pub struct Importing {
     target: Target,
     projects: Vec<Project>,
-    scope: Option<Scope>,
+    goal: Goal,
     is_open: bool,
     /// Also those of other folders than the scope's.
     shows_all: bool,
@@ -167,7 +179,7 @@ impl Importing {
         Self {
             target: Target::default(),
             projects: vec![],
-            scope: None,
+            goal: Goal::Open,
             is_open: false,
             shows_all: false,
             typed: String::new(),
@@ -184,9 +196,8 @@ impl Importing {
         }
     }
 
-    /// Without a scope, each session goes to the workspace of its own folder.
-    pub fn open(&mut self, scope: Option<Scope>) {
-        self.scope = scope;
+    pub fn open(&mut self, goal: Goal) {
+        self.goal = goal;
         self.is_open = true;
         self.changed();
     }
@@ -257,9 +268,16 @@ impl Importing {
         self.changed();
     }
 
+    const fn scope(&self) -> Option<&Scope> {
+        match &self.goal {
+            Goal::Fill(scope) => Some(scope),
+            Goal::Open | Goal::Begin => None,
+        }
+    }
+
     /// The folder whose sessions are listed. `None` if it is all of them.
     fn folder(&self) -> Option<&str> {
-        let scope = self.scope.as_ref().filter(|_| !self.shows_all);
+        let scope = self.scope().filter(|_| !self.shows_all);
         scope.map(|scope| &*scope.folder)
     }
 
@@ -289,7 +307,7 @@ impl Importing {
 
     const fn is_too_old(&self) -> bool {
         let can = self.target.can;
-        !can.lists || self.scope.is_some() && !can.fills_workspaces
+        !can.lists || self.scope().is_some() && !can.fills_workspaces
     }
 
     /// `None` as long as nobody knows them.
@@ -407,15 +425,20 @@ impl Importing {
         }
         // A list for one folder has only what the daemon found to be in it. It can follow links,
         // which this app can't.
-        let own = self.scope.as_ref().filter(|scope| {
+        let own = self.scope().filter(|scope| {
             !scope.workspace.is_empty()
                 && !scope.folder.is_empty()
                 && (self.folder().is_some() || is_same(&session.folder, &scope.folder))
         });
+        let home = match own {
+            Some(scope) => Home::Workspace(scope.workspace.clone()),
+            None if self.goal == Goal::Begin => Home::New,
+            None => Home::OfFolder,
+        };
         let wish = Wish {
             session: key.clone(),
             folder: session.folder.clone(),
-            workspace: own.map(|scope| scope.workspace.clone()),
+            home,
         };
         let folder = self.folder().map(Into::into);
         self.stage = Stage::Running(key.clone(), folder);

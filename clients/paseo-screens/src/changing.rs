@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{ClipboardItem, Context, Window};
 use paseo_ui::rename::Rename;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Action, WorkspaceKey};
+use paseo_workspaces::{Action, Workspace, WorkspaceKey};
 use paseo_workspaces_view::names;
 
 use crate::daemon::Answer;
@@ -30,8 +30,7 @@ impl Screens {
         match action {
             Action::CopyPath => self.copy_path(key, cx),
             Action::CopyBranch => {
-                let branch = self.list.read(cx).workspace(key);
-                if let Some(branch) = branch.and_then(|own| own.branch.clone()) {
+                if let Some(branch) = self.known_workspace(key).and_then(|own| own.branch) {
                     cx.write_to_clipboard(ClipboardItem::new_string(branch));
                     toast::show_in_sidebar(Toast::copied(Some("Branch name copied")), cx);
                 }
@@ -49,9 +48,24 @@ impl Screens {
         }
     }
 
+    /// What the daemon told of it. The list may not show it now.
+    pub(crate) fn known_workspace(&self, key: &WorkspaceKey) -> Option<Workspace> {
+        let id = self.host()?;
+        let going = self.going(&id);
+        Workspace::find(&self.told_host(&id, &going), key)
+    }
+
+    /// False if its daemon has no pins.
+    pub(crate) fn toggle_pin(&mut self, key: &WorkspaceKey, cx: &Context<Self>) -> bool {
+        let is_pinned = self.known_workspace(key).and_then(|own| own.is_pinned());
+        if let Some(is_pinned) = is_pinned {
+            self.pin(key, !is_pinned, cx);
+        }
+        is_pinned.is_some()
+    }
+
     fn copy_path(&self, key: &WorkspaceKey, cx: &mut Context<Self>) {
-        let own = self.list.read(cx).workspace(key);
-        let toast = match own.and_then(|own| own.folder.clone()) {
+        let toast = match self.known_workspace(key).and_then(|own| own.folder) {
             Some(folder) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(folder));
                 // As the original says it: "Copied Path copied".
@@ -75,7 +89,7 @@ impl Screens {
     }
 
     /// One after the other, or two presses could end the wrong way round.
-    fn pin(&mut self, key: &WorkspaceKey, is_pinned: bool, cx: &Context<Self>) {
+    pub(crate) fn pin(&mut self, key: &WorkspaceKey, is_pinned: bool, cx: &Context<Self>) {
         if !self.pinning.insert(key.clone()) {
             return;
         }
@@ -107,7 +121,7 @@ impl Screens {
 
     /// In a sheet, where there is no room in the list.
     fn ask_for_title(&self, key: &WorkspaceKey, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(own) = self.list.read(cx).workspace(key) else {
+        let Some(own) = self.known_workspace(key) else {
             return;
         };
         let now = own.own_title().to_owned();

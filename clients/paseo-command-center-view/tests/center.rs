@@ -6,7 +6,7 @@ mod sample;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use gpui::{Bounds, Entity, Pixels, point, px, size};
+use gpui::{Bounds, Entity, Pixels, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
 use paseo_command_center::{Archived, Row, SublistName, Tab};
 use paseo_command_center_entries::Paseo;
 use paseo_command_center_view::{CenterEvent, CenterView, Waits, names};
@@ -472,4 +472,71 @@ fn the_open_tab_comes_into_view() {
     this.driver.wait(Duration::from_millis(50));
     assert_eq!(this.tab(), Some(Tab::Actions));
     assert_eq!(right(&mut this).round(), px(184.));
+}
+
+fn wheel(this: &mut Try, down: f32) {
+    let position = this
+        .driver
+        .find(&names::RESULTS)
+        .expect("the list")
+        .center();
+    this.driver.move_mouse(position);
+    let event = PlatformInput::Scroll(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-down))),
+        ..ScrollEvent::default()
+    });
+    this.driver.update(|window, cx| {
+        window.dispatch_event(event, cx);
+    });
+}
+
+#[test]
+fn a_list_that_was_scrolled_stays_while_its_rows_change() {
+    let mut this = Try::like("workspaces");
+    wheel(&mut this, 200.);
+    let some = row("w7");
+    let place = this.driver.find(&some).expect("it is in view");
+    let app = this.app.clone();
+    this.driver.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            let rename = |contents: &mut paseo_command_center_view::Contents<Paseo>| {
+                let first = std::rc::Rc::make_mut(&mut contents.workspaces[0]);
+                first.title = "renamed".into();
+            };
+            app.change(rename, window, cx);
+        });
+    });
+    assert_eq!(this.driver.find(&some), Some(place));
+    // The keys go on from the marked row, and it comes into view.
+    this.driver.press("down");
+    assert!(this.is_marked(&row("w2")));
+    assert!(
+        this.driver
+            .find(&some)
+            .is_none_or(|now| now.top() > place.top())
+    );
+}
+
+#[test]
+fn typing_marks_the_first_row_again_and_goes_up_to_it() {
+    let mut this = Try::like("workspaces");
+    this.driver.press("down down down");
+    wheel(&mut this, 200.);
+    this.driver.press("e");
+    let app = this.app.clone();
+    let first = this.driver.update(|_, cx| {
+        let center = app.read(cx).center.read(cx);
+        center.typed().map(str::to_owned)
+    });
+    assert_eq!(first.as_deref(), Some("e"));
+    let list = this.driver.find(&names::RESULTS).expect("the list");
+    let marked = (1..20).map(|at| row(&format!("w{at}"))).filter(|name| {
+        let heard = this.driver.heard(name);
+        heard.is_some_and(|heard| heard.is_selected)
+    });
+    let marked: Vec<_> = marked.collect();
+    assert_eq!(marked.len(), 1);
+    let place = this.driver.find(&marked[0]).expect("it is in view");
+    assert!(place.top() - list.top() < px(60.), "it is the first");
 }

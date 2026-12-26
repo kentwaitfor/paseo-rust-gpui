@@ -379,7 +379,7 @@ fn main() {
                         let keys = Shortcut::same("Shift+⌫");
                         Header(cx.new(|cx| {
                             let mut button = GitButton::new(GitButtonStyle::Split, cx);
-                            button.set_archives(Some(keys), cx);
+                            button.set_archives(Some(keys.into()), cx);
                             button.show(actions(), cx);
                             button
                         }))
@@ -424,7 +424,7 @@ fn main() {
                         let branches = vec!["feature".into(), "main".into()];
                         let git = panel.git_button(cx).clone();
                         git.update(cx, |button, cx| {
-                            button.set_archives(Some(Shortcut::same("Shift+⌫")), cx);
+                            button.set_archives(Some(Shortcut::same("Shift+⌫").into()), cx);
                             button.show(actions(), cx);
                         });
                         panel.tell_branches(Ok(branches), cx);

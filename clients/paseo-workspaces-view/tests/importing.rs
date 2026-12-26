@@ -15,7 +15,8 @@ use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::importing::{
-    Abilities, Found, Project, Provider, Question, Scope, Session, SessionKey, Target, Wish,
+    Abilities, Found, Goal, Home, Project, Provider, Question, Scope, Session, SessionKey, Target,
+    Wish,
 };
 use paseo_workspaces_view::{ImportSession, ImportSessionEvent, names};
 
@@ -114,7 +115,9 @@ impl Try {
     fn show(&mut self, scope: Option<Scope>) {
         let (shell, sheet) = (self.shell.clone(), self.sheet.clone());
         self.driver.update(|window, cx| {
-            sheet.update(cx, |sheet, cx| sheet.open(scope, window, cx));
+            sheet.update(cx, |sheet, cx| {
+                sheet.open(scope.map_or(Goal::Open, Goal::Fill), window, cx)
+            });
             shell.update(cx, |shell, cx| {
                 shell.open_sheet(names::IMPORTING, sheet, window, cx);
             });
@@ -216,7 +219,7 @@ fn a_session_is_imported_once() {
     let wish = Wish {
         session: key("one", "b"),
         folder: "/src/repo".into(),
-        workspace: None,
+        home: Home::OfFolder,
     };
     assert_eq!(app.asked.take(), [ImportSessionEvent::Import(wish.clone())]);
     app.driver.click(&row("a"));

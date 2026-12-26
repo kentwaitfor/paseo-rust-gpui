@@ -111,6 +111,12 @@ impl Repository {
         &self.button
     }
 
+    /// False also as long as nobody knows.
+    pub(crate) fn is_git(&self) -> bool {
+        let status = self.status.value.as_ref();
+        status.is_some_and(|status| status.git.is_some())
+    }
+
     pub(crate) fn follow(
         &mut self,
         can: Can,

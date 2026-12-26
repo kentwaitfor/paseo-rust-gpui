@@ -7,6 +7,7 @@
 //! Nothing here sends or waits: a [`Search`] says what it [`Wants`], and gets the answers.
 
 mod agents;
+mod gone;
 mod history;
 mod known;
 mod round;
@@ -15,6 +16,7 @@ mod wants;
 mod workspaces;
 
 pub use agents::ArchivedAgent;
+pub use gone::{Gone, Help, Page, Question, Restorable, Return, Verdict};
 pub use history::PastAgent;
 pub use known::{Host, Known, Latest, Lists, Place};
 pub use search::{Failure, Found, Key, Pages, Pause, Scope, Search, Source};
