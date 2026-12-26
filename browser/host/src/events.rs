@@ -1,6 +1,6 @@
 //! What Chromium tells about a page.
 
-use std::os::raw::{c_int, c_ulong};
+use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::*;
@@ -10,6 +10,12 @@ use crate::page::Page;
 use crate::pages;
 use crate::pictures::Layer;
 use crate::tell::text;
+
+/// How the system names a cursor. The `cef` crate has no name for it on macOS.
+#[cfg(not(target_os = "macos"))]
+type SystemCursor = CursorHandle;
+#[cfg(target_os = "macos")]
+type SystemCursor = *mut u8;
 
 fn pixel_area(area: &Rect) -> PixelArea {
     let unsigned = |value: c_int| value.max(0) as u32;
@@ -245,7 +251,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: c_ulong,
+            _cursor: SystemCursor,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> c_int {
