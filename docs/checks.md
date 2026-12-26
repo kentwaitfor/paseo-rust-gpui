@@ -41,6 +41,8 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
 - The program that runs Chromium, in `browser`, has a lock file and checks too. `browser-lint` needs none of Chromium's
   files. `browser-test` downloads up to 320 MB and starts Chromium, so it runs only at night and when `--only` names it.
   [browser/README.md](../browser/README.md) says what your machine needs for it.
+- `upstream-map` always runs. It fails if a file here has no place in [the map of Paseo's code and ours](upstream/README.md),
+  and says which line to add.
 - `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 

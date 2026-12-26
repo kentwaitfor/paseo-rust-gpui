@@ -33,7 +33,7 @@ Early. There is nothing to install or use yet. So far the repository holds:
 | `browser` | [The program that runs Chromium](browser/README.md) for the browser pane on Mac and Linux. The app does not use it yet |
 | `tools/protocol-gen` | Generates those types from Paseo's published package, and compares the two |
 | `parity` | Recorded sessions of the original Paseo 0.22.4 daemon, and the tool that compares another daemon with them |
-| `docs` | The [plan](docs/port-plan.md), [test design](docs/test-design.md), [scope](docs/scope/README.md), [process contract](docs/process-contract.md), [trial findings](docs/findings.md) and [checks](docs/checks.md) |
+| `docs` | The [plan](docs/port-plan.md), [test design](docs/test-design.md), [scope](docs/scope/README.md), [process contract](docs/process-contract.md), [trial findings](docs/findings.md), [map of Paseo's code](docs/upstream/README.md) and [checks](docs/checks.md) |
 
 The port matches Paseo 0.22.4 and speaks its protocol, so that either half can be tested against the original.
 The targets are macOS on Apple silicon, Linux on arm64 and x86-64, iOS, and the web.
