@@ -172,3 +172,18 @@ fn links_in_a_chat_have_the_menu_too() {
     choose(&mut app, &of_file("copy-relative-path"));
     assert_eq!(copied(&mut app).as_deref(), Some("docs/b.rs"));
 }
+
+#[test]
+fn a_finger_opens_the_menu_of_a_link_in_a_chat_and_selects_other_text() {
+    let mut app = links::said("[there](https://example.com/a)");
+    links::rest(&mut app);
+    assert!(app.is_there(&LINK_MENU));
+    choose(&mut app, &COPY);
+    assert_eq!(copied(&mut app).as_deref(), Some("https://example.com/a"));
+
+    let mut app = links::said("there it is");
+    links::rest(&mut app);
+    assert!(!app.is_there(&LINK_MENU));
+    app.driver.click(&Name::of("selection", "copy"));
+    assert_eq!(copied(&mut app).as_deref(), Some("there"));
+}

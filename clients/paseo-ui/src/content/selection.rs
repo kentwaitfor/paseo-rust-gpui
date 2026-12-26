@@ -1,5 +1,7 @@
 //! What is selected in the texts of a chat, also across several of them.
 
+mod touch;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -7,8 +9,9 @@ use std::rc::{Rc, Weak};
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, KeyBinding, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, actions, canvas, div, px,
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, HitboxBehavior, KeyBinding,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, actions,
+    canvas, div, px,
 };
 use paseo_content::markdown::copy::{self, Plain, Spot};
 use paseo_content::markdown::find::Query;
@@ -17,7 +20,10 @@ use paseo_content::markdown::{Kind, Node};
 use super::document::Document;
 use super::page::{Closest, Page};
 use super::rows::Rows;
+use crate::pointer::Pointer;
 use crate::shortcut::Keyboard;
+
+use self::touch::{Touch, hear_rest};
 
 actions!(content, [Copy]);
 
@@ -37,6 +43,12 @@ pub struct Place {
     pub message: usize,
     pub part: usize,
 }
+
+/// After everything in a text, also in what comes later.
+const END: Spot = Spot {
+    leaf: usize::MAX,
+    at: 0,
+};
 
 /// A spot in one of the texts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -142,6 +154,7 @@ pub struct Selection {
     is_dragging: bool,
     /// The press that is on its way here is for a text, though it is also for a button.
     is_wanted: bool,
+    touch: Touch,
     texts: BTreeMap<Place, Shown>,
     /// The match that is marked.
     found: Option<Match>,
@@ -154,6 +167,7 @@ impl Selection {
             held: None,
             is_dragging: false,
             is_wanted: false,
+            touch: Touch::default(),
             texts: BTreeMap::new(),
             found: None,
         }
@@ -209,27 +223,28 @@ impl Selection {
     /// What copying gives now. A part of one message is Markdown again. When there is anything else, only the letters are
     /// copied.
     pub fn copied(&self) -> Option<String> {
-        let range = self.held.as_ref()?.range();
-        let selected = self.texts.iter().filter_map(|(place, shown)| {
-            let selected = within(&range, *place)?;
-            Some((place.message, shown.content.held()?, selected))
-        });
-        let selected: Vec<_> = selected.collect();
+        let selected = self.selected()?;
         let is_one_message = selected.iter().all(|(message, content, _)| {
             *message == selected[0].0 && matches!(content, HeldContent::Markdown(_))
         });
         if is_one_message {
             return copied_markdown(&selected);
         }
-        let mut plain = Plain::default();
-        for (_, content, range) in selected {
-            match content {
-                HeldContent::Markdown(document) => plain.document(document.borrow().node(), range),
-                HeldContent::Rows(rows) => plain.text(&rows.copied(range)),
-                HeldContent::Text(text) => plain.text(part_of(&text, range)),
-            }
-        }
-        plain.finish()
+        letters_of(selected)
+    }
+
+    /// Only the letters of what is selected.
+    fn letters(&self) -> Option<String> {
+        letters_of(self.selected()?)
+    }
+
+    fn selected(&self) -> Option<Vec<Selected>> {
+        let range = self.held.as_ref()?.range();
+        let selected = self.texts.iter().filter_map(|(place, shown)| {
+            let selected = within(&range, *place)?;
+            Some((place.message, shown.content.held()?, selected))
+        });
+        Some(selected.collect())
     }
 
     /// What is selected of a text.
@@ -279,7 +294,7 @@ impl Selection {
         let mut is_changed = false;
         for range in [&mut held.anchor, &mut held.head] {
             for caret in [&mut range.start, &mut range.end] {
-                if caret.place == place {
+                if caret.place == place && caret.spot != END {
                     let spot = moved(caret.spot);
                     is_changed |= spot != caret.spot;
                     caret.spot = spot;
@@ -388,6 +403,11 @@ impl Selection {
         let Some(at) = self.at(event.position, unit) else {
             return;
         };
+        let is_finger = Pointer::of(cx).is_finger();
+        if is_finger && event.click_count <= 1 && self.tap(event.position, &at, cx) {
+            return;
+        }
+        self.touch = Touch::after_press(is_finger);
         self.is_dragging = true;
         match &mut self.held {
             Some(held) if event.modifiers.shift && unit == Unit::Letter => held.head = at,
@@ -416,8 +436,23 @@ impl Selection {
     }
 }
 
+/// What is selected of a text, and in which message that is.
+type Selected = (usize, HeldContent, Range<Spot>);
+
+fn letters_of(selected: Vec<Selected>) -> Option<String> {
+    let mut plain = Plain::default();
+    for (_, content, range) in selected {
+        match content {
+            HeldContent::Markdown(document) => plain.document(document.borrow().node(), range),
+            HeldContent::Rows(rows) => plain.text(&rows.copied(range)),
+            HeldContent::Text(text) => plain.text(part_of(&text, range)),
+        }
+    }
+    plain.finish()
+}
+
 /// The parts of a message are one text.
-fn copied_markdown(parts: &[(usize, HeldContent, Range<Spot>)]) -> Option<String> {
+fn copied_markdown(parts: &[Selected]) -> Option<String> {
     let mut whole = Node::new(Kind::Document);
     let mut range: Option<Range<Spot>> = None;
     for (_, content, selected) in parts {
@@ -454,14 +489,10 @@ fn within(range: &Range<Caret>, place: Place) -> Option<Range<Spot>> {
     } else {
         Spot::default()
     };
-    let everything = Spot {
-        leaf: usize::MAX,
-        at: 0,
-    };
     let end = if place == range.end.place {
         range.end.spot
     } else {
-        everything
+        END
     };
     Some(start..end)
 }
@@ -475,14 +506,20 @@ pub fn selectable(
     let focus = &selection.read(cx).focus;
     let own = focus.clone();
     let (first, last) = (selection.clone(), selection.clone());
+    let resting = selection.clone();
     let start = canvas(
-        move |_, _, cx| first.update(cx, |selection, _| selection.start_frame()),
-        |_, (), _, _| {},
+        move |bounds, window, cx| {
+            first.update(cx, |selection, _| selection.start_frame());
+            window.insert_hitbox(bounds, HitboxBehavior::Normal)
+        },
+        move |_, hitbox, window, _| hear_rest(&resting, hitbox, window),
     );
+    let placed = selection.clone();
     // Also outside of the texts, until the button comes up.
     let follow = canvas(
-        |_, _, _| {},
-        move |_, (), window, _| {
+        move |_, window, cx| touch::place(&placed, window, cx),
+        move |_, tools, window, cx| {
+            tools.paint(&last, window, cx);
             let selection = last.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase.capture() && selection.read(cx).is_dragging {
@@ -520,7 +557,7 @@ pub fn selectable(
             }
             pressed.update(cx, |selection, cx| selection.press(event, window, cx));
         })
-        .child(start.absolute())
+        .child(start.absolute().inset_0())
         .child(child)
         .child(follow.absolute())
 }

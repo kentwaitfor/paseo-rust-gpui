@@ -63,6 +63,13 @@ pub fn ask(app: &mut App) {
     settle(app);
 }
 
+/// Rests a finger on the first word of the text.
+pub fn rest(app: &mut App) {
+    let start = start(app);
+    app.driver.rest_at(start);
+    settle(app);
+}
+
 fn message(app: &mut App) -> Option<String> {
     app.label(&TOAST)
 }

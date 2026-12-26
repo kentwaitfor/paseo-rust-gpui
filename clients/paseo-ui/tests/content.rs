@@ -18,11 +18,13 @@ use paseo_ui::content::{
 };
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
+use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::Preference;
 
 const WIDTH: f32 = 600.;
 /// Each text has this much room, so that a test knows where it starts.
 const HEIGHT: f32 = 400.;
+const SELECTION_BAR: Name = Name::new("selection-bar");
 
 struct Chat {
     selection: Entity<Selection>,
@@ -214,6 +216,44 @@ impl Person {
         self.lets_go(to);
     }
 
+    /// Has only fingers to point with.
+    fn on_a_phone(mut self) -> Self {
+        self.driver.update(|_, cx| cx.set_global(Pointer::Finger));
+        self
+    }
+
+    /// Rests a finger on a text, and lifts it from another one.
+    #[track_caller]
+    fn rests(&mut self, on: &str, until: &str) {
+        let inside = point(px(2.), px(4.));
+        let (on, until) = (self.find(on) + inside, self.find(until) + inside);
+        self.driver.touch(on, &[], Duration::ZERO);
+        self.driver.wait(Duration::from_millis(501));
+        self.driver.go_on(until);
+        assert!(!self.has_bar(), "it is there while a finger moves");
+        self.driver.lift(false);
+        self.driver.wait(Duration::ZERO);
+    }
+
+    fn taps(&mut self, on: &str) {
+        let place = self.find(on) + point(px(2.), px(4.));
+        self.driver.touch(place, &[], Duration::ZERO);
+        self.driver.lift(false);
+        // The next one is not a double tap.
+        self.driver.wait(Duration::from_secs(1));
+    }
+
+    fn has_bar(&mut self) -> bool {
+        self.driver.find(&SELECTION_BAR).is_some()
+    }
+
+    /// Presses a button of the bar.
+    #[track_caller]
+    fn chooses(&mut self, name: &str) -> Option<String> {
+        self.driver.click(&Name::of("selection", name));
+        self.clipboard()
+    }
+
     fn copies(&mut self) -> Option<String> {
         let keys = if cfg!(target_os = "macos") {
             "cmd-c"
@@ -222,6 +262,11 @@ impl Person {
         };
         self.driver.press(keys);
         self.clipboard()
+    }
+
+    fn selection_now(&mut self) -> Option<String> {
+        let selection = self.selection.clone();
+        self.driver.update(|_, cx| selection.read(cx).copied())
     }
 
     fn clipboard(&mut self) -> Option<String> {
@@ -284,6 +329,86 @@ fn a_selection_goes_across_messages() {
         person.copies().as_deref(),
         Some("message\n\nSecond message")
     );
+}
+
+#[test]
+fn a_finger_that_rests_selects_words() {
+    let mut person = Person::reads(&["One **two** three\n\nfour"]).on_a_phone();
+    person.rests("two", "two");
+    assert_eq!(person.chooses("copy").as_deref(), Some("two"));
+    assert!(!person.has_bar(), "it is there after a choice");
+    // What is selected stays, and a tap on it brings the bar back.
+    person.taps("two");
+    assert_eq!(person.chooses("copy").as_deref(), Some("two"));
+    // A finger on the short word would take one of its ends.
+    person.taps("four");
+    person.rests("two", "three");
+    let copied = person.chooses("copy-markdown");
+    assert_eq!(copied.as_deref(), Some("**two** three"));
+    person.taps("four");
+    person.rests("two", "four");
+    assert_eq!(person.chooses("copy").as_deref(), Some("two three\n\nfour"));
+    person.taps("One");
+    assert!(!person.has_bar(), "a tap elsewhere ends the selection");
+    assert_eq!(person.selection_now(), None);
+}
+
+#[test]
+fn a_finger_moves_the_ends_of_a_selection() {
+    let mut person = Person::reads(&["One two three four five"]).on_a_phone();
+    person.rests("three", "three");
+    let height = px(10.);
+    // From the middle of the handle, or a little beside it.
+    let (end, five) = (person.find("four"), person.find("five"));
+    person
+        .driver
+        .touch(end + point(px(3.), height * 2.), &[], Duration::ZERO);
+    person.driver.go_on(five + point(px(3.), height * 2.));
+    assert!(!person.has_bar(), "it is there while a finger moves");
+    person.driver.lift(false);
+    assert_eq!(person.selection_now().as_deref(), Some("three four"));
+    let (start, one) = (person.find("three"), person.find("One"));
+    person
+        .driver
+        .touch(start - point(px(3.), px(0.)), &[], Duration::ZERO);
+    person.driver.go_on(one - point(px(3.), px(0.)));
+    person.driver.lift(false);
+    assert_eq!(
+        person.chooses("copy").as_deref(),
+        Some("One two three four")
+    );
+}
+
+#[test]
+fn select_all_takes_the_whole_message() {
+    let texts = ["One\n\n- two\n- three", "Another"];
+    let mut person = Person::reads(&texts).on_a_phone();
+    person.rests("two", "two");
+    person.chooses("select-all");
+    assert!(person.has_bar(), "there is more to choose");
+    assert_eq!(person.chooses("copy-markdown").as_deref(), Some(texts[0]));
+    // The end of the selection is the closest text, but the finger is not on it.
+    let below = person.find("three") + point(px(2.), px(100.));
+    person.driver.touch(below, &[], Duration::ZERO);
+    person.driver.lift(false);
+    assert_eq!(person.selection_now(), None);
+    person.driver.wait(Duration::from_secs(1));
+    // A mouse has neither.
+    person.driver.update(|_, cx| cx.set_global(Pointer::Mouse));
+    person.clicks("two", 2);
+    assert!(!person.has_bar());
+}
+
+#[test]
+fn a_finger_that_rests_on_a_link_asks_for_its_menu() {
+    let mut person = Person::reads(&["A [page](https://example.com) here"]).on_a_phone();
+    let link = person.find("page") + point(px(2.), px(4.));
+    person.driver.rest_at(link);
+    assert!(matches!(
+        person.followed.borrow().as_slice(),
+        [(_, Press::Menu(_))]
+    ));
+    assert_eq!(person.selection_now(), None);
 }
 
 #[test]
