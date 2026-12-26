@@ -305,11 +305,9 @@ fn a_tab_looks_hovered_while_its_menu_is_open() {
     driver.right_click(&chip);
     driver.wait(Duration::ZERO);
     assert!(driver.find(&cross).is_some());
-    // As in the original, it stays so until the mouse has been on it again.
+    // As in the original, it stays so until the mouse moves elsewhere.
     driver.press("escape");
-    driver.hover(&names::tab(&agent("a")));
     assert!(driver.find(&cross).is_some());
-    driver.hover(&chip);
     driver.hover(&names::tab(&agent("a")));
     assert!(driver.find(&cross).is_none());
 }

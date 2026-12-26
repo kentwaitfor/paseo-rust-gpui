@@ -116,3 +116,20 @@ fn an_error_shows_and_the_next_press_tries_again() {
     app.driver.click(&chat::CHAT);
     assert_eq!(app.seen(), 1);
 }
+
+/// The user is with the chat there too, not only with the one in their pane.
+#[test]
+fn a_press_in_the_chat_in_the_explorer_shows_that_it_is_seen() {
+    let mut app = App::open(WIDE);
+    app.tell_files(vec![], true);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.load("a", Status::Ready, true);
+    app.driver.click(&shell::EXPLORER_TOGGLE);
+    app.look_away();
+    app.drag_tab(&agent_tab("a"), &list::EXPLORER_TABS);
+    tell_of(&mut app, &done(), true);
+    assert_eq!(app.seen(), 0);
+    app.driver.click(&chat::CHAT);
+    assert_eq!(app.seen(), 1);
+}

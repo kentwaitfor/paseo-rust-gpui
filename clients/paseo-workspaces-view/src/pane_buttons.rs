@@ -57,11 +57,11 @@ pub(crate) fn menu(cx: &mut Context<Menu<TabsEvent>>) -> Menu<TabsEvent> {
     menu
 }
 
-/// A button that opens a menu, as high and wide as `size`.
+/// A button that opens a menu, as high and wide as `size`. As in Paseo, no tooltip says its name:
+/// there it never comes for a button with a menu.
 pub(crate) fn opens_menu(
     (name, label): (Name, &'static str),
     icon: Icon,
-    tooltip: Tooltip,
     size: Pixels,
     menu: &Entity<Menu<TabsEvent>>,
     cx: &App,
@@ -70,7 +70,6 @@ pub(crate) fn opens_menu(
     let color = theme.colors.foreground_extra_muted;
     let named = (name, label);
     let button = icon_button(named, icon, color, Place::Block, Sizing::Pointer, theme)
-        .tooltip(tooltip.small())
         .size(size)
         .highlighted(menu.read(cx).is_open(), theme);
     let toggle = menu.clone();
@@ -127,8 +126,7 @@ pub(crate) fn pane_buttons(
     let split = split.map(|split| {
         let label = "More actions";
         let named = (names::SPLIT_MENU_BUTTON, label);
-        let tooltip = Tooltip::new(label, floating::Side::Bottom);
-        opens_menu(named, Icon::Ellipsis, tooltip, px(BUTTON), split, cx)
+        opens_menu(named, Icon::Ellipsis, px(BUTTON), split, cx)
     });
     div()
         .flex_none()

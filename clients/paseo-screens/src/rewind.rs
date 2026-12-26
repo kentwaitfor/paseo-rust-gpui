@@ -126,7 +126,8 @@ impl Screens {
         let pictures = pictures.into_iter().flatten().map(Item::Picture);
         let others = prompt.attachments.into_iter().map(item);
         let items = pictures.chain(others).collect();
-        let is_shown = self.shown_agent().as_ref() == Some(agent);
+        let mut with = self.user_tabs().into_values();
+        let is_shown = with.any(|tab| tab.agent().as_ref() == Some(agent));
         if let Some(own) = self.boxes.of(agent).cloned() {
             own.update(cx, |own, cx| {
                 let is_back = own.put_back_if_empty(&prompt.text, items, window, cx);

@@ -8,14 +8,15 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, MouseDownEvent,
-    Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window, canvas,
-    container_query, div, linear_color_stop, linear_gradient, px,
+    AnyElement, App, ClickEvent, Context, DispatchPhase, Div, Entity, EventEmitter, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, WeakEntity, Window, canvas, container_query, div, linear_color_stop,
+    linear_gradient, px,
 };
 use jiff::Zoned;
 use paseo_content::links::{full_path, relative_path};
 use paseo_ui::color::Color;
-use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
+use paseo_ui::control::{Control, Details, Press, Ring};
 use paseo_ui::file_icon::FileIcon;
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
@@ -290,6 +291,24 @@ impl TabsView {
         }
     }
 
+    /// After its menu, nothing tells that the mouse leaves the tab if it was not above it any more.
+    fn unlit_elsewhere(subject: &Subject, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (view, subject) = (cx.weak_entity(), subject.clone());
+        canvas(
+            |_, _, _| (),
+            move |bounds, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && !bounds.contains(&event.position) {
+                        // Without the row there is no tab.
+                        let _ = view.update(cx, |view, cx| view.left(&subject, cx));
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
     fn entries_of(&self, subject: &Subject) -> Vec<Entry<TabsEvent>> {
         let item = |name: &str, label: &'static str, icon: Icon, event: TabsEvent| {
             Item::new(names::tab_menu_item(subject, name), label, event).icon_of(icon, icon::MD)
@@ -487,8 +506,7 @@ impl TabsView {
             Dock::Main => names::NEW_TAB,
             Dock::Explorer => names::EXPLORER_NEW_TAB,
         };
-        let tooltip = Tooltip::new(label, Side::Bottom);
-        opens_menu((name, label), Icon::Plus, tooltip, size, &self.new_tab, cx)
+        opens_menu((name, label), Icon::Plus, size, &self.new_tab, cx)
     }
 
     /// The workspace has the whole window, and this row is at its top.
@@ -654,6 +672,7 @@ impl TabsView {
                 }))
                 .child(button)
                 .children(cross)
+                .children(look.is_lit.then(|| Self::unlit_elsewhere(&tab.subject, cx)))
                 .children(before)
                 .children(after)
         });

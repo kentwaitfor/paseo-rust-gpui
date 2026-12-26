@@ -23,8 +23,8 @@ use crate::terminals::{Goal, icon_of};
 #[derive(Default)]
 pub(crate) struct NewTabPages {
     all: BTreeMap<TabKey, Entity<NewTabView>>,
-    /// The one that the user is with. It got the keyboard when they came.
-    here: Option<TabKey>,
+    /// Those that the user is with. They got the keyboard when the user came.
+    here: BTreeMap<Dock, TabKey>,
 }
 
 impl NewTabPages {
@@ -64,15 +64,16 @@ impl Screens {
             };
             page.update(cx, |page, cx| page.offer(offer, cx));
         }
-        let here = self.shown_key().filter(is_new);
-        let here = here.filter(|tab| self.new_tabs.of(tab).is_some());
-        if self.new_tabs.here != here {
-            let page = here.as_ref().and_then(|tab| self.new_tabs.of(tab));
+        let mut here = self.user_tabs();
+        here.retain(|_, tab| is_new(tab) && self.new_tabs.of(tab).is_some());
+        let before = std::mem::replace(&mut self.new_tabs.here, here.clone());
+        for (dock, tab) in &here {
+            let is_other = before.get(dock) != Some(tab);
             // As in the original, only a phone leaves the keyboard where it was.
+            let page = self.new_tabs.of(tab).filter(|_| is_other);
             if let Some(page) = page.filter(|_| !cfg!(target_os = "ios")).cloned() {
                 page.update(cx, |page, cx| page.focus(window, cx));
             }
-            self.new_tabs.here = here;
         }
     }
 

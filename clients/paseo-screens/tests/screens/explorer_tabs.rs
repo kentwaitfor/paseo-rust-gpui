@@ -13,7 +13,7 @@ use paseo_workspaces_view::names as list;
 use super::explorer::{explorer_tab, in_git, is_beside};
 use super::panes::left;
 use super::request::merge_request;
-use super::{App, Memory, PHONE, WIDE, row, terminal};
+use super::{App, Memory, PHONE, WIDE, row, terminal, typed};
 
 const FILES: ExplorerView = ExplorerView::Files;
 
@@ -39,7 +39,7 @@ impl App {
         self.place(&list::EXPLORER_TABS).contains(&tab)
     }
 
-    fn drag_tab(&mut self, tab: &Name, to: &Name) {
+    pub fn drag_tab(&mut self, tab: &Name, to: &Name) {
         let from = self.place(tab).center();
         let to = self.place(to);
         // Behind all its tabs.
@@ -107,6 +107,24 @@ fn a_tab_goes_there_and_back() {
     // The files have no place elsewhere.
     app.drag_tab(&explorer_tab(FILES), &row);
     assert!(app.is_in_explorer(&explorer_tab(FILES)));
+}
+
+#[test]
+fn a_terminal_that_comes_there_gets_the_keyboard() {
+    // The one that comes to see in the pane at the same time is before it, then behind it.
+    for (moved, stays) in [("u", "t"), ("t", "u")] {
+        let mut app = opened(&Rc::default(), &["t", "u"]);
+        app.driver.click(&terminal(moved));
+        app.drag_tab(&terminal(moved), &list::EXPLORER_TABS);
+        app.driver.type_text("a");
+        assert_eq!(typed(&app), [format!("type {moved} a")]);
+        // Only once.
+        let pane = app.place(&left()).center();
+        app.driver.click_at(pane);
+        app.come_to_rest();
+        app.driver.type_text("b");
+        assert_eq!(typed(&app), [format!("type {stays} b")]);
+    }
 }
 
 #[test]

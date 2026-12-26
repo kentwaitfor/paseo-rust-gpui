@@ -108,9 +108,9 @@ export class SideBySide {
     );
   }
 
-  /** Moves the mouse in both to where the original has something. */
-  async point(id: string): Promise<{ x: number; y: number }> {
-    const box = await this.page.getByTestId(id).first().boundingBox();
+  /** Moves the mouse in both to where the original has something, the first of that name or the last (-1). */
+  async point(id: string, at: 0 | -1 = 0): Promise<{ x: number; y: number }> {
+    const box = await this.page.getByTestId(id).filter({ visible: true }).nth(at).boundingBox();
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
     await this.page.mouse.move(x, y);
     this.ours("xdotool", "mousemove", String(Math.round(x * SCALE)), String(Math.round(y * SCALE)));
@@ -118,10 +118,31 @@ export class SideBySide {
     return { x, y };
   }
 
-  async click(id: string, button: "left" | "right" = "left"): Promise<void> {
-    const { x, y } = await this.point(id);
+  async click(id: string, button: "left" | "right" = "left", at: 0 | -1 = 0): Promise<void> {
+    const { x, y } = await this.point(id, at);
     await this.page.mouse.click(x, y, { button });
     this.ours("xdotool", "click", button === "left" ? "1" : "3");
+    await delay(300);
+  }
+
+  /** Drags the first thing of this name to this far from the end of the last one of another. */
+  async drag(id: string, to: string, end: number): Promise<void> {
+    const from = await this.point(id);
+    const box = await this.page.getByTestId(to).filter({ visible: true }).nth(-1).boundingBox();
+    const [x, y] = [box.x + box.width - end, box.y + box.height / 2];
+    await this.page.mouse.down();
+    this.ours("xdotool", "mousedown", "1");
+    for (const part of [0.1, 0.5, 1]) {
+      const [left, top] = [from.x + (x - from.x) * part, from.y + (y - from.y) * part];
+      await this.page.mouse.move(left, top, { steps: 5 });
+      this.ours("xdotool", "mousemove", String(Math.round(left * SCALE)), String(Math.round(top * SCALE)));
+      await delay(200);
+    }
+  }
+
+  async drop(): Promise<void> {
+    await this.page.mouse.up();
+    this.ours("xdotool", "mouseup", "1");
     await delay(300);
   }
 
