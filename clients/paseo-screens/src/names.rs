@@ -54,6 +54,18 @@ pub const UNARCHIVE: Name = Name::new("agent-unarchive-button");
 pub const UNARCHIVING_SPINNER: Name = Name::new("agent-unarchiving-spinner");
 pub const UNARCHIVE_ERROR: Name = Name::new("agent-unarchive-error");
 
+/// The page in place of a workspace that is not there. It has no name in Paseo, and neither have the
+/// reason, the problem of a failed look and the two buttons.
+pub const AWAY: Name = Name::new("workspace-away");
+pub const AWAY_REASON: Name = Name::new("workspace-away-reason");
+pub const AWAY_BACK: Name = Name::new("workspace-away-back");
+pub const AWAY_RETRY: Name = Name::new("workspace-away-retry");
+pub const AWAY_NAME: Name = Name::new("workspace-archived-name");
+pub const AWAY_TIME: Name = Name::new("workspace-archived-time");
+pub const AWAY_BRANCH: Name = Name::new("workspace-archived-branch");
+pub const AWAY_PROBLEM: Name = Name::new("workspace-recovery-error");
+pub const UNARCHIVE_WORKSPACE: Name = Name::new("workspace-recovery-action");
+
 /// Of a key below a terminal, such as `esc`.
 pub fn terminal_key(id: &str) -> Name {
     Name::of("terminal-key", id)

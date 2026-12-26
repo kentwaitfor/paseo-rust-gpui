@@ -431,9 +431,14 @@ impl Screens {
                 }
                 self.show(window, cx);
             }
-            // There is no page for an archived workspace yet. The last leaves the command center
-            // open.
-            Row::Archived(Archived::Workspace(_)) | Row::ShowAll(_) => {}
+            Row::Archived(Archived::Workspace(hit)) => {
+                let first = || hit.workspace.agents.first();
+                let agent = hit.through.as_ref().or_else(first);
+                let agent = agent.map(|agent| agent.id.clone());
+                self.open_archived(hit.workspace.key.clone(), agent, window, cx);
+            }
+            // It leaves the command center open.
+            Row::ShowAll(_) => {}
         }
     }
 
@@ -447,7 +452,11 @@ impl Screens {
             }
             Do::ImportSession => self.ask_for_session(None, window, cx),
             Do::ShowHome => self.go_home(window, cx),
-            Do::Theme(theme) => Themes::choose(*theme, window, cx),
+            Do::Theme(theme) => {
+                // Paseo draws the sidebar anew for it, and the focus is lost.
+                window.blur(cx);
+                Themes::choose(*theme, window, cx);
+            }
             Do::ArchiveWorkspace => {
                 if let Some(key) = self.open_one(cx).cloned() {
                     self.archive(&key, window, cx);

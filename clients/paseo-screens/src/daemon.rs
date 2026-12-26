@@ -40,6 +40,7 @@ use paseo_ui::download;
 use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 
 use crate::adding::AddsProjects;
+use crate::away::KnowsArchived;
 use crate::changing::ChangesWorkspaces;
 use crate::importing::ImportsSessions;
 use crate::labels::LabelsWorkspaces;
@@ -103,6 +104,7 @@ pub trait Daemon:
     + BackgroundWork
     + ChangesWorkspaces
     + ImportsSessions
+    + KnowsArchived
     + LabelsWorkspaces
     + RemovesProjects
     + SearchesArchive

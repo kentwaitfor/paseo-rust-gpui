@@ -45,6 +45,16 @@ try {
     await both.press("Control+p", "ctrl+p");
     await look("files");
     await both.press("Escape", "Escape");
+    await both.click(`sidebar-workspace-row-srv_parity:${workspace.id}`);
+    await both.press("Control+p", "ctrl+p");
+    await both.type("main");
+    await look("files-typed");
+    await both.press("Enter", "Return");
+    await both.look("file", '[data-testid^="workspace-tab-"]');
+    await both.press("Control+k", "ctrl+k");
+    await both.type("copy file path");
+    await look("file-path");
+    await both.press("Escape", "Escape");
     await both.press("Control+y", "ctrl+y");
     await look("archived");
     await both.type("old");

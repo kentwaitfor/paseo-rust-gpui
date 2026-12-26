@@ -74,7 +74,7 @@ impl Answers for Screens {
             }
             Action::ToggleCommandCenter | Action::ShowArchived => self.host().is_some(),
             Action::SearchFiles => {
-                self.is_in_front(cx) && (self.page.is_some() || self.selected.is_some())
+                self.is_in_front(cx) && self.page.is_some() || self.open_one(cx).is_some()
             }
             Action::NewAgent
             | Action::NewTerminal
@@ -195,14 +195,15 @@ impl Answers for Screens {
 
 impl Screens {
     /// And not behind the settings.
-    fn is_in_front(&self, cx: &App) -> bool {
+    pub(crate) fn is_in_front(&self, cx: &App) -> bool {
         let shell = self.shell.upgrade();
         !shell.is_some_and(|shell| shell.read(cx).has_front())
     }
 
     /// The workspace that is to see.
     pub(crate) fn open_one(&self, cx: &App) -> Option<&WorkspaceKey> {
-        self.selected.as_ref().filter(|_| self.is_in_front(cx))
+        let is_there = self.is_in_front(cx) && !self.lacks_workspace();
+        self.selected.as_ref().filter(|_| is_there)
     }
 
     fn tabs_of_open(&self) -> &[Subject] {

@@ -23,8 +23,10 @@ impl Render for Buttons {
 }
 
 impl Screens {
+    /// None beside the page of a workspace that is not there.
     pub(crate) fn explorer(&self) -> Option<&Entity<ExplorerPane>> {
-        self.explorers.get(self.selected.as_ref()?)
+        let open = self.selected.as_ref().filter(|_| self.away.is_none())?;
+        self.explorers.get(open)
     }
 
     pub(crate) fn beside(&self, cx: &App) -> Option<Explorer> {
@@ -58,7 +60,8 @@ impl Screens {
             agents: self.recipients(),
         };
         for (key, pane) in &self.explorers {
-            if self.selected.as_ref() != Some(key) || !self.is_here() {
+            let is_open = self.selected.as_ref() == Some(key) && self.away.is_none();
+            if !is_open || !self.is_here() {
                 pane.update(cx, |pane, cx| pane.rest(cx));
                 continue;
             }

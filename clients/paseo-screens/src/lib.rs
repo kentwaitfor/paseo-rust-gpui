@@ -9,6 +9,7 @@ mod archived;
 mod archiving;
 mod attach;
 mod attention;
+mod away;
 mod background_work;
 mod beside;
 mod boxes;
@@ -69,6 +70,7 @@ mod workspace_archives;
 mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
+pub use away::KnowsArchived;
 pub use background_work::BackgroundWork;
 pub use center::{LatestAgents, LatestWorkspaces, SearchesArchive};
 pub use changing::ChangesWorkspaces;

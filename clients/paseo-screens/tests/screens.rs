@@ -68,6 +68,8 @@ mod archiving;
 mod arranging;
 #[path = "screens/attention.rs"]
 mod attention;
+#[path = "screens/away.rs"]
+mod away;
 #[path = "screens/background_work.rs"]
 mod background_work;
 #[path = "screens/center.rs"]
@@ -165,6 +167,7 @@ struct Asked {
     notes: Rc<RefCell<Vec<String>>>,
     explorer: explorer::Folders,
     files: files::Files,
+    archive: RefCell<away::Archive>,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
@@ -206,6 +209,7 @@ impl Default for Asked {
         Self {
             page: Default::default(),
             background_work: Default::default(),
+            archive: Default::default(),
             notes: Rc::default(),
             explorer: Default::default(),
             files: Default::default(),

@@ -12,6 +12,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
+use crate::shortcut::badge;
 use crate::theme::{ActiveTheme, icon, radius};
 use crate::tight::tight;
 
@@ -50,6 +51,7 @@ pub struct TextButton {
     is_running: bool,
     shows_label: bool,
     is_small: bool,
+    keys: Option<SharedString>,
 }
 
 impl TextButton {
@@ -65,6 +67,7 @@ impl TextButton {
             is_running: false,
             shows_label: true,
             is_small: false,
+            keys: None,
         }
     }
 
@@ -102,6 +105,13 @@ impl TextButton {
         self
     }
 
+    /// Writes these keys after the label. They do the same.
+    #[must_use]
+    pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
+        self.keys = Some(keys.into());
+        self
+    }
+
     /// It is pale, and a press does nothing.
     #[must_use]
     pub const fn disabled(mut self, is_disabled: bool) -> Self {
@@ -135,6 +145,7 @@ impl TextButton {
             is_running,
             shows_label,
             is_small,
+            keys,
         } = self;
         let is_disabled = is_disabled || is_running;
         let theme = cx.theme();
@@ -212,7 +223,14 @@ impl TextButton {
                 }
                 (false, None) => button,
             })
-            .children(shows_label.then(|| tight(label)));
+            .children(shows_label.then(|| tight(label)))
+            .children(keys.map(|keys| {
+                let badge = badge(keys, lines(window).0, theme);
+                match look {
+                    Look::Main | Look::Danger => badge.bg(front.alpha(0.2)).text_color(front),
+                    Look::Second | Look::Outlined | Look::Bare => badge,
+                }
+            }));
         Control::new(name, button, Ring::Around(radius::FULL)).inert(is_disabled)
     }
 }
