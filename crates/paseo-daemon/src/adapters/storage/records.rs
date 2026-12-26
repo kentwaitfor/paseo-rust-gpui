@@ -482,7 +482,9 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         fields.insert(name.into(), value);
     };
     set("config", Value::Object(config));
-    if !session.id.is_empty() {
+    // The provider may know its model before it can go back to the conversation.
+    if !session.id.is_empty() || session.model.is_some() {
+        let id = Some(&session.id).filter(|id| !id.is_empty());
         // Paseo also keeps facts here that only some providers have.
         let mut runtime = match fields.remove("runtimeInfo") {
             Some(Value::Object(runtime)) => runtime,
@@ -490,7 +492,7 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         };
         for (name, value) in [
             ("provider", json!(agent.provider)),
-            ("sessionId", json!(session.id)),
+            ("sessionId", json!(id)),
             ("model", json!(session.model)),
         ] {
             runtime.insert(name.into(), value);
