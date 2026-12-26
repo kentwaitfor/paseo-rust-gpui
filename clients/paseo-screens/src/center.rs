@@ -27,8 +27,8 @@ use paseo_ui::shortcuts::{Answers, ShortcutStore, platform, run};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::importing::Goal;
 use paseo_workspaces::{
-    Action as OfWorkspace, Closing, ExplorerView, FileSpot, Folder, FolderKey, HostId, Subject,
-    WorkspaceKey,
+    Action as OfWorkspace, Closing, ExplorerView, FileSpot, Folder, FolderKey, HostId, OpensIn,
+    Subject, WorkspaceKey,
 };
 
 use crate::archiving::DIVERGED;
@@ -378,7 +378,7 @@ impl Screens {
                     Subject::Subagent(_)
                     | Subject::Draft(_)
                     | Subject::New(_)
-                    | Subject::Changes
+                    | Subject::Changes(_)
                     | Subject::Setup(_)
                     | Subject::Commit(_) => TabKind::Other,
                 },
@@ -451,8 +451,8 @@ impl Screens {
             Row::Workspace(hit) => {
                 let agent = hit.through.as_ref().map(|agent| agent.id.clone());
                 self.visit(hit.workspace.key.clone(), window, cx);
-                if let Some((tabs, agent)) = self.open_tabs().zip(agent) {
-                    tabs.go_to(Subject::Agent(agent));
+                if let Some(agent) = agent {
+                    self.go_to_subject(Subject::Agent(agent), None);
                 }
                 self.show(window, cx);
             }
@@ -464,15 +464,13 @@ impl Screens {
             Row::File(path) => {
                 let open = self.open_one(cx).cloned();
                 if let Some((key, file)) = open.zip(FileSpot::new(path, None, None)) {
-                    self.open_file(key, file, cx);
+                    self.open_file(key, file, (OpensIn::Main, None), cx);
                 }
             }
             // It stays archived.
             Row::Archived(Archived::Agent(agent)) => {
                 self.visit(agent.workspace.clone(), window, cx);
-                if let Some(tabs) = self.open_tabs() {
-                    tabs.go_to(Subject::Agent(agent.id.clone()));
-                }
+                self.go_to_subject(Subject::Agent(agent.id.clone()), None);
                 self.show(window, cx);
             }
             Row::Archived(Archived::Workspace(hit)) => {

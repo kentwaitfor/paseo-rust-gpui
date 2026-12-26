@@ -5,7 +5,7 @@ use gpui::{App, Div, FontWeight, Pixels, Window, div, px};
 use paseo_ui::control::Press;
 use paseo_ui::font::lines;
 use paseo_ui::icon::Icon;
-use paseo_ui::names::Named;
+use paseo_ui::names::{Name, Named};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 use paseo_workspaces::State;
@@ -78,8 +78,8 @@ pub fn callout(own: Callout, open: Press, window: &Window, cx: &App) -> Div {
         .child(card)
 }
 
-/// What the provider says about the subagent, above its chat.
-pub fn subtitle(text: String, window: &Window, cx: &App) -> Div {
+/// What there is to know about a subagent, above its chat.
+pub fn subtitle(name: Name, text: String, window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .flex_none()
@@ -89,7 +89,7 @@ pub fn subtitle(text: String, window: &Window, cx: &App) -> Div {
         .border_color(theme.colors.border)
         .child(
             div()
-                .named(names::PANE_SUBTITLE)
+                .named(name)
                 .truncate()
                 .text_size(theme.font_sizes.sm)
                 .line_height(lines(window).1)

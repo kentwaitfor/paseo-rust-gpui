@@ -69,7 +69,7 @@ impl Screens {
 
     /// The one that the user is with, if the daemon has it.
     fn focused_agent(&self) -> Option<AgentKey> {
-        self.shown_agent().filter(|_| self.is_here())
+        self.front_key()?.agent().filter(|_| self.is_here())
     }
 
     pub(crate) fn clear_attention(&mut self, window: &Window, cx: &Context<Self>) {

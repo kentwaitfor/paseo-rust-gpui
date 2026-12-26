@@ -240,7 +240,7 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
         Subject::File(path) => (path, "Path"),
         Subject::Commit(sha) => (sha, "Commit"),
         // It has nothing like it.
-        Subject::Changes => return,
+        Subject::Changes(_) => return,
     };
     copy(id, what, cx);
 }

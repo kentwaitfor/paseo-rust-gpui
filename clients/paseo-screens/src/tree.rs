@@ -174,6 +174,11 @@ impl FilesPane {
                     let file = ReadFile::new(self.folder.clone(), path.clone());
                     cx.emit(Wanted::Download(file));
                 }
+                FileAction::OpenToSide => {
+                    if let Some(file) = FileSpot::new(path, None, None) {
+                        cx.emit(Wanted::FileBeside(file));
+                    }
+                }
                 FileAction::Reveal => {
                     cx.emit(Wanted::Reveal(full_path(path, &self.folder)));
                 }
@@ -208,6 +213,9 @@ fn offers(can: Can, near: &Near) -> Offers {
         FileAction::OpenInEditor,
         FileAction::Reveal,
     ];
+    if near.has_panes {
+        actions.push(FileAction::OpenToSide);
+    }
     if can.change_files {
         actions.extend([
             FileAction::NewFile,

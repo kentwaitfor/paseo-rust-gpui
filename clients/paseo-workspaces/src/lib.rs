@@ -43,9 +43,11 @@ mod retry;
 mod scripts;
 mod selecting;
 mod shown;
+mod side_pane;
 mod state;
 pub mod subagents;
 pub mod switcher;
+mod tab_sheets;
 mod tabs;
 #[cfg(test)]
 mod testing;
@@ -54,7 +56,7 @@ mod workspace;
 pub mod worktree_setup;
 
 pub use actions::{Abilities, Action};
-pub use activity::{Activities, Activity, archives_with_tab};
+pub use activity::{Activities, Activity, archives_with_tab, is_started_here};
 pub use archiving::{
     ToArchive, deeper_first, describe_loss, question_before_archiving,
     question_before_archiving_some,
@@ -100,7 +102,11 @@ pub use retry::Retry;
 pub use scripts::{Link, Restarts, Script, Stage, Tone};
 pub use selecting::Selection;
 pub use shown::{ChecksDisplay, Detail, RowItem, RowItems, Show, Shown, TitleSource, Trailing};
+pub use side_pane::{OpensIn, Wish};
 pub use state::State;
+pub use tab_sheets::TabSheet;
 pub use tabs::own_title;
-pub use tabs::{FileSpot, Lines, Subject, Tab, Tabs, WantedFile, row_scrolls, tab_widths};
+pub use tabs::{
+    ChangesTab, FileSpot, Lines, Subject, Tab, Tabs, WantedFile, row_scrolls, tab_widths,
+};
 pub use workspace::{Heading, Kind, Service, Workspace};

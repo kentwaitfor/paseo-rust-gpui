@@ -5,6 +5,7 @@ use paseo_chat_view::ChatView;
 use paseo_files_view::FileView;
 use paseo_ui::overlay;
 use paseo_ui::shortcut::Keyboard;
+use paseo_workspaces::Subject;
 
 use crate::screens::Screens;
 use crate::terminal::TerminalPane;
@@ -54,15 +55,20 @@ impl Screens {
     }
 
     fn shown_chat(&self) -> Option<Entity<ChatView>> {
-        let chat = match self.shown_subagent() {
+        let front = self.front_key()?;
+        let chat = match front.subagent() {
             Some(key) => self.subagents.chats.get(&key),
-            None => self.chats.get(&self.shown_agent()?),
+            None => self.chats.get(&front.agent()?),
         };
         chat.cloned()
     }
 
     fn shown_view(&self, cx: &App) -> Option<Entity<FileView>> {
-        Some(self.files.get(&self.shown_file()?)?.read(cx).view())
+        let front = self.front_key()?;
+        let Subject::File(path) = front.subject else {
+            return None;
+        };
+        Some(self.files.get(&(front.workspace, path))?.read(cx).view())
     }
 
     pub(crate) fn shown_terminal(&self) -> Option<Entity<TerminalPane>> {

@@ -124,6 +124,8 @@ pub struct PanedTabs {
     parents: BTreeMap<Subject, Subject>,
     /// How many new tabs there were.
     news: u64,
+    /// The pane for what the user wants beside the rest. It can be gone.
+    side: Option<PaneId>,
 }
 
 impl Default for PanedTabs {
@@ -146,6 +148,7 @@ impl PanedTabs {
             rows: BTreeMap::new(),
             parents: BTreeMap::new(),
             news: 0,
+            side: None,
         };
         let ids: Vec<_> = tabs.panes.open().into_iter().cloned().collect();
         for id in ids {
@@ -179,6 +182,7 @@ impl PanedTabs {
             lasting(self, pane) == lasting(other, pane) && self.kept_in(pane) == other.kept_in(pane)
         };
         self.panes == other.panes
+            && self.side() == other.side()
             && self.lasting_parents().eq(other.lasting_parents())
             && self.panes.open().into_iter().all(is_same)
     }
@@ -457,6 +461,27 @@ impl PanedTabs {
         }
     }
 
+    /// The pane that stays at the side, if there is one.
+    pub fn side(&self) -> Option<&PaneId> {
+        let side = self.side.as_ref();
+        side.filter(|side| self.rows.contains_key(side))
+    }
+
+    pub(crate) fn keep_side(&mut self, side: PaneId) {
+        self.side = Some(side);
+    }
+
+    /// The same. A new one has the focus and a new tab. `None` if there is no place for it.
+    pub(crate) fn ensure_side(&mut self) -> Option<PaneId> {
+        if let Some(side) = self.side() {
+            return Some(side.clone());
+        }
+        let side = self.panes.split_all()?;
+        self.fill(&side);
+        self.side = Some(side.clone());
+        Some(side)
+    }
+
     /// Puts a new pane beside another one, with this tab or without any, and gives it the focus.
     /// `None` if that is not possible. See [`Panes::split`].
     pub(crate) fn split(
@@ -557,6 +582,7 @@ impl Tabs {
             self.want(after);
         }
         self.paned.replace(before, after);
+        self.rename_parents(before, after);
     }
 
     /// An agent takes over the tab of the draft from which it starts.
@@ -566,7 +592,9 @@ impl Tabs {
 
     /// Opens a new tab in this pane, or in the first one if it is not there.
     pub fn go_to_new_tab(&mut self, pane: &PaneId) -> Subject {
-        self.paned.add_new(pane)
+        let new = self.paned.add_new(pane);
+        self.uncover();
+        new
     }
 
     /// Goes to it as [`Self::go_to`] does. The user came from another tab, and goes back there when

@@ -6,14 +6,14 @@ use paseo_ui::question::{NO, YES};
 use super::find::find;
 use super::*;
 
-fn child(id: &str, workspace: &str, more: &Value) -> Agent {
+pub(super) fn child(id: &str, workspace: &str, more: &Value) -> Agent {
     let mut all = json!({ "labels": { "paseo.parent-agent-id": "a" } });
     let more = more.as_object().expect("fields").clone();
     all.as_object_mut().expect("an object").extend(more);
     agent(id, workspace, &all)
 }
 
-fn inside(id: &str, status: &str) -> Subagent {
+pub(super) fn inside(id: &str, status: &str) -> Subagent {
     Subagent {
         said: from(json!({
             "id": id, "parentAgentId": "a", "provider": "mock", "title": id, "description": null,
@@ -29,7 +29,7 @@ fn of(kind: &str, id: &str) -> Name {
 
 impl App {
     /// The chat of the agent "a" is open.
-    fn with_children(agents: Vec<Agent>, inside: Vec<Subagent>) -> Self {
+    pub(super) fn with_children(agents: Vec<Agent>, inside: Vec<Subagent>) -> Self {
         let mut app = Self::open(WIDE);
         let own = agent("a", "one", &json!({ "title": "Parent" }));
         app.tell([vec![own], agents].concat());

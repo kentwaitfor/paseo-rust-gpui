@@ -13,7 +13,7 @@ use crate::explorer::{Explorer, ExplorerView};
 use crate::key::WorkspaceKey;
 use crate::paned_tabs::PanedTabs;
 use crate::panes::{PaneId, Panes};
-use crate::tabs::{FileSpot, Lines, Subject, Tabs, WantedFile};
+use crate::tabs::{ChangesTab, FileSpot, Lines, Subject, Tabs, WantedFile};
 use crate::tree;
 
 const VERSION: u32 = 2;
@@ -22,6 +22,8 @@ const LAYOUTS: &str = "layoutByWorkspace";
 const PINNED: &str = "pinnedAgentIdsByWorkspace";
 /// What the user made of the sizes of panes.
 const SIZES: &str = "splitSizesByWorkspace";
+/// The pane for what the user wants beside the rest.
+const SIDES: &str = "sidePaneIdByWorkspace";
 /// From which tab another one was opened, by their names.
 const PARENTS: &str = "parentTabIdByTabId";
 const EXPLORER: &str = "explorer";
@@ -85,7 +87,7 @@ impl Layouts {
         let parents =
             parents.filter_map(|(child, parent)| Some((named(child)?, named(parent.as_str()?)?)));
         let parents = parents.collect();
-        let paned = PanedTabs::kept(
+        let mut paned = PanedTabs::kept(
             panes,
             |id| {
                 let Some(pane) = kept.iter().find(|pane| pane["id"] == *id.0) else {
@@ -98,6 +100,9 @@ impl Layouts {
             },
             parents,
         );
+        if let Some(side) = text_of(self.of(SIDES, &id)) {
+            paned.keep_side(PaneId(side));
+        }
         let all = || kept.iter().flat_map(|pane| items(&pane["tabs"]));
         let mut lines = BTreeMap::new();
         for file in all().filter_map(|tab| file(&tab["target"])) {
@@ -105,8 +110,14 @@ impl Layouts {
                 lines.entry(file.path().to_owned()).or_insert(own);
             }
         }
-        let changes = all().find(|tab| subject(tab) == Some(Subject::Changes));
-        let changed = changes.and_then(|tab| wanted_file(&tab["target"]));
+        let mut changed = BTreeMap::new();
+        for tab in all() {
+            if let (Some(Subject::Changes(own)), Some(file)) =
+                (subject(tab), wanted_file(&tab["target"]))
+            {
+                changed.entry(own).or_insert(file);
+            }
+        }
         let setups = all().filter_map(setup).collect();
         let asked = items(self.of(PINNED, &id));
         let asked: BTreeSet<_> = asked.iter().filter_map(text_of).collect();
@@ -142,7 +153,7 @@ impl Layouts {
                 || json!({ "target": target(subject, tabs), "createdAt": now }),
                 |tab| (*tab).clone(),
             );
-            if let Subject::File(_) | Subject::Changes = subject {
+            if let Subject::File(_) | Subject::Changes(_) = subject {
                 tab["target"] = target(subject, tabs);
             }
             tab["tabId"] = tab_id(subject).into();
@@ -175,6 +186,8 @@ impl Layouts {
         self.set(LAYOUTS, &id, Some(layout));
         let sizes = tree::sizes(panes);
         self.set(SIZES, &id, sizes);
+        let side = paned.side().map(|side| side.0.clone().into());
+        self.set(SIDES, &id, side);
         let asked: Vec<_> = tabs.asked().cloned().collect();
         self.set(PINNED, &id, (!asked.is_empty()).then(|| asked.into()));
         true
@@ -404,7 +417,9 @@ fn subject(tab: &Value) -> Option<Subject> {
             let id = text_of(&target["subagentId"])?;
             Some(Subject::Subagent(SubagentKey { agent, id }))
         }
-        "working_diff" => Some(Subject::Changes),
+        "working_diff" => {
+            text_of(&tab["tabId"]).map(|name| Subject::Changes(ChangesTab::named(&name)))
+        }
         "setup" => text_of(&target["workspaceId"]).map(Subject::Setup),
         "commit_diff" => text_of(&target["sha"]).map(Subject::Commit),
         _ => file(target).map(|file| Subject::File(file.path().into())),
@@ -468,7 +483,10 @@ fn target(subject: &Subject, tabs: &Tabs) -> Value {
         Subject::File(path) => {
             with_lines(json!({ "kind": "file", "path": path }), tabs.lines(path))
         }
-        Subject::Changes => with_file(json!({ "kind": "working_diff" }), tabs.changed_file()),
+        Subject::Changes(own) => with_file(
+            json!({ "kind": "working_diff" }),
+            tabs.changed_files().get(own),
+        ),
         Subject::Setup(id) => json!({ "kind": "setup", "workspaceId": id }),
         Subject::Commit(sha) => json!({ "kind": "commit_diff", "sha": sha }),
         Subject::New(_) => json!({ "kind": "new_tab" }),
@@ -486,7 +504,7 @@ fn tab_id(subject: &Subject) -> String {
             format!("provider_subagent_{parent}_{agent}_{own}_{id}")
         }
         Subject::File(path) => format!("file_{path}"),
-        Subject::Changes => "working_diff".into(),
+        Subject::Changes(own) => own.name().into(),
         Subject::Setup(id) => format!("setup_{id}"),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
         Subject::New(number) => format!("tab_{number}"),

@@ -804,9 +804,10 @@ impl Render for FileView {
         if let Body::Text(Text {
             preview: Some(preview),
             ..
-        }) = &self.body
+        }) = &mut self.body
         {
             preview.set_look(self.choices.clone(), self.is_compact, cx);
+            preview.start(window, cx);
         }
         if std::mem::take(&mut self.wants_find) {
             let view = cx.weak_entity();
