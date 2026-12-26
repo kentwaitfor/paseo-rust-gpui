@@ -9,6 +9,7 @@ use paseo_core::timeline::{Item, ToolCall, ToolStatus};
 use serde_json::{Map, Value, json};
 
 use super::conversation::text;
+use super::endpoint::Endpoint;
 use super::items;
 use super::questions;
 use super::rewind::Messages;
@@ -74,7 +75,11 @@ struct Found {
 }
 
 /// The threads that Codex lists, the last changed first.
-pub async fn list(server: &Server, search: &Search) -> Result<Vec<Earlier>, Refusal> {
+pub async fn list(
+    server: &Server,
+    search: &Search,
+    endpoint: Option<&Endpoint>,
+) -> Result<Vec<Earlier>, Refusal> {
     let scan = search.scan.min(500);
     let wanted = match &search.cwd {
         Some(_) => scan.max(LISTED),
@@ -86,6 +91,10 @@ pub async fn list(server: &Server, search: &Search) -> Result<Vec<Earlier>, Refu
         let mut params = json!({ "limit": wanted - threads.len(), "sortKey": "updated_at" });
         if let Some(cwd) = &search.cwd {
             params["cwd"] = cwd.as_str().into();
+        }
+        // Otherwise Codex lists those of the provider in its own settings.
+        if let Some(endpoint) = endpoint {
+            params["modelProviders"] = endpoint.names().collect();
         }
         if let Some(cursor) = &cursor {
             params["cursor"] = cursor.as_str().into();

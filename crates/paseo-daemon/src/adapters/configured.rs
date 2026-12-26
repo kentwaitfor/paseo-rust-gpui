@@ -10,6 +10,7 @@ use paseo_core::agents::{
 };
 use serde_json::{Map, Value};
 
+use super::codex::Endpoint;
 use super::program::Launch;
 use super::{acp, antigravity, claude, codex, mock, omp, opencode};
 use crate::config::{ModelSettings, ProviderSettings};
@@ -102,6 +103,11 @@ impl Configured {
                 instructions: instructions.into(),
             }),
             codex::ID => Box::new(codex::Codex {
+                // As in Paseo, the plain `codex` never gets one.
+                endpoint: (id != base)
+                    .then(|| Endpoint::of(id, settings.label.as_deref().unwrap_or(id), &launch))
+                    .flatten()
+                    .map(Arc::new),
                 launch,
                 instructions: instructions.into(),
             }),

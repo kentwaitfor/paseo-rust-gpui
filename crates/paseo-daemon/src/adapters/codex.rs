@@ -5,6 +5,7 @@ mod asides;
 mod background;
 mod compactions;
 mod conversation;
+mod endpoint;
 mod form;
 mod history;
 mod hooks;
@@ -40,6 +41,7 @@ use uuid::Uuid;
 use self::asides::Aside;
 use self::background::Background;
 use self::conversation::{Conversation, Response};
+pub use self::endpoint::Endpoint;
 use self::history::{Told, Used};
 use self::instructions::Instructions;
 pub use self::options::rename_speed;
@@ -90,6 +92,8 @@ const PAGES: Pages = Pages {
 pub struct Codex {
     /// The usual program is `codex`.
     pub launch: Launch,
+    /// Where the models are, if not at OpenAI.
+    pub endpoint: Option<Arc<Endpoint>>,
     /// The user's own instructions for every agent. Empty if there are none.
     pub instructions: String,
 }
@@ -172,7 +176,7 @@ impl Provider for Codex {
             let Some((server, _)) = Server::start(&self.launch, &[]).await? else {
                 return Ok(None);
             };
-            let listed = history::list(&server, &search).await;
+            let listed = history::list(&server, &search, self.endpoint.as_deref()).await;
             server.close().await;
             Ok(Some(listed?))
         })
@@ -188,7 +192,13 @@ impl Provider for Codex {
                 return Err(missing());
             };
             let read = async {
-                let params = json!({ "threadId": session, "cwd": cwd, "excludeTurns": true });
+                let mut params = json!({ "threadId": session, "cwd": cwd, "excludeTurns": true });
+                if let Some(endpoint) = &self.endpoint {
+                    let mut config = Map::new();
+                    endpoint.add_to(&mut config);
+                    params["config"] = config.into();
+                    endpoint.resume(&server, session, &mut params).await?;
+                }
                 let used = Used::from(&resume(&server, session, params).await?);
                 let chosen = Defaults {
                     model: some_choice(used.model.as_deref()),
@@ -390,6 +400,7 @@ impl Codex {
         let turn = TurnSettings {
             model: Some(model.clone()),
             effort: effort.clone(),
+            endpoint: self.endpoint.clone(),
             preset,
             options,
             tool_servers: config.tool_servers.unwrap_or_default(),
@@ -497,6 +508,7 @@ struct TurnSettings {
     /// `None` leaves these two to the user's own Codex settings.
     model: Option<String>,
     effort: Option<String>,
+    endpoint: Option<Arc<Endpoint>>,
     /// `None` leaves the permissions to the user's own Codex settings.
     preset: Option<Preset>,
     options: Map<String, Value>,
@@ -508,6 +520,9 @@ impl TurnSettings {
     /// Adds the user's options for Codex and the agent's tool servers, if there are any.
     fn configure(&self, params: &mut Value) {
         let mut options = setup::for_codex(&self.options);
+        if let Some(endpoint) = &self.endpoint {
+            endpoint.add_to(&mut options);
+        }
         tool_servers::add(&mut options, &self.tool_servers, self.tool_policy.as_ref());
         if !options.is_empty() {
             params["config"] = options.into();
@@ -665,7 +680,14 @@ impl Talk {
         }
         let mut params = json!({ "threadId": thread, "cwd": self.cwd, "excludeTurns": true });
         self.instructions.add_to(&mut params);
-        lock(&self.turn).configure(&mut params);
+        let endpoint = {
+            let turn = lock(&self.turn);
+            turn.configure(&mut params);
+            turn.endpoint.clone()
+        };
+        if let Some(endpoint) = endpoint {
+            endpoint.resume(&self.server, &thread, &mut params).await?;
+        }
         resume(&self.server, &thread, params).await.map(drop)
     }
 

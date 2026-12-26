@@ -76,7 +76,9 @@ or Gitea. A test writes down its answers with `daemon.gh`, `daemon.glab` or `dae
 providers' programs.
 
 `npm test` copies the `codex` program into the folder of the run. If you have none, the tests in
-`tests/agent/providers/codex-app-server-agent.local.e2e.test.ts` are skipped on both daemons.
+`tests/agent/providers/codex-app-server-agent.local.e2e.test.ts` and the others that need the real program are skipped on
+both daemons. Use version 0.180.0. Paseo's own checks install 0.105.0, but with that one several of these tests fail on
+Paseo as well.
 
 With `timelinePlugin`, the daemon gets the plugin in `stand-ins/timeline-plugin`. It is a provider that puts any entry in
 a timeline.
@@ -97,6 +99,7 @@ These let a test run the real `claude` and `codex` programs through a daemon, wi
 |---|---|
 | `model-server.mjs` | A scripted model. The text of the prompt picks the reply; the list is at the top of the file |
 | `support/own-model.ts` | A model whose test decides each answer |
+| `support/codex-program.ts` | The real `codex app-server` without a daemon, for conversations that Paseo did not start |
 | `support/cli-daemon.ts` | Starts a daemon for the tests in `tests/cli`, and runs Paseo's published command line program against it |
 | `support/shell.ts` | Runs `npx paseo` in a shell, for the command line tests that were written with `zx` |
 | `support/saved-timeline.ts` | Starts a daemon with timelines that are already filled |
