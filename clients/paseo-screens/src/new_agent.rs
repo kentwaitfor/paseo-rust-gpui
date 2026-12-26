@@ -401,7 +401,7 @@ impl Screens {
             | BoxEvent::Run(_)
             // Nothing works or waits yet.
             | BoxEvent::Stop
-            | BoxEvent::CancelSwitch
+            | BoxEvent::ChooseAgain(_) | BoxEvent::CancelSwitch
             | BoxEvent::Edit(_)
             | BoxEvent::SendNow(_)
             | BoxEvent::Cancel(_)

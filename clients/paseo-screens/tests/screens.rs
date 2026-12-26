@@ -229,6 +229,8 @@ struct Asked {
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
+    /// Messages are on their way for as long as this is there.
+    holds: Rc<RefCell<Option<Waker>>>,
     /// What the last new profile is made of.
     profile: RefCell<Option<AgentProfile>>,
     /// The commands of all agents, or why there are none.
@@ -279,6 +281,7 @@ impl Default for Asked {
             setups_read: Cell::default(),
             is_broken: Cell::default(),
             notice: Cell::default(),
+            holds: Rc::default(),
             profile: RefCell::default(),
             commands: RefCell::new(Ok(vec![])),
             asked_commands: RefCell::default(),
@@ -584,7 +587,16 @@ impl Daemon for Asked {
         let with = with.unwrap_or_default();
         self.note(format!("{how} {agent}: {text}{names}{with}"));
         let answer = self.answer(());
+        let holds = self.holds.clone();
         Box::pin(async move {
+            poll_fn(|cx| match &mut *holds.borrow_mut() {
+                Some(waker) => {
+                    *waker = cx.waker().clone();
+                    Poll::Pending
+                }
+                None => Poll::Ready(()),
+            })
+            .await;
             let result = answer.await;
             let switched = match switch.filter(|_| result.is_ok()) {
                 None => Switched::No,
@@ -2270,12 +2282,42 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
     assert!(app.is_there(&paseo_ui::picker::PICKER));
 }
 
+/// From the original's `composer/index.tsx`.
+#[test]
+fn what_a_new_provider_does_not_take_can_be_tried_again() {
+    let mut app = App::switching(Turn::default());
+    app.asked.take();
+    app.asked.holds.replace(Some(Waker::noop().clone()));
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    app.driver.click(&composer::MODEL);
+    app.driver.click(&composer::model("other", "newest"));
+    app.driver.wait(Duration::from_millis(16));
+    app.asked.take();
+    app.asked.is_broken.set(true);
+    let waker = app.asked.holds.take().expect("a message on its way");
+    waker.wake();
+    app.driver.wait(Duration::from_millis(16));
+    let again = [r#"choose Several([Model("newest")]) for a"#];
+    assert_eq!(app.asked.take(), again);
+    assert!(app.is_there(&composer::ERROR));
+
+    app.driver.click(&composer::CHOOSE_AGAIN);
+    assert_eq!(app.asked.take(), again);
+    assert!(app.is_there(&composer::ERROR));
+    app.asked.is_broken.set(false);
+    app.driver.click(&composer::CHOOSE_AGAIN);
+    assert!(!app.is_there(&composer::ERROR));
+}
+
 impl App {
     /// Opens a chat whose agent can go on with another provider, and chooses a model of that.
     fn switching(turn: Turn) -> Self {
         let mut app = Self::open_chat(turn);
         let model = |provider: &str, id: &str| {
-            let models = json!([{ "provider": provider, "id": id, "label": id }]);
+            let of = |id: &str| json!({ "provider": provider, "id": id, "label": id });
+            let models = json!([of(id), of("newest")]);
             from(json!({ "provider": provider, "status": "ready", "models": models }))
         };
         let screens = app.screens.clone();

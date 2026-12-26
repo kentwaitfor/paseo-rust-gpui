@@ -16,6 +16,8 @@ pub const METER_DETAILS: Name = Name::new("context-window-details");
 /// The box while it fills the area that it is in.
 pub const LARGE: Name = Name::new("composer-fullscreen");
 pub const ERROR: Name = Name::new("composer-error");
+pub const CHOOSE_AGAIN: Name = Name::new("retry-failed-startup-settings");
+pub const LEAVE_CHOICE: Name = Name::new("dismiss-failed-startup-settings");
 /// Instead of the button that sends, for a new workspace.
 pub const CREATE: Name = Name::new("workspace-create-submit");
 /// Starts a terminal in a new workspace.

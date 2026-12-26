@@ -525,6 +525,9 @@ impl Screens {
                     self.choose_and_keep(agent, choice.clone(), window, cx);
                 }
             }
+            BoxEvent::ChooseAgain(choice) => {
+                self.choose_for_new(agent, choice.clone(), window, cx);
+            }
             BoxEvent::CancelSwitch => {
                 self.boxes
                     .switching
@@ -659,6 +662,31 @@ impl Screens {
         });
     }
 
+    /// As [`Self::choose`], for a provider that the agent has only just got. The box says it if that
+    /// goes wrong, and offers to try again.
+    fn choose_for_new(
+        &self,
+        agent: &AgentKey,
+        choice: Choice,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        let Some((daemon, id)) = self.hosts.daemon_of(agent) else {
+            return;
+        };
+        let answer = daemon.choose(id, choice.clone());
+        self.answer(
+            agent,
+            answer,
+            window,
+            cx,
+            |own, result, _, _, cx| match result {
+                Ok(_) => own.accept(cx),
+                Err(why) => own.refuse(choice, describe(&why), cx),
+            },
+        );
+    }
+
     /// Sends a message, together with the provider that is staged.
     fn send(
         &mut self,
@@ -714,8 +742,9 @@ impl Screens {
                 if leaves {
                     own.arrived();
                 }
-                for choice in rest {
-                    screens.choose(&agent, choice, window, cx);
+                // All at once, so that the user can try all of it again.
+                if !rest.is_empty() {
+                    screens.choose_for_new(&agent, Choice::Several(rest), window, cx);
                 }
                 screens.refresh_box(&agent, window, cx);
             });

@@ -42,6 +42,7 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::popover::Opens;
 use paseo_ui::shell::FocusNext;
 use paseo_ui::shortcuts::{self, MESSAGE_INPUT, written};
+use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
@@ -119,9 +120,17 @@ impl Feed {
     }
 }
 
+/// What the user chose while the agent went to another provider, and why that did not take it.
+struct Refused {
+    choice: Choice,
+    why: SharedString,
+}
+
 /// What the user wants.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BoxEvent {
+    /// The provider gets this once more, after [`MessageBox::refuse`].
+    ChooseAgain(Choice),
     /// The text or what goes with it is another one.
     Changed,
     /// The user does not want this part of the workspace any more, by its key.
@@ -204,6 +213,7 @@ pub struct MessageBox {
     revision: u64,
     sending: Option<Sending>,
     error: Option<SharedString>,
+    refused: Option<Refused>,
     recall: Recall,
     is_focused: bool,
     /// How often it got or lost the focus, so that only a change of it fades.
@@ -299,6 +309,7 @@ impl MessageBox {
             revision: 0,
             sending: None,
             error: None,
+            refused: None,
             recall: Recall::default(),
             is_focused: false,
             fades: 0,
@@ -510,6 +521,20 @@ impl MessageBox {
     /// Says above the text why a message was not sent, until the next one is.
     pub fn fail(&mut self, why: String, cx: &mut Context<Self>) {
         self.error = Some(why.into());
+        cx.notify();
+    }
+
+    /// Says above the text why the agent's new provider did not take what the user chose for it. The
+    /// user can try it again.
+    pub fn refuse(&mut self, choice: Choice, why: String, cx: &mut Context<Self>) {
+        let why = why.into();
+        self.refused = Some(Refused { choice, why });
+        cx.notify();
+    }
+
+    /// The provider took it.
+    pub fn accept(&mut self, cx: &mut Context<Self>) {
+        self.refused = None;
         cx.notify();
     }
 
@@ -1046,6 +1071,41 @@ impl MessageBox {
 }
 
 impl MessageBox {
+    /// What went wrong, and what can be done about it.
+    fn draw_error(
+        &self,
+        sizes: Sizes,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let refused = self.refused.as_ref();
+        let what = self.error.clone();
+        let what = what.or_else(|| Some(refused?.why.clone()))?;
+        let actions = refused.map(|refused| {
+            let choice = refused.choice.clone();
+            let again = cx.listener(move |own, _, _, cx| {
+                own.error = None;
+                cx.emit(BoxEvent::ChooseAgain(choice.clone()));
+                cx.notify();
+            });
+            let leave = cx.listener(|own, _, _, cx| {
+                own.error = None;
+                own.accept(cx);
+            });
+            let button = |name, label: &str, look, press: Press| {
+                let button = TextButton::new(name, label.to_owned(), look).small();
+                let button = button.draw(sizes.sizing, window, cx);
+                button.on_click(press).into_any_element()
+            };
+            vec![
+                button(names::CHOOSE_AGAIN, "Retry", Look::Second, Box::new(again)),
+                button(names::LEAVE_CHOICE, "Dismiss", Look::Bare, Box::new(leave)),
+            ]
+        });
+        let actions = actions.unwrap_or_default();
+        Some(alert::error_with(names::ERROR, what, actions, window, cx))
+    }
+
     /// Hears how wide the box is, and how many lines its text has.
     fn measure(cx: &Context<Self>) -> impl IntoElement + use<> {
         let own = cx.weak_entity();
@@ -1103,7 +1163,6 @@ impl Render for MessageBox {
         let queue = waiting::draw(&self.feed.queue, is_compact, sizes, &tell, window, cx);
         let switch = self.feed.switch.clone();
         let switch = switch.map(|what| quiet::switch(what.into(), sizes.sizing, &tell, window, cx));
-        let error = self.error.clone();
         div()
             .relative()
             .w_full()
@@ -1114,7 +1173,7 @@ impl Render for MessageBox {
             .child(Self::measure(cx))
             .children(queue)
             .children(switch)
-            .children(error.map(|error| alert::error(names::ERROR, error, window, cx)))
+            .children(self.draw_error(sizes, window, cx))
             .child(
                 div()
                     .relative()

@@ -3,7 +3,6 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, MouseButton, Pixels, Role, SharedString, Window, div};
-use paseo_ui::alert;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::names::{Name, Named};
@@ -70,8 +69,7 @@ impl MessageBox {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let shrink = Self::toggle(names::SHRINK, "Exit fullscreen", Icon::Minimize2, sizes, cx);
-        let error = self.error.clone();
-        let error = error.map(|error| alert::error(names::ERROR, error, window, cx));
+        let error = self.draw_error(sizes, window, cx);
         div()
             .named(names::LARGE)
             .key_context(MESSAGE_INPUT)

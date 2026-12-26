@@ -139,25 +139,27 @@ pub fn error(
     window: &Window,
     cx: &App,
 ) -> Stateful<Div> {
+    error_with(name, what, vec![], window, cx)
+}
+
+/// As [`error`], with buttons below the text.
+pub fn error_with(
+    name: Name,
+    what: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
     let what = what.into();
     let theme = cx.theme();
     let color = theme.colors.destructive;
     let size = theme.font_sizes.base;
-    let icon = Icon::CircleX.draw(icon::SM, Sizing::Pointer);
-    div()
-        .named(name)
-        .role(Role::Alert)
-        .aria_label(what.clone())
-        .flex_none()
-        .py_3()
-        .px_4()
-        .rounded(radius::XL2)
-        .border_1()
-        .border_color(color.alpha(0.5))
+    let sign = Icon::CircleX.draw(icon::SM, Sizing::Pointer);
+    let lead = div()
         .flex()
         .items_center()
         .gap_3()
-        .child(icon.text_color(color))
+        .child(sign.text_color(color))
         .child(
             div()
                 .flex_1()
@@ -165,6 +167,25 @@ pub fn error(
                 .text_size(size)
                 .line_height(line_height(size, window))
                 .text_color(theme.colors.foreground_muted)
-                .child(what),
-        )
+                .child(what.clone()),
+        );
+    let actions = (!actions.is_empty()).then(|| {
+        let left = icon::SM + px(12.);
+        div().ml(left).mt_2().flex().gap_2().children(actions)
+    });
+    div()
+        .named(name)
+        .role(Role::Alert)
+        .aria_label(what)
+        .flex_none()
+        .py_3()
+        .px_4()
+        .rounded(radius::XL2)
+        .border_1()
+        .border_color(color.alpha(0.5))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(lead)
+        .children(actions)
 }
