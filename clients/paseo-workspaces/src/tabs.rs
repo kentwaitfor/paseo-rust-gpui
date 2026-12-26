@@ -18,9 +18,10 @@ use crate::closed::ClosedTab;
 use crate::draft_setup::DraftSetup;
 use crate::key::WorkspaceKey;
 use crate::paned_tabs::PanedTabs;
-use crate::panes::PaneId;
+use crate::panes::{PaneId, Panes};
 use crate::state::State;
 use crate::subagents::Row;
+use crate::worktree_setup::Status;
 
 /// What a tab is about: the daemon's ID of it, the path of a file, or the whole name of a commit.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -36,6 +37,8 @@ pub enum Subject {
     /// Everything that changed in the workspace.
     Changes,
     Commit(String),
+    /// How the worktree with this ID was prepared.
+    Setup(String),
 }
 
 /// The file among the changes that the user wanted to see last.
@@ -115,6 +118,8 @@ pub struct Tab {
     pub is_selected: bool,
     /// Holds something that the user wrote and that is lost with the tab.
     pub is_unsaved: bool,
+    /// Only of a setup that has one.
+    pub setup: Option<Status>,
     /// Only of an agent.
     pub last_activity: Option<Time>,
 }
@@ -225,6 +230,11 @@ impl Tabs {
         }
         self.paned.add(subject.clone());
         self.paned.select(&subject);
+    }
+
+    /// Opens it behind what is to see, in the pane that the workspace started with if that is there.
+    pub fn open_behind(&mut self, subject: Subject) {
+        self.paned.add_in(&PaneId(Panes::MAIN.into()), subject);
     }
 
     /// Opens a tab for a new agent that starts with this.
@@ -435,6 +445,7 @@ impl Tabs {
         agent: impl Fn(&str) -> Option<&'a Agent>,
         terminals: &terminals::List,
         subagents: &subagents::Shown,
+        setup: Option<Status>,
     ) -> Vec<Tab> {
         let selected = self.paned.selected_in(pane);
         let tab = |subject: &Subject| {
@@ -444,6 +455,7 @@ impl Tabs {
                 state: None,
                 provider: None,
                 is_unsaved: false,
+                setup: None,
                 last_activity: None,
                 is_selected,
                 subject: subject.clone(),
@@ -460,6 +472,7 @@ impl Tabs {
                         last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
                         is_selected,
                         is_unsaved: false,
+                        setup: None,
                         subject,
                     }
                 }
@@ -474,6 +487,7 @@ impl Tabs {
                         last_activity: None,
                         is_selected,
                         is_unsaved: false,
+                        setup: None,
                         subject,
                     }
                 }
@@ -490,6 +504,7 @@ impl Tabs {
                         last_activity: None,
                         is_selected,
                         is_unsaved: false,
+                        setup: None,
                         subject,
                     }
                 }
@@ -503,12 +518,18 @@ impl Tabs {
                         last_activity: None,
                         is_selected,
                         is_unsaved: false,
+                        setup: None,
                         subject,
                     }
                 }
                 Subject::File(path) => plain(file_name(path).into()),
                 Subject::Changes => plain("Diff".into()),
                 Subject::Commit(sha) => plain(sha.chars().take(7).collect()),
+                Subject::Setup(_) => Tab {
+                    setup,
+                    state: (setup == Some(Status::Running)).then_some(State::Running),
+                    ..plain("Setup".into())
+                },
             }
         };
         self.paned.row(pane).iter().map(tab).collect()
@@ -605,7 +626,6 @@ mod tests {
 
     use super::*;
     use crate::key::HostId;
-    use crate::panes::Panes;
     use crate::testing::agent;
 
     fn own(ids: &[&str]) -> Vec<Subject> {
@@ -789,7 +809,7 @@ mod tests {
         tabs.follow([].iter(), true);
         assert_eq!(tabs.open(), own(&["asked"]));
         assert_eq!(
-            tabs.shown(&main(), |_| None, &none_yet(), &none_inside())[0].title,
+            tabs.shown(&main(), |_| None, &none_yet(), &none_inside(), None)[0].title,
             None
         );
         let none = json!({});
@@ -844,7 +864,7 @@ mod tests {
         tabs.follow(agents[..1].iter(), true);
         let shown = |tabs: &Tabs| {
             let tab = tabs
-                .shown(&main(), |_| None, &none_yet(), &none_inside())
+                .shown(&main(), |_| None, &none_yet(), &none_inside(), None)
                 .swap_remove(1);
             (tab.title.unwrap_or_default(), tab.state)
         };
@@ -900,7 +920,7 @@ mod tests {
         let mut tabs = tabs();
         tabs.go_to(Subject::Terminal("t".into()));
         let title = |list: &terminals::List| {
-            tabs.shown(&main(), |_| None, list, &none_inside())[0]
+            tabs.shown(&main(), |_| None, list, &none_inside(), None)[0]
                 .title
                 .clone()
         };
@@ -916,7 +936,7 @@ mod tests {
         own.terminals = [terminal].into();
         assert_eq!(title(&own).unwrap(), "Terminal");
         assert_eq!(
-            tabs.shown(&main(), |_| None, &own, &none_inside())[0].state,
+            tabs.shown(&main(), |_| None, &own, &none_inside(), None)[0].state,
             Some(State::Attention)
         );
     }
@@ -932,7 +952,7 @@ mod tests {
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         let all = [inside("known", " Look around "), inside("other", "")];
         let all = subagents::Shown::new(true, all);
-        let shown = tabs.shown(&main(), |_| None, &none_yet(), &all);
+        let shown = tabs.shown(&main(), |_| None, &none_yet(), &all, None);
         let titles: Vec<_> = shown.iter().map(|tab| tab.title.as_deref()).collect();
         assert_eq!(titles, [Some("Look around"), Some("Explore"), None]);
         assert_eq!(shown[0].state, Some(State::Failed));
@@ -975,7 +995,7 @@ mod tests {
         tabs.follow([].into_iter(), true);
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         let titles = tabs
-            .shown(&main(), |_| None, &none_yet(), &Default::default())
+            .shown(&main(), |_| None, &none_yet(), &Default::default(), None)
             .into_iter();
         let titles: Vec<_> = titles.filter_map(|tab| tab.title).collect();
         assert_eq!(titles, ["a.rs", "b"]);
@@ -1009,7 +1029,7 @@ mod tests {
         ] {
             let agent = agent("a", "here", 1, &json!({ "title": title }));
             tabs.follow([&agent].into_iter(), true);
-            let tab = &tabs.shown(&main(), |_| Some(&agent), &none_yet(), &none_inside())[0];
+            let tab = &tabs.shown(&main(), |_| Some(&agent), &none_yet(), &none_inside(), None)[0];
             assert_eq!(tab.title.as_deref(), shown);
             assert_eq!(tab.state, Some(State::Done));
             assert!(tab.is_selected);

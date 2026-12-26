@@ -55,7 +55,7 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
         .detach();
         let header = cx.new(|cx| {
             let mut header = HeaderView::new(switcher, cx);
-            header.show(heading, cx);
+            header.show(heading, false, cx);
             header
         });
         let row = cx.new(|cx| {
@@ -110,6 +110,7 @@ fn tab(id: &str, title: Option<&str>, state: State) -> Tab {
         state: Some(state),
         is_selected: false,
         is_unsaved: false,
+        setup: None,
         provider: None,
         last_activity: Some(Time(5 * MINUTE)),
     }

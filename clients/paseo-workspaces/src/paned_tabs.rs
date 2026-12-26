@@ -173,9 +173,16 @@ impl PanedTabs {
     /// Opens it in the pane with the focus, behind what that shows. Nothing changes if it is open
     /// somewhere.
     pub(crate) fn add(&mut self, subject: Subject) {
+        let pane = self.panes.focused().clone();
+        self.add_in(&pane, subject);
+    }
+
+    /// The same in this pane, or in the one with the focus if it is not there.
+    pub(crate) fn add_in(&mut self, pane: &PaneId, subject: Subject) {
         if self.pane_of(&subject).is_none() {
-            let pane = self.panes.focused().clone();
-            let row = self.row_mut(&pane);
+            let is_there = self.panes.open().contains(&pane);
+            let pane = if is_there { pane } else { self.panes.focused() };
+            let row = self.row_mut(&pane.clone());
             row.open.push(subject.clone());
             if row.selected.is_none() {
                 row.show(subject);

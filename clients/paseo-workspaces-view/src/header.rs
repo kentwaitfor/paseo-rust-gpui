@@ -20,16 +20,19 @@ use crate::names;
 use crate::scripts::ScriptsView;
 use crate::switcher::SwitcherView;
 
-/// What the user wants to copy.
+/// What the user wants of the workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeaderEvent {
     CopyFolder(String),
     CopyBranch(String),
+    ShowSetup,
 }
 
 pub struct HeaderView {
     /// `None` until the daemon has told of the workspace.
     heading: Option<Heading>,
+    /// The menu offers to show how the worktree was prepared.
+    has_setup: bool,
     /// Behind the title, in a narrow window.
     switcher: Entity<SwitcherView>,
     menu: Entity<Menu<HeaderEvent>>,
@@ -45,7 +48,7 @@ impl HeaderView {
         let menu = cx.new(|cx| {
             let menu = Menu::new(names::HEADER_MENU, Opens::Below, cx);
             let mut menu = menu.width(px(220.));
-            menu.show(entries(None), cx);
+            menu.show(entries(None, false), cx);
             menu
         });
         cx.subscribe(&menu, |_, _, event, cx| match event {
@@ -55,6 +58,7 @@ impl HeaderView {
         .detach();
         Self {
             heading: None,
+            has_setup: false,
             switcher,
             menu,
             scripts,
@@ -66,9 +70,10 @@ impl HeaderView {
         &self.scripts
     }
 
-    pub fn show(&mut self, heading: Option<Heading>, cx: &mut Context<Self>) {
-        if self.heading != heading {
-            let entries = entries(heading.as_ref());
+    pub fn show(&mut self, heading: Option<Heading>, has_setup: bool, cx: &mut Context<Self>) {
+        if self.heading != heading || self.has_setup != has_setup {
+            let entries = entries(heading.as_ref(), has_setup);
+            self.has_setup = has_setup;
             self.menu.update(cx, |menu, cx| menu.show(entries, cx));
             self.heading = heading;
             cx.notify();
@@ -76,7 +81,7 @@ impl HeaderView {
     }
 }
 
-fn entries(heading: Option<&Heading>) -> Vec<Entry<HeaderEvent>> {
+fn entries(heading: Option<&Heading>, has_setup: bool) -> Vec<Entry<HeaderEvent>> {
     let folder = heading.and_then(|heading| heading.folder.clone());
     let has_folder = folder.is_some();
     let copy_folder = HeaderEvent::CopyFolder(folder.unwrap_or_default());
@@ -89,7 +94,10 @@ fn entries(heading: Option<&Heading>) -> Vec<Entry<HeaderEvent>> {
         Item::new(names::COPY_BRANCH, "Copy branch name", event).icon(Icon::Copy)
     });
     let items = std::iter::once(copy_folder).chain(copy_branch);
-    items.map(Into::into).collect()
+    let setup = Item::new(names::SHOW_SETUP, "Show setup", HeaderEvent::ShowSetup);
+    let setup = [Entry::Separator, setup.icon(Icon::Settings).into()];
+    let setup = setup.into_iter().filter(|_| has_setup);
+    items.map(Into::into).chain(setup).collect()
 }
 
 fn line(text: &str, size: Pixels, window: &Window) -> Div {

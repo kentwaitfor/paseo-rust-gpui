@@ -86,7 +86,9 @@ impl Screens {
             Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
             Subject::Draft(_) | Subject::Subagent(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
-            Subject::File(_) | Subject::Changes | Subject::Commit(_) => Loss::Nothing,
+            Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => {
+                Loss::Nothing
+            }
             Subject::Agent(id) => {
                 let agent = self.agent(&key.agent(&**id));
                 let of = |id: &str| self.agent(&key.agent(id));

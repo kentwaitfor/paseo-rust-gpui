@@ -128,6 +128,8 @@ mod outline;
 mod own_commands;
 #[path = "screens/panels.rs"]
 mod panels;
+#[path = "screens/panes.rs"]
+mod panes;
 #[path = "screens/pictures.rs"]
 mod pictures;
 #[path = "screens/profiles.rs"]

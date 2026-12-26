@@ -1,14 +1,18 @@
 //! The tab with the setup of a worktree, and what it needs of a daemon.
 
+use std::collections::BTreeSet;
 use std::pin::Pin;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, Subscription, Task, Window};
-use paseo_workspaces::worktree_setup::WorktreeSetup;
+use paseo_protocol::CreationSnapshotWorkspace;
+use paseo_workspaces::worktree_setup::{Status, WorktreeSetup};
+use paseo_workspaces::{Subject, WorkspaceKey, can_show_setup};
 use paseo_workspaces_view::{Observed, SetupEvent, SetupPanel};
 
 use crate::daemon::{Daemon, Hear};
+use crate::screens::Screens;
 
 /// What a daemon does for new worktrees.
 pub trait PreparesWorktrees {
@@ -109,6 +113,84 @@ impl SetupPane {
                 })
                 .detach();
             }
+        }
+    }
+}
+
+/// The workspace that a tab in this one tells of.
+pub(crate) fn setup_of(workspace: &WorkspaceKey, id: &str) -> WorkspaceKey {
+    WorkspaceKey {
+        host: workspace.host.clone(),
+        id: id.into(),
+    }
+}
+
+fn status_of(workspace: &CreationSnapshotWorkspace) -> Option<Status> {
+    workspace.setup_status.flatten().map(Status::from)
+}
+
+impl Screens {
+    /// How the setup of the open workspace goes.
+    pub(crate) fn setup_status(&self) -> Option<Status> {
+        self.workspace().and_then(status_of)
+    }
+
+    pub(crate) fn can_show_setup(&self) -> bool {
+        self.workspace().is_some() && can_show_setup(self.setup_status(), self.told.setups.observes)
+    }
+
+    pub(crate) fn show_setup(&mut self, cx: &mut Context<Self>) {
+        let own = self.selected.as_ref().map(|key| key.id.clone());
+        if let (Some(id), Some(tabs)) = (own, self.open_tabs()) {
+            tabs.go_to(Subject::Setup(id));
+        }
+        self.show_soon(cx);
+    }
+
+    /// A setup that failed gets a tab when the user is in its workspace.
+    pub(crate) fn open_failed_setup(&mut self) {
+        let Some(host) = self.host() else {
+            return;
+        };
+        for workspace in self.told.directory.workspaces.iter() {
+            let key = WorkspaceKey {
+                host: host.clone(),
+                id: workspace.id.clone(),
+            };
+            self.failed_setups.follow(&key, status_of(workspace));
+        }
+        let status = self.setup_status();
+        if let Some(key) = self.selected.clone()
+            && self.failed_setups.opens(&key, status)
+            && let Some(tabs) = self.tabs.get_mut(&key)
+        {
+            tabs.open_behind(Subject::Setup(key.id));
+        }
+    }
+
+    /// Each one hears whether somebody sees it.
+    pub(crate) fn show_setups(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let of = |key: &WorkspaceKey, tab: &Subject| match tab {
+            Subject::Setup(id) => Some(setup_of(key, id)),
+            _ => None,
+        };
+        let alive = self.tabs.iter();
+        let alive = alive.flat_map(|(key, tabs)| tabs.alive().filter_map(|tab| of(key, tab)));
+        let alive: BTreeSet<_> = alive.collect();
+        self.setups.retain(|key, _| alive.contains(key));
+        let seen = self.seen_tabs();
+        let seen = seen
+            .iter()
+            .filter_map(|tab| of(&tab.workspace, &tab.subject));
+        let seen: BTreeSet<_> = seen.collect();
+        let is_active = window.is_window_active() && self.is_here();
+        for key in alive {
+            let (is_seen, can) = (is_active && seen.contains(&key), self.told.setups);
+            let pane = self.setups.entry(key).or_insert_with_key(|key| {
+                let daemon = self.daemon.clone();
+                cx.new(|cx| SetupPane::new(&key.id, daemon, cx))
+            });
+            pane.update(cx, |pane, cx| pane.follow(can, is_seen, cx));
         }
     }
 }

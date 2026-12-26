@@ -35,8 +35,9 @@ use paseo_workspaces::importing::Goal;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::subagents::Parent;
 use paseo_workspaces::{
-    Activities, AgentKey, Arrangement, ClosedTabs, FileSpot, FolderKey, Heading, Host, HostId,
-    List, OnHost, PaneId, Subject, Tab, TabKey, Tabs, TerminalId, TerminalKey, WorkspaceKey, list,
+    Activities, AgentKey, Arrangement, ClosedTabs, FailedSetups, FileSpot, FolderKey, Heading,
+    Host, HostId, List, OnHost, PaneId, Subject, Tab, TabKey, Tabs, TerminalId, TerminalKey,
+    WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
     Display, HeaderEvent, HeaderView, ListEvent, ListView, NewTab, PanesEvent, SwitcherView,
@@ -69,6 +70,7 @@ use crate::removing::Removals;
 use crate::scripts::Runs;
 use crate::selecting::Selecting;
 use crate::sending::Sending;
+use crate::setups::{SetupPane, setup_of};
 use crate::sidebar_order;
 use crate::sidebar_view;
 use crate::subagents::Subagents;
@@ -131,6 +133,9 @@ pub struct Screens {
     pub(crate) terminals: BTreeMap<TerminalKey, Entity<TerminalPane>>,
     /// The same for files, by their workspaces and paths.
     pub(crate) files: BTreeMap<(WorkspaceKey, String), Entity<FilePane>>,
+    /// How worktrees were prepared, where a tab shows it.
+    pub(crate) setups: BTreeMap<WorkspaceKey, Entity<SetupPane>>,
+    pub(crate) failed_setups: FailedSetups,
     /// What stands beside each workspace that was open since the app started.
     pub(crate) explorers: BTreeMap<WorkspaceKey, Entity<ExplorerPane>>,
     /// Whether it covers the main area, in a narrow window.
@@ -293,6 +298,8 @@ impl Screens {
                 listed: None,
                 terminals: BTreeMap::new(),
                 files: BTreeMap::new(),
+                setups: BTreeMap::new(),
+                failed_setups: FailedSetups::default(),
                 explorers: BTreeMap::new(),
                 explorer_covers: false,
                 making: BTreeMap::new(),
@@ -588,6 +595,7 @@ impl Screens {
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
+        self.open_failed_setup();
         self.keep_tabs(cx);
         let order = self.arrangement.order.clone();
         let list = self.list();
@@ -609,7 +617,9 @@ impl Screens {
         let heading = self.selected.as_ref().filter(|_| self.is_here());
         let heading = heading.and_then(|key| self.told.directory.workspaces.get(&key.id));
         let heading = heading.map(Heading::of);
-        self.header.update(cx, |view, cx| view.show(heading, cx));
+        let has_setup = self.can_show_setup();
+        self.header
+            .update(cx, |view, cx| view.show(heading, has_setup, cx));
         self.show_scripts(cx);
 
         self.show_panes(window, cx);
@@ -617,6 +627,7 @@ impl Screens {
         self.show_chats(window, cx);
         self.show_terminals(window, cx);
         self.show_files(window, cx);
+        self.show_setups(window, cx);
         self.follow_explorers(window, cx);
         self.show_tracks(window, cx);
         self.show_subagent_chats(window, cx);
@@ -645,6 +656,7 @@ impl Screens {
                 |id| self.agent(&key.agent(id)),
                 terminals,
                 &self.subagents.shown,
+                self.setup_status(),
             ))
         });
         tabs.unwrap_or_default()
@@ -1199,6 +1211,7 @@ impl Screens {
         let (text, what) = match event {
             HeaderEvent::CopyFolder(folder) => (folder, "Workspace path"),
             HeaderEvent::CopyBranch(branch) => (branch, "Branch name"),
+            HeaderEvent::ShowSetup => return self.show_setup(cx),
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         toast::show(Toast::copied(Some(what)), cx);
@@ -1370,6 +1383,10 @@ impl Screens {
                 let pane = self.explorer();
                 let pane = pane.and_then(|pane| pane.read(cx).tab(&tab.subject));
                 pane.map_or_else(not_there, IntoElement::into_any_element)
+            }
+            Subject::Setup(id) => {
+                let pane = self.setups.get(&setup_of(&tab.workspace, id));
+                pane.map_or_else(not_there, |pane| pane.clone().into_any_element())
             }
             Subject::Agent(id) => self.draw_chat(tab.workspace.agent(&**id), window, cx),
         }

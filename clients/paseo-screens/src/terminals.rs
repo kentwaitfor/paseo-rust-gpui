@@ -207,7 +207,7 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
         Subject::Agent(id) => (id, "Agent ID"),
         Subject::Terminal(id) => (id, "Terminal ID"),
         // Their menus do not offer that.
-        Subject::Subagent(_) | Subject::Draft(_) => return,
+        Subject::Subagent(_) | Subject::Draft(_) | Subject::Setup(_) => return,
         // What it has in place of one is its path.
         Subject::File(path) => (path, "Path"),
         Subject::Commit(sha) => (sha, "Commit"),

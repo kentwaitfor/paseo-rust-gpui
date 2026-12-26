@@ -389,6 +389,7 @@ fn subject(tab: &Value) -> Option<Subject> {
             Some(Subject::Subagent(SubagentKey { agent, id }))
         }
         "working_diff" => Some(Subject::Changes),
+        "setup" => text_of(&target["workspaceId"]).map(Subject::Setup),
         "commit_diff" => text_of(&target["sha"]).map(Subject::Commit),
         _ => file(target).map(|file| Subject::File(file.path().into())),
     }
@@ -452,6 +453,7 @@ fn target(subject: &Subject, tabs: &Tabs) -> Value {
             with_lines(json!({ "kind": "file", "path": path }), tabs.lines(path))
         }
         Subject::Changes => with_file(json!({ "kind": "working_diff" }), tabs.changed_file()),
+        Subject::Setup(id) => json!({ "kind": "setup", "workspaceId": id }),
         Subject::Commit(sha) => json!({ "kind": "commit_diff", "sha": sha }),
     }
 }
@@ -468,6 +470,7 @@ fn tab_id(subject: &Subject) -> String {
         }
         Subject::File(path) => format!("file_{path}"),
         Subject::Changes => "working_diff".into(),
+        Subject::Setup(id) => format!("setup_{id}"),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
     }
 }
