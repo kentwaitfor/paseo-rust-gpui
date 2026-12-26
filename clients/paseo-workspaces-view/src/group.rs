@@ -17,7 +17,7 @@ use crate::lifted;
 use crate::mark::{self, Backdrop};
 use crate::names;
 use crate::row::Heard;
-use crate::sizes::{END, GAP, Item, LINE, PADDING, Sizes};
+use crate::sizes::{END, Item, PADDING, Sizes};
 
 /// Between the parts of a header.
 const HEADER_GAP: Pixels = px(8.);
@@ -60,15 +60,15 @@ pub(crate) fn header(
         .aria_expanded(is_open)
         .flex_none()
         .min_h(sizes.height(Item::Group))
-        .mb(GAP)
+        .mb(sizes.gap())
         .pl(PADDING)
         .pr(END)
         .flex()
         .items_center()
         .gap(HEADER_GAP)
         .rounded(radius::LG)
-        .text_size(px(13.))
-        .line_height(LINE)
+        .text_size(sizes.group_text())
+        .line_height(sizes.line())
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.foreground_muted)
         .map(|header| match is_dragged {
@@ -288,7 +288,7 @@ pub(crate) fn link(
         .aria_label(label.unwrap_or_else(|| text.clone()))
         .flex_none()
         .h(sizes.height(Item::Link))
-        .mb(GAP)
+        .mb(sizes.gap())
         .pl(PADDING)
         .pr(END)
         .flex()
@@ -296,7 +296,7 @@ pub(crate) fn link(
         .gap_1()
         .rounded(radius::LG)
         .text_size(theme.font_sizes.sm)
-        .line_height(LINE)
+        .line_height(sizes.line())
         .text_color(muted)
         .hover(move |link| link.bg(hovered).text_color(foreground))
         .active(move |link| link.bg(pressed).text_color(foreground))

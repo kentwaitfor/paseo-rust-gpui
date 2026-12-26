@@ -14,7 +14,7 @@ use paseo_workspaces::{Action, Catalog, Choice, Group, ProjectKey, Workspace, Wo
 use crate::labels::{self, Labelling};
 use crate::mark::Backdrop;
 use crate::names;
-use crate::sizes::{Sizes, TITLE_LINE};
+use crate::sizes::Sizes;
 
 pub(crate) const PROJECT_WIDTH: Pixels = px(220.);
 const OPEN_FOLDER: &str = "Open in file manager";
@@ -173,7 +173,12 @@ pub(crate) fn archive_button(
 
 /// Lets what is below the dots fade into the row, which is under a mouse then. It also covers what
 /// is below the button to archive it, if that is there.
-pub(crate) fn scrim(backdrop: &Backdrop, has_button: bool, theme: &Theme) -> impl IntoElement {
+pub(crate) fn scrim(
+    backdrop: &Backdrop,
+    has_button: bool,
+    sizes: Sizes,
+    theme: &Theme,
+) -> impl IntoElement {
     let colors = &theme.colors;
     let covered = match has_button {
         true => SCRIM + ARCHIVE + ARCHIVE_GAP,
@@ -197,7 +202,7 @@ pub(crate) fn scrim(backdrop: &Backdrop, has_button: bool, theme: &Theme) -> imp
         .named(names::SCRIM)
         .absolute()
         .top_0()
-        .h(TITLE_LINE)
+        .h(sizes.title_line())
         .right(-TIME_BEYOND)
         .w(width)
         .bg(fade(rest))

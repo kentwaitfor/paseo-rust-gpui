@@ -1,6 +1,7 @@
 //! What marks say of workspaces, and whose agents a workspace shows.
 
 use paseo_ui::storage::Storage;
+use paseo_ui::theme::{FontSizes, set_font_sizes};
 use paseo_workspaces::{GroupKey, ProjectKey, State};
 
 use super::changing::key;
@@ -89,5 +90,45 @@ fn a_kept_tab_of_an_agent_of_another_workspace_goes() {
         app.settle();
         assert!(app.is_there(&agent_tab(own)), "{workspace}");
         assert!(!app.is_there(&agent_tab(other)), "{workspace}");
+    }
+}
+
+#[test]
+fn a_row_makes_room_for_larger_text() {
+    let mut app = App::open(WIDE);
+    let mut directory =
+        directory_with(vec![does("a", "one", &json!({ "waitingOn": 2 }))], &["one"]);
+    let mut own = directory.workspaces.iter().next().expect("one").clone();
+    (own.waiting_on, own.heartbeat_count) = (Some(2), Some(1));
+    own.diff_stat = Some(Some(from(json!({ "additions": 12, "deletions": 0 }))));
+    directory.workspaces = Workspaces::new(directory.workspaces.projects().cloned(), [own]);
+    app.tell_all_of(directory);
+    app.driver.click(&shell::SIDEBAR_DISPLAY);
+    app.settle();
+    app.driver.click(&list::DISPLAY_SHOW);
+    app.settle();
+    app.driver.click(&list::trailing("diff"));
+    app.driver.press("escape");
+    app.driver.press("escape");
+    app.look_away();
+    for (size, line, gap) in [(12, 20., 2.), (14, 20., 2.), (17, 24., 2.), (21, 30., 3.)] {
+        app.driver
+            .update(|_, cx| set_font_sizes(FontSizes::new(size, 15, 12), cx));
+        app.settle();
+        let mut place = |name: &Name| app.driver.find(name).unwrap_or_else(|| panic!("{name:?}"));
+        let title = place(&list::title(&key("one")));
+        assert_eq!(title.size.height, px(line), "at {size}");
+        for beside in [
+            list::DIFF,
+            list::waiting_count(&key("one")),
+            list::heartbeats(&key("one")),
+            list::status(State::Waiting),
+        ] {
+            let middle = place(&beside).center().y;
+            let off = (middle - title.center().y).abs();
+            assert!(off <= px(1.), "{beside:?} at {size}");
+        }
+        let header = place(&list::group_header(&project()));
+        assert_eq!(place(&row("one")).top() - header.bottom(), px(gap));
     }
 }

@@ -46,7 +46,7 @@ use crate::names;
 use crate::renaming::{Settled, TitleField};
 use crate::row::{self, Extras, Heard, Presses};
 use crate::section::{self, Header};
-use crate::sizes::{GROUP_END, Item, Sizes};
+use crate::sizes::{Item, Sizes};
 
 const LIST_PADDING: Pixels = px(8.);
 /// From here on, a title is written in its row.
@@ -939,14 +939,14 @@ impl ListView {
         });
         column()
             .named(names::group(&group.key))
-            .pb(GROUP_END)
+            .pb(look.sizes.group_end())
             .when(is_dragged, |group| {
                 group
                     .opacity(lifted::OPACITY)
                     .mx(lifted::beyond_group())
                     .my(-spread.above)
                     .gap(spread.between)
-                    .pb((GROUP_END + spread.end).max(px(0.)))
+                    .pb((look.sizes.group_end() + spread.end).max(px(0.)))
             })
             .children(header)
             .children((!rows.is_empty()).then(|| {

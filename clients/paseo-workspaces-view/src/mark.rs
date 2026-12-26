@@ -16,7 +16,7 @@ use paseo_ui::theme::{Theme, icon, radius};
 use paseo_workspaces::{Dock, Kind, ProjectKey, State, Workspace, WorkspaceKey};
 
 use crate::names;
-use crate::sizes::{Sizes, TITLE_LINE};
+use crate::sizes::Sizes;
 
 const DOT: Pixels = px(6.);
 const ALERT: Pixels = px(12.);
@@ -168,7 +168,7 @@ fn slot(sizes: Sizes) -> Div {
     div()
         .relative()
         .w(sizes.icon())
-        .h(TITLE_LINE)
+        .h(sizes.title_line())
         .flex_none()
         .flex()
         .items_center()

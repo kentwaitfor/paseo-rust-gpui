@@ -17,7 +17,7 @@ use paseo_workspaces::{
 use crate::labels::chips;
 use crate::mark;
 use crate::names;
-use crate::sizes::{LINE, Sizes, TITLE_LINE};
+use crate::sizes::{LINE, Sizes};
 use crate::view::Look;
 
 /// `None` if there is nothing. `open_change` opens the page of the pull request.
@@ -57,7 +57,9 @@ pub(crate) fn meta(row: &Row, look: &Look, open_change: Press, cx: &App) -> Opti
                 has_text,
             } => checks(own, has_text, sizes, theme).into_any_element(),
             Detail::Service(own) => service(own, sizes, theme).into_any_element(),
-            Detail::Labels(own) => chips(own, place == 0 && !has_badge, theme).into_any_element(),
+            Detail::Labels(own) => {
+                chips(own, place == 0 && !has_badge, sizes, theme).into_any_element()
+            }
         })
     });
     let mut details: Vec<_> = details.collect();
@@ -68,7 +70,7 @@ pub(crate) fn meta(row: &Row, look: &Look, open_change: Press, cx: &App) -> Opti
         .gap_2()
         .min_w_0()
         .text_size(theme.font_sizes.sm)
-        .line_height(LINE)
+        .line_height(sizes.line())
         .children(details);
     Some(line)
 }
@@ -121,7 +123,7 @@ pub(crate) fn elsewhere(
         .gap_2()
         .min_w_0()
         .text_size(theme.font_sizes.sm)
-        .line_height(LINE)
+        .line_height(sizes.line())
         .children(badge)
         .children(place)
         .children(change.map(|change| self::change(change, open_change, sizes, theme)))
@@ -266,12 +268,18 @@ fn service(service: &Service, sizes: Sizes, theme: &Theme) -> Stateful<Div> {
 }
 
 /// A number with its icon, beside the title.
-pub(crate) fn count(drawing: gpui::Svg, count: i64, color: Color, theme: &Theme) -> Div {
+pub(crate) fn count(
+    drawing: gpui::Svg,
+    count: i64,
+    color: Color,
+    sizes: Sizes,
+    theme: &Theme,
+) -> Div {
     item()
         // In the middle of the line of the title.
-        .mt((TITLE_LINE - LINE) / 2.)
+        .mt((sizes.title_line() - sizes.line()) / 2.)
         .text_size(theme.font_sizes.sm)
-        .line_height(LINE)
+        .line_height(sizes.line())
         .text_color(color)
         .child(drawing.text_color(color))
         .child(count.to_string())

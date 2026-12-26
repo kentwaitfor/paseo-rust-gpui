@@ -8,7 +8,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::theme::ActiveTheme;
 
 use crate::names;
-use crate::sizes::{END, LINE, PADDING, Sizes};
+use crate::sizes::{END, PADDING, Sizes};
 
 pub(crate) struct Header {
     pub(crate) name: Name,
@@ -72,7 +72,7 @@ pub(crate) fn header(header: Header, fold: Press, sizes: Sizes, cx: &App) -> Con
         .aria_label(header.title)
         .aria_expanded(!header.is_folded)
         .flex_none()
-        .h(sizes.above_title() + LINE + sizes.below_title())
+        .h(sizes.section())
         .mt(rule)
         .pt(sizes.above_title())
         .pb(sizes.below_title())
@@ -84,7 +84,7 @@ pub(crate) fn header(header: Header, fold: Press, sizes: Sizes, cx: &App) -> Con
         .items_center()
         .gap_2()
         .text_size(theme.font_sizes.sm)
-        .line_height(LINE)
+        .line_height(sizes.line())
         .active(move |header| header.bg(pressed))
         .on_click(fold)
         .child(

@@ -8,7 +8,7 @@ use paseo_ui::theme::{ActiveTheme, radius};
 use paseo_workspaces::{Renaming, Workspace, Written};
 
 use crate::names;
-use crate::sizes::TITLE_LINE;
+use crate::sizes::Sizes;
 
 /// What the user wants of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,7 +105,8 @@ impl TitleField {
 }
 
 impl Render for TitleField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = Sizes::new(window, cx).title_line();
         let theme = cx.theme();
         // It is around the place of the title, so nothing moves.
         let outline = div()
@@ -121,9 +122,9 @@ impl Render for TitleField {
             .named(names::TITLE_PLACE)
             .relative()
             .w_full()
-            .h(TITLE_LINE)
+            .h(line)
             .text_size(theme.font_sizes.base)
-            .line_height(TITLE_LINE)
+            .line_height(line)
             .text_color(theme.colors.foreground)
             .child(outline)
             .child(self.field.clone())

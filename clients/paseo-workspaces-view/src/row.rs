@@ -20,7 +20,7 @@ use crate::menu::{self, Kebab, TIME_BEYOND};
 use crate::meta::{self, service_label, shown_service};
 use crate::names;
 use crate::renaming::TitleField;
-use crate::sizes::{END, GAP, Item, PADDING, Sizes, TITLE_LINE};
+use crate::sizes::{END, Item, PADDING, Sizes};
 use crate::view::Look;
 
 pub(crate) type Heard<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
@@ -102,7 +102,7 @@ pub(crate) fn row(
     let has_scrim = extras.is_hovered && !sizes.shows_all();
     let actions = extras.kebab.map(|mut kebab| {
         let archive = kebab.archive.take();
-        let scrim = has_scrim.then(|| menu::scrim(&backdrop, archive.is_some(), theme));
+        let scrim = has_scrim.then(|| menu::scrim(&backdrop, archive.is_some(), sizes, theme));
         let archive = archive.map(|press| menu::archive_button(press, &own.key, sizes, theme));
         Actions {
             scrim: scrim.map(IntoElement::into_any_element),
@@ -131,8 +131,8 @@ pub(crate) fn row(
         .aria_label(label(row, look))
         .flex_none()
         .min_h(sizes.height(Item::Row))
-        .mb(GAP)
-        .py(PADDING)
+        .mb(sizes.gap())
+        .py(sizes.padding())
         .pl(PADDING)
         .pr(END)
         .flex()
@@ -257,12 +257,13 @@ fn title(
     backdrop: &Backdrop,
     theme: &Theme,
 ) -> impl IntoElement {
+    let sizes = look.sizes;
     let title = div()
         .flex_1()
         .min_w_0()
         .truncate()
         .text_size(theme.font_sizes.base)
-        .line_height(TITLE_LINE)
+        .line_height(sizes.title_line())
         .text_color(theme.colors.foreground)
         .named(names::title(&own.key));
     let title = if own.is_archiving {
@@ -302,6 +303,7 @@ fn at_end(
     theme: &Theme,
 ) -> Div {
     let has = |item| look.shown.items.has(item);
+    let sizes = look.sizes;
     let colors = &theme.colors;
     let waits = (own.waits_for > 0 && has(RowItem::Waiting)).then(|| {
         let drawing = mark::waiting_icon(icon::XS);
@@ -309,6 +311,7 @@ fn at_end(
             drawing,
             own.waits_for,
             colors.signals.status_dot_running,
+            sizes,
             theme,
         )
         .named(names::waiting_count(&own.key))
@@ -316,9 +319,15 @@ fn at_end(
     let beats = (own.heartbeats > 0 && has(RowItem::Heartbeats)).then(|| {
         let drawing = Icon::HeartPulse.draw(icon::XS, look.sizes.sizing);
         let many = if own.heartbeats == 1 { "" } else { "s" };
-        meta::count(drawing, own.heartbeats, colors.foreground_muted, theme)
-            .named(names::heartbeats(&own.key))
-            .aria_label(format!("{} heartbeat{many}", own.heartbeats))
+        meta::count(
+            drawing,
+            own.heartbeats,
+            colors.foreground_muted,
+            sizes,
+            theme,
+        )
+        .named(names::heartbeats(&own.key))
+        .aria_label(format!("{} heartbeat{many}", own.heartbeats))
     });
     div()
         .flex_none()
@@ -334,7 +343,7 @@ fn at_end(
                         .absolute()
                         .top_0()
                         .right_0()
-                        .h(TITLE_LINE)
+                        .h(sizes.title_line())
                         .flex()
                         .items_center()
                         .children(actions.buttons),
@@ -346,12 +355,15 @@ fn at_end(
 /// The time, or how much changed. Without a mouse to find it with, the menu of the row has its
 /// place.
 fn slot(own: &Workspace, backdrop: &Backdrop, trail: Trail, look: &Look, theme: &Theme) -> Div {
+    let sizes = look.sizes;
     let colors = &theme.colors;
     let trailing = match look.shown.trailing {
         Trailing::Time => own
             .since
-            .map(|since| time(ago(since, &look.now).0, backdrop, theme).into_any_element()),
-        Trailing::Diff => own.diff.map(|own| diff(own, theme).into_any_element()),
+            .map(|since| time(ago(since, &look.now).0, backdrop, sizes, theme).into_any_element()),
+        Trailing::Diff => own
+            .diff
+            .map(|own| diff(own, sizes, theme).into_any_element()),
         Trailing::None => None,
     };
     let trailing = trailing.filter(|_| trail != Trail::Absent).map(|own_text| {
@@ -369,7 +381,7 @@ fn slot(own: &Workspace, backdrop: &Backdrop, trail: Trail, look: &Look, theme: 
             .top_0()
             .right_0()
             .w(px(18.))
-            .h(TITLE_LINE)
+            .h(sizes.title_line())
             .flex()
             .items_center()
             .justify_center()
@@ -383,17 +395,18 @@ fn slot(own: &Workspace, backdrop: &Backdrop, trail: Trail, look: &Look, theme: 
     let covers_title = own.is_archiving && !is_wide;
     div()
         .relative()
-        .min_h(TITLE_LINE)
+        .min_h(sizes.title_line())
         .when(is_wide, |slot| slot.min_w(px(18.)))
         .flex()
         .flex_col()
         .items_end()
+        .when(sizes.is_scaled(), |slot| slot.justify_center())
         .children(trailing)
-        .children(covers_title.then(|| menu::scrim(backdrop, false, theme)))
+        .children(covers_title.then(|| menu::scrim(backdrop, false, sizes, theme)))
         .children(spinner)
 }
 
-fn time(text: String, backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
+fn time(text: String, backdrop: &Backdrop, sizes: Sizes, theme: &Theme) -> impl IntoElement {
     let colors = &theme.colors;
     let color = match backdrop.is_selected {
         true => colors.foreground_sidebar_selected,
@@ -407,7 +420,7 @@ fn time(text: String, backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
         .named(names::TIMESTAMP)
         .whitespace_nowrap()
         .text_size(theme.font_sizes.sm)
-        .line_height(TITLE_LINE)
+        .line_height(sizes.title_line())
         .text_color(color)
         .when(!backdrop.is_selected, |time| {
             time.group_hover(backdrop.item.clone(), move |time| time.text_color(hovered))
@@ -417,7 +430,7 @@ fn time(text: String, backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
 }
 
 /// How many lines are new and gone.
-fn diff((new, gone): (u64, u64), theme: &Theme) -> impl IntoElement {
+fn diff((new, gone): (u64, u64), sizes: Sizes, theme: &Theme) -> impl IntoElement {
     let signals = &theme.colors.signals;
     let count = |sign: char, count, color| {
         let text = format!("{sign}{}", compact(count));
@@ -425,7 +438,7 @@ fn diff((new, gone): (u64, u64), theme: &Theme) -> impl IntoElement {
     };
     div()
         .named(names::DIFF)
-        .h(TITLE_LINE)
+        .h(sizes.title_line())
         .flex()
         .items_center()
         .gap_1()
