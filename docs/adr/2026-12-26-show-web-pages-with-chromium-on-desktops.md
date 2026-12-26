@@ -10,7 +10,7 @@ themselves: they open, read, click, fill, scroll and take pictures. Tabs keep se
 come through a proxy. The same app shows HTML files as pages.
 
 All of this uses the Chromium that Electron brings. GPUI draws no web pages, and it has no public way to show another
-program's pictures without copying them. On Wayland, a program can't put another program's window inside its own. So the port
+program's pictures on Linux without copying them. On Wayland, a program can't put another program's window inside its own. So the port
 has to choose an engine, and a way to bring its pages into a GPUI window.
 
 The plan leaves the in-app browser for later. The maintainer wants it in Phase 4, beside the other desktop work.
@@ -63,7 +63,7 @@ until then shows the file's source with a notice. The web app keeps its sandboxe
 - **Servo.** It is written in Rust, under MPL-2.0, and has a library for this. But it still supports less of the web.
 - **The Chrome that a person has installed**, controlled from outside. Nothing to ship, but it is not there for everybody,
   and the pane would depend on a program that we do not choose.
-- **CEF inside the app** instead of beside it. It saves the pipe. But a fault in it ends the app, the app could not start
+- **CEF inside the app** instead of beside it. It saves the pipe, and on a Mac its own view could be used as it is. But a fault in it ends the app, the app could not start
   without it unless it is loaded by hand, and on a Mac GPUI's application object would have to follow CEF's rules.
 
 ## What this costs and brings
@@ -85,7 +85,9 @@ until then shows the file's source with a notice. The web app keeps its sandboxe
   project stops doing it, the pane has to be switched off.
 - **Each picture is copied in memory**, because GPUI 0.3.0 only takes video pictures directly, and only on Apple's systems.
   The app above used 41% of one processor core in all, Chromium included, for a page that moves at 60 pictures a second.
-  After it changed GPUI to avoid the copies, it was 24%.
+  After it changed GPUI to avoid the copies, it was 24%. On a Mac there may be a way without copies: GPUI's `NativeView`
+  shows a view of the system beneath what GPUI draws, and such a view can show a picture that the browser host shares. The
+  trial tries it.
 - **Off screen, the app does what a window would do**: keys and input methods, the clipboard, menus, file choosers,
   downloads, dialogs and the shape of the pointer.
 - **Ubuntu 23.10 and later block Chromium's sandbox** unless a system file allows it. Our package for Debian and Ubuntu can
@@ -112,6 +114,7 @@ until then shows the file's source with a notice. The web app keeps its sandboxe
 | A click, a key and the wheel reach the right place, and Japanese can be typed | All of them |
 | Typing until the letter is seen | 50 ms |
 | A page that moves, 1200 by 800 at scale 2 | 60 pictures a second, with less than half a core for the copies |
+| The same page on a Mac, through `NativeView` | Shown without copies, with a menu over it |
 | A crash of the browser | The app goes on and offers to load the page again |
 | The sandbox on Ubuntu 24.04 | On, and the file that this needs is known |
 | Picking an element with Paseo's script | The same result as in Paseo |
