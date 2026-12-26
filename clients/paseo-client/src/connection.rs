@@ -43,7 +43,8 @@ const RELEASE_FAILED: &str = "Subscription release failed";
 pub struct Settings {
     pub address: Address,
     pub introduction: Introduction,
-    /// The ID that the daemon has to have, if that is known. Another daemon does not count.
+    /// The ID that the daemon has to have to let the app in, if that is known. Another daemon does
+    /// not count.
     pub server_id: Option<String>,
     pub retry: Retry,
     /// How long the daemon has to take the client in.
@@ -249,6 +250,8 @@ pub struct Connection {
     attempt: Option<Moment>,
     failures: u32,
     last_error: Option<String>,
+    /// The daemon let the app in, and did not refuse it since.
+    was_let_in: bool,
     rejection: Option<Rejection>,
     server: Option<ServerInfo>,
     liveness: Liveness,
@@ -280,6 +283,7 @@ impl Connection {
             attempt: None,
             failures: 0,
             last_error: None,
+            was_let_in: false,
             rejection: None,
             server: None,
             timers: Timers::default(),
@@ -311,6 +315,11 @@ impl Connection {
 
     pub fn last_error(&self) -> Option<&str> {
         self.last_error.as_deref()
+    }
+
+    /// Names the daemon with [`Settings::server_id`], once it is known.
+    pub fn expect(&mut self, server_id: String) {
+        self.settings.server_id = Some(server_id);
     }
 
     /// Why the daemon does not take this client. It will not connect again by itself.
@@ -792,6 +801,7 @@ impl Connection {
         });
         self.server = None;
         if self.rejection.is_some() {
+            self.was_let_in = false;
             self.set_reconnects(false);
         }
         let wait = self.settings.retry.after(self.failures);
@@ -1182,7 +1192,12 @@ impl Connection {
 
     /// The daemon said who it is, which makes the connection usable.
     fn taken_in(&mut self, now: Moment, server: ServerInfo) {
-        let expected = self.settings.server_id.as_ref();
+        // As in Paseo, nobody looks again when the connection only broke off.
+        let expected = self
+            .settings
+            .server_id
+            .as_ref()
+            .filter(|_| !self.was_let_in);
         if let Some(expected) = expected.filter(|expected| **expected != server.server_id) {
             let reason = format!(
                 "Connection resolved to {}, expected {expected}.",
@@ -1199,6 +1214,7 @@ impl Connection {
             socket.wire.agreed = agreed;
         }
         self.server = Some(server);
+        self.was_let_in = true;
         if !matches!(self.state, State::Connecting { .. }) {
             return;
         }
