@@ -18,8 +18,8 @@ use super::formula::Piece;
 use super::passage::{Line, ObjectKind, Passage};
 use super::stops::{self, Stop};
 use super::style::{
-    CELL_PADDING, FORMULA_PADDING, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER, TABLE_RADIUS,
-    VIDEO_ASPECT,
+    CELL_PADDING, CODE_RADIUS, FORMULA_PADDING, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER,
+    TABLE_RADIUS, VIDEO_ASPECT,
 };
 
 /// In points, from the corner of the document.
@@ -53,6 +53,7 @@ pub(crate) struct Page {
     pub texts: Vec<Placed<SetText>>,
     pub checkboxes: Vec<Placed<Checkbox>>,
     pub pictures: Vec<Placed<PlacedPicture>>,
+    pub diagrams: Vec<Placed<PlacedDiagram>>,
     pub formulas: Vec<Placed<PlacedFormula>>,
     /// Tables and formulas that are wider than the page, by their number.
     pub scrolled: Vec<Scrolled>,
@@ -174,6 +175,15 @@ pub(crate) struct PlacedFormula {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlacedDiagram {
+    /// Which diagram of the document it is.
+    pub number: usize,
+    pub area: Area,
+    /// Where its source starts and ends, if people see the picture in its place.
+    pub whole: Option<(Spot, Spot)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Scrolled {
     pub area: Area,
     /// How wide everything in it is.
@@ -219,8 +229,12 @@ pub(crate) enum Closest {
         letter: usize,
         is_after: bool,
     },
-    /// A picture or a formula that is not in a text.
-    Object { origin: Spot, is_after: bool },
+    /// A picture, a diagram or a formula that is not in a text.
+    Whole {
+        start: Spot,
+        end: Spot,
+        is_after: bool,
+    },
 }
 
 /// First how far up or down, and then how far to the side.
@@ -250,30 +264,42 @@ impl Page {
             .pictures
             .iter()
             .filter(|picture| !picture.item.is_inline);
+        let single = |area, scrolled, origin| (area, scrolled, origin, Spot { at: 1, ..origin });
         let pictures =
-            pictures.map(|Placed { item, scrolled }| (item.area, item.origin, *scrolled));
+            pictures.map(|Placed { item, scrolled }| single(item.area, *scrolled, item.origin));
         let formulas = self
             .formulas
             .iter()
-            .filter(|formula| !formula.item.is_inline);
-        let formulas =
-            formulas.map(|Placed { item, scrolled }| (item.area, item.origin, *scrolled));
-        let objects = pictures.chain(formulas);
-        let objects = objects.map(|(area, origin, scrolled)| {
+            .filter(|formula| !formula.item.is_inline)
+            .map(|Placed { item, scrolled }| single(item.area, *scrolled, item.origin));
+        let diagrams = self
+            .diagrams
+            .iter()
+            .filter_map(|Placed { item, scrolled }| {
+                let (start, end) = item.whole?;
+                Some((item.area, *scrolled, start, end))
+            });
+        let wholes = pictures.chain(formulas).chain(diagrams);
+        let wholes = wholes.map(|(area, scrolled, start, end)| {
             let x = x + Self::scroll(scrolls, scrolled);
             let bottom = area.y + area.height;
             let distance = (outside(y, area.y, bottom), outside(x, area.x, area.right()));
             let is_after = y >= bottom || y >= area.y && x > area.x + area.width / 2.;
-            (distance, origin, is_after)
+            let whole = Closest::Whole {
+                start,
+                end,
+                is_after,
+            };
+            (distance, whole)
         });
-        let object = objects.min_by(|a, b| compared(a.0, b.0));
-        match (letter, object) {
-            (Some((of_letter, _)), Some((distance, origin, is_after)))
+        let whole = wholes.min_by(|a, b| compared(a.0, b.0));
+        match (letter, whole) {
+            (Some((of_letter, _)), Some((distance, whole)))
                 if compared(distance, of_letter).is_lt() =>
             {
-                Some(Closest::Object { origin, is_after })
+                Some(whole)
             }
-            (None, Some((_, origin, is_after))) => Some(Closest::Object { origin, is_after }),
+            (None, Some((_, whole))) => Some(whole),
             (letter, _) => letter.map(|(_, letter)| letter),
         }
     }
@@ -464,6 +490,23 @@ impl Layer<'_> {
                 let y = flow.settle();
                 self.picture(*figure, x, y, width);
                 flow.y += PICTURE_HEIGHT;
+            }
+            Content::Diagram(diagram) => {
+                let y = flow.settle();
+                let area = Area {
+                    x,
+                    y,
+                    width,
+                    height: diagram.frame.height(width),
+                };
+                self.fill(area, diagram.surface, Corners::all(CODE_RADIUS));
+                let placed = self.placed(PlacedDiagram {
+                    number: diagram.number,
+                    area,
+                    whole: Some(diagram.whole),
+                });
+                self.page.diagrams.push(placed);
+                flow.y += area.height;
             }
             Content::Formula(equation) => {
                 let y = flow.settle();
@@ -663,6 +706,14 @@ impl Layer<'_> {
         }
         let shapes: Vec<_> = shapes.into_iter().map(|shape| self.placed(shape)).collect();
         self.page.shapes.splice(first_shape..first_shape, shapes);
+        if let Some(number) = group.diagram {
+            let placed = self.placed(PlacedDiagram {
+                number,
+                area,
+                whole: None,
+            });
+            self.page.diagrams.push(placed);
+        }
         if let Some(copies) = &group.copies {
             self.page.buttons.push(Button {
                 block: area,

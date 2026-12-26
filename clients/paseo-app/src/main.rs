@@ -7,6 +7,7 @@ mod background_work;
 mod browser;
 mod changing;
 mod daemon;
+mod diagrams;
 mod download;
 mod help;
 mod host_config;
@@ -115,6 +116,7 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     paseo_screens::init(cx);
     #[cfg(target_os = "linux")]
     browser::offer(cx);
+    diagrams::init(cx);
     settings::tell_screens(&choices, cx);
     #[cfg(target_os = "macos")]
     menus::init(cx);
@@ -222,6 +224,7 @@ fn application() -> gpui::Application {
             CanvasFontFallback::EmojiAndCjk,
         ),
     ))
+    .with_assets(paseo_ui::font::PageFonts)
 }
 
 #[cfg(not(target_family = "wasm"))]

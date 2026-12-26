@@ -5,15 +5,18 @@
 use std::rc::Rc;
 
 use gpui::{Hsla, SharedString};
+use paseo_content::diagrams::is_diagram;
 use paseo_content::links::Written;
 use paseo_content::markdown::copy::Spot;
 use paseo_content::markdown::{Admonition, Align, Kind, Node, Target, Task};
 
 use super::code::colored;
+use super::diagram::Frame;
 use super::face::{Face, FaceKind, Fonts};
 use super::formula::{Piece, formula};
 use super::passage::{
-    Builder, Frame, Look, Margin, Object, ObjectKind, Passage, Setting, Side, Spaces, Stands,
+    Builder, Frame as LetterFrame, Look, Margin, Object, ObjectKind, Passage, Setting, Side,
+    Spaces, Stands,
 };
 use super::picture::{Picture, Pictures};
 use super::style::{
@@ -45,8 +48,20 @@ pub(crate) enum Content {
     Table(Box<Table>),
     /// A picture of its own. The number says which one it is of the document.
     Picture(usize),
+    Diagram(Box<Diagram>),
     Formula(Box<Equation>),
     Video,
+}
+
+/// The picture of a diagram, in the place of its source.
+#[derive(Debug, Clone)]
+pub(crate) struct Diagram {
+    /// Which one it is of the document.
+    pub number: usize,
+    pub frame: Frame,
+    pub surface: Hsla,
+    /// Where its source starts and ends.
+    pub whole: (Spot, Spot),
 }
 
 /// A formula of its own.
@@ -85,6 +100,8 @@ pub(crate) struct Group {
     pub marker: Option<Marker>,
     pub icon: Option<(Admonition, f32, Hsla)>,
     pub copies: Option<Copies>,
+    /// Which diagram of the document it is the source of.
+    pub diagram: Option<usize>,
 }
 
 /// What the button in the corner of a block copies.
@@ -197,6 +214,9 @@ struct Reader<'a> {
     /// The next leaf of the tree. See [`Node::is_leaf`].
     leaf: usize,
     quotes: usize,
+    /// The pictures of diagrams that people see now.
+    frames: &'a [Option<Frame>],
+    next_diagram: usize,
     /// The blocks that ended the text before them, as formulas of their own do.
     breaks: Vec<Break>,
     /// Whether pictures end it too.
@@ -209,11 +229,21 @@ struct Break {
     content: Content,
 }
 
-pub(crate) fn read(document: &Node, style: &Style, fonts: &Fonts, pictures: &Pictures) -> Blocks {
+/// What is there to show in the place of what somebody wrote.
+#[derive(Clone, Copy)]
+pub(crate) struct Media<'a> {
+    pub pictures: &'a Pictures,
+    /// For each diagram, `None` if people see its source.
+    pub frames: &'a [Option<Frame>],
+}
+
+pub(crate) fn read(document: &Node, style: &Style, fonts: &Fonts, media: Media) -> Blocks {
     let mut reader = Reader {
         style,
         fonts,
-        pictures,
+        pictures: media.pictures,
+        frames: media.frames,
+        next_diagram: 0,
         found: Blocks::default(),
         leaf: 0,
         quotes: 0,
@@ -267,7 +297,17 @@ impl Reader<'_> {
                 }];
             }
             Kind::Code { language, .. } => {
-                Content::Group(Box::new(self.code(node, language.as_deref())))
+                let number = is_diagram(&node.kind).then_some(self.next_diagram);
+                self.next_diagram += usize::from(number.is_some());
+                let frame = number.and_then(|number| *self.frames.get(number)?);
+                match number.zip(frame) {
+                    Some((number, frame)) => self.diagram(node, number, frame),
+                    None => {
+                        let mut code = self.code(node, language.as_deref());
+                        code.diagram = number;
+                        Content::Group(Box::new(code))
+                    }
+                }
             }
             Kind::Rule => {
                 self.origin();
@@ -706,6 +746,24 @@ impl Reader<'_> {
         }
     }
 
+    fn diagram(&mut self, node: &Node, number: usize, frame: Frame) -> Content {
+        let start = Spot {
+            leaf: self.leaf,
+            at: 0,
+        };
+        self.leaf += node.children.len();
+        let end = Spot {
+            at: node.text().len(),
+            ..start
+        };
+        Content::Diagram(Box::new(Diagram {
+            number,
+            frame,
+            surface: self.style.code_surface,
+            whole: (start, end),
+        }))
+    }
+
     fn formula(&mut self, node: &Node) -> Content {
         let origin = self.origin();
         let source = node.text();
@@ -844,7 +902,7 @@ impl Reader<'_> {
                 if look.link.is_none() {
                     look.color = style.foreground;
                 }
-                let frame = Frame {
+                let frame = LetterFrame {
                     color: style.code_surface,
                     radius: 3.,
                     beside: 5.,

@@ -77,6 +77,26 @@ thread_local! {
     static CHOSEN: RefCell<Option<SharedString>> = const { RefCell::new(None) };
 }
 
+/// Pictures with text find the page's fonts here. The names are those that GPUI asks for.
+#[cfg(target_family = "wasm")]
+pub struct PageFonts;
+
+#[cfg(target_family = "wasm")]
+impl gpui::AssetSource for PageFonts {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        let [regular, medium, _] = PAGE_FILES;
+        Ok(match path {
+            "fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf" => Some(regular.into()),
+            "fonts/lilex/Lilex-Regular.ttf" => Some(medium.into()),
+            _ => None,
+        })
+    }
+
+    fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {
+        Ok(Vec::new())
+    }
+}
+
 struct Families {
     installed: Vec<String>,
     interface: SharedString,
@@ -206,14 +226,15 @@ fn add_files(cx: &App) {
         .expect("the fonts of the app can be read");
 }
 
+/// The family of the interface as long as nobody chose another one.
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn family() -> SharedString {
+pub fn family() -> SharedString {
     FAMILY.into()
 }
 
 /// GPUI looks for the system's font itself, but then has no bold letters. This one is what a browser takes.
 #[cfg(target_os = "linux")]
-pub(crate) fn family() -> SharedString {
+pub fn family() -> SharedString {
     static SYSTEM: LazyLock<SharedString> =
         LazyLock::new(|| system_family().unwrap_or_else(|| FAMILY.into()));
     SYSTEM.clone()

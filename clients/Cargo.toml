@@ -11,3 +11,10 @@ publish = false
 # The generated message types are large, and full debug data doubles their build time.
 [profile.dev]
 debug = "line-tables-only"
+
+# For the program that draws diagrams in browsers, which is loaded when it is needed.
+[profile.small]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1

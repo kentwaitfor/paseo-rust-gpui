@@ -2,6 +2,7 @@
 
 mod place;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,9 +14,10 @@ use gpui::{
     SharedString, Size, Stateful, Task, TouchDragEvent, TouchPhase, Window, canvas, div, px,
 };
 
-use self::place::{LEAST_SCALE, Look, MOST_SCALE, Stage, turned};
+use self::place::{Limits, Look, MOST_SCALE, Stage, turned};
 use crate::button::{Place, icon_button};
 use crate::content::Bitmap;
+use crate::control::Control;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
@@ -39,10 +41,37 @@ const LINE: Pixels = px(40.);
 /// A drawing is not made sharper than this, because that would take long and much memory.
 const SHARPEST: f32 = 4096.;
 
+/// What a press on a button of a picture does.
+pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One more button beside those that make the picture larger and smaller.
+#[derive(Clone)]
+pub struct Action {
+    pub name: Name,
+    pub label: &'static str,
+    pub icon: Icon,
+    pub act: Act,
+}
+
+/// When the wheel makes the picture larger or smaller, and does not scroll what is around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Wheel {
+    #[default]
+    Always,
+    /// Only together with Ctrl or Cmd.
+    WithKey,
+}
+
 /// It fills its parent.
 pub struct Zoom {
     name: Name,
     label: Option<SharedString>,
+    actions: Vec<Action>,
+    wheel: Wheel,
+    limits: Limits,
+    /// What a press beside the picture does.
+    beside: Option<Act>,
+    has_toolbar: bool,
     bitmap: Arc<Bitmap>,
     /// The time since this is there.
     clock: Box<dyn Fn(&App) -> Duration>,
@@ -72,6 +101,11 @@ impl Zoom {
         Self {
             name,
             label: None,
+            actions: Vec::new(),
+            wheel: Wheel::default(),
+            limits: Limits::default(),
+            beside: None,
+            has_toolbar: true,
             bitmap,
             clock: Box::new(move |cx| cx.background_executor().now() - start),
             since: Duration::ZERO,
@@ -92,6 +126,51 @@ impl Zoom {
         self
     }
 
+    #[must_use]
+    pub fn with_actions(mut self, actions: Vec<Action>) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    #[must_use]
+    pub fn heeding(mut self, wheel: Wheel) -> Self {
+        self.wheel = wheel;
+        self
+    }
+
+    /// Lets people make it smaller than at first.
+    #[must_use]
+    pub fn down_to(mut self, scale: f32) -> Self {
+        self.limits.least_scale = scale;
+        self
+    }
+
+    #[must_use]
+    pub fn padded(mut self, padding: Pixels) -> Self {
+        self.limits.padding = padding;
+        self
+    }
+
+    #[must_use]
+    pub fn on_press_beside(mut self, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.beside = Some(Rc::new(act));
+        self
+    }
+
+    /// For where the mouse is on it from the start. Nothing tells about a mouse that rests.
+    #[must_use]
+    pub(crate) fn below_mouse(mut self) -> Self {
+        self.is_hovered = true;
+        self
+    }
+
+    /// For where only fingers use it.
+    #[must_use]
+    pub fn without_toolbar(mut self) -> Self {
+        self.has_toolbar = false;
+        self
+    }
+
     /// Shows another picture. If it has the same form, people go on looking at the same part.
     pub fn set_bitmap(&mut self, bitmap: Arc<Bitmap>, cx: &mut Context<Self>) {
         if self.bitmap.aspect() != bitmap.aspect() {
@@ -104,13 +183,26 @@ impl Zoom {
         cx.notify();
     }
 
+    pub(crate) fn shows(&self, bitmap: &Arc<Bitmap>) -> bool {
+        Arc::ptr_eq(&self.bitmap, bitmap)
+    }
+
     /// How much larger it is than at first.
     pub fn scale(&self) -> f32 {
         self.look.scale
     }
 
     fn stage(&self) -> Option<Stage> {
-        Some(Stage::new(self.area?, self.bitmap.aspect()))
+        Some(self.stage_in(self.area?))
+    }
+
+    fn stage_in(&self, area: Size<Pixels>) -> Stage {
+        Stage::new(area, self.bitmap.aspect(), self.limits)
+    }
+
+    /// How wide the picture is at first in an area.
+    pub(crate) fn first_width(&self, area: Size<Pixels>) -> Pixels {
+        self.stage_in(area).fitted().width
     }
 
     fn change(&mut self, change: impl FnOnce(&Stage, Look) -> Look, cx: &mut Context<Self>) {
@@ -139,22 +231,40 @@ impl Zoom {
         }
     }
 
-    fn let_go(&mut self, is_second: bool, cx: &mut Context<Self>) {
-        if let Some(drag) = self.drag.take() {
-            if is_second && !drag.has_moved {
-                self.look = Look::FIRST;
-            }
-            cx.notify();
+    /// `at` is where it is in the area. `None` if the system took the finger away.
+    fn let_go(
+        &mut self,
+        at: Option<Point<Pixels>>,
+        is_second: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        cx.notify();
+        if drag.has_moved {
+            return;
+        }
+        if is_second {
+            self.look = Look::FIRST;
+        }
+        let is_beside = at
+            .zip(self.stage())
+            .is_some_and(|(at, stage)| !stage.picture(drag.look).contains(&at));
+        if let Some(beside) = self.beside.clone().filter(|_| is_beside) {
+            // It may take this view away.
+            window.defer(cx, move |window, cx| beside(window, cx));
         }
     }
 
     /// A finger has no second click of its own.
-    fn lift(&mut self, cx: &mut Context<Self>) {
+    fn lift(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let now = (self.clock)(cx);
         let is_tap = self.drag.is_some_and(|drag| !drag.has_moved);
         let before = std::mem::replace(&mut self.tapped, is_tap.then_some(now));
         let is_second = before.is_some_and(|before| now - before < TWICE);
-        self.let_go(is_second, cx);
+        self.let_go(Some(at), is_second, window, cx);
     }
 
     /// Goes back to the start if the area has another size now.
@@ -164,7 +274,7 @@ impl Zoom {
             self.drag = None;
         }
         self.area = Some(area);
-        Stage::new(area, self.bitmap.aspect())
+        self.stage_in(area)
     }
 
     /// Draws it again when a moving picture changes.
@@ -230,20 +340,30 @@ impl Zoom {
         type Do = fn(&Stage, Look) -> Look;
         let scale = self.look.scale;
         let (theme, sizing) = (cx.theme(), sizing(window, cx));
-        let button = |named: (Name, &'static str), icon, is_disabled, act: Do| -> AnyElement {
-            if is_disabled {
-                return pale(named, icon, sizing, theme).into_any_element();
-            }
-            let color = theme.colors.foreground_muted;
-            let press = cx.listener(move |own, _: &ClickEvent, _, cx| own.change(act, cx));
-            icon_button(named, icon, color, Place::Picture, sizing, theme)
-                .on_click(Box::new(press))
-                .into_any_element()
-        };
         // They stay for a finger and for the keyboard.
         let is_shown = self.is_hovered
             || Pointer::of(cx).is_finger()
             || self.focus.contains_focused(window, cx);
+        let hide = |button: Control| {
+            if is_shown { button } else { button.hidden() }
+        };
+        let button = |named: (Name, &'static str), icon, is_disabled, act: Do| -> AnyElement {
+            if is_disabled {
+                // The original forgets to hide these.
+                return pale(named, icon, sizing, theme).into_any_element();
+            }
+            let color = theme.colors.foreground_muted;
+            let press = cx.listener(move |own, _: &ClickEvent, _, cx| own.change(act, cx));
+            let button = icon_button(named, icon, color, Place::Picture, sizing, theme);
+            hide(button.on_click(Box::new(press))).into_any_element()
+        };
+        let more = self.actions.iter().map(|action| {
+            let color = theme.colors.foreground_muted;
+            let named = (action.name.clone(), action.label);
+            let act = action.act.clone();
+            let button = icon_button(named, action.icon, color, Place::Picture, sizing, theme);
+            hide(button.on_click(Box::new(move |_, window, cx| act(window, cx))))
+        });
         // What is between the buttons belongs to them.
         div()
             .absolute()
@@ -260,7 +380,6 @@ impl Zoom {
                     .right_2()
                     .flex()
                     .gap_1()
-                    .when(!is_shown, |row| row.opacity(0.))
                     .child(button(
                         (LARGER, "Zoom in"),
                         Icon::ZoomIn,
@@ -270,7 +389,7 @@ impl Zoom {
                     .child(button(
                         (SMALLER, "Zoom out"),
                         Icon::ZoomOut,
-                        scale <= LEAST_SCALE,
+                        scale <= self.limits.least_scale,
                         |stage, look| stage.scaled_from_middle(look, STEP_DOWN),
                     ))
                     .child(button(
@@ -278,7 +397,8 @@ impl Zoom {
                         Icon::Scan,
                         scale == 1.,
                         |_, _| Look::FIRST,
-                    )),
+                    ))
+                    .children(more),
             )
     }
 }
@@ -329,9 +449,12 @@ fn hear(own: &Entity<Zoom>, hitbox: &Hitbox, window: &mut Window) {
         }
     });
     let view = own.clone();
-    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-            view.update(cx, |own, cx| own.let_go(event.click_count == 2, cx));
+            let at = event.position - origin;
+            view.update(cx, |own, cx| {
+                own.let_go(Some(at), event.click_count == 2, window, cx);
+            });
         }
     });
     let zoom_by = {
@@ -342,9 +465,14 @@ fn hear(own: &Entity<Zoom>, hitbox: &Hitbox, window: &mut Window) {
             });
         }
     };
-    let (area, zoom) = (hitbox.clone(), zoom_by.clone());
+    let (area, zoom, view) = (hitbox.clone(), zoom_by.clone(), own.clone());
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-        if phase == DispatchPhase::Bubble && area.should_handle_scroll(window) {
+        let keys = event.modifiers;
+        let is_heeded = |cx: &App| match view.read(cx).wheel {
+            Wheel::Always => true,
+            Wheel::WithKey => keys.control || keys.platform,
+        };
+        if phase == DispatchPhase::Bubble && area.should_handle_scroll(window) && is_heeded(cx) {
             cx.stop_propagation();
             let down = -event.delta.pixel_delta(LINE).y;
             zoom(turned(down), event.position, cx);
@@ -371,8 +499,11 @@ fn hear(own: &Entity<Zoom>, hitbox: &Hitbox, window: &mut Window) {
             }
             TouchPhase::Started => {}
             TouchPhase::Moved => view.update(cx, |own, cx| own.pull(event.position, cx)),
-            TouchPhase::Ended => view.update(cx, |own, cx| own.lift(cx)),
-            TouchPhase::Cancelled => view.update(cx, |own, cx| own.let_go(false, cx)),
+            TouchPhase::Ended => {
+                let at = event.position - origin;
+                view.update(cx, |own, cx| own.lift(at, window, cx));
+            }
+            TouchPhase::Cancelled => view.update(cx, |own, cx| own.let_go(None, false, window, cx)),
         }
     });
 }
@@ -394,6 +525,8 @@ impl Render for Zoom {
             .size_full()
             .overflow_hidden()
             .child(Self::canvas(cx))
-            .child(self.toolbar(window, cx))
+            .when(self.has_toolbar, |view| {
+                view.child(self.toolbar(window, cx))
+            })
     }
 }

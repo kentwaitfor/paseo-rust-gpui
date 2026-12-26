@@ -21,6 +21,9 @@ use super::style::{PICTURE_RADIUS, Style};
 use crate::menu::on_long_press;
 use crate::theme::ActiveTheme;
 
+/// Between the corner of the source of a diagram and the button in it.
+const DIAGRAM_BUTTON: f32 = 8.;
+
 /// It is as wide as it can be.
 pub(crate) struct Sheet {
     pub markdown: Entity<Markdown>,
@@ -99,6 +102,7 @@ impl Element for Sheet {
                 scrolls: scrolls.clone(),
             };
             markdown.show(seen, cx);
+            markdown.draw_diagrams(&page, cx);
             scrolls
         });
         let mut laid = Laid {
@@ -298,7 +302,7 @@ impl Sheet {
         });
     }
 
-    /// Adds what is in front of the page: the buttons that copy, and what links say about themselves.
+    /// Adds what is in front of the page: the buttons that copy, diagrams, and what links say about themselves.
     fn float(&self, laid: &mut Laid, origin: Point<Pixels>, window: &mut Window, cx: &mut App) {
         let markdown = self.markdown.clone();
         let page = laid.page.clone();
@@ -324,6 +328,23 @@ impl Sheet {
                 }
             };
             element.prepaint_as_root(origin + corner, size_of_content(), window, cx);
+            laid.floating.push(element);
+        }
+        for placed in &page.diagrams {
+            let placed = placed.item;
+            let Some((mut element, is_whole)) = Markdown::diagram(&markdown, &placed, cx) else {
+                continue;
+            };
+            let area = placed.area.bounds() + origin;
+            if is_whole {
+                let room = area.size.map(AvailableSpace::Definite);
+                element.prepaint_as_root(area.origin, room, window, cx);
+            } else {
+                let own = element.layout_as_root(size_of_content(), window, cx);
+                let inset = px(DIAGRAM_BUTTON);
+                let corner = point(area.right() - own.width - inset, area.top() + inset);
+                element.prepaint_at(corner, window, cx);
+            }
             laid.floating.push(element);
         }
         for (link, tooltip) in Markdown::tooltips(&markdown, window, cx) {

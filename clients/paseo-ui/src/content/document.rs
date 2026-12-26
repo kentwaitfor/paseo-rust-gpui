@@ -6,12 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::Window;
+use paseo_content::diagrams;
 use paseo_content::markdown::prepare::{
     Destinations, Growth, Image, ImageState, Options, Parts, Prepared, prepare,
 };
 use paseo_content::markdown::{Breaks, Kind, Node, parse};
 
-use super::blocks::{self, Blocks};
+use super::blocks::{self, Blocks, Media};
+use super::diagram::Frame;
 use super::face::Fonts;
 use super::page::{Page, lay};
 use super::picture::{Bitmap, Picture, Pictures};
@@ -67,6 +69,10 @@ pub(crate) struct Document {
     splitting: Parts,
     parts: Vec<Part>,
     pictures: Pictures,
+    /// The sources of the diagrams in it.
+    diagrams: Vec<String>,
+    /// For each diagram, `None` if people see its source.
+    frames: Vec<Option<Frame>>,
     /// The blocks of all parts.
     node: Node,
     blocks: Option<(Style, f32, Rc<Blocks>)>,
@@ -82,6 +88,8 @@ impl Document {
             splitting: Parts::default(),
             parts: Vec::new(),
             pictures: Pictures::new(),
+            diagrams: Vec::new(),
+            frames: Vec::new(),
             node: Node::new(Kind::Document),
             blocks: None,
             page: None,
@@ -137,8 +145,28 @@ impl Document {
             });
             self.node.children.extend(node.children);
         }
+        self.diagrams = diagrams::sources(&self.node);
         self.blocks = None;
         self.page = None;
+    }
+
+    pub fn growth(&self) -> Growth {
+        self.growth
+    }
+
+    pub fn diagrams(&self) -> &[String] {
+        &self.diagrams
+    }
+
+    /// Whether anything about this is new.
+    pub fn set_frames(&mut self, frames: Vec<Option<Frame>>) -> bool {
+        if self.frames == frames {
+            return false;
+        }
+        self.frames = frames;
+        self.blocks = None;
+        self.page = None;
+        true
     }
 
     pub fn images(&self) -> impl Iterator<Item = &Image> {
@@ -218,7 +246,11 @@ impl Document {
         };
         let is_current = |(of, at, _): &(Style, f32, Rc<Blocks>)| of == style && *at == scale;
         if !self.blocks.as_ref().is_some_and(is_current) {
-            let blocks = Rc::new(blocks::read(&self.node, style, &fonts, &self.pictures));
+            let media = Media {
+                pictures: &self.pictures,
+                frames: &self.frames,
+            };
+            let blocks = Rc::new(blocks::read(&self.node, style, &fonts, media));
             self.blocks = Some((style.clone(), scale, blocks));
             self.page = None;
         }

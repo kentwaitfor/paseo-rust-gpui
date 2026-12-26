@@ -2,6 +2,8 @@
 
 #[path = "view/commands.rs"]
 mod commands;
+#[path = "view/diagrams.rs"]
+mod diagrams;
 #[path = "view/groups.rs"]
 mod groups;
 #[path = "view/paging.rs"]

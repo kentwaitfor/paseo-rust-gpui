@@ -1,5 +1,6 @@
-//! A picture that covers the window, and that can be made still larger.
+//! A picture or a diagram that covers the window, and that can be made still larger.
 
+mod diagram;
 mod place;
 
 use std::sync::Arc;
@@ -7,13 +8,14 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, App, Bounds, ClickEvent, Context, Corners, CursorStyle, DevicePixels,
-    DispatchPhase, Entity, Hitbox, HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, ScrollEvent, Size, TouchDragEvent,
-    TouchPhase, Window, anchored, canvas, deferred, div, point, px,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Corners, CursorStyle,
+    DevicePixels, DispatchPhase, Div, Entity, Hitbox, HitboxBehavior, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, Point, ScrollEvent, Size,
+    TouchDragEvent, TouchPhase, Window, anchored, canvas, deferred, div, point, px,
 };
 use web_time::Instant;
 
+use self::diagram::DiagramView;
 use self::place::{LEAST_SCALE, Look, MOST_SCALE, Stage, turned};
 use crate::button::{Place, icon_button};
 use crate::content::Bitmap;
@@ -50,6 +52,7 @@ const SHARPEST: f32 = 4096.;
 pub struct Lightbox {
     opening: Opening,
     shown: Option<Shown>,
+    diagram: Option<DiagramView>,
 }
 
 struct Shown {
@@ -74,6 +77,7 @@ impl Lightbox {
         Self {
             opening: Opening::new(cx),
             shown: None,
+            diagram: None,
         }
     }
 
@@ -83,6 +87,13 @@ impl Lightbox {
 
     pub fn open(&mut self, bitmap: Arc<Bitmap>, window: &mut Window, cx: &mut Context<Self>) {
         self.opening.open(window, cx);
+        cx.notify();
+        self.shown = None;
+        self.diagram = None;
+        if let Some(diagram) = bitmap.diagram().cloned() {
+            self.diagram = Some(DiagramView::new(bitmap, diagram, window, cx));
+            return;
+        }
         self.shown = Some(Shown {
             bitmap,
             since: cx.background_executor().now(),
@@ -91,12 +102,12 @@ impl Lightbox {
             drag: None,
             tapped: None,
         });
-        cx.notify();
     }
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.opening.close(window, cx) {
             self.shown = None;
+            self.diagram = None;
             cx.notify();
         }
     }
@@ -421,10 +432,13 @@ impl Lightbox {
 
 impl Render for Lightbox {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(diagram) = &self.diagram {
+            let diagram = diagram.render(window, cx);
+            return self.over_everything(diagram, window, cx);
+        }
         if self.shown.is_none() {
             return gpui::Empty.into_any_element();
         }
-        let area = window.viewport_size();
         let insets = window.insets().safe_area;
         let picture = div()
             .named(LIGHTBOX_PICTURE)
@@ -438,6 +452,17 @@ impl Render for Lightbox {
             .overflow_hidden()
             .child(Self::canvas(cx))
             .child(self.toolbar(window, cx));
+        let page = div()
+            .size_full()
+            .bg(gpui::black().opacity(DARK))
+            .child(picture);
+        self.over_everything(page, window, cx)
+    }
+}
+
+impl Lightbox {
+    fn over_everything(&self, page: Div, window: &Window, cx: &Context<Self>) -> AnyElement {
+        let area = window.viewport_size();
         let whole = div()
             .named(LIGHTBOX)
             .track_focus(self.opening.focus())
@@ -446,9 +471,8 @@ impl Render for Lightbox {
             .w(area.width)
             .h(area.height)
             .occlude()
-            .bg(gpui::black().opacity(DARK))
             .child(covers(px(0.)))
-            .child(picture)
+            .child(page)
             .with_animation(
                 "lightbox-fade",
                 Animation::new(FADE).with_easing(ease_in),

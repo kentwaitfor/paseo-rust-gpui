@@ -8,9 +8,10 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Corners, DevicePixels, Global, Image, ImageFormat, ParsedSvg, Pixels, RenderImage,
-    Size, SvgRenderer, SvgSize, Window, canvas, size,
+    SMOOTH_SVG_SCALE_FACTOR, Size, SvgRenderer, SvgSize, Window, canvas, size,
 };
 use image::{Frame, RgbaImage};
+use paseo_content::diagrams::Scheme;
 
 /// What is known of a picture that a text shows.
 #[derive(Debug, Clone, Default)]
@@ -32,6 +33,14 @@ pub struct Bitmap {
     levels: Vec<Arc<RenderImage>>,
     /// Drawings are drawn again for each size.
     drawing: Option<Drawing>,
+    diagram: Option<Diagram>,
+}
+
+/// What a picture of a diagram was drawn from. A view of its own can draw it again for more room.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Diagram {
+    pub source: String,
+    pub scheme: Scheme,
 }
 
 struct Drawing {
@@ -146,6 +155,7 @@ impl Bitmap {
         Some(Self {
             levels,
             drawing: None,
+            diagram: None,
         })
         .filter(Self::has_area)
     }
@@ -160,8 +170,34 @@ impl Bitmap {
                 renderer: renderer.clone(),
                 drawn: Vec::new().into(),
             }),
+            diagram: None,
         })
         .filter(Self::has_area)
+    }
+
+    /// A diagram that was drawn as SVG.
+    pub(crate) fn of_diagram(svg: &str, diagram: Diagram, renderer: &SvgRenderer) -> Option<Self> {
+        let drawing = Self::drawing(svg.as_bytes(), renderer)?;
+        Some(Self {
+            diagram: Some(diagram),
+            ..drawing
+        })
+    }
+
+    pub(crate) fn diagram(&self) -> Option<&Diagram> {
+        self.diagram.as_ref()
+    }
+
+    /// How large it is by itself, in whole points.
+    pub(crate) fn own_size(&self) -> Size<f32> {
+        // GPUI draws them larger, so that they look smooth.
+        let scale = self
+            .drawing
+            .as_ref()
+            .map_or(1., |_| SMOOTH_SVG_SCALE_FACTOR);
+        self.levels[0]
+            .size(0)
+            .map(|pixels| (pixels.0 as f32 / scale).ceil())
     }
 
     fn has_area(&self) -> bool {
