@@ -1,6 +1,8 @@
 //! Two hosts that use the same ids for their workspaces, agents and terminals, and have the same
 //! folders.
 
+use paseo_workspaces_view::new_workspace::names as form;
+
 use super::*;
 
 const FIRST: &str = "host";
@@ -154,6 +156,83 @@ fn workspaces_of_two_hosts_stand_beside_each_other() {
     app.turn_to(SECOND);
     assert_eq!(rows(&mut app), [true, true]);
     assert!(!app.is_there(&composer::TEXT), "its chat is not loaded");
+    app.load("a", Status::Ready, true);
+    assert!(app.is_there(&composer::TEXT));
+}
+
+impl App {
+    fn remove_host(&mut self, host: &str) {
+        let (screens, host) = (self.screens.clone(), HostId(host.into()));
+        self.driver.update(|window, cx| {
+            screens.update(cx, |screens, cx| screens.remove_host(&host, window, cx));
+        });
+        self.settle();
+    }
+
+    fn lists(&mut self, host: &str, workspace: &str) -> bool {
+        self.is_there(&list::row(&WorkspaceKey {
+            host: HostId(host.into()),
+            id: workspace.into(),
+        }))
+    }
+}
+
+#[test]
+fn a_removed_host_takes_its_workspaces_with_it() {
+    let mut app = App::open(WIDE);
+    app.add_second();
+    app.turn_to(SECOND);
+    app.turn_to(FIRST);
+    app.load("a", Status::Ready, true);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Hello");
+
+    app.remove_host(SECOND);
+    assert!(app.lists(FIRST, "one") && !app.lists(SECOND, "one"));
+    assert_eq!(app.written(), "Hello");
+
+    // Without its workspace, there is the page for a new one.
+    app.add_second();
+    app.turn_to(SECOND);
+    app.remove_host(SECOND);
+    assert!(app.lists(FIRST, "one") && !app.lists(SECOND, "one"));
+    assert!(app.is_there(&form::PROJECT));
+}
+
+#[test]
+fn a_host_that_is_reached_in_another_way_shows_the_same() {
+    let mut app = App::open(WIDE);
+    app.turn_to(FIRST);
+    app.load("a", Status::Ready, true);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Hello");
+
+    app.add_host(&HostId(FIRST.into()));
+    app.follow(told_by(FIRST));
+    app.load("a", Status::Ready, true);
+    assert_eq!(app.written(), "Hello");
+    app.asked.take();
+    app.driver.press("enter");
+    let asked = app.asked.take();
+    assert!(asked.iter().any(|what| what.contains("Hello")), "{asked:?}");
+}
+
+#[test]
+fn the_last_workspace_waits_for_its_host_and_not_for_another() {
+    let kept = Rc::new(Memory::default());
+    let mut app = App::open_again(WIDE, &kept);
+    app.add_second();
+    app.turn_to(SECOND);
+    drop(app);
+
+    let mut app = App::open_again(WIDE, &kept);
+    app.add_second();
+    app.host = HostId(FIRST.into());
+    app.follow(told_by(FIRST));
+    assert!(!app.is_there(&form::PROJECT));
+    app.host = HostId(SECOND.into());
+    app.follow(told_by(SECOND));
+    assert!(!app.is_there(&form::PROJECT));
     app.load("a", Status::Ready, true);
     assert!(app.is_there(&composer::TEXT));
 }
