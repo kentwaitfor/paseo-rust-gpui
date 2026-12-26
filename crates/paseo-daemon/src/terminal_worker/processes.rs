@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
-use super::record::ProcessId;
+pub use super::record::ProcessId;
 
 const LIMIT: Duration = Duration::from_secs(15);
 /// `ps` writes a time like this: `Sat Jun 20 10:30:40 2026`.

@@ -13,7 +13,7 @@ use paseo_protocol::{
     WorkspaceRecoveryStateRecoverable, WorkspaceRecoveryStateUnavailable,
 };
 
-use super::Daemon;
+use super::{Daemon, merge_archives};
 use crate::workspaces::Entry;
 
 /// What it takes to bring a workspace back.
@@ -139,6 +139,7 @@ pub async fn bring_back(daemon: &Arc<Daemon>, id: &str) -> Result<(), String> {
 pub async fn with_agents(daemon: &Daemon, opened: Entry) -> Entry {
     if let Some(since) = &opened.back_since {
         let id = &opened.workspace.workspace_id;
+        merge_archives::note_again(daemon, &opened.workspace).await;
         daemon.agents.unarchive_all(id, since, true).await;
         daemon.workspaces.is_back(id);
     }
@@ -162,6 +163,7 @@ async fn bring_back_now(daemon: &Daemon, id: &str) -> Result<(), String> {
             made.map_err(|error| error.to_string())?;
         }
     }
+    merge_archives::note_again(daemon, &workspace).await;
     let back = daemon.workspaces.bring_back(id).await;
     if let Some(since) = back.map_err(|error| error.to_string())? {
         daemon.agents.unarchive_all(id, &since, true).await;

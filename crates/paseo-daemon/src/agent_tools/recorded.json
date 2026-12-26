@@ -713,5 +713,3737 @@
   },
   "status": 200,
   "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"record\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"arguments\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected record, received null\\\"\\n  }\\n]\"}}\n\n"
+ },
+ {
+  "name": "new: discover",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "server/discover"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"result\":{\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{\"listChanged\":true}},\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}},\"jsonrpc\":\"2.0\",\"id\":1}"
+ },
+ {
+  "name": "new: list bad cursor",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "cursor": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"[\\n  {\\n    \\\"expected\\\": \\\"string\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"cursor\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected string, received number\\\"\\n  }\\n]\"}}"
+ },
+ {
+  "name": "new: call wrong arguments",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "get_agent_status"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "get_agent_status",
+    "arguments": {
+     "agentId": 5
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Input validation error: Invalid arguments for tool get_agent_status: agentId: Invalid input: expected string, received number\"}],\"isError\":true,\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}},\"jsonrpc\":\"2.0\",\"id\":1}"
+ },
+ {
+  "name": "new: call unknown",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "nope"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "nope",
+    "arguments": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Tool nope not found\"}}"
+ },
+ {
+  "name": "new: call no name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "arguments": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"string\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"name\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected string, received undefined\\\"\\n  }\\n]\"}}"
+ },
+ {
+  "name": "new: call name number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"string\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"name\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected string, received number\\\"\\n  }\\n]\"}}"
+ },
+ {
+  "name": "new: call name number header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "5"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"string\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"name\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected string, received number\\\"\\n  }\\n]\"}}"
+ },
+ {
+  "name": "new: call bad arguments",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "list_agents"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": [],
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"record\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"arguments\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected record, received array\\\"\\n  }\\n]\"}}"
+ },
+ {
+  "name": "new: call bad request state",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "list_agents"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {},
+    "requestState": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid or expired requestState\",\"data\":{\"reason\":\"invalid_request_state\"}}}"
+ },
+ {
+  "name": "new: call bad base64 name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "=?base64?!!?="
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the Mcp-Name header carries an invalid Base64 sentinel value\",\"data\":{\"mismatch\":{\"header\":\"=?base64?!!?=\",\"body\":\"the Mcp-Name header carries an invalid Base64 sentinel value\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: call unpadded base64 name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "=?base64?bGlzdF9hZ2VudHM?="
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the Mcp-Name header carries an invalid Base64 sentinel value\",\"data\":{\"mismatch\":{\"header\":\"=?base64?bGlzdF9hZ2VudHM?=\",\"body\":\"the Mcp-Name header carries an invalid Base64 sentinel value\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: call wrong name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "x"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.name=\\\"list_agents\\\" but the Mcp-Name header names \\\"x\\\"\",\"data\":{\"mismatch\":{\"header\":\"x\",\"body\":\"the body carries params.name=\\\"list_agents\\\" but the Mcp-Name header names \\\"x\\\"\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: call missing name header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "arguments": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.name=\\\"list_agents\\\" but the required Mcp-Name header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body carries params.name=\\\"list_agents\\\" but the required Mcp-Name header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: ping",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "ping"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: initialize modern",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "initialize"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2026-07-28",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "p",
+     "version": "1"
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: initialize no claim modern header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "initialize"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2026-07-28",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "p",
+     "version": "1"
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: an initialize request (legacy handshake) was sent with a modern MCP-Protocol-Version header\",\"data\":{\"mismatch\":{\"header\":\"2026-07-28\",\"body\":\"an initialize request (legacy handshake) was sent with a modern MCP-Protocol-Version header\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: initialize bad claim",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2026-07-28",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "p",
+     "version": "1"
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "new: initialize asks new",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2026-07-28",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "p",
+     "version": "1"
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "new: initialize old claim",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "initialize",
+   "params": {
+    "protocolVersion": "2025-06-18",
+    "capabilities": {},
+    "clientInfo": {
+     "name": "p",
+     "version": "1"
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2025-06-18",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{\"listChanged\":true}},\"serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "new: unknown method",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "foo/bar"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "foo/bar",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: unknown method no headers",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "foo/bar",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body envelope names protocol version 2026-07-28 but the required MCP-Protocol-Version header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body envelope names protocol version 2026-07-28 but the required MCP-Protocol-Version header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: prompts/list",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "prompts/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "prompts/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: resources/list",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "resources/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "resources/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: resources/read",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "resources/read",
+   "mcp-name": "a://b"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "resources/read",
+   "params": {
+    "uri": "a://b",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: resources/read no header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "resources/read"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "resources/read",
+   "params": {
+    "uri": "a://b",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.uri=\\\"a://b\\\" but the required Mcp-Name header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body carries params.uri=\\\"a://b\\\" but the required Mcp-Name header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: prompts/get no header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "prompts/get"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "prompts/get",
+   "params": {
+    "name": "b",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.name=\\\"b\\\" but the required Mcp-Name header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body carries params.name=\\\"b\\\" but the required Mcp-Name header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: completion",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "completion/complete"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "completion/complete",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: logging",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "logging/setLevel"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "logging/setLevel",
+   "params": {
+    "level": "info",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: resources/subscribe",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "resources/subscribe"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "resources/subscribe",
+   "params": {
+    "uri": "a://b",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: tasks/get",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tasks/get"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tasks/get",
+   "params": {
+    "taskId": "a",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.taskId=\\\"a\\\" but the required Mcp-Name header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body carries params.taskId=\\\"a\\\" but the required Mcp-Name header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: tasks/get name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tasks/get",
+   "mcp-name": "b"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tasks/get",
+   "params": {
+    "taskId": "a",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.taskId=\\\"a\\\" but the Mcp-Name header names \\\"b\\\"\",\"data\":{\"mismatch\":{\"header\":\"b\",\"body\":\"the body carries params.taskId=\\\"a\\\" but the Mcp-Name header names \\\"b\\\"\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: sampling",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "sampling/createMessage"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "sampling/createMessage",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: elicitation",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "elicitation/create"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "elicitation/create",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 404,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+ },
+ {
+  "name": "new: no version header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body envelope names protocol version 2026-07-28 but the required MCP-Protocol-Version header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body envelope names protocol version 2026-07-28 but the required MCP-Protocol-Version header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: no method header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body names method tools/list but the required Mcp-Method header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body names method tools/list but the required Mcp-Method header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: other method header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body names method tools/list but the Mcp-Method header names tools/call\",\"data\":{\"mismatch\":{\"header\":\"tools/call\",\"body\":\"the body names method tools/list but the Mcp-Method header names tools/call\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: other version header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2025-11-25",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body envelope names protocol version 2026-07-28 but the MCP-Protocol-Version header names 2025-11-25\",\"data\":{\"mismatch\":{\"header\":\"2025-11-25\",\"body\":\"the body envelope names protocol version 2026-07-28 but the MCP-Protocol-Version header names 2025-11-25\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: header without meta",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {}
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: the MCP-Protocol-Version header names protocol revision 2026-07-28, but the request is missing the required per-request envelope key(s): _meta\",\"data\":{\"envelope\":{\"missing\":[\"_meta\"]}}},\"id\":1}"
+ },
+ {
+  "name": "new: header without params",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list"
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: the MCP-Protocol-Version header names protocol revision 2026-07-28, but the request is missing the required per-request envelope key(s): _meta\",\"data\":{\"envelope\":{\"missing\":[\"_meta\"]}}},\"id\":1}"
+ },
+ {
+  "name": "new: header, empty meta",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {}
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: the MCP-Protocol-Version header names protocol revision 2026-07-28, but the request is missing the required per-request envelope key(s): io.modelcontextprotocol/protocolVersion, io.modelcontextprotocol/clientCapabilities\",\"data\":{\"envelope\":{\"missing\":[\"io.modelcontextprotocol/protocolVersion\",\"io.modelcontextprotocol/clientCapabilities\"]}}},\"id\":1}"
+ },
+ {
+  "name": "new: header, meta without version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: the MCP-Protocol-Version header names protocol revision 2026-07-28, but the request is missing the required per-request envelope key(s): io.modelcontextprotocol/protocolVersion\",\"data\":{\"envelope\":{\"missing\":[\"io.modelcontextprotocol/protocolVersion\"]}}},\"id\":1}"
+ },
+ {
+  "name": "new: header, only bad info",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/clientInfo": 5,
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: the MCP-Protocol-Version header names protocol revision 2026-07-28, but the request is missing the required per-request envelope key(s): io.modelcontextprotocol/protocolVersion\",\"data\":{\"envelope\":{\"missing\":[\"io.modelcontextprotocol/protocolVersion\"]}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta without caps",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities: missing\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities\",\"problem\":\"missing\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta only version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities: missing\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities\",\"problem\":\"missing\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta version number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": 5,
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/protocolVersion: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/protocolVersion\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": 5,
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo: Invalid input: expected object, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo\",\"problem\":\"Invalid input: expected object, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info empty",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {},
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.name: Invalid input: expected string, received undefined\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.name\",\"problem\":\"Invalid input: expected string, received undefined\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info no version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.version: Invalid input: expected string, received undefined\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.version\",\"problem\":\"Invalid input: expected string, received undefined\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info version number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": 5
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.version: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.version\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info icons",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1",
+      "icons": 5
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.icons: Invalid input: expected array, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.icons\",\"problem\":\"Invalid input: expected array, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info icon",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1",
+      "icons": [
+       {}
+      ]
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.icons.0.src: Invalid input: expected string, received undefined\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.icons.0.src\",\"problem\":\"Invalid input: expected string, received undefined\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info title",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1",
+      "title": 5
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.title: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.title\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta info null",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": null,
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo: Invalid input: expected object, received null\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo\",\"problem\":\"Invalid input: expected object, received null\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta caps number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": 5
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities: Invalid input: expected object, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities\",\"problem\":\"Invalid input: expected object, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta caps list",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": []
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities: Invalid input: expected object, received array\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities\",\"problem\":\"Invalid input: expected object, received array\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta caps sampling",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "sampling": 5
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.sampling: Invalid input: expected object, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.sampling\",\"problem\":\"Invalid input: expected object, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta caps roots",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "roots": {
+       "listChanged": 5
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.roots.listChanged: Invalid input: expected boolean, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.roots.listChanged\",\"problem\":\"Invalid input: expected boolean, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta caps elicitation",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "elicitation": {
+       "form": 5
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.elicitation.form: Invalid input: expected object, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.elicitation.form\",\"problem\":\"Invalid input: expected object, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta caps extensions",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "extensions": {
+       "a": 5
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.extensions.a: Invalid input: expected record, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.extensions.a\",\"problem\":\"Invalid input: expected record, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta caps experimental",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "experimental": {
+       "a": 5
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.experimental.a: Invalid input: expected record, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.experimental.a\",\"problem\":\"Invalid input: expected record, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta loglevel",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {},
+     "io.modelcontextprotocol/logLevel": "zz"
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/logLevel: Invalid option: expected one of \\\"debug\\\"|\\\"info\\\"|\\\"notice\\\"|\\\"warning\\\"|\\\"error\\\"|\\\"critical\\\"|\\\"alert\\\"|\\\"emergency\\\"\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/logLevel\",\"problem\":\"Invalid option: expected one of \\\"debug\\\"|\\\"info\\\"|\\\"notice\\\"|\\\"warning\\\"|\\\"error\\\"|\\\"critical\\\"|\\\"alert\\\"|\\\"emergency\\\"\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: meta bad progress",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {},
+     "progressToken": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "new: meta wrong kind",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": 5
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "new: future version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2027-01-01",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2027-01-01",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: 2027-01-01\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2027-01-01\"}},\"id\":1}"
+ },
+ {
+  "name": "new: future header only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2027-01-01",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {}
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: the MCP-Protocol-Version header names protocol revision 2027-01-01, but the request is missing the required per-request envelope key(s): _meta\",\"data\":{\"envelope\":{\"missing\":[\"_meta\"]}}},\"id\":1}"
+ },
+ {
+  "name": "new: odd version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "abc",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "abc",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: abc\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"abc\"}},\"id\":1}"
+ },
+ {
+  "name": "new: odd header only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "abc"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {}
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: the MCP-Protocol-Version header names protocol revision abc, but the request is missing the required per-request envelope key(s): _meta\",\"data\":{\"envelope\":{\"missing\":[\"_meta\"]}}},\"id\":1}"
+ },
+ {
+  "name": "new: old claim",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2025-06-18",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2025-06-18",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: 2025-06-18\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2025-06-18\"}},\"id\":1}"
+ },
+ {
+  "name": "new: old claim no header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2025-06-18",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: 2025-06-18\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2025-06-18\"}},\"id\":1}"
+ },
+ {
+  "name": "new: discover without meta",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {}
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n\n"
+ },
+ {
+  "name": "new: discover legacy header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2025-11-25"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {}
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n\n"
+ },
+ {
+  "name": "new: batch modern",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": [
+   {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "p",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   }
+  ],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: JSON-RPC batches may not contain requests for protocol revision 2026-07-28 or later\"},\"id\":null}"
+ },
+ {
+  "name": "new: batch modern header only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "ping"
+  },
+  "request": [
+   {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "ping",
+    "params": {}
+   }
+  ],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Unsupported protocol version: 2026-07-28 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)\"},\"id\":null}"
+ },
+ {
+  "name": "new: batch mixed",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": [
+   {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "ping",
+    "params": {}
+   },
+   {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "p",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   }
+  ],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: JSON-RPC batches may not contain requests for protocol revision 2026-07-28 or later\"},\"id\":null}"
+ },
+ {
+  "name": "new: batch invalid",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": [
+   5
+  ],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: JSON-RPC batch contains an invalid message\"},\"id\":null}"
+ },
+ {
+  "name": "new: notification",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "notifications/cancelled"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "notifications/cancelled",
+   "params": {
+    "requestId": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 202,
+  "body": ""
+ },
+ {
+  "name": "new: notification header only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "notifications/initialized"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "notifications/initialized"
+  },
+  "status": 202,
+  "body": ""
+ },
+ {
+  "name": "new: notification no headers",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 202,
+  "body": ""
+ },
+ {
+  "name": "new: notification other method",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "bar"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the notification body names method foo but the Mcp-Method header names bar\",\"data\":{\"mismatch\":{\"header\":\"bar\",\"body\":\"the notification body names method foo but the Mcp-Method header names bar\"}}},\"id\":null}"
+ },
+ {
+  "name": "new: notification other method header only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "bar"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo"
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the notification body names method foo but the Mcp-Method header names bar\",\"data\":{\"mismatch\":{\"header\":\"bar\",\"body\":\"the notification body names method foo but the Mcp-Method header names bar\"}}},\"id\":null}"
+ },
+ {
+  "name": "new: notification other version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2025-11-25",
+   "mcp-method": "foo"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the notification envelope names protocol version 2026-07-28 but the MCP-Protocol-Version header names 2025-11-25\",\"data\":{\"mismatch\":{\"header\":\"2025-11-25\",\"body\":\"the notification envelope names protocol version 2026-07-28 but the MCP-Protocol-Version header names 2025-11-25\"}}},\"id\":null}"
+ },
+ {
+  "name": "new: notification version number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "foo"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": 5
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/protocolVersion: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/protocolVersion\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":null}"
+ },
+ {
+  "name": "new: notification only version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "foo"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28"
+    }
+   }
+  },
+  "status": 202,
+  "body": ""
+ },
+ {
+  "name": "new: notification future",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2027-01-01"
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: 2027-01-01\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2027-01-01\"}},\"id\":null}"
+ },
+ {
+  "name": "new: notification old claim",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2025-06-18"
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: 2025-06-18\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2025-06-18\"}},\"id\":null}"
+ },
+ {
+  "name": "new: response with modern header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "x"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "result": {}
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Bad Request: Unsupported protocol version: 2026-07-28 (supported versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05, 2024-10-07)\"},\"id\":null}"
+ },
+ {
+  "name": "new: listen tools",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {
+     "toolsListChanged": true,
+     "promptsListChanged": true
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{\"notifications\":{\"toolsListChanged\":true},\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":1}}}\n\n"
+ },
+ {
+  "name": "new: listen nothing",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{\"notifications\":{},\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":1}}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":1,\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}}}\n\n"
+ },
+ {
+  "name": "new: listen resources",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": "s",
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {
+     "resourceSubscriptions": [
+      "a://b"
+     ]
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{\"notifications\":{},\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":\"s\"}}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"s\",\"result\":{\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":\"s\",\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}}}\n\n"
+ },
+ {
+  "name": "new: listen no filter",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: 'notifications' is required and must be a valid SubscriptionFilter\"},\"id\":1}"
+ },
+ {
+  "name": "new: listen bad filter",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {
+     "toolsListChanged": 5
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: 'notifications' is required and must be a valid SubscriptionFilter\"},\"id\":1}"
+ },
+ {
+  "name": "new: listen unknown filter",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {
+     "foo": true
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{\"notifications\":{},\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":1}}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":1,\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}}}\n\n"
+ },
+ {
+  "name": "new: listen bad list",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {
+     "resourceSubscriptions": [
+      5
+     ]
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: 'notifications' is required and must be a valid SubscriptionFilter\"},\"id\":1}"
+ },
+ {
+  "name": "new: listen filter number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: 'notifications' is required and must be a valid SubscriptionFilter\"},\"id\":1}"
+ },
+ {
+  "name": "new: accept none",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "text/plain",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "server/discover"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"result\":{\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{\"listChanged\":true}},\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}},\"jsonrpc\":\"2.0\",\"id\":1}"
+ },
+ {
+  "name": "new: legacy accept json only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {}
+  },
+  "status": 406,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Not Acceptable: Client must accept both application/json and text/event-stream\"},\"id\":null}"
+ },
+ {
+  "name": "new: content type text",
+  "headers": {
+   "content-type": "text/plain",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 415,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32000,\"message\":\"Unsupported Media Type: Content-Type must be application/json\"},\"id\":null}"
+ },
+ {
+  "name": "new: state and no name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "requestState": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid tools/call request: [\\n  {\\n    \\\"expected\\\": \\\"string\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"name\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected string, received undefined\\\"\\n  }\\n]\"}}"
+ },
+ {
+  "name": "new: state and unknown tool",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "nope"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "nope",
+    "requestState": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid or expired requestState\",\"data\":{\"reason\":\"invalid_request_state\"}}}"
+ },
+ {
+  "name": "new: state null",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "list_agents"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "requestState": null,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid or expired requestState\",\"data\":{\"reason\":\"invalid_request_state\"}}}"
+ },
+ {
+  "name": "old: cursor number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "cursor": 5
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"[\\n  {\\n    \\\"expected\\\": \\\"string\\\",\\n    \\\"code\\\": \\\"invalid_type\\\",\\n    \\\"path\\\": [\\n      \\\"params\\\",\\n      \\\"cursor\\\"\\n    ],\\n    \\\"message\\\": \\\"Invalid input: expected string, received number\\\"\\n  }\\n]\"}}\n\n"
+ },
+ {
+  "name": "old: state",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "requestState": 5
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Invalid or expired requestState\",\"data\":{\"reason\":\"invalid_request_state\"}}}\n\n"
+ },
+ {
+  "name": "old: progress wrong",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "progressToken": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: progress float",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "progressToken": 1.5
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: progress null",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "progressToken": null
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: progress good",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "progressToken": "a",
+     "b": 1
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "old: meta number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": 5
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: meta null",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": null
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: task meta",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/related-task": 5
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: task meta id",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/related-task": {
+      "taskId": "a"
+     }
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "old: task meta bad id",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/related-task": {
+      "taskId": 5
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: notification meta",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "method": "foo",
+   "params": {
+    "_meta": 5
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":null}"
+ },
+ {
+  "name": "old: result meta",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "result": {
+    "_meta": 5
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":null}"
+ },
+ {
+  "name": "old: batch one wrong",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": [
+   {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "ping"
+   },
+   {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "ping",
+    "params": {
+     "_meta": 5
+    }
+   }
+  ],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: JSON-RPC batch contains an invalid message\"},\"id\":null}"
+ },
+ {
+  "name": "old: invalid and json only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": 5
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: the request body is not a valid JSON-RPC message\"},\"id\":1}"
+ },
+ {
+  "name": "old: empty batch json only",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json"
+  },
+  "request": [],
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32600,\"message\":\"Bad Request: empty JSON-RPC batch\"},\"id\":null}"
+ },
+ {
+  "name": "old: list with meta",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "ping",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/clientInfo": 5
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"result\":{},\"jsonrpc\":\"2.0\",\"id\":1}\n\n"
+ },
+ {
+  "name": "old: error answer",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "error": {
+    "code": 1,
+    "message": "a"
+   }
+  },
+  "status": 202,
+  "body": ""
+ },
+ {
+  "name": "new: info and caps wrong",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": 5,
+     "io.modelcontextprotocol/clientCapabilities": 5
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo: Invalid input: expected object, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo\",\"problem\":\"Invalid input: expected object, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: info wrong, caps missing",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": 5
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities: missing\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities\",\"problem\":\"missing\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: version and caps wrong",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": 5,
+     "io.modelcontextprotocol/clientCapabilities": 5
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/protocolVersion: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/protocolVersion\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: loglevel and caps wrong",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": 5,
+     "io.modelcontextprotocol/logLevel": 1
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities: Invalid input: expected object, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities\",\"problem\":\"Invalid input: expected object, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: info keys",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "version": 5,
+      "title": 4,
+      "name": 3
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.name: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.name\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: info all good",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "server/discover"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "a",
+      "version": "1",
+      "title": "t",
+      "websiteUrl": "u",
+      "description": "d",
+      "more": 5,
+      "icons": [
+       {
+        "src": "a",
+        "mimeType": "b",
+        "sizes": [
+         "c"
+        ],
+        "theme": "dark",
+        "x": 1
+       }
+      ]
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"result\":{\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{\"listChanged\":true}},\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}},\"jsonrpc\":\"2.0\",\"id\":1}"
+ },
+ {
+  "name": "new: info icon theme",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "a",
+      "version": "1",
+      "icons": [
+       {
+        "src": "a",
+        "theme": "x"
+       }
+      ]
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.icons.0.theme: Invalid option: expected one of \\\"light\\\"|\\\"dark\\\"\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.icons.0.theme\",\"problem\":\"Invalid option: expected one of \\\"light\\\"|\\\"dark\\\"\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: info icon sizes",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "a",
+      "version": "1",
+      "icons": [
+       {
+        "src": "a",
+        "sizes": [
+         1
+        ]
+       }
+      ]
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.icons.0.sizes.0: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.icons.0.sizes.0\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: info order",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "a",
+      "version": 5,
+      "title": "t",
+      "websiteUrl": 5,
+      "description": 5,
+      "icons": 5
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.icons: Invalid input: expected array, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.icons\",\"problem\":\"Invalid input: expected array, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: info website",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "a",
+      "version": "1",
+      "websiteUrl": 5,
+      "description": 5
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientInfo.websiteUrl: Invalid input: expected string, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientInfo.websiteUrl\",\"problem\":\"Invalid input: expected string, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps all good",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "server/discover"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "experimental": {
+       "a": {}
+      },
+      "sampling": {
+       "context": {},
+       "tools": {}
+      },
+      "elicitation": {},
+      "roots": {
+       "listChanged": true
+      },
+      "extensions": {
+       "a/b": {
+        "c": [
+         1
+        ]
+       }
+      },
+      "tasks": 5,
+      "other": 5
+     }
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"result\":{\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{\"listChanged\":true}},\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}},\"jsonrpc\":\"2.0\",\"id\":1}"
+ },
+ {
+  "name": "new: caps elicitation number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "elicitation": 5
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.elicitation: Invalid input: expected object, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.elicitation\",\"problem\":\"Invalid input: expected object, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps elicitation defaults",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "elicitation": {
+       "form": {
+        "applyDefaults": 5
+       }
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.elicitation.form.applyDefaults: Invalid input: expected boolean, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.elicitation.form.applyDefaults\",\"problem\":\"Invalid input: expected boolean, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps elicitation url",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "elicitation": {
+       "url": 5
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.elicitation.url: Invalid input: expected record, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.elicitation.url\",\"problem\":\"Invalid input: expected record, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps sampling tools",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "sampling": {
+       "tools": 5
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.sampling.tools: Invalid input: expected record, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.sampling.tools\",\"problem\":\"Invalid input: expected record, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps sampling context list",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "sampling": {
+       "context": []
+      }
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.sampling.context: Invalid input: expected record, received array\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.sampling.context\",\"problem\":\"Invalid input: expected record, received array\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps experimental number",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "experimental": 5
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.experimental: Invalid input: expected record, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.experimental\",\"problem\":\"Invalid input: expected record, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps null",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "sampling": null
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.sampling: Invalid input: expected object, received null\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.sampling\",\"problem\":\"Invalid input: expected object, received null\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: caps order",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/list"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/list",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {
+      "extensions": 5,
+      "roots": 5,
+      "elicitation": 5,
+      "sampling": 5,
+      "experimental": 5
+     }
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid _meta envelope for protocol revision 2026-07-28: io.modelcontextprotocol/clientCapabilities.experimental: Invalid input: expected record, received number\",\"data\":{\"envelope\":{\"key\":\"io.modelcontextprotocol/clientCapabilities.experimental\",\"problem\":\"Invalid input: expected record, received number\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: discover extra",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "server/discover"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {
+    "a": 5,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"result\":{\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{\"listChanged\":true}},\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}},\"jsonrpc\":\"2.0\",\"id\":1}"
+ },
+ {
+  "name": "new: listen null",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": null,
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Invalid params: 'notifications' is required and must be a valid SubscriptionFilter\"},\"id\":1}"
+ },
+ {
+  "name": "new: listen false",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "subscriptions/listen"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {
+     "toolsListChanged": false
+    },
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/subscriptions/acknowledged\",\"params\":{\"notifications\":{},\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":1}}}\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"resultType\":\"complete\",\"_meta\":{\"io.modelcontextprotocol/subscriptionId\":1,\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}}}\n\n"
+ },
+ {
+  "name": "new: listen unknown version",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "subscriptions/listen",
+   "params": {
+    "notifications": {},
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2027-01-01",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version: 2027-01-01\",\"data\":{\"supported\":[\"2026-07-28\"],\"requested\":\"2027-01-01\"}},\"id\":1}"
+ },
+ {
+  "name": "new: empty name header",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": ""
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "list_agents",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.name=\\\"list_agents\\\" but the Mcp-Name header names \\\"\\\"\",\"data\":{\"mismatch\":{\"header\":\"\",\"body\":\"the body carries params.name=\\\"list_agents\\\" but the Mcp-Name header names \\\"\\\"\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: empty name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.name=\\\"\\\" but the required Mcp-Name header is absent\",\"data\":{\"mismatch\":{\"header\":\"(missing)\",\"body\":\"the body carries params.name=\\\"\\\" but the required Mcp-Name header is absent\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: quoted name",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "x"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "a\"b",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.name=\\\"a\\\"b\\\" but the Mcp-Name header names \\\"x\\\"\",\"data\":{\"mismatch\":{\"header\":\"x\",\"body\":\"the body carries params.name=\\\"a\\\"b\\\" but the Mcp-Name header names \\\"x\\\"\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: non ascii base64",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "=?base64?w6k=?="
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "é",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Tool é not found\"}}"
+ },
+ {
+  "name": "new: broken utf8 base64",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "=?base64?/w==?="
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "é",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the Mcp-Name header carries an invalid Base64 sentinel value\",\"data\":{\"mismatch\":{\"header\":\"=?base64?/w==?=\",\"body\":\"the Mcp-Name header carries an invalid Base64 sentinel value\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: loose base64 bits",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "=?base64?bm9wZR==?="
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "nope",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Tool nope not found\"}}"
+ },
+ {
+  "name": "new: empty base64",
+  "headers": {
+   "content-type": "application/json",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "tools/call",
+   "mcp-name": "=?base64??="
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "tools/call",
+   "params": {
+    "name": "nope",
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 400,
+  "body": "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32020,\"message\":\"Bad Request: the request headers and body disagree: the body carries params.name=\\\"nope\\\" but the Mcp-Name header names \\\"\\\"\",\"data\":{\"mismatch\":{\"header\":\"=?base64??=\",\"body\":\"the body carries params.name=\\\"nope\\\" but the Mcp-Name header names \\\"\\\"\"}}},\"id\":1}"
+ },
+ {
+  "name": "new: content type charset",
+  "headers": {
+   "content-type": "application/json; charset=utf-8",
+   "accept": "application/json, text/event-stream",
+   "mcp-protocol-version": "2026-07-28",
+   "mcp-method": "server/discover"
+  },
+  "request": {
+   "jsonrpc": "2.0",
+   "id": 1,
+   "method": "server/discover",
+   "params": {
+    "_meta": {
+     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+     "io.modelcontextprotocol/clientInfo": {
+      "name": "p",
+      "version": "1"
+     },
+     "io.modelcontextprotocol/clientCapabilities": {}
+    }
+   }
+  },
+  "status": 200,
+  "body": "{\"result\":{\"supportedVersions\":[\"2026-07-28\"],\"capabilities\":{\"tools\":{\"listChanged\":true}},\"resultType\":\"complete\",\"ttlMs\":0,\"cacheScope\":\"private\",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"agent-mcp\",\"version\":\"2.0.0\"}}},\"jsonrpc\":\"2.0\",\"id\":1}"
  }
 ]

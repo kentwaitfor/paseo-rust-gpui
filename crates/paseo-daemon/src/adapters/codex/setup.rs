@@ -352,6 +352,19 @@ impl Offer {
         speed.unwrap_or_else(|| NORMAL.into())
     }
 
+    /// What else the options become when a conversation is opened with them: a speed gets Codex's own
+    /// name, and one that the model does not have turns into the normal one.
+    pub fn settle(&self, model: Option<&str>, options: &Map<String, Value>) -> Map<String, Value> {
+        let mut settled = Map::new();
+        if let Some(wanted) = options.get(SPEED).and_then(Value::as_str) {
+            let speed = self.speed(model, options);
+            if speed != wanted {
+                settled.insert(SPEED.into(), speed.into());
+            }
+        }
+        settled
+    }
+
     /// Codex's own name for a speed. `None` if the model does not have it.
     fn named_speed(&self, model: Option<&str>, wanted: &str) -> Option<String> {
         if wanted == NORMAL {
@@ -550,6 +563,24 @@ mod tests {
         assert_eq!(speed("fast", None), "priority");
         assert_eq!(speed("flex", None), "default");
         assert_eq!(speed("flex", Some(FLEX_SINCE)), "flex");
+    }
+
+    #[test]
+    fn a_conversation_opens_with_a_speed_that_the_model_has() {
+        let settled = |model: &str, options: Value| {
+            Value::from(offer(None).settle(Some(model), options.as_object().unwrap()))
+        };
+        let fast = json!({ "service_tier": "fast", "plan_mode": true });
+        assert_eq!(
+            settled("a", fast.clone()),
+            json!({ "service_tier": "priority" })
+        );
+        assert_eq!(settled("slow", fast), json!({ "service_tier": "default" }));
+        assert_eq!(
+            settled("a", json!({ "service_tier": "priority" })),
+            json!({})
+        );
+        assert_eq!(settled("a", json!({})), json!({}));
     }
 
     fn offer(version: Option<Version>) -> Offer {

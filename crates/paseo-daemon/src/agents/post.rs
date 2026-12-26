@@ -33,10 +33,7 @@ impl Post for Weak<Agents> {
             let Ok(live) = agents.find(&agent).await else {
                 return;
             };
-            let mut state = live.state.lock().await;
-            if state.agent.awaits(others) {
-                state.publish_agent();
-            }
+            live.state.lock().await.awaits(others);
         }
         .boxed()
     }

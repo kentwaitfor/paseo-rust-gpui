@@ -7,6 +7,7 @@ export default defineConfig({
     include: ["tests/**/*.e2e.test.ts"],
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    setupFiles: ["support/own-environment.ts"],
     pool: "forks",
     maxWorkers: 3,
     // The Git of the tests themselves reaches no other machine either.

@@ -4,16 +4,29 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{App, Task};
-use paseo_client::directory::{Choice, Notice};
-use paseo_client::prompts::{Switch, When};
+use paseo_chat::find::Page;
+use paseo_chat::outline::Prompts;
+use paseo_client::chat::Place;
+use paseo_client::creation::{Boundary, NewAgent};
+use paseo_client::directory::{ArchiveWish, Choice, Notice};
+use paseo_client::files::folders::Found;
+use paseo_client::files::{Read, ReadFile};
+use paseo_client::prompts::{Draft, When};
+use paseo_client::references::Found as Reference;
+use paseo_client::subagents::SubagentKey;
+use paseo_client::upload::File;
 use paseo_client::{Failure, directory, terminals};
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, QueuedProviderSwitch, SessionInboundMessage,
-    SubscribeTerminalRequest, SubscribeTerminalResponsePayload, TerminalDefaultColors,
-    TerminalStreamExitPayload,
+    ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
+    AgentProfile, AgentRewindMode, ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch,
+    SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
+    TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
+use paseo_workspaces::adding;
+
+use crate::adding::AddsProjects;
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;
@@ -35,30 +48,52 @@ pub enum Switched {
     To(String),
 }
 
+/// A message that waited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waited {
+    pub text: String,
+    pub attachments: Vec<AgentAttachment>,
+    pub switch: Option<QueuedProviderSwitch>,
+}
+
 /// What came of taking back a message that waits.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Withdrawn {
     /// It does not wait any more. This is what it said.
-    Message {
-        text: String,
-        switch: Option<QueuedProviderSwitch>,
-    },
+    Message(Box<Waited>),
     /// The agent gets it already.
     TooLate,
     /// Something else is done with it right now.
     Busy,
 }
 
-pub trait Daemon {
-    /// The user looks at the chat with this agent, and at no other.
+/// Whether the provider still has the chat of an agent as the daemon knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum History {
+    Same,
+    /// The daemon loaded the agent again, and left its chat as it was.
+    Diverged,
+}
+
+pub trait Daemon: AddsProjects {
+    /// The user looks at the chat with this agent, and at no other. What its provider started comes
+    /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
     fn view(&self, agent: Option<&str>);
     /// These have a tab. The chats of all others can go.
     fn keep_open(&self, agents: Vec<String>);
     fn load_older(&self, agent: &str);
+    /// The user looks at the chat of this subagent of a provider, and at no other. What is in it
+    /// comes to [`Screens::follow_subagents`](crate::Screens::follow_subagents).
+    fn view_subagent(&self, subagent: Option<&SubagentKey>);
+    fn load_older_of_subagent(&self, subagent: &SubagentKey);
     /// Tries again to load a chat.
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
     fn clear_attention(&self, agent: &str);
+    /// Starts an agent with its first prompt, and tells its ID.
+    fn start_agent(&self, new: NewAgent) -> Answer<String>;
+    /// Gets what a new agent has to know to go on from a chat.
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText>;
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
     fn list_terminals(
         &self,
@@ -88,18 +123,39 @@ pub trait Daemon {
     ) -> Task<()>;
     /// Something for a terminal. It keeps its place among these and what [`Self::attach`] asks.
     fn tell_terminal(&self, message: SessionInboundMessage);
-    /// With `switch`, the agent goes on with another provider from the message on.
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>>;
     /// Stops the agent's turn.
     fn stop(&self, agent: &str) -> Answer<()>;
     /// Answers what the agent asked the user.
     fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
+    /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
+    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    /// Looks for a text in all of an agent's chat. The next page starts at the cursor.
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page>;
+    /// All prompts of an agent's chat, also those that are not loaded.
+    fn list_prompts(&self, agent: &str) -> Answer<Prompts>;
+    /// Gets the end of a chat whose newer pages are not loaded. The chat itself tells when that is over.
+    fn return_to_end(&self, agent: &str);
+    /// Gets the part of a chat around this place. The chat itself tells when that is over.
+    fn jump(&self, agent: &str, to: Place);
+    /// Archives an agent, or makes it active again. It shows in the directory at once, and is as
+    /// before if the daemon says no. It goes on if the answer is dropped.
+    fn archive(&self, wish: ArchiveWish) -> Answer<History>;
+    /// The same for several agents, with as few requests as possible.
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>>;
+    /// Archives what the provider of an agent started, but for what still runs. They are gone at
+    /// once, and come back if the daemon says no.
+    ///
+    /// `starter` is the subagent whose list they are in, if all that are done there are archived.
+    fn archive_subagents(&self, agent: &str, ids: Vec<String>, starter: Option<&str>)
+    -> Answer<()>;
+    /// Makes an agent that another one started stand for itself.
+    fn detach(&self, agent: &str) -> Answer<()>;
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
@@ -115,8 +171,35 @@ pub trait Daemon {
     fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
+    /// The commands that the provider of an agent knows.
+    fn list_commands(
+        &self,
+        agent: &str,
+        setup: Option<&Setup>,
+    ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
+    /// Files and folders in a folder that fit a text, best first.
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
+    /// Tells the address that the repository of a folder comes from, now and after each change, until
+    /// the task is dropped. `None` if there is none.
+    fn follow_remote(&self, folder: &str, hear: Hear<Option<String>>, cx: &mut App) -> Task<()>;
+    /// As above, where it is hosted, such as "gitlab". `None` if the daemon does not say it.
+    fn follow_forge(&self, folder: &str, hear: Hear<Option<String>>, cx: &mut App) -> Task<()>;
+    /// Issues and change requests in the repository of a folder that fit a text.
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>>;
+    /// Keeps files on its machine, so that they can go with a message.
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>>;
+    /// Gets a file from its machine.
+    fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
     fn retry_queue(&self, agent: &str);
+    /// Gives a file to the daemon, which tells where it keeps it.
+    fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
+    /// One that no profile has yet.
+    fn new_profile_id(&self) -> String;
+    /// Keeps one more agent profile. False if the daemon has not told its settings yet.
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool>;
+    /// Forgets an agent profile. False if there is none with this ID.
+    fn remove_profile(&self, id: &str) -> Answer<bool>;
 }
 
 /// Gets what comes later.
@@ -139,16 +222,30 @@ pub struct Told {
     /// still counts then.
     pub host: Option<String>,
     pub is_connected: bool,
+    /// What its machine is called.
+    pub name: Option<String>,
     /// Whether it says when a workspace was made and last used.
     pub has_times: bool,
     /// Whether it keeps messages until the agent is done with its turn.
     pub has_queue: bool,
     /// Whether an agent can go on with another provider.
     pub switches_providers: bool,
+    /// Whether it lists the prompts of a chat, for the outline beside it.
+    pub lists_prompts: bool,
+    /// Whether it keeps agent profiles, and an agent can go on with one.
+    pub keeps_profiles: bool,
+    /// Whether it forks a chat after any row, and not only after a reply with an ID.
+    pub forks_by_row: bool,
     /// Whether it can add a workspace to a project without Git, and to none.
     pub adds_workspaces: bool,
     pub adds_loose_workspaces: bool,
+    /// Whether it can make a subagent stand for itself.
+    pub detaches: bool,
+    /// Whether it tells what the subagents of a provider say and do.
+    pub shows_subagents: bool,
     /// What it can do with terminals.
     pub terminals: Abilities,
+    /// What it can do for new projects.
+    pub projects: adding::Abilities,
     pub directory: directory::Shown,
 }

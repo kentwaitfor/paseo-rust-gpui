@@ -181,7 +181,7 @@ pub async fn import(daemon: &Daemon, request: ImportAgentRequestMessage, outbox:
         let fields: Map<_, _> = fields.map(|(name, value)| (name.into(), value)).collect();
         status(what, fields)
     };
-    match make(daemon, request).await {
+    match make(daemon, request, outbox).await {
         Ok((agent, rows)) => {
             let fields = resumed(agent, rows).into();
             outbox.frame(answer("agent_resumed", fields)).await;
@@ -206,6 +206,7 @@ pub async fn import(daemon: &Daemon, request: ImportAgentRequestMessage, outbox:
 async fn make(
     daemon: &Daemon,
     request: ImportAgentRequestMessage,
+    outbox: &Outbox,
 ) -> Result<(Agent, usize), ImportError> {
     let full = |text: &String| !text.is_empty();
     let provider = request.provider_id.or(request.provider).filter(full);
@@ -241,6 +242,7 @@ async fn make(
             let opened = workspaces.open_titled(&cwd, title).await?;
             recoveries::with_agents(daemon, opened).await
         };
+        workspaces.look(&entry.workspace.cwd, outbox.looker());
         entry.workspace.workspace_id
     };
     let labels = request.labels.into_iter().flatten();

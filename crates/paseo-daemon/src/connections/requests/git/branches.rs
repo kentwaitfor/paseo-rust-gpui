@@ -22,9 +22,10 @@ use super::actions::{act, describe};
 use super::{Reply, unknown};
 use crate::adapters::git::{self, Failure, Found, Source};
 use crate::connections::Daemon;
+use crate::workspaces::Looker;
 
 /// Gives the request back if it is about something else.
-pub async fn answer(daemon: &Arc<Daemon>, request: Request) -> Result<Reply, Request> {
+pub async fn answer(daemon: &Arc<Daemon>, request: Request, by: Looker) -> Result<Reply, Request> {
     let answer = match request {
         Request::ValidateBranchRequest(request) => {
             Answer::ValidateBranchResponse(Box::new(find(daemon, *request).await))
@@ -33,22 +34,22 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request) -> Result<Reply, Req
             Answer::BranchSuggestionsResponse(Box::new(suggest(daemon, *request).await))
         }
         Request::CheckoutSwitchBranchRequest(request) => {
-            Answer::CheckoutSwitchBranchResponse(Box::new(switch(daemon, *request).await))
+            Answer::CheckoutSwitchBranchResponse(Box::new(switch(daemon, *request, by).await))
         }
         Request::CheckoutRenameBranchRequest(request) => {
-            Answer::CheckoutRenameBranchResponse(Box::new(rename(daemon, *request).await))
+            Answer::CheckoutRenameBranchResponse(Box::new(rename(daemon, *request, by).await))
         }
         Request::StashSaveRequest(request) => {
-            Answer::StashSaveResponse(Box::new(save(daemon, *request).await))
+            Answer::StashSaveResponse(Box::new(save(daemon, *request, by).await))
         }
         Request::StashPopRequest(request) => {
-            Answer::StashPopResponse(Box::new(take_back(daemon, *request).await))
+            Answer::StashPopResponse(Box::new(take_back(daemon, *request, by).await))
         }
         Request::StashListRequest(request) => {
             Answer::StashListResponse(Box::new(stashes(*request).await))
         }
         Request::CheckoutRefreshRequest(request) => {
-            Answer::CheckoutRefreshResponse(Box::new(refresh(daemon, *request).await))
+            Answer::CheckoutRefreshResponse(Box::new(refresh(daemon, *request, by).await))
         }
         other => return Err(other),
     };
@@ -107,11 +108,12 @@ async fn suggest(daemon: &Daemon, request: BranchSuggestionsRequest) -> BranchSu
 async fn switch(
     daemon: &Arc<Daemon>,
     request: CheckoutSwitchBranchRequest,
+    by: Looker,
 ) -> CheckoutSwitchBranchResponse {
     let (folder, branch) = (request.cwd.clone(), request.branch.clone());
     let all = daemon.workspaces.all_worktrees().to_owned();
     let switch = async move { git::switch(&folder, &branch, &all).await };
-    let done = act(daemon, &request.cwd, switch).await;
+    let done = act(daemon, &request.cwd, by, switch).await;
     CheckoutSwitchBranchResponse {
         r#type: Default::default(),
         payload: CheckoutSwitchBranchResponsePayload {
@@ -131,12 +133,13 @@ async fn switch(
 async fn rename(
     daemon: &Arc<Daemon>,
     request: CheckoutRenameBranchRequest,
+    by: Looker,
 ) -> CheckoutRenameBranchResponse {
     let done = match NewName::new(&request.branch) {
         Ok(name) => {
             let folder = request.cwd.clone();
             let rename = async move { git::rename(&folder, &name).await };
-            act(daemon, &request.cwd, rename).await
+            act(daemon, &request.cwd, by, rename).await
         }
         Err(reason) => Err(unknown(&reason)),
     };
@@ -152,11 +155,11 @@ async fn rename(
     }
 }
 
-async fn save(daemon: &Arc<Daemon>, request: StashSaveRequest) -> StashSaveResponse {
+async fn save(daemon: &Arc<Daemon>, request: StashSaveRequest, by: Looker) -> StashSaveResponse {
     let folder = request.cwd.clone();
     let message = Stash::message(request.branch.as_deref());
     let save = async move { git::save(&folder, &message).await };
-    let error = act(daemon, &request.cwd, save).await.err();
+    let error = act(daemon, &request.cwd, by, save).await.err();
     StashSaveResponse {
         r#type: Default::default(),
         payload: StashSaveResponsePayload {
@@ -168,10 +171,10 @@ async fn save(daemon: &Arc<Daemon>, request: StashSaveRequest) -> StashSaveRespo
     }
 }
 
-async fn take_back(daemon: &Arc<Daemon>, request: StashPopRequest) -> StashPopResponse {
+async fn take_back(daemon: &Arc<Daemon>, request: StashPopRequest, by: Looker) -> StashPopResponse {
     let (folder, index) = (request.cwd.clone(), request.stash_index);
     let take_back = async move { git::take_back(&folder, index).await };
-    let error = act(daemon, &request.cwd, take_back).await.err();
+    let error = act(daemon, &request.cwd, by, take_back).await.err();
     StashPopResponse {
         r#type: Default::default(),
         payload: StashPopResponsePayload {
@@ -210,7 +213,12 @@ async fn stashes(request: StashListRequest) -> StashListResponse {
     }
 }
 
-async fn refresh(daemon: &Daemon, request: CheckoutRefreshRequest) -> CheckoutRefreshResponse {
+async fn refresh(
+    daemon: &Daemon,
+    request: CheckoutRefreshRequest,
+    by: Looker,
+) -> CheckoutRefreshResponse {
+    daemon.workspaces.look(&request.cwd, by);
     daemon.workspaces.read_again(&request.cwd).await;
     let folder = daemon.workspaces.absolute(&request.cwd);
     let state = daemon.workspaces.repository(&folder).await;

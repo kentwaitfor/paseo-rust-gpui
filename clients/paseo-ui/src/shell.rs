@@ -19,7 +19,7 @@ use crate::floating::Side;
 use crate::font;
 use crate::grab::{follow_mouse, moves_window};
 use crate::layout::{
-    Header, Insets, Intent, Layout, Overlay, Placement, ToggleOwner, Viewport, arrange,
+    Header, Insets, Intent, Layout, Overlay, Placement, Sizing, ToggleOwner, Viewport, arrange,
     explorer_width, sidebar_width,
 };
 use crate::names::{self, Name, Named};
@@ -28,7 +28,9 @@ use crate::question;
 use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
+use crate::shortcuts;
 use crate::sidebar;
+pub use crate::sidebar::Menus;
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
@@ -45,6 +47,8 @@ actions!(
         ToggleSidebar,
         ToggleExplorer,
         ToggleSidebars,
+        AddProject,
+        ToggleSettings,
         FocusNext,
         FocusPrevious
     ]
@@ -56,23 +60,30 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     cx.set_global(keyboard);
     cx.set_global(device.pointer);
     cx.set_global(Kept(device.storage));
+    shortcuts::init(cx);
     font::init(cx);
     sheet::init(cx);
     theme::init(preference, cx);
     question::init(cx);
     toast::init(cx);
     content::init(keyboard, cx);
-    let [sidebar, explorer, both] = match keyboard {
-        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-."],
-        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-."],
+    let [sidebar, explorer, both, settings] = match keyboard {
+        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-,"],
+        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-.", "ctrl-,"],
     };
     cx.bind_keys([
         KeyBinding::new(sidebar, ToggleSidebar, None),
         KeyBinding::new(explorer, ToggleExplorer, None),
         KeyBinding::new("ctrl-`", ToggleExplorer, None),
+        match keyboard {
+            Keyboard::Mac => KeyBinding::new("cmd-o", AddProject, None),
+            // In a terminal it belongs to the program.
+            Keyboard::Other => KeyBinding::new("ctrl-o", AddProject, Some("!Terminal")),
+        },
         KeyBinding::new(both, ToggleSidebars, None),
     ]);
     cx.bind_keys([
+        KeyBinding::new(settings, ToggleSettings, None),
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
     ]);
@@ -96,16 +107,36 @@ pub struct Screen {
     pub body: AnyView,
 }
 
+/// What the window looks like for something that fills it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Room {
+    /// As narrow as a phone.
+    pub is_compact: bool,
+    pub sizing: Sizing,
+    /// What the system covers.
+    pub insets: Insets,
+    /// How far down the window's own buttons reach at its left. There are none if this is 0.
+    pub buttons_below: f32,
+    /// How far the window's own buttons reach into the line at its top, from the left and from the
+    /// right.
+    pub buttons_beside: (f32, f32),
+}
+
 /// The root of every window. The screens come into it.
 pub struct Shell {
     stage: Stage,
     screen: Option<Screen>,
+    /// In place of the sidebar and the main area.
+    front: Option<AnyView>,
     workspaces: Option<AnyView>,
     explorer: Option<Explorer>,
-    sheet: Option<OpenSheet>,
+    /// From the one behind all others to the one in front.
+    sheets: Vec<OpenSheet>,
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    has_usage: bool,
+    menus: Menus,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -131,6 +162,7 @@ pub struct Shell {
 struct OpenSheet {
     view: AnyView,
     focus: FocusHandle,
+    stays_behind: bool,
     _gone: Subscription,
 }
 
@@ -139,6 +171,14 @@ struct OpenSheet {
 pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
+    /// To paste a link that pairs the app with a daemon.
+    PairingLink,
+    AddProject,
+    OpenSettings,
+    /// By the key, which also leaves them.
+    ToggleSettings,
+    /// The report about the app.
+    Diagnostics,
 }
 
 impl EventEmitter<Asked> for Shell {}
@@ -190,11 +230,14 @@ impl Shell {
         Self {
             stage: Stage::Starting,
             screen: None,
+            front: None,
             workspaces: None,
             explorer: None,
-            sheet: None,
+            sheets: vec![],
             toasts: Toasts::of(cx),
             has_tabs: false,
+            has_usage: true,
+            menus: Menus::default(),
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -227,7 +270,7 @@ impl Shell {
                 }),
                 // Otherwise no key would reach the shell after a pressed button went away.
                 cx.on_focus_lost(window, |shell, window, cx| {
-                    let sheet = shell.sheet.as_ref().map(|sheet| &sheet.focus);
+                    let sheet = shell.sheets.last().map(|sheet| &sheet.focus);
                     window.focus(sheet.unwrap_or(&shell.focus), cx);
                 }),
             ],
@@ -259,6 +302,14 @@ impl Shell {
         }
     }
 
+    /// Shows the ways to connect again, because the app knows no daemon any more.
+    pub fn forget(&mut self, cx: &mut Context<Self>) {
+        self.stage = Stage::Welcome;
+        self.screen = None;
+        self.workspaces = None;
+        cx.notify();
+    }
+
     /// Fills the main area, in place of what was there.
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);
@@ -273,6 +324,45 @@ impl Shell {
         }
     }
 
+    /// Fills the window, in place of the sidebar and the main area, until [`Self::leave_front`].
+    /// It has to keep clear of what [`Self::room`] says.
+    pub fn show_in_front(&mut self, view: AnyView, window: &mut Window, cx: &mut Context<Self>) {
+        self.front = Some(view);
+        // Whatever had it can't be seen any more.
+        window.focus(&self.focus, cx);
+        self.swipes.clear();
+        cx.notify();
+    }
+
+    /// Shows the sidebar and the main area again, as they were.
+    pub fn leave_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.front.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub const fn has_front(&self) -> bool {
+        self.front.is_some()
+    }
+
+    pub fn room(&self, window: &Window) -> Room {
+        let viewport = viewport(window);
+        let layout = arrange(&viewport, &self.intent);
+        let (buttons_below, buttons_beside) = match self.window_buttons(window) {
+            WindowButtons::System => (WINDOW_BUTTONS_HEIGHT, (WINDOW_BUTTONS_WIDTH, 0.)),
+            WindowButtons::Drawn => (0., (0., window_buttons::ALL)),
+            WindowButtons::Outside => (0., (0., 0.)),
+        };
+        Room {
+            is_compact: layout.compact,
+            sizing: layout.sizing,
+            insets: viewport.safe_area,
+            buttons_below,
+            buttons_beside,
+        }
+    }
+
     /// Shows something over everything else, until the user or `filling` itself is done with it.
     pub fn open_sheet<F: Filling>(
         &mut self,
@@ -282,12 +372,15 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let sheet = cx.new(|cx| Form::new(name, filling, window, cx));
-        self.sheet = Some(OpenSheet {
+        self.sheets.pop_if(|sheet| !sheet.stays_behind);
+        self.sheets.push(OpenSheet {
             focus: sheet.read(cx).focus().clone(),
-            _gone: cx.subscribe(&sheet, |shell, _, Gone, cx| {
-                shell.sheet = None;
+            _gone: cx.subscribe(&sheet, |shell, sheet, Gone, cx| {
+                let id = sheet.entity_id();
+                shell.sheets.retain(|sheet| sheet.view.entity_id() != id);
                 cx.notify();
             }),
+            stays_behind: F::STAYS_BEHIND,
             view: sheet.into(),
         });
         // A finger that holds the sidebar has something else below it now.
@@ -300,6 +393,20 @@ impl Shell {
     /// for [`covered_end_of_list`].
     pub fn list_workspaces(&mut self, list: AnyView, cx: &mut Context<Self>) {
         self.workspaces = Some(list);
+        cx.notify();
+    }
+
+    /// Whether the sidebar has a row for the usage. Without it a wide one has a button.
+    pub fn show_usage(&mut self, has_usage: bool, cx: &mut Context<Self>) {
+        if self.has_usage != has_usage {
+            self.has_usage = has_usage;
+            cx.notify();
+        }
+    }
+
+    /// Puts the menus into the sidebar.
+    pub fn show_menus(&mut self, menus: Menus, cx: &mut Context<Self>) {
+        self.menus = menus;
         cx.notify();
     }
 
@@ -644,6 +751,13 @@ impl Shell {
         Box::new(cx.listener(|shell, _, window, cx| shell.toggle_sidebar(window, cx)))
     }
 
+    fn press_settings(shell: WeakEntity<Self>) -> Press {
+        Box::new(move |_, _, cx| {
+            // Without the shell nobody can open them.
+            let _ = shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
+        })
+    }
+
     fn press_close(shell: WeakEntity<Self>) -> Press {
         Box::new(move |_, _, cx| {
             // Without the shell there is nothing left to close.
@@ -655,7 +769,10 @@ impl Shell {
         let content = sidebar::wide(
             layout,
             self.workspaces.clone(),
+            &self.menus,
+            self.has_usage,
             Self::press_toggle(cx),
+            Self::press_settings(cx.weak_entity()),
             cx.theme(),
         );
         div()
@@ -801,18 +918,23 @@ impl Shell {
             sidebar::compact(
                 layout,
                 self.workspaces.clone(),
+                &self.menus,
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
-                    sidebar::top_of_list(layout, !self.intent.touch, close, theme)
+                    sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
                 },
+                Self::press_settings(cx.weak_entity()),
                 theme,
             )
         } else {
             sidebar::wide(
                 layout,
                 self.workspaces.clone(),
+                &self.menus,
+                self.has_usage,
                 Self::press_toggle(cx),
+                Self::press_settings(cx.weak_entity()),
                 theme,
             )
         };
@@ -937,6 +1059,20 @@ impl Shell {
     }
 }
 
+/// The header that the main area of this window has room for.
+pub fn header_in(window: &Window, cx: &App) -> Header {
+    match window.root::<Shell>().flatten() {
+        Some(shell) => {
+            arrange(&viewport(window), &shell.read(cx).intent)
+                .center
+                .header
+        }
+        // A screen that stands alone, as in a test of only this screen.
+        None if viewport(window).is_compact() => Header::Compact,
+        None => Header::Full,
+    }
+}
+
 /// GPUI lets a fast finger scroll on after it lifted, and until that is over it takes the next tap
 /// for a stop. There is nothing left to scroll after a swipe, so a finger beside the window stops
 /// it.
@@ -959,16 +1095,18 @@ struct TopOfList {
 
 impl Render for TopOfList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let intent = self
-            .shell
-            .upgrade()
-            .map(|shell| shell.read(cx).intent.clone());
-        let intent = intent.unwrap_or_default();
+        let shell = self.shell.upgrade();
+        let known = shell.map(|shell| {
+            let shell = shell.read(cx);
+            (shell.intent.clone(), shell.has_usage)
+        });
+        let (intent, has_usage) = known.unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
             top.child(sidebar::top_of_list(
                 &layout,
+                has_usage,
                 !intent.touch,
                 close,
                 cx.theme(),
@@ -1004,32 +1142,44 @@ pub(crate) fn viewport(window: &Window) -> Viewport {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.arrange(window, cx);
+        if let Some(menu) = self.menus.rest.clone().filter(|_| !layout.compact) {
+            (menu.show)(&layout.footer(self.has_usage).rest, cx);
+        }
         let buttons = self.window_buttons(window);
         let drawn = buttons == WindowButtons::Drawn;
         // A window that fills the screen has no edge to grab.
         let has_grips = drawn && !window.is_maximized();
         let theme = cx.theme();
         let root = div()
+            // A shortcut that leaves out the terminal needs some context to be heard in.
+            .key_context("Shell")
             .track_focus(&self.focus)
             .relative()
             .size_full()
             .bg(theme.colors.surface0)
             .text_color(theme.colors.foreground)
-            .font_family(font::family())
+            .font_family(font::interface(cx))
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
-        let sheet = self.sheet.as_ref().map(|sheet| sheet.view.clone());
+        let sheets: Vec<_> = self.sheets.iter().map(|sheet| sheet.view.clone()).collect();
         let toasts =
             toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         let front = match self.stage {
             Stage::Starting => Some(splash(theme).into_any_element()),
+            Stage::Welcome | Stage::Started if self.front.is_some() => {
+                self.front.clone().map(gpui::IntoElement::into_any_element)
+            }
             Stage::Welcome => {
                 let bottom = viewport(window).safe_area.bottom;
-                let on_direct = cx.listener(|_, _, _, cx| cx.emit(Asked::DirectConnection));
-                let on_direct = Box::new(on_direct);
-                Some(welcome(on_direct, layout.sizing, bottom, window, cx).into_any_element())
+                let shell = cx.entity();
+                let ask = |asked: Asked| -> Press {
+                    let shell = shell.clone();
+                    Box::new(move |_, _, cx| shell.update(cx, |_, cx| cx.emit(asked)))
+                };
+                let start = welcome(ask, layout.sizing, bottom, window, cx);
+                Some(start.into_any_element())
             }
             Stage::Started => None,
         };
@@ -1037,8 +1187,11 @@ impl Render for Shell {
             return root
                 .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
                 .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+                .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| {
+                    cx.emit(Asked::ToggleSettings);
+                }))
                 .child(front)
-                .children(sheet)
+                .children(sheets)
                 .child(toasts)
                 .children(window_buttons)
                 .children(grips)
@@ -1046,7 +1199,8 @@ impl Render for Shell {
         }
         let docked = layout.sidebar.region.placement == Placement::Docked;
         // A finger on a sheet moves that.
-        let can_swipe = self.sheet.is_none() && layout.sidebar.region.placement == Placement::Over;
+        let can_swipe =
+            self.sheets.is_empty() && layout.sidebar.region.placement == Placement::Over;
         let covering = !docked && self.slide.how_far(Overlay::Sidebar) > 0.;
         let explorer = self.covering_explorer(&layout, buttons, cx);
         let corner_toggle = Self::keeps_toggle_at_corner(&layout, buttons)
@@ -1061,8 +1215,10 @@ impl Render for Shell {
         .on_action(cx.listener(|shell, _: &ToggleSidebars, window, cx| {
             shell.toggle_sidebars(window, cx);
         }))
+        .on_action(cx.listener(|_, _: &AddProject, _, cx| cx.emit(Asked::AddProject)))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
+        .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| cx.emit(Asked::ToggleSettings)))
         .when(can_swipe, |root| root.child(Self::follow_finger(cx)))
         .child(
             div()
@@ -1107,7 +1263,7 @@ impl Render for Shell {
             root.cursor(CursorStyle::ResizeColumn)
                 .child(Self::follow_pointer(cx))
         })
-        .children(sheet)
+        .children(sheets)
         .child(toasts)
         .children(window_buttons)
         .children(grips)

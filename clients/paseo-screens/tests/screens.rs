@@ -2,60 +2,156 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::future::poll_fn;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
-use gpui::{Entity, Pixels, Size, Task, px, size};
+use gpui::{ClipboardItem, Entity, Image, ImageFormat, Pixels, Point, Size, Task, point, px, size};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use paseo_chat_view::names as chat;
 use paseo_client::chats::{self, OpenChat, ShownChat, Status};
+use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{
-    Agent, Agents, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Workspaces,
+    Agent, Agents, ArchiveWish, Choice, Notice, OpenTurn, Placement, Progress, Shown, Turn, Wanted,
+    Workspaces,
 };
-use paseo_client::prompts::{Switch, When};
+use paseo_client::files::folders::Found;
+use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
+use paseo_client::prompts::{Draft, When};
+use paseo_client::providers::Catalog;
 use paseo_client::questions::Failure;
+use paseo_client::references::Found as Reference;
+use paseo_client::subagents::SubagentKey;
 use paseo_client::synced::{self, AgentQueue, Collection};
 use paseo_client::terminals::{List, Place, Terminal};
+use paseo_client::upload::{File, LARGEST_FILE};
 use paseo_composer_view::names as composer;
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentPermissionResponse, SessionInboundMessage, SubscribeTerminalRequest,
-    TerminalDefaultColors, TerminalInputMessage,
+    ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
+    AgentProfile, ListCommandsResponsePayloadCommandsItem, SessionInboundMessage,
+    SubscribeTerminalRequest, TerminalDefaultColors, TerminalInputMessage, UploadedFileAttachment,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, FromTerminal, Hear, Screens, Setup, Switched, Told,
-    Withdrawn, names,
+    Answer, Available, Daemon, Delivery, FromTerminal, Hear, History, Screens, SendBehavior,
+    SendKey, Sending, Setup, Switched, Told, Waited, Withdrawn, names,
 };
 use paseo_terminal::session::Abilities;
+use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::question::{NO, YES};
 use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Keyboard;
-use paseo_ui::storage::storage;
+use paseo_ui::storage::{Memory, storage};
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{HostId, Layouts, Subject, WorkspaceKey};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
+#[path = "screens/adding.rs"]
+mod adding;
+#[path = "screens/archiving.rs"]
+mod archiving;
+#[path = "screens/commands.rs"]
+mod commands;
+#[path = "screens/find.rs"]
+mod find;
+#[path = "screens/forks.rs"]
+mod forks;
+#[path = "screens/issues.rs"]
+mod issues;
+#[path = "screens/new_agent_box.rs"]
+mod new_agent_box;
+#[path = "screens/new_agents.rs"]
+mod new_agents;
+#[path = "screens/outline.rs"]
+mod outline;
+#[path = "screens/own_commands.rs"]
+mod own_commands;
+#[path = "screens/pictures.rs"]
+mod pictures;
+#[path = "screens/profiles.rs"]
+mod profiles;
+#[path = "screens/rewind.rs"]
+mod rewind;
+#[path = "screens/sending.rs"]
+mod sending;
+#[path = "screens/settings.rs"]
+mod settings;
+#[path = "screens/subagents.rs"]
+mod subagents;
+#[path = "screens/tasks.rs"]
+mod tasks;
+#[path = "screens/web.rs"]
+mod web;
+
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
+const PICTURE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>"#;
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
-#[derive(Default)]
 struct Asked {
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
+    /// By the folders, who wants to know about their repositories.
+    remotes: Heard<Option<String>>,
+    forges: Heard<Option<String>>,
     is_broken: Cell<bool>,
+    /// What a provider says about the next choice.
+    notice: Cell<Option<Notice>>,
+    /// What the last new profile is made of.
+    profile: RefCell<Option<AgentProfile>>,
+    /// The commands of all agents, or why there are none.
+    commands: RefCell<Result<Vec<String>, String>>,
+    /// Who asked for them.
+    asked_commands: RefCell<Vec<String>>,
+    /// Its answers do not come.
+    is_slow: Cell<bool>,
+    /// It refuses to archive agents or to make them active again, for this reason.
+    keeps_agents: RefCell<Option<&'static str>>,
+    has_diverged: Cell<bool>,
+    started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
+}
+
+impl Default for Asked {
+    fn default() -> Self {
+        Self {
+            notes: RefCell::default(),
+            folders: RefCell::default(),
+            lists: Heard::default(),
+            terminals: Heard::default(),
+            remotes: Heard::default(),
+            forges: Heard::default(),
+            is_broken: Cell::default(),
+            notice: Cell::default(),
+            profile: RefCell::default(),
+            commands: RefCell::new(Ok(vec![])),
+            asked_commands: RefCell::default(),
+            is_slow: Cell::default(),
+            refuses: RefCell::default(),
+            started: Rc::default(),
+            keeps_agents: RefCell::default(),
+            has_diverged: Cell::default(),
+        }
+    }
+}
+
+/// What becomes of a new agent.
+enum Started {
+    Waits(Waker),
+    Done(Result<String, Failure>),
 }
 
 /// How long the daemon takes to answer.
@@ -103,7 +199,27 @@ impl Asked {
             true => Err(Failure::TimedOut("It took too long".into())),
             false => Ok(what),
         };
-        Box::pin(async move { answer })
+        let is_slow = self.is_slow.get();
+        Box::pin(async move {
+            if is_slow {
+                std::future::pending::<()>().await;
+            }
+            answer
+        })
+    }
+
+    fn archived(&self) -> Answer<History> {
+        let history = match self.has_diverged.get() {
+            true => History::Diverged,
+            false => History::Same,
+        };
+        let refusal = self.keeps_agents.borrow().map(|why| Failure::Refused {
+            error: why.into(),
+            code: None,
+            request: None,
+            in_answer: true,
+        });
+        Box::pin(async move { refusal.map_or(Ok(history), Err) })
     }
 
     fn answer_later<T: 'static>(&self, answer: T, cx: &gpui::App) -> Task<Result<T, String>> {
@@ -130,6 +246,15 @@ impl Daemon for Asked {
 
     fn load_older(&self, agent: &str) {
         self.note(format!("older {agent}"));
+    }
+
+    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
+        let id = subagent.map_or("nothing", |subagent| &subagent.id);
+        self.note(format!("view inside {id}"));
+    }
+
+    fn load_older_of_subagent(&self, subagent: &SubagentKey) {
+        self.note(format!("older inside {}", subagent.id));
     }
 
     fn retry(&self, agent: &str) {
@@ -182,6 +307,11 @@ impl Daemon for Asked {
         listen(&self.terminals, asked.terminal_id, hear, cx)
     }
 
+    fn send_file(&self, file: File, cx: &mut gpui::App) -> Task<Result<String, String>> {
+        self.note(format!("send {file:?}"));
+        self.answer_later(format!("/kept/{}", file.name), cx)
+    }
+
     fn tell_terminal(&self, message: SessionInboundMessage) {
         let SessionInboundMessage::TerminalInput(told) = message else {
             panic!("{message:?} is not for a terminal");
@@ -197,19 +327,54 @@ impl Daemon for Asked {
         });
     }
 
+    fn start_agent(&self, new: NewAgent) -> Answer<String> {
+        let text = |text: Option<String>| text.unwrap_or_else(|| "none".into());
+        let (provider, prompt, folder) = (&new.provider, &new.prompt.text, &new.folder);
+        let (workspace, model, mode) = (&new.workspace, text(new.model), text(new.mode));
+        self.note(format!(
+            "start {provider} {model} {mode} in {workspace} {folder}: {prompt}"
+        ));
+        for attachment in &new.prompt.attachments {
+            if let AgentAttachment::Text(own) = attachment {
+                self.note(format!("with {}", own.text));
+            }
+        }
+        let started = self.started.clone();
+        Box::pin(poll_fn(move |cx| {
+            let waits = Started::Waits(cx.waker().clone());
+            match started.replace(Some(waits)) {
+                Some(Started::Done(result)) => Poll::Ready(result),
+                _ => Poll::Pending,
+            }
+        }))
+    }
+
     fn send(
         &self,
         agent: &str,
-        text: String,
-        switch: Option<Switch>,
+        draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
         let how = if when == When::Later { "queue" } else { "send" };
+        let Draft { text, switch, .. } = draft;
         let with = switch.as_ref().map(|switch| {
             let model = switch.model.as_deref().unwrap_or_default();
             format!(" with {} {model}", switch.provider)
         });
-        self.note(format!("{how} {agent}: {text}{}", with.unwrap_or_default()));
+        let names = draft
+            .pictures
+            .iter()
+            .filter_map(|picture| picture.name.clone());
+        let others = draft.attachments.iter().map(|attachment| match attachment {
+            AgentAttachment::UploadedFile(file) => file.file_name.clone(),
+            _ => "something".into(),
+        });
+        let names: String = names
+            .chain(others)
+            .map(|name| format!(" + {name}"))
+            .collect();
+        let with = with.unwrap_or_default();
+        self.note(format!("{how} {agent}: {text}{names}{with}"));
         let answer = self.answer(());
         Box::pin(async move {
             let result = answer.await;
@@ -231,6 +396,80 @@ impl Daemon for Asked {
         })
     }
 
+    fn list_commands(
+        &self,
+        agent: &str,
+        setup: Option<&Setup>,
+    ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
+        // The name of a new agent is another one each time.
+        let whose = setup.map_or(agent.into(), |setup| json!(setup).to_string());
+        self.asked_commands.borrow_mut().push(whose);
+        let answer = match &*self.commands.borrow() {
+            Ok(names) => Ok(names
+                .iter()
+                .map(|name| json!({ "name": name, "description": "", "argumentHint": "" }))
+                .map(from)
+                .collect()),
+            Err(why) => Err(Failure::TimedOut(why.clone())),
+        };
+        Box::pin(async { answer })
+    }
+
+    fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>> {
+        self.note(format!("search {folder} for {text}"));
+        self.answer(from(json!([
+            { "path": "docs/best.md", "kind": "file" },
+            { "path": "docs", "kind": "directory" },
+        ])))
+    }
+
+    fn follow_remote(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.remotes, folder.into(), hear, cx)
+    }
+
+    fn follow_forge(
+        &self,
+        folder: &str,
+        hear: Hear<Option<String>>,
+        cx: &mut gpui::App,
+    ) -> Task<()> {
+        listen(&self.forges, folder.into(), hear, cx)
+    }
+
+    fn search_references(&self, folder: &str, text: &str) -> Answer<Vec<Reference>> {
+        self.note(format!("references in {folder} for {text:?}"));
+        self.answer(from(json!([{
+            "kind": "issue", "number": 7, "title": "Fix it", "body": null,
+            "url": "https://example.com/a/b/issues/7",
+        }])))
+    }
+
+    fn read_file(&self, file: ReadFile) -> Answer<Read> {
+        let path = file.path;
+        self.note(format!("read {path}"));
+        let about = AboutFile {
+            path,
+            kind: FileKind::Image,
+            mime: "image/svg+xml".into(),
+            size: PICTURE.len() as u64,
+            modified_at: String::new(),
+            revision: None,
+        };
+        let bytes = Arc::from(PICTURE);
+        self.answer(Read::File(FileRead { about, bytes }))
+    }
+
+    fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
+        let names: Vec<_> = files.iter().map(|file| &*file.name).collect();
+        self.note(format!("keep {}", names.join(" ")));
+        self.answer(names.into_iter().map(kept).collect())
+    }
+
     fn stop(&self, agent: &str) -> Answer<()> {
         self.note(format!("stop {agent}"));
         self.answer(())
@@ -245,26 +484,120 @@ impl Daemon for Asked {
         self.answer(())
     }
 
+    fn archive_subagents(
+        &self,
+        agent: &str,
+        ids: Vec<String>,
+        starter: Option<&str>,
+    ) -> Answer<()> {
+        let starter = starter.map(|starter| format!(" in {starter}"));
+        let starter = starter.unwrap_or_default();
+        self.note(format!("archive of {agent}{starter}: {}", ids.join(" ")));
+        self.answer(())
+    }
+
+    fn detach(&self, agent: &str) -> Answer<()> {
+        self.note(format!("detach {agent}"));
+        self.answer(())
+    }
+
+    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<paseo_screens::Page> {
+        self.note(format!("search {agent} from {cursor:?}: {query}"));
+        let hit = |seq| paseo_chat::find::Hit {
+            seq,
+            role: paseo_chat::find::Role::Assistant,
+            count: 1,
+        };
+        self.answer(paseo_screens::Page {
+            epoch: "epoch".into(),
+            hits: vec![hit(1), hit(9)],
+            next: None,
+        })
+    }
+
+    fn list_prompts(&self, agent: &str) -> Answer<paseo_screens::Prompts> {
+        self.note(format!("prompts of {agent}"));
+        let prompt = |seq| paseo_chat::outline::Prompt {
+            seq,
+            preview: format!("Prompt {seq}").into(),
+        };
+        self.answer(paseo_screens::Prompts {
+            epoch: "epoch".into(),
+            prompts: [prompt(1), prompt(9)].into(),
+        })
+    }
+
+    fn return_to_end(&self, agent: &str) {
+        self.note(format!("end of {agent}"));
+    }
+
+    fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
+        self.note(format!("jump {agent} to {}", to.seq));
+    }
+
+    fn rewind(
+        &self,
+        agent: &str,
+        message: &str,
+        mode: paseo_protocol::AgentRewindMode,
+    ) -> Answer<()> {
+        self.note(format!("rewind {agent} to {message} with {mode:?}"));
+        self.answer(())
+    }
+
+    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
+        self.note(format!("fork {agent} at {boundary:?}"));
+        self.answer(from(json!({
+            "type": "text", "mimeType": "text/plain", "text": "We talked", "title": "Our talk",
+            "contextKind": "chat_history",
+        })))
+    }
+
+    fn archive(&self, wish: ArchiveWish) -> Answer<History> {
+        // Only what the directory has can come without it.
+        let was = if wish.was.is_some() { "" } else { " known" };
+        self.note(match wish.wanted {
+            Wanted::Archived => format!("archive{was} {}", wish.agent),
+            Wanted::Active => format!("bring back{was} {}", wish.agent),
+        });
+        self.archived()
+    }
+
+    fn archive_all(&self, wishes: Vec<ArchiveWish>) -> Vec<Answer<History>> {
+        assert!(wishes.iter().all(|wish| wish.at_once));
+        let agents: Vec<_> = wishes.iter().map(|wish| &*wish.agent).collect();
+        self.note(format!("archive all {}", agents.join(" ")));
+        wishes.iter().map(|_| self.archived()).collect()
+    }
+
     fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
         self.answer(match message {
             "late" => Withdrawn::TooLate,
-            _ => Withdrawn::Message {
+            _ => Withdrawn::Message(Box::new(Waited {
                 text: "waited".into(),
+                attachments: match message {
+                    "file" => vec![AgentAttachment::UploadedFile(Box::new(kept("old.csv")))],
+                    _ => vec![],
+                },
                 switch: (message == "switches").then(|| from(json!({ "provider": "other" }))),
-            },
+            })),
         })
     }
 
-    fn send_now(&self, agent: &str, message: &str, _: ActiveTurnBehavior) -> Answer<bool> {
-        self.note(format!("now {agent} {message}"));
+    fn send_now(&self, agent: &str, message: &str, behavior: ActiveTurnBehavior) -> Answer<bool> {
+        let how = match behavior {
+            ActiveTurnBehavior::Interrupt => "interrupt",
+            ActiveTurnBehavior::Steer => "now",
+        };
+        self.note(format!("{how} {agent} {message}"));
         self.answer(true)
     }
 
     fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
         self.note(format!("choose {choice:?} for {agent}"));
-        self.answer(None)
+        self.answer(self.notice.take())
     }
 
     fn follow_providers(&self, folder: Option<&str>) {
@@ -279,6 +612,21 @@ impl Daemon for Asked {
     fn retry_queue(&self, agent: &str) {
         self.note(format!("retry the queue of {agent}"));
     }
+
+    fn new_profile_id(&self) -> String {
+        "new".into()
+    }
+
+    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
+        self.note(format!("add profile {}", profile.id));
+        self.profile.replace(Some(profile));
+        self.answer(true)
+    }
+
+    fn remove_profile(&self, id: &str) -> Answer<bool> {
+        self.note(format!("remove profile {id}"));
+        self.answer(true)
+    }
 }
 
 struct App {
@@ -289,15 +637,24 @@ struct App {
 
 impl App {
     fn open(size: Size<Pixels>) -> Self {
+        Self::open_again(size, &Rc::new(Memory::default()))
+    }
+
+    /// With what the app kept when it ran before.
+    fn open_again(size: Size<Pixels>, kept: &Rc<Memory>) -> Self {
+        let device = Device {
+            storage: kept.clone(),
+            ..Device::forgetful()
+        };
         let asked = Rc::new(Asked::default());
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());
-        let driver = Driver::open(size, Preference::Auto, move |window, cx| {
+        let driver = Driver::open_on(device, size, Preference::Auto, move |window, cx| {
             paseo_screens::init(cx);
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
-            let screens = Screens::open(&mut shell, daemon, clock, window, cx);
+            let screens = Screens::open(&mut shell, daemon.clone(), daemon, clock, window, cx);
             out.replace(Some(screens));
             shell.start(cx);
             shell
@@ -325,7 +682,17 @@ impl App {
                 owns_colors: true,
             },
             has_queue: true,
+            detaches: true,
+            shows_subagents: true,
+            projects: paseo_workspaces::adding::Abilities {
+                adds: true,
+                browses: false,
+                clones: true,
+                searches_repositories: true,
+                creates_folders: true,
+            },
             switches_providers: true,
+            keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
         });
@@ -341,6 +708,10 @@ impl App {
     fn load(&mut self, agent: &str, status: Status, is_synced: bool) {
         let mut open = OpenChat::default();
         open.is_synced = is_synced;
+        self.follow_open(agent, status, open);
+    }
+
+    fn follow_open(&mut self, agent: &str, status: Status, open: OpenChat) {
         let chat = ShownChat {
             status,
             open: Some(Arc::new(open)),
@@ -414,6 +785,19 @@ impl App {
         heard.value.unwrap_or_default()
     }
 
+    /// Until sheets have come or gone and searches are over.
+    fn settle(&mut self) {
+        for _ in 0..60 {
+            self.driver.wait(Duration::from_millis(16));
+        }
+    }
+
+    /// The short message over the app.
+    fn said(&mut self) -> String {
+        let heard = self.driver.heard(&TOAST);
+        heard.and_then(|heard| heard.label).expect("a message")
+    }
+
     fn is_there(&mut self, name: &Name) -> bool {
         self.driver.find(name).is_some()
     }
@@ -457,6 +841,14 @@ fn directory(agents: Vec<Agent>) -> Shown {
         workspaces_progress: Progress::Ready,
         ..Shown::default()
     }
+}
+
+/// A file that the daemon has.
+fn kept(name: &str) -> UploadedFileAttachment {
+    from(json!({
+        "type": "uploaded_file", "id": name, "fileName": name, "mimeType": "text/csv", "size": 1,
+        "path": format!("/there/{name}"),
+    }))
 }
 
 fn agent(id: &str, workspace: &str, more: &Value) -> Agent {
@@ -565,6 +957,22 @@ fn on_a_phone_the_sidebar_makes_room_for_the_workspace() {
     assert!(!app.is_there(&shell::SIDEBAR));
     assert!(app.is_there(&list::HEADER_TITLE));
     assert!(app.is_there(&names::CHAT_LOADING));
+}
+
+/// The sidebar takes 320 points of the window, and the row of tabs needs 500.
+#[test]
+fn a_narrow_place_beside_the_sidebar_has_the_header_of_a_phone() {
+    let mut app = App::open(size(px(819.), px(800.)));
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.driver.wait(Duration::from_secs(1));
+    assert!(app.is_there(&shell::SIDEBAR));
+    assert!(app.is_there(&list::SWITCHER_BUTTON));
+    assert!(!app.is_there(&list::TABS));
+
+    app.driver.resize(size(px(820.), px(800.)));
+    assert!(!app.is_there(&list::SWITCHER_BUTTON));
+    assert!(app.is_there(&list::TABS));
 }
 
 #[test]
@@ -817,28 +1225,6 @@ fn several_terminals_close_together() {
 }
 
 #[test]
-fn an_agent_can_t_be_closed_yet() {
-    let mut app = App::open(WIDE);
-    app.tell(agents());
-    app.driver.click(&row("one"));
-    app.list("one", &["t", "u"]);
-    app.asked.take();
-    let own = Subject::Terminal("t".into());
-    for item in ["close-left", "close-others"] {
-        app.driver.right_click(&terminal("t"));
-        app.driver.click(&list::tab_menu_item(&own, item));
-        assert!(!app.is_there(&YES), "{item}");
-        app.driver.press("escape");
-    }
-    assert!(!app.is_there(&list::close_tab(&Subject::Agent("a".into()))));
-    app.driver.right_click(&agent_tab("b"));
-    let own = Subject::Agent("b".into());
-    app.driver.click(&list::tab_menu_item(&own, "close-right"));
-    app.driver.click(&YES);
-    assert_eq!(wanted(&app), ["close all t u"]);
-}
-
-#[test]
 fn a_terminal_gets_another_name() {
     let mut app = with_terminals(&["t"]);
     let own = Subject::Terminal("t".into());
@@ -874,6 +1260,118 @@ fn nothing_has_the_keyboard_after_the_menu_of_a_tab() {
     app.driver.type_text("x");
     assert!(app.asked.take().is_empty());
     assert!(!app.driver.has_focus(&terminal("t")));
+}
+
+const SURFACE: Name = Name::new("terminal-surface");
+
+/// One that takes what is typed.
+fn with_terminal() -> App {
+    let mut app = with_terminals(&["t"]);
+    app.show("t", granted("t"));
+    app.asked.take();
+    app
+}
+
+fn copy(app: &mut App, item: ClipboardItem) {
+    app.driver.update(|_, cx| cx.write_to_clipboard(item));
+}
+
+#[test]
+fn the_right_button_opens_a_menu_to_paste() {
+    let mut app = with_terminal();
+    copy(&mut app, ClipboardItem::new_string("a\nb".into()));
+    app.driver.right_click(&SURFACE);
+    // Nothing is selected, so the keyboard begins with the second one.
+    app.driver.press("enter");
+    let told = app.asked.take();
+    assert!(told.contains(&"type t a\rb".into()), "{told:?}");
+    assert!(!app.is_there(&names::TERMINAL_MENU));
+    // The terminal goes on where it was.
+    app.driver.type_text("x");
+    assert_eq!(app.asked.take(), ["type t x"]);
+}
+
+fn paste_picture(app: &mut App, bytes: usize) {
+    let picture = Image::from_bytes(ImageFormat::Jpeg, vec![0; bytes]);
+    copy(app, ClipboardItem::new_image(&picture));
+    app.driver.right_click(&SURFACE);
+    app.driver.click(&names::TERMINAL_PASTE);
+}
+
+fn sent_files(app: &App) -> Vec<String> {
+    let mut told = app.asked.take();
+    told.retain(|told| told.starts_with("send") || told.starts_with("type"));
+    told
+}
+
+const NAME: &str = if cfg!(target_os = "macos") {
+    "image.jpg"
+} else {
+    "clipboard.jpg"
+};
+
+#[test]
+fn a_pasted_picture_becomes_the_path_of_a_file() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    let sent = |bytes| format!("send File({NAME}, image/jpeg, {bytes} bytes)");
+    let typed = format!("type t '/kept/{NAME}' ");
+    // One after the other.
+    assert_eq!(sent_files(&app), [sent(1)]);
+    assert!(app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [sent(2), typed.clone()]);
+    app.driver.wait(WHILE);
+    assert_eq!(sent_files(&app), [typed]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+}
+
+#[test]
+fn a_picture_may_not_arrive() {
+    let mut app = with_terminal();
+    paste_picture(&mut app, LARGEST_FILE + 1);
+    assert_eq!(sent_files(&app), [""; 0]);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+
+    // Ctrl+C drops all that wait.
+    paste_picture(&mut app, 1);
+    paste_picture(&mut app, 2);
+    app.driver.press("ctrl-c");
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    app.driver.wait(WHILE * 3);
+    assert_eq!(sent_files(&app).len(), 2);
+
+    paste_picture(&mut app, 3);
+    app.tell_while(vec![], false);
+    app.driver.wait(WHILE);
+    assert!(!app.is_there(&names::FILE_UPLOADING));
+    assert!(app.is_there(&TOAST));
+    assert_eq!(sent_files(&app).len(), 1);
+}
+
+#[test]
+fn the_tabs_are_there_again_after_a_restart() {
+    let kept = Rc::new(Memory::default());
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell(agents());
+    app.driver.click(&row("one"));
+    app.list("one", &["t", "u"]);
+    app.driver.click(&terminal("t"));
+    drop(app);
+
+    let mut app = App::open_again(WIDE, &kept);
+    // Before the daemon says anything.
+    assert!(app.is_there(&agent_tab("a")));
+    assert!(app.is_there(&terminal("u")));
+    app.tell(agents());
+    // Somebody closed the other terminal in the meantime.
+    app.list("one", &["t"]);
+    assert!(app.is_there(&terminal("t")));
+    assert!(!app.is_there(&terminal("u")));
+    assert_eq!(app.attached(), ["t"]);
 }
 
 #[test]
@@ -928,8 +1426,11 @@ fn escape_stops_the_agent_from_anywhere() {
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
     app.driver.click(&shell::SIDEBAR_USAGE);
+    app.asked.is_broken.set(true);
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
+    assert_eq!(app.said(), "It took too long");
+    assert!(!app.is_there(&composer::ERROR), "every message was sent");
 
     let mut app = App::open_chat(Turn::default());
     app.driver.press("escape");
@@ -961,9 +1462,94 @@ fn messages_that_wait_can_be_changed_sent_and_taken_back() {
     let asked = ["now a one", "cancel a one", "edit a late"];
     assert_eq!(app.asked.take(), asked);
     assert_eq!(app.written(), "");
-    assert!(app.is_there(&composer::ERROR), "the agent gets it already");
+    assert_eq!(app.said(), "Message is already sending");
     app.driver.click(&composer::edit("one"));
     assert_eq!(app.written(), "waited");
+}
+
+/// Files of their own for a test, which are gone after it.
+struct Files(PathBuf);
+
+impl Files {
+    fn new(test: &str, names: &[&str]) -> Self {
+        let own = format!("paseo-screens-{test}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(own);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        for name in names {
+            std::fs::write(folder.join(name), PICTURE).expect("a file");
+        }
+        Self(folder)
+    }
+
+    fn paths(&self, names: &[&str]) -> Option<Vec<PathBuf>> {
+        Some(names.iter().map(|name| self.0.join(name)).collect())
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        // The system clears this folder too.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn files_go_to_the_daemon_at_once_and_pictures_with_the_message() {
+    let files = Files::new("attach", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_FILE);
+    app.driver.choose_files(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(files.paths(&["b.png"]));
+    assert!(app.asked.take().is_empty());
+
+    app.asked.is_broken.set(true);
+    app.driver.click(&composer::SEND);
+    assert_eq!(app.asked.take(), ["send a:  + b.png + a.csv"]);
+    assert!(app.is_there(&composer::ERROR));
+    app.asked.is_broken.set(false);
+    app.driver.click(&composer::SEND);
+    assert_eq!(
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "all is back"
+    );
+    assert!(!app.is_there(&composer::TRAY));
+}
+
+#[test]
+fn what_can_not_be_added_is_not() {
+    let files = Files::new("refuse", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(None);
+    assert!(!app.is_there(&TOAST), "the user thought better of it");
+
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(files.paths(&["a.csv"]));
+    assert_eq!(app.said(), "Failed to select image");
+    assert!(!app.is_there(&composer::TRAY));
+
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_FILE);
+    app.driver.choose_files(files.paths(&["gone.csv"]));
+    assert!(app.asked.take().is_empty());
+    assert!(!app.is_there(&composer::TRAY));
+}
+
+#[test]
+fn a_message_from_the_queue_brings_its_files_back() {
+    let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    app.queue("a", &["file"]);
+    app.driver.click(&composer::edit("file"));
+    app.asked.take();
+    app.driver.press("enter");
+    assert_eq!(app.asked.take(), ["send a: waited + old.csv"]);
 }
 
 #[test]
@@ -1025,8 +1611,14 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
 
     app.asked.take();
     app.driver.click(&composer::TEXT);
+    app.asked.notice.set(Some(Notice {
+        tone: paseo_client::directory::Tone::Warning,
+        text: "From the next turn on".into(),
+    }));
     app.driver.press("shift-tab");
     assert_eq!(app.asked.take(), [r#"choose Mode("build") for a"#]);
+    app.driver.wait(Duration::from_secs(4));
+    assert_eq!(app.said(), "From the next turn on");
     app.driver.click(&composer::MODE);
     assert!(app.is_there(&paseo_ui::picker::PICKER));
 }
@@ -1106,4 +1698,68 @@ fn a_message_from_the_queue_brings_its_provider_back() {
     app.driver.wait(Duration::from_millis(16));
     assert_eq!(app.written(), "waited");
     assert!(app.is_there(&composer::SWITCH));
+}
+
+const OVER_THE_CHAT: Point<Pixels> = point(px(900.), px(300.));
+
+impl App {
+    fn drag(&mut self, files: Option<Vec<PathBuf>>) {
+        self.driver.drag_files(files.expect("files"), OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+
+    fn drop(&mut self, files: Option<Vec<PathBuf>>) {
+        self.drag(files);
+        self.driver.drop_files(OVER_THE_CHAT);
+        self.driver.wait(Duration::from_millis(200));
+    }
+}
+
+#[test]
+fn files_dropped_on_a_chat_go_into_its_box() {
+    let files = Files::new("drop", &["a.csv", "b.png"]);
+    let mut app = App::open_chat(Turn::default());
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.drag(files.paths(&["a.csv", "b.png"]));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.driver.press("enter");
+    assert_eq!(
+        app.asked.take(),
+        ["send a:  + b.png + a.csv"],
+        "the box has the caret"
+    );
+}
+
+#[test]
+fn the_backdrop_goes_with_the_files() {
+    let files = Files::new("leave", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.drag(files.paths(&["a.csv"]));
+    app.driver.move_files(point(px(20.), px(300.)));
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP), "over the sidebar");
+    app.driver.move_files(OVER_THE_CHAT);
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.is_there(&shell::DROP_BACKDROP));
+    app.driver.take_files_away();
+    app.driver.wait(Duration::from_millis(200));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    assert!(app.asked.take().is_empty());
+}
+
+#[test]
+fn a_box_that_sends_takes_no_files() {
+    let files = Files::new("busy", &["a.csv"]);
+    let mut app = App::open_chat(Turn::default());
+    app.asked.is_slow.set(true);
+    app.drop(files.paths(&["a.csv"]));
+    assert_eq!(app.asked.take(), ["keep a.csv"]);
+    app.drag(files.paths(&["a.csv"]));
+    assert!(!app.is_there(&shell::DROP_BACKDROP));
+    app.driver.drop_files(OVER_THE_CHAT);
+    assert!(app.asked.take().is_empty());
 }

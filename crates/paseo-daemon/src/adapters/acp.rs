@@ -23,6 +23,7 @@ use self::conversation::{Conversation, Current};
 use self::offer::Offer;
 use self::server::{Errors, Incoming, Refused, Server, failed};
 use self::talk::{Start, Talk, read_file, write_file};
+use super::installed;
 use super::program::Launch;
 use super::shapes::Shape::{self, Fields, Flag};
 use crate::providers::{Opened, Opening, Provider, ProviderError};
@@ -128,7 +129,8 @@ impl Provider for Acp {
             }
             let launch = self.asked();
             let abilities = abilities(&Map::new());
-            let started = Server::start(&launch, cwd, abilities, Errors::Explained);
+            // The answer counts for all folders, so it must not matter whether this one still exists.
+            let started = Server::start(&launch, None, abilities, Errors::Explained);
             let (server, mut incoming, about) = started.await?;
             let opened = opened(&server, &mut incoming, cwd).await;
             if let Ok(opened) = &opened {
@@ -161,6 +163,10 @@ impl Provider for Acp {
 
     fn program(&self) -> Option<PathBuf> {
         self.launch.find()
+    }
+
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async { Ok(installed::is_there(&self.launch).await) })
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {
@@ -237,7 +243,7 @@ impl Acp {
         let tool_servers = config.tool_servers.unwrap_or_default();
         let takes_servers = options.get(TOOL_SERVERS) != Some(&false.into());
 
-        let started = Server::start(&launch, &cwd, abilities(&options), Errors::Explained);
+        let started = Server::start(&launch, Some(&cwd), abilities(&options), Errors::Explained);
         let (server, incoming, about) = started.await?;
         let can = Can::new(&about[CAN]);
         let given = match takes_servers {

@@ -40,9 +40,38 @@ pub fn copy_prompt(id: &str) -> Name {
     of_prompt("copy", id)
 }
 
+/// The button that goes back to before a message.
+pub fn rewind(id: &str) -> Name {
+    Name::of("rewind-menu-trigger", id)
+}
+
+pub const REWIND_MENU: Name = Name::new("rewind-menu-content");
+pub const REWIND_CONVERSATION: Name = Name::new("rewind-menu-conversation");
+pub const REWIND_FILES: Name = Name::new("rewind-menu-files");
+pub const REWIND_BOTH: Name = Name::new("rewind-menu-both");
+
 pub fn copy_turn(id: &str) -> Name {
     Name::of("turn-footer-copy", id)
 }
+
+/// The button that goes on from a turn in another chat.
+pub fn fork(id: &str) -> Name {
+    Name::of("assistant-fork-menu-trigger", id)
+}
+
+/// The same for the turn that runs.
+pub const FORK_RUNNING: Name = Name::new("assistant-fork-menu-trigger");
+pub const FORK_MENU: Name = Name::new("assistant-fork-menu-content");
+pub const FORK_IN_TAB: Name = Name::new("assistant-fork-menu-new-tab");
+pub const FORK_IN_WORKSPACE: Name = Name::new("assistant-fork-menu-new-workspace");
+
+/// The button for the numbers of a turn.
+pub fn turn_stats(id: &str) -> Name {
+    Name::of("turn-metrics-trigger", id)
+}
+
+/// The numbers themselves.
+pub const TURN_STATS: Name = Name::new("turn-metrics-details");
 
 pub fn prompt_time(id: &str) -> Name {
     of_prompt("timestamp", id)
@@ -152,6 +181,29 @@ fn of_questions(part: &str, request: &str) -> Name {
 
 pub fn questions_row(request: &str) -> Name {
     of_questions("question-nav", request)
+}
+
+/// Not in Paseo, where the bar has only labels. The same for the next two.
+pub const FIND: Name = Name::new("chat-find");
+pub const FIND_FAILURE: Name = Name::new("chat-find-failure");
+pub const FIND_RETRY: Name = Name::new("chat-find-retry");
+
+pub const OUTLINE: Name = Name::new("chat-outline-rail");
+pub const OUTLINE_PREVIEW: Name = Name::new("chat-outline-preview");
+pub const OUTLINE_LIST: Name = Name::new("chat-outline-list");
+
+/// Of the tick for one prompt.
+pub fn outline_tick(seq: i64) -> Name {
+    Name::of("chat-outline-tick", seq.to_string())
+}
+
+/// Of a tick for several prompts, counted from the first one.
+pub fn outline_ticks(tick: usize) -> Name {
+    Name::of("chat-outline-range-tick", tick.to_string())
+}
+
+pub fn outline_row(seq: i64) -> Name {
+    Name::of("chat-outline-list-row", seq.to_string())
 }
 
 /// Of the button that goes to a question.
