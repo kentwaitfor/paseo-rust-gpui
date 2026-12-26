@@ -9,6 +9,7 @@ mod archiving;
 mod attach;
 mod attention;
 mod boxes;
+mod changing;
 mod closing;
 mod create;
 mod daemon;
@@ -22,6 +23,7 @@ mod offers;
 mod profiles;
 mod provider_subagent;
 mod references;
+mod removing;
 mod rewind;
 mod screens;
 mod sending;
@@ -30,9 +32,11 @@ mod terminal;
 mod terminals;
 mod waiting;
 mod web;
+mod workspace_archives;
 mod workspaces;
 
 pub use adding::{Added, AddsProjects, Matches};
+pub use changing::ChangesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
@@ -42,8 +46,10 @@ pub use paseo_attachments_view::Fetched;
 pub use paseo_chat::find::Page;
 pub use paseo_chat::outline::Prompts;
 pub use paseo_composer::{Available, SendBehavior, SendKey, Setup};
+pub use removing::{Removal, RemovesProjects};
 pub use screens::Screens;
 pub use sending::Sending;
 pub use terminals::{CloseTab, Find, NewAgent, NewTerminal, NewWorkspace, ReopenTab, init};
 pub use web::Web;
+pub use workspace_archives::ArchivesWorkspaces;
 pub use workspaces::{Machine, Workspaces};

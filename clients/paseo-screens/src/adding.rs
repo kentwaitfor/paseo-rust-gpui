@@ -50,7 +50,18 @@ impl Screens {
         match asked {
             Asked::AddProject => self.ask_for_project(window, cx),
             Asked::NewWorkspace => self.new_workspace(window, cx),
-            _ => {}
+            Asked::ArchiveWorkspace => {
+                if let Some(key) = self.selected.clone() {
+                    self.archive(&key, window, cx);
+                }
+            }
+            Asked::UndoArchive => self.undo_last_archive(cx),
+            // The app hears these.
+            Asked::DirectConnection
+            | Asked::PairingLink
+            | Asked::OpenSettings
+            | Asked::ToggleSettings
+            | Asked::Diagnostics => {}
         }
     }
 

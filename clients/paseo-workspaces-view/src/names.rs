@@ -25,6 +25,10 @@ pub const TIMESTAMP: Name = Name::new("sidebar-workspace-timestamp");
 pub const GROUP_CHEVRON: Name = Name::new("sidebar-group-chevron");
 pub const PROJECT_BADGE: Name = Name::new("project-status-badge");
 pub const WAITING_RING: Name = Name::new("status-waiting-ring");
+/// In place of the picture of a project that is being removed.
+pub const REMOVING: Name = Name::new("project-status-indicator-archiving");
+/// Not in Paseo, where it has none.
+pub const REMOVING_SPINNER: Name = Name::new("project-removing-spinner");
 pub const ARCHIVING: Name = Name::new("workspace-archive-pending-indicator");
 pub const ARCHIVING_SPINNER: Name = Name::new("workspace-archive-pending-spinner");
 /// Not in Paseo, where it has only a label.
@@ -128,6 +132,52 @@ pub fn tab_menu_item(subject: &Subject, item: &str) -> Name {
 
 pub fn row(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-row", key)
+}
+
+/// What opens the menu of a row.
+pub fn kebab(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-kebab", key)
+}
+
+/// After a right click on the header of a project.
+pub fn project_menu(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-context-menu", project)
+}
+
+pub fn remove_project(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-menu-remove", project)
+}
+
+/// Archives with one press.
+pub fn archive_button(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-archive-button", key)
+}
+
+/// `what` is one of the things to do, as Paseo calls it.
+pub fn menu_item(what: &str, key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-menu", format_args!("{what}-{key}"))
+}
+
+/// Not in Paseo, where the menu behind the three dots has no name.
+pub const ACTIONS: Name = Name::new("sidebar-workspace-actions");
+
+/// The menu after a right click.
+pub fn context_menu(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-context-menu", key)
+}
+
+pub const SCRIM: Name = Name::new("sidebar-workspace-trailing-scrim");
+
+/// In place of the title, while the user writes another one.
+pub fn rename_field(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-rename-input", key)
+}
+
+/// Not in Paseo, where it has no name.
+pub const TITLE_PLACE: Name = Name::new("sidebar-workspace-rename-place");
+
+pub fn rename_sheet(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-rename-modal", key)
 }
 
 pub fn title(key: &WorkspaceKey) -> Name {

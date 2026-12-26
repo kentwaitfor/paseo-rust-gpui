@@ -13,7 +13,7 @@ use paseo_workspaces::new_workspace::{
     Action, Around, At, Base, Bases, Candidate, Candidates, Choice, Choosing, Isolation, Kind,
     Offer, Place, Setup, Wish, existing, source, usual_base, without_home,
 };
-use paseo_workspaces::{Activities, Host, HostId, Told};
+use paseo_workspaces::{Abilities, Activities, Host, HostId, Told};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -187,6 +187,8 @@ impl Page {
     fn settle(&mut self) {
         let host = Host {
             id: &self.host,
+            archiving: &std::collections::BTreeSet::new(),
+            removing: &std::collections::BTreeSet::new(),
             told: Some(Told {
                 projects: self.start.known.projects.iter().collect(),
                 workspaces: vec![],
@@ -196,6 +198,7 @@ impl Page {
             has_times: true,
             adds_workspaces: self.start.adds_workspaces,
             adds_loose_workspaces: self.start.has_no_project,
+            can: Abilities::default(),
         };
         self.all = Candidates::of(&host);
         let offer = offer(&self.all, &self.start);

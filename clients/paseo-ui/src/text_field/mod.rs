@@ -662,6 +662,8 @@ impl Render for TextField {
             .aria_value(self.shown.clone())
             .aria_placeholder(self.placeholder.clone())
             .track_focus(&self.focus)
+            // Some shortcuts of the app belong to the text here.
+            .key_context("TextField")
             .w_full()
             .when(self.kind == Kind::Page, gpui::Styled::h_full)
             .cursor(CursorStyle::IBeam)

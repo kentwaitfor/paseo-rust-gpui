@@ -24,9 +24,12 @@ use paseo_protocol::{
     TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
 use paseo_terminal::session::Abilities;
-use paseo_workspaces::adding;
+use paseo_workspaces::{Abilities as WorkspaceAbilities, adding};
 
 use crate::adding::AddsProjects;
+use crate::changing::ChangesWorkspaces;
+use crate::removing::RemovesProjects;
+use crate::workspace_archives::ArchivesWorkspaces;
 
 use crate::workspaces::{Machine, Workspaces};
 
@@ -77,7 +80,9 @@ pub enum History {
     Diverged,
 }
 
-pub trait Daemon: AddsProjects + Workspaces {
+pub trait Daemon:
+    AddsProjects + ArchivesWorkspaces + ChangesWorkspaces + RemovesProjects + Workspaces
+{
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on.
     fn view(&self, agent: Option<&str>);
@@ -254,5 +259,6 @@ pub struct Told {
     pub terminals: Abilities,
     /// What it can do for new projects.
     pub projects: adding::Abilities,
+    pub workspaces: WorkspaceAbilities,
     pub directory: directory::Shown,
 }
