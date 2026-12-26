@@ -95,7 +95,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-pull-request-view/src` | Written in Rust after the panel of a pull request in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-git-actions/tests/original-offers.jsonl` | Which Git actions Paseo's app offered in 250 random repositories, recorded from its source |
 | `clients/paseo-changes/tests/original-changes.jsonl` | What Paseo's client made of 30 random stories of changed files, recorded from its source |
-| `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it and tells what changed in a file |
+| `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it, asks before they open another app and tells what changed in a file |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
 | `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |

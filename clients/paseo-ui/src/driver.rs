@@ -355,6 +355,11 @@ impl Driver {
         self.window.opened_path()
     }
 
+    /// The page or the link to another program that was opened last.
+    pub fn opened_url(&self) -> Option<String> {
+        self.window.opened_url()
+    }
+
     /// For what the other methods can't do.
     pub fn update<R>(&mut self, change: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         let result = self.window.update(change);
