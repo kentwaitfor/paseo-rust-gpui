@@ -1,7 +1,5 @@
 //! Dragging a tab to another place in its row, to another pane or into a pane of its own.
 
-use std::time::Instant;
-
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Bounds, Context, Pixels, Point, SharedString, Subscription, Window, deferred, div,
@@ -11,6 +9,7 @@ use paseo_ui::font::line_height;
 use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, radius};
 use paseo_workspaces::{PaneId, Spot, Subject, Tab, TabDrop, row_speed};
+use web_time::Instant;
 
 use crate::mark::{self, Backdrop};
 use crate::names;

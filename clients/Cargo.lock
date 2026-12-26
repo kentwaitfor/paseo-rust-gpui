@@ -4691,6 +4691,7 @@ dependencies = [
  "paseo-workspaces",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
