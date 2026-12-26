@@ -105,8 +105,10 @@ impl Line {
             if let Lead::Picture(source) = &entry.lead {
                 let key = Key::of(source);
                 let picture = old.remove(&key);
-                let picture = picture
-                    .unwrap_or_else(|| self.album.update(cx, |album, cx| album.ask(source, cx)));
+                let picture = picture.unwrap_or_else(|| {
+                    self.album
+                        .update(cx, |album, cx| album.ask(source, None, cx))
+                });
                 self.pictures.insert(key, picture);
             }
         }
@@ -137,7 +139,7 @@ impl Line {
             let own = self.pictures.get_mut(&Key::of(source));
             let own = own.filter(|own| matches!(own, Picture::Pending));
             let Some(own) = own else { continue };
-            match album.read(cx).get(source) {
+            match album.read(cx).get(source, None) {
                 None | Some(Picture::Pending) => {}
                 Some(there) => {
                     *own = there.clone();

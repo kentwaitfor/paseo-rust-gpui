@@ -65,6 +65,8 @@ mod background_work;
 mod changing;
 #[path = "screens/commands.rs"]
 mod commands;
+#[path = "screens/content_width.rs"]
+mod content_width;
 #[path = "screens/find.rs"]
 mod find;
 #[path = "screens/forks.rs"]
@@ -89,6 +91,8 @@ mod own_commands;
 mod pictures;
 #[path = "screens/profiles.rs"]
 mod profiles;
+#[path = "screens/reading.rs"]
+mod reading;
 #[path = "screens/removing.rs"]
 mod removing;
 #[path = "screens/rewind.rs"]
@@ -147,6 +151,10 @@ struct Asked {
     /// It refuses to archive agents or to make them active again, for this reason.
     keeps_agents: RefCell<Option<&'static str>>,
     has_diverged: Cell<bool>,
+    /// The agent takes its time to go back, until this is taken away.
+    rewinds_later: Rc<RefCell<Option<Waker>>>,
+    /// What is in every file now.
+    revision: RefCell<Option<String>>,
     started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
@@ -176,6 +184,8 @@ impl Default for Asked {
             started: Rc::default(),
             keeps_agents: RefCell::default(),
             has_diverged: Cell::default(),
+            rewinds_later: Rc::default(),
+            revision: RefCell::default(),
         }
     }
 }
@@ -483,15 +493,22 @@ impl Daemon for Asked {
 
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
         let path = file.path;
-        self.note(format!("read {path}"));
+        self.note(match &file.unless {
+            Some(known) => format!("read {path} unless {known}"),
+            None => format!("read {path}"),
+        });
+        let revision = self.revision.borrow().clone();
         let about = AboutFile {
             path,
             kind: FileKind::Image,
             mime: "image/svg+xml".into(),
             size: PICTURE.len() as u64,
             modified_at: String::new(),
-            revision: None,
+            revision,
         };
+        if file.unless.is_some() && file.unless == about.revision {
+            return self.answer(Read::Same(about));
+        }
         let bytes = Arc::from(PICTURE);
         self.answer(Read::File(FileRead { about, bytes }))
     }
@@ -574,7 +591,19 @@ impl Daemon for Asked {
         mode: paseo_protocol::AgentRewindMode,
     ) -> Answer<()> {
         self.note(format!("rewind {agent} to {message} with {mode:?}"));
-        self.answer(())
+        let answer = self.answer(());
+        let waits = self.rewinds_later.clone();
+        Box::pin(async move {
+            poll_fn(|cx| match &mut *waits.borrow_mut() {
+                Some(waker) => {
+                    waker.clone_from(cx.waker());
+                    Poll::Pending
+                }
+                None => Poll::Ready(()),
+            })
+            .await;
+            answer.await
+        })
     }
 
     fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {

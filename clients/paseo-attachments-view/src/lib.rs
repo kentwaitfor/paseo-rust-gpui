@@ -9,5 +9,5 @@ mod list;
 pub mod names;
 mod summary;
 
-pub use album::{Album, Fetch, Fetched};
+pub use album::{Album, Answered, Ask, Fetch, Fetched};
 pub use line::{Line, LineEvent, Room};

@@ -99,7 +99,10 @@ impl Chat {
     }
 
     fn show(&mut self, approvals: Vec<Approval>) {
-        let feed = asks(approvals);
+        self.feed(asks(approvals));
+    }
+
+    fn feed(&mut self, feed: Feed) {
         self.driver
             .update(|_, cx| self.view.update(cx, |view, cx| view.show(feed, cx)));
         self.settle();

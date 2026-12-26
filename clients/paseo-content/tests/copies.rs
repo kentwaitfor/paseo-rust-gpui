@@ -135,3 +135,162 @@ fn a_selection_of_several_messages_is_copied_as_a_browser_does() {
         after code\n\n\nafter code\n\nitem\n\nin item\n\ncode in item\n\nnext\n\nEnd";
     assert_eq!(plain.finish().as_deref(), Some(expected));
 }
+
+const REPLY: &str = r#"# P1 — High-value UI behavior
+
+5. Preferences
+
+   - Switch models.
+   - Cover drafts.
+
+6. Stability
+
+Direct matches:
+
+Formatted **strong prose**, _emphasized prose_, and ~~struck prose~~.
+
+- **[First issue](https://example.com/issues/1)**: exact `apply_patch` failure.
+- [Second issue](https://example.com/issues/2): repeated sandbox setup.
+
+5. Fifth item
+6. Sixth item
+7. Seventh item
+8. Eighth item
+
+Nested list:
+
+3. Outer three
+
+   7. Inner seven
+   8. Inner eight
+   9. Inner nine
+
+A hard break  
+stays hard.
+
+www.example.com stays plain Markdown text.
+
+[docs](https://docs.example.com "Reference") and <https://autolink.example.com>.
+
+[workspace file](file:///tmp/paseo%20notes.md#L4)
+
+`https://example.com/generated` stays code, not a generated link.
+
+```typescript
+const answer = "yes";
+  return answer;
+```
+
+After code.
+
+```bash
+echo trailing
+
+```
+
+````text
+before
+```
+after
+````
+
+| Left | Right | Center |
+| :-- | --: | :-: |
+| Current \| active | ~~obsolete~~ | ready |"#;
+
+/// Copies from where `from` begins to the next end of `to`.
+fn copied(node: &Node, from: &str, to: &str) -> String {
+    let mut said = Vec::new();
+    leaves(node, &mut said);
+    let whole = said.concat();
+    let from = whole.find(from).expect("the start");
+    let to = from + whole[from..].find(to).expect("the end") + to.len();
+    let spot = |place: usize, is_end: bool| {
+        let mut rest = place;
+        for (leaf, text) in said.iter().enumerate() {
+            if rest < text.len() || is_end && rest == text.len() {
+                return Spot { leaf, at: rest };
+            }
+            rest -= text.len();
+        }
+        panic!("it is after the end")
+    };
+    selection(node, spot(from, false)..spot(to, true)).expect("something is selected")
+}
+
+/// These are from a browser test of the original, `assistant-selection-copy.spec.ts`.
+#[test]
+fn parts_of_a_reply_are_copied_as_the_original_wants_it() {
+    let node = shown(REPLY);
+    let whole = REPLY
+        .split_once("6. Stability\n\n")
+        .expect("the start")
+        .1
+        .replace(
+            "www.example.com stays",
+            "[www.example.com](http://www.example.com) stays",
+        )
+        .replace(
+            "<https://autolink.example.com>",
+            "[https://autolink.example.com](https://autolink.example.com)",
+        )
+        .replace("three\n\n   7.", "three\n    7.")
+        .replace("   8. I", "    8. I")
+        .replace("   9. I", "    9. I")
+        .replace("trailing\n\n", "trailing\n");
+    let cases = [
+        ("Direct matches:", "ready", &*whole),
+        (
+            "P1 —",
+            "Cover drafts.",
+            "P1 — High-value UI behavior\n===========================\n\n5. Preferences\n    \
+             - Switch models.\n    - Cover drafts.",
+        ),
+        ("First", "First", "First"),
+        ("docs", "docs", "docs"),
+        ("workspace file", "workspace file", "workspace file"),
+        (
+            "https://autolink.example.com",
+            "https://autolink.example.com",
+            "https://autolink.example.com",
+        ),
+        (
+            "Seventh item",
+            "Eighth item",
+            "Seventh item\n\n8. Eighth item",
+        ),
+        ("Inner eight", "Inner nine", "Inner eight\n\n9. Inner nine"),
+        (
+            "Seventh item",
+            "Nested list:",
+            "Seventh item\n\n8. Eighth item\n\nNested list:",
+        ),
+        ("Current", "Current", "Current"),
+        ("const", "return", "const answer = \"yes\";\n  return"),
+        (
+            "const",
+            "return answer;",
+            "const answer = \"yes\";\n  return answer;",
+        ),
+        (
+            "const",
+            "After code.",
+            "```typescript\nconst answer = \"yes\";\n  return answer;\n```\n\nAfter code.",
+        ),
+        (
+            "not a generated link.",
+            "return",
+            "not a generated link.\n\n```typescript\nconst answer = \"yes\";\n  return\n```",
+        ),
+        (
+            "answer =",
+            "After code.",
+            "```typescript\nanswer = \"yes\";\n  return answer;\n```\n\nAfter code.",
+        ),
+        // A line break at the end would start the line in a terminal.
+        ("const", "\n", "const answer = \"yes\";"),
+    ];
+    for (from, to, expected) in cases {
+        assert_eq!(copied(&node, from, to), expected, "from {from:?} to {to:?}");
+    }
+}

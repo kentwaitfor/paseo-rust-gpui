@@ -184,6 +184,14 @@ impl Screens {
         known.map_or_else(Commands::default, |own| own.shown.clone())
     }
 
+    /// The commands of its provider, without the slash.
+    pub(crate) fn names_of_commands(&self, agent: &str) -> Vec<String> {
+        match self.commands_of(&Whose::Agent(agent.into())) {
+            Commands::Ready(commands) => commands.iter().map(|own| own.name.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Asks for the commands of an agent, if they are not known or may be others by now.
     pub(crate) fn follow_commands(
         &mut self,
@@ -296,6 +304,8 @@ impl Screens {
                 if let Some(known) = known.filter(|own| own.round == round) {
                     known.told(result, now);
                     screens.refresh_shown_box(window, cx);
+                    // They are links in its chat.
+                    screens.show_chats(window, cx);
                 }
             });
         })

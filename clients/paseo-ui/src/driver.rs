@@ -80,6 +80,16 @@ impl Driver {
             .simulate_click(place.center(), Modifiers::default());
     }
 
+    /// Presses the mouse on an element for some time.
+    pub fn hold(&mut self, name: &Name, time: Duration) {
+        self.hover(name);
+        let place = self.find(name).expect("the mouse is on it").center();
+        let (left, none) = (MouseButton::Left, Modifiers::default());
+        self.window.simulate_mouse_down(place, left, none);
+        self.wait(time);
+        self.window.simulate_mouse_up(place, left, none);
+    }
+
     /// Clicks with another button than the left one.
     pub fn click_with(&mut self, button: MouseButton, name: &Name) {
         self.hover(name);
@@ -233,6 +243,7 @@ impl Driver {
         Some(Heard {
             role: text("role")?,
             label: text("label"),
+            description: text("description"),
             value: text("value"),
             is_selected: node["aria"]["selected"] == true,
             is_on: text("toggled").map(|state| state == "True"),
@@ -296,6 +307,7 @@ impl Driver {
 pub struct Heard {
     pub role: String,
     pub label: Option<String>,
+    pub description: Option<String>,
     pub value: Option<String>,
     pub is_selected: bool,
     /// Of what can be on or off.
