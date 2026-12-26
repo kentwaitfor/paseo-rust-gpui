@@ -68,7 +68,7 @@ impl Https {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -78,6 +78,7 @@ mod tests {
 
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::adapters::starting::Start;
 
     /// A server that says `1`, with a new certificate for `127.0.0.1` that `Https` trusts.
     async fn serve() -> (u16, Https) {
@@ -91,7 +92,11 @@ mod tests {
             .args(["-days", "2", "-config", "settings"])
             .args(["-keyout", "key", "-out", "certificate"])
             .current_dir(&folder.0)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .start()
+            .unwrap()
+            .wait_with_output()
             .unwrap();
         assert!(made.status.success(), "{made:?}");
         let own = CertificateDer::from_pem_file(at("certificate")).unwrap();

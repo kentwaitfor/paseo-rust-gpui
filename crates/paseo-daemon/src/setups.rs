@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::future::pending;
 use std::io;
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::adapters::git::{self, UnreadNote};
 use crate::adapters::shell::{self, Heard};
+use crate::adapters::starting;
 use crate::project_configs::ProjectConfigs;
 use crate::terminals::{FIRST_OUTPUT, Failed, Terminals, Wish};
 use crate::updates::{Update, Updates};
@@ -185,10 +186,12 @@ fn port(root: &str) -> Result<NonZeroU64, NoPort> {
 
 /// Listens on every address, as the programs of projects usually do.
 fn listen(port: u16) -> io::Result<TcpListener> {
-    TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)).or_else(|error| match error.kind() {
+    // A program that starts at this moment would keep the port.
+    let bind = |address: IpAddr| starting::alone(|| TcpListener::bind((address, port)));
+    bind(Ipv6Addr::UNSPECIFIED.into()).or_else(|error| match error.kind() {
         io::ErrorKind::AddrInUse => Err(error),
         // Not every computer has these addresses.
-        _ => TcpListener::bind((Ipv4Addr::UNSPECIFIED, port)),
+        _ => bind(Ipv4Addr::UNSPECIFIED.into()),
     })
 }
 

@@ -224,6 +224,7 @@ mod tests {
 
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::adapters::starting::Start;
 
     /// Two programs in one group, as a server that started something.
     fn start() -> (Command, Child, ProcessId) {
@@ -232,7 +233,7 @@ mod tests {
             .args(["-c", "sleep 60 & wait", "serve"])
             .process_group(0)
             .kill_on_drop(true);
-        let child = command.spawn().unwrap();
+        let child = command.start().unwrap();
         let pid = child.id().unwrap().cast_signed().try_into().unwrap();
         (command, child, pid)
     }

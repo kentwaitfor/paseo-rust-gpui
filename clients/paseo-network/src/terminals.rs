@@ -4,7 +4,7 @@ use paseo_client::Failure;
 use paseo_client::terminals::{List, Place, Shown, Terminal};
 use paseo_protocol::{
     CloseItemsRequestMessage, CreateTerminalRequest, KillTerminalRequest, RenameTerminalRequest,
-    TerminalDefaultColors,
+    StartWorkspaceScriptRequest, TerminalDefaultColors,
 };
 use tokio::sync::watch;
 
@@ -94,15 +94,7 @@ impl Client {
     pub async fn close_terminal(&self, id: &str) -> Result<(), Failure> {
         let closed = id.to_owned();
         self.with_terminals(move |terminals, _, _| terminals.close(&closed));
-        let asked = KillTerminalRequest {
-            r#type: Default::default(),
-            terminal_id: id.into(),
-            request_id: String::new(),
-        };
-        let result = self.ask(asked).await.and_then(|answer| {
-            let refused = || refused::<KillTerminalRequest>("Unable to close terminal".into());
-            answer.payload.success.then_some(()).ok_or_else(refused)
-        });
+        let result = self.kill(id, || "Unable to close terminal".into()).await;
         if result.is_err() {
             self.refresh_terminals();
         }
@@ -125,6 +117,46 @@ impl Client {
             request_id: String::new(),
         };
         self.ask(asked).await.map(drop)
+    }
+
+    /// Starts a script of a workspace. Gives the ID of its terminal, if the daemon tells it.
+    pub async fn start_script(
+        &self,
+        workspace: &str,
+        script: &str,
+    ) -> Result<Option<String>, Failure> {
+        let asked = StartWorkspaceScriptRequest {
+            r#type: Default::default(),
+            workspace_id: workspace.into(),
+            script_name: script.into(),
+            request_id: String::new(),
+        };
+        let answer = self.ask(asked).await?.payload.clone();
+        if let Some(error) = answer.error.filter(|error| !error.is_empty()) {
+            return Err(refused::<StartWorkspaceScriptRequest>(error));
+        }
+        self.refresh_terminals();
+        Ok(answer.terminal_id.filter(|id| !id.is_empty()))
+    }
+
+    /// Stops a script by the terminal that it runs in, which stays in the list until the daemon
+    /// says otherwise.
+    pub async fn stop_script(&self, script: &str, terminal: &str) -> Result<(), Failure> {
+        self.kill(terminal, || format!("Failed to stop {script}"))
+            .await
+    }
+
+    async fn kill(&self, id: &str, problem: impl FnOnce() -> String) -> Result<(), Failure> {
+        let asked = KillTerminalRequest {
+            r#type: Default::default(),
+            terminal_id: id.into(),
+            request_id: String::new(),
+        };
+        let answer = self.ask(asked).await?;
+        if answer.payload.success {
+            return Ok(());
+        }
+        Err(refused::<KillTerminalRequest>(problem()))
     }
 
     fn refresh_terminals(&self) {

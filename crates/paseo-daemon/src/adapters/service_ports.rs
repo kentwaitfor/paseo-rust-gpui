@@ -14,6 +14,7 @@ use tokio::net::{TcpListener, TcpStream};
 
 use super::child::ProcessGroup;
 use super::program;
+use crate::adapters::starting::Start;
 
 /// How long a project's own program for ports may take.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -112,7 +113,7 @@ async fn ask(program: &str, place: Place<'_>) -> Result<String, String> {
         .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true)
-        .spawn()
+        .start()
         .map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => format!("spawn {program} ENOENT"),
             io::ErrorKind::PermissionDenied => format!("spawn {program} EACCES"),
