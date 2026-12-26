@@ -333,7 +333,10 @@ impl DirectForm {
 /// The name for a daemon in the question for its password.
 fn host_label(uri: &str) -> Option<String> {
     if is_pairing_link(uri) {
-        return uri.parse().ok().map(|offer: Offer| offer.server_id);
+        return uri
+            .parse()
+            .ok()
+            .map(|offer: Offer| offer.server_id.as_str().to_owned());
     }
     let typed = Typed::read(uri);
     let port = typed.typed_port()?;

@@ -3,7 +3,7 @@
 // The daemon is a program here, so a test sees an agent's secret where its provider gets it: in the first request to the
 // stand-in for Codex. Agents come from a client here, and from an agent in
 // create-agent.e2e.test.ts.
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -163,6 +163,31 @@ describe("tools for agents", () => {
     await client.sendMessage(id, "TOOL mcp__paseo__update_agent " + JSON.stringify({ agentId: id, name: "Named itself" }));
     await client.waitForFinish(id, 20_000);
     expect((await client.fetchAgent(id))?.agent.title).toBe("Named itself");
+  });
+
+  // Not from Paseo.
+  test("an older claude has the daemon's tools, but not the user's own servers", async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), "agent-tools-"));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const older = path.join(root, "older-claude");
+    await writeFile(older, '#!/bin/sh\n[ "$1" = "--version" ] && echo "2.1.300 (Claude Code)" && exit\nexec claude "$@"\n', {
+      mode: 0o755,
+    });
+    const { client, daemon } = await start({ claude: true, providerOverrides: { claude: { command: [older] } } });
+    const { id } = await client.createAgent({
+      provider: "claude",
+      cwd: daemon.workDir,
+      modeId: "bypassPermissions",
+      mcpServers: { docs: { type: "http", url: "http://127.0.0.1:9/mcp" } },
+    });
+    await client.sendMessage(id, "TOOL mcp__paseo__update_agent " + JSON.stringify({ agentId: id, name: "Named itself" }));
+    await client.waitForFinish(id, 20_000);
+    expect((await client.fetchAgent(id))?.agent.title).toBe("Named itself");
+    const { entries } = await client.fetchAgentTimeline(id, { limit: 0 });
+    const notices = entries.map(({ item }) => JSON.stringify(item)).filter((item) => item.includes("Skipped external"));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("'docs'");
+    expect(notices[0]).not.toContain("'paseo'");
   });
 
   test("the real claude can archive itself in the middle of its turn", async () => {

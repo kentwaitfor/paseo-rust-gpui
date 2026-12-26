@@ -20,8 +20,9 @@ const WAITING: usize = 16;
 pub struct Cut {
     /// There was another password before.
     pub had_one: bool,
-    /// The session of the client that set the password, which stays.
-    pub except: String,
+    /// The session of the client that set the password, which stays. `None` if the user changed the
+    /// file.
+    pub except: Option<String>,
 }
 
 /// Why the password stays as it is.
@@ -171,11 +172,19 @@ impl Passwords {
         let before = std::mem::replace(&mut *self.lock_hash(), hash);
         if is_set {
             let had_one = before.is_some();
-            let except = session.into();
+            let except = Some(session.into());
             self.cuts.send_replace(Some(Cut { had_one, except }));
         }
         self.pace().succeeded();
         Ok(true)
+    }
+
+    /// Nobody sets another password until this is dropped.
+    pub async fn hold(&self) -> Held<'_> {
+        Held {
+            passwords: self,
+            _one: self.changing.lock().await,
+        }
     }
 
     fn hash(&self) -> Option<String> {
@@ -194,6 +203,30 @@ impl Passwords {
         self.pace
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+pub struct Held<'a> {
+    passwords: &'a Passwords,
+    _one: tokio::sync::MutexGuard<'a, ()>,
+}
+
+impl Held<'_> {
+    /// Takes over the `hash` from the user's file. Connections have to end if there is one then.
+    /// Returns whether there is one, or `None` if nothing changed.
+    pub fn follow(self, hash: Option<String>) -> Option<bool> {
+        let Self { passwords, .. } = self;
+        if passwords.from_environment || passwords.hash() == hash {
+            return None;
+        }
+        let is_set = hash.is_some();
+        let had_one = std::mem::replace(&mut *passwords.lock_hash(), hash).is_some();
+        if is_set {
+            let except = None;
+            passwords.cuts.send_replace(Some(Cut { had_one, except }));
+        }
+        passwords.pace().succeeded();
+        Some(is_set)
     }
 }
 
@@ -245,7 +278,7 @@ mod tests {
     async fn a_changed_password_counts_at_once_and_is_saved() {
         let folder = TestFolder::new();
         let file = folder.0.join("config.json");
-        let settings = Settings::new(file.clone(), &Value::Null, String::new(), vec![]);
+        let settings = Settings::new(file.clone(), &Value::Null, String::new());
         let saved = || -> Value {
             let text = std::fs::read(&file).unwrap_or_default();
             serde_json::from_slice(&text).unwrap_or_default()
@@ -284,6 +317,32 @@ mod tests {
         assert_eq!(change(None, None, true).await, Ok(true));
         assert!(!passwords.is_set());
         assert_eq!(saved()["daemon"].get("auth"), None);
+    }
+
+    #[tokio::test]
+    async fn a_password_from_the_file_counts_at_once() {
+        let passwords = Passwords::new(Password::None).unwrap();
+        let mut cuts = passwords.cuts();
+        let mut follow = async |text: Option<&str>| {
+            let hash = text.map(|text| bcrypt::hash(text, 4).unwrap());
+            let changed = passwords.hold().await.follow(hash.clone());
+            assert_eq!(passwords.hold().await.follow(hash), None);
+            let cut = cuts.has_changed().unwrap().then(|| {
+                let cut = cuts.borrow_and_update();
+                let cut = cut.as_ref().unwrap();
+                (cut.had_one, cut.except.is_none())
+            });
+            (changed, cut)
+        };
+        assert_eq!(follow(None).await, (None, None));
+        assert_eq!(follow(Some("a")).await, (Some(true), Some((false, true))));
+        assert_eq!(passwords.check("a".into()).await, Ok(()));
+        assert_eq!(follow(Some("b")).await, (Some(true), Some((true, true))));
+        assert!(passwords.check("a".into()).await.is_err());
+        assert_eq!(follow(None).await, (Some(false), None));
+        assert!(!passwords.is_set());
+        let fixed = Passwords::new(Password::Environment("p".into())).unwrap();
+        assert_eq!(fixed.hold().await.follow(None), None);
     }
 
     #[tokio::test]

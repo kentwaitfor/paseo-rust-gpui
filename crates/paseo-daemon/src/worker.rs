@@ -192,8 +192,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         agent_keys,
         settings: Arc::new(config.settings),
         providers: Box::new(make),
-        origins: config.origins,
-        host_names: config.host_names,
         workspaces,
         listen: listen.clone(),
         stopping: stopping.clone(),
@@ -204,7 +202,6 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         relay: Relay::new(config.relay, keys.keys),
         web_app: WebApp {
             folder: config.web_app,
-            proxies: config.proxies,
         },
     });
     connections::schedule_runs::begin(&daemon);

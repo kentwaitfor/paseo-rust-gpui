@@ -45,14 +45,22 @@ use crate::daemon::{Daemon, Told};
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
+use crate::removing::Removals;
 use crate::sending::Sending;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy_id};
 use crate::web::Web;
+use crate::workspace_archives::Archives;
 use crate::{last, names, waiting};
 
 pub(crate) type Clock = Rc<dyn Fn(&App) -> Zoned>;
+
+/// What the daemon works on, by the ids. The list tells it.
+pub(crate) struct Going {
+    archiving: BTreeSet<String>,
+    removing: BTreeSet<String>,
+}
 
 /// It draws what is below the header of the open workspace.
 pub struct Screens {
@@ -109,10 +117,14 @@ pub struct Screens {
     pub(crate) closed: ClosedTabs,
     /// What the button of the last message about archived agents brings back.
     pub(crate) undo: Option<Undo>,
-    attention: Attention,
+    pub(crate) attention: Attention,
     pub(crate) projects: Projects,
+    /// The daemon was asked to pin these, or not to.
+    pub(crate) pinning: BTreeSet<WorkspaceKey>,
+    pub(crate) archives: Archives,
+    pub(crate) removals: Removals,
     pub(crate) window: AnyWindowHandle,
-    list: Entity<ListView>,
+    pub(crate) list: Entity<ListView>,
     header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
@@ -142,7 +154,7 @@ impl Screens {
         let screens = cx.new(|cx| {
             let nothing = nothing();
             let time = clock.clone();
-            let list = cx.new(|_| ListView::new(top, nothing, move |cx| time(cx)));
+            let list = cx.new(|cx| ListView::new(top, nothing, move |cx| time(cx), window, cx));
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
             let switcher = cx.new(SwitcherView::new);
@@ -212,6 +224,9 @@ impl Screens {
                 undo: None,
                 attention: Attention::default(),
                 projects: Projects::default(),
+                pinning: BTreeSet::new(),
+                archives: Archives::default(),
+                removals: Removals::new(),
                 list,
                 header: cx.new(|_| HeaderView::new(switcher.clone())),
                 row,
@@ -302,25 +317,38 @@ impl Screens {
         let agents = &self.told.directory.agents;
         self.activities.follow(agents.iter(), &id);
         let mut arrangement = std::mem::take(&mut self.arrangement);
-        let host = self.told_host(&id);
+        let going = self.going(&id);
+        let host = self.told_host(&id, &going);
         let list = list(&[host], &mut arrangement, self.selected.as_ref());
         self.arrangement = arrangement;
         list
     }
 
+    pub(crate) fn going(&self, host: &HostId) -> Going {
+        let removing = self.removals.iter();
+        let removing = removing.filter(|(home, is_working)| **is_working && home.host == *host);
+        Going {
+            archiving: self.archives.slow(),
+            removing: removing.map(|(home, _)| home.id.clone()).collect(),
+        }
+    }
+
     /// What the list and the page for a new workspace need of the daemon.
-    pub(crate) fn told_host<'a>(&'a self, id: &'a HostId) -> Host<'a> {
+    pub(crate) fn told_host<'a>(&'a self, id: &'a HostId, going: &'a Going) -> Host<'a> {
         let directory = &self.told.directory;
         let has_told = directory.workspaces_progress == Progress::Ready
             || directory.workspaces.iter().next().is_some();
         Host {
             id,
+            archiving: &going.archiving,
+            removing: &going.removing,
             told: has_told.then(|| (&directory.workspaces).into()),
             activities: &self.activities,
             is_connected: self.told.is_connected,
             has_times: self.told.has_times,
             adds_workspaces: self.told.adds_workspaces,
             adds_loose_workspaces: self.told.adds_loose_workspaces,
+            can: self.told.workspaces,
         }
     }
 
@@ -407,7 +435,10 @@ impl Screens {
         let directory = &self.told.directory;
         let is_complete = directory.agents_progress == Progress::Ready;
         for (key, tabs) in &mut self.tabs {
-            if Some(&*key.host.0) == self.told.host.as_deref() {
+            // The tabs of one that the user archives stay as they are, for when it comes back.
+            let is_listed = directory.workspaces.get(&key.id).is_some();
+            let is_kept = self.archives.keeps(key, is_listed);
+            if Some(&*key.host.0) == self.told.host.as_deref() && !is_kept {
                 tabs.follow(directory.agents.iter(), is_complete);
             }
         }
@@ -753,6 +784,11 @@ impl Screens {
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
             ListEvent::AddProject => self.ask_for_project(window, cx),
+            ListEvent::Act(key, action) => self.act_on(key, *action, window, cx),
+            ListEvent::RemoveProject(project, name) => {
+                self.remove_project(project, name, |_, _, _| {}, window, cx);
+            }
+            ListEvent::Rename(key, title) => self.rename(key, title.clone(), cx),
             ListEvent::NewWorkspace(project) => {
                 self.new_workspace_in(project.as_ref(), window, cx);
                 return;
@@ -773,6 +809,7 @@ impl Screens {
     ) {
         match event {
             TabsEvent::Select(tab) => {
+                self.attention.look_back();
                 if let Some(tabs) = self.open_tabs() {
                     tabs.select(tab);
                 }
@@ -792,6 +829,7 @@ impl Screens {
     /// Opens a workspace, and on a phone goes from the list to it.
     pub(crate) fn go_to(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
+        self.attention.look_back();
         self.open_workspace(key, cx);
         // Without the shell there is nothing left to show it in.
         let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
@@ -895,7 +933,16 @@ impl Render for Screens {
             .flex_col()
             .bg(cx.theme().colors.surface0)
             .children(self.page.is_none().then(|| self.row.clone()))
-            .child(div().flex_1().min_h_0().child(self.body(window, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .capture_any_mouse_down(cx.listener(|screens, _, window, _| {
+                        screens.attention.look_back();
+                        screens.clear_attention(window);
+                    }))
+                    .child(self.body(window, cx)),
+            )
             .child(self.lightbox.clone())
     }
 }

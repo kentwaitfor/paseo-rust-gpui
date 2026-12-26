@@ -19,7 +19,7 @@ use super::host_program::{HostProgram, opened, says_any};
 use super::kept::Kept;
 use super::program::Launch;
 use super::response::{self, Response};
-use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, Tool};
+use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, Tool, Watching};
 
 mod checks;
 mod finding;
@@ -27,6 +27,7 @@ mod logins;
 mod offered;
 mod reading;
 mod tickets;
+mod watching;
 mod writing;
 
 use logins::login_for;
@@ -53,6 +54,7 @@ pub struct Gitea {
     lists: Kept<(Address, String), String>,
     /// The newest commits of pull requests, by folder.
     commits: Kept<(String, Of), String>,
+    watched: watching::Watched,
 }
 
 /// Which pull request is meant.
@@ -86,6 +88,7 @@ impl Default for Gitea {
             pauses: Mutex::default(),
             lists: Kept::lasting(SHARED),
             commits: Kept::lasting(NEWEST_COMMIT),
+            watched: Default::default(),
         }
     }
 }
@@ -148,14 +151,14 @@ impl Gitea {
                     let response = Response::read(printed, said);
                     let is_busy = says_any(said, &["too many requests"]);
                     if is_busy || response.status == Some(429) {
-                        return Err(self.pause(host, &response));
+                        return Err(self.leave_alone(host, &response));
                     }
                 }
                 return Err(failure);
             }
         };
         match response.status {
-            Some(429) => return Err(self.pause(host, &response)),
+            Some(429) => return Err(self.leave_alone(host, &response)),
             Some(status) if !(200..300).contains(&status) => {
                 let said = format!("Gitea API returned HTTP {status}");
                 return Err(self.program.refused(&args, &said, ""));
@@ -177,7 +180,7 @@ impl Gitea {
         }
     }
 
-    fn pause(&self, host: &str, response: &Response) -> Failure {
+    fn leave_alone(&self, host: &str, response: &Response) -> Failure {
         let until = response.free_again(Timestamp::now());
         let mut pauses = self.pauses();
         let known = pauses.entry(host.to_owned()).or_insert(until);
@@ -331,6 +334,10 @@ impl CodeHost for Gitea {
         most: Option<i64>,
     ) -> BoxFuture<'a, Result<Vec<Ticket>, Failure>> {
         self.tickets(place, kind, asked, most).boxed()
+    }
+
+    fn watching(&self) -> Option<&dyn Watching> {
+        Some(self)
     }
 
     fn forget(&self, folder: &str) {

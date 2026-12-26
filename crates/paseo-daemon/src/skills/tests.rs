@@ -26,7 +26,7 @@ impl Setting {
         let home = TestFolder::new();
         let file = home.0.join("config.json");
         Self {
-            settings: Arc::new(Settings::new(file, &Value::Null, String::new(), vec![])),
+            settings: Arc::new(Settings::new(file, &Value::Null, String::new())),
             skills: Skills::new(SkillFolders::new(&home.0)),
             home,
         }
