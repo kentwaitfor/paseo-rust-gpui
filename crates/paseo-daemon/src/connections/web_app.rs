@@ -13,7 +13,7 @@ use serde_json::json;
 
 use self::encoding::Encoding;
 use super::{Daemon, guard};
-use crate::config::Proxies;
+use crate::config::Access;
 
 mod encoding;
 
@@ -27,7 +27,6 @@ const WELL_KNOWN: &str = "/.well-known";
 pub struct WebApp {
     /// `None` if the daemon does not serve it.
     pub folder: Option<PathBuf>,
-    pub proxies: Proxies,
 }
 
 /// Whether a request is for the web app. Its files are no secret, so they need no password.
@@ -45,6 +44,7 @@ fn is_under(path: &str, prefix: &str) -> bool {
 pub async fn serve(State(daemon): State<Arc<Daemon>>, request: Request) -> Response {
     answer(
         &daemon.web_app,
+        &daemon.settings.access(),
         &daemon.identity.host_name,
         &request.into_parts().0,
     )
@@ -52,7 +52,7 @@ pub async fn serve(State(daemon): State<Arc<Daemon>>, request: Request) -> Respo
 }
 
 /// `label` is what the app calls this daemon.
-async fn answer(app: &WebApp, label: &str, request: &Parts) -> Response {
+async fn answer(app: &WebApp, access: &Access, label: &str, request: &Parts) -> Response {
     let path = request.uri.path();
     let Some(folder) = &app.folder else {
         return StatusCode::NOT_FOUND.into_response();
@@ -71,7 +71,7 @@ async fn answer(app: &WebApp, label: &str, request: &Parts) -> Response {
     if is_index(&file) {
         let address = request.extensions.get::<ConnectInfo<SocketAddr>>();
         let address = address.map(|address| address.0.ip());
-        let secure = app.proxies.trust(address) && is_secure(&request.headers);
+        let secure = access.proxies.trust(address) && is_secure(&request.headers);
         let hint = hint(&request.headers, secure, label);
         index(&file, &hint, head).await
     } else {

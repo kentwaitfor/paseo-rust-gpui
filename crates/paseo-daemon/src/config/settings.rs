@@ -3,7 +3,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -14,7 +14,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::reload::{self, Files, Reloaded, Variables};
-use super::{ProviderSettings, RESUME, Resolved, file, profiles, providers, saved_settings};
+use super::{
+    Access, LISTEN, Listen, ProviderSettings, RESUME, Resolved, file, profiles, providers,
+    saved_settings, text_at,
+};
 
 /// What clients can change, by the part of `config.json` that it is in. It has the same names
 /// there as in a request.
@@ -68,8 +71,9 @@ pub enum SettingsError {
 #[derive(Debug, Default)]
 pub struct Settings {
     file: PathBuf,
-    /// Web pages that may use this daemon.
-    pub origins: Vec<String>,
+    access: Mutex<Arc<Access>>,
+    /// As the user wrote it before the daemon started.
+    main_address: String,
     chosen: Mutex<Map<String, Value>>,
     /// The daemon was started with a choice about the relay, so that clients cannot change it.
     relay_is_fixed: bool,
@@ -90,7 +94,7 @@ struct Seen {
 
 impl Settings {
     /// `saved` is what the file has now.
-    pub fn new(file: PathBuf, saved: &Value, app: String, origins: Vec<String>) -> Self {
+    pub fn new(file: PathBuf, saved: &Value, app: String) -> Self {
         let mut chosen = json!({
             PROVIDERS: {},
             METADATA: { "providers": [] },
@@ -133,7 +137,8 @@ impl Settings {
         }
         Self {
             file,
-            origins,
+            access: Mutex::default(),
+            main_address: String::new(),
             chosen: Mutex::new(object(chosen)),
             relay_is_fixed: false,
             changing: tokio::sync::Mutex::default(),
@@ -148,6 +153,18 @@ impl Settings {
     /// `variables` are those that the daemon was started with.
     pub fn with_variables(mut self, variables: Variables) -> Self {
         self.variables = variables;
+        self
+    }
+
+    pub fn with_address(mut self, main: String) -> Self {
+        self.main_address = main;
+        self
+    }
+
+    /// Who may reach the daemon, and the same as clients see it.
+    pub fn with_access(mut self, (access, shown): (Access, Map<String, Value>)) -> Self {
+        self.access = Mutex::new(Arc::new(access));
+        self.lock().extend(shown);
         self
     }
 
@@ -196,6 +213,16 @@ impl Settings {
         self.lock()
             .get("relay")
             .is_some_and(|relay| relay["enabled"] == true)
+    }
+
+    /// The hash of the password that the file had when the daemon last read or changed it.
+    pub fn saved_password(&self) -> Option<String> {
+        text_at(&self.seen().known, "/daemon/auth/password")
+    }
+
+    /// Who may reach the daemon now.
+    pub fn access(&self) -> Arc<Access> {
+        Arc::clone(&self.lock_access())
     }
 
     /// What the user chose, in the form of the protocol, also where the daemon does not do it yet.
@@ -313,11 +340,7 @@ impl Settings {
     pub async fn save_password(&self, hash: Option<String>) -> Result<(), SettingsError> {
         let _one = self.changing.lock().await;
         let change = move |file| with_password(file, hash.clone());
-        self.save(change.clone()).await?;
-        // The new one counts already.
-        let mut seen = self.seen();
-        seen.at_start = change(seen.at_start.take());
-        Ok(())
+        Ok(self.save(change).await?)
     }
 
     /// Changes the file as it is now, because the user may have edited it.
@@ -346,6 +369,8 @@ impl Settings {
         let now = saved.await.map_err(anyhow::Error::from)??;
         let variable = |name: &str| self.variables.get(name);
         let next = Resolved::read(self.file.clone(), &now, variable)?;
+        let Listen { main, more } = next.listen;
+        let access = next.settings.access();
         let next = next.settings.chosen();
         serde_json::from_value::<MutableDaemonConfig>(reload::resolved(&next))
             .context("config.json has a wrong setting")?;
@@ -357,8 +382,14 @@ impl Settings {
             now: &now,
         };
         let mut chosen = self.lock();
-        let reloaded = reload::compare(&files, &chosen, &next, &self.variables);
+        let mut reloaded = reload::compare(&files, &chosen, &next, &self.variables);
+        if main != self.main_address {
+            reloaded.need_restart.push(LISTEN.into());
+            reloaded.need_restart.sort();
+        }
+        reloaded.more = more;
         *chosen = next;
+        *self.lock_access() = access;
         seen.known = now;
         Ok(reloaded)
     }
@@ -379,6 +410,10 @@ impl Settings {
 
     fn seen(&self) -> MutexGuard<'_, Seen> {
         self.seen.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn lock_access(&self) -> MutexGuard<'_, Arc<Access>> {
+        self.access.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn lock(&self) -> MutexGuard<'_, Map<String, Value>> {
@@ -554,7 +589,7 @@ mod tests {
             let file = folder.0.join("config.json");
             std::fs::write(&file, saved.to_string()).unwrap();
             Self {
-                settings: Settings::new(file, saved, String::new(), vec![]),
+                settings: Settings::new(file, saved, String::new()),
                 _folder: folder,
             }
         }
@@ -673,7 +708,7 @@ mod tests {
     #[test]
     fn only_the_file_changes_how_long_a_provider_may_take() {
         let limit = |saved: Value| {
-            let settings = Settings::new(PathBuf::new(), &saved, String::new(), vec![]);
+            let settings = Settings::new(PathBuf::new(), &saved, String::new());
             settings.catalog_limit()
         };
         let saved = |limit: i64| json!({ "agents": { LIMIT: limit } });

@@ -39,7 +39,7 @@ packages/app/e2e/browser/background-agents.spec.ts	1	4	as is
 packages/app/e2e/browser/background-reconnect.spec.ts	1	4	as is	
 packages/app/e2e/browser/bottom-sheet-reopen.spec.ts	2	4	as is	
 packages/app/e2e/browser/branch-switcher.spec.ts	3	4	as is	
-packages/app/e2e/browser/builtin-plugin-settings.spec.ts	3	7	as is	Built-in plugin. Its screen waits for decision 6
+packages/app/e2e/browser/builtin-plugin-settings.spec.ts	7	7	as is	Built-in plugin. Its screen waits for decision 6
 packages/app/e2e/browser/changes-first-edit.spec.ts	3	4	as is	
 packages/app/e2e/browser/changes-pane.spec.ts	3	4	as is	
 packages/app/e2e/browser/changes-shortcut-placement.spec.ts	3	4	as is	
@@ -723,7 +723,7 @@ packages/server/src/server/plugins/agent-configuration.e2e.test.ts	7	-	rewrite	T
 packages/server/src/server/plugins/agent-tools.e2e.test.ts	7	-	rewrite	Third-party plugins
 packages/server/src/server/plugins/closed-provider-session.e2e.test.ts	7	-	rewrite	Third-party plugins
 packages/server/src/server/plugins/connection-demand.e2e.test.ts	7	-	rewrite	Third-party plugins
-packages/server/src/server/plugins/internal-seam.e2e.test.ts	3	-	adapter	Built-in plugins only. Without the Claude and Codex meters
+packages/server/src/server/plugins/internal-seam.e2e.test.ts	7	-	adapter	Built-in plugins only. Without the Claude and Codex meters
 packages/server/src/server/plugins/lifecycle-archive-before.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/plugins/lifecycle-archive.e2e.test.ts	7	-	rewrite	Third-party plugins
 packages/server/src/server/plugins/lifecycle.e2e.test.ts	7	-	rewrite	Third-party plugins

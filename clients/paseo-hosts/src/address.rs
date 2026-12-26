@@ -46,6 +46,10 @@ impl Endpoint {
         &self.host
     }
 
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+
     /// Every address of this machine itself becomes `localhost`.
     pub(crate) fn with_loopback_named(self) -> Self {
         let names: &[&str] = if self.is_ipv6 {

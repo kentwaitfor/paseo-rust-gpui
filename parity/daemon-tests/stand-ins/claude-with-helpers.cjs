@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A stand-in for Claude Code. With "spawn subagents" it starts two helpers, and only one of them
 // comes to an end. With "wake up" that one starts again. The helper of "Start background work" ends
-// after the reply.
+// after the reply. The command of "wait in the background" cannot be stopped: the program ends instead, with the code
+// or the signal in ENDS_WITH, or it refuses.
 if (process.argv.includes("--version")) {
   console.log("2.1.300 (Claude Code)");
   process.exit(0);
@@ -44,16 +45,32 @@ const answers = {
   "Any findings?"() {
     says([{ type: "text", text: "Two migrations are unsafe." }], null);
   },
+  "wait in the background"() {
+    const [task, id, description] = ["task-4", "shell", "Wait"];
+    const input = { command: "sleep 100", description, run_in_background: true };
+    says([{ type: "tool_use", id, name: "Bash", input }], null);
+    system("task_started", { task_id: task, tool_use_id: id, task_type: "local_bash", description });
+    system("background_tasks_changed", { tasks: [{ task_id: task, task_type: "local_bash", description }] });
+  },
   "wake up"() {
     starts("task-1", "child-finished", "Researcher");
   },
 };
 
+function stopTask(request) {
+  const how = process.env.ENDS_WITH;
+  if (how.startsWith("SIG")) return process.kill(process.pid, how);
+  if (how !== "") process.exit(Number(how));
+  out({ type: "control_response", response: { subtype: "error", request_id: request, error: "No such task" } });
+}
+
 require("node:readline")
   .createInterface({ input: process.stdin })
   .on("line", async (line) => {
     const message = JSON.parse(line);
-    if (message.type === "control_request") {
+    if (message.type === "control_request" && message.request.subtype === "stop_task") {
+      stopTask(message.request_id);
+    } else if (message.type === "control_request") {
       const response = { commands: [], models: [], account: {} };
       const answer = { subtype: "success", request_id: message.request_id, response };
       out({ type: "control_response", response: answer });

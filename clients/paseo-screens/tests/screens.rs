@@ -71,6 +71,8 @@ mod find;
 mod forks;
 #[path = "screens/issues.rs"]
 mod issues;
+#[path = "screens/kept_pictures.rs"]
+mod kept_pictures;
 #[path = "screens/large_box.rs"]
 mod large_box;
 #[path = "screens/new_agent_box.rs"]
@@ -91,18 +93,24 @@ mod profiles;
 mod removing;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/senders.rs"]
+mod senders;
 #[path = "screens/sending.rs"]
 mod sending;
 #[path = "screens/settings.rs"]
 mod settings;
 #[path = "screens/subagents.rs"]
 mod subagents;
+#[path = "screens/syncing.rs"]
+mod syncing;
 #[path = "screens/tasks.rs"]
 mod tasks;
 #[path = "screens/web.rs"]
 mod web;
 #[path = "screens/workspace_archives.rs"]
 mod workspace_archives;
+#[path = "screens/writing.rs"]
+mod writing;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -664,12 +672,23 @@ impl App {
         Self::open_again(size, &Rc::new(Memory::default()))
     }
 
+    /// The mouse leaves the list, and the card beside a row goes.
+    fn look_away(&mut self) {
+        self.driver.move_mouse(point(px(900.), px(5.)));
+        self.driver.wait(paseo_ui::side_card::GRACE);
+        self.driver.wait(paseo_ui::side_card::FADE);
+    }
+
     /// With what the app kept when it ran before.
     fn open_again(size: Size<Pixels>, kept: &Rc<Memory>) -> Self {
         let device = Device {
             storage: kept.clone(),
             ..Device::forgetful()
         };
+        Self::open_on(device, size)
+    }
+
+    fn open_on(device: Device, size: Size<Pixels>) -> Self {
         let asked = Rc::new(Asked::default());
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());
@@ -1447,6 +1466,9 @@ fn what_was_written_is_kept_for_the_next_start() {
 #[test]
 fn escape_stops_the_agent_from_anywhere() {
     let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    // The mouse is still on the row, and Escape is for the card beside it first.
+    app.driver.press("escape");
+    assert!(app.asked.take().is_empty());
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
     app.driver.click(&shell::SIDEBAR_USAGE);

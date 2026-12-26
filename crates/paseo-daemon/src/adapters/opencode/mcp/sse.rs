@@ -65,7 +65,7 @@ impl Listening {
                     Heard::Nothing => {}
                 }
             }
-            replies.close();
+            replies.close(&Refusal::Ended);
         });
         Ok(Self {
             api,
@@ -83,7 +83,9 @@ pub fn refused((code, message): (i64, String)) -> Refusal {
 pub fn problem(refusal: Refusal) -> Problem {
     match refusal {
         Refusal::Refused { code, message } => Problem::Refused { code, message },
-        Refusal::Ended => Problem::Broken("MCP error -32000: Connection closed".into()),
+        Refusal::Ended | Refusal::Lost(_) => {
+            Problem::Broken("MCP error -32000: Connection closed".into())
+        }
         Refusal::TimedOut => Problem::TimedOut,
     }
 }
@@ -126,7 +128,7 @@ impl Way for Listening {
     fn close(&self) -> BoxFuture<'_, ()> {
         Box::pin(async {
             self.listening.abort();
-            self.replies.close();
+            self.replies.close(&Refusal::Ended);
         })
     }
 }

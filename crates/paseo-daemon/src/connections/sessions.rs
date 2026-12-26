@@ -176,12 +176,12 @@ impl Sessions {
         lock(&self.0.all).clone()
     }
 
-    /// Takes everybody off the list who came over a network, except the client with this session.
+    /// Takes everybody off the list who came over a network, except the client with the session `except`.
     /// Returns how many there were.
-    pub fn cut_off(&self, except: &str) -> usize {
+    pub fn cut_off(&self, except: Option<&str>) -> usize {
         let mut all = lock(&self.0.all);
         let before = all.len();
-        all.retain(|session| session.is_local() || session.id == except);
+        all.retain(|session| session.is_local() || Some(&*session.id) == except);
         let gone = before - all.len();
         drop(all);
         self.tell();
@@ -295,7 +295,7 @@ mod tests {
         let setter = join("a", Peer::Network);
         let other = join("b", Peer::Network);
         drop(join("c", Peer::Network));
-        assert_eq!(sessions.cut_off(&setter.id), 2);
+        assert_eq!(sessions.cut_off(Some(&setter.id)), 2);
         assert_eq!(sessions.all().len(), 2);
         // It is a new client when it comes back.
         assert_ne!(join("b", Peer::Network).id, other.id);

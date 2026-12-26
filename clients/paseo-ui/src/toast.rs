@@ -11,6 +11,8 @@
 //! list in the sidebar has to say has a place of its own at the end of that list, with
 //! [`show_in_sidebar`].
 
+mod notice;
+
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,13 +27,18 @@ use crate::color::Color;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
+use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::shortcut::Shortcut;
 use crate::system_view::covers;
 use crate::theme::{ActiveTheme, Theme, radius};
 
+pub use notice::Notice;
+
 pub const TOAST: Name = Name::new("app-toast");
 pub const MESSAGE: Name = Name::new("app-toast-message");
+/// Not in Paseo, where it has none.
+pub const SPINNER: Name = Name::new("app-toast-spinner");
 
 /// Below the last row of the list in the sidebar.
 pub const ROOM: Name = Name::new("sidebar-toast-clearance");
@@ -119,6 +126,7 @@ pub struct Toast {
     kind: Kind,
     /// It was copied, which has an icon of its own color.
     is_copied: bool,
+    is_busy: bool,
     buttons: Vec<Button>,
     stays: Option<Duration>,
     name: Name,
@@ -157,11 +165,20 @@ impl Toast {
         }
     }
 
+    /// Tells that something takes a while.
+    pub fn busy(text: impl Into<SharedString>) -> Self {
+        Self {
+            is_busy: true,
+            ..Self::new(text)
+        }
+    }
+
     fn of(kind: Kind, text: impl Into<SharedString>) -> Self {
         Self {
             text: text.into(),
             kind,
             is_copied: false,
+            is_busy: false,
             buttons: Vec::new(),
             stays: Some(STAYS),
             name: TOAST,
@@ -594,6 +611,9 @@ impl Toasts {
                 card.occlude().on_hover(cx.listener(|toasts, is_on, _, cx| {
                     toasts.hover(*is_on, cx);
                 }))
+            })
+            .when(toast.is_busy, |card| {
+                card.child(spinner_of(SPINNER, ICON, theme.colors.foreground))
             })
             .children(toast.icon(theme).map(|(icon, color)| {
                 let icon = icon.draw(ICON, sizing).text_color(color);

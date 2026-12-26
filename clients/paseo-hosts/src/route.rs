@@ -11,6 +11,7 @@ pub enum Route {
     Loopback,
     Tailscale,
     Direct,
+    Relay,
     /// To the daemon on this machine, past every network.
     Socket,
 }
@@ -21,6 +22,7 @@ impl Route {
         let endpoint = match connection {
             Connection::Tcp(direct) => &direct.endpoint,
             Connection::Socket(_) => return Self::Socket,
+            Connection::Relay(_) => return Self::Relay,
         };
         if is_local && is_loopback(endpoint) {
             Self::Loopback
@@ -37,6 +39,7 @@ impl Route {
             Self::Loopback => "Localhost",
             Self::Tailscale => "Tailscale",
             Self::Direct => "Direct",
+            Self::Relay => "Relay",
             Self::Socket => "Local socket",
         }
     }
@@ -45,7 +48,7 @@ impl Route {
     pub fn in_short(self, connection: &Connection) -> String {
         match self {
             Self::Loopback | Self::Socket => "Local".into(),
-            Self::Tailscale | Self::Direct => {
+            Self::Tailscale | Self::Direct | Self::Relay => {
                 format!("{} · {}", self.title(), place(connection))
             }
         }
@@ -56,6 +59,7 @@ impl Route {
 pub fn place(connection: &Connection) -> String {
     match connection {
         Connection::Tcp(direct) => address(&direct.endpoint),
+        Connection::Relay(relayed) => address(&relayed.endpoint),
         // The folders before the last one are the same for every socket of a person.
         Connection::Socket(path) => {
             let path = path.as_str();

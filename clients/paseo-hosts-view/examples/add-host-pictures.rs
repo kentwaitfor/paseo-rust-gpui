@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{Context, Window, px, size};
-use paseo_hosts::{NoLink, Refusal};
-use paseo_hosts_view::{AddHost, Connecting, PairLink, Ways, names};
+use paseo_hosts::{About, Endpoint, NoLink, Question, Refusal, ServerId};
+use paseo_hosts_view::{AddHost, Connecting, PairLink, Trust, Ways, names};
 use paseo_ui::driver::picture;
 use paseo_ui::shell::Shell;
 use paseo_ui::theme::{Preference, ThemeName};
@@ -17,6 +17,17 @@ Unable to connect. Check the host/port and that the daemon is reachable.
 Details: Transport closed (code 0)";
 
 type Open = fn(&mut Shell, &mut Window, &mut Context<Shell>);
+
+fn ask(about: About, shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    let question = Question {
+        server_id: ServerId::new("srv_a").expect("an id"),
+        fingerprint: "AAAA BBBB … CCCC DDDD".into(),
+        relay: Endpoint::read("relay.example:443").expect("an address"),
+        about,
+    };
+    let trust = cx.new(|_| Trust(question));
+    shell.open_sheet(names::TRUST, trust, window, cx);
+}
 
 fn main() {
     let folder: PathBuf = std::env::args().nth(1).expect("a folder").into();
@@ -60,6 +71,14 @@ fn main() {
                 window.defer(cx, move |window, cx| {
                     form.update(cx, |form, cx| form.refuse(refusal, window, cx));
                 });
+            });
+            take("trust-new", |shell, window, cx| {
+                ask(About::NewHost, shell, window, cx)
+            });
+            take("trust-other-key", |shell, window, cx| {
+                let (label, fingerprint) = ("Box".into(), "CCCC DDDD … EEEE FFFF".into());
+                let about = About::KeyChanged { label, fingerprint };
+                ask(about, shell, window, cx);
             });
             take("ways", |shell, window, cx| {
                 let ways = cx.new(|_| Ways);

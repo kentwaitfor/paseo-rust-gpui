@@ -593,7 +593,7 @@ fn unknown(session: &str) -> ProviderError {
 fn refused(refusal: Refusal) -> ProviderError {
     ProviderError(match refusal {
         Refusal::Refused { message, .. } => message,
-        Refusal::Ended => "ACP connection closed".into(),
+        Refusal::Ended | Refusal::Lost(_) => "ACP connection closed".into(),
         Refusal::TimedOut => "Antigravity did not answer in time".into(),
     })
 }

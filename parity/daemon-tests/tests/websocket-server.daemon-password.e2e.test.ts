@@ -1,8 +1,9 @@
 // From Paseo 0.22.4, packages/server/src/server/websocket-server.daemon-password.test.ts. Changed are the setup and how
 // the file is read. The network tunnels and the agents' tools are left out, because later phases build them. So are the
-// tests that reload the settings or reach into Paseo's own code.
-import { readFileSync } from "node:fs";
+// tests that reach into Paseo's own code.
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { hashSync } from "bcryptjs";
 import { afterEach, describe, expect, test } from "vitest";
 import { WebSocket } from "ws";
 import { DaemonClient } from "../support/daemon-client.ts";
@@ -255,6 +256,44 @@ describe("live daemon password management and session eviction", () => {
     await clientA.close();
     await localClient.close();
   }, 30_000);
+
+  test("applies disk daemon.auth.password edits live on daemon.config.reload and evicts remote sessions", async () => {
+    const testDaemon = await start({});
+    const wsUrl = testDaemon.url;
+
+    const localClient = new DaemonClient({
+      url: wsUrl,
+      clientId: "local-cli",
+      socketPath: testDaemon.ownerEndpoint,
+      reconnect: { enabled: false },
+    });
+    await localClient.connect();
+    const localEvents = localClient.observeEvents(["status.server_info"]);
+    await localEvents.ready;
+
+    const remoteWs = await openRawWs(wsUrl);
+    await rawHello(remoteWs, {
+      type: "hello",
+      clientId: "remote-before-reload",
+      clientType: "browser",
+      protocolVersion: 1,
+    });
+    const remoteClose = waitForClose(remoteWs);
+
+    const file = path.join(testDaemon.paseoHome, "config.json");
+    const persisted = JSON.parse(readFileSync(file, "utf8"));
+    const auth = { password: hashSync("reloaded-secret-123", 12) };
+    writeFileSync(file, JSON.stringify({ ...persisted, daemon: { ...persisted.daemon, auth } }));
+
+    const reloadResult = await localClient.reloadDaemonConfig();
+    expect(reloadResult.appliedPaths).toContain("daemon.auth.password");
+    expect(reloadResult.restartRequiredPaths).not.toContain("daemon.auth.password");
+
+    expect(await remoteClose).toEqual({ code: 4401, reason: "Password required" });
+    await waitForCondition(() => localClient.getLastServerInfoMessage()?.passwordConfigured === true);
+
+    await localClient.close();
+  }, 20_000);
 
   test("reports passwordManagedByEnv=true and rejects mutations with managed_by_env when PASEO_PASSWORD is set", async () => {
     const testDaemon = await start({ env: { PASEO_PASSWORD: "env-controlled-123" } });

@@ -16,7 +16,7 @@ use super::server_info::status;
 use super::{Daemon, Relay};
 use crate::adapters::git;
 use crate::agent_tools::Switches;
-use crate::config::Settings;
+use crate::config::{LISTEN, PASSWORD, Settings};
 use crate::updates::Update;
 
 /// There are no meters of what the user's plans have left. The makers of the providers document
@@ -41,7 +41,6 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
         "pluginsEnabled": false,
         "plugins": {},
         "skills": {},
-        "cors": { "allowedOrigins": settings.origins },
     });
     shown.extend(fixed.as_object().cloned().unwrap_or_default());
     // Older clients read a profile's options from another field.
@@ -100,8 +99,22 @@ pub async fn reload(
     daemon: &Arc<Daemon>,
     request: DaemonConfigReloadRequest,
 ) -> Result<SessionOutboundMessage, String> {
+    // The file must not get another password between the reading and the change.
+    let password = daemon.passwords.hold().await;
     let reloaded = daemon.settings.reload().await;
-    let reloaded = reloaded.map_err(|error| error.to_string())?;
+    let mut reloaded = reloaded.map_err(|error| error.to_string())?;
+    let more = std::mem::take(&mut reloaded.more);
+    if daemon.more_addresses.follow(daemon, more).await {
+        reloaded.applied.push(LISTEN.into());
+    }
+    if let Some(is_set) = password.follow(daemon.settings.saved_password()) {
+        if is_set {
+            daemon.sessions.cut_off(None);
+        }
+        daemon.updates.publish(Update::Password);
+        reloaded.applied.push(PASSWORD.into());
+    }
+    reloaded.applied.sort();
     if reloaded.is_different {
         git::limit(daemon.settings.git());
         let followed = follow(daemon).await;
@@ -159,12 +172,7 @@ mod tests {
     #[test]
     fn clients_see_the_switches_that_the_daemon_follows() {
         let seen = |daemon: Value| {
-            let settings = Settings::new(
-                "".into(),
-                &json!({ "daemon": daemon }),
-                String::new(),
-                vec![],
-            );
+            let settings = Settings::new("".into(), &json!({ "daemon": daemon }), String::new());
             let seen = serde_json::to_value(shown(&settings).unwrap()).unwrap();
             let paths = [
                 "/tools/enabled",
@@ -200,11 +208,9 @@ mod tests {
             },
             "agents": { "providers": providers, "resumeOnStartup": true },
         });
-        let origins = vec!["https://a.example".into()];
-        let settings = Settings::new("".into(), &saved, "https://app.example".into(), origins);
+        let settings = Settings::new("".into(), &saved, "https://app.example".into());
         let seen = serde_json::to_value(shown(&settings).unwrap()).unwrap();
         assert_eq!(seen["providers"], providers);
-        assert_eq!(seen["cors"]["allowedOrigins"], json!(["https://a.example"]));
         assert_eq!(seen["app"]["baseUrl"], "https://app.example");
         assert_eq!(seen["usage"]["enabled"], false);
         assert_eq!(seen["autoArchiveAfterMerge"], false);

@@ -3870,6 +3870,7 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
 ]
@@ -3893,6 +3894,20 @@ dependencies = [
  "bitflags",
  "block2 0.6.2",
  "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-web-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2e5aaab980c433cf470df9d7af96a7b46a9d892d521a2cbbb2f8a4c16751e7f"
+dependencies = [
+ "bitflags",
+ "block2 0.6.2",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
  "objc2-foundation 0.3.2",
 ]
 
@@ -4034,6 +4049,8 @@ name = "paseo-app"
 version = "0.22.4-alpha.1"
 dependencies = [
  "ashpd 0.13.13",
+ "futures-util",
+ "getrandom 0.4.4",
  "gpui",
  "gpui_platform",
  "gpui_platform_ios",
@@ -4051,6 +4068,7 @@ dependencies = [
  "paseo-hosts-view",
  "paseo-network",
  "paseo-protocol",
+ "paseo-relay",
  "paseo-screens",
  "paseo-settings",
  "paseo-settings-view",
@@ -4061,6 +4079,7 @@ dependencies = [
  "paseo-workspaces",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "uuid",
  "web-sys",
 ]
@@ -4272,6 +4291,7 @@ version = "0.22.4-alpha.1"
 name = "paseo-hosts"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "base64",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
@@ -4292,10 +4312,19 @@ dependencies = [
 name = "paseo-html-preview"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "block2 0.6.2",
  "gpui",
  "gpui_platform",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "objc2-quartz-core 0.3.2",
+ "objc2-ui-kit",
+ "objc2-web-kit",
  "paseo-content",
  "paseo-ui",
+ "raw-window-handle",
  "serde_json",
  "wasm-bindgen",
  "web-sys",

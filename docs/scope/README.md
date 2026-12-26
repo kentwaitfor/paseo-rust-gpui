@@ -31,8 +31,8 @@ In the two phase columns, `out` means the port leaves it out, and `-` means the 
 | --- | --- | --- |
 | 1. First agent | 107 | 33 |
 | 2. Providers | 62 | 43 |
-| 3. Daily use | 224 | 8 |
-| 7. Breadth | 83 | 14 |
+| 3. Daily use | 222 | 8 |
+| 7. Breadth | 85 | 14 |
 
 Some files have single tests which need more than the phase of the file builds.
 [`later-tests.tsv`](later-tests.tsv) moves these tests to the phase that builds what they need. A test that passes
@@ -41,10 +41,10 @@ earlier is taken off that list. The other tests of those files still decide the 
 OpenCode 1 is left out for now, by the maintainer's decision of 25 December 2026. The port runs OpenCode 2 only, so tests
 that Paseo runs with both versions count with OpenCode 2.
 
-| From | To Phase 3 | To Phase 7 |
-| --- | --- | --- |
-| Phase 1 | 1 | 28 |
-| Phase 2 | | 23 |
+| From | To Phase 7 |
+| --- | --- |
+| Phase 1 | 28 |
+| Phase 2 | 23 |
 
 Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
 serves Paseo's web app every day.
@@ -83,7 +83,9 @@ other providers wait until Phase 7, and the Claude and Codex usage meters are le
 reuse sign-in tokens.
 
 The in-app browser of the desktop app was in Phase 7 at first. The maintainer moved it to Phase 4. Schedules were in
-Phase 7 too. The maintainer moved the daemon's part to Phase 3, and their screens stay in Phase 7.
+Phase 7 too. The maintainer moved the daemon's part to Phase 3, and their screens stay in Phase 7. The Node host for
+Paseo's built-in plugins was in Phase 3 at first. The maintainer moved it to Phase 7, because Phases 1 to 3 work
+without it.
 
 The plan did not mention these at first. The maintainer chose Phase 7 for all of them:
 

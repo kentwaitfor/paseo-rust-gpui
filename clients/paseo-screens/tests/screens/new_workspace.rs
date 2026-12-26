@@ -104,6 +104,11 @@ fn told() -> Told {
         adds_loose_workspaces: true,
         lists_worktrees: true,
         chooses_actions: true,
+        projects: paseo_workspaces::adding::Abilities {
+            adds: true,
+            creates_folders: true,
+            ..Default::default()
+        },
         directory: directory(agents()),
         ..Told::default()
     }
@@ -123,21 +128,21 @@ impl App {
         self.asked.page.questions.take()
     }
 
-    fn pick(&mut self, field: &Name, choice: &Name) {
+    pub(crate) fn pick(&mut self, field: &Name, choice: &Name) {
         self.driver.click(field);
         self.driver.wait(Duration::from_millis(300));
         self.driver.click(choice);
         self.driver.wait(Duration::from_millis(300));
     }
 
-    fn pick_first_model(&mut self) {
+    pub(crate) fn pick_first_model(&mut self) {
         self.driver.click(&composer::MODEL);
         self.driver.click(&composer::model("mock", "small"));
         self.driver.wait(Duration::from_millis(16));
     }
 
     /// What the daemon has to make a workspace from.
-    fn source(&self) -> Value {
+    pub(crate) fn source(&self) -> Value {
         let order = self.asked.page.order.borrow();
         json!(order.new.as_ref().expect("an order").source)
     }
@@ -163,7 +168,7 @@ impl App {
             .update(|_, cx| cx.defer(move |cx| ready(from(made), cx)));
     }
 
-    fn finish_order(&mut self, result: Result<Option<String>, Failure>) {
+    pub(crate) fn finish_order(&mut self, result: Result<Option<String>, Failure>) {
         let mut order = self.asked.page.order.borrow_mut();
         order.result = Some(result);
         let waker = order.waker.take();

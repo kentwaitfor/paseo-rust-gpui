@@ -58,7 +58,10 @@ const workspaces = [
   workspace("alpha", "Pinned with a pull request", { pinnedAt: ago(9), status: "attention", ...change(12, "open", "success"), ...service("healthy") }),
   workspace("alpha", "Pinned", { pinnedAt: ago(10), status: "running" }),
   workspace("alpha", "Asks something", { status: "needs_input" }),
-  workspace("alpha", "Failed", { status: "failed", ...change(7, "closed", "failure", "success") }),
+  workspace("alpha", "Failed", {
+    status: "failed", ...change(7, "closed", "failure", "success"), branch: "failing", worktreeSlug: "tree",
+    diffStat: { additions: 1234, deletions: 5 },
+  }),
   workspace("alpha", "Failed in a folder", { status: "failed", workspaceKind: "directory", ...service("unhealthy") }),
   workspace("alpha", "Works on something with a name that is much too long for the sidebar", {
     status: "running", ...change(1234, "open", "success", "pending", "pending", "pending"),
@@ -66,7 +69,9 @@ const workspaces = [
   workspace("alpha", "Waits", { status: "waiting", waitingOn: 2, heartbeatCount: 1 }),
   workspace("alpha", "Ready", { status: "attention", ...change(3, "merged") }),
   workspace("alpha", "Leaves", { archivingAt: ago(0) }),
-  ...Array.from({ length: 9 }, (_, index) => workspace("beta", `Workspace ${index + 1}`)),
+  workspace("beta", "Workspace 1"),
+  workspace("beta", "Workspace 2", { branch: "second", diffStat: { additions: 0, deletions: 12 } }),
+  ...Array.from({ length: 7 }, (_, index) => workspace("beta", `Workspace ${index + 3}`)),
   workspace(null, "Without a project", { heartbeatCount: 3 }),
 ];
 
@@ -74,7 +79,7 @@ const WIDE = { width: 1200, height: 1500 };
 const PHONE = { width: 390, height: 1800 };
 /** The app names a project after its daemon, too. */
 const inList = (id) => JSON.stringify(["srv_parity", id]);
-/** `press` names what is clicked first. The last one that names a workspace opens it. */
+/** `press` names what is clicked first. The last one that names a workspace opens it. `hover` is where the mouse is then. */
 const looks = [
   { name: "projects", size: WIDE },
   { name: "projects-phone", size: PHONE },
@@ -86,6 +91,9 @@ const looks = [
   { name: "states-phone", size: PHONE, grouping: "status", press: ["sidebar-status-group-needs_input"] },
   { name: "flat", size: WIDE, grouping: "none" },
   { name: "flat-phone", size: PHONE, grouping: "none" },
+  { name: "card", size: WIDE, hover: "sidebar-workspace-row-srv_parity:w4" },
+  { name: "card-of-little", size: WIDE, hover: "sidebar-workspace-row-srv_parity:w5" },
+  { name: "card-at-the-end", size: { width: 1200, height: 460 }, press: ["sidebar-pinned-section-header"], hover: "sidebar-workspace-row-srv_parity:w11" },
   { name: "nothing", size: WIDE, isEmpty: true },
   { name: "nothing-phone", size: PHONE, isEmpty: true },
 ];
@@ -121,7 +129,7 @@ try {
   await rm(home, { recursive: true, force: true });
 }
 
-async function measure({ name, size, press = [], grouping = "project", isEmpty = false }) {
+async function measure({ name, size, press = [], grouping = "project", isEmpty = false, hover }) {
   const { host } = new URL(daemon.url);
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2, colorScheme: "dark" });
   const page = await context.newPage();
@@ -140,20 +148,34 @@ async function measure({ name, size, press = [], grouping = "project", isEmpty =
   await page.getByTestId("sidebar-workspaces-section-header").waitFor();
   await page.getByTestId(isEmpty ? "sidebar-project-empty-state" : "sidebar-pinned-section").waitFor();
   for (const id of press) await page.getByTestId(id).click();
-  await page.mouse.move(size.width - 1, size.height - 1);
+  // Playwright's own way to hover would scroll the list.
+  const row = hover && (await page.getByTestId(hover).boundingBox());
+  if (row) await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
+  else await page.mouse.move(size.width - 1, size.height - 1);
   await page.waitForTimeout(1000);
   if (values.pictures) await page.screenshot({ path: path.join(values.pictures, `${name}.png`) });
   const places = await page.evaluate(() => {
     const list = document.querySelector('[data-testid$="-list-scroll"]');
-    const all = [...list.querySelectorAll("[data-testid]")].map((element) => {
+    const place = (name, element) => {
       const { x, y, width, height } = element.getBoundingClientRect();
-      return [element.dataset.testid, [x, y, width, height]];
-    });
+      return [name, [x, y, width, height]];
+    };
+    const all = [...list.querySelectorAll("[data-testid]")].map((element) => place(element.dataset.testid, element));
+    const card = document.querySelector('[data-testid="workspace-hover-card"]');
+    if (card) {
+      const named = [card, ...card.querySelectorAll("[data-testid]")];
+      all.push(...named.map((element) => place(element.dataset.testid, element)));
+      // They have no names there.
+      for (const link of card.querySelectorAll('[role="link"]')) {
+        const isOfChecks = link.textContent.includes("Checks");
+        all.push(place(`hover-card-workspace-${isOfChecks ? "checks" : "change"}`, link));
+      }
+    }
     const isAlone = ([name]) => all.filter(([other]) => other === name).length === 1;
     return Object.fromEntries(all.filter(isAlone));
   });
   await context.close();
-  return { name, size: [size.width, size.height], press, grouping, isEmpty, places };
+  return { name, size: [size.width, size.height], press, hover, grouping, isEmpty, places };
 }
 
 function madeUp(text) {

@@ -2,6 +2,7 @@
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -10,6 +11,7 @@ use paseo_core::names::by_language;
 use rustix::fs::OFlags;
 
 pub mod edit;
+mod removing;
 
 /// Bytes that a client gets at a time.
 pub const PIECE: usize = 256 * 1024;
@@ -39,7 +41,53 @@ pub enum FolderError {
 pub fn said(error: &io::Error, call: &str, path: &Path) -> String {
     match known(error) {
         Some(reason) => format!("{reason}, {call} '{}'", path.display()),
+        None if path.as_os_str().as_bytes().contains(&0) => {
+            let path = quoted(&path.to_string_lossy());
+            format!(
+                "The argument 'path' must be a string, Uint8Array, or URL without null bytes. \
+                 Received {path}"
+            )
+        }
         None => error.to_string(),
+    }
+}
+
+/// A text as Node.js shows it in an error, cut where it cuts it.
+fn quoted(text: &str) -> String {
+    const LONGEST: usize = 128;
+    let has = |mark| text.contains(mark);
+    let mark = match () {
+        () if !has('\'') => '\'',
+        () if !has('"') => '"',
+        () if !has('`') && !text.contains("${") => '`',
+        () => '\'',
+    };
+    let mut shown = String::from(mark);
+    for letter in text.chars() {
+        match letter {
+            '\u{8}' => shown.push_str("\\b"),
+            '\t' => shown.push_str("\\t"),
+            '\n' => shown.push_str("\\n"),
+            '\u{c}' => shown.push_str("\\f"),
+            '\r' => shown.push_str("\\r"),
+            '\\' => shown.push_str("\\\\"),
+            '\'' if mark == '\'' => shown.push_str("\\'"),
+            letter if letter.is_control() => {
+                shown.push_str(&format!("\\x{:02X}", u32::from(letter)));
+            }
+            letter => shown.push(letter),
+        }
+    }
+    shown.push(mark);
+    // JavaScript counts some letters twice.
+    let mut length = 0;
+    let end = shown.char_indices().find(|(_, letter)| {
+        length += letter.len_utf16();
+        length > LONGEST
+    });
+    match end {
+        Some((end, _)) => format!("{}...", &shown[..end]),
+        None => shown,
     }
 }
 
@@ -342,6 +390,22 @@ mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
     use std::os::unix::fs::symlink;
+
+    // Measured with Node.js 24.
+    #[test]
+    fn a_text_is_quoted_as_node_does_it() {
+        for (text, shown) in [
+            ("a\0b", r"'a\x00b'"),
+            ("a'b", r#""a'b""#),
+            ("a'\"b", r#"`a'"b`"#),
+            ("a'\"`b", r#"'a\'"`b'"#),
+            ("\\\n\t\u{8}\u{b}\u{7f}\u{80}é", r"'\\\n\t\b\x0B\x7F\x80é'"),
+        ] {
+            assert_eq!(quoted(text), shown);
+        }
+        let long = quoted(&format!("{}{}", "😀".repeat(60), "a".repeat(100)));
+        assert_eq!(long, format!("'{}{}...", "😀".repeat(60), "a".repeat(7)));
+    }
 
     #[test]
     fn a_link_leads_nowhere_outside_the_folder() {

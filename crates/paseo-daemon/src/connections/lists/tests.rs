@@ -15,7 +15,8 @@ use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
 use crate::catalogs::{Catalogs, Known, Providers};
 use crate::code_hosts::CodeHosts;
-use crate::config::{HostNames, Password, Proxies, RelayPlace, Settings};
+use crate::config::{Password, RelayPlace, Settings};
+use crate::connections::MoreAddresses;
 use crate::connections::outbox::{Inbox, Outgoing};
 use crate::connections::provider_requests::{self, Form, Old};
 use crate::connections::sessions::Session;
@@ -79,9 +80,8 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         },
         passwords: Passwords::new(Password::None).unwrap(),
         agent_keys: Arc::default(),
-        origins: Vec::new(),
-        host_names: HostNames::All,
         settings: Settings::default(),
+        more_addresses: MoreAddresses::default(),
         providers: Box::new(|_| Ok(Known::new(Providers::new()))),
         workspaces: workspaces.unwrap(),
         agents,
@@ -119,10 +119,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
             crate::config::RelaySettings::read(&Value::Null, |_| None).unwrap(),
             paseo_relay::DaemonKeys::read(&format!("{}=", "A".repeat(43))).unwrap(),
         ),
-        web_app: WebApp {
-            folder: None,
-            proxies: Proxies::All,
-        },
+        web_app: WebApp { folder: None },
     }
 }
 
