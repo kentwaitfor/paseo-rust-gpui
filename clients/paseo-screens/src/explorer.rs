@@ -200,14 +200,6 @@ impl ExplorerPane {
         self.show_row(cx);
     }
 
-    pub(crate) fn show_changes(&mut self, cx: &mut Context<Self>) {
-        self.go_to(ExplorerView::Changes, cx);
-    }
-
-    pub(crate) fn show_request(&mut self, cx: &mut Context<Self>) {
-        self.go_to(ExplorerView::PullRequest, cx);
-    }
-
     /// Nothing of a workspace is followed that is not open.
     pub(crate) fn rest(&mut self, cx: &App) {
         self.keep(cx);

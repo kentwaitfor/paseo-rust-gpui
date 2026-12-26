@@ -402,9 +402,7 @@ impl Screens {
                 true
             }
             Do::Git(_) => self.git(cx).is_some(),
-            Do::OpenPanel(panel, Opens::Usual) => {
-                view_of(*panel).is_some() && self.explorer().is_some()
-            }
+            Do::OpenPanel(_, Opens::Usual) => self.explorer().is_some(),
             Do::Tab(TabDo::CopyPath | TabDo::RevealInFiles) => {
                 matches!(self.shown_tab(), Some(Subject::File(_)))
             }
@@ -492,9 +490,7 @@ impl Screens {
                 }
             }
             Do::OpenPanel(panel, Opens::Usual) => {
-                if let Some(view) = view_of(*panel) {
-                    self.open_view(view, window, cx);
-                }
+                self.open_view(view_of(*panel), window, cx);
             }
             Do::Tab(what) => self.do_with_tab(*what, window, cx),
             // They are not listed.
@@ -604,12 +600,11 @@ impl Screens {
     }
 }
 
-/// Of those that open in the explorer.
-const fn view_of(panel: Panel) -> Option<ExplorerView> {
+/// Where it is in the explorer.
+const fn view_of(panel: Panel) -> ExplorerView {
     match panel {
-        Panel::Changes => Some(ExplorerView::Changes),
-        Panel::Files => Some(ExplorerView::Files),
-        // It is still to come.
-        Panel::ChangeRequest => None,
+        Panel::Changes => ExplorerView::Changes,
+        Panel::Files => ExplorerView::Files,
+        Panel::ChangeRequest => ExplorerView::PullRequest,
     }
 }

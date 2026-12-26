@@ -105,7 +105,11 @@ impl Screens {
                 let size = Viewport::new(size.width.into(), size.height.into());
                 screens.update(cx, |screens, cx| {
                     if size.is_compact() || cfg!(target_os = "ios") {
-                        screens.open_beside(|pane, _, cx| pane.show_changes(cx), window, cx);
+                        screens.open_beside(
+                            |pane, _, cx| pane.go_to(ExplorerView::Changes, cx),
+                            window,
+                            cx,
+                        );
                         return;
                     }
                     if let Some(tabs) = screens.open_tabs() {
@@ -148,7 +152,7 @@ impl Screens {
             (Wanted::LeaveReview, _) => self.leave_review(key, from, cx),
             (Wanted::Feedback(feedback), _) => self.send_feedback(feedback, cx),
             (Wanted::Request, _) => {
-                self.open_beside_soon(|pane, _, cx| pane.show_request(cx), cx);
+                self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::PullRequest, cx), cx);
             }
             (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
             // As in Paseo, on a phone the explorer still covers it.

@@ -120,6 +120,19 @@ fn the_changes_lead_to_the_pull_request() {
     assert!(app.is_there(&request::PANEL));
 }
 
+#[test]
+fn the_command_center_opens_the_pull_request() {
+    let mut app = sees_changes(&Rc::default());
+    app.show_checkout(merge_request(7, "success"));
+    crate::center::with(&mut app.driver, "k");
+    app.driver.type_text("open pull");
+    app.settle();
+    let open = crate::center::entry("workspace:tab:open:pull-request");
+    app.driver.click(&open);
+    app.driver.wait(Duration::from_secs(1));
+    assert!(app.is_there(&request::PANEL));
+}
+
 /// Of GitHub, with a check that failed.
 fn with_check() -> FromCheckout {
     let url = "https://example.com/a/b/pull/7";
