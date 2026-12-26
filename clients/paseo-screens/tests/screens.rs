@@ -63,6 +63,8 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/app_links.rs"]
+mod app_links;
 #[path = "screens/archived.rs"]
 mod archived;
 #[path = "screens/archiving.rs"]
@@ -224,6 +226,8 @@ struct Asked {
     started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
+    /// The workspace of an agent that is in no list.
+    works_in: RefCell<Option<String>>,
 }
 
 impl Default for Asked {
@@ -257,6 +261,7 @@ impl Default for Asked {
             has_diverged: Cell::default(),
             rewinds_later: Rc::default(),
             revision: RefCell::default(),
+            works_in: RefCell::default(),
         }
     }
 }
@@ -593,6 +598,11 @@ impl Daemon for Asked {
     fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>> {
         self.note(format!("find {ending} in {folder}"));
         self.answer(self.files.find(ending))
+    }
+
+    fn find_agent(&self, agent: &AgentId) -> Answer<Option<String>> {
+        self.note(format!("find agent {agent}"));
+        self.answer(self.works_in.borrow().clone())
     }
 
     fn list_folder(&self, workspace: &str, path: &str) -> Answer<Folder> {

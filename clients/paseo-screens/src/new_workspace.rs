@@ -297,10 +297,11 @@ impl Screens {
 
     /// Whoever has no workspace open makes one, also while no daemon can be reached.
     pub(crate) fn needs_page(&self) -> bool {
-        self.selected.is_none() && self.page.is_none() && self.hosts.ids().next().is_some()
+        let is_nowhere = self.selected.is_none() && self.page.is_none() && self.looking.is_none();
+        is_nowhere && self.hosts.ids().next().is_some()
     }
 
-    fn open_page(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_page(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         self.uncover_page(window, cx);
         let is_same = |page: &Page| !page.origin.is_fork && page.start == start;
         if self.page.as_ref().is_some_and(is_same) {
@@ -313,7 +314,7 @@ impl Screens {
         self.show_new_page(origin, None, start, window, cx);
     }
 
-    fn uncover_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn uncover_page(&self, window: &mut Window, cx: &mut Context<Self>) {
         // Without the shell there is nothing left to show it in.
         let _ = self.shell.update(cx, |shell, cx| {
             shell.uncover(cx);
@@ -350,6 +351,7 @@ impl Screens {
             _heard: cx.subscribe_in(&fields, window, Self::hear_fields),
             fields,
         });
+        self.looking = None;
         self.selected = None;
         self.show_in_shell(None, cx);
         self.show(window, cx);

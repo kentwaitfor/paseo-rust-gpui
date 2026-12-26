@@ -36,6 +36,7 @@ mod last;
 mod launching;
 mod links;
 mod live_choices;
+mod looking;
 mod making_panes;
 mod managing;
 pub mod names;
