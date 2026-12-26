@@ -282,10 +282,10 @@ packages/app/e2e/browser/terminal-tab-title-loading.spec.ts	3	4	as is
 packages/app/e2e/browser/tool-call-overview-sheet.spec.ts	1	4	as is	
 packages/app/e2e/browser/tool-call-shimmer.spec.ts	1	4	as is	
 packages/app/e2e/browser/turn-collapse.spec.ts	1	4	as is	
-packages/app/e2e/browser/usage-modal.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-off.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-settings.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-sidebar-item.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-modal.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-off.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-settings.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-sidebar-item.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
 packages/app/e2e/browser/user-message-preview.spec.ts	1	4	as is	
 packages/app/e2e/browser/viewed-agent-timelines.spec.ts	1	4	as is	
 packages/app/e2e/browser/voice-settings.spec.ts	7	7	as is	Voice
@@ -736,7 +736,7 @@ packages/server/src/server/plugins/plugin-subscriptions.perf.e2e.test.ts	7	-	ada
 packages/server/src/server/plugins/required.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/plugins/settings.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/plugins/tunnel-provider.e2e.test.ts	7	-	adapter	Tunnel plugins
-packages/server/src/server/plugins/usage-sources.e2e.test.ts	3	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
+packages/server/src/server/plugins/usage-sources.e2e.test.ts	7	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
 packages/server/src/server/plugins/worktree-manager.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/provider-switching.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/relay-transport.latency.e2e.test.ts	3	-	rewrite	
