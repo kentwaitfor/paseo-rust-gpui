@@ -6,6 +6,8 @@ use axum::Json;
 use axum::extract::State;
 use paseo_protocol::{
     DaemonFrame, DaemonGetStatusResponse, DaemonGetStatusResponsePayload,
+    DaemonGetStatusResponsePayloadExtraListenersItem as Item,
+    DaemonGetStatusResponsePayloadExtraListenersItemState as ItemState,
     DaemonGetStatusResponsePayloadProvidersItem,
     DaemonGetStatusResponsePayloadTerminalCleanupUnconfirmedItem, PingMessage, PongMessage,
     PongMessagePayload, SessionOutboundMessage, StatusMessage, StatusMessagePayload,
@@ -17,6 +19,7 @@ use crate::installations::Presence;
 use crate::terminal_worker::{ReapError, unconfirmed};
 
 use super::Daemon;
+use super::more_addresses::State as Known;
 use super::sessions::Session;
 
 /// The version of Paseo whose behavior this daemon copies. Clients decide by it what to offer.
@@ -168,12 +171,13 @@ pub async fn http_status(State(daemon): State<Arc<Daemon>>) -> Json<Value> {
 }
 
 /// What `paseo daemon status` shows.
-/// `providers` are those that it tells of.
+/// `providers` are those that it tells of, and `more` the addresses besides the main one.
 /// It fails if nobody can say whether all terminals that had to end are gone.
 pub fn details(
     daemon: &Daemon,
     request_id: String,
     providers: Vec<Presence>,
+    more: Vec<(String, Known)>,
 ) -> Result<DaemonGetStatusResponse, ReapError> {
     let left = unconfirmed(&daemon.home)?.into_iter().map(|one| {
         DaemonGetStatusResponsePayloadTerminalCleanupUnconfirmedItem {
@@ -192,6 +196,13 @@ pub fn details(
             error: Some(error),
         }
     });
+    let more = more.into_iter().map(|(address, state)| Item {
+        address,
+        state: match state {
+            Known::Listening => ItemState::Listening,
+            Known::Trying | Known::Waiting => ItemState::Waiting,
+        },
+    });
     Ok(DaemonGetStatusResponse {
         r#type: Default::default(),
         payload: DaemonGetStatusResponsePayload {
@@ -203,7 +214,7 @@ pub fn details(
             started_at: Some(Some(daemon.identity.started_at.clone())),
             listen: Some(daemon.listen.clone()),
             tailscale: None,
-            extra_listeners: None,
+            extra_listeners: Some(more.collect()),
             relay: Some(Some(daemon.relay.status())),
             providers: providers.collect(),
             terminal_cleanup_unconfirmed: Some(left.collect()),

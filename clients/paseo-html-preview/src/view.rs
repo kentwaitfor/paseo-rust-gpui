@@ -3,9 +3,8 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Role, Window, div};
+use gpui::{App, Context, Role, Window, div};
 use paseo_ui::names::{Name, Named};
-use paseo_ui::system_view::system_view;
 use paseo_ui::theme::ActiveTheme;
 
 use crate::document::Document;
@@ -24,8 +23,10 @@ pub struct HtmlPreview {
 
 impl HtmlPreview {
     /// `None` if this system can't show pages. [`HtmlSource`](crate::HtmlSource) is for that.
-    pub fn new(html: &str) -> Option<Self> {
-        Some(Self::on(page::of_this_system()?, html))
+    ///
+    /// It can only be in this window.
+    pub fn new(html: &str, window: &mut Window, cx: &mut App) -> Option<Self> {
+        Some(Self::on(page::of_this_system(window, cx)?, html))
     }
 
     /// With another page than that of the system, for tests.
@@ -64,7 +65,7 @@ impl Render for HtmlPreview {
                 .size_full()
                 // Where the page itself can't be, such as below a menu.
                 .bg(gpui::white())
-                .child(system_view(PREVIEW, self.page.clone())),
+                .child(self.page.clone().element()),
             true => div()
                 .size_full()
                 .flex()

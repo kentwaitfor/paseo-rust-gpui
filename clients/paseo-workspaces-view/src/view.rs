@@ -13,6 +13,7 @@ use paseo_client::chat::Time;
 use paseo_ui::button::{Place, icon_button};
 use paseo_ui::control::{Press, Tooltip};
 use paseo_ui::floating::Side;
+use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Menu, MenuEvent};
@@ -27,6 +28,7 @@ use paseo_workspaces::{
 };
 
 use crate::ago::{ago, until};
+use crate::card::Cards;
 use crate::empty::{ADD_PROJECT, CLEAR_FILTERS, IMPORT_SESSION, Offer, loading};
 use crate::group;
 use crate::menu::{self, Kebab, ProjectAction};
@@ -76,18 +78,20 @@ pub struct ListView {
     opened: Option<GroupKey>,
     /// The row that the mouse is over.
     hovered: Option<WorkspaceKey>,
+    pub(crate) cards: Cards,
     menu: Entity<Menu<Action>>,
     /// For a message over the end of the list.
     room: AnyView,
     /// Whose menu it is, or was last.
     about: Option<About>,
     /// The rows with a field in place of their title.
-    fields: BTreeMap<WorkspaceKey, (Entity<TitleField>, Subscription)>,
+    pub(crate) fields: BTreeMap<WorkspaceKey, (Entity<TitleField>, Subscription)>,
     _menu: Subscription,
     project_menu: Entity<Menu<ProjectAction>>,
     /// Whose menu that is, or was last.
     project: Option<ProjectKey>,
     _project_menu: Subscription,
+    _resized: Subscription,
 }
 
 struct About {
@@ -135,6 +139,8 @@ impl ListView {
             menu,
             room: toast::room_in_sidebar(cx),
             hovered: None,
+            cards: Cards::default(),
+            _resized: cx.observe_window_bounds(window, |view, _, cx| view.leave_card(cx)),
             about: None,
             fields: BTreeMap::new(),
             top,
@@ -329,7 +335,7 @@ impl ListView {
     }
 
     /// Whether the open menu is that of this row, and at the mouse.
-    fn open_menu_of(&self, key: &WorkspaceKey, cx: &App) -> Option<bool> {
+    pub(crate) fn open_menu_of(&self, key: &WorkspaceKey, cx: &App) -> Option<bool> {
         let about = self.about.as_ref().filter(|about| about.key == *key)?;
         self.menu.read(cx).is_open().then_some(about.is_at_mouse)
     }
@@ -339,9 +345,10 @@ impl ListView {
         self.workspace(key).is_some_and(|own| !own.is_archiving)
     }
 
-    fn hover(&mut self, key: &WorkspaceKey, is_on: bool, cx: &mut Context<Self>) {
+    fn hover(&mut self, key: &WorkspaceKey, is_on: bool, window: &Window, cx: &mut Context<Self>) {
         if is_on {
             self.hovered = Some(key.clone());
+            self.open_card(key, window, cx);
         } else if self.hovered.as_ref() == Some(key) {
             self.hovered = None;
         } else {
@@ -350,7 +357,7 @@ impl ListView {
         cx.notify();
     }
 
-    fn on_press(event: ListEvent, cx: &Context<Self>) -> Press {
+    pub(crate) fn on_press(event: ListEvent, cx: &Context<Self>) -> Press {
         let view = cx.weak_entity();
         Box::new(move |_, _, cx| {
             // It is there, because somebody pressed something in it.
@@ -386,7 +393,7 @@ impl ListView {
             open_change: Self::on_press(ListEvent::OpenPage(page.unwrap_or_default()), cx),
             hover: Box::new(cx.listener({
                 let key = own.key.clone();
-                move |view, is_on: &bool, _, cx| view.hover(&key, *is_on, cx)
+                move |view, is_on: &bool, window, cx| view.hover(&key, *is_on, window, cx)
             })),
             right: Box::new(cx.listener({
                 let key = own.key.clone();
@@ -401,11 +408,12 @@ impl ListView {
             })),
         };
         let is_selected = self.selected.as_ref() == Some(&own.key);
-        let extras = self.extras(own, look.sizes, cx);
+        let extras = self.extras(own, look, cx);
         row::row(row, is_selected, presses, extras, look.sizes, &look.now, cx).into_any_element()
     }
 
-    fn extras(&self, own: &Workspace, sizes: Sizes, cx: &Context<Self>) -> Extras {
+    fn extras(&self, own: &Workspace, look: &Look, cx: &Context<Self>) -> Extras {
+        let sizes = look.sizes;
         let key = &own.key;
         let field = self.fields.get(key).map(|(field, _)| field.clone());
         let is_open = self.open_menu_of(key, cx);
@@ -434,6 +442,7 @@ impl ListView {
             kebab,
             is_hovered,
             has_open_menu: is_open == Some(false) && !sizes.shows_all,
+            cards: self.cards_of(own, look, cx),
             field,
         }
     }
@@ -616,8 +625,10 @@ impl ListView {
 }
 
 /// What is the same for all of the list while it is drawn.
-struct Look {
-    sizes: Sizes,
+pub(crate) struct Look {
+    pub(crate) line: Pixels,
+    pub(crate) title_line: Pixels,
+    pub(crate) sizes: Sizes,
     now: Zoned,
 }
 
@@ -672,6 +683,8 @@ fn display_button(cx: &App) -> AnyElement {
 impl Render for ListView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let look = Look {
+            line: line_height(cx.theme().font_sizes.sm, window),
+            title_line: line_height(cx.theme().font_sizes.base, window),
             sizes: Sizes::new(window, cx),
             now: (self.clock)(cx),
         };
@@ -694,6 +707,7 @@ impl Render for ListView {
                 menu.update(cx, |menu, cx| menu.close(window, cx));
             });
         }
+        self.check_card(&look, cx);
         let mut parts = self.parts(&look, cx);
         if let Some(at) = parts.opened {
             self.opened = None;
@@ -730,6 +744,7 @@ impl Render for ListView {
                     .px(LIST_PADDING)
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+                    .on_scroll(cx.listener(|view, _, _, cx| view.leave_card(cx)))
                     .children(parts.parts),
             )
             .when(!look.sizes.is_touch(), |list| list.child(scrim))

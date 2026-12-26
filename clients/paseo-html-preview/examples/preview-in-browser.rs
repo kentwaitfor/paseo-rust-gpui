@@ -59,7 +59,8 @@ mod page {
                 cx,
             );
             cx.open_window(WindowOptions::default(), |window, cx| {
-                let preview = cx.new(|_| HtmlPreview::new("").expect("a browser has pages"));
+                let preview =
+                    cx.new(|cx| HtmlPreview::new("", window, cx).expect("a browser has pages"));
                 let menu = cx.new(|cx| {
                     let mut menu = Menu::new(Name::new("menu"), Opens::Below, cx);
                     let item = |name| Entry::from(Item::new(Name::new(name), name, ()));

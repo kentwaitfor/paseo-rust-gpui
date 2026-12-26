@@ -197,6 +197,9 @@ pub enum Refusal {
     Refused { code: i64, message: String },
     #[error("the program ended")]
     Ended,
+    /// It ended while somebody waited. This says how.
+    #[error("{0}")]
+    Lost(String),
     #[error("no answer in time")]
     TimedOut,
 }
@@ -240,10 +243,13 @@ impl Replies {
         !lock(&self.0).senders.is_empty()
     }
 
-    pub fn close(&self) {
+    /// `why` is for those who wait now. Whoever comes later hears [`Refusal::Ended`].
+    pub fn close(&self, why: &Refusal) {
         let mut waiting = lock(&self.0);
         waiting.closed = true;
-        waiting.senders.clear();
+        for (_, sender) in waiting.senders.drain() {
+            drop(sender.send(Err(why.clone())));
+        }
     }
 }
 
@@ -312,7 +318,7 @@ mod tests {
         replies.deliver(id, Ok(1.into()));
         assert_eq!(reply.wait(Duration::from_secs(1)).await, Ok(1.into()));
         let (_, open) = replies.expect().unwrap();
-        replies.close();
+        replies.close(&Refusal::Ended);
         let ended = open.wait(Duration::from_secs(1)).await;
         assert_eq!(ended, Err(Refusal::Ended));
         assert!(replies.expect().is_err());

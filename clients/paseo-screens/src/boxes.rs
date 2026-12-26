@@ -6,7 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
+use gpui::{
+    App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, WeakEntity, Window, canvas, div, px,
+};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
 use paseo_chat_view::{Provider, Sides, reported};
@@ -49,6 +51,8 @@ pub(crate) struct Boxes {
     /// By the agents. What is written stays while the user is elsewhere.
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
+    /// The pictures of the drafts whose bytes are kept, by ID.
+    pictures: BTreeSet<String>,
     /// The commands that they offer.
     pub(crate) commands: BTreeMap<Whose, Known>,
     /// The repository of the agent whose chat is to see.
@@ -64,13 +68,20 @@ pub(crate) struct Boxes {
     sides: Sides,
     /// The header has gone for the box that is to see.
     hides_header: bool,
+    /// The sidebar lies over it.
+    covered: Option<WeakEntity<MessageBox>>,
 }
 
 impl Boxes {
     pub(crate) fn new(storage: &dyn Storage) -> Self {
+        let drafts = storage.read(Drafts::NAME);
+        let drafts = Drafts::read(drafts.as_deref(), |id| storage.read_bytes(id));
+        // Some may be left from the last time.
+        storage.keep_bytes(&drafts.pictures().map(|(id, _)| id).collect());
         Self {
             all: BTreeMap::new(),
-            drafts: Drafts::read(storage.read(Drafts::NAME).as_deref()),
+            pictures: drafts.pictures().map(|(id, _)| id.into()).collect(),
+            drafts,
             commands: BTreeMap::new(),
             repository: None,
             _save: None,
@@ -79,7 +90,28 @@ impl Boxes {
             greeted: None,
             sides: Sides::PLAIN,
             hides_header: false,
+            covered: None,
         }
+    }
+
+    /// A picture is there before a message names it, and goes after the last one.
+    fn save(&mut self, storage: &dyn Storage) {
+        let now: BTreeMap<_, _> = self.drafts.pictures().collect();
+        for (id, bytes) in &now {
+            if !self.pictures.contains(*id) {
+                storage.write_bytes(id, bytes);
+            }
+        }
+        storage.write(Drafts::NAME, &self.drafts.write());
+        let now: BTreeSet<_> = now.into_keys().collect();
+        if self.pictures.iter().any(|id| !now.contains(&**id)) {
+            storage.keep_bytes(&now);
+        }
+        self.pictures = now.into_iter().map(Into::into).collect();
+    }
+
+    pub(crate) fn sides(&self) -> Sides {
+        self.sides
     }
 
     pub(crate) fn of(&self, agent: &str) -> Option<&Entity<MessageBox>> {
@@ -360,6 +392,20 @@ impl Screens {
             Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
         };
         own.cloned()
+    }
+
+    /// What the box offers would lie over the sidebar of a phone.
+    pub(crate) fn cover_box(&mut self, is_covered: bool, cx: &mut Context<Self>) {
+        if is_covered == self.boxes.covered.is_some() {
+            return;
+        }
+        let shown = self.shown_box().filter(|_| is_covered);
+        if let Some(own) = &shown {
+            own.update(cx, |own, cx| own.set_covered(true, cx));
+        }
+        let before = std::mem::replace(&mut self.boxes.covered, shown.map(|own| own.downgrade()));
+        // It may be gone by then.
+        let _ = before.map(|own| own.update(cx, |own, cx| own.set_covered(false, cx)));
     }
 
     /// The keys that work wherever the caret is, unless something there needs them.
@@ -730,7 +776,8 @@ impl Screens {
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {
-                storage(cx).write(Drafts::NAME, &screens.boxes.drafts.write());
+                let storage = storage(cx);
+                screens.boxes.save(&*storage);
             });
         }));
     }

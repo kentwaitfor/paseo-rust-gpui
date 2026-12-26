@@ -1,13 +1,17 @@
 //! One `codex app-server` process. It speaks JSON-RPC over stdin and stdout, one message a line
 //! and without the usual `jsonrpc` field.
 
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::adapters::child::Refusal;
-use crate::adapters::program::{self, Language, Launch, Line, Program};
+use super::prompts;
+use crate::adapters::child::{Refusal, lock};
+use crate::adapters::program::{self, End, How, Language, Launch, Line, Program};
 use crate::providers::ProviderError;
 
 /// As long as Paseo waits. A new conversation starts its tool servers first, which can take long.
@@ -16,6 +20,10 @@ const ANSWER_LIMIT: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 pub const TURN_LIMIT: Duration = Duration::from_secs(90);
 /// How long the server has to save and end by itself.
 const END_LIMIT: Duration = Duration::from_secs(3);
+/// How long the server may take to begin, and how long others may be before it.
+const START_LIMIT: Duration = Duration::from_secs(30);
+const QUEUE_LIMIT: Duration = Duration::from_secs(60);
+const ATTEMPTS: usize = 3;
 const METHOD_NOT_FOUND: i32 = -32601;
 
 /// What the server says by itself.
@@ -45,18 +53,44 @@ pub fn installed<T>(started: std::io::Result<T>) -> Result<Option<T>, ProviderEr
 
 impl Server {
     /// Starts the server and introduces the port to it.
+    ///
+    /// Servers with the same home folder begin one after the other, because each one opens the same
+    /// database first. If that fails all the same, it is tried again.
     pub async fn start(
         launch: &Launch,
         arguments: &[String],
     ) -> Result<Option<(Self, mpsc::UnboundedReceiver<Incoming>)>, ProviderError> {
+        let lane = lane(prompts::folder(launch).unwrap_or_default());
+        let turn = tokio::time::timeout(QUEUE_LIMIT, lane.lock()).await;
+        let _turn =
+            turn.map_err(|_| ProviderError("Timed out waiting to start Codex app-server".into()))?;
+        let mut attempt = 1;
+        loop {
+            match Self::start_once(launch, arguments).await {
+                Err(Refusal::Lost(why)) if attempt < ATTEMPTS && is_busy(&why) => {
+                    tracing::warn!(why, attempt, "Codex cannot open its database yet");
+                    attempt += 1;
+                }
+                started => return Ok(started?),
+            }
+        }
+    }
+
+    async fn start_once(
+        launch: &Launch,
+        arguments: &[String],
+    ) -> Result<Option<(Self, mpsc::UnboundedReceiver<Incoming>)>, Refusal> {
         let mut command = launch.command();
         command.arg("app-server").args(arguments);
         let language = Language {
             name: "Codex app-server",
             read,
-            ended: |end| Incoming::Ended(end.to_string()),
+            ended: |end| Incoming::Ended(told(&end)),
+            lost: |end| Refusal::Lost(told(end)),
         };
-        let Some((program, incoming)) = Program::start(command, language)? else {
+        let started = Program::start(command, language);
+        let started = started.map_err(|ProviderError(why)| Refusal::Lost(why))?;
+        let Some((program, incoming)) = started else {
             return Ok(None);
         };
         let server = Self(program);
@@ -71,7 +105,16 @@ impl Server {
         // Paseo's modes, speeds and background commands are all behind this switch.
         let can = json!({ "experimentalApi": true, "mcpServerOpenaiFormElicitation": true });
         let introduction = json!({ "clientInfo": client, "capabilities": can });
-        server.ask("initialize", introduction).await?;
+        let answer = server.ask_within(START_LIMIT, "initialize", introduction);
+        if let Err(refusal) = answer.await {
+            server.close().await;
+            return Err(match refusal {
+                Refusal::TimedOut => {
+                    Refusal::Lost("Timed out initializing Codex app-server".into())
+                }
+                refusal => refusal,
+            });
+        }
         let ready = json!({ "method": "initialized", "params": {} });
         server.0.send(&ready)?;
         Ok(Some((server, incoming)))
@@ -121,10 +164,38 @@ impl From<Refusal> for ProviderError {
     fn from(refusal: Refusal) -> Self {
         Self(match refusal {
             Refusal::Refused { message, .. } => message,
-            Refusal::Ended => "The Codex server ended".into(),
+            Refusal::Ended => "Codex app-server client is closed".into(),
+            Refusal::Lost(why) => why,
             Refusal::TimedOut => "Codex did not answer in time".into(),
         })
     }
+}
+
+/// Whoever holds the lane of a home folder may start a server there.
+fn lane(home: PathBuf) -> Arc<tokio::sync::Mutex<()>> {
+    type Lanes = BTreeMap<PathBuf, Arc<tokio::sync::Mutex<()>>>;
+    static LANES: Mutex<Lanes> = Mutex::new(BTreeMap::new());
+    Arc::clone(lock(&LANES).entry(home).or_default())
+}
+
+/// Whether the server ended because another one opened the database at the same moment.
+fn is_busy(why: &str) -> bool {
+    why.starts_with("Codex app-server exited with code 1 and signal null\n")
+        && why.contains("failed to initialize sqlite state runtime")
+}
+
+/// How the server ended, in Paseo's words.
+fn told(end: &End) -> String {
+    let how = match (&end.how, end.how.signal_name()) {
+        (How::Code(0), _) => String::new(),
+        (How::Code(code), _) => format!(" with code {code} and signal null"),
+        (_, signal) => {
+            let signal = signal.as_deref().unwrap_or("null");
+            format!(" with code null and signal {signal}")
+        }
+    };
+    let told = format!("Codex app-server exited{how}\n{}", end.words);
+    told.trim().to_owned()
 }
 
 fn read(mut message: Value) -> Line<Incoming> {
@@ -147,5 +218,30 @@ fn read(mut message: Value) -> Line<Incoming> {
                 None => Line::Unknown,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_end_is_told_as_paseo_tells_it() {
+        let told = |how, words: &str| {
+            told(&End {
+                name: "Codex app-server",
+                how,
+                words: words.into(),
+            })
+        };
+        assert_eq!(told(How::Code(0), ""), "Codex app-server exited");
+        assert_eq!(
+            told(How::Code(3), "bad config\nsecond line"),
+            "Codex app-server exited with code 3 and signal null\nbad config\nsecond line"
+        );
+        assert_eq!(
+            told(How::Signal(9), ""),
+            "Codex app-server exited with code null and signal SIGKILL"
+        );
     }
 }

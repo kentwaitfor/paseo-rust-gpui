@@ -963,7 +963,7 @@ impl Talk {
             Ok(_) => {}
             Err(Refusal::Refused { message, .. }) if message == "no active turn to interrupt" => {}
             // The turn ended with the program.
-            Err(Refusal::Ended) => return Ok(()),
+            Err(Refusal::Ended | Refusal::Lost(_)) => return Ok(()),
             Err(error) => return Err(error.into()),
         }
         self.end_processes(processes).await;

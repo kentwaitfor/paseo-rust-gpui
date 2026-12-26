@@ -28,7 +28,7 @@ mod shelf;
 
 #[cfg(target_family = "wasm")]
 mod page {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
     use paseo_client::Settings;
@@ -36,7 +36,7 @@ mod page {
     use paseo_client::chat::Content as Said;
     use paseo_client::directory::Places;
     use paseo_client::hello::{ClientId, Introduction};
-    use paseo_network::{Client, Shelf};
+    use paseo_network::{Client, Pictures, Shelf};
     use paseo_protocol::WSClientType;
     use serde_json::json;
     use wasm_bindgen::prelude::*;
@@ -200,6 +200,23 @@ mod page {
         let mut tab = Tab::open(&name, FORM).await;
         tab.put(false, &["one"]).await;
         assert_eq!(tab.read().await, "one");
+    }
+
+    /// They are in a database of their own, so the name is not needed.
+    #[wasm_bindgen]
+    pub async fn wanted_pictures_stay(_name: String) {
+        let failed = |error: &_| panic!("{error}");
+        let (pictures, kept) = Pictures::open(failed).await.unwrap();
+        assert_eq!(kept, BTreeMap::new());
+        pictures.write("att_1", &[0, 255]);
+        pictures.write("att_2", &[2]);
+        pictures.keep(&BTreeSet::from(["att_2"]));
+        pictures.write("att_3", &[]);
+
+        // It comes after all that was asked for before.
+        let (_, kept) = Pictures::open(failed).await.unwrap();
+        let wanted = [("att_2".into(), vec![2]), ("att_3".into(), vec![])];
+        assert_eq!(kept, wanted.into());
     }
 
     fn settings(address: &str) -> Settings {
