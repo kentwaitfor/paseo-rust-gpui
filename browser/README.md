@@ -25,6 +25,17 @@ node browser/build.mjs --apparmor | sudo tee /etc/apparmor.d/paseo-browser-host
 sudo apparmor_parser --replace /etc/apparmor.d/paseo-browser-host
 ```
 
+## Use it in the app
+
+The Linux app looks for `browser/paseo-browser-host` beside its own program. To use one from another place, name it:
+
+```sh
+PASEO_BROWSER_HOST="$PWD/browser/target/paseo-browser-host" cargo run --manifest-path clients/Cargo.toml -p paseo-app
+```
+
+Without it, the app works as usual, and a web page says that the browser is missing. Cookies and other data of the pages are in the
+folder `browser` of the app's own data.
+
 ## What it holds to
 
 - **The sandbox is always on.** Nothing switches it off. Where the system does not allow one, the program says so to the app

@@ -27,6 +27,11 @@ fn pixel_area(area: &Rect) -> PixelArea {
     }
 }
 
+/// Whether a page may go there. Files of this machine and other programs are not for it.
+fn is_from_the_web(address: &str) -> bool {
+    address.starts_with("https:") || address.starts_with("http:") || address == "about:blank"
+}
+
 wrap_client! {
     pub struct Events {
         page: Rc<Page>,
@@ -234,6 +239,17 @@ wrap_display_handler! {
             }
         }
 
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let address = icon_urls.and_then(|icons| std::mem::take(icons).into_iter().next());
+            self.page.tell(PageTell::Icon { address: address.clone() });
+            let host = browser.and_then(|browser| browser.host());
+            let address = address.filter(|address| is_from_the_web(address) || address.starts_with("data:"));
+            if let Some((host, address)) = host.zip(address) {
+                let mut ready = IconReady::new(self.page.clone(), address.clone());
+                host.download_image(Some(&address.as_str().into()), 1, ICON_SIZE, 0, Some(&mut ready));
+            }
+        }
+
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             self.page.tell(PageTell::Title { title: text(title) });
         }
@@ -259,6 +275,28 @@ wrap_display_handler! {
             };
             self.page.tell(PageTell::Cursor { cursor });
             1
+        }
+    }
+}
+
+/// The largest picture of a page that the app gets. It draws them much smaller.
+const ICON_SIZE: u32 = 64;
+
+wrap_download_image_callback! {
+    struct IconReady {
+        page: Rc<Page>,
+        address: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _address: Option<&CefString>, _status: c_int, image: Option<&mut Image>) {
+            // The sharpest one that there is.
+            let png = image.and_then(|image| image.as_png(4., 1, Some(&mut 0), Some(&mut 0)));
+            let Some(png) = png else { return };
+            let mut bytes = vec![0; png.size()];
+            png.data(Some(&mut bytes), 0);
+            let png = CefString::from(&base64_encode(Some(&bytes))).to_string();
+            self.page.tell(PageTell::IconPicture { address: self.address.clone(), png });
         }
     }
 }
@@ -300,6 +338,36 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: c_int,
+            is_redirect: c_int,
+        ) -> c_int {
+            let Some(request) = request else { return 0 };
+            let address = CefString::from(&request.url()).to_string();
+            let is_refused = !is_from_the_web(&address);
+            if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() == 1) {
+                self.page.tell(PageTell::Leaves { address });
+            }
+            is_refused.into()
+        }
+
+        /// A click that asks for another tab.
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+        ) -> c_int {
+            self.page.tell(PageTell::WantsPage { address: text(target_url) });
+            1
+        }
+
         fn on_render_process_terminated(
             &self,
             _browser: Option<&mut Browser>,

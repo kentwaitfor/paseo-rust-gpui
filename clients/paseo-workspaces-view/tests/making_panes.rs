@@ -426,6 +426,7 @@ fn the_menu_for_new_tabs_has_what_a_workspace_offers() {
         is_making_terminal: false,
         around: Surroundings {
             is_repository: true,
+            has_browser: true,
             ..Surroundings::default()
         },
         archived: Some(Archived::Agents(vec![agent])),

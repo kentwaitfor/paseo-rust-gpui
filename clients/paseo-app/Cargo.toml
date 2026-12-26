@@ -76,6 +76,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAc
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSDictionary", "NSString", "NSUserDefaults", "NSValue"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+paseo-browser-program = { path = "../paseo-browser-program" }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 
 [dev-dependencies]

@@ -14,6 +14,8 @@ paseo-attachments = { path = "../paseo-attachments" }
 paseo-attachments-view = { path = "../paseo-attachments-view" }
 paseo-chat = { path = "../paseo-chat" }
 paseo-chat-view = { path = "../paseo-chat-view" }
+paseo-browser = { path = "../paseo-browser" }
+paseo-browser-view = { path = "../paseo-browser-view" }
 paseo-changes = { path = "../paseo-changes" }
 paseo-changes-view = { path = "../paseo-changes-view" }
 paseo-client = { path = "../paseo-client" }
@@ -51,4 +53,6 @@ web-time = "1.1"
 
 [dev-dependencies]
 serde = "1"
+paseo-browser-link = { path = "../paseo-browser-link" }
+async-channel = "2"
 paseo-ui = { path = "../paseo-ui", features = ["driver"] }

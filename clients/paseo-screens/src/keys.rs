@@ -86,6 +86,7 @@ impl Answers for Screens {
             | Action::PreviousTab
             | Action::NextTab
             | Action::NewTab => self.open_one(cx).is_some(),
+            Action::NewBrowser => self.open_one(cx).is_some() && self.browsing.is_possible(cx),
             _ if PaneKey::of(action).is_some() => self.open_one(cx).is_some(),
             Action::ReopenTab => self
                 .open_one(cx)
@@ -146,6 +147,7 @@ impl Answers for Screens {
             Action::NewTab => self.new_tab(window, cx),
             Action::NewAgent => self.new_agent(window, cx),
             Action::NewTerminal => self.new_terminal(None, window, cx),
+            Action::NewBrowser => self.new_browser(None, window, cx),
             Action::ShowFiles => self.open_view(ExplorerView::Files, window, cx),
             Action::ShowChanges => self.open_view(ExplorerView::Changes, window, cx),
             Action::CloseTab => self.close_shown(window, cx),

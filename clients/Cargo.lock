@@ -4088,6 +4088,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-ui-kit",
  "paseo-archive",
+ "paseo-browser-program",
  "paseo-changes",
  "paseo-client",
  "paseo-command-center-contents",
@@ -4153,11 +4154,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-browser"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-browser-link",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "paseo-browser-link"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-browser-program"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "async-channel",
+ "memmap2",
+ "paseo-browser",
+ "paseo-browser-link",
+]
+
+[[package]]
+name = "paseo-browser-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "paseo-browser",
+ "paseo-browser-link",
+ "paseo-shortcuts",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4634,11 +4669,15 @@ dependencies = [
 name = "paseo-screens"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "async-channel",
  "gpui",
  "jiff",
  "paseo-archive",
  "paseo-attachments",
  "paseo-attachments-view",
+ "paseo-browser",
+ "paseo-browser-link",
+ "paseo-browser-view",
  "paseo-changes",
  "paseo-changes-view",
  "paseo-chat",
