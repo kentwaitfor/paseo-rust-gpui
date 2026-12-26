@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, CursorStyle, Div, Entity, Role, Subscription, Task, Window, div, px,
+    AnyElement, App, Context, CursorStyle, Div, Entity, Role, SharedString, Subscription, Task,
+    Window, div, px,
 };
 use jiff::Zoned;
 use paseo_ui::alert::{self, Alert, Kind, Size};
@@ -18,7 +19,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Menu, MenuEvent, Opens};
 use paseo_ui::names::{Name, Named};
-use paseo_ui::reorder::{Reorder, Reordered, grip, reorderable_by_grip};
+use paseo_ui::reorder::{Reorder, Reordered, grip_button, reorderable_by_grip};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::{ActiveTheme, icon};
 use paseo_usage::card::Card;
@@ -432,9 +433,15 @@ impl Surface {
         ids: &[String],
         now: &Zoned,
         sizing: Sizing,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let focus = Name::of(names::report(&report.id).as_str(), "focus");
+        let focus = focus.as_str().to_owned();
+        let focus =
+            window.use_keyed_state(SharedString::from(focus), cx, |_, cx| cx.focus_handle());
+        let focus = focus.read(cx).clone();
+        let has_focus = focus.contains_focused(window, cx);
         let usage = self.usage.read(cx);
         let (preferences, has_pins) = (usage.preferences().clone(), usage.is_in_sidebar());
         let host = self.host(cx).unwrap_or_default();
@@ -454,7 +461,7 @@ impl Surface {
             card: Card::of(report, preferences.display, now),
             refresh: self.refreshes.get(&report.id).copied().unwrap_or_default(),
             has_pins,
-            grip: self.grip(report, ids, sizing, cx),
+            grip: self.grip(report, ids, has_focus, sizing, cx),
             sizing,
         };
         let presses = Presses {
@@ -465,37 +472,51 @@ impl Surface {
         card::card(cx.theme())
             .group(group.as_str().to_owned())
             .named(group)
+            .overflow_hidden()
+            .track_focus(&focus)
             .child(draw(around, presses, window, cx))
             .into_any_element()
     }
 
-    /// It is to see while the mouse is on the card, and always for a finger.
-    fn grip(&self, report: &Report, ids: &[String], sizing: Sizing, cx: &App) -> AnyElement {
+    /// It is to see while the mouse or the focus is in the card, and always for a finger.
+    fn grip(
+        &self,
+        report: &Report,
+        ids: &[String],
+        has_focus: bool,
+        sizing: Sizing,
+        cx: &App,
+    ) -> AnyElement {
         let id = &report.id;
         let color = cx.theme().colors.foreground_extra_muted;
         let glyph = Icon::GripVertical.draw(icon::SM, sizing).text_color(color);
-        let is_shown = sizing == Sizing::Touch || self.order.read(cx).is_dragged(&id.0);
+        let is_shown =
+            has_focus || sizing == Sizing::Touch || self.order.read(cx).is_dragged(&id.0);
+        let name = names::grip(id);
         let handle = div()
+            .named(name.clone())
+            .role(Role::Button)
+            .aria_label(format!("Reorder {}", report.name()))
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor(CursorStyle::OpenHand)
+            .child(glyph);
+        div()
             .absolute()
             .left_0()
             .top_0()
             .bottom_0()
             .w_4()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor(CursorStyle::OpenHand)
-            .when(!is_shown, |handle| {
+            .when(!is_shown, |around| {
                 let group = names::report(id).as_str().to_owned();
-                handle
+                around
                     .opacity(0.)
-                    .group_hover(group, |handle| handle.opacity(1.))
+                    .group_hover(group, |around| around.opacity(1.))
             })
-            .child(glyph)
-            .named(names::grip(id))
-            .role(Role::Button)
-            .aria_label(format!("Reorder {}", report.name()));
-        grip(&self.order, &id.0, ids, handle).into_any_element()
+            .child(grip_button(&self.order, &id.0, ids, name, handle))
+            .into_any_element()
     }
 
     fn toggle_pin(&self, pin: &Pin, cx: &mut Context<Self>) {
