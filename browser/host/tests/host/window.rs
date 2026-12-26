@@ -374,3 +374,34 @@ fn the_tools_for_developers_are_a_page_of_their_own() {
         (*tell == PageTell::Closed).then_some(())
     });
 }
+
+/// It does all this by itself, and tells in its title what came of it.
+const BUSY: &str = "<title>-</title><script>(async () => {
+  const attempt = async (act) => {
+    try { document.title += (await act()) ? ' yes' : ' no'; } catch { document.title += ' no'; }
+  };
+  await attempt(() => navigator.clipboard.writeText('x').then(() => true));
+  await attempt(() => document.documentElement.requestFullscreen().then(() => true));
+  await attempt(() => open('/window', 'name', 'width=300'));
+  await attempt(() => open('/tab'));
+  document.title += ' done';
+})()</script>";
+
+#[test]
+fn a_page_needs_a_press_for_the_clipboard_and_the_screen_but_not_for_windows() {
+    let mut program = Program::start(&[]);
+    let at = format!("http://127.0.0.1:{}/", serve(BUSY));
+    program.open(ONE, &at);
+    program.wait_of(ONE, "a window", |tell| {
+        matches!(tell, PageTell::Popup { .. }).then_some(())
+    });
+    program.wait_of(ONE, "a tab", |tell| {
+        matches!(tell, PageTell::WantsPage { .. }).then_some(())
+    });
+    let title = program.wait_of(ONE, "the end", |tell| match tell {
+        PageTell::Title { title } if title.ends_with("done") => Some(title.clone()),
+        _ => None,
+    });
+    // It gets no tab to talk to.
+    assert_eq!(title, "- no no yes no done");
+}
