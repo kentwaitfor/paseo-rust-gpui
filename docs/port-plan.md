@@ -217,7 +217,7 @@ Shaded: first versions for daily use.
 | 6. Web release | GPUI web build served by the daemon; a bridge from GPUI’s accessibility tree to the browser; a single-threaded WebGL2 build, for daemons opened over plain HTTP | Check: web-ui. Release criteria in current Chrome, Safari and Firefox: accessibility first, since a trial build exposed only one unnamed text field to screen readers; then text input, copy and paste, file choice, start time and download size. | It meets the criteria over both HTTPS and plain HTTP, and the daemon serves it in place of the current web app |
 | 7. Breadth | Plugin screens in the GPUI apps on macOS, Linux and the web; voice, the screens for schedules, Hub, outside MCP access, remaining providers; updates that the daemon installs itself, and usage of accounts | Check: plugin-host, now with the GPUI apps. | The chosen plugins look and behave the same, and unsupported ones fail with a clear message |
 
-Phase 3.5 starts once Phase 3 is finished. How connected hosts sign in to each other is a design that the maintainer approves before it is built.
+Phase 3.5 is planned. Once Phase 3’s work is finished, the maintainer decides whether it starts. How connected hosts sign in to each other is a design that the maintainer approves before it is built.
 
 iOS and web builds run from the first screen in Phase 4; Phases 5 and 6 are the work to release them. iOS is released before web because its GPUI backend is further along (guess). Phase 4 can begin right after Phase 0, because it can be developed against the existing daemon. With one person directing the work, Phases 1 and 2 should still come first **(guess)**, since provider orchestration is the stated priority.
 
