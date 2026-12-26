@@ -96,6 +96,8 @@ mod commands;
 mod comments;
 #[path = "screens/content_width.rs"]
 mod content_width;
+#[path = "screens/context.rs"]
+mod context;
 #[path = "screens/explorer.rs"]
 mod explorer;
 #[path = "screens/explorer_tabs.rs"]

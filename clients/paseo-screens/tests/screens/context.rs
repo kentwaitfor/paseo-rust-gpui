@@ -1,0 +1,71 @@
+//! The details about how full the context of an agent is.
+
+use super::*;
+
+const NEXT_TAB: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-]"
+} else {
+    "alt-shift-]"
+};
+const TAB_BEFORE: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-["
+} else {
+    "alt-shift-["
+};
+
+/// Two agents, of which each has used another part of its context. The first one shows.
+fn open() -> App {
+    let of = |id: &str, used: i64| {
+        let usage = json!({ "contextWindowUsedTokens": used, "contextWindowMaxTokens": 200_000 });
+        agent(id, "one", &json!({ "lastUsage": usage }))
+    };
+    let mut app = App::open(WIDE);
+    app.tell(vec![of("a", 50_000), of("b", 100_000)]);
+    app.driver.click(&row("one"));
+    for id in ["b", "a"] {
+        app.driver.click(&agent_tab(id));
+        app.load(id, Status::Ready, true);
+    }
+    app
+}
+
+fn has_details(app: &mut App) -> bool {
+    app.settle();
+    app.is_there(&composer::METER_DETAILS)
+}
+
+fn meter(app: &mut App) -> String {
+    let heard = app.driver.heard(&composer::METER).expect("the meter");
+    heard.label.unwrap_or_default()
+}
+
+#[test]
+fn the_details_go_with_the_tab() {
+    let mut app = open();
+    assert_eq!(meter(&mut app), "Context window 25% used");
+    app.driver.hover(&composer::METER);
+    assert!(has_details(&mut app));
+    // The mouse is on the details, and not on the meter of the other agent.
+    app.driver.hover(&composer::METER_DETAILS);
+    app.driver.press(NEXT_TAB);
+    assert!(!has_details(&mut app));
+    app.load("b", Status::Ready, true);
+    assert_eq!(meter(&mut app), "Context window 50% used");
+    app.driver.hover(&composer::METER);
+    assert!(has_details(&mut app));
+}
+
+#[test]
+fn details_that_were_about_to_go_are_not_there_when_the_user_returns() {
+    let mut app = open();
+    app.driver.hover(&composer::METER);
+    assert!(has_details(&mut app));
+    app.driver.move_mouse(point(px(900.), px(300.)));
+    app.driver.wait(Duration::from_millis(50));
+    assert!(app.is_there(&composer::METER_DETAILS));
+    app.driver.press(NEXT_TAB);
+    assert!(!has_details(&mut app));
+    app.driver.press(TAB_BEFORE);
+    app.load("a", Status::Ready, true);
+    assert!(!has_details(&mut app));
+}
