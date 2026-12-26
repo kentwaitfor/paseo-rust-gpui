@@ -1,0 +1,9 @@
+# `adapters/starting.rs` says why.
+disallowed-methods = [
+    { path = "std::process::Command::spawn", reason = "use `Start::start`" },
+    { path = "std::process::Command::output", reason = "use `Start::start`, and then `wait_with_output`" },
+    { path = "std::process::Command::status", reason = "use `Start::start`, and then `wait`" },
+    { path = "tokio::process::Command::spawn", reason = "use `Start::start`" },
+    { path = "tokio::process::Command::output", reason = "use `output_of`" },
+    { path = "tokio::process::Command::status", reason = "use `Start::start`, and then `wait`" },
+]

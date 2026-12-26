@@ -390,6 +390,7 @@ mod tests {
     use super::super::record::{MARKER, all, closing_path, folder, path_of, write};
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::adapters::starting::Start;
 
     /// Ends with the test, whatever happens.
     struct Child(std::process::Child, ProcessId);
@@ -399,7 +400,7 @@ mod tests {
             let mut child = Command::new("sh");
             child.args(["-c", script, MARKER, "worker-1"]);
             child.env("PASEO_TERMINAL_ID", terminal).process_group(0);
-            let child = child.stdout(Stdio::piped()).spawn().unwrap();
+            let child = child.stdout(Stdio::piped()).start().unwrap();
             let id = i32::try_from(child.id()).unwrap().try_into().unwrap();
             Self(child, id)
         }
@@ -413,7 +414,7 @@ mod tests {
 
         /// Collects the child in the background, as its parent would.
         fn collect(&mut self) -> tokio::task::JoinHandle<()> {
-            let mut wait = std::mem::replace(&mut self.0, Command::new("true").spawn().unwrap());
+            let mut wait = std::mem::replace(&mut self.0, Command::new("true").start().unwrap());
             tokio::task::spawn_blocking(move || {
                 wait.wait().unwrap();
             })

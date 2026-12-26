@@ -10,6 +10,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::adapters::program::Launch;
+use crate::adapters::starting::Start;
 use crate::code_hosts::{Failure, Opened, Tool};
 
 const LIMIT: Duration = Duration::from_secs(30);
@@ -152,7 +153,7 @@ impl<'a> Call<'a> {
             }
         };
         let ran = tokio::time::timeout(self.limit, async {
-            command.spawn()?.wait_with_output().await
+            command.start()?.wait_with_output().await
         });
         let ran = match ran.await {
             Err(_) => return Err(refused("it took too long".into(), String::new())),
