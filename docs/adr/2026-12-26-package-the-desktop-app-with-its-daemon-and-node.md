@@ -22,15 +22,16 @@ holds, which kinds there are, and what they are called. These facts limit the an
 
 The desktop app is a package with everything that it needs to start, except the browser.
 
-- **A name of its own.** The app is called "Paseo RS" and its package `paseo-rs`, with an icon of its own. So it can
-  be installed beside Paseo, and nobody takes it for Paseo's.
-- **What is inside:** the app, the daemon, the daemon's helper for Claude with the SDK, Node, the command `paseo-rs`,
+- **A name of its own.** The app is called "Sanpo", Japanese for a walk, and its package `sanpo`, with an icon of its own.
+  So it can be installed beside Paseo, and nobody takes it for Paseo's. This record first had the name "Paseo RS". The
+  maintainer changed it on the same day, before anything had it.
+- **What is inside:** the app, the daemon, the daemon's helper for Claude with the SDK, Node, the command `sanpo`,
   and the licenses of all of it. On a Mac, programs are in `Contents/MacOS` and everything else is in
   `Contents/Resources`.
 - **No copy of Claude Code.** As in Paseo, the package leaves it out, and the daemon starts the person's own.
 - **Kinds:** a disk image for Macs with Apple's chips, and a `.deb` and a `.tar.gz` for Linux on x86-64 and arm64. An
   `.rpm` is next. An AppImage comes last.
-- **The command `paseo-rs`** is Paseo's own command, made into a few files without what it does not use. It gets our
+- **The command `sanpo`** is Paseo's own command, made into a few files without what it does not use. It gets our
   data folder and port. Starting a daemon goes to ours, and never to Paseo's.
 - **The packages are made by a script of this repository**, with the tools that macOS and Debian bring. It is the same
   script on GitHub and on one's own machine.
@@ -55,7 +56,7 @@ The desktop app is a package with everything that it needs to start, except the 
 ## What this costs and brings
 
 - A fresh machine needs one download, as with Paseo. The first disk image for a Mac was 113 MB, measured without the
-  command `paseo-rs`, and Paseo's is 204 MB. The packages for Linux are not measured yet. Paseo's are 151 and 180 MB.
+  command `sanpo`, and Paseo's is 204 MB. The packages for Linux are not measured yet. Paseo's are 151 and 180 MB.
 - **Node becomes our work.** Its security fixes reach people only with a new package of ours.
 - Paseo's command, as one bundle, is about 4.4 MB, measured with 0.22.4 on macOS. All 314 packages that it asks for
   are 663 MB, and 340 MB of that are a copy of Claude Code. That the bundle works the same is **not tried yet**.
@@ -69,7 +70,7 @@ itself.
 ## How to check it
 
 - A test starts the app from each package on a machine without Node, and waits until its daemon is ready.
-- A test runs `paseo-rs daemon start` in a made-up home folder, and the daemon that runs then is ours.
+- A test runs `sanpo daemon start` in a made-up home folder, and the daemon that runs then is ours.
 - The script fails if a package holds a copy of Claude Code, or if a program or library in it has no license in its
   list.
 - Paseo and the port are installed on the same system, and each starts its own daemon.

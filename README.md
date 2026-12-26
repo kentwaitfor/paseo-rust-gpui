@@ -1,10 +1,9 @@
 # paseo-rust-gpui
 
-A port of [Paseo](https://github.com/getpaseo/paseo) to Rust and [GPUI](https://www.gpui.rs): the daemon that runs
-AI coding agents, and one client for desktop, iOS and the web.
+Sanpo is an unofficial Rust port of [Paseo](https://github.com/getpaseo/paseo): the daemon that runs AI coding agents,
+and one client for desktop, iOS and the web, drawn with [GPUI](https://www.gpui.rs).
 
-**Unofficial.** This project is not affiliated with or endorsed by Paseo or its authors. Please don't report its
-problems to them.
+**It isn't affiliated with or endorsed by the Paseo project.** Please don't report its problems to them.
 
 ## State
 

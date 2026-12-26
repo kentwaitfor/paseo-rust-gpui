@@ -4063,6 +4063,7 @@ dependencies = [
  "objc2-ui-kit",
  "paseo-client",
  "paseo-composer",
+ "paseo-content",
  "paseo-diagnostics",
  "paseo-help-view",
  "paseo-hosts",
@@ -4324,6 +4325,7 @@ dependencies = [
 name = "paseo-diagnostics"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "paseo-content",
  "regex",
  "serde_json",
 ]

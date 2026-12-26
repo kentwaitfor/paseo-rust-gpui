@@ -7,6 +7,7 @@ use gpui::{
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSDictionary, NSNumber, NSUserDefaults, ns_string};
+use paseo_content::own::NAME;
 
 actions!(
     menus,

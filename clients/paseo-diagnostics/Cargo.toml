@@ -10,4 +10,5 @@ publish.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 
 [dev-dependencies]
+paseo-content = { path = "../paseo-content" }
 serde_json = "1"
