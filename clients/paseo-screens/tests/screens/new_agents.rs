@@ -22,10 +22,14 @@ impl App {
     }
 
     pub(crate) fn provide_in(&mut self, folder: &str) {
+        self.provide_as("ready", folder);
+    }
+
+    pub(crate) fn provide_as(&mut self, status: &str, folder: &str) {
         let model = |id: &str| json!({ "provider": "mock", "id": id, "label": id });
         let modes = json!([{ "id": "ask", "label": "Ask" }, { "id": "do", "label": "Do" }]);
         let provider = from(json!({
-            "provider": "mock", "status": "ready", "defaultModeId": "ask", "modes": modes,
+            "provider": "mock", "status": status, "defaultModeId": "ask", "modes": modes,
             "models": [model("small"), model("large")],
         }));
         let screens = self.screens.clone();

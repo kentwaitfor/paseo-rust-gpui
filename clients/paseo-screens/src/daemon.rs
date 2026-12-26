@@ -108,7 +108,7 @@ pub trait Daemon:
     /// Tries again to load a chat.
     fn retry(&self, agent: &str);
     /// The user has seen that the agent is done or has failed.
-    fn clear_attention(&self, agent: &str);
+    fn clear_attention(&self, agent: &str) -> Answer<()>;
     /// Starts an agent with its first prompt, and tells its ID.
     fn start_agent(&self, new: NewAgent) -> Answer<String>;
     /// Gets what a new agent has to know to go on from a chat.
