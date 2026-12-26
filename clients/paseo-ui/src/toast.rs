@@ -35,6 +35,7 @@ use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::shortcuts::KeyHint;
+use crate::system_view::covers;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 pub use notice::Notice;
@@ -633,6 +634,7 @@ impl Toasts {
         let buttons = buttons.map(|button| draw_button(id, button, is_leaving, sizing, window, cx));
         let edge = toast.kind.edge(theme);
         card(toast.name.clone(), toast.text.clone(), edge, theme)
+            .child(covers(radius::XL2))
             // Nobody can press one that leaves.
             .when(!is_leaving, |card| {
                 card.occlude().on_hover(cx.listener(|toasts, is_on, _, cx| {
