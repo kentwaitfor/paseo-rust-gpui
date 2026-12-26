@@ -269,7 +269,7 @@ test.skipIf(!process.env.PARITY_DAEMON)("the port copies projects and chats from
   const before = everything(home());
   for (const answer of ["", "no\n"]) {
     const declined = runImport(answer);
-    expect(declined.stdout).toContain("the port can delete its folder");
+    expect(declined.stdout).toContain("that app can delete the folder");
     expect(declined.stdout).toContain("Nothing was copied.");
     expect(existsSync(port)).toBe(false);
   }
