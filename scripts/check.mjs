@@ -179,7 +179,6 @@ export const CHECKS_IN_ORDER = [
     name: "browser-test",
     needs: "browser/build.mjs",
     when: BROWSER,
-    system: "linux",
     onlyNamed: true,
     folder: "browser",
     commands: () => [["node", "build.mjs", "--test"]],

@@ -6,6 +6,8 @@
 mod events;
 mod input;
 mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
 mod options;
 mod page;
 mod pages;
@@ -138,6 +140,8 @@ fn main() {
         // SAFETY: there is only this thread yet.
         unsafe { std::env::remove_var(screen) };
     }
+    #[cfg(target_os = "macos")]
+    let _framework = mac::prepare();
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
     let code = execute_process(
@@ -146,7 +150,7 @@ fn main() {
         std::ptr::null_mut(),
     );
     if code >= 0 {
-        // This was one of Chromium's other programs.
+        // This was one of Chromium's other programs. On a Mac they have a file of their own.
         exit(code);
     }
     let Some(options) = Options::read(std::env::args_os().skip(1)) else {
