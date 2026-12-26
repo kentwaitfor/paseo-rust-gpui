@@ -18,6 +18,8 @@ home is `~/.paseo-rs`, at `127.0.0.1:6869`. Tests use temporary folders and port
 
 ## Code
 
+- A new crate, or a new file in a folder that many parts share, needs a line in
+  [the map of Paseo's code and ours](docs/upstream/README.md). `node scripts/upstream-map.mjs` says which.
 - Split the work by domain. A domain does not depend on another one, on GPUI, or on any vendor or storage.
 - Add a port only where there are two or more real implementations, or where a test needs a stand-in.
 - Match Paseo 0.22.4 first, faults included. Improve in a separate, later change.

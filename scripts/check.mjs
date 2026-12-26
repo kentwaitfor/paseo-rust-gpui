@@ -46,7 +46,7 @@ export const CHECKS_IN_ORDER = [
     name: "check-script",
     needs: "scripts/check.test.mjs",
     when: CHECKS,
-    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs", "scripts/queue-approval.test.mjs", "scripts/decisions.test.mjs", "scripts/drop-own-builds.test.mjs"]],
+    commands: () => [["node", "--test", "scripts/check.test.mjs", "scripts/private-details.test.mjs", "scripts/queue-approval.test.mjs", "scripts/decisions.test.mjs", "scripts/drop-own-builds.test.mjs", "scripts/upstream-map.test.mjs"]],
   },
   {
     name: "private-details",
@@ -59,6 +59,13 @@ export const CHECKS_IN_ORDER = [
     needs: "docs/adr",
     when: /^docs\/adr\//,
     commands: () => [["node", "scripts/decisions.mjs"]],
+  },
+  {
+    // A new file can come from any change, so all of them call for it.
+    name: "upstream-map",
+    needs: "scripts/upstream-map.mjs",
+    when: () => true,
+    commands: () => [["node", "scripts/upstream-map.mjs"]],
   },
   {
     name: "format",
