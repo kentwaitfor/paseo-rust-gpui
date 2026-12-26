@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity,
     EventEmitter, FocusHandle, Focusable, FollowMode, KeyDownEvent, ListAlignment, ListOffset,
-    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role,
     ScrollEvent, SharedString, Stateful, Subscription, Task, Window, canvas, container_query, div,
     list, point, px,
 };
@@ -112,6 +112,12 @@ pub enum ChatEvent {
     LookUp(FileSearch),
     /// A page on the web, or something in Paseo.
     OpenPage(String),
+    /// The user wants to choose what to do with a link.
+    LinkMenu {
+        lead: Lead,
+        url: String,
+        at: Point<Pixels>,
+    },
     /// A command such as `/review` goes into the message box.
     WriteCommand(String),
     /// The agent that wrote a message to this one.
@@ -419,8 +425,11 @@ impl ChatView {
             TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
             TextsEvent::LookUp(search) => cx.emit(ChatEvent::LookUp(search.clone())),
             TextsEvent::Command(command) => cx.emit(ChatEvent::WriteCommand(command.clone())),
-            // There is no menu yet.
-            TextsEvent::Followed(_, Press::Menu(_)) => {}
+            TextsEvent::Followed(followed, Press::Menu(at)) => {
+                let lead = self.texts.read(cx).lead(followed);
+                let (url, at) = (followed.url.clone(), *at);
+                cx.emit(ChatEvent::LinkMenu { lead, url, at });
+            }
             TextsEvent::Enlarge(picture) => cx.emit(ChatEvent::Enlarge(picture.clone())),
         }
     }

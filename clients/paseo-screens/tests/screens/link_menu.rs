@@ -11,6 +11,7 @@ use serde_json::json;
 
 use super::browsing::browsing;
 use super::files::{file_tab, of_files, with_files, with_kept_files};
+use super::links;
 use super::*;
 
 /// The page of a file that has only this text, in workspace "one".
@@ -156,4 +157,18 @@ fn what_is_nowhere_has_no_path() {
         app.label(&TOAST).as_deref(),
         Some("No file found for c.md:3")
     );
+}
+
+#[test]
+fn links_in_a_chat_have_the_menu_too() {
+    let mut app = links::said("[there](https://example.com/a)");
+    links::ask(&mut app);
+    choose(&mut app, &COPY);
+    assert_eq!(copied(&mut app).as_deref(), Some("https://example.com/a"));
+
+    let mut app = links::said("[there](docs/b.rs#L2)");
+    links::ask(&mut app);
+    assert!(app.is_there(&OPEN_TO_SIDE) && app.is_there(&of_file("download")));
+    choose(&mut app, &of_file("copy-relative-path"));
+    assert_eq!(copied(&mut app).as_deref(), Some("docs/b.rs"));
 }

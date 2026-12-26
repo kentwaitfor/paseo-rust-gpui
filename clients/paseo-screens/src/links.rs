@@ -15,6 +15,7 @@ use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{AgentId, AgentKey, FileSpot, HostId, OpensIn, Subject, Wish, WorkspaceKey};
 
 use crate::file::{FilePane, FromFile};
+use crate::link_menu::PressedLink;
 use crate::screens::Screens;
 use crate::terminal::{OpenPath, TerminalPane};
 
@@ -269,12 +270,21 @@ impl Screens {
         &mut self,
         view: &Entity<ChatView>,
         event: &ChatEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let around = Around::chat(view, cx);
         match event {
             ChatEvent::OpenFile(file) => self.open_mentioned(file.clone(), around, cx),
             ChatEvent::OpenFound(search) => self.open_found(search.clone(), around, cx),
+            ChatEvent::LinkMenu { lead, url, at } => {
+                let pressed = PressedLink {
+                    lead: lead.clone(),
+                    url: url.clone(),
+                    at: *at,
+                };
+                self.open_link_menu(&pressed, around, window, cx);
+            }
             ChatEvent::LookUp(search) => {
                 let path = self.find_file(search, &around, cx);
                 let (view, search) = (view.downgrade(), search.clone());

@@ -56,6 +56,13 @@ pub fn press(app: &mut App) -> Vec<String> {
     of_files(app)
 }
 
+/// Opens the menu of the link at the start.
+pub fn ask(app: &mut App) {
+    let start = start(app);
+    app.driver.right_click_at(start);
+    settle(app);
+}
+
 fn message(app: &mut App) -> Option<String> {
     app.label(&TOAST)
 }

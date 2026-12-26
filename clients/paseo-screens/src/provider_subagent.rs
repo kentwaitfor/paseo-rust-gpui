@@ -97,8 +97,11 @@ impl Screens {
                     }
                 }
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
-                ChatEvent::OpenFile(_) | ChatEvent::OpenFound(_) | ChatEvent::LookUp(_) => {
-                    screens.hear_links(view, event, cx);
+                ChatEvent::OpenFile(_)
+                | ChatEvent::OpenFound(_)
+                | ChatEvent::LookUp(_)
+                | ChatEvent::LinkMenu { .. } => {
+                    screens.hear_links(view, event, window, cx);
                 }
                 // These are only for the chats of agents.
                 ChatEvent::WriteCommand(_)

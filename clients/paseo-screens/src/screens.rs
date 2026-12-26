@@ -1224,8 +1224,11 @@ impl Screens {
         };
         match event {
             ChatEvent::LoadOlder => daemon.load_older(id),
-            ChatEvent::OpenFile(_) | ChatEvent::OpenFound(_) | ChatEvent::LookUp(_) => {
-                self.hear_links(view, event, cx);
+            ChatEvent::OpenFile(_)
+            | ChatEvent::OpenFound(_)
+            | ChatEvent::LookUp(_)
+            | ChatEvent::LinkMenu { .. } => {
+                self.hear_links(view, event, window, cx);
             }
             ChatEvent::Enlarge(picture) => {
                 let picture = picture.clone();

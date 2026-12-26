@@ -91,6 +91,9 @@ impl Chat {
                     wanted.borrow_mut().push(format!("write {command}"));
                 }
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
+                ChatEvent::LinkMenu { url, .. } => {
+                    wanted.borrow_mut().push(format!("a menu for {url}"));
+                }
                 ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
                 ChatEvent::Answer { .. }
                 | ChatEvent::Search { .. }
