@@ -6,6 +6,8 @@ mod help;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod log;
 #[cfg(target_os = "macos")]
 mod menus;
 mod motion;
@@ -35,6 +37,7 @@ use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::Storage;
 
 use crate::daemon::Daemons;
+use crate::hosts::Hosts;
 use crate::setup::Guide;
 
 fn main() {
@@ -49,6 +52,11 @@ fn main() {
         .expect("a thread for the network");
     #[cfg(not(target_family = "wasm"))]
     let _guard = runtime.enter();
+
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    if let Some(folder) = storage::folder() {
+        log::start(&folder);
+    }
 
     let app = application();
     // macOS keeps the app without a window. A click on it in the Dock asks for one again.
@@ -76,7 +84,7 @@ fn main() {
         menus::init(cx);
         #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
         signals::follow(cx);
-        let kept = Kept { storage, choices };
+        let kept = Kept::new(storage, choices, cx);
         cx.set_global(kept.clone());
         open(kept, cx);
         cx.activate(true);
@@ -88,6 +96,17 @@ fn main() {
 struct Kept {
     storage: Rc<dyn Storage>,
     choices: Entity<Choices>,
+    hosts: Entity<Hosts>,
+}
+
+impl Kept {
+    fn new(storage: Rc<dyn Storage>, choices: Entity<Choices>, cx: &mut App) -> Self {
+        Self {
+            hosts: cx.new(|_| Hosts::open(storage.clone())),
+            storage,
+            choices,
+        }
+    }
 }
 
 impl Global for Kept {}
@@ -115,11 +134,13 @@ fn fill(
     window: &mut Window,
     cx: &mut App,
 ) -> (Entity<Shell>, WeakEntity<Daemons>) {
-    let Kept { storage, choices } = kept.clone();
+    let Kept {
+        storage, choices, ..
+    } = kept.clone();
     let shell = cx.new(|cx| Shell::new(window, cx));
-    let guide = Guide::new(&shell, choices.clone(), storage.clone(), window, cx);
+    let guide = Guide::new(&shell, choices.clone(), storage, window, cx);
     let settings = settings::follow(&shell, choices.clone(), window, cx);
-    let daemons = daemon::connect(&shell, settings, guide, &storage, near, window, cx);
+    let daemons = daemon::connect(&shell, settings, guide, kept, near, window, cx);
     help::follow(&shell, &choices, &daemons, window, cx);
     (shell, daemons.downgrade())
 }
@@ -231,8 +252,16 @@ fn status_bar(window: &mut gpui::Window) {
         .detach();
 }
 
-/// Tells developers something. People who use the app don't see it.
+/// Tells developers something. People who use the app only see it in the log and the report about
+/// the app, so it says nothing that somebody wrote and no secret.
 fn say(what: &str) {
+    say_aside(what);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    log::write(what);
+}
+
+/// What may hold parts of a message does not go into the log.
+fn say_aside(what: &str) {
     #[cfg(not(target_family = "wasm"))]
     eprintln!("{what}");
     #[cfg(target_family = "wasm")]
@@ -243,38 +272,50 @@ fn say(what: &str) {
 mod tests {
     use std::cell::OnceCell;
 
-    use gpui::TestAppContext;
+    use gpui::{AnyWindowHandle, TestAppContext};
     use paseo_ui::theme::Preference;
 
     use super::*;
 
-    /// On macOS the app goes on without a window, and may open another one.
-    #[test]
-    fn a_closed_window_ends_its_connections() {
-        let mut app = TestAppContext::single();
-        let kept = app.update(|cx| {
+    /// All that is there before the first window. It keeps nothing.
+    pub(crate) fn start(app: &mut TestAppContext) -> Kept {
+        app.update(|cx| {
             let device = Device::forgetful();
             let storage = device.storage.clone();
             shell::init(Preference::Auto, device, cx);
             paseo_screens::init(cx);
             let choices = settings::load(&storage, cx);
-            Kept { storage, choices }
+            Kept::new(storage, choices, cx)
+        })
+    }
+
+    /// A window that looks for no daemon beside those that are kept.
+    pub(crate) fn open(
+        kept: &Kept,
+        app: &mut TestAppContext,
+    ) -> (AnyWindowHandle, WeakEntity<Daemons>) {
+        let (kept, seen) = (kept.clone(), Rc::new(OnceCell::new()));
+        let filled = seen.clone();
+        app.update(|cx| {
+            cx.open_window(WindowOptions::default(), move |window, cx| {
+                let (shell, daemons) = fill(&kept, None, window, cx);
+                let _ = filled.set((window.window_handle(), daemons));
+                shell
+            })
+            .detach();
         });
+        app.run_until_parked();
+        seen.get().expect("a window").clone()
+    }
+
+    /// On macOS the app goes on without a window, and may open another one.
+    #[test]
+    fn a_closed_window_ends_its_connections() {
+        let mut app = TestAppContext::single();
+        let kept = start(&mut app);
         for _ in 0..2 {
-            let (kept, seen) = (kept.clone(), Rc::new(OnceCell::new()));
-            let filled = seen.clone();
-            app.update(|cx| {
-                cx.open_window(WindowOptions::default(), move |window, cx| {
-                    let (shell, daemons) = fill(&kept, None, window, cx);
-                    let _ = filled.set(daemons);
-                    shell
-                })
-                .detach();
-            });
-            app.run_until_parked();
-            let daemons = seen.get().expect("a window");
+            let (opened, daemons) = open(&kept, &mut app);
             assert!(daemons.upgrade().is_some());
-            let opened = app.windows()[0];
             app.update_window(opened, |_, window, _| window.remove_window())
                 .expect("it is open");
             app.run_until_parked();
