@@ -21,7 +21,7 @@ use paseo_composer::{
     Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
     present, provider_label, sent,
 };
-use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
+use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox, Purpose};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
@@ -37,8 +37,8 @@ use crate::references::Followed;
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
-const WIDEST: Pixels = px(820.);
-const SPACE: Pixels = px(16.);
+pub(crate) const WIDEST: Pixels = px(820.);
+pub(crate) const SPACE: Pixels = px(16.);
 /// A warning of a provider is to be read before it goes.
 const WARNING: Duration = Duration::from_secs(5);
 /// So long after the last key, what is written is kept.
@@ -120,7 +120,7 @@ impl Names for Titles<'_> {
     }
 }
 
-fn is_compact(window: &Window) -> bool {
+pub(crate) fn is_compact(window: &Window) -> bool {
     let size = window.viewport_size();
     Viewport::new(size.width.into(), size.height.into()).is_compact()
 }
@@ -245,6 +245,7 @@ impl Screens {
         });
         let usage = agent.and_then(|agent| agent.said.last_usage.as_ref());
         Feed {
+            purpose: Purpose::Send,
             controls: self.controls(id),
             is_connected: self.told.is_connected,
             is_locked: false,
@@ -313,10 +314,9 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MessageBox> {
-        let (For::Agent(id) | For::New(id)) = whom;
         let draft = self.boxes.drafts.of(host, whom);
         let album = self.album.clone();
-        let own = cx.new(|cx| MessageBox::new(id, feed, draft, album, window, cx));
+        let own = cx.new(|cx| MessageBox::new(whom.id(), feed, draft, album, window, cx));
         cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
             screens.enlarge(picture.clone(), window, cx);
         })
@@ -348,10 +348,12 @@ impl Screens {
     }
 
     pub(crate) fn shown_box(&self) -> Option<Entity<MessageBox>> {
+        if let Some(draft) = self.shown_draft() {
+            return self.new_agents.box_of(draft).cloned();
+        }
         let own = match self.shown_tab()? {
             Subject::Agent(id) => self.boxes.all.get(id),
-            Subject::Draft(id) => self.new_agents.box_of(id),
-            Subject::Terminal(_) | Subject::Subagent(_) => None,
+            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
         };
         own.cloned()
     }
@@ -524,6 +526,8 @@ impl Screens {
             BoxEvent::ListedReferences => self.follow_repository(cx),
             // They came when the user came to the chat.
             BoxEvent::ListCommands => {}
+            // Its workspace is there already.
+            BoxEvent::LinkedChange | BoxEvent::FoundChange(_) => {}
             BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
             BoxEvent::Run(own) => self.run(agent, *own, window, cx),
             BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
@@ -701,6 +705,17 @@ impl Screens {
         // Without anything in it, there is no time to keep either.
         self.boxes.drafts.edit(host, whom, "", &[], Duration::ZERO);
         self.write_drafts(cx);
+    }
+
+    /// The new workspace has it now.
+    pub(crate) fn forget_workspace_draft(&mut self, whom: For<'_>, cx: &mut Context<Self>) {
+        self.boxes.drafts.edit("", whom, "", &[], Duration::ZERO);
+        self.write_drafts(cx);
+    }
+
+    /// Whether nothing else is kept for a new workspace.
+    pub(crate) fn has_workspace_draft(&self, whom: For<'_>, text: &str) -> bool {
+        self.boxes.drafts.of("", whom).0 == text
     }
 
     fn write_drafts(&mut self, cx: &mut Context<Self>) {

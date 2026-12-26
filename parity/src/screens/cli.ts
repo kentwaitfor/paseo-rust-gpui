@@ -4,13 +4,15 @@ import { parseArgs } from "node:util";
 import type { Page } from "playwright";
 import { captureFolder, originalDaemon } from "../daemon.ts";
 import { withoutProviders } from "../programs.ts";
+import { continueInSandbox } from "../sandbox.ts";
 import { World } from "../world.ts";
 import { looksSame } from "./image.ts";
 import { type Screen, screens } from "./list.ts";
 import { type Seeded, seed } from "./seed.ts";
 import { type OpenApp, openDesktop, openWeb, type Theme } from "./targets.ts";
 
-const OUTPUT = path.join(import.meta.dirname, "..", "..", "screens", path.basename(captureFolder()));
+const SCREENS = path.join(import.meta.dirname, "..", "..", "screens");
+const OUTPUT = path.join(SCREENS, path.basename(captureFolder()));
 const USAGE = `Usage: npm run screens -- <web-wide|web-phone|desktop> [--app <desktop app>] [--only <name>]
 
 Takes every screen twice, in light and dark, and reports any that differ between the two.`;
@@ -37,6 +39,8 @@ const chosen = screens.filter(
   ({ name, wideOnly }) =>
     (!values.only || name === values.only) && !(wideOnly && target === "web-phone"),
 );
+
+continueInSandbox(SCREENS);
 
 let different = 0;
 const results = await Promise.allSettled(

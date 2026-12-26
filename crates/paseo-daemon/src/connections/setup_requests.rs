@@ -88,8 +88,8 @@ pub async fn status(
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Workspace setup observation requires owned subscriptions")]
-pub struct NeedsNewer;
+#[error("{0} observation requires owned subscriptions")]
+pub struct NeedsNewer(pub &'static str);
 
 pub async fn subscribe(
     daemon: &Daemon,
@@ -97,7 +97,7 @@ pub async fn subscribe(
     outbox: &Outbox,
 ) -> Result<Answer, NeedsNewer> {
     if !outbox.form.setups || outbox.form.old.is_some() {
-        return Err(NeedsNewer);
+        return Err(NeedsNewer("Workspace setup"));
     }
     let (setup, number) = now_of(daemon, &request.workspace_id).await;
     let id = Uuid::new_v4().to_string();

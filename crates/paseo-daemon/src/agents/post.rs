@@ -59,7 +59,7 @@ impl Audience for Weak<Agents> {
         async move {
             let agents = agents.ok_or("The daemon ends")?;
             let Letter { id, sender, text } = letter;
-            let sent = agents.send_from(&to, &*text, sender, Some(&id), When::Next);
+            let sent = agents.send_in_mode(&to, &*text, sender, Some(&id), When::Next, None);
             sent.await.map(drop).map_err(|error| error.to_string())
         }
         .boxed()

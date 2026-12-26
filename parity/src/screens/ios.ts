@@ -4,7 +4,8 @@
  *   npm run screens-ios -- --app <Paseo.app built for the simulator> [--only <name>]
  *
  * The app tries localhost:6767, where an installed Paseo listens, unless it was built with
- * EXPO_PUBLIC_LOCAL_DAEMON=127.0.0.1:47620. This refuses any other build.
+ * EXPO_PUBLIC_LOCAL_DAEMON=127.0.0.1:47620. This refuses any other build, because the simulator cannot run in the
+ * sandbox that the daemon is in.
  *
  * Takes every screen twice, in light and dark, and reports any that differ between the two. Positions
  * of elements are not saved, and screens that need a click are left out.

@@ -32,6 +32,9 @@ use paseo_ui::shortcut::Keyboard;
 use paseo_ui::theme::Preference;
 use serde_json::json;
 
+#[path = "message_box/creating.rs"]
+mod creating;
+
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
 const NOW: When = When::Now(ActiveTurnBehavior::Steer);

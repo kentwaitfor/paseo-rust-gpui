@@ -80,8 +80,6 @@ pub type Missing = &'static str;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
-    #[error("This daemon cannot {0} yet")]
-    Missing(Missing),
     #[error("{0}")]
     Invalid(&'static str),
     #[error("{0}")]
@@ -90,20 +88,7 @@ pub enum ListError {
     #[error(transparent)]
     Terminals(#[from] Newer),
     #[error(transparent)]
-    Setup(#[from] NeedsNewer),
-}
-
-impl From<Missing> for ListError {
-    fn from(missing: Missing) -> Self {
-        Self::Missing(missing)
-    }
-}
-
-fn first_missing(parts: &[(bool, Missing)]) -> Result<(), Missing> {
-    match parts.iter().find(|(asked, _)| *asked) {
-        Some((_, name)) => Err(name),
-        None => Ok(()),
-    }
+    Old(#[from] NeedsNewer),
 }
 
 pub async fn list(
@@ -949,8 +934,7 @@ pub async fn send(
     daemon: &Daemon,
     request: SendAgentMessageRequest,
     steers: bool,
-) -> Result<SessionOutboundMessage, Missing> {
-    first_missing(&[(request.session_mode.is_some(), "change an agent's mode")])?;
+) -> SessionOutboundMessage {
     let from_agent = request.source_agent_id.is_some();
     let when = match request.active_turn_behavior {
         Some(AgentActiveTurnBehavior::Queue) => When::Next,
@@ -974,7 +958,10 @@ pub async fn send(
     };
     let (agent_id, sent) = match agents.named(&request.agent_id).await {
         Ok(id) => {
-            let sent = agents.send_from(&id, words, sender, message, when).await;
+            let mode = request.session_mode;
+            let sent = agents
+                .send_in_mode(&id, words, sender, message, when, mode)
+                .await;
             (id, sent)
         }
         Err(error) => (request.agent_id, Err(error)),
@@ -984,21 +971,19 @@ pub async fn send(
         Err(error) => (None, Some(error.to_string())),
     };
     let queued = queued.as_ref();
-    Ok(SessionOutboundMessage::SendAgentMessageResponse(Box::new(
-        SendAgentMessageResponseMessage {
-            r#type: Default::default(),
-            payload: SendAgentMessageResponseMessagePayload {
-                request_id: request.request_id,
-                agent_id,
-                accepted: error.is_none(),
-                delivery_status: queued.map(|_| Default::default()),
-                message_id: queued.map(|queued| queued.message_id.clone()),
-                active_turn_behavior: queued.map(|queued| behavior(queued.haste)),
-                guidance: queued.map(|queued| queued.guidance.into()),
-                error,
-            },
+    SessionOutboundMessage::SendAgentMessageResponse(Box::new(SendAgentMessageResponseMessage {
+        r#type: Default::default(),
+        payload: SendAgentMessageResponseMessagePayload {
+            request_id: request.request_id,
+            agent_id,
+            accepted: error.is_none(),
+            delivery_status: queued.map(|_| Default::default()),
+            message_id: queued.map(|queued| queued.message_id.clone()),
+            active_turn_behavior: queued.map(|queued| behavior(queued.haste)),
+            guidance: queued.map(|queued| queued.guidance.into()),
+            error,
         },
-    )))
+    }))
 }
 
 /// Moves an agent to another provider with a message.

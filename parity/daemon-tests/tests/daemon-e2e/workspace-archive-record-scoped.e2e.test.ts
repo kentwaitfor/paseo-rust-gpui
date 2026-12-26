@@ -1,5 +1,7 @@
 // From Paseo 0.22.4, packages/server/src/server/workspace-archive-record-scoped.e2e.test.ts.
-// Only the setup was changed: a home that is kept for the restart. The command line program is the published one.
+// Only the setup was changed: a home that is kept for the restart, and a Git folder is deleted until it is gone,
+// because Node leaves all of it without an error if the daemon renames a file in it at that moment. The command line
+// program is the published one.
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
@@ -33,6 +35,16 @@ const tempRoots: string[] = [];
 beforeEach(async () => {
   ctx = await createDaemonTestContext();
 });
+
+/** The daemon may still write into the folder. Then the next try deletes it. */
+function isDeleted(folder: string): boolean {
+  try {
+    rmSync(folder, { recursive: true, force: true });
+  } catch {
+    return false;
+  }
+  return !existsSync(folder);
+}
 
 afterEach(async () => {
   await ctx.cleanup();
@@ -467,7 +479,7 @@ test("worktree archive by absolute path blocks an orphaned directory until force
   const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd })
     .toString()
     .trim();
-  rmSync(gitDir, { recursive: true, force: true });
+  await expect.poll(() => isDeleted(gitDir)).toBe(true);
 
   const archive = ["worktree", "archive", cwd, "--json"];
   const blocked = await runCliResult(archive, repoDir);

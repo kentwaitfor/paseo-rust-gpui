@@ -30,11 +30,13 @@ pub mod mock;
 pub mod omp;
 pub mod opencode;
 pub mod owner_socket;
+pub mod phones;
 pub mod program;
 pub mod project_command;
 pub mod project_files;
 pub mod registry;
 pub mod relay_socket;
+mod releases;
 pub mod service_ports;
 mod shapes;
 pub mod shell;
@@ -42,6 +44,7 @@ mod shrink;
 pub mod ssh;
 pub mod storage;
 pub mod suggest;
+mod updater;
 pub mod uploads;
 #[cfg_attr(
     not(test),

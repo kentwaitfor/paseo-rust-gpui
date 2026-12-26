@@ -487,12 +487,12 @@ packages/cli/tests/23-daemon-sigint-supervisor.test.ts	3	-	as is	Daemon command.
 packages/cli/tests/24-daemon-stop-ownership.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/25-daemon-restart-supervisor.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/27-agent-delete.test.ts	1	-	as is	
-packages/cli/tests/28-client-ipc-targets.test.ts	3	-	as is	
-packages/cli/tests/29-agent-id-resolution.test.ts	1	-	as is	
-packages/cli/tests/30-cwd-filter-paths.test.ts	1	-	as is	
+packages/cli/tests/28-client-ipc-targets.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/29-agent-id-resolution.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/30-cwd-filter-paths.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
 packages/cli/tests/31-schedule.test.ts	7	-	as is	Schedules
 packages/cli/tests/32-daemon-set-password.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
-packages/cli/tests/32-open-project.test.ts	3	-	as is	
+packages/cli/tests/32-open-project.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
 packages/cli/tests/33-daemon-stop-tree-kill.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/34-daemon-status-auth.test.ts	3	-	as is	
 packages/cli/tests/34-daemon-stop-stale-reachable.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
@@ -507,7 +507,7 @@ packages/cli/tests/42-agent-open.test.ts	3	-	as is
 packages/cli/tests/42-test-daemon-ephemeral-port.test.ts	1	-	as is	Port 0 as the listen address
 packages/cli/tests/43-agent-follow-closed-stdout.test.ts	1	-	as is	
 packages/cli/tests/44-daemon-status-ssh.test.ts	3	-	as is	
-packages/cli/tests/44-usage.test.ts	3	-	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/cli/tests/44-usage.test.ts	7	-	as is	A plugin that reports usage
 packages/cli/tests/45-daemon-terminals-survive.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/46-daemon-terminal-worker-upgrade.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/47-hub-run.test.ts	7	-	as is	Hub
@@ -525,13 +525,13 @@ packages/desktop/e2e/app-scheme-code-cache.e2e.mjs	-	out	-	Electron internals
 packages/desktop/e2e/app-scheme-code-cache.spec.ts	-	out	-	Electron internals
 packages/desktop/e2e/appearance-font-size.electron.mjs	-	4	script	
 packages/desktop/e2e/appearance-theme.electron.mjs	-	4	script	
-packages/desktop/e2e/browser-fill.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-focus.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-permissions.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-profiles.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-proxy.e2e.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-tab-drag.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-tabs.e2e.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-fill.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-focus.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-permissions.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-profiles.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-proxy.e2e.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-tab-drag.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-tabs.e2e.mjs	-	4	script	In-app browser
 packages/desktop/e2e/compact-composer.electron.mjs	-	4	script	
 packages/desktop/e2e/daemon-lifecycle-renderer.electron.mjs	-	4	script	
 packages/desktop/e2e/daemon-lifecycle.e2e.mjs	-	4	script	
