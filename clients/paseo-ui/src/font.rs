@@ -1,6 +1,7 @@
 //! The fonts of the interface.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 #[cfg(target_os = "linux")]
 use std::{process::Command, sync::LazyLock};
 
@@ -63,6 +64,12 @@ struct Families {
 
 impl Global for Families {}
 
+thread_local! {
+    /// The interface's family once more, for places that know only the window. GPUI runs an app in
+    /// one thread.
+    static INTERFACE: RefCell<Option<SharedString>> = const { RefCell::new(None) };
+}
+
 pub(crate) fn init(cx: &mut App) {
     add_files(cx);
     let installed = cx.text_system().all_font_names();
@@ -71,6 +78,7 @@ pub(crate) fn init(cx: &mut App) {
         code: own_code(&installed),
         installed,
     };
+    INTERFACE.set(Some(families.interface.clone()));
     cx.set_global(families);
 }
 
@@ -82,6 +90,7 @@ pub fn choose(interface: &[String], code: &[String], cx: &mut App) {
     let families = cx.global::<Families>();
     if families.interface != interface || families.code != code {
         let families = cx.global_mut::<Families>();
+        INTERFACE.set(Some(interface.clone()));
         (families.interface, families.code) = (interface, code);
         cx.refresh_windows();
     }
@@ -126,10 +135,12 @@ pub fn code(cx: &App) -> SharedString {
     cx.global::<Families>().code.clone()
 }
 
-/// The height that a browser gives to a line of the interface that asks for none.
+/// The height that a browser gives to a line of the interface that asks for none. It depends on the
+/// font that the person chose.
 pub fn line_height(size: Pixels, window: &Window) -> Pixels {
     let texts = window.text_system();
-    let font: Font = font(family());
+    let family = INTERFACE.with_borrow(Clone::clone).unwrap_or_else(family);
+    let font: Font = font(family);
     let font = texts.resolve_font(&font);
     let above = texts.ascent(font, size);
     let below = texts.descent(font, size).abs();

@@ -4,8 +4,10 @@
 //! them and in what order, and what waits behind "Show more". [`Arrangement`] is what the user
 //! chose for it.
 
+mod actions;
 mod activity;
 pub mod adding;
+mod archiving;
 mod arrangement;
 mod change;
 mod closed;
@@ -18,6 +20,8 @@ mod layouts;
 mod list;
 pub mod new_workspace;
 mod project;
+mod removing;
+mod renaming;
 mod retry;
 mod state;
 pub mod subagents;
@@ -27,17 +31,23 @@ mod testing;
 mod workspace;
 pub mod worktree_setup;
 
+pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity, archives_with_tab};
+pub use archiving::{describe_loss, question_before_archiving};
 pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, Checks};
 pub use closed::{ClosedTab, ClosedTabs};
 pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
 pub use elsewhere::Elsewhere;
-pub use key::{HostId, ProjectKey, WorkspaceKey};
+pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 pub use layouts::Layouts;
 pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
 pub use project::{Host, Placed, Told, placed};
+pub use removing::{
+    Impact, REMOVE_TITLE, WorkspaceLoss, active_workspaces, question_before_removing,
+};
+pub use renaming::{Renaming, Written};
 pub use retry::Retry;
 pub use state::State;
 pub use tabs::{Subject, Tab, Tabs, row_scrolls, tab_widths};

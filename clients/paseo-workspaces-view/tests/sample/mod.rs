@@ -1,6 +1,7 @@
 //! The made-up workspaces that the original showed when it was measured, and an app around the list.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -14,7 +15,7 @@ use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{
-    Activities, Arrangement, Grouping, Host, HostId, List, Told, WorkspaceKey, list,
+    Abilities, Activities, Arrangement, Grouping, Host, HostId, List, Told, WorkspaceKey, list,
 };
 use paseo_workspaces_view::{ListEvent, ListView};
 use serde::Deserialize;
@@ -78,10 +79,12 @@ pub struct App {
     view: Entity<ListView>,
     /// What the user wanted.
     pub events: Vec<ListEvent>,
+    pub archiving: BTreeSet<String>,
+    pub removing: BTreeSet<String>,
 }
 
 impl App {
-    fn list(&mut self) -> List {
+    pub fn list(&mut self) -> List {
         let id = HostId("srv_parity".into());
         let told = match self.is_empty {
             true => Told {
@@ -101,6 +104,15 @@ impl App {
             has_times: true,
             adds_workspaces: true,
             adds_loose_workspaces: true,
+            can: Abilities {
+                pins: true,
+                marks_unread: true,
+                archives: true,
+                tells_losses: true,
+                removes_projects: true,
+            },
+            archiving: &self.archiving,
+            removing: &self.removing,
         };
         list(&[host], &mut self.arrangement, self.selected.as_ref())
     }
@@ -122,7 +134,7 @@ impl App {
         self.show(cx);
     }
 
-    fn show(&mut self, cx: &mut Context<Self>) {
+    pub fn show(&mut self, cx: &mut Context<Self>) {
         let (list, selected) = (self.list(), self.selected.clone());
         self.view
             .update(cx, |view, cx| view.show(list, selected, cx));
@@ -175,13 +187,15 @@ pub fn shell(
         let top = Shell::top_of_list(cx);
         let app = cx.new(|cx| {
             let nothing = list(&[], &mut Arrangement::default(), None);
-            let view = cx.new(|_| ListView::new(top, nothing, clock));
+            let view = cx.new(|cx| ListView::new(top, nothing, clock, window, cx));
             cx.subscribe(&view, |app: &mut App, _, event, cx| app.hear(event, cx))
                 .detach();
             let mut app = App {
                 measured,
                 arrangement,
                 selected: None,
+                archiving: BTreeSet::new(),
+                removing: BTreeSet::new(),
                 is_empty: look.is_empty,
                 view,
                 events: vec![],

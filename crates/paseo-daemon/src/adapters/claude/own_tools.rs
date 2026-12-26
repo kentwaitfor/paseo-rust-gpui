@@ -2,10 +2,11 @@
 
 use std::fmt;
 
-use paseo_core::agents::{Config, ToolRef, ToolServers};
+use paseo_core::agents::{Config, ToolRef, ToolServer};
 use serde_json::{Map, Value, json};
 
 use super::setup::Version;
+use crate::adapters::equipped;
 
 /// The first version that takes tool servers without having them on its command line, where other
 /// programs could see their keys.
@@ -35,11 +36,13 @@ impl fmt::Display for Skipped<'_> {
     }
 }
 
-/// Adds them to the options of the Agent SDK.
+/// Adds them to the options of the Agent SDK. The helper offers the daemon's own tools inside its
+/// process, which every version of Claude Code takes.
 pub fn add<'a>(
     options: &mut Value,
     config: &'a Config,
     version: Option<Version>,
+    has_own: bool,
 ) -> Option<Skipped<'a>> {
     if let Some(policy) = &config.tool_policy {
         let own = options["allowedTools"].as_array();
@@ -55,31 +58,43 @@ pub fn add<'a>(
         }
         options["allowedTools"] = allowed.into();
     }
-    let servers = config.tool_servers.as_ref();
-    let servers = servers.filter(|servers| !servers.is_empty())?;
-    if let Some(version) = version.filter(|version| *version < SINCE) {
-        return Some(Skipped {
-            names: servers.keys().map(String::as_str).collect(),
-            version,
-        });
+    let servers = config.tool_servers.iter().flatten();
+    let (own, others): (Vec<_>, Vec<_>) =
+        servers.partition(|(name, _)| has_own && *name == equipped::NAME);
+    let old = version.filter(|version| *version < SINCE && !others.is_empty());
+    let mut forms = Map::new();
+    if old.is_none() && !others.is_empty() {
+        forms.extend(
+            others
+                .iter()
+                .map(|(name, server)| in_sdk_form(name, server)),
+        );
+        options["mcpServersDelivery"] = "initialize".into();
     }
-    options["mcpServers"] = in_sdk_form(servers).into();
-    options["mcpServersDelivery"] = "initialize".into();
-    None
+    for (name, server) in own {
+        let mut form = json!(server);
+        form["type"] = "sdk".into();
+        form["name"] = name.as_str().into();
+        forms.insert(name.clone(), form);
+    }
+    if !forms.is_empty() {
+        options["mcpServers"] = forms.into();
+    }
+    old.map(|version| Skipped {
+        names: others.iter().map(|(name, _)| name.as_str()).collect(),
+        version,
+    })
 }
 
-fn in_sdk_form(servers: &ToolServers) -> Map<String, Value> {
-    let servers = servers.iter().map(|(name, server)| {
-        // Paseo's form is the SDK's own.
-        let mut form = json!(server);
-        if let Some(form) = form.as_object_mut()
-            && form.get("alwaysLoad") == Some(&false.into())
-        {
-            form.remove("alwaysLoad");
-        }
-        (name.clone(), form)
-    });
-    servers.collect()
+/// Paseo's form is the SDK's own.
+fn in_sdk_form(name: &str, server: &ToolServer) -> (String, Value) {
+    let mut form = json!(server);
+    if let Some(form) = form.as_object_mut()
+        && form.get("alwaysLoad") == Some(&false.into())
+    {
+        form.remove("alwaysLoad");
+    }
+    (name.to_owned(), form)
 }
 
 #[cfg(test)]
@@ -102,7 +117,7 @@ mod tests {
             ..Config::default()
         };
         let mut options = json!({ "allowedTools": ["Read", "Bash"] });
-        assert_eq!(add(&mut options, &config, Some(SINCE)), None);
+        assert_eq!(add(&mut options, &config, Some(SINCE), false), None);
         let expected = json!({
             "allowedTools": ["Read", "Bash", "mcp__docs__read"],
             "mcpServers": {
@@ -114,7 +129,7 @@ mod tests {
         assert_eq!(options, expected);
 
         let mut options = json!({});
-        let skipped = add(&mut options, &config, Some(Version(2, 1, 325)));
+        let skipped = add(&mut options, &config, Some(Version(2, 1, 325)), false);
         assert_eq!(
             skipped.unwrap().to_string(),
             "Skipped external MCP servers 'docs', 'files' because Claude Code 2.1.325 is older \
@@ -126,7 +141,35 @@ mod tests {
     #[test]
     fn an_agent_without_tools_of_its_own_changes_nothing() {
         let mut options = json!({});
-        assert_eq!(add(&mut options, &Config::default(), None), None);
+        assert_eq!(add(&mut options, &Config::default(), None, false), None);
         assert_eq!(options, json!({}));
+    }
+
+    #[test]
+    fn an_old_claude_gets_the_daemons_own_tools_too() {
+        let config = Config {
+            tool_servers: serde_json::from_value(json!({
+                "docs": { "type": "http", "url": "https://docs.example" },
+                "paseo": { "type": "http", "url": "http://127.0.0.1:1", "headers": { "A": "b" } },
+            }))
+            .unwrap(),
+            ..Config::default()
+        };
+        let own = json!({
+            "type": "sdk", "name": "paseo", "url": "http://127.0.0.1:1", "headers": { "A": "b" },
+        });
+        let mut options = json!({});
+        let skipped = add(&mut options, &config, Some(Version(2, 1, 325)), true);
+        assert_eq!(skipped.unwrap().names, ["docs"]);
+        assert_eq!(options, json!({ "mcpServers": { "paseo": own } }));
+
+        let mut options = json!({});
+        assert_eq!(add(&mut options, &config, Some(SINCE), true), None);
+        assert_eq!(options["mcpServers"]["paseo"], own);
+        assert_eq!(options["mcpServers"]["docs"]["type"], "http");
+
+        // The user has a server with the same name.
+        let skipped = add(&mut json!({}), &config, Some(Version(2, 1, 325)), false);
+        assert_eq!(skipped.unwrap().names, ["docs", "paseo"]);
     }
 }

@@ -12,11 +12,10 @@ use paseo_ui::names::SIDEBAR_WORKSPACES;
 use sample::{Look, measured, named, started};
 
 /// What this list does not have, or not yet.
-const MISSING: [&str; 5] = [
+const MISSING: [&str; 4] = [
     "project-status-dot",
     "status-ring",
     "sidebar-phone-",
-    "sidebar-workspace-kebab-",
     // It has a height only while a message covers the end of the list.
     "sidebar-toast-clearance",
 ];
