@@ -112,6 +112,17 @@ impl Connection {
     }
 
     /// Whether both lead to the same place in the same way.
+    /// Without what was only learned about it, so that ways can be compared.
+    pub(crate) fn way(&self) -> Self {
+        match self {
+            Self::Relay(relayed) => Self::Relay(Relayed {
+                is_protected: false,
+                ..relayed.clone()
+            }),
+            Self::Tcp(_) | Self::Socket(_) => self.clone(),
+        }
+    }
+
     pub fn is_same_way(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Relay(one), Self::Relay(other)) => one.is_same_way(other),
@@ -186,6 +197,12 @@ impl Host {
     /// Every way to reach it. There is always one.
     pub fn connections(&self) -> &[Connection] {
         &self.connections
+    }
+
+    /// The one that is marked as preferred, whatever kind it is.
+    pub(crate) fn chosen(&self) -> Option<&Connection> {
+        let mut ways = self.connections.iter();
+        ways.find(|it| it.id() == self.preferred)
     }
 
     /// The one to try first. As in Paseo, a socket comes before every network.

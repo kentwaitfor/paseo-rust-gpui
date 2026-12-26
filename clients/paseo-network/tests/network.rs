@@ -185,6 +185,55 @@ async fn it_connects_again_by_itself() {
     ));
 }
 
+/// Nobody notices more of it than that the daemon is asked anew.
+#[tokio::test]
+async fn it_goes_another_way_once_that_one_is_open() {
+    let at = |port: u16| {
+        format!("ws://127.0.0.1:{port}/ws")
+            .parse::<Address>()
+            .unwrap()
+    };
+    let ((first, port), (second, other)) = (listener().await, listener().await);
+    let client = client(port);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome(&first));
+    connected.unwrap();
+    let mut news = client.follow();
+
+    // Nobody listens there, so it stays where it is.
+    let failure = client.move_to(at(1)).await.unwrap_err();
+    assert!(failure.to_string().contains("refused"), "{failure}");
+    assert_eq!(client.status().state, State::Connected);
+    assert!(news.try_recv().is_err());
+
+    let gone = async { while let Some(Ok(_)) = socket.next().await {} };
+    let (moved, _open, ()) = tokio::join!(client.move_to(at(other)), welcome(&second), gone);
+    moved.unwrap();
+    let mut states = vec![];
+    while states.last() != Some(&State::Connected) {
+        if let Some(News::State(state)) = news.recv().await {
+            states.push(state);
+        }
+    }
+    let through = State::Connecting { failures: 0 };
+    assert_eq!(states, [through, State::Connected]);
+}
+
+/// Also if the way before it was closed. The next loss is the new way's own.
+#[tokio::test]
+async fn it_goes_another_way_after_the_first_one_failed() {
+    let (listener, port) = listener().await;
+    let client = client(1);
+    client.connect().await.unwrap_err();
+    let address = format!("ws://127.0.0.1:{port}/ws").parse().unwrap();
+    let (moved, open) = tokio::join!(client.move_to(address), welcome(&listener));
+    moved.unwrap();
+    let connected = client.until(|status| status.state == State::Connected);
+    tokio::time::timeout(PATIENCE, connected).await.unwrap();
+    assert_eq!(client.status().last_error, None);
+    drop(open);
+    end(&client).await;
+}
+
 #[tokio::test]
 async fn the_daemon_hears_when_the_last_copy_is_gone() {
     let (listener, port) = listener().await;

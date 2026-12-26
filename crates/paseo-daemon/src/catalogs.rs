@@ -280,9 +280,10 @@ impl Catalogs {
         self.read(folder, &all, false).await
     }
 
-    /// Waits for the answer of one provider. `None` if there is no such provider.
+    /// Waits for the answer of one provider, which is asked again if it failed in this folder the
+    /// last time. `None` if there is no such provider.
     pub async fn one(self: &Arc<Self>, folder: &Folder, id: &str) -> Option<Entry> {
-        let all = self.read(folder, &[id.to_owned()], false).await;
+        let all = self.read(folder, &[id.to_owned()], true).await;
         all.into_iter().find(|entry| entry.provider == id)
     }
 
@@ -893,6 +894,20 @@ mod tests {
         let model = test.catalogs.default_model("c", "/").await;
         assert_eq!(model.as_deref(), Some("2"));
         assert_eq!(test.model(&root).await, "2");
+    }
+
+    #[tokio::test]
+    async fn one_provider_that_failed_is_asked_again_in_a_folder() {
+        let test = Test::new(Counting::default());
+        let broken = |broken| test.counting.broken.store(broken, Ordering::SeqCst);
+        for folder in [Some("/".to_owned()), None] {
+            broken(true);
+            let failed = test.catalogs.all(&folder).await.remove(0).offered;
+            assert_eq!(failed, Offered::Broken("odd".into()));
+            broken(false);
+            let entry = test.catalogs.one(&folder, "c").await.unwrap();
+            assert_eq!(entry.offered == failed, folder.is_none());
+        }
     }
 
     #[tokio::test]

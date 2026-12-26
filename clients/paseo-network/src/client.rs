@@ -101,6 +101,7 @@ pub(crate) enum Order {
     Connect(oneshot::Sender<Result<(), Failure>>),
     CameToFront,
     SetReconnects(bool),
+    MoveTo(Address, oneshot::Sender<Result<(), Failure>>),
     Close,
     Ask(Question, Answered),
     Upload(File, Answered),
@@ -185,6 +186,12 @@ impl Client {
     /// Whether to connect again by itself after a loss.
     pub fn set_reconnects(&self, reconnects: bool) {
         let _ = self.orders.send(Order::SetReconnects(reconnects));
+    }
+
+    /// Goes another way to the same daemon, for all copies. Until that way is open, nothing changes,
+    /// and nothing does if it fails or nobody waits for this any more.
+    pub async fn move_to(&self, address: Address) -> Result<(), Failure> {
+        self.order(|done| Order::MoveTo(address, done)).await
     }
 
     /// Closes it for all copies, and for good.
@@ -880,7 +887,9 @@ struct Driver<N: Network> {
     shown_config: watch::Sender<daemon_config::Shown>,
     network: N,
     started: Instant,
-    link: Option<Link<N::Socket>>,
+    links: HashMap<SocketId, Link<N::Socket>>,
+    /// The way to go once it is open.
+    next: Option<Next>,
     reports: UnboundedSender<(SocketId, Report)>,
     reported: UnboundedReceiver<(SocketId, Report)>,
     orders: UnboundedReceiver<Order>,
@@ -900,9 +909,14 @@ struct Driver<N: Network> {
     answered: UnboundedReceiver<Answer>,
 }
 
-/// The WebSocket of the connection.
+struct Next {
+    socket: SocketId,
+    address: Address,
+    done: oneshot::Sender<Result<(), Failure>>,
+}
+
+/// A WebSocket.
 struct Link<S> {
-    id: SocketId,
     socket: S,
     /// There if a relay is between.
     tunnel: Option<Tunnel>,
@@ -956,7 +970,8 @@ impl<N: Network> Driver<N> {
             shown_config,
             network,
             started: Instant::now(),
-            link: None,
+            links: HashMap::new(),
+            next: None,
             reports,
             reported,
             orders,
@@ -1004,7 +1019,7 @@ impl<N: Network> Driver<N> {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
             let checkouts = self.checkouts.wake_at();
-            let tunnel = self.link.as_ref().and_then(Link::wake_at);
+            let tunnel = self.links.values().filter_map(Link::wake_at).min();
             let (directory, chats) = (self.directory.wake_at(), self.chats.wake_at());
             let wake = [own, lists, checkouts, directory, chats, tunnel]
                 .into_iter()
@@ -1020,7 +1035,9 @@ impl<N: Network> Driver<N> {
                 }
             };
             let has_piece = self.connection.has_piece();
-            let (link, network) = (&self.link, &self.network);
+            let current = self.connection.socket();
+            let link = current.and_then(|id| self.links.get(&id));
+            let network = &self.network;
             let room = async move {
                 match link {
                     Some(link) if has_piece => {
@@ -1075,6 +1092,7 @@ impl<N: Network> Driver<N> {
             }
             Order::CameToFront => self.connection.came_to_front(now),
             Order::SetReconnects(reconnects) => self.connection.set_reconnects(reconnects),
+            Order::MoveTo(address, done) => self.prepare(address, done),
             Order::Close => self.connection.close(),
             Order::Ask(question, answered) => {
                 let id = self.connection.ask(now, question);
@@ -1168,17 +1186,78 @@ impl<N: Network> Driver<N> {
     /// The daemon at the other end of a relay did not answer the last hello.
     fn greet_again(&mut self) {
         let now = self.started.elapsed();
-        let link = self.link.as_mut();
-        if let Some((id, tunnel)) = link.and_then(|it| Some((it.id, it.tunnel.as_mut()?))) {
+        let due = |(_, link): &(_, &mut Link<_>)| link.wake_at().is_some_and(|at| at <= now);
+        let due = self.links.iter_mut().find(due);
+        if let Some((id, tunnel)) = due.and_then(|(id, link)| Some((*id, link.tunnel.as_mut()?))) {
             let steps = tunnel.tick(now);
             self.take(id, steps);
         }
     }
 
+    fn open(&mut self, socket: SocketId, address: &Address) {
+        let reports = Reports {
+            socket,
+            to: self.reports.clone(),
+        };
+        let daemon = address.relayed_to();
+        // The relay must not see it. It goes in the encrypted hello.
+        let password = self.connection.settings().introduction.password.as_ref();
+        let password = password.filter(|_| daemon.is_none());
+        let link = Link {
+            tunnel: daemon.copied().map(Tunnel::new),
+            socket: self.network.open(address, password, reports),
+        };
+        self.links.insert(socket, link);
+    }
+
+    /// Opens another way beside the one in use.
+    fn prepare(&mut self, address: Address, done: oneshot::Sender<Result<(), Failure>>) {
+        self.give_up_next(Failure::Closed);
+        let socket = self.connection.reserve();
+        self.open(socket, &address);
+        self.next = Some(Next {
+            socket,
+            address,
+            done,
+        });
+    }
+
+    fn give_up_next(&mut self, why: Failure) {
+        if let Some(next) = self.next.take() {
+            if let Some(link) = self.links.remove(&next.socket) {
+                link.socket.close(1000, "Client closed");
+            }
+            let _ = next.done.send(Err(why));
+        }
+    }
+
+    fn hear_next(&mut self, report: Report) {
+        let reason = match report {
+            Report::Opened => {
+                if self.next.as_ref().is_some_and(|next| next.done.is_closed()) {
+                    self.give_up_next(Failure::Closed);
+                } else if let Some(next) = self.next.take() {
+                    let now = self.now();
+                    self.connection.take_over(now, next.address, next.socket);
+                    let _ = next.done.send(Ok(()));
+                }
+                return;
+            }
+            // The daemon says nothing before the hello.
+            Report::Received(_) => return,
+            Report::Failed(reason) => reason,
+            Report::Closed { reason, .. } => Some(reason),
+        };
+        let reason = reason.filter(|reason| !reason.is_empty());
+        self.give_up_next(Failure::Lost {
+            reason: reason.unwrap_or_else(|| "Transport error".into()),
+            sent: false,
+        });
+    }
+
     fn hear(&mut self, socket: SocketId, report: Report) {
         let now = self.started.elapsed();
-        let link = self.link.as_mut().filter(|link| link.id == socket);
-        match link.map(|link| &mut link.tunnel) {
+        match self.links.get_mut(&socket).map(|link| &mut link.tunnel) {
             Some(Some(tunnel)) => {
                 let steps = tunnel.hear(now, report);
                 self.take(socket, steps);
@@ -1192,13 +1271,13 @@ impl<N: Network> Driver<N> {
     /// Does what the encryption wants.
     fn take(&mut self, socket: SocketId, steps: Steps) {
         let Steps { send, close, tell } = steps;
-        if let Some(link) = self.link.as_mut().filter(|link| link.id == socket)
+        if let Some(link) = self.links.get_mut(&socket)
             && let Some(frame) = send
         {
             link.socket.send(frame);
         }
         if let Some(close) = close
-            && let Some(link) = self.link.take_if(|link| link.id == socket)
+            && let Some(link) = self.links.remove(&socket)
         {
             link.socket.close(close.code, close.reason);
         }
@@ -1208,12 +1287,19 @@ impl<N: Network> Driver<N> {
     }
 
     fn tell(&mut self, socket: SocketId, report: Report) {
+        if self.next.as_ref().is_some_and(|next| next.socket == socket) {
+            self.hear_next(report);
+            return;
+        }
         let now = self.now();
         match report {
             Report::Opened => self.connection.opened(socket),
             Report::Received(frame) => self.connection.received(now, socket, frame),
             Report::Failed(reason) => self.connection.failed(now, socket, reason.as_deref()),
-            Report::Closed { code, reason } => self.connection.closed(now, socket, code, &reason),
+            Report::Closed { code, reason } => {
+                self.links.remove(&socket);
+                self.connection.closed(now, socket, code, &reason);
+            }
         }
     }
 
@@ -1243,23 +1329,11 @@ impl<N: Network> Driver<N> {
             };
             match effect {
                 Effect::Open(socket) => {
-                    let reports = Reports {
-                        socket,
-                        to: self.reports.clone(),
-                    };
-                    let settings = self.connection.settings();
-                    let daemon = settings.address.relayed_to();
-                    // The relay must not see it. It goes in the encrypted hello.
-                    let password = settings.introduction.password.as_ref();
-                    let password = password.filter(|_| daemon.is_none());
-                    self.link = Some(Link {
-                        id: socket,
-                        tunnel: daemon.copied().map(Tunnel::new),
-                        socket: self.network.open(&settings.address, password, reports),
-                    });
+                    let address = self.connection.settings().address.clone();
+                    self.open(socket, &address);
                 }
                 Effect::Send(to, frame) => {
-                    if let Some(link) = self.link.as_mut().filter(|link| link.id == to) {
+                    if let Some(link) = self.links.get_mut(&to) {
                         match &mut link.tunnel {
                             Some(tunnel) => {
                                 let steps = tunnel.seal(frame);
@@ -1274,7 +1348,7 @@ impl<N: Network> Driver<N> {
                     code,
                     reason,
                 } => {
-                    if let Some(link) = self.link.take_if(|link| link.id == socket) {
+                    if let Some(link) = self.links.remove(&socket) {
                         link.socket.close(code, reason);
                     }
                 }

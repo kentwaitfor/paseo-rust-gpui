@@ -10,7 +10,7 @@ use gpui::{
     App, Bounds, Context, ElementId, ExternalPaths, FileDropEvent, HeadlessAppContext, KeyUpEvent,
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformInput, Point, Render, ScrollDelta, ScrollEvent, Size, TestAppContext, TouchEvent,
-    TouchId, TouchPhase, VisualTestContext, Window, px,
+    TouchId, TouchPhase, VisualTestContext, Window, point, px,
 };
 use serde_json::Value;
 
@@ -140,6 +140,18 @@ impl Driver {
             self.window.simulate_mouse_move(end, button, none);
         }
         self.window.simulate_mouse_up(end, button, none);
+    }
+
+    /// Turns the wheel over an element, downwards if `points` is positive.
+    pub fn scroll(&mut self, name: &Name, points: f32) {
+        self.hover(name);
+        let position = self.find(name).expect("the mouse is on it").center();
+        self.window.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-points))),
+            ..ScrollEvent::default()
+        });
+        self.window.run_until_parked();
     }
 
     /// Puts a finger down, moves it by each of `steps` with some time between them, and leaves it

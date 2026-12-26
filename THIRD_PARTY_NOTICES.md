@@ -108,6 +108,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-setup/src`, `clients/paseo-setup/tests/setup.rs` | Written in Rust after the model of the first setup in Paseo's app and its tests |
 | `clients/paseo-setup-view/src`, `clients/paseo-app/src/setup.rs` | Written in Rust after the first setup of Paseo's app, with its texts |
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
+| `clients/paseo-hosts/tests/original-ways.jsonl` | Which way to a host Paseo's app took in 300 random stories, recorded from its source |
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, cards, sheets and the way it shows markdown |
