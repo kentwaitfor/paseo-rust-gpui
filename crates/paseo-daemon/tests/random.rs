@@ -30,53 +30,165 @@ type Place = u8;
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "do", rename_all = "camelCase")]
 enum Action {
-    OpenProject { folder: &'static str },
-    AddProject { folder: &'static str },
-    RenameProject { project: Place, text: &'static str },
-    RemoveProject { project: Place },
+    OpenProject {
+        folder: &'static str,
+    },
+    AddProject {
+        folder: &'static str,
+    },
+    RenameProject {
+        project: Place,
+        text: &'static str,
+    },
+    RemoveProject {
+        project: Place,
+    },
     /// `on` makes a new branch.
-    CreateWorktree { text: &'static str, on: bool },
+    CreateWorktree {
+        text: &'static str,
+        on: bool,
+    },
     /// `on` forces it.
-    ArchiveWorkspace { workspace: Place, on: bool },
-    UndoArchive { workspace: Place },
-    RestoreWorkspace { workspace: Place },
-    InspectRecovery { workspace: Place },
-    TitleWorkspace { workspace: Place, text: &'static str },
-    PinWorkspace { workspace: Place, on: bool },
-    MarkUnread { workspace: Place },
-    ClearUnread { workspace: Place },
-    LabelWorkspace { workspace: Place, text: &'static str, on: bool },
-    CreateAgent { workspace: Place, mode: Place, prompt: Option<&'static str> },
-    Send { agent: Place, prompt: &'static str },
+    ArchiveWorkspace {
+        workspace: Place,
+        on: bool,
+    },
+    UndoArchive {
+        workspace: Place,
+    },
+    RestoreWorkspace {
+        workspace: Place,
+    },
+    InspectRecovery {
+        workspace: Place,
+    },
+    TitleWorkspace {
+        workspace: Place,
+        text: &'static str,
+    },
+    PinWorkspace {
+        workspace: Place,
+        on: bool,
+    },
+    MarkUnread {
+        workspace: Place,
+    },
+    ClearUnread {
+        workspace: Place,
+    },
+    LabelWorkspace {
+        workspace: Place,
+        text: &'static str,
+        on: bool,
+    },
+    CreateAgent {
+        workspace: Place,
+        mode: Place,
+        prompt: Option<&'static str>,
+    },
+    Send {
+        agent: Place,
+        prompt: &'static str,
+    },
     /// To what the agent asks. `on` allows it.
-    Answer { agent: Place, on: bool },
-    Cancel { agent: Place },
-    ArchiveAgent { agent: Place },
-    UnarchiveAgent { agent: Place },
-    DeleteAgent { agent: Place },
-    NameAgent { agent: Place, text: &'static str },
-    SetMode { agent: Place, mode: Place },
-    SetThinking { agent: Place, on: bool },
-    ClearAttention { agent: Place },
-    RefreshAgent { agent: Place },
-    CreateTerminal { workspace: Place, text: &'static str },
-    RenameTerminal { terminal: Place, text: &'static str },
-    KillTerminal { terminal: Place },
+    Answer {
+        agent: Place,
+        on: bool,
+    },
+    Cancel {
+        agent: Place,
+    },
+    ArchiveAgent {
+        agent: Place,
+    },
+    UnarchiveAgent {
+        agent: Place,
+    },
+    DeleteAgent {
+        agent: Place,
+    },
+    NameAgent {
+        agent: Place,
+        text: &'static str,
+    },
+    SetMode {
+        agent: Place,
+        mode: Place,
+    },
+    SetThinking {
+        agent: Place,
+        on: bool,
+    },
+    ClearAttention {
+        agent: Place,
+    },
+    RefreshAgent {
+        agent: Place,
+    },
+    CreateTerminal {
+        workspace: Place,
+        text: &'static str,
+    },
+    RenameTerminal {
+        terminal: Place,
+        text: &'static str,
+    },
+    KillTerminal {
+        terminal: Place,
+    },
     /// By another program, in the repository.
-    MakeFile { text: &'static str, number: u8 },
-    WriteFile { workspace: Place, text: &'static str, number: u8 },
+    MakeFile {
+        text: &'static str,
+        number: u8,
+    },
+    WriteFile {
+        workspace: Place,
+        text: &'static str,
+        number: u8,
+    },
     /// `on` puts it in the folder `src`.
-    CreateEntry { workspace: Place, text: &'static str, on: bool },
-    RenameEntry { workspace: Place, text: &'static str, name: &'static str },
-    DuplicateEntry { workspace: Place, text: &'static str },
-    DeleteEntry { workspace: Place, text: &'static str },
+    CreateEntry {
+        workspace: Place,
+        text: &'static str,
+        on: bool,
+    },
+    RenameEntry {
+        workspace: Place,
+        text: &'static str,
+        name: &'static str,
+    },
+    DuplicateEntry {
+        workspace: Place,
+        text: &'static str,
+    },
+    DeleteEntry {
+        workspace: Place,
+        text: &'static str,
+    },
     /// `on` takes all changes.
-    Commit { workspace: Place, text: &'static str, on: bool },
-    Discard { workspace: Place, text: &'static str },
-    SwitchBranch { workspace: Place, text: &'static str },
-    RenameBranch { workspace: Place, text: &'static str },
-    Stash { workspace: Place },
-    Unstash { workspace: Place },
+    Commit {
+        workspace: Place,
+        text: &'static str,
+        on: bool,
+    },
+    Discard {
+        workspace: Place,
+        text: &'static str,
+    },
+    SwitchBranch {
+        workspace: Place,
+        text: &'static str,
+    },
+    RenameBranch {
+        workspace: Place,
+        text: &'static str,
+    },
+    Stash {
+        workspace: Place,
+    },
+    Unstash {
+        workspace: Place,
+    },
     Reconnect,
     Restart,
 }
@@ -213,7 +325,11 @@ struct Stage {
 impl Stage {
     fn open() -> Self {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parity/daemon-tests");
-        let mut program = Command::new("node")
+        let mut program = Command::new("node");
+        if cfg!(target_os = "macos") {
+            program.args(["sandbox.mjs", "node"]);
+        }
+        let mut program = program
             .arg("random/play.ts")
             .current_dir(folder)
             .env("PARITY_DAEMON", env!("CARGO_BIN_EXE_paseo-daemon"))
@@ -259,16 +375,18 @@ fn both_daemons_end_in_the_same_state() {
         ..Config::default()
     };
     let stage = RefCell::new(Stage::open());
-    let result = TestRunner::new(config).run(&series(), |series| {
-        match stage.borrow_mut().play(&series) {
+    let result =
+        TestRunner::new(config).run(&series(), |series| match stage.borrow_mut().play(&series) {
             None => Ok(()),
             Some(Seen::Failed { failed }) => panic!("{failed}"),
             Some(Seen::Different { after, differences }) => {
                 let place = format!("after action {after}, {:?}", series[after]);
-                Err(TestCaseError::fail(format!("{place}:\n{}", differences.join("\n"))))
+                Err(TestCaseError::fail(format!(
+                    "{place}:\n{}",
+                    differences.join("\n")
+                )))
             }
-        }
-    });
+        });
     if let Err(TestError::Fail(why, series)) = &result {
         let series = serde_json::to_string(series).unwrap();
         panic!("The daemons differ {why}\nThe series: {series}");

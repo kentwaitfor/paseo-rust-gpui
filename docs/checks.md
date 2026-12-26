@@ -38,6 +38,8 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   `crates/paseo-screen` runs both theirs and the daemon's. `client-lint` also builds them for the browser if Rust's `wasm32-unknown-unknown` target is
   installed. On GitHub's Linux machines it installs the libraries that GPUI needs, `libfontconfig-dev`,
   `libxkbcommon-dev` and `libxkbcommon-x11-dev`. `client-original` compares the clients with the original client and daemon.
+- `daemon-random` plays the same made-up actions on the original daemon and on ours, and compares what a client can read.
+  It always makes up the same 24 series. For a longer run by hand, see [the daemon tests](../parity/daemon-tests/README.md).
 - `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 
