@@ -554,6 +554,7 @@ impl Tabs {
     /// Another subject takes over a tab, as what the user picks does in a new one.
     pub fn replace(&mut self, before: &Subject, after: &Subject) {
         self.paned.replace(before, after);
+        self.rename_parents(before, after);
     }
 
     /// An agent takes over the tab of the draft from which it starts.
@@ -563,7 +564,9 @@ impl Tabs {
 
     /// Opens a new tab in this pane, or in the first one if it is not there.
     pub fn go_to_new_tab(&mut self, pane: &PaneId) -> Subject {
-        self.paned.add_new(pane)
+        let new = self.paned.add_new(pane);
+        self.uncover();
+        new
     }
 
     /// Goes to it as [`Self::go_to`] does. The user came from another tab, and goes back there when
