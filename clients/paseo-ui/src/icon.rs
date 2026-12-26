@@ -45,6 +45,7 @@ pub enum Icon {
     CircleDot,
     CircleGauge,
     CircleQuestionMark,
+    CircleSlash,
     CircleX,
     ClipboardPaste,
     Cloud,
@@ -91,6 +92,7 @@ pub enum Icon {
     GitMerge,
     GitPullRequest,
     GitPullRequestClosed,
+    GitPullRequestDraft,
     Gitea,
     Globe,
     Hammer,
@@ -108,6 +110,8 @@ pub enum Icon {
     ListChevronsUpDown,
     ListFilter,
     ListTodo,
+    /// Paseo's own: a gear for what a person has to start.
+    Manual,
     Maximize,
     MessageSquare,
     MessageSquareCode,
@@ -220,6 +224,7 @@ impl Icon {
             Self::CircleDot => include_str!("../assets/icons/circle-dot.svg"),
             Self::CircleGauge => include_str!("../assets/icons/circle-gauge.svg"),
             Self::CircleQuestionMark => include_str!("../assets/icons/circle-question-mark.svg"),
+            Self::CircleSlash => include_str!("../assets/icons/circle-slash.svg"),
             Self::CircleX => include_str!("../assets/icons/circle-x.svg"),
             Self::ClipboardPaste => include_str!("../assets/icons/clipboard-paste.svg"),
             Self::Cloud => include_str!("../assets/icons/cloud.svg"),
@@ -268,6 +273,9 @@ impl Icon {
             Self::GitPullRequestClosed => {
                 include_str!("../assets/icons/git-pull-request-closed.svg")
             }
+            Self::GitPullRequestDraft => {
+                include_str!("../assets/icons/git-pull-request-draft.svg")
+            }
             Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
             Self::Globe => include_str!("../assets/icons/globe.svg"),
             Self::Hammer => include_str!("../assets/icons/hammer.svg"),
@@ -285,6 +293,7 @@ impl Icon {
             Self::ListChevronsUpDown => include_str!("../assets/icons/list-chevrons-up-down.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
             Self::ListTodo => include_str!("../assets/icons/list-todo.svg"),
+            Self::Manual => include_str!("../assets/manual-status.svg"),
             Self::Maximize => include_str!("../assets/icons/maximize.svg"),
             Self::MessageSquare => include_str!("../assets/icons/message-square.svg"),
             Self::MessageSquarePlus => include_str!("../assets/icons/message-square-plus.svg"),

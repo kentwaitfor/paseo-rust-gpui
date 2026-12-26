@@ -13,7 +13,7 @@ use paseo_client::chats::{self, Activity, OpenChat};
 use paseo_client::checkouts::branches::NotSwitched;
 use paseo_client::checkouts::{Action, ActionKind, CheckoutStatus, Fetched, Progress as Done};
 use paseo_client::connection::State;
-use paseo_client::creation::{Boundary, NewAgent, made_at_once};
+use paseo_client::creation::{Boundary, MadeWorkspace, NewAgent, NewWorkspace, made_at_once};
 use paseo_client::daemon_config::Shown as DaemonSettings;
 use paseo_client::directory::{
     self, ArchiveWish, Choice, Intent, Placement, Progress, Wanted, WishNews,
@@ -33,9 +33,10 @@ use paseo_network::{
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentSnapshotPayload, AgentStatus, ArchiveWorkspaceRequest,
-    CreateAgentRequestMessage, FetchWorkspacesRequestMessage, OpenProjectRequest,
-    ProviderSnapshotEntry, ProviderSnapshotEntryStatus, SendAgentMessageRequest,
-    SessionOutboundMessage, SetDaemonConfigRequestMessage, SubscribeTerminalRequest, WSClientType,
+    CreateAgentRequestMessage, CreationSnapshotWorkspace, FetchWorkspacesRequestMessage,
+    OpenProjectRequest, ProviderSnapshotEntry, ProviderSnapshotEntryStatus,
+    SendAgentMessageRequest, SessionOutboundMessage, SetDaemonConfigRequestMessage,
+    SubscribeTerminalRequest, WSClientType, WorkspaceCreateRequestSource,
     WorkspaceUpdateMessagePayload,
 };
 use paseo_terminal::attachment::{self, TerminalId};
@@ -45,7 +46,7 @@ use paseo_terminal::modes::ModeTracker;
 use paseo_terminal::session::{self, Abilities, Order, Session};
 use paseo_terminal::size::Size;
 use paseo_terminal::stream::Event as Screen;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
@@ -1706,6 +1707,109 @@ async fn an_agent_starts_once_whatever_happens() {
     .await;
 
     drop((client, watcher));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_workspace_is_made_once_with_its_agent() {
+    let daemon = Daemon::start(None).await;
+    let line = Line::to(&daemon).await;
+    let mut settings = daemon.settings("maker", None);
+    settings.address = line.address.parse().unwrap();
+    let client = Client::start_with(settings);
+    let mut directory = client.directory();
+    let mut chats = client.chats();
+    let viewer = client.viewer();
+    client.connect().await.unwrap();
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-make-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    git(&folder, &["init", "-q", "-b", "main"]);
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&folder, &["branch", "other"]);
+    open_project(&client, &folder).await;
+    looks(&mut directory, |shown| {
+        shown.workspaces.projects().count() == 1
+    })
+    .await;
+    let project = directory
+        .shown()
+        .workspaces
+        .projects()
+        .next()
+        .unwrap()
+        .project_id
+        .clone();
+    let path = folder.to_str().unwrap();
+    let make = async |new: NewWorkspace| {
+        let mut early = None;
+        let ready = |workspace: &CreationSnapshotWorkspace| early = Some(workspace.id.clone());
+        let made = tokio::time::timeout(PATIENCE, client.create_workspace(new, ready)).await;
+        let made: MadeWorkspace = made.expect("an answer").unwrap();
+        assert_eq!(early.as_ref(), Some(&made.workspace.id));
+        made
+    };
+    let source =
+        |source: Value| -> WorkspaceCreateRequestSource { serde_json::from_value(source).unwrap() };
+
+    let empty = make(NewWorkspace {
+        draft: "draft_1".into(),
+        source: source(json!({ "kind": "directory", "path": path, "projectId": project })),
+        agent: None,
+    });
+    let empty = empty.await;
+    assert_eq!(empty.agent, None);
+    assert_eq!(empty.workspace.workspace_directory.as_deref(), Some(path));
+
+    // A new branch in a new worktree, while the connection goes away.
+    line.break_once(Breaks::BeforeAnswer);
+    let new = |name: &str, action: &str, reference: &str| NewWorkspace {
+        draft: name.into(),
+        source: source(json!({
+            "kind": "worktree", "cwd": path, "projectId": project, "worktreeSlug": name,
+            "action": action, "refName": reference,
+        })),
+        agent: Some(NewAgent {
+            draft: name.into(),
+            folder: path.into(),
+            provider: "echo".into(),
+            prompt: draft("one"),
+            ..NewAgent::default()
+        }),
+    };
+    let branched = make(new("off", "branch-off", "refs/heads/main")).await;
+    assert!(line.is_broken());
+    let agent = branched.agent.unwrap();
+    let tree = branched.workspace.workspace_directory.unwrap();
+    assert_ne!(tree, path);
+    assert_eq!(agent.cwd, tree);
+    viewer.show([agent.id.clone()]);
+    tells(&mut chats, &agent.id, &["one"]).await;
+    let again = make(new("off", "branch-off", "refs/heads/main")).await;
+    assert_eq!(again.workspace.id, branched.workspace.id);
+
+    // An existing branch, which is held from then on.
+    let worked = make(new("on", "checkout", "other")).await;
+    let checkout = client.checkout(path);
+    let worktrees = checkout.worktrees().await.unwrap();
+    let held = worktrees
+        .iter()
+        .find(|own| own.branch_name.as_deref() == Some("other"));
+    assert_eq!(
+        held.map(|own| &own.path),
+        worked.workspace.workspace_directory.as_ref()
+    );
+    let own = worktrees.iter().filter(|own| own.contains_cwd);
+    assert_eq!(own.map(|own| &*own.path).collect::<Vec<_>>(), [path]);
+    let branches = checkout.branch_details("oth").await.unwrap();
+    let names: Vec<_> = branches.iter().map(|branch| &*branch.name).collect();
+    assert_eq!(names, ["other"]);
+    assert_eq!(branches[0].has_local, Some(true));
+
+    looks(&mut directory, |shown| shown.workspaces.iter().count() == 4).await;
+    drop(client);
     std::fs::remove_dir_all(folder).unwrap();
     daemon.end().await;
 }
