@@ -4,6 +4,7 @@
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
 
+use crate::color::Color;
 use crate::layout::Sizing;
 use crate::provider_icon::ProviderIcon;
 
@@ -184,6 +185,17 @@ impl Icon {
     /// By the ID of the provider. A robot stands for those that Paseo does not know either.
     pub fn of_provider(id: &str) -> Self {
         ProviderIcon::named(id).map_or(Self::Bot, Self::Provider)
+    }
+
+    /// The color of the mark of a host of repositories, if it has one. It is the same in every theme.
+    pub const fn own_color(self) -> Option<Color> {
+        match self {
+            Self::GitLab => Some(Color::hex(0xfc_6d_26)),
+            Self::Gitea => Some(Color::hex(0x60_99_26)),
+            Self::Forgejo => Some(Color::hex(0xfb_92_3c)),
+            Self::Codeberg => Some(Color::hex(0x21_85_d0)),
+            _ => None,
+        }
     }
 
     const fn file(self) -> &'static str {
