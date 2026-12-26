@@ -241,7 +241,8 @@ impl Tabs {
         self.paned.select(&subject);
     }
 
-    /// Opens it behind what is to see, in the pane that the workspace started with if that is there.
+    /// Opens it behind what is to see, in the pane that the workspace started with, or in the first one
+    /// if that is gone.
     pub fn open_behind(&mut self, subject: Subject) {
         self.paned.add_in(&PaneId(Panes::MAIN.into()), subject);
     }
@@ -288,7 +289,7 @@ impl Tabs {
             && !self.has(&subject)
         {
             self.lines.remove(&shown);
-            self.paned.replace(&Subject::File(shown), &subject);
+            self.replace(&Subject::File(shown), &subject);
         }
         self.go_to_file(file);
     }
@@ -364,7 +365,7 @@ impl Tabs {
         self.setups.remove(draft);
         let (draft, id) = (Subject::Draft(draft.into()), agent.to_owned());
         if self.has(&draft) {
-            self.paned.convert(&draft, &Subject::Agent(id.clone()));
+            self.convert(&draft, &Subject::Agent(id.clone()));
             self.asked.insert(id);
         }
     }
@@ -376,7 +377,7 @@ impl Tabs {
             self.setups.insert(draft.into(), setup);
         }
         let (agent, draft) = (Subject::Agent(agent.into()), Subject::Draft(draft.into()));
-        self.paned.replace(&agent, &draft);
+        self.replace(&agent, &draft);
     }
 
     /// Takes over which agents there are. `is_complete` is false while more are to come. An agent
@@ -384,6 +385,12 @@ impl Tabs {
     /// has. While one of the user's own starts, no other gets a tab, because it can be that one.
     pub fn follow<'a>(&mut self, agents: impl Iterator<Item = &'a Agent>, is_complete: bool) {
         let agents: Agents<'_> = agents.map(|agent| (&*agent.said.id, agent)).collect();
+        let before = self.paned.clone();
+        self.follow_all(&agents, is_complete);
+        self.paned.stay_as(&before);
+    }
+
+    fn follow_all(&mut self, agents: &Agents<'_>, is_complete: bool) {
         let workspace = self.workspace.id.clone();
         let is_here = |id: &str| {
             let agent = agents.get(id).copied();
@@ -412,7 +419,7 @@ impl Tabs {
         let mut news: Vec<_> = agents
             .values()
             .filter(|agent| {
-                counts_for(agent, &agents, &self.workspace.host) == Some(&*self.workspace.id)
+                counts_for(agent, agents, &self.workspace.host) == Some(&*self.workspace.id)
                     && !self.leaving.contains(&agent.said.id)
             })
             .collect();
@@ -425,6 +432,7 @@ impl Tabs {
     /// Takes over which terminals there are. Those that run one of the workspace's scripts get no
     /// tab by themselves.
     pub fn follow_terminals(&mut self, list: &terminals::List, scripts: &[WorkspaceScriptPayload]) {
+        let before = self.paned.clone();
         if list.progress == Progress::Ready {
             let started = self.started.clone();
             self.close_unless(|subject| match subject {
@@ -445,6 +453,7 @@ impl Tabs {
         for id in news {
             self.paned.add(Subject::Terminal(id.clone()));
         }
+        self.paned.stay_as(&before);
     }
 
     /// The tabs of a pane, from left to right.
@@ -556,6 +565,7 @@ impl Tabs {
     pub(crate) fn remove(&mut self, subject: &Subject) {
         self.paned.remove(subject);
         match subject {
+            Subject::Agent(id) => drop(self.asked.remove(id)),
             Subject::Draft(id) => {
                 self.starting.remove(id);
                 self.setups.remove(id);

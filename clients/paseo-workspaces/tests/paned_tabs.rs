@@ -512,3 +512,23 @@ fn keys_go_to_the_next_pane_or_take_the_tab_there() {
     assert_eq!(tabs.selected(), Some(&terminal("b")));
     assert_eq!(*tabs.paned().panes().focused(), right);
 }
+
+#[test]
+fn the_user_stays_where_they_are_when_a_tab_closes_by_itself() {
+    let mut tabs = Tabs::new(key());
+    let terminal = |id: &str| Subject::Terminal(id.into());
+    tabs.go_to(agent("a"));
+    let main = tabs.paned().panes().focused().clone();
+    tabs.go_to_from(&agent("a"), terminal("gone"));
+    tabs.split_with(&terminal("gone"), &main, Side::Right);
+    tabs.go_to(agent("b"));
+    let list = List {
+        progress: Progress::Ready,
+        terminals: vec![].into(),
+    };
+    tabs.move_to(&agent("b"), &main);
+    // Its pane goes with it, and the user would be at the tab from which it was opened.
+    tabs.follow_terminals(&list, &[]);
+    assert!(!tabs.has(&terminal("gone")));
+    assert_eq!(tabs.selected(), Some(&agent("b")));
+}

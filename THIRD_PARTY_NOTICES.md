@@ -72,7 +72,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/tests/original-new-workspaces.jsonl` | What Paseo's app let the user choose for new workspaces in 80 random stories, and what it asked the daemon for, recorded from its source |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-panes.jsonl` | How Paseo's app divided a workspace into panes in 60 random stories, recorded from its source |
-| `clients/paseo-workspaces/tests/original-paned-tabs.jsonl` | How Paseo's app moved tabs between panes and kept them in 80 random stories, recorded from its source |
+| `clients/paseo-workspaces/tests/original-paned-tabs.jsonl` | How Paseo's app moved tabs between panes and kept them in 120 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-importing.jsonl` | What Paseo's app showed and asked for in 24 random stories of importing a session, recorded from its source |
 | `clients/paseo-workspaces/tests/original-labels.jsonl` | Which labels Paseo's app had and offered in 30 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-selecting.jsonl` | Which workspaces were picked in Paseo's app after each press in 60 random stories, recorded from its source |

@@ -63,6 +63,21 @@ impl Row {
         }
     }
 
+    /// Only what is to see now counts as seen since `before`.
+    fn settle(&mut self, before: &Self) {
+        let is_open = |own: &Subject| self.open.contains(own);
+        let alive = before.recent.iter().take(before.alive);
+        self.alive = alive.filter(|own| is_open(own)).count();
+        self.recent = (before.recent.iter().filter(|own| is_open(own)).cloned()).collect();
+        if let Some(shown) = self
+            .selected
+            .clone()
+            .filter(|_| self.selected != before.selected)
+        {
+            self.show(shown);
+        }
+    }
+
     /// `parent` is the tab from which it was opened.
     fn remove(&mut self, subject: &Subject, leaves: Leaves, parent: Option<&Subject>) {
         let Some(at) = self.open.iter().position(|open| open == subject) else {
@@ -243,11 +258,11 @@ impl PanedTabs {
         self.add_in(&pane, subject);
     }
 
-    /// The same in this pane, or in the one with the focus if it is not there.
+    /// The same in this pane, or in the first one if it is not there.
     pub(crate) fn add_in(&mut self, pane: &PaneId, subject: Subject) {
         if self.pane_of(&subject).is_none() {
-            let is_there = self.panes.open().contains(&pane);
-            let pane = if is_there { pane } else { self.panes.focused() };
+            let open = self.panes.open();
+            let pane = if open.contains(&pane) { pane } else { open[0] };
             self.insert(&pane.clone(), subject, |row| row.len());
         }
     }
@@ -293,9 +308,9 @@ impl PanedTabs {
 
     /// The user opened a tab from another one, and comes back there when it closes.
     pub(crate) fn attach(&mut self, child: &Subject, parent: &Subject) {
-        if child != parent {
+        let is_there = [child, parent].map(|tab| self.pane_of(tab).is_some());
+        if child != parent && is_there == [true; 2] {
             self.parents.insert(child.clone(), parent.clone());
-            self.tidy();
         }
     }
 
@@ -304,6 +319,19 @@ impl PanedTabs {
         let open: BTreeSet<_> = self.all().cloned().collect();
         let parents = &mut self.parents;
         parents.retain(|child, parent| open.contains(child) && open.contains(parent));
+    }
+
+    /// Some tabs closed and others opened by themselves since `before`. The user goes back to what they
+    /// saw, unless it is gone, and what was to see only in between does not count.
+    pub(crate) fn stay_as(&mut self, before: &Self) {
+        if let Some(shown) = before.selected() {
+            self.select(shown);
+        }
+        for (pane, row) in &mut self.rows {
+            if let Some(before) = before.rows.get(pane) {
+                row.settle(before);
+            }
+        }
     }
 
     pub(crate) fn place_of(&self, subject: &Subject) -> Option<TabPlace> {
@@ -533,7 +561,7 @@ impl Tabs {
         self.paned.convert(draft, agent);
     }
 
-    /// Opens a new tab in this pane, or in the one with the focus if it is not there.
+    /// Opens a new tab in this pane, or in the first one if it is not there.
     pub fn go_to_new_tab(&mut self, pane: &PaneId) -> Subject {
         self.paned.add_new(pane)
     }
