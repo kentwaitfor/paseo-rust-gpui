@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn elsewhere_the_nearest_one_takes_it() {
         assert_eq!(drop_at(350., 10.), in_row("left", 2, 1));
-        assert_eq!(drop_at(-100., 236.), None, "but it has to be over a pane");
+        assert_eq!(drop_at(-10., 430.), None, "but it has to be over a pane");
         let none = TabPlaces::default();
         let held = spot(0., 0., 1., 1.);
         assert_eq!(none.drop_of(&tab("a"), (0., 0.), held), None);

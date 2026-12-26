@@ -135,6 +135,7 @@ pub fn tab(subject: &Subject) -> Name {
         Subject::Changes => Name::new("workspace-tab-working_diff"),
         Subject::Setup(id) => Name::of("workspace-tab", format_args!("setup_{id}")),
         Subject::Commit(sha) => Name::of("workspace-tab", format_args!("commit_diff_{sha}")),
+        Subject::New(number) => Name::of("workspace-tab", format_args!("tab_{number}")),
     }
 }
 
@@ -148,6 +149,8 @@ pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
 pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+pub const NEW_DIFF: Name = Name::new("workspace-new-tab-menu-diff");
+pub const EDIT_PROFILES: Name = Name::new("workspace-new-tab-menu-edit-terminal-profiles");
 pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
 
 pub fn terminal_profile(id: &str) -> Name {
@@ -176,6 +179,19 @@ pub fn pane_divider_highlight(group: &GroupId, at: usize) -> Name {
 
 /// Where a dragged tab would go if the user let it go now.
 pub const DROP_PREVIEW: Name = Name::new("split-drop-preview");
+/// The same between two tabs. It has no name in Paseo.
+pub const DROP_MARK: Name = Name::new("workspace-tab-drop-indicator");
+/// What the user drags around in place of the tab.
+pub const DRAGGED_TAB: Name = Name::new("workspace-tab-drag-ghost");
+
+/// Hides the other panes.
+pub const MAXIMIZE_PANE: Name = Name::new("workspace-maximize-pane");
+/// Brings them back.
+pub const RESTORE_PANE: Name = Name::new("workspace-restore-pane");
+pub const SPLIT_MENU_BUTTON: Name = Name::new("workspace-split-pane-menu");
+pub const SPLIT_MENU: Name = Name::new("workspace-split-pane-menu-content");
+pub const SPLIT_RIGHT: Name = Name::new("workspace-split-pane-right");
+pub const SPLIT_DOWN: Name = Name::new("workspace-split-pane-down");
 
 /// The cross on a tab.
 pub fn close_tab(subject: &Subject) -> Name {
@@ -190,6 +206,7 @@ pub fn close_tab(subject: &Subject) -> Name {
         // Paseo writes what follows in Base64 here too.
         Subject::Setup(id) => Name::of("workspace-setup-close", id),
         Subject::Commit(sha) => Name::of("workspace-commit-diff-close", sha),
+        Subject::New(number) => Name::of("workspace-new-tab-close", format_args!("tab_{number}")),
     }
 }
 
@@ -213,6 +230,7 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Commit(sha) => {
             Name::of("workspace-tab-context", format_args!("commit_diff_{sha}"))
         }
+        Subject::New(number) => Name::of("workspace-tab-context", format_args!("tab_{number}")),
     }
 }
 

@@ -2,24 +2,30 @@
 //!
 //! What is in a pane comes from outside.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Along, AnyElement, AnyView, Axis, Context, CursorStyle, EventEmitter, FocusHandle, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, Subscription, Task, Window,
-    canvas, div, px,
+    Along, AnyElement, AnyView, Axis, Bounds, Context, CursorStyle, EventEmitter, FocusHandle,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, ScrollHandle,
+    Subscription, Task, Window, canvas, div, px,
 };
 use paseo_ui::control;
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::ActiveTheme;
-use paseo_workspaces::{Direction, GroupId, Node, PaneGroup, PaneId, moved};
+use paseo_workspaces::{
+    Direction, GroupId, Node, PaneGroup, PaneId, Panes, Subject, TabDrop, TabPlaces, WorkspaceKey,
+    moved,
+};
 
+use crate::drop_preview::drop_preview;
 use crate::names;
+use crate::tab_dragging::{TabGrab, spot};
+use crate::tabs;
 
 /// How long the mouse stays on a divider until that shows.
 const HIGHLIGHT_DELAY: Duration = Duration::from_millis(150);
@@ -31,6 +37,8 @@ pub enum PanesEvent {
     Focused(PaneId),
     /// The user let go of a divider of this group.
     Resized { group: GroupId, shares: Vec<f64> },
+    /// The user dragged a tab here.
+    Dropped { tab: Subject, drop: TabDrop },
 }
 
 /// The divider behind a part of a group.
@@ -65,7 +73,11 @@ struct Shown {
 }
 
 pub struct PanesView {
+    workspace: Option<WorkspaceKey>,
     root: Option<Node>,
+    is_compact: bool,
+    /// Hides the others. The app forgets it when it ends.
+    maximized: BTreeMap<WorkspaceKey, PaneId>,
     /// The pane with the focus, as far as this knows.
     focused: Option<PaneId>,
     shown: BTreeMap<PaneId, Shown>,
@@ -73,6 +85,15 @@ pub struct PanesView {
     drag: Option<Drag>,
     /// How long each group was when it was last drawn.
     lengths: Rc<RefCell<BTreeMap<GroupId, Pixels>>>,
+    /// Where all panes together were then.
+    pub(crate) area: Rc<Cell<Bounds<Pixels>>>,
+    /// Where tabs can go, as it was then.
+    pub(crate) places: Rc<RefCell<TabPlaces>>,
+    /// What scrolls the tabs of each pane.
+    pub(crate) scrolls: Rc<RefCell<BTreeMap<PaneId, ScrollHandle>>>,
+    pub(crate) held: Option<TabGrab>,
+    /// What happens if the user lets it go, as far as it is to see.
+    pub(crate) drop: Option<TabDrop>,
 }
 
 impl EventEmitter<PanesEvent> for PanesView {}
@@ -87,20 +108,30 @@ const fn axis(direction: Direction) -> Axis {
 impl PanesView {
     pub fn new() -> Self {
         Self {
+            workspace: None,
             root: None,
+            is_compact: false,
+            maximized: BTreeMap::new(),
             focused: None,
             shown: BTreeMap::new(),
             hover: None,
             drag: None,
             lengths: Rc::default(),
+            area: Rc::default(),
+            places: Rc::default(),
+            scrolls: Rc::default(),
+            held: None,
+            drop: None,
         }
     }
 
-    /// Shows these panes with what is in them. A pane without a content is empty.
+    /// Shows the panes of a workspace with what is in them, or in a compact window only the one with
+    /// the focus. A pane without a content is empty.
     pub fn show(
         &mut self,
-        root: Node,
-        focused: PaneId,
+        workspace: &WorkspaceKey,
+        panes: &Panes,
+        is_compact: bool,
         mut contents: BTreeMap<PaneId, AnyView>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -124,9 +155,51 @@ impl PanesView {
             };
             self.shown.insert(pane, shown);
         }
-        self.root = Some(root);
+        let focused = panes.focused().clone();
+        self.root = Some(match is_compact {
+            true => Node::Pane(focused.clone()),
+            false => panes.canvas(),
+        });
+        self.is_compact = is_compact;
         self.focused = Some(focused);
+        let maximized = self.maximized.get(workspace);
+        if maximized.is_some_and(|pane| !panes.is_split() || !panes.open().contains(&pane)) {
+            self.maximized.remove(workspace);
+        }
+        if self.workspace.as_ref() != Some(workspace) {
+            self.workspace = Some(workspace.clone());
+            self.held = None;
+        }
         cx.notify();
+    }
+
+    /// The pane that is the only one to see, although there are others.
+    fn maximized(&self) -> Option<&PaneId> {
+        let maximized = self.maximized.get(self.workspace.as_ref()?);
+        maximized.filter(|_| !self.is_compact)
+    }
+
+    /// `None` if there is no other pane that it could hide.
+    pub(crate) fn is_maximized(&self, pane: &PaneId) -> Option<bool> {
+        let is_split = matches!(self.root, Some(Node::Group(_)));
+        is_split.then(|| self.maximized() == Some(pane))
+    }
+
+    /// Hides all other panes, or brings them back.
+    pub(crate) fn toggle_maximized(&mut self, pane: &PaneId, cx: &mut Context<Self>) {
+        let Some(workspace) = self.workspace.clone() else {
+            return;
+        };
+        if self.is_maximized(pane) == Some(true) {
+            self.maximized.remove(&workspace);
+        } else {
+            self.maximized.insert(workspace, pane.clone());
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn is_focused(&self, pane: &PaneId) -> bool {
+        self.focused.as_ref() == Some(pane)
     }
 
     /// The user did something in this pane. Only a control does not take the focus there.
@@ -208,27 +281,40 @@ impl PanesView {
         cx.notify();
     }
 
-    /// Follows the pointer wherever it goes while it holds a divider.
-    fn follow_pointer(cx: &Context<Self>) -> impl IntoElement + use<> {
+    /// Follows the pointer wherever it goes while it holds a divider or a tab. What is drawn after it
+    /// tells again where it is.
+    fn follow_pointer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
+        let (places, area) = (Rc::clone(&self.places), Rc::clone(&self.area));
         canvas(
-            |_, _, _| (),
+            move |bounds, _, _| {
+                area.set(bounds);
+                let mut places = places.borrow_mut();
+                places.rows.clear();
+                places.contents.clear();
+            },
             move |_, (), window, _| {
                 let moving = view.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase.capture() {
-                        moving.update(cx, |view, cx| view.drag(event.position, cx));
+                        moving.update(cx, |view, cx| {
+                            view.drag(event.position, cx);
+                            view.follow_tab(event.position, event.dragging(), cx);
+                        });
                     }
                 });
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
                     if phase.capture() {
-                        view.update(cx, |view, cx| view.release(cx));
+                        view.update(cx, |view, cx| {
+                            view.release(cx);
+                            view.drop_tab(window, cx);
+                        });
                     }
                 });
             },
         )
         .absolute()
-        .size_0()
+        .size_full()
     }
 
     fn draw_node(&self, node: &Node, cx: &Context<Self>) -> AnyElement {
@@ -240,7 +326,28 @@ impl PanesView {
 
     fn draw_pane(&self, pane: &PaneId, cx: &Context<Self>) -> impl IntoElement + use<> {
         let shown = self.shown.get(pane);
+        let is_compact = self.is_compact;
         let own = pane.clone();
+        let (places, id) = (Rc::clone(&self.places), pane.clone());
+        // Its tabs are above it.
+        let below = move || {
+            div()
+                .absolute()
+                .inset_0()
+                .when(!is_compact, |below| below.top(tabs::HEIGHT))
+        };
+        let measure = canvas(
+            move |bounds, _, _| {
+                places.borrow_mut().contents.insert(id, spot(bounds));
+            },
+            |_, (), _, _| (),
+        );
+        let preview = self.drop.as_ref().and_then(|drop| match drop {
+            TabDrop::On { pane: own, place } if own == pane => {
+                Some(below().child(drop_preview(*place, cx.theme())))
+            }
+            _ => None,
+        });
         div()
             .named(names::pane(pane))
             .relative()
@@ -254,6 +361,8 @@ impl PanesView {
                     }))
                     .child(shown.content.clone())
             })
+            .child(below().child(measure.absolute().size_full()))
+            .children(preview)
     }
 
     fn draw_group(&self, group: &PaneGroup, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -404,8 +513,12 @@ impl Default for PanesView {
 }
 
 impl Render for PanesView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let root = self.root.as_ref().map(|root| self.draw_node(root, cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drop = self.tab_drop(window, cx);
+        self.scroll_row(window, cx);
+        let maximized = self.maximized().cloned().map(Node::Pane);
+        let root = maximized.as_ref().or(self.root.as_ref());
+        let root = root.map(|root| self.draw_node(root, cx));
         // Keeps the cursor, and what is in the panes from following the mouse.
         let cover = self.drag.as_ref().map(|drag| {
             let cover = div().absolute().top_0().left_0().size_full();
@@ -414,8 +527,9 @@ impl Render for PanesView {
         div()
             .relative()
             .size_full()
-            .child(Self::follow_pointer(cx))
+            .child(self.follow_pointer(cx))
             .children(root)
             .children(cover)
+            .children(self.draw_dragged(window, cx))
     }
 }

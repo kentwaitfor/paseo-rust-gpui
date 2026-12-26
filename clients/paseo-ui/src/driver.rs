@@ -153,6 +153,22 @@ impl Driver {
         self.drag_along(name, points, |end| &mut end.y);
     }
 
+    /// Presses the mouse here and moves it there, without letting go.
+    pub fn carry(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        let (button, none) = (MouseButton::Left, Modifiers::default());
+        self.move_mouse(from);
+        self.window.simulate_mouse_down(from, button, none);
+        self.window.simulate_mouse_move(to, button, none);
+        self.window.run_until_parked();
+    }
+
+    /// Ends what [`Self::carry`] started.
+    pub fn let_go(&mut self, at: Point<Pixels>) {
+        let none = Modifiers::default();
+        self.window.simulate_mouse_up(at, MouseButton::Left, none);
+        self.window.run_until_parked();
+    }
+
     fn drag_along(
         &mut self,
         name: &Name,
