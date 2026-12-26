@@ -900,7 +900,52 @@ async fn a_window_goes_on_when_another_one_closes() {
     daemon.end().await;
 }
 
-/// Waits until the queue has these prompts, and says whether they are held back.
+/// The first time, nobody knows which daemon it is before it answers.
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn what_a_new_daemon_told_can_be_kept_later() {
+    let daemon = Daemon::start(None).await;
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-later-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let hosts = || ["srv_parity".to_owned()];
+    let file = folder.join("kept.db");
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    let workspace = open_project(&writer, &folder).await;
+    create_agent(&writer, &workspace, "echo", &folder).await;
+
+    let shelf = Shelf::in_file(&file, hosts()).unwrap();
+    let client = daemon.client("reader", None);
+    let mut directory = client.directory();
+    client.connect().await.unwrap();
+    let has_agent = |shown: &directory::Shown| shown.agents.iter().count() == 1;
+    looks(&mut directory, has_agent).await;
+    client.keep_in(shelf.of("srv_parity"));
+    // It is told after that, so the client heard of the store when this is answered.
+    client.measure(PATIENCE).await.unwrap();
+    shelf.flush().await.unwrap();
+    drop((directory, client, shelf));
+
+    let shelf = Shelf::in_file(&file, hosts()).unwrap();
+    let client = Client::start_kept(daemon.settings("reader", None), shelf.of("srv_parity"));
+    let mut directory = client.directory();
+    // It isn't up to date, because the client does not connect.
+    let kept = async {
+        while !has_agent(&directory.shown()) {
+            directory.changed().await.expect("an open client");
+        }
+    };
+    tokio::time::timeout(PATIENCE, kept)
+        .await
+        .expect("it was kept");
+    assert!(directory.shown().workspaces.get(&workspace).is_some());
+
+    drop((directory, client, writer, shelf));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
 #[tokio::test]
 #[ignore = "needs the original daemon"]
 async fn what_was_kept_shows_before_the_daemon_answers() {
@@ -962,6 +1007,7 @@ async fn what_was_kept_shows_before_the_daemon_answers() {
     daemon.end().await;
 }
 
+/// Waits until the queue has these prompts, and says whether they are held back.
 async fn waits(queue: &mut Queue, prompts: &[&str]) -> bool {
     let done = async {
         loop {
