@@ -23,6 +23,7 @@ mod filter;
 pub mod importing;
 mod key;
 mod labels;
+mod launching;
 mod layouts;
 mod list;
 mod managing;
@@ -72,6 +73,7 @@ pub use labels::{
     Access, Assignment, Catalog, Choice, Choosing, Label, LabelColor, LabelKey, LabelName,
     NewLabel, Outcome,
 };
+pub use launching::{Dock, Launch, Surroundings};
 pub use layouts::Layouts;
 pub use list::{
     Body, Choices, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list,

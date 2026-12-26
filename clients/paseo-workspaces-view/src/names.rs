@@ -47,6 +47,14 @@ pub const HEADER_MENU: Name = Name::new("workspace-header-menu");
 pub const COPY_FOLDER: Name = Name::new("workspace-header-copy-path");
 pub const SHOW_SETUP: Name = Name::new("workspace-header-show-setup");
 pub const COPY_BRANCH: Name = Name::new("workspace-header-copy-branch-name");
+/// In the menu of the header.
+pub const ARCHIVED_AGENTS: Name = Name::new("workspace-header-archived-agents");
+pub const ALL_ARCHIVED: Name = Name::new("archived-agents-menu-show-all");
+
+pub fn archived_agent(id: &str) -> Name {
+    Name::of("archived-agents-menu-agent", id)
+}
+
 /// Not in Paseo, where it has no name.
 pub const HEADER_LOADING: Name = Name::new("workspace-header-skeleton");
 
