@@ -31,8 +31,8 @@ In the two phase columns, `out` means the port leaves it out, and `-` means the 
 | --- | --- | --- |
 | 1. First agent | 107 | 33 |
 | 2. Providers | 62 | 43 |
-| 3. Daily use | 224 | 8 |
-| 7. Breadth | 83 | 14 |
+| 3. Daily use | 222 | 8 |
+| 7. Breadth | 85 | 14 |
 
 Some files have single tests which need more than the phase of the file builds.
 [`later-tests.tsv`](later-tests.tsv) moves these tests to the phase that builds what they need. A test that passes
@@ -83,7 +83,9 @@ other providers wait until Phase 7, and the Claude and Codex usage meters are le
 reuse sign-in tokens.
 
 The in-app browser of the desktop app was in Phase 7 at first. The maintainer moved it to Phase 4. Schedules were in
-Phase 7 too. The maintainer moved the daemon's part to Phase 3, and their screens stay in Phase 7.
+Phase 7 too. The maintainer moved the daemon's part to Phase 3, and their screens stay in Phase 7. The Node host for
+Paseo's built-in plugins was in Phase 3 at first. The maintainer moved it to Phase 7, because Phases 1 to 3 work
+without it.
 
 The plan did not mention these at first. The maintainer chose Phase 7 for all of them:
 
