@@ -833,8 +833,9 @@ async fn a_chat_stays_up_to_date() {
     prompt(&writer, &agent, "two").await;
     tells(&mut chats, &agent, &["one", "two"]).await;
 
-    // The daemon starts the agent's program again, and the chat stays as it is.
-    assert_eq!(client.reload_agent(&agent).await, Ok(false));
+    // The daemon starts the agent's program again. The stand-in knows nothing of the chat then, so the histories differ, and
+    // the daemon keeps its own.
+    assert_eq!(client.reload_agent(&agent).await, Ok(true));
     tells(&mut chats, &agent, &["one", "two"]).await;
     client.rename_agent(&agent, "Echo").await.unwrap();
     let renamed = |shown: &directory::Shown| {
