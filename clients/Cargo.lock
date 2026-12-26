@@ -4416,6 +4416,7 @@ dependencies = [
  "paseo-client",
  "paseo-protocol",
  "paseo-terminal",
+ "paseo-usage",
  "rusqlite",
  "rustls",
  "rustls-platform-verifier",
@@ -4692,6 +4693,17 @@ dependencies = [
  "ttf-parser",
  "unicode-segmentation",
  "web-time",
+]
+
+[[package]]
+name = "paseo-usage"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "jiff",
+ "paseo-collation",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
