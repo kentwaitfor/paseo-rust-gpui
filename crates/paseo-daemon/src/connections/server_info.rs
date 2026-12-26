@@ -30,7 +30,7 @@ const FEATURES: &str = include_str!("features.json");
 
 /// Those that this daemon does not have yet, so that clients do not offer them. Whoever adds one
 /// takes its line out.
-const MISSING: [&str; 31] = [
+const MISSING: [&str; 35] = [
     "connectedHosts",
     "daemonSelfUpdate",
     "fxProvider",
@@ -57,10 +57,14 @@ const MISSING: [&str; 31] = [
     "pluginThemes",
     "pluginTimelineItems",
     "plugins",
+    "providerUsageList",
     "routedNetworkTunnel",
     "speechSettings",
     "tailscale",
     "tunnelProviders",
+    "usageReportUpdates",
+    "usageSetting",
+    "usageSources",
     "workspaceScriptTunnels",
 ];
 
