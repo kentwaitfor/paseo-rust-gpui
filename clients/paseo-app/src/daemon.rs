@@ -1,5 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod local;
 pub(crate) mod report;
 mod ways;
 
@@ -67,7 +69,7 @@ use crate::{Kept, background_work};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
-pub(crate) fn nearest() -> Option<Connection> {
+pub(crate) fn nearest(_: &Kept) -> Option<Connection> {
     let page = web_sys::window()?.location();
     let use_tls = page.protocol().ok()? == "https:";
     let port = page.port().ok().filter(|port| !port.is_empty());
@@ -77,16 +79,21 @@ pub(crate) fn nearest() -> Option<Connection> {
 }
 
 /// The port's own daemon on this machine, or what `PASEO_LOCAL_DAEMON` names, such as
-/// `127.0.0.1:6869`.
+/// `127.0.0.1:6869`. As in Paseo, an app that starts a daemon looks for no other one.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn nearest() -> Option<Connection> {
+#[cfg_attr(target_os = "ios", expect(unused_variables, reason = "it starts none"))]
+pub(crate) fn nearest(kept: &Kept) -> Option<Connection> {
+    #[cfg(not(target_os = "ios"))]
+    if kept.local.is_some() {
+        return None;
+    }
     let place = std::env::var("PASEO_LOCAL_DAEMON").unwrap_or_else(|_| "127.0.0.1:6869".into());
     let endpoint = Endpoint::read(&place)?;
     let use_tls = false;
     Some(Direct { endpoint, use_tls }.into())
 }
 
-fn address(connection: &Connection) -> Option<Address> {
+pub(crate) fn address(connection: &Connection) -> Option<Address> {
     let connection = match connection {
         Connection::Tcp(direct) => direct,
         Connection::Socket(path) => return Some(Address::at_socket(path.as_str())),
@@ -845,6 +852,10 @@ pub(crate) struct Daemons {
     shown: Option<(LinkId, [Task<()>; 7])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
+    /// The page of this host opens in the settings as soon as it is connected.
+    wanted: Option<ServerId>,
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    local: local::Follows,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -936,6 +947,9 @@ impl Daemons {
             shown: None,
             pages: None,
             last: None,
+            wanted: None,
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            local: local::Follows::new(kept.local.clone(), window, cx),
         };
         let last = paseo_screens::last_host(&*kept.storage);
         let hosts = daemons.hosts.read(cx);
@@ -943,13 +957,27 @@ impl Daemons {
         let last = last.and_then(|last| hosts.find(&last));
         daemons.last = last.map(|host| host.server_id().clone());
         if places.is_empty() {
-            say("There is no daemon to connect to.");
+            say("There is no daemon to connect to yet.");
         }
         for (connection, password) in places {
             daemons.reach_out(connection, password, window, cx);
         }
         daemons.tell_settings(cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        daemons.follow_local(cx);
         daemons
+    }
+
+    /// Whether the logo, or why there is no daemon, has to stay until the app's own one is there.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    fn waits_for_local(&self, cx: &App) -> bool {
+        self.local.waits(cx)
+    }
+
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    #[expect(clippy::unused_self, reason = "the desktop app has one")]
+    const fn waits_for_local(&self, _: &App) -> bool {
+        false
     }
 
     fn follow(
@@ -1027,9 +1055,10 @@ impl Daemons {
                 if may_show {
                     self.show(id, window, cx);
                 }
+                self.show_wanted(window, cx);
             }
             // It goes on trying, and leaves the welcome behind when it connects.
-            State::Disconnected { .. } if may_show => {
+            State::Disconnected { .. } if may_show && !self.waits_for_local(cx) => {
                 let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
             }
             // The setup can't be decided then.
@@ -1176,6 +1205,10 @@ impl Daemons {
         if matches!(change, HostChange::Add) {
             return self.ask_how(window, cx);
         }
+        if let HostChange::Show(host) = change {
+            self.wanted = Some(host);
+            return self.show_wanted(window, cx);
+        }
         let edit = |hosts: &mut Registry, now: &str| match change {
             HostChange::Add | HostChange::Show(_) => {}
             HostChange::Rename(id, name) => hosts.rename(&id, &name, now),
@@ -1319,6 +1352,24 @@ impl Daemons {
             self.settings
                 .update(cx, |settings, cx| settings.show_host(host, cx));
         }
+    }
+
+    /// Goes to the host that the user turned on, once it is connected.
+    fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_it = |link: &Link| {
+            let at = self.hosts.read(cx).at(&link.connection);
+            let is_there = link.client.status().state == State::Connected;
+            is_there && at.map(paseo_hosts::Host::server_id) == self.wanted.as_ref()
+        };
+        let mut links = self.links.iter();
+        let Some(id) = links.find(|(_, link)| is_it(link)).map(|(id, _)| *id) else {
+            return;
+        };
+        self.wanted = None;
+        if self.shown.as_ref().is_none_or(|(shown, _)| *shown != id) {
+            self.show(id, window, cx);
+        }
+        self.show_in_settings(id, cx);
     }
 
     /// The setup is for the first known host.

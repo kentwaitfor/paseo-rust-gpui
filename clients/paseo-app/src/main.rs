@@ -8,6 +8,8 @@ mod host_config;
 mod host_lifecycle;
 mod hosts;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod local_daemon;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod log;
 #[cfg(target_os = "macos")]
 mod menus;
@@ -97,7 +99,18 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     menus::init(cx);
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     signals::follow(cx);
-    let kept = Kept::new(storage, choices, cx);
+    #[cfg_attr(
+        any(target_family = "wasm", target_os = "ios"),
+        expect(unused_mut, reason = "only the desktop app has a daemon")
+    )]
+    let mut kept = Kept::new(storage, choices, cx);
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    {
+        kept.local = local_daemon::find(&kept.hosts, &kept.choices, cx);
+        if let Some(local) = &kept.local {
+            local.update(cx, local_daemon::Local::start_if_wanted);
+        }
+    }
     cx.set_global(kept.clone());
     open(kept, cx);
     cx.activate(true);
@@ -109,12 +122,17 @@ struct Kept {
     storage: Rc<dyn Storage>,
     choices: Entity<Choices>,
     hosts: Entity<Hosts>,
+    /// The daemon that the app starts, if it has one.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    local: Option<Entity<local_daemon::Local>>,
 }
 
 impl Kept {
     fn new(storage: Rc<dyn Storage>, choices: Entity<Choices>, cx: &mut App) -> Self {
         Self {
             hosts: cx.new(|_| Hosts::open(storage.clone())),
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            local: None,
             storage,
             choices,
         }
@@ -128,7 +146,7 @@ fn open(kept: Kept, cx: &mut App) {
     cx.open_window(options, move |window, cx| {
         #[cfg(target_os = "ios")]
         status_bar(window);
-        let (shell, _) = fill(&kept, daemon::nearest(), window, cx);
+        let (shell, _) = fill(&kept, daemon::nearest(&kept), window, cx);
         shell.update(cx, |_, cx| {
             motion::follow(window, cx);
             #[cfg(not(any(target_family = "wasm", target_os = "ios")))]

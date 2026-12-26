@@ -3996,6 +3996,7 @@ dependencies = [
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",
+ "paseo-own-daemon",
  "paseo-profiles-view",
  "paseo-protocol",
  "paseo-screens",

@@ -51,7 +51,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| crate::local_daemon::quit(cx));
     press::<Undo>("cmd-z", cx);
     press::<Redo>("cmd-shift-z", cx);
     press::<Cut>("cmd-x", cx);
