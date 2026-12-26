@@ -373,6 +373,7 @@ impl Claude {
             settled,
             usage_scope: Some(scope),
             model: config.model.clone(),
+            thinking_left_out: true,
             ..Session::default()
         };
         let saved = resume.as_ref().map(|resume| resume.metadata.clone());

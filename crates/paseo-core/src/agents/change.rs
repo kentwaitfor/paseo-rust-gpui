@@ -15,27 +15,6 @@ pub enum Change {
     Options(Map<String, Value>),
 }
 
-impl Change {
-    /// Notes the change in what the provider needs to open the conversation again. See
-    /// [`super::Session::metadata`].
-    pub fn note(&self, metadata: &mut Map<String, Value>) {
-        let (name, value) = match self {
-            Self::Mode(mode) => ("modeId", Some(mode)),
-            Self::Model(model) => ("model", model.as_ref()),
-            Self::Thinking(thinking) => ("thinkingOptionId", thinking.as_ref()),
-            Self::Options(_) => return,
-        };
-        match value {
-            Some(value) => {
-                metadata.insert(name.into(), value.as_str().into());
-            }
-            None => {
-                metadata.shift_remove(name);
-            }
-        }
-    }
-}
-
 /// Puts new values into options. `null` takes one away.
 pub fn patch(options: &mut Map<String, Value>, new: &Map<String, Value>) {
     for (name, value) in new {
@@ -47,30 +26,66 @@ pub fn patch(options: &mut Map<String, Value>, new: &Map<String, Value>) {
     }
 }
 
+impl Change {
+    /// Notes the change in what the provider needs to open the conversation again. See
+    /// [`super::Session::metadata`]. `in_full` keeps the name of a choice that is taken away.
+    pub fn note(&self, metadata: &mut Map<String, Value>, in_full: bool) {
+        let (name, value) = match self {
+            Self::Mode(mode) => ("modeId", Some(mode)),
+            Self::Model(model) => ("model", model.as_ref()),
+            Self::Thinking(thinking) => ("thinkingOptionId", thinking.as_ref()),
+            Self::Options(_) => return,
+        };
+        if value.is_some() || in_full {
+            metadata.insert(name.into(), value.cloned().into());
+        } else {
+            metadata.shift_remove(name);
+        }
+    }
+}
+
 impl Agent {
     /// Takes over a change that the provider accepted.
     pub fn change(&mut self, change: &Change) {
-        if !self.session.metadata.is_empty() && !self.session.metadata_fixed {
-            change.note(&mut self.session.metadata);
-        }
         match change {
             Change::Mode(mode) => {
                 self.config.mode = Some(mode.clone());
                 self.session.mode = Some(mode.clone());
+                self.note(change);
+                self.note_thinking();
             }
             Change::Model(model) => {
                 self.config.model.clone_from(model);
                 self.session.model.clone_from(model);
+                self.note(change);
+                self.note_thinking();
             }
+            // It is only noted later, as in Paseo.
             Change::Thinking(thinking) => {
                 self.config.thinking.clone_from(thinking);
                 self.session.thinking.clone_from(thinking);
+                self.session.thinking_left_out = false;
             }
             Change::Options(new) => {
                 let mut options = self.config.provider_options.take().unwrap_or_default();
                 patch(&mut options, new);
                 self.config.provider_options = Some(options).filter(|options| !options.is_empty());
             }
+        }
+    }
+
+    /// Notes how hard the model thinks in [`super::Session::metadata`].
+    pub(super) fn note_thinking(&mut self) {
+        // The provider may have chosen it.
+        let thinking = self.session.thinking.as_ref();
+        let thinking = thinking.or(self.config.thinking.as_ref()).cloned();
+        self.note(&Change::Thinking(thinking));
+    }
+
+    fn note(&mut self, change: &Change) {
+        let session = &mut self.session;
+        if !session.metadata.is_empty() && !session.metadata_fixed {
+            change.note(&mut session.metadata, session.metadata_in_full);
         }
     }
 }
@@ -99,13 +114,22 @@ mod tests {
         assert_eq!(agent.config.mode.as_deref(), Some("plan"));
         assert_eq!(agent.model(), Some("b"));
         assert_eq!(agent.session.thinking.as_deref(), Some("low"));
-        let saved = json!({ "cwd": "/w", "model": "b", "modeId": "plan",
-                            "thinkingOptionId": "low" });
+        let saved = json!({ "cwd": "/w", "model": "b", "modeId": "plan" });
         assert_eq!(agent.session.metadata, map(saved));
 
         agent.change(&Change::Model(None));
         assert_eq!((agent.model(), &agent.config.model), (None, &None));
-        assert_eq!(agent.session.metadata.get("model"), None);
+        let saved = json!({ "cwd": "/w", "modeId": "plan", "thinkingOptionId": "low" });
+        assert_eq!(agent.session.metadata, map(saved));
+
+        agent.session.metadata_in_full = true;
+        agent.change(&Change::Thinking(None));
+        assert_eq!(agent.session.metadata["thinkingOptionId"], "low");
+        let request = serde_json::from_value(
+            json!({ "id": "r", "provider": "p", "name": "n", "kind": "tool" }),
+        );
+        agent.ask(request.unwrap(), "1");
+        assert_eq!(agent.session.metadata["thinkingOptionId"], Value::Null);
     }
 
     #[test]

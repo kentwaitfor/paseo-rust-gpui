@@ -192,6 +192,8 @@ pub struct Session {
     pub mode_left_out: bool,
     /// How hard the model thinks, if the provider says.
     pub thinking: Option<String>,
+    /// The facts about the conversation do not say that the provider chooses it.
+    pub thinking_left_out: bool,
     pub modes: Vec<Mode>,
     pub capabilities: Capabilities,
     /// What the user can set besides the model and the mode. The values are among
@@ -207,6 +209,8 @@ pub struct Session {
     pub native_handle: Option<Value>,
     /// What the provider needs to open the conversation again.
     pub metadata: Map<String, Value>,
+    /// A choice that is left to the provider is `null` in [`Self::metadata`] and not missing.
+    pub metadata_in_full: bool,
     /// [`Self::metadata`] tells how the conversation was opened. Later changes don't go in, except
     /// for the name that the provider gives the conversation.
     pub metadata_fixed: bool,
@@ -590,6 +594,7 @@ impl Agent {
     pub fn ask(&mut self, request: Request, now: &str) {
         self.requests.retain(|known| known.id != request.id);
         self.requests.push(request);
+        self.note_thinking();
         self.updated_at = now.into();
     }
 
@@ -597,6 +602,7 @@ impl Agent {
     pub fn answered(&mut self, request: &str, now: &str) -> Option<Request> {
         self.updated_at = now.into();
         let place = self.requests.iter().position(|known| known.id == request)?;
+        self.note_thinking();
         Some(self.requests.remove(place))
     }
 
