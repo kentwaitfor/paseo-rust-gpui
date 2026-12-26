@@ -2280,7 +2280,11 @@ impl State {
     fn group(&mut self, item: Item, turn: String) {
         let turn = Some(turn).filter(|turn| !turn.is_empty());
         for (item, turn) in self.grouping.add(item, turn, Instant::now()) {
+            let is_of_user = matches!(item, Item::UserMessage { .. });
             self.record(item, turn.as_deref());
+            if is_of_user {
+                self.publish_agent();
+            }
         }
     }
 
@@ -2295,6 +2299,9 @@ impl State {
     }
 
     fn record_at(&mut self, item: Item, turn: Option<&str>, at: String) {
+        if matches!(item, Item::UserMessage { .. }) {
+            self.agent.heard_user(&at);
+        }
         let item = item.limited();
         let agent = self.agent.id.clone();
         let provider = self.agent.provider.clone();
