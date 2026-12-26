@@ -1,0 +1,13 @@
+[package]
+name = "paseo-browser-surfaces"
+description = "Pictures of web pages that a Mac's graphics chip keeps, passed from one program to another"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mach2 = "0.6"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "libc", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
+paseo-browser-link = { path = "../paseo-browser-link" }

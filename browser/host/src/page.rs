@@ -5,13 +5,17 @@ use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::*;
-use paseo_browser_link::{Ask, Button, Held, PageAsk, PageId, PageTell, PixelArea, Point, View};
+use paseo_browser_link::{
+    Ask, Button, Held, Memory, PageAsk, PageId, PageTell, PixelArea, Point, View,
+};
 use serde_json::json;
 
 use crate::events::Events;
 use crate::input;
 use crate::pictures::{Layer, Pictures};
 use crate::post;
+#[cfg(target_os = "macos")]
+use crate::surfaces::{self, Drawn, Studio, Surfaces};
 use crate::tell::tell_of;
 
 pub struct Page {
@@ -20,6 +24,11 @@ pub struct Page {
     pictures: RefCell<Option<Pictures>>,
     /// The list of a choice, which Chromium draws apart from the page.
     pub list: RefCell<Option<Layer>>,
+    #[cfg(target_os = "macos")]
+    surfaces: RefCell<Option<Surfaces>>,
+    /// The same list, where pictures are surfaces.
+    #[cfg(target_os = "macos")]
+    pub list_surface: RefCell<Option<surfaces::Layer>>,
     state: RefCell<State>,
 }
 
@@ -41,6 +50,10 @@ impl Page {
             view: Cell::new(view),
             pictures: RefCell::default(),
             list: RefCell::default(),
+            #[cfg(target_os = "macos")]
+            surfaces: RefCell::default(),
+            #[cfg(target_os = "macos")]
+            list_surface: RefCell::default(),
             state: RefCell::new(State::Opening(Vec::new())),
         }
     }
@@ -48,6 +61,8 @@ impl Page {
     pub fn open(self: &Rc<Self>, address: &str) -> bool {
         let window = WindowInfo {
             windowless_rendering_enabled: 1,
+            #[cfg(target_os = "macos")]
+            shared_texture_enabled: Studio::is_open().into(),
             ..Default::default()
         };
         let settings = BrowserSettings {
@@ -134,6 +149,13 @@ impl Page {
                     .borrow_mut()
                     .as_mut()
                     .is_some_and(|pictures| pictures.read(buffer));
+                #[cfg(target_os = "macos")]
+                let newer = newer
+                    || self
+                        .surfaces
+                        .borrow_mut()
+                        .as_mut()
+                        .is_some_and(|surfaces| surfaces.read(buffer));
                 if newer {
                     host.invalidate(PaintElementType::VIEW);
                 }
@@ -229,9 +251,11 @@ impl Page {
             // The old ones go only now, so that the app never waits without any.
             match Pictures::new(self.id, set, width, height) {
                 Ok(made) => {
-                    let files = made.files().to_vec();
+                    let memory = Memory::Files {
+                        files: made.files().to_vec(),
+                    };
                     self.tell(PageTell::Buffers {
-                        files,
+                        memory,
                         width_pixels: width,
                         height_pixels: height,
                     });
@@ -249,6 +273,44 @@ impl Page {
         {
             self.tell(PageTell::Picture { buffer, changed });
         }
+    }
+
+    /// The same for a picture that the graphics chip keeps. Tells whether it has to be drawn again a little later.
+    #[cfg(target_os = "macos")]
+    pub fn paint_surface(
+        &self,
+        picture: &paseo_browser_surfaces::Surface,
+        changed: PixelArea,
+    ) -> std::io::Result<bool> {
+        let (width, height) = (picture.width(), picture.height());
+        let mut surfaces = self.surfaces.borrow_mut();
+        let surfaces = match &mut *surfaces {
+            Some(surfaces) if surfaces.fits(width, height) => surfaces,
+            other => {
+                let set = other.as_ref().map_or(0, |surfaces| surfaces.set() + 1);
+                let made = Surfaces::new(self.id, set, width, height)?;
+                self.tell(PageTell::Buffers {
+                    memory: Memory::Surfaces {
+                        count: surfaces::COUNT,
+                    },
+                    width_pixels: width,
+                    height_pixels: height,
+                });
+                other.insert(made)
+            }
+        };
+        let (list, list_surface) = (self.list.borrow(), self.list_surface.borrow());
+        let over = list_surface
+            .as_ref()
+            .zip(list.as_ref().map(|list| list.area));
+        Ok(match surfaces.draw(picture, changed, over)? {
+            Drawn::Sent(buffer, changed) => {
+                self.tell(PageTell::Picture { buffer, changed });
+                false
+            }
+            Drawn::AppIsBusy => false,
+            Drawn::ScreenIsBusy => true,
+        })
     }
 
     pub fn pixels(&self, area: &Rect) -> PixelArea {

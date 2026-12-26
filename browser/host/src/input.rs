@@ -35,6 +35,7 @@ pub fn key_event(kind: KeyEventType, key: &Key, held: Held) -> KeyEvent {
         .plain
         .as_deref()
         .and_then(|plain| plain.encode_utf16().next())
+        .or_else(|| keys::letter(&key.name))
     {
         event.character = unit;
         event.unmodified_character = unit;
