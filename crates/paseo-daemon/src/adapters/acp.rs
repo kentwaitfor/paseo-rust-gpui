@@ -129,7 +129,8 @@ impl Provider for Acp {
             }
             let launch = self.asked();
             let abilities = abilities(&Map::new());
-            let started = Server::start(&launch, cwd, abilities, Errors::Explained);
+            // The answer counts for all folders, so it must not matter whether this one still exists.
+            let started = Server::start(&launch, None, abilities, Errors::Explained);
             let (server, mut incoming, about) = started.await?;
             let opened = opened(&server, &mut incoming, cwd).await;
             if let Ok(opened) = &opened {
@@ -242,7 +243,7 @@ impl Acp {
         let tool_servers = config.tool_servers.unwrap_or_default();
         let takes_servers = options.get(TOOL_SERVERS) != Some(&false.into());
 
-        let started = Server::start(&launch, &cwd, abilities(&options), Errors::Explained);
+        let started = Server::start(&launch, Some(&cwd), abilities(&options), Errors::Explained);
         let (server, incoming, about) = started.await?;
         let can = Can::new(&about[CAN]);
         let given = match takes_servers {
