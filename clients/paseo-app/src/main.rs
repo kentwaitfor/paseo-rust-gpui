@@ -34,9 +34,27 @@ use paseo_ui::storage::Storage;
 
 use crate::setup::Guide;
 
+/// A trial: draws one diagram when the app starts and says how it went.
+fn try_diagram() {
+    let start = jiff::Timestamp::now();
+    let source = "flowchart TD\n  A[Start] --> B{Ready?}\n  B -->|Yes| C[Ship]\n  B -->|No| A";
+    let drawn = paseo_mermaid::draw(source, true, 720.0, |text, size, _| {
+        text.chars().count() as f64 * size * 0.55
+    });
+    let took = jiff::Timestamp::now().duration_since(start);
+    let line = format!("mermaid: {took:?} {:?}", drawn.map(|svg| svg.len()));
+    #[cfg(target_family = "wasm")]
+    web_sys::console::log_1(&line.into());
+    #[cfg(not(target_family = "wasm"))]
+    eprintln!("{line}");
+}
+
 fn main() {
+    #[cfg(not(target_family = "wasm"))]
+    try_diagram();
     #[cfg(target_family = "wasm")]
     gpui_platform::web_init();
+    try_diagram();
     // The connection to a daemon runs on it. The guard lets GPUI's thread start one.
     #[cfg(not(target_family = "wasm"))]
     let runtime = tokio::runtime::Builder::new_multi_thread()

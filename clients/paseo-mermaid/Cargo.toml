@@ -1,0 +1,11 @@
+[package]
+name = "paseo-mermaid"
+description = "A trial: Mermaid diagrams drawn as SVG"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+merman = { version = "=0.14.0", default-features = false, features = ["all-diagrams", "layout-cytoscape", "layout-dagre", "parity-svg", "svg"] }
+serde_json = "1"
