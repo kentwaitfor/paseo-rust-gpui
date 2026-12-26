@@ -242,6 +242,7 @@ impl Screens {
                         screens.reading = Reading::of(cx);
                         screens.show_chats(window, cx);
                         screens.show_subagent(window, cx);
+                        screens.show_files(window, cx);
                         cx.notify();
                     }),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
@@ -561,6 +562,7 @@ impl Screens {
         for tab in &mut tabs {
             tab.is_unsaved = match &tab.subject {
                 Subject::Draft(id) => self.has_written(id, cx),
+                Subject::File(path) => self.has_changed(path, cx),
                 _ => false,
             };
         }
@@ -717,11 +719,22 @@ impl Screens {
         for (file, pane) in &self.files {
             let is_seen = is_active && self.is_here() && shown.as_ref() == Some(file);
             let is_connected = self.told.is_connected;
-            pane.update(cx, |pane, cx| pane.follow(is_connected, is_seen, cx));
+            let has_vim_keys = self.reading.has_vim_keys;
+            pane.update(cx, |pane, cx| {
+                pane.set_vim_keys(has_vim_keys, cx);
+                pane.follow(is_connected, is_seen, cx);
+            });
         }
     }
 
-    fn shown_file(&self) -> Option<(WorkspaceKey, String)> {
+    /// Whether a file of the open workspace has changes that are not saved yet.
+    pub(crate) fn has_changed(&self, path: &str, cx: &App) -> bool {
+        let key = self.selected.clone().zip(Some(path.to_owned()));
+        let pane = key.and_then(|key| self.files.get(&key));
+        pane.is_some_and(|pane| pane.read(cx).is_modified(cx))
+    }
+
+    pub(crate) fn shown_file(&self) -> Option<(WorkspaceKey, String)> {
         match self.shown_tab()? {
             Subject::File(path) => Some((self.selected.clone()?, path.clone())),
             _ => None,

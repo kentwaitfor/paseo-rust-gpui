@@ -1,11 +1,12 @@
 //! Closing the tabs of a workspace, whatever they are about.
 
-use gpui::{Context, Window};
+use gpui::{Context, Entity, Window};
 use paseo_client::terminals::{List, Terminal};
 use paseo_protocol::AgentStatus;
 use paseo_ui::question::{self, Question};
 use paseo_workspaces::{Closing, Loss, Subject, WorkspaceKey, archives_with_tab};
 
+use crate::file::FilePane;
 use crate::screens::Screens;
 
 impl Screens {
@@ -44,6 +45,8 @@ impl Screens {
             return;
         }
         self.show_closing(cx);
+        // Nothing is saved while the user thinks about giving it up.
+        let held = self.hold_files(&key, &tabs, cx);
         let asked = Question::new(asked.title, asked.text, asked.yes);
         let answer = question::ask(asked, window, cx);
         let subject = subject.clone();
@@ -53,6 +56,12 @@ impl Screens {
                 if is_one {
                     screens.closing.remove(&subject);
                     screens.show_closing(cx);
+                }
+                for file in &held {
+                    file.update(cx, |file, cx| match is_yes {
+                        true => file.discard(cx),
+                        false => file.let_go(cx),
+                    });
                 }
                 if is_yes {
                     screens.close_now(&key, &tabs, is_one, window, cx);
@@ -66,6 +75,7 @@ impl Screens {
     fn loss(&self, subject: &Subject, cx: &Context<Self>) -> Loss {
         match subject {
             Subject::Draft(id) if self.has_written(id, cx) => Loss::Changes,
+            Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
             Subject::Draft(_) | Subject::Subagent(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
             Subject::File(_) | Subject::Changes | Subject::Commit(_) => Loss::Nothing,
@@ -81,6 +91,25 @@ impl Screens {
                 }
             }
         }
+    }
+
+    fn hold_files(
+        &self,
+        key: &WorkspaceKey,
+        tabs: &[(Subject, Loss)],
+        cx: &mut Context<Self>,
+    ) -> Vec<Entity<FilePane>> {
+        let changed = tabs.iter().filter_map(|(tab, loss)| match (tab, loss) {
+            (Subject::File(path), Loss::Changes) => {
+                self.files.get(&(key.clone(), path.clone())).cloned()
+            }
+            _ => None,
+        });
+        let held: Vec<_> = changed.collect();
+        for file in &held {
+            file.update(cx, |file, cx| file.hold(cx));
+        }
+        held
     }
 
     fn show_closing(&self, cx: &mut Context<Self>) {

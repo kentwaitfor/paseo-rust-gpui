@@ -164,7 +164,7 @@ impl App {
                 as_text,
                 force,
             } => {
-                let (id, done) = (self.views[*view], self.job(|()| "ok".into()));
+                let (id, done) = (self.views[*view], self.job(|_| "ok".into()));
                 self.does(|files, connection, now| {
                     if *as_text {
                         files.write_text(now, connection, id, text, *force, done);

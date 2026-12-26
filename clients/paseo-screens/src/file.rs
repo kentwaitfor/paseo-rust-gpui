@@ -1,6 +1,6 @@
 //! One file of the open workspace, as the daemon tells of it.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -8,13 +8,14 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{App, Context, Entity, EventEmitter, MouseButton, Subscription, Task, Window};
 use paseo_attachments::written_out;
-use paseo_client::files::open::{News, Shown};
+use paseo_client::files::open::{News, Shown, Trouble};
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
 use paseo_content::links::{
     Address, FileTarget, Lead, PicturePlace, Search, picture_place, shown_path,
 };
+use paseo_files::draft::{self, Contents, NotRead, NotWritten, Over, Write};
 use paseo_files::{Content, Link, Reader};
-use paseo_files_view::{Bytes, FileEvent, FileState, FileView, Location};
+use paseo_files_view::{Bytes, Disk, FileEvent, FileState, FileView, Location};
 use paseo_ui::content::{Bitmap, Choices, Enlarged, Followed, Picture, Press};
 
 use crate::Fetched;
@@ -36,7 +37,54 @@ pub(crate) struct FilePane {
     /// Of the pictures in its text.
     pictures: Vec<Task<()>>,
     is_seen: bool,
-    _events: Subscription,
+    is_modified: bool,
+    /// The daemon said last that there is no such file any more.
+    is_gone: Rc<Cell<bool>>,
+    _events: [Subscription; 2],
+}
+
+/// Where the editor reads and writes the text of the file.
+struct FarFile {
+    file: Rc<dyn OpenFile>,
+    is_gone: Rc<Cell<bool>>,
+}
+
+fn version(modified_at: String, revision: Option<String>) -> draft::Version {
+    draft::Version {
+        modified_at,
+        revision,
+    }
+}
+
+impl Disk for FarFile {
+    fn read(&self, cx: &mut App) -> Task<Result<Contents, NotRead>> {
+        let (read, is_gone) = (self.file.read(cx), self.is_gone.clone());
+        cx.spawn(async move |_| match read.await {
+            Ok(FileRead { about, bytes }) => Ok(Contents {
+                bytes,
+                version: version(about.modified_at, about.revision),
+            }),
+            Err(_) if is_gone.get() => Err(NotRead::Missing),
+            Err(why) => Err(NotRead::Failed(why)),
+        })
+    }
+
+    /// The open file keeps track of its version by itself, as in Paseo.
+    fn write(
+        &self,
+        Write { text, over }: Write,
+        cx: &mut App,
+    ) -> Task<Result<draft::Version, NotWritten>> {
+        let written = self.file.write(&text, over == Over::Anything, cx);
+        cx.spawn(async move |_| match written.await {
+            Ok(new) => Ok(version(new.modified_at, new.revision)),
+            Err(Trouble::Changed) => Err(NotWritten::Changed),
+            Err(Trouble::Deleted) => Err(NotWritten::Deleted),
+            Err(why @ (Trouble::Closed | Trouble::Failed(_))) => {
+                Err(NotWritten::Failed(why.to_string()))
+            }
+        })
+    }
 }
 
 /// What somebody wants with the links and pictures of its text.
@@ -47,6 +95,8 @@ pub(crate) enum FromFile {
     /// The same, but only to tell where the link leads.
     LookUp(Search),
     Enlarge(Arc<Bitmap>),
+    /// It has changes that are not saved yet, or none any more.
+    Modified,
 }
 
 impl EventEmitter<FromFile> for FilePane {}
@@ -76,10 +126,6 @@ impl FilePane {
             let (location, found) = (location.clone(), found.clone());
             move |link: &Followed, _: &App| known_place(&location, link, &found.borrow())
         };
-        let view = cx.new(|_| {
-            let view = FileView::new(location, choices, reader);
-            view.known_places(Rc::new(known))
-        });
         let file = ReadFile::named(path, Some(folder)).map(|file| {
             let pane = cx.weak_entity();
             let hear = move |news, cx: &mut App| {
@@ -88,8 +134,28 @@ impl FilePane {
             };
             daemon.open_file(file, Box::new(hear), cx)
         });
+        let is_gone = Rc::new(Cell::new(false));
+        let view = cx.new(|cx| {
+            let view = FileView::new(location, choices, reader).known_places(Rc::new(known));
+            let Some(file) = file.clone() else {
+                return view;
+            };
+            let is_gone = is_gone.clone();
+            view.editable(Rc::new(FarFile { file, is_gone }), cx)
+        });
         Self {
-            _events: cx.subscribe(&view, Self::hear_view),
+            _events: [
+                cx.subscribe(&view, Self::hear_view),
+                cx.observe(&view, |pane, view, cx| {
+                    let is_modified = view.read(cx).is_modified();
+                    if pane.is_modified != is_modified {
+                        pane.is_modified = is_modified;
+                        cx.emit(FromFile::Modified);
+                    }
+                }),
+            ],
+            is_modified: false,
+            is_gone,
             daemon,
             web,
             view,
@@ -118,6 +184,33 @@ impl FilePane {
         }
     }
 
+    pub(crate) fn view(&self) -> Entity<FileView> {
+        self.view.clone()
+    }
+
+    pub(crate) fn set_vim_keys(&self, is_on: bool, cx: &mut Context<Self>) {
+        self.view
+            .update(cx, |view, cx| view.set_vim_keys(is_on, cx));
+    }
+
+    pub(crate) fn is_modified(&self, cx: &App) -> bool {
+        self.view.read(cx).is_modified()
+    }
+
+    /// Nothing is saved while the user is asked whether to give up the changes.
+    pub(crate) fn hold(&self, cx: &mut Context<Self>) {
+        self.view.update(cx, |view, cx| view.hold(cx));
+    }
+
+    pub(crate) fn let_go(&self, cx: &mut Context<Self>) {
+        self.view.update(cx, |view, cx| view.let_go(cx));
+    }
+
+    /// Its tab has to close after this.
+    pub(crate) fn discard(&self, cx: &mut Context<Self>) {
+        self.view.update(cx, |view, _| view.discard());
+    }
+
     pub(crate) fn show_line(&self, line: u64, cx: &mut Context<Self>) {
         let line = usize::try_from(line).unwrap_or(usize::MAX);
         self.view.update(cx, |view, cx| view.show_line(line, cx));
@@ -126,6 +219,7 @@ impl FilePane {
     fn hear(&mut self, news: News, cx: &mut Context<Self>) {
         let state = match news {
             News::Shown(Shown::Ready(about)) => {
+                self.is_gone.set(false);
                 self.about = Some(about);
                 if !matches!(self.bytes, Bytes::Read(_)) {
                     self.read(cx);
@@ -134,11 +228,19 @@ impl FilePane {
                 return;
             }
             News::Changed => {
+                self.is_gone.set(false);
+                self.view
+                    .update(cx, |view, cx| view.tell_news(draft::News::Rewritten, cx));
                 self.read(cx);
                 return;
             }
             // What there was to see of it stays.
-            News::Deleted => return,
+            News::Deleted => {
+                self.is_gone.set(true);
+                self.view
+                    .update(cx, |view, cx| view.tell_news(draft::News::Deleted, cx));
+                return;
+            }
             News::Shown(Shown::Loading) => FileState::Loading,
             News::Shown(Shown::Missing) => FileState::Missing,
             News::Shown(Shown::Failed(why)) => FileState::Failed(why),

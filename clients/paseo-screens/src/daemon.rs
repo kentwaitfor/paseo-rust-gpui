@@ -17,7 +17,7 @@ use paseo_client::checkouts::{
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::folders::{Change as FileChange, Folders, Found, Listed, NotChanged};
-use paseo_client::files::open::News;
+use paseo_client::files::open::{News, Trouble, Version};
 use paseo_client::files::{FileRead, Folder, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::references::Found as Reference;
@@ -326,6 +326,9 @@ pub trait OpenFile {
     /// Looks again after a failure.
     fn retry(&self);
     fn read(&self, cx: &mut App) -> Task<Result<FileRead, String>>;
+    /// Without `force`, this only goes over the version that was read or written last. A write that
+    /// was asked for is still done after this is dropped.
+    fn write(&self, text: &str, force: bool, cx: &mut App) -> Task<Result<Version, Trouble>>;
 }
 
 /// Gets what comes later.

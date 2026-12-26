@@ -25,7 +25,7 @@ use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::{Folders, Found};
-use paseo_client::files::open::{News as FileNews, Trouble};
+use paseo_client::files::open::{News as FileNews, Trouble, Version};
 use paseo_client::files::{FileRead, Folder, Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
@@ -721,6 +721,11 @@ impl OpenFile for OpenedFile {
                 trouble => trouble.to_string(),
             })
         })
+    }
+
+    fn write(&self, text: &str, force: bool, cx: &mut App) -> Task<Result<Version, Trouble>> {
+        let written = self.file.write_text(text.to_owned(), force);
+        cx.spawn(async move |_| written.await)
     }
 }
 
