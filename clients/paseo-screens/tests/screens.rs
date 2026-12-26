@@ -160,6 +160,8 @@ mod panels;
 mod panes;
 #[path = "screens/phone_menu.rs"]
 mod phone_menu;
+#[path = "screens/picking.rs"]
+mod picking;
 #[path = "screens/pictures.rs"]
 mod pictures;
 #[path = "screens/profiles.rs"]

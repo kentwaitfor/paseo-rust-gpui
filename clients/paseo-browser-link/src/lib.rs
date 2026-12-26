@@ -21,9 +21,14 @@ pub use shapes::{Area, PixelArea, Point, View};
 pub struct PageId(pub u32);
 
 /// Tells the answers of scripts in one page apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ScriptId(pub u32);
+
+/// Tells the pictures apart that were asked of one page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CaptureId(pub u32);
 
 /// What the app asks of the program.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,6 +131,12 @@ pub enum PageAsk {
     Run {
         id: ScriptId,
         script: String,
+    },
+    /// Take a picture of a part of the page. It has to be in view, and is counted from where the page begins and not
+    /// from where the view does. [`PageTell::Captured`] brings it.
+    Capture {
+        id: CaptureId,
+        area: Area,
     },
     /// What a menu or a key does with the text of the page.
     Edit {
@@ -354,6 +365,11 @@ pub enum PageTell {
     Result {
         id: ScriptId,
         result: Result<serde_json::Value, String>,
+    },
+    /// The picture that was asked for, as a PNG in base64. `None` if there is nothing to see.
+    Captured {
+        id: CaptureId,
+        png: Option<String>,
     },
     /// The program that draws the page ended. The other pages go on, and `Reload` starts a new one.
     PageCrashed {

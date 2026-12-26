@@ -366,6 +366,13 @@ impl Page {
                     });
                 }
             }
+            PageAsk::Capture { id, area } => {
+                let clip = json!({ "x": area.x, "y": area.y, "width": area.width, "height": area.height, "scale": 1 });
+                let message = json!({ "id": tools::CAPTURES + id.0 as c_int, "method": "Page.captureScreenshot", "params": { "clip": clip } });
+                if host.send_dev_tools_message(Some(message.to_string().as_bytes())) != 1 {
+                    self.tell(PageTell::Captured { id, png: None });
+                }
+            }
             PageAsk::Edit { edit } => {
                 if let Some(frame) = browser.focused_frame() {
                     match edit {

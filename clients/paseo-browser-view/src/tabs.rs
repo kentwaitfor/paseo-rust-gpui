@@ -3,15 +3,16 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use async_channel::Receiver;
+use async_channel::{Receiver, Sender, bounded};
 use gpui::{App, Context, EntityId, EventEmitter, Task, WeakEntity, Window};
 use paseo_browser::Viewport;
 use paseo_browser::{
-    Address, Browser, BrowserId, Browsers, Drawing, Engine, Heard, Icons, Pages, Running, Told,
-    Trouble, Wish,
+    Address, Browser, BrowserId, Browsers, Drawing, Engine, Heard, Icons, Pages, Running,
+    Selection, Told, Trouble, Wish,
 };
-use paseo_browser_link::{Ask, Copied, PageAsk, Place, View};
+use paseo_browser_link::{Ask, CaptureId, Copied, PageAsk, Place, ScriptId, View};
 use paseo_ui::storage::storage;
+use serde_json::Value;
 
 use crate::clipboard;
 use crate::pane::BrowserPane;
@@ -44,6 +45,34 @@ pub enum BrowserEvent {
     ToFront(BrowserId),
 }
 
+/// Those who wait for something that a page was asked for. They hear nothing if the page goes before it answers.
+struct Waiting<Id, T>(BTreeMap<Id, (BrowserId, Sender<T>)>);
+
+impl<Id: Ord, T> Waiting<Id, T> {
+    const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    fn wait(&mut self, id: Id, page: &BrowserId) -> Receiver<T> {
+        let (sender, receiver) = bounded(1);
+        self.0.insert(id, (page.clone(), sender));
+        receiver
+    }
+
+    fn gets(&mut self, id: &Id, what: T) {
+        if let Some((_, waits)) = self.0.remove(id) {
+            // Whoever asked may have lost interest.
+            let _ = waits.try_send(what);
+        }
+    }
+
+    fn forget(&mut self, is_there: impl Fn(&BrowserId) -> bool) {
+        self.0.retain(|_, (page, _)| is_there(page));
+    }
+}
+
+type Ran = Result<Value, String>;
+
 pub struct BrowserTabs {
     pages: Pages,
     start: Option<Start>,
@@ -55,6 +84,10 @@ pub struct BrowserTabs {
     /// As it was written last.
     kept: Option<String>,
     kept_icons: Option<String>,
+    /// How much was asked of all pages, so that no number comes twice.
+    asked: u32,
+    scripts: Waiting<ScriptId, Ran>,
+    captures: Waiting<CaptureId, Option<String>>,
     _hearing: Task<()>,
 }
 
@@ -76,6 +109,9 @@ impl BrowserTabs {
             shared: None,
             kept,
             kept_icons: icons,
+            asked: 0,
+            scripts: Waiting::new(),
+            captures: Waiting::new(),
             _hearing: Task::ready(()),
         }
     }
@@ -143,6 +179,34 @@ impl BrowserTabs {
 
     pub(crate) fn ask(&mut self, id: &BrowserId, ask: PageAsk) {
         self.pages.ask(id, ask);
+    }
+
+    /// Runs a script in the page. Its answer comes, or the end.
+    pub(crate) fn run(&mut self, id: &BrowserId, script: String) -> Receiver<Ran> {
+        self.asked += 1;
+        let asked = ScriptId(self.asked);
+        let answer = self.scripts.wait(asked, id);
+        self.ask(id, PageAsk::Run { id: asked, script });
+        self.forget_answers();
+        answer
+    }
+
+    /// A picture of the element, as a PNG in base64.
+    pub(crate) fn capture(&mut self, id: &BrowserId, of: &Selection) -> Receiver<Option<String>> {
+        self.asked += 1;
+        let asked = CaptureId(self.asked);
+        let picture = self.captures.wait(asked, id);
+        if !self.pages.capture(id, asked, of) {
+            self.captures.gets(&asked, None);
+        }
+        picture
+    }
+
+    /// Pages that are gone do not answer any more.
+    fn forget_answers(&mut self) {
+        let is_there = |id: &BrowserId| self.pages.is_shown(id);
+        self.scripts.forget(is_there);
+        self.captures.forget(is_there);
     }
 
     /// Somebody uses this pane now, so what its page asks is for it.
@@ -228,6 +292,7 @@ impl BrowserTabs {
             Heard::Nothing => {}
             Heard::Tab(id) => self.changed(id, cx),
             Heard::Program => {
+                self.forget_answers();
                 self.forget(|_, _| false, cx);
                 cx.emit(BrowserEvent::Program);
                 cx.notify();
@@ -261,6 +326,8 @@ impl BrowserTabs {
                 }
                 (None, Wish::Menu { .. } | Wish::Fullscreen(_) | Wish::Key(_)) => {}
             },
+            Heard::Ran(id, answer) => self.scripts.gets(&id, answer),
+            Heard::Captured(id, png) => self.captures.gets(&id, png),
             Heard::Copied(copied) => {
                 clipboard::write(&copied, cx);
                 self.shared = Some(copied);
@@ -279,6 +346,7 @@ impl BrowserTabs {
     }
 
     fn changed(&mut self, id: BrowserId, cx: &mut Context<Self>) {
+        self.forget_answers();
         self.forget(|pages, id| pages.get(id).is_some(), cx);
         let text = self.pages.browsers().text();
         if self.kept.as_ref() != Some(&text) {

@@ -4,7 +4,7 @@ use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::*;
-use paseo_browser_link::{Area, Cursor, PageId, PageTell, PixelArea, Place, ScriptId};
+use paseo_browser_link::{Area, CaptureId, Cursor, PageId, PageTell, PixelArea, Place, ScriptId};
 
 use crate::menus::Menus;
 use crate::page::{Kind, Page, Pressed, settings_of_pages, window_of_pages};
@@ -336,6 +336,15 @@ wrap_dev_tools_message_observer! {
             success: c_int,
             result: Option<&[u8]>,
         ) {
+            let answer = || -> serde_json::Value {
+                serde_json::from_slice(result.unwrap_or_default()).unwrap_or_default()
+            };
+            if (tools::CAPTURES..tools::SCRIPTS).contains(&message_id) {
+                let id = CaptureId((message_id - tools::CAPTURES) as u32);
+                let png = answer()["data"].as_str().filter(|_| success == 1).map(str::to_owned);
+                tell_of(self.page, PageTell::Captured { id, png });
+                return;
+            }
             let id = message_id - tools::SCRIPTS;
             if id < 0 {
                 // It is of the tools.
@@ -344,7 +353,7 @@ wrap_dev_tools_message_observer! {
                 }
                 return;
             }
-            let answer: serde_json::Value = serde_json::from_slice(result.unwrap_or_default()).unwrap_or_default();
+            let answer = answer();
             let failure = answer.pointer("/exceptionDetails/exception/description");
             let failure = failure.or_else(|| answer.pointer("/exceptionDetails/text")).or_else(|| answer.get("message"));
             let result = match (success, failure) {

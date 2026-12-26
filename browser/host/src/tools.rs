@@ -22,6 +22,8 @@ const PREPARING: c_int = 1 << 29;
 /// Keys that change a text have this number. Nobody waits for the answer.
 #[cfg(target_os = "macos")]
 pub const KEYS: c_int = PREPARING + (1 << 28);
+/// Pictures that the app asked for have numbers from here on.
+pub const CAPTURES: c_int = PREPARING + (1 << 28) + 1;
 /// The page is ready for the tools when it has answered this.
 const LAST: c_int = 4;
 

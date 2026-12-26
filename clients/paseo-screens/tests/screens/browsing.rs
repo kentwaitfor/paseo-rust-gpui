@@ -54,6 +54,15 @@ impl Program {
         self.asked.take().into_iter().filter_map(opened).collect()
     }
 
+    /// What the pages were asked since the last time.
+    pub fn asks(&self) -> Vec<PageAsk> {
+        let of_page = |ask| match ask {
+            Ask::Page { ask, .. } => Some(ask),
+            _ => None,
+        };
+        self.asked.take().into_iter().filter_map(of_page).collect()
+    }
+
     fn has_closed(&self, page: u32) -> bool {
         let close = Ask::Page {
             page: PageId(page),
@@ -86,7 +95,7 @@ pub fn browsing(memory: &Rc<Memory>) -> (App, Program) {
 }
 
 impl App {
-    fn page_tells(&mut self, program: &Program, page: u32, tell: PageTell) {
+    pub fn page_tells(&mut self, program: &Program, page: u32, tell: PageTell) {
         let tells = program.tells.borrow().clone().expect("it runs");
         let page = PageId(page);
         let told = Told::Said(Tell::Page { page, tell });

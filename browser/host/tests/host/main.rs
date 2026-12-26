@@ -4,11 +4,13 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 #[cfg(target_os = "linux")]
+mod capture;
 mod clipboard;
 mod input;
 mod life;
 mod pages;
 mod permissions;
+mod picking;
 mod program;
 mod safety;
 mod window;

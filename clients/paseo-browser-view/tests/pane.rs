@@ -16,6 +16,8 @@ use paseo_ui::shortcuts;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
 
+#[path = "pane/picking.rs"]
+mod picking;
 #[path = "pane/wishes.rs"]
 mod wishes;
 

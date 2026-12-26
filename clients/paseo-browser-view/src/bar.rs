@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, MouseButton, Role, SharedString, Stateful, Window, div, px};
-use paseo_browser::{Browser, Device, DeviceKind, Viewport};
+use paseo_browser::{Browser, Device, DeviceKind, Purpose, Viewport};
 use paseo_browser_link::PageAsk;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
 use paseo_ui::floating::Side;
@@ -60,6 +60,10 @@ fn frame(name: Name, label: SharedString, theme: &Theme) -> Stateful<Div> {
 
 fn control(name: Name, label: &'static str, content: impl IntoElement, theme: &Theme) -> Control {
     let button = frame(name.clone(), label.into(), theme).child(content);
+    around(name, label, button)
+}
+
+fn around(name: Name, label: &'static str, button: Stateful<Div>) -> Control {
     Control::new(name, button, Ring::Inside(radius::MD))
         .tooltip(Tooltip::new(label, Side::Bottom).small().at_once())
 }
@@ -150,6 +154,31 @@ impl BrowserPane {
             asks(PageAsk::OpenTools),
             theme,
         ))
+        .child(self.picker(Purpose::Comment, cx))
+        .child(self.picker(Purpose::Copy, cx))
+    }
+
+    /// Lets the person choose an element, or ends that.
+    fn picker(&self, purpose: Purpose, cx: &Context<Self>) -> Control {
+        let theme = cx.theme();
+        let is_active = self.picks_for() == Some(purpose);
+        let (name, label, icon) = match purpose {
+            Purpose::Comment => (names::PICK, "Annotate element", Icon::MousePointer),
+            Purpose::Copy => (names::PICTURE, "Screenshot element", Icon::Camera),
+        };
+        let accent = theme.colors.accent;
+        let (label, color) = match is_active {
+            true => ("Cancel element selector", accent),
+            false => (label, theme.colors.foreground_muted),
+        };
+        let drawing = icon.draw(icon::MD, Sizing::Pointer).text_color(color);
+        let frame = frame(name.clone(), label.into(), theme).child(drawing);
+        let frame = frame.when(is_active, |frame| {
+            frame.bg(accent.alpha(f32::from(0x20_u8) / 255.))
+        });
+        around(name, label, frame).on_click(Box::new(cx.listener(
+            move |pane: &mut Self, _, window, cx| pane.toggle_picking(purpose, window, cx),
+        )))
     }
 
     fn devices(&self, browser: Option<&Browser>, theme: &Theme) -> Control {

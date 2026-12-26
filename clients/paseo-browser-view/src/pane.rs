@@ -4,11 +4,11 @@ use std::cell::Cell;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Entity, FocusHandle, Focusable, Modifiers, Pixels, Point,
-    Subscription, Window,
+    AnyElement, App, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, Modifiers,
+    Pixels, Point, Subscription, Window,
 };
 use gpui::{anchored, deferred, div, point, px, size};
-use paseo_browser::{Browser, BrowserId, Device, Does, PageKey, Viewport};
+use paseo_browser::{Browser, BrowserId, CANCEL, Device, Does, Marks, PageKey, Viewport};
 use paseo_browser_link::{Held, PageAsk, View};
 use paseo_shortcuts::{Action, Digit, Press};
 use paseo_ui::color::Color;
@@ -21,6 +21,7 @@ use paseo_ui::theme::ActiveTheme;
 use crate::bar::{device_items, error};
 use crate::names;
 use crate::page::Pointer;
+use crate::picking::{Card, Picked, Picking};
 use crate::tabs::{BrowserEvent, BrowserTabs};
 use crate::window;
 use crate::wishes::Whole;
@@ -44,11 +45,19 @@ pub struct BrowserPane {
     view: Option<View>,
     pub(crate) held: Modifiers,
     pub(crate) composing: Option<Composing>,
+    /// The person chooses an element of the page.
+    pub(crate) picking: Option<Picking>,
+    pub(crate) card: Option<Card>,
+    pub(crate) marks: Marks,
+    /// How the page got them last, and whether it loaded then.
+    pub(crate) marked: Option<(String, bool)>,
     is_active: bool,
     #[cfg(target_os = "macos")]
     pub(crate) layer: Option<crate::layer::Layer>,
     _subscriptions: Vec<Subscription>,
 }
+
+impl EventEmitter<Picked> for BrowserPane {}
 
 impl Focusable for BrowserPane {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -102,7 +111,12 @@ impl BrowserPane {
             ),
             cx.subscribe_in(&page_menu, window, Self::hear_menu),
             cx.observe_window_bounds(window, Self::follow_size),
-            cx.on_release_in(window, |pane, window, _| {
+            cx.on_release_in(window, |pane, window, cx| {
+                if pane.picking.is_some() {
+                    let cancel = CANCEL.to_owned();
+                    pane.tabs
+                        .update(cx, |tabs, _| drop(tabs.run(&pane.id, cancel)));
+                }
                 if let Some(whole) = pane.whole.take() {
                     whole.give_back(window);
                 }
@@ -126,6 +140,10 @@ impl BrowserPane {
             view: None,
             held: Modifiers::default(),
             composing: None,
+            picking: None,
+            card: None,
+            marks: Marks::default(),
+            marked: None,
             is_active: false,
             #[cfg(target_os = "macos")]
             layer: crate::layer::Layer::new(window, cx),
@@ -158,6 +176,8 @@ impl BrowserPane {
                 // All pages are gone, so that the next one is a new one.
                 self.view = None;
                 self.composing = None;
+                self.picking = None;
+                self.marked = None;
                 self.leave_screen(window, cx);
                 cx.notify();
             }
@@ -186,6 +206,7 @@ impl BrowserPane {
         let Some(browser) = self.tabs.read(cx).get(&self.id) else {
             return;
         };
+        let is_loading = browser.is_loading;
         let (address, viewport) = (browser.address.typed().to_owned(), browser.viewport);
         if self.written != address {
             self.address
@@ -199,6 +220,10 @@ impl BrowserPane {
         });
         let items = items.collect();
         self.menu.update(cx, |menu, cx| menu.show(items, cx));
+        if is_loading {
+            self.stop_picking(cx);
+        }
+        self.show_marks(cx);
     }
 
     pub(crate) fn ask(&self, ask: PageAsk, cx: &mut App) {
@@ -280,7 +305,8 @@ impl BrowserPane {
                 let shadow = BoxShadow {
                     color: Color::BLACK.alpha(0.25).into(),
                     offset: point(px(0.), px(2.)),
-                    blur_radius: px(16.),
+                    // GPUI counts half of what a browser does.
+                    blur_radius: px(8.),
                     spread_radius: px(0.),
                     inset: false,
                 };
@@ -336,7 +362,11 @@ impl Render for BrowserPane {
             .children(failure.map(|text| error(text, window, cx.theme())))
             .map(|ground| match (tabs.trouble(), browser) {
                 (Some(trouble), _) => ground.child(self.notice(Some(trouble), window, cx)),
-                (None, Some(browser)) => ground.child(self.frame(browser, window, cx)),
+                (None, Some(browser)) => {
+                    let page = div().relative().flex_1().min_h_0().flex().flex_col();
+                    let page = page.child(self.frame(browser, window, cx));
+                    ground.child(page.children(self.card(window, cx)))
+                }
                 (None, None) => ground,
             })
             .child(self.page_menu.clone())
@@ -354,6 +384,9 @@ impl Answers for BrowserPane {
     }
 
     fn hear_first(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.hear_for_card(press, cx) {
+            return true;
+        }
         if !self.is_active || !self.tabs.read(cx).is_possible() {
             return false;
         }

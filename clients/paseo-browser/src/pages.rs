@@ -3,8 +3,10 @@
 use std::collections::BTreeMap;
 
 use paseo_browser_link::{
-    Area, Ask, Buffer, Copied, Cursor, PageAsk, PageId, PageTell, Place, Tell, View,
+    Area, Ask, Buffer, CaptureId, Copied, Cursor, PageAsk, PageId, PageTell, Place, ScriptId, Tell,
+    View,
 };
+use serde_json::Value;
 
 use crate::address::Address;
 use crate::browser::{Browser, BrowserId};
@@ -12,6 +14,7 @@ use crate::browsers::Browsers;
 use crate::engine::{Engine, Pictures, Told};
 use crate::icons::Icons;
 use crate::menu;
+use crate::picking::Selection;
 use crate::viewport::Viewport;
 use crate::windows::Windows;
 use crate::wish::{UnusedKey, Wish};
@@ -58,6 +61,10 @@ pub enum Heard {
     ToFront(BrowserId),
     /// A page asks something of the window that it is in.
     Wants(BrowserId, Wish),
+    /// What a script gave, or why it did not.
+    Ran(ScriptId, Result<Value, String>),
+    /// A picture of an element, as a PNG in base64.
+    Captured(CaptureId, Option<String>),
     /// A page put this on the clipboard.
     Copied(Copied),
 }
@@ -243,6 +250,16 @@ impl Pages {
         }
     }
 
+    /// Asks for a picture of an element. Gives whether there will be one, or [`Heard::Captured`] without.
+    pub fn capture(&mut self, id: &BrowserId, picture: CaptureId, of: &Selection) -> bool {
+        let shown = self.pages.get(id).filter(|page| page.state == State::Shown);
+        let area = shown.and_then(|page| of.in_view(page.view));
+        if let Some(area) = area {
+            self.ask(id, PageAsk::Capture { id: picture, area });
+        }
+        area.is_some()
+    }
+
     /// Somebody typed where the tab goes.
     pub fn go(&mut self, id: &BrowserId, typed: &str) {
         let has_page = self.has_page(id);
@@ -392,8 +409,10 @@ impl Pages {
             PageTell::Composition { letters } => {
                 return Heard::Drawing(id, Drawing::Letters(letters));
             }
-            // The engine gives them as memory, and nobody asks for scripts yet.
-            PageTell::Buffers { .. } | PageTell::Result { .. } => return Heard::Nothing,
+            // The engine gives them as memory.
+            PageTell::Buffers { .. } => return Heard::Nothing,
+            PageTell::Result { id, result } => return Heard::Ran(id, result),
+            PageTell::Captured { id, png } => return Heard::Captured(id, png),
             // Answers to what a page does not ask any more are lost on the way.
             PageTell::SaysNoMore => return Heard::Nothing,
             PageTell::Menu { at, menu } => {

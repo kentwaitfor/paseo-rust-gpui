@@ -111,8 +111,7 @@ impl Screens {
 
     fn parts_changed(&self, cx: &mut Context<Self>) {
         self.show_soon(cx);
-        // Pages in tabs mark what was chosen on them.
-        cx.notify();
+        self.mark_pages(cx);
     }
 
     /// Every chat of the workspace offers it, until one of them sends it or the user removes it.
@@ -126,8 +125,7 @@ impl Screens {
         self.parts_changed(cx);
     }
 
-    /// Those that wait to be sent, of all pages, in the order in which they were chosen. Observe this
-    /// to hear when they change.
+    /// Those that wait to be sent, of all pages, in the order in which they were chosen.
     pub fn elements_of(
         &self,
         workspace: &WorkspaceKey,

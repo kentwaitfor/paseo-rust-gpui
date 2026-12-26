@@ -17,6 +17,7 @@ mod layer;
 pub mod names;
 mod page;
 mod pane;
+mod picking;
 mod picture;
 mod tabs;
 mod trouble;
@@ -25,4 +26,5 @@ mod wishes;
 mod writing;
 
 pub use pane::BrowserPane;
+pub use picking::Picked;
 pub use tabs::{BrowserEvent, BrowserTabs, Start, Started};
