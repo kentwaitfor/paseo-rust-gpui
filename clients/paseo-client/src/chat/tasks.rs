@@ -36,6 +36,14 @@ impl Task {
         }
     }
 
+    /// What to call it now. Some agents have another text for as long as they work on it.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        let doing = self.active_form.as_deref().filter(|text| !text.is_empty());
+        let doing = doing.filter(|_| self.status() == TaskStatus::InProgress);
+        doing.unwrap_or(&self.text)
+    }
+
     /// What tells it from the others: its ID, or else its place and text.
     fn is_same(&self, place: usize, other: &Self, other_place: usize) -> bool {
         match (&self.id, &other.id) {

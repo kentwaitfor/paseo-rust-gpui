@@ -27,6 +27,13 @@ npm test -- --daemon <program>            # another daemon
 On a Mac, `npm test` runs everything in `sandbox.mjs`: the tests reach nothing but localhost, and not your own Paseo or
 provider sign-ins.
 
+On each system, `support/own-environment.ts` first takes away the environment of whoever runs the tests: the home
+folder, the `PATH`, keys and settings. What starts a daemon or a `paseo` command then calls `refuseRealOnes` of
+[`../src/programs.ts`](../src/programs.ts), which refuses your own home folder, Paseo, ports 6767 and 6869, and a `PATH`
+with a real provider program. `support/kept-away.mjs` is loaded into each `paseo` command and does the same there, also when
+the command starts a daemon by itself. Do that in a new helper too. `tests/no-real-programs.e2e.test.ts` tries it with programs
+that would be noticed.
+
 A test that fails on the original is a fault in the test. The command ends with 1 if any test failed on either daemon.
 `PARITY_KEEP=1 npx vitest run` runs only the original and keeps each daemon's folder, with its log and everything that the
 stand-ins were asked. Set `PARITY_DAEMON` to a program to do that with another daemon.
@@ -46,6 +53,7 @@ relay for each daemon, and all other daemons have it off.
 | Codex | `stand-ins/codex.ts`, which speaks `codex app-server` messages | Those of Paseo's own fake provider, in `stand-ins/replies.ts` |
 | Codex, if a test sets `codexSettings` | A copy of your own `codex`, without your settings and sign-in | Those of the test, through `support/own-model.ts` |
 | Claude, if a test asks for it | The real `claude` from the Agent SDK, with the scripted model below | The same |
+| OpenCode, in the tests of the command line | `stand-ins/opencode-cli.ts`, which answers like `opencode serve` of version 2 | Those of `stand-ins/replies.ts`. It calls no tools |
 | An ACP program, if a test names it in `providerOverrides` | `stand-ins/acp-echo-fixture.cjs`, from Paseo's own tests | The prompt again |
 
 `stand-ins/claude-with-helpers.cjs` takes the place of `claude` in a test that sets it as the command. It starts helpers of its own and
@@ -62,9 +70,10 @@ A test steers that stand-in with `daemon.codex`, from `support/codex-stand-in.ts
 write a message bit by bit, start a turn of its own, stay open when it should end, and see what the daemon asked. `daemon.claudeSessions()` lists the `claude` programs that were
 started for agents.
 
-With `gh`, the daemon finds `stand-ins/gh.ts` in the place of GitHub's program. A test writes down its answers with
-`daemon.gh`, from `support/gh-stand-in.ts`. Without that option there is no `gh`, and your own is hidden like the
-providers' programs, with `glab` and `tea`.
+With `gh`, `glab` or `tea`, the daemon finds `stand-ins/host-program.ts` in the place of the program for GitHub, GitLab
+or Gitea. A test writes down its answers with `daemon.gh`, `daemon.glab` or `daemon.tea`, from
+`support/host-program-stand-in.ts`. Without these options there are no such programs, and your own are hidden like the
+providers' programs.
 
 `npm test` copies the `codex` program into the folder of the run. If you have none, the tests in
 `tests/agent/providers/codex-app-server-agent.local.e2e.test.ts` are skipped on both daemons.
@@ -88,6 +97,8 @@ These let a test run the real `claude` and `codex` programs through a daemon, wi
 |---|---|
 | `model-server.mjs` | A scripted model. The text of the prompt picks the reply; the list is at the top of the file |
 | `support/own-model.ts` | A model whose test decides each answer |
+| `support/cli-daemon.ts` | Starts a daemon for the tests in `tests/cli`, and runs Paseo's published command line program against it |
+| `support/shell.ts` | Runs `npx paseo` in a shell, for the command line tests that were written with `zx` |
 | `support/saved-timeline.ts` | Starts a daemon with timelines that are already filled |
 | `report.ts` | Writes the results for `run.ts`, with the expected and received values |
 | `stand-ins.mjs` | Starts that model, and gives the environment in which `claude` or `codex` talks to it |

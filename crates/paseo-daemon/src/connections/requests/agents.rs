@@ -19,12 +19,12 @@ pub async fn answer(
     outbox: &Outbox,
 ) -> Result<Reply, Request> {
     Ok(match request {
-        Request::AgentCreateRequest(request) => {
-            unless_missing(text, agent_requests::create(daemon, *request, outbox).await)
-        }
+        Request::AgentCreateRequest(request) => agent_requests::create(daemon, *request, outbox)
+            .await
+            .into(),
         Request::CreateAgentRequest(request) => {
-            let created = agent_requests::create_as_before(daemon, *request, outbox).await;
-            unless_missing(text, created.map(|()| Reply::Nothing))
+            agent_requests::create_as_before(daemon, *request, outbox).await;
+            Reply::Nothing
         }
         Request::FetchRecentProviderSessionsRequest(request) => {
             let earlier = import_requests::earlier(daemon, *request).await;
@@ -148,7 +148,11 @@ pub async fn answer(
                 // Old clients get this once, as news.
                 Ok(_) if outbox.form.old.is_some() => Reply::Nothing,
                 Ok(answer) => answer.into(),
-                Err(error) => failed(text, "handler_error", error).into(),
+                Err(error) => {
+                    let what = format!("Failed to respond to permission: {error}");
+                    outbox.log(&what).await;
+                    not_done(text, &error).into()
+                }
             }
         }
         Request::WaitForFinishRequest(request) => {

@@ -8,7 +8,7 @@ use gpui::{
     Subscription, Window, div, px,
 };
 
-use super::header::header_with;
+use super::header::{Heading, heading};
 use super::{Leave, Panel, Stops, panel};
 use crate::icon::Icon;
 use crate::names::Name;
@@ -95,7 +95,12 @@ impl Render for Cover {
                 from_button(window, cx);
             });
             let sizing = sizing(window, cx);
-            let header = header_with(Some(icon), title.clone(), close, sizing, window, cx);
+            let words = Heading {
+                icon: Some(icon),
+                title: title.clone(),
+                ..Heading::default()
+            };
+            let header = heading(words, None, close, sizing, window, cx);
             div()
                 .id("cover")
                 .role(Role::Dialog)

@@ -137,6 +137,7 @@ impl Element for Sheet {
             scrolls: &laid.scrolls,
             selected: markdown.selected(cx),
             marking: self.style.selected,
+            found: markdown.found(cx),
             hovered: markdown.hovered_link(),
             figures: &blocks.figures,
             pictures: document.pictures(),

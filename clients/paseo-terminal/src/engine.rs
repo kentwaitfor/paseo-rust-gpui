@@ -23,6 +23,9 @@ pub trait Engine {
 
     fn row(&self, row: usize) -> Option<Row>;
 
+    /// The address that a program gave to a cell. Neighbors with the same one count as one link.
+    fn link(&self, row: usize, column: usize) -> Option<String>;
+
     /// With its row on the screen, also if a program hid it.
     fn cursor(&self) -> Cursor;
 

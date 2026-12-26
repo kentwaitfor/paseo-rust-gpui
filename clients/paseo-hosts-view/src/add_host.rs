@@ -5,13 +5,13 @@ use gpui::{
     AnyElement, Context, EventEmitter, Focusable, Pixels, SharedString, Subscription, Window,
     canvas, div,
 };
-use paseo_hosts::{DirectConnection, Edit, Mode, Refusal, Target};
+use paseo_hosts::{DirectConnection, Edit, Mode, Refusal};
 use paseo_ui::control::Tooltip;
 use paseo_ui::floating::Side;
 use paseo_ui::font::lines;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
-use paseo_ui::names::Named;
+use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::segments::{Segment, segments};
 use paseo_ui::sheet::{Done, Filling};
@@ -20,16 +20,13 @@ use paseo_ui::text_field::TextFieldEvent;
 use paseo_ui::theme::ActiveTheme;
 
 use crate::fields::{Drawn, Fields, Presses, Which, draw_form, draw_uri};
-use crate::names;
-use crate::refusal::draw_refusal;
+use crate::refusal::{DIRECT, draw_refusal};
+use crate::{Back, Connect, Connecting, names};
 
 enum Failure {
     Said(SharedString),
     Refused(Refusal),
 }
-
-/// The user wants to reach this. The form waits until it is told how that went.
-pub struct Connect(pub Target);
 
 pub struct AddHost {
     input: DirectConnection,
@@ -47,7 +44,32 @@ pub struct AddHost {
 }
 
 impl EventEmitter<Connect> for AddHost {}
+impl EventEmitter<Back> for AddHost {}
 impl EventEmitter<Done> for AddHost {}
+
+impl Connecting for AddHost {
+    const NAME: Name = names::ADD_HOST;
+
+    fn succeed(&mut self, cx: &mut Context<Self>) {
+        self.is_connecting = false;
+        cx.emit(Done);
+    }
+
+    fn fail(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.failure = Some(Failure::Said(what.into()));
+        self.set_connecting(false, cx);
+    }
+
+    /// An address has no field for a password, so one comes if that would
+    /// help.
+    fn refuse(&mut self, refusal: Refusal, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_connecting(false, cx);
+        if refusal.wants_password {
+            self.change(DirectConnection::ask_for_password, window, cx);
+        }
+        self.failure = Some(Failure::Refused(refusal));
+    }
+}
 
 impl AddHost {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -64,28 +86,6 @@ impl AddHost {
         };
         form.listen(window, cx);
         form
-    }
-
-    /// It is done. The sheet goes away.
-    pub fn succeed(&mut self, cx: &mut Context<Self>) {
-        self.is_connecting = false;
-        cx.emit(Done);
-    }
-
-    /// Says what went wrong, and lets the user try again.
-    pub fn fail(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.failure = Some(Failure::Said(what.into()));
-        self.set_connecting(false, cx);
-    }
-
-    /// The daemon is there, and does not take the app in. An address has no field for a password, so
-    /// one comes if that would help.
-    pub fn refuse(&mut self, refusal: Refusal, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_connecting(false, cx);
-        if refusal.wants_password {
-            self.change(DirectConnection::ask_for_password, window, cx);
-        }
-        self.failure = Some(Failure::Refused(refusal));
     }
 
     fn set_connecting(&mut self, is_connecting: bool, cx: &mut Context<Self>) {
@@ -133,7 +133,9 @@ impl AddHost {
             TextFieldEvent::Moved => {
                 self.look(which, cx);
             }
-            TextFieldEvent::Return if which != Which::Host => self.connect(cx),
+            // The others connect.
+            TextFieldEvent::Return if which == Which::Host => window.blur(cx),
+            TextFieldEvent::Return => self.connect(cx),
             TextFieldEvent::Blurred => {
                 if which == Which::Host && !std::mem::take(&mut self.presses_tls) {
                     self.change(DirectConnection::commit_host, window, cx);
@@ -141,7 +143,7 @@ impl AddHost {
                 cx.notify();
             }
             TextFieldEvent::Focused => cx.notify(),
-            TextFieldEvent::Return | TextFieldEvent::Pasted(_) => {}
+            TextFieldEvent::Pasted(_) => {}
         }
     }
 
@@ -212,18 +214,22 @@ impl AddHost {
             .then(|| Tooltip::new("Pairing links only work as a URI", Side::Bottom));
         let form = Segment {
             name: names::MODE_FORM,
-            label: "Form",
-            icon: Icon::Form,
+            label: "Form".into(),
+            icon: Some(Icon::Form),
             is_selected: mode == Mode::Form,
             why_not,
+            tooltip: None,
+            is_disabled: false,
             on_choose: choose(Mode::Form),
         };
         let uri = Segment {
             name: names::MODE_URI,
-            label: "URI",
-            icon: Icon::Chain,
+            label: "URI".into(),
+            icon: Some(Icon::Chain),
             is_selected: mode == Mode::Uri,
             why_not: None,
+            tooltip: None,
+            is_disabled: false,
             on_choose: choose(Mode::Uri),
         };
         segments(names::MODE, [form, uri], sizing, window, cx)
@@ -305,7 +311,7 @@ impl Filling for AddHost {
                 .child(what.clone())
                 .into_any_element(),
             Failure::Refused(refusal) => {
-                draw_refusal(refusal, sizing, window, cx).into_any_element()
+                draw_refusal(refusal, DIRECT, sizing, window, cx).into_any_element()
             }
         });
         div()
@@ -345,7 +351,10 @@ impl Filling for AddHost {
             .gap_3()
             .child(
                 cancel
-                    .on_click(Box::new(cx.listener(|_, _, _, cx| cx.emit(Done))))
+                    .on_click(Box::new(cx.listener(|_, _, _, cx| {
+                        cx.emit(Done);
+                        cx.emit(Back);
+                    })))
                     .flex_1(),
             )
             .child(

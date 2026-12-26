@@ -13,6 +13,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
+use crate::adapters::leftovers::Leftovers;
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
@@ -91,6 +92,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let known = make(&config.settings).context("config.json: agents.providers")?;
     let keys = identity::key_pair(&config.home)?;
     opencode::unpack_first(&config.home).context("cannot write the plugin for OpenCode")?;
+    tokio::spawn(Leftovers::find(&config.home).end());
     let storage = Storage::open(&config.home)?;
     let user_home = config.user_home.to_string_lossy().into_owned();
     let catalogs = Catalogs::new(known, user_home, Arc::clone(&updates));
@@ -173,6 +175,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         move || own.settings.stops_idle_agents(),
     ));
     tokio::spawn(connections::host_looks::keep(Arc::clone(&daemon)));
+    tokio::spawn(connections::merge_archives::keep(Arc::clone(&daemon)));
     tokio::spawn(connections::agent_commands::follow(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
     let followed = Arc::clone(&daemon);
@@ -244,6 +247,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     if ended.is_err() {
         bail!("the daemon did not end in time");
     }
+    tracing::info!("Server closed");
     Ok(())
 }
 

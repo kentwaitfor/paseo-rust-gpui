@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ElementId, GlobalElementId, InspectorElementId,
-    LayoutId, Pixels, Point, Size, Style, Window, point, px, relative,
+    LayoutId, Pixels, Point, Size, Style, Window, point, px, relative, size,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +140,19 @@ pub(crate) fn beside_at(spot: Spot, content: impl IntoElement) -> Beside {
     }
 }
 
+/// As [`beside_at`], with what `make` makes.
+pub(crate) fn beside_made(
+    spot: Spot,
+    make: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement + 'static,
+) -> Beside {
+    Beside {
+        spot,
+        anchor: None,
+        behind: None,
+        content: Some(Box::new(make)),
+    }
+}
+
 /// Makes the content once it is known where the anchor is.
 type Make = Box<dyn FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> AnyElement>;
 
@@ -156,6 +169,26 @@ pub(crate) fn over(
         behind: Some(behind.into_any_element()),
         content: Some(Box::new(make)),
     }
+}
+
+/// Puts what `make` makes above the element that this is a child of, from its left edge on. `make`
+/// gets how wide that element is, and how much room there is above it.
+pub fn above(
+    distance: Pixels,
+    make: impl FnOnce(Size<Pixels>, &mut Window, &mut App) -> AnyElement + 'static,
+) -> impl IntoElement {
+    let spot = Spot {
+        side: Side::Top,
+        align: Align::Start,
+        distance,
+        margin: distance,
+        turns: false,
+        uncounted: px(0.),
+    };
+    beside_made(spot, move |anchor, window, cx| {
+        let room = spot.room(anchor, window.viewport_size()) - window.insets().safe_area.top;
+        make(size(anchor.size.width, room.max(px(0.))), window, cx)
+    })
 }
 
 pub(crate) struct Beside {

@@ -14,8 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::reload::{self, Files, Reloaded, Variables};
-use super::{ProviderSettings, RESUME, Resolved, open_file, profiles, providers, saved_settings};
-use crate::adapters::files;
+use super::{ProviderSettings, RESUME, Resolved, file, profiles, providers, saved_settings};
 
 /// What clients can change, by the part of `config.json` that it is in. It has the same names
 /// there as in a request.
@@ -109,6 +108,10 @@ impl Settings {
                 }
             }
         }
+        if chosen["tools"]["enabled"].is_boolean() && chosen["mcp"]["enabled"] == false {
+            // The newer switch counts instead of both older ones.
+            chosen["mcp"]["enabled"] = true.into();
+        }
         if let Some(limit) = saved["agents"][LIMIT].as_u64() {
             chosen[LIMIT] = limit.into();
         }
@@ -165,6 +168,20 @@ impl Settings {
         self
     }
 
+    /// The daemon was started with an option that turns its tools off, for everybody or only for
+    /// agents. In the second case clients can turn them on again.
+    pub fn without_tools(self, for_all: bool, for_agents: bool) -> Self {
+        let mut off = Map::new();
+        if for_all || for_agents {
+            off.insert("tools".into(), json!({ "enabled": false }));
+        }
+        if for_all {
+            off.insert("mcp".into(), json!({ "enabled": false }));
+        }
+        merge(&mut self.lock(), off);
+        self
+    }
+
     /// How many Git commands there may be. Clients see it.
     pub fn with_git(self, limits: Limits) -> Self {
         let git = json!({
@@ -191,9 +208,13 @@ impl Settings {
         self.lock().get("enableTerminalAgentHooks") == Some(&Value::Bool(true))
     }
 
+    pub fn archives_after_merge(&self) -> bool {
+        self.lock().get("autoArchiveAfterMerge") == Some(&Value::Bool(true))
+    }
+
     /// What the file has now, also what clients cannot change.
     pub fn saved(&self) -> anyhow::Result<Value> {
-        Ok(open_file(&self.file)?.unwrap_or_default())
+        Ok(file::open(&self.file)?.unwrap_or_default())
     }
 
     /// What agents are told after a restart. `None` if they do not go on by themselves.
@@ -307,8 +328,8 @@ impl Settings {
         let path = self.file.clone();
         let of_file = change.clone();
         let saved = tokio::task::spawn_blocking(move || {
-            let file = of_file(open_file(&path)?.unwrap_or_default());
-            anyhow::Ok(files::write_private(&path, format!("{file:#}\n"))?)
+            let changed = of_file(file::open(&path)?.unwrap_or_default());
+            file::save(&path, &changed)
         });
         saved.await??;
         let mut seen = self.seen();
@@ -544,7 +565,7 @@ mod tests {
         }
 
         fn file(&self) -> Value {
-            open_file(&self.settings.file).unwrap().unwrap()
+            file::open(&self.settings.file).unwrap().unwrap()
         }
 
         fn chosen(&self) -> Value {
@@ -556,7 +577,7 @@ mod tests {
     async fn a_change_leaves_the_rest_of_the_file_alone() {
         let test = Test::new(&json!({
             "version": 1,
-            "own": true,
+            "$schema": "own",
             "daemon": { "listen": "127.0.0.1:1", "auth": { "password": "hash" } },
         }));
         let patch = json!({ "autoArchiveAfterMerge": true, "resumeOnStartup": true, "new": 1 });
@@ -564,7 +585,7 @@ mod tests {
         assert_eq!(test.change(patch).await, Ok(false));
         let expected = json!({
             "version": 1,
-            "own": true,
+            "$schema": "own",
             "daemon": {
                 "listen": "127.0.0.1:1",
                 "auth": { "password": "hash" },

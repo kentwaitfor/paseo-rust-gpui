@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use paseo_core::agents::subagents;
 use paseo_core::agents::{
     About, Answer, Block, Catalog, Change, Command, Config, Earlier, Mode, Outcome, Prompt,
-    Request, Saved, Session, Setting, Thinking, Usage, Work,
+    Request, Saved, Session, Setting, Thinking, Usage, Variables, Work,
 };
 use paseo_core::program_updates::{self, Check, Piece};
 use paseo_core::timeline::{Cut, Item, Metric};
@@ -115,13 +115,25 @@ pub struct Opening {
     pub workspace: Option<String>,
     pub cwd: String,
     pub config: Config,
+    /// What somebody chose for this agent's program. They count more than the user's settings.
+    pub variables: Variables,
     /// The title that somebody chose for a new conversation, or any title that the agent has when it
     /// moves here. A later one does not change it, as in Paseo.
     pub title: Option<String>,
     /// An earlier conversation to go on with.
     pub resume: Option<Session>,
+    /// What the user has not answered yet, although the program that asked has ended.
+    pub waiting: Vec<Unanswered>,
     /// Nobody goes back to this conversation, so the provider does not have to save it.
     pub passing: bool,
+}
+
+/// A request that waits for the user.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unanswered {
+    pub request: Request,
+    /// The turn that its row belongs to.
+    pub turn: Option<String>,
 }
 
 /// Which earlier conversations a list is for.
@@ -467,12 +479,20 @@ pub trait Handle: Send + Sync {
     /// Stops the turn. [`What::Ended`] follows. A turn that is already over is not an error.
     fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>>;
 
-    /// Passes on the user's answer. [`What::Answered`] follows.
+    /// Ends the whole program, because it does not react to [`Handle::interrupt`], which nobody waits
+    /// for any more. [`What::Ended`] follows, and the next message opens the conversation again.
+    /// `None` if the provider has no such way.
+    fn end_program<'a>(&'a self, _turn: &'a str) -> Option<BoxFuture<'a, ()>> {
+        None
+    }
+
+    /// Passes on the user's answer. [`What::Answered`] follows. If the agent needs a new turn for
+    /// what the user allowed, this returns what to begin it with.
     fn answer<'a>(
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>>;
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>>;
 
     /// Changes the conversation. Options have their final values, and `null` takes one away. After
     /// an error everything is as before.
@@ -483,9 +503,10 @@ pub trait Handle: Send + Sync {
         Box::pin(async { Ok(None) })
     }
 
-    /// Answers a command without a turn. `None` if the message needs one.
-    fn aside<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, Option<String>> {
-        Box::pin(async { None })
+    /// Runs a command beside the turns. `None` if the message needs a turn. The command may have
+    /// nothing to say.
+    fn aside<'a>(&'a self, _text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
+        None
     }
 
     /// Goes back to before a message, under the name that [`What::Named`] gave it. No turn runs.
@@ -517,6 +538,11 @@ pub trait Handle: Send + Sync {
     /// Stops one thing that goes on in the background, and waits until it is over.
     fn stop_work<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async { Err(ProviderError("Background work cannot be stopped".into())) })
+    }
+
+    /// The requests that wait for the user although no turn runs, as after a restart.
+    fn waiting(&self) -> Vec<Request> {
+        vec![]
     }
 
     /// Whether nothing goes on in the provider's program that ends with it. An error if nobody

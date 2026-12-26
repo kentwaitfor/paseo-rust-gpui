@@ -2,8 +2,8 @@
 //! worker still has to start the next terminal afterwards.
 
 use std::collections::HashSet;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -30,14 +30,8 @@ pub struct Copied {
 pub fn copy(home: &Path, program: &Path) -> io::Result<Copied> {
     let root = folder(home);
     files::private_folder(&root)?;
-    let digest = Sha256::digest(fs::read(program)?);
-    let digest: String = digest
-        .iter()
-        .take(6)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
     let version = env!("CARGO_PKG_VERSION");
-    let runtime = format!("{version}-{digest}");
+    let runtime = format!("{version}-{}", digest(File::open(program)?)?);
     let place = root.join(&runtime);
     let copied = Copied {
         program: place.join(PROGRAM),
@@ -65,6 +59,27 @@ pub fn copy(home: &Path, program: &Path) -> io::Result<Copied> {
         }
     }
     Ok(copied)
+}
+
+/// The start of the program's hash. The program is large, so it is read in parts: some systems keep
+/// memory of that size after it is freed.
+fn digest(mut program: impl Read) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        match program.read(&mut part) {
+            Ok(0) => break,
+            Ok(count) => hash.update(&part[..count]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let digest = hash.finalize();
+    Ok(digest
+        .iter()
+        .take(6)
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 /// Deletes the copies that no record names, and none if there is a record that nobody can read.
@@ -113,6 +128,21 @@ mod tests {
     use super::super::record::{ProcessId, path_of, write};
     use super::*;
     use crate::adapters::files::TestFolder;
+
+    #[test]
+    fn a_program_keeps_its_name() {
+        // As `sha256sum` prints them.
+        assert_eq!(digest(&b""[..]).unwrap(), "e3b0c44298fc");
+        assert_eq!(digest(&b"abc"[..]).unwrap(), "ba7816bf8f01");
+        // Longer than one part, in reads that end anywhere.
+        let long: Vec<u8> = (0..200_001_u32).map(|number| number as u8).collect();
+        let (one, rest) = long.split_at(70_001);
+        let whole: String = Sha256::digest(&long)[..6]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(digest(one.chain(rest)).unwrap(), whole);
+    }
 
     #[test]
     fn copies_stay_as_long_as_a_worker_needs_them() {

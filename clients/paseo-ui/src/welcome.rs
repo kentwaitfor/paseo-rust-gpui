@@ -8,38 +8,45 @@ use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{self, Name, Named};
+use crate::shell::Asked;
 use crate::startup::MARK;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 const SITE: &str = "https://paseo.sh";
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 
-/// A way to connect. What each opens is still missing.
+/// A way to connect.
 struct Way {
     name: Name,
     label: &'static str,
     icon: Icon,
+    /// `None` where nothing opens yet.
+    asks: Option<Asked>,
 }
 
 const SCAN: Way = Way {
     name: names::WELCOME_SCAN,
     label: "Scan QR code",
     icon: Icon::QrCode,
+    asks: None,
 };
 const DIRECT: Way = Way {
     name: names::WELCOME_DIRECT,
     label: "Direct connection",
     icon: Icon::Link,
+    asks: Some(Asked::DirectConnection),
 };
 const SSH: Way = Way {
     name: names::WELCOME_SSH,
     label: "Remote SSH",
     icon: Icon::Terminal,
+    asks: None,
 };
 const PASTE: Way = Way {
     name: names::WELCOME_PASTE,
     label: "Paste pairing link",
     icon: Icon::ClipboardPaste,
+    asks: Some(Asked::PairingLink),
 };
 
 /// The first one stands out.
@@ -51,9 +58,9 @@ const WAYS: &[Way] = if cfg!(target_os = "ios") {
     &[DIRECT, SSH, PASTE]
 };
 
-/// The other ways do nothing yet.
+/// `ask` makes a press that asks for something.
 pub(crate) fn welcome(
-    on_direct: Press,
+    ask: impl Fn(Asked) -> Press,
     sizing: Sizing,
     bottom: f32,
     window: &Window,
@@ -82,12 +89,10 @@ pub(crate) fn welcome(
             copy.child(site(sizing, theme))
         });
     let ways = WAYS.iter().enumerate();
-    let mut on_direct = Some(on_direct);
     let ways = ways.map(|(place, way)| {
         let button = button(way, place == 0, sizing, theme);
-        let on_press = on_direct.take_if(|_| way.name == names::WELCOME_DIRECT);
-        match on_press {
-            Some(on_press) => button.on_click(on_press),
+        match way.asks {
+            Some(asked) => button.on_click(ask(asked)),
             None => button,
         }
     });
@@ -117,7 +122,7 @@ pub(crate) fn welcome(
                 .gap_3()
                 .children(ways),
         )
-        .child(settings(sizing, theme));
+        .child(settings(sizing, theme).on_click(ask(Asked::OpenSettings)));
     div()
         .named(names::WELCOME)
         .size_full()

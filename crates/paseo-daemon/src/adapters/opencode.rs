@@ -840,8 +840,8 @@ impl Handle for Conversation {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
-        Box::pin(self.talk.answer(request, answer))
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
+        Box::pin(async { self.talk.answer(request, answer).await.map(|()| None) })
     }
 
     fn change<'a>(&'a self, change: &'a Change) -> BoxFuture<'a, Result<Changed, ProviderError>> {

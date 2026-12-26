@@ -24,6 +24,7 @@ mod keeping_requests;
 mod label_requests;
 mod lanes;
 mod lists;
+pub mod merge_archives;
 mod naming;
 mod new_worktrees;
 mod order;

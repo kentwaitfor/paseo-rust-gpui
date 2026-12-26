@@ -318,7 +318,7 @@ impl Handle for Conversation {
         &'a self,
         request: &'a str,
         answer: &'a Answer,
-    ) -> BoxFuture<'a, Result<(), ProviderError>> {
+    ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
         Box::pin(async move {
             let mut state = self.state.lock().await;
             let asked = state
@@ -331,7 +331,7 @@ impl Handle for Conversation {
             // Paseo tells clients about the answer only after the turn that it ends.
             let (request, answer) = (request.to_owned(), answer.clone());
             out.send(What::Answered { request, answer }).await;
-            Ok(())
+            Ok(None)
         })
     }
 
@@ -377,9 +377,9 @@ impl Handle for Conversation {
         Box::pin(async { Ok(Some(vec![command])) })
     }
 
-    fn aside<'a>(&'a self, text: &'a str) -> BoxFuture<'a, Option<String>> {
-        let answers = text == "/mock handled-command";
-        Box::pin(async move { answers.then(|| "Mock command handled".into()) })
+    fn aside<'a>(&'a self, text: &'a str) -> Option<BoxFuture<'a, Option<String>>> {
+        let answer = async { Some("Mock command handled".into()) };
+        (text == "/mock handled-command").then(|| Box::pin(answer) as _)
     }
 
     /// Takes any mode, model and thinking level, as Paseo's does.

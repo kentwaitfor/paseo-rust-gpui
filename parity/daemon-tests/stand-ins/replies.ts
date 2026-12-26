@@ -17,6 +17,9 @@ export function replyTo(prompt: string, earlier: string[]): string {
     /respond with exactly:\s*([^\n\r]+)\s*$/i.exec(prompt) ??
     /respond with exactly:\s*([^\n\r]+)/i.exec(prompt);
   if (exactly) return (exactly[1] ?? "").trim();
+  const json = /return exactly (\{.*\}) and nothing else/i.exec(prompt);
+  if (json) return json[1] ?? "";
+  if (lower.includes("return valid json with a short summary")) return '{"summary":"All is well."}';
   if (lower.includes("what did i ask you to say earlier")) {
     const said = earlier.map((before) => /say '([^']+)'/i.exec(before)?.[1]).find(Boolean);
     return `You asked me to say ${said ?? "nothing"}.`;

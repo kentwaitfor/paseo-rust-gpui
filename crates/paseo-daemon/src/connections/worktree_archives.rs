@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use futures_util::future::join_all;
 use paseo_protocol::{
     CheckoutDiffGetResponsePayloadError as CheckoutError,
     CheckoutDiffGetResponsePayloadErrorCode as ErrorCode, PaseoWorktreeArchiveRequest,
@@ -15,7 +16,9 @@ use super::Daemon;
 use super::clearing::{self, Stopped};
 use super::lanes::{Cancel, Ended};
 use super::outbox::Outbox;
-use super::workspace_requests::{Put, Warn, put_away, put_record_away, summary, warnings_about};
+use super::workspace_requests::{
+    By, Put, Warn, put_away, put_record_away, summary, warnings_about,
+};
 use crate::agents::now;
 use crate::workspaces::Cleared;
 
@@ -100,7 +103,7 @@ async fn put(
         tracing::warn!(id, "there is no such workspace to archive");
         return Ok(Archived::default());
     }
-    match put_away(daemon, &id, force, Warn::of(outbox), &outbox.session.id).await {
+    match put_away(daemon, &id, force, Warn::of(outbox), By::client(outbox)).await {
         Ended::Away(Put::Away {
             agents, cleared, ..
         }) => Ok(Archived { agents, cleared }),
@@ -150,6 +153,8 @@ async fn all_there(
             return Err(NotAway::Blocked(warnings));
         }
     }
+    // Their commands must not write to a folder that is being deleted.
+    join_all(ids.iter().map(|id| workspaces.setups.stop(id))).await;
     let at = now();
     workspaces.show_archiving(&ids, Some(&at));
     let archived = async {
@@ -157,9 +162,10 @@ async fn all_there(
         let mut away = vec![];
         // Nobody can undo this, because it is not about one workspace.
         let cancel = Cancel::default();
+        let by = By::client(outbox);
         for workspace in &leaving {
             let id = &workspace.workspace_id;
-            match put_record_away(daemon, id, &at, &outbox.session.id, &cancel).await {
+            match put_record_away(daemon, id, &at, &by, &cancel).await {
                 Ok(archived) => {
                     agents.extend(archived.into_iter().flatten());
                     away.push(workspace);

@@ -408,6 +408,7 @@ async fn an_old_client_hears_when_an_agent_in_its_list_needs_the_user() {
         reason: Reason::Finished,
         text: "done".into(),
         at: "t".into(),
+        unread_since: None,
         notifies: Default::default(),
     };
     let update = crate::updates::Update::Notice(Box::new(notice));

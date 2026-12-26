@@ -16,8 +16,8 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_ui::tight::tight;
 use paseo_ui::tree;
 
-use crate::ago::ago;
 use crate::names;
+use paseo_ui::ago::ago;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommitsEvent {
