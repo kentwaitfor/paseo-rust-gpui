@@ -120,6 +120,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
 | `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
+| `clients/paseo-editors-view/src` | Written in Rust after the button of Paseo's app that opens a workspace in another program, with its texts, sizes and test IDs |
+| `clients/paseo-editors-view/assets` | The logos of editors and file managers in Paseo's desktop app, copied without changes. See [Logos of editors and file managers](#logos-of-editors-and-file-managers) |
+| `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
 | `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, and the icon of a job that somebody has to start, which Paseo made after the one of GitLab. Copied from its app without changes to the shapes |
@@ -165,6 +168,14 @@ where the same drawing is published, not where Paseo took it from, and the licen
 | `amp-acp`, `auggie`, `autohand`, `cline`, `codebuddy-code`, `cortex-code`, `corust-agent`, `crow-cli`, `cursor`, `deepagents`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qwen-code`, `sigit`, `stakpak`, `vtcode` | <https://github.com/agentclientprotocol/registry>, Apache License, Version 2.0. It says that the agents have licenses of their own |
 | `agy`, `claude`, `devin`, `hermes`, `kiro`, `minimax`, `minimax-code`, `traecli` | <https://github.com/lobehub/lobe-icons>, Copyright (c) 2023 LobeHub, MIT License, whose text is under [xterm.js](#xtermjs). `kiro` is only nearly the same |
 | `antigravity`, `codewhale`, `codex`, `copilot`, `fx`, `gjc`, `grok`, `hoplite`, `omp`, `opencode`, `pi`, `qoder` | None was found |
+
+## Logos of editors and file managers
+
+They show logos of other companies and projects: Android Studio and Antigravity of Google, Cursor of Anysphere, Finder
+and Xcode of Apple, Visual Studio Code of Microsoft, WebStorm of JetBrains, and Zed of Zed Industries. These marks
+belong to their owners. They are used here only to name the program that a person can open a workspace in. No owner has
+been asked for permission yet, and none of them endorses or sponsors this project. Paseo names neither a source nor a
+license for these pictures.
 
 ## xterm.js
 

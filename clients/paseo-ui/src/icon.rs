@@ -4,6 +4,7 @@
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
 
+use crate::color::Color;
 use crate::layout::Sizing;
 use crate::provider_icon::ProviderIcon;
 
@@ -229,6 +230,22 @@ impl Icon {
             "codeberg" => Self::Codeberg,
             _ => Self::GitPullRequest,
         }
+    }
+
+    /// The color of the mark of a host of repositories, if it has one. It is the same in every theme.
+    pub const fn own_hex(self) -> Option<u32> {
+        match self {
+            Self::GitLab => Some(0xfc_6d_26),
+            Self::Gitea => Some(0x60_99_26),
+            Self::Forgejo => Some(0xfb_92_3c),
+            Self::Codeberg => Some(0x21_85_d0),
+            _ => None,
+        }
+    }
+
+    /// The same as [`Self::own_hex`].
+    pub fn own_color(self) -> Option<Color> {
+        self.own_hex().map(Color::hex)
     }
 
     const fn file(self) -> &'static str {

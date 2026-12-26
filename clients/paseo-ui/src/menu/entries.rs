@@ -1,8 +1,11 @@
 //! What a menu holds.
 
+use std::sync::Arc;
+
 use gpui::{AnyView, Pixels, SharedString};
 
 use crate::color::Color;
+use crate::content::Bitmap;
 use crate::icon::Icon;
 use crate::menu::row::Row;
 use crate::names::Name;
@@ -77,12 +80,14 @@ pub(super) enum Does<A> {
 }
 
 /// What stands before the label.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) enum Front {
     /// Muted, if it has no color.
     Icon(Icon, Pixels, Option<Color>),
     Swatch(Option<Color>),
     Dot(Color),
+    /// As large as an icon.
+    Picture(Arc<Bitmap>),
 }
 
 /// Whether an item is chosen, for one that can be.
@@ -164,39 +169,46 @@ impl<A> Item<A> {
     }
 
     #[must_use]
-    pub const fn icon(self, icon: Icon) -> Self {
+    pub fn icon(self, icon: Icon) -> Self {
         self.icon_of(icon, icon::MD)
     }
 
     /// A dot of this color in place of an icon, for what is known by its color.
     #[must_use]
-    pub const fn colored(mut self, color: Color) -> Self {
+    pub fn colored(mut self, color: Color) -> Self {
         self.front = Some(Front::Dot(color));
         self
     }
 
     /// Paseo draws some of them smaller than others.
     #[must_use]
-    pub const fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
+    pub fn icon_of(mut self, icon: Icon, size: Pixels) -> Self {
         self.front = Some(Front::Icon(icon, size, None));
         self
     }
 
     /// An icon that has a color of its own.
     #[must_use]
-    pub const fn colored_icon(mut self, icon: Icon, size: Pixels, color: Color) -> Self {
+    pub fn colored_icon(mut self, icon: Icon, size: Pixels, color: Color) -> Self {
         self.front = Some(Front::Icon(icon, size, Some(color)));
         self
     }
 
     /// A disc in this color, or an empty one.
     #[must_use]
-    pub const fn swatch(mut self, color: Option<Color>) -> Self {
+    pub fn swatch(mut self, color: Option<Color>) -> Self {
         self.front = Some(Front::Swatch(color));
         self
     }
 
     /// The icon has the color of the text, and not a paler one.
+    /// In place of an icon, such as a logo in its own colors.
+    #[must_use]
+    pub fn picture(mut self, picture: Arc<Bitmap>) -> Self {
+        self.front = Some(Front::Picture(picture));
+        self
+    }
+
     #[must_use]
     pub const fn bright_icon(mut self) -> Self {
         self.has_bright_icon = true;

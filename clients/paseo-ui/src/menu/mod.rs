@@ -32,6 +32,7 @@ pub(crate) use self::opening::on_long_press;
 pub use self::row::{Draw, Row};
 use crate::clamped::clamped;
 use crate::color::Color;
+use crate::content::thumbnail;
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::{self, lines};
 use crate::icon::Icon;
@@ -580,7 +581,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => match item.front {
+            Status::Idle => match item.front.clone() {
                 Some(Front::Icon(drawing, size, color)) => {
                     let usual = if item.has_bright_icon {
                         colors.foreground
@@ -595,6 +596,9 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 Some(Front::Dot(color)) => {
                     let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
                     Some(dot.into_any_element())
+                }
+                Some(Front::Picture(picture)) => {
+                    Some(thumbnail(picture, icon::MD, px(0.)).into_any_element())
                 }
                 None => item.has_room_for_icon.then(|| div().into_any_element()),
             },
