@@ -636,6 +636,7 @@ impl Agent {
                 Reason::Error
             }
         };
+        self.note_thinking();
         self.updated_at = now.into();
         if !self.next_turn {
             self.rest(reason, now);
