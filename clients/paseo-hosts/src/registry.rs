@@ -1,7 +1,7 @@
 //! The daemons that the app knows, as Paseo's app keeps them.
 //!
-//! Only direct connections can be read so far. Whatever else is there, such as a connection of
-//! another kind, is written back as it was.
+//! Only connections to an address or a local socket can be read so far. Whatever else is there, such
+//! as a connection of another kind, is written back as it was.
 
 use std::fmt;
 
@@ -53,6 +53,79 @@ impl Direct {
     }
 }
 
+/// A Unix socket of a daemon on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SocketPath(String);
+
+impl SocketPath {
+    pub fn new(text: &str) -> Option<Self> {
+        let text = trim(text);
+        (!text.is_empty()).then(|| Self(text.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One way to reach a daemon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Connection {
+    Tcp(Direct),
+    /// Only its owner can use it, and the network has no part in it.
+    Socket(SocketPath),
+}
+
+impl From<Direct> for Connection {
+    fn from(direct: Direct) -> Self {
+        Self::Tcp(direct)
+    }
+}
+
+impl Connection {
+    /// Reads where a daemon says that it listens: a path, or an address of this network.
+    pub fn from_listen(listen: &str) -> Option<Self> {
+        let listen = trim(listen);
+        if let Some(path) = listen.strip_prefix("unix://") {
+            return SocketPath::new(path).map(Self::Socket);
+        }
+        if listen.starts_with('/') {
+            return SocketPath::new(listen).map(Self::Socket);
+        }
+        let endpoint = Endpoint::read(listen)?.with_loopback_named();
+        let use_tls = false;
+        Some(Self::Tcp(Direct { endpoint, use_tls }))
+    }
+
+    /// The daemon at the other end runs on this machine.
+    pub fn is_socket(&self) -> bool {
+        matches!(self, Self::Socket(_))
+    }
+
+    fn id(&self) -> String {
+        match self {
+            Self::Tcp(direct) => direct.id(),
+            Self::Socket(path) => format!("socket:{}", path.0),
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        match self {
+            Self::Tcp(direct) => direct.to_value(),
+            Self::Socket(path) => {
+                json!({ "id": self.id(), "type": "directSocket", "path": path.0 })
+            }
+        }
+    }
+
+    fn place(&self) -> String {
+        match self {
+            Self::Tcp(direct) => direct.endpoint.to_string(),
+            Self::Socket(path) => path.0.clone(),
+        }
+    }
+}
+
 /// A daemon that the app knows, with every way to reach it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Host {
@@ -60,7 +133,7 @@ pub struct Host {
     password: Option<Password>,
     label: String,
     appearance: Appearance,
-    connections: Vec<Direct>,
+    connections: Vec<Connection>,
     preferred: String,
     created_at: String,
     updated_at: String,
@@ -84,20 +157,19 @@ impl Host {
     }
 
     /// Every way to reach it. There is always one.
-    pub fn connections(&self) -> &[Direct] {
+    pub fn connections(&self) -> &[Connection] {
         &self.connections
     }
 
-    /// The one to try first.
-    pub fn preferred(&self) -> &Direct {
-        self.connections
-            .iter()
-            .find(|connection| connection.id() == self.preferred)
-            .unwrap_or(&self.connections[0])
+    /// The one to try first. As in Paseo, a socket comes before every network.
+    pub fn preferred(&self) -> &Connection {
+        let rank = |it: &&Connection| (!it.is_socket(), it.id() != self.preferred);
+        let first = self.connections.iter().min_by_key(rank);
+        first.expect("a host has a connection")
     }
 
     fn to_value(&self, unread: &[Unread]) -> Value {
-        let known = self.connections.iter().map(Direct::to_value);
+        let known = self.connections.iter().map(Connection::to_value);
         let unread = unread.iter().map(|unread| unread.0.clone());
         let mut value = json!({
             "serverId": self.server_id.0,
@@ -211,7 +283,7 @@ impl Registry {
         let known = self.hosts.iter().flat_map(|host| {
             let password = host.password.iter().map(|it| it.reveal().to_owned());
             let ways = host.connections.iter();
-            password.chain(ways.flat_map(|way| [way.id(), way.endpoint.to_string()]))
+            password.chain(ways.flat_map(|way| [way.id(), way.place()]))
         });
         let unread_ways = self
             .unread_connections
@@ -226,9 +298,15 @@ impl Registry {
     }
 
     /// The daemon that was reached at this address before.
-    pub fn host_at(&self, connection: &Direct) -> Option<&Host> {
-        let named = |it: &Direct| (it.endpoint.clone().with_loopback_named(), it.use_tls);
-        let is_it = |known: &Direct| named(known) == named(connection);
+    pub fn host_at(&self, connection: &Connection) -> Option<&Host> {
+        let named = |it: &Connection| match it {
+            Connection::Tcp(it) => Connection::Tcp(Direct {
+                endpoint: it.endpoint.clone().with_loopback_named(),
+                use_tls: it.use_tls,
+            }),
+            Connection::Socket(_) => it.clone(),
+        };
+        let is_it = |known: &Connection| named(known) == named(connection);
         let mut hosts = self.hosts.iter();
         hosts.find(|host| host.connections.iter().any(is_it))
     }
@@ -257,7 +335,7 @@ impl Registry {
     }
 
     /// Forgets one way to reach a host. Without any, the host goes too.
-    pub fn remove_connection(&mut self, id: &ServerId, connection: &Direct, now: &str) {
+    pub fn remove_connection(&mut self, id: &ServerId, connection: &Connection, now: &str) {
         let Some(host) = self.hosts.iter().find(|host| host.server_id == *id) else {
             return;
         };
@@ -276,6 +354,15 @@ impl Registry {
     /// Keeps a daemon that was reached. If the app knows it already, or knows another one at that
     /// very address, the new connection joins what is known.
     pub fn keep(&mut self, reached: Reached, now: &str) {
+        self.join(reached, false, now);
+    }
+
+    /// Like [`Self::keep`], and this connection is the preferred one from now on.
+    pub fn keep_preferred(&mut self, reached: Reached, now: &str) {
+        self.join(reached, true, now);
+    }
+
+    fn join(&mut self, reached: Reached, is_preferred: bool, now: &str) {
         let Reached {
             server_id,
             label,
@@ -305,10 +392,15 @@ impl Registry {
         let named = known.iter().find(|host| host.server_id == server_id);
         let before = named.unwrap_or(&known[0]).clone();
 
-        let mut connections: Vec<Direct> = vec![];
+        let preferred = if is_preferred {
+            connection.id()
+        } else {
+            before.preferred.clone()
+        };
+        let mut connections: Vec<Connection> = vec![];
         let mut is_there = false;
         for old in known.iter().flat_map(|host| &host.connections) {
-            if old.endpoint != connection.endpoint {
+            if old.id() != connection.id() {
                 connections.push(old.clone());
             } else if !is_there {
                 connections.push(connection.clone());
@@ -328,6 +420,7 @@ impl Registry {
                 before.label.clone()
             },
             connections,
+            preferred,
             created_at: created_at.unwrap_or(&before.created_at).clone(),
             server_id,
             ..before.clone()
@@ -345,7 +438,7 @@ pub struct Reached {
     pub server_id: ServerId,
     /// The name of its machine.
     pub label: Option<String>,
-    pub connection: Direct,
+    pub connection: Connection,
     pub password: Option<Password>,
 }
 
@@ -394,6 +487,22 @@ struct KeptDirect {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptSocket {
+    #[serde(default, rename = "id", deserialize_with = "there")]
+    _id: Option<String>,
+    #[serde(rename = "type")]
+    _kind: DirectSocket,
+    path: String,
+}
+
+#[derive(Deserialize)]
+enum DirectSocket {
+    #[serde(rename = "directSocket")]
+    DirectSocket,
+}
+
+#[derive(Deserialize)]
 enum DirectTcp {
     #[serde(rename = "directTcp")]
     DirectTcp,
@@ -412,6 +521,13 @@ fn read_host(entry: &Value, now: &str) -> Option<(Host, Vec<Unread>)> {
     let mut unread = vec![];
     let mut older_password = None;
     for connection in kept.connections {
+        let socket = connection
+            .is_object()
+            .then(|| KeptSocket::deserialize(&connection));
+        if let Some(Ok(socket)) = socket {
+            connections.extend(SocketPath::new(&socket.path).map(Connection::Socket));
+            continue;
+        }
         let read = connection
             .is_object()
             .then(|| KeptDirect::deserialize(&connection).ok())
@@ -423,15 +539,15 @@ fn read_host(entry: &Value, now: &str) -> Option<(Host, Vec<Unread>)> {
         // Older versions kept the password with the address.
         older_password = older_password.or(direct.password.and_then(Password::new));
         if let Some(endpoint) = Endpoint::read(&direct.endpoint) {
-            connections.push(Direct {
+            connections.push(Connection::Tcp(Direct {
                 endpoint: endpoint.with_loopback_named(),
                 use_tls: direct.use_tls.unwrap_or(false),
-            });
+            }));
         }
     }
     let preferred = kept
         .preferred_connection_id
-        .filter(|id| connections.iter().any(|it: &Direct| it.id() == *id))
+        .filter(|id| connections.iter().any(|it: &Connection| it.id() == *id))
         .or_else(|| Some(connections.first()?.id()))?;
     let label = kept.label.as_deref().map(trim).filter(|it| !it.is_empty());
     let mut appearance = kept.appearance.unwrap_or_default();
@@ -519,9 +635,44 @@ mod tests {
         assert_eq!(*registry.hosts()[0].preferred(), first);
         registry.remove_connection(&id, &first, NOW);
         let left = registry.hosts()[0].preferred().clone();
-        assert_eq!(left.endpoint, Endpoint::read("box:2").unwrap());
+        assert_eq!(left, Connection::from_listen("box:2").unwrap());
         registry.remove_connection(&id, &left, NOW);
         assert_eq!(registry, Registry::default());
+    }
+
+    #[test]
+    fn a_socket_comes_first() {
+        let text = r#"[{"serverId":"one","password":"p","connections":[
+            {"type":"directTcp","endpoint":"box:1"}],"preferredConnectionId":"direct:box:1"}]"#;
+        let mut registry = Registry::read(text, NOW).unwrap();
+        let reached = |listen: &str| Reached {
+            server_id: ServerId::new("one").unwrap(),
+            label: None,
+            connection: Connection::from_listen(listen).unwrap(),
+            password: None,
+        };
+        registry.keep(reached(" unix:///a/x.sock "), NOW);
+        registry.keep(reached("/a/x.sock"), NOW);
+        let host = &registry.hosts()[0];
+        assert_eq!(
+            (host.connections().len(), host.preferred.as_str()),
+            (2, "direct:box:1")
+        );
+        assert_eq!(*host.preferred(), reached("/a/x.sock").connection);
+
+        registry.keep_preferred(reached("/a/y.sock"), NOW);
+        let read = Registry::read(&registry.to_text(), NOW).unwrap();
+        assert_eq!(read, registry);
+        let host = &read.hosts()[0];
+        assert_eq!(*host.preferred(), reached("/a/y.sock").connection);
+        assert_eq!(host.password(), Password::new("p").as_ref());
+        assert_eq!(
+            registry.host_at(&reached("/a/x.sock").connection),
+            Some(host)
+        );
+        for listen in ["", "unix://", "nowhere"] {
+            assert_eq!(Connection::from_listen(listen), None, "{listen}");
+        }
     }
 
     #[test]
