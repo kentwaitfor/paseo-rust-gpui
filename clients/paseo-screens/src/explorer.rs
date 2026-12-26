@@ -31,6 +31,8 @@ pub(crate) enum Wanted {
     Changes(Option<String>),
     /// The same for a file in the pane at the side.
     ChangesBeside(String),
+    /// A file in the workspace, or a whole path, for the message of a chat.
+    AddToChat(String),
     FileBeside(FileSpot),
     Commit(String),
     /// Where the user wants to have it.

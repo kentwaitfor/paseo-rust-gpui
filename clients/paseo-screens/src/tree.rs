@@ -18,6 +18,7 @@ use paseo_protocol::{
     DirectorySuggestionsResponsePayloadEntriesItemKind as FoundKind,
     FileExplorerResponsePayloadDirectoryEntriesItemKind as ListedKind,
 };
+use paseo_ui::file_drag::{DraggedFile, FileSource};
 use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::storage::{Storage, change_panels, read_panels, storage};
 use paseo_ui::toast::{self, Toast};
@@ -179,6 +180,7 @@ impl FilesPane {
                         cx.emit(Wanted::FileBeside(file));
                     }
                 }
+                FileAction::AddToChat => cx.emit(Wanted::AddToChat(path.clone())),
                 FileAction::Reveal => {
                     cx.emit(Wanted::Reveal(full_path(path, &self.folder)));
                 }
@@ -216,6 +218,9 @@ fn offers(can: Can, near: &Near) -> Offers {
     if near.has_panes {
         actions.push(FileAction::OpenToSide);
     }
+    if near.has_chat {
+        actions.push(FileAction::AddToChat);
+    }
     if can.change_files {
         actions.extend([
             FileAction::NewFile,
@@ -231,6 +236,12 @@ fn offers(can: Can, near: &Near) -> Offers {
         actions,
         editor: near.editor.clone(),
         file_manager: near.file_manager.clone(),
+        drag: near.origin.clone().map(|origin| {
+            FileSource::new(move |path| DraggedFile {
+                origin: origin.clone(),
+                path: path.into(),
+            })
+        }),
     }
 }
 

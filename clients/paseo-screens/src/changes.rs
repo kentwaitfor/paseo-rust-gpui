@@ -13,6 +13,7 @@ use paseo_client::files::ReadFile;
 use paseo_client::files::folders::{Change, NotChanged};
 use paseo_content::diff::Arrangement;
 use paseo_ui::content::Choices;
+use paseo_ui::file_drag::{DraggedFile, FileSource, Origin};
 use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::layout::Viewport;
 use paseo_ui::leaving;
@@ -39,6 +40,10 @@ pub(crate) struct ChangesPane {
     file_manager: Option<SharedString>,
     /// The changes can open in a pane at the side.
     opens_beside: bool,
+    has_chat: bool,
+    origin: Option<Origin>,
+    /// From where files were last said to be dragged.
+    drags: Option<(Origin, paseo_changes::Place)>,
     /// What is written about the changes, and where that belongs.
     reviews: (Entity<Reviews>, Place),
     agents: Vec<Recipient>,
@@ -79,6 +84,9 @@ impl ChangesPane {
             offers: vec![],
             file_manager: None,
             opens_beside: false,
+            has_chat: false,
+            origin: None,
+            drags: None,
             reviews,
             agents: vec![],
         };
@@ -149,8 +157,14 @@ impl ChangesPane {
 
     pub(crate) fn set_near(&mut self, near: &Near, cx: &mut Context<Self>) {
         let opens_beside = near.has_panes && self.place == Watcher::Explorer;
-        if self.file_manager != near.file_manager || self.opens_beside != opens_beside {
+        let is_same = self.file_manager == near.file_manager
+            && self.opens_beside == opens_beside
+            && self.has_chat == near.has_chat
+            && self.origin == near.origin;
+        if !is_same {
             self.file_manager.clone_from(&near.file_manager);
+            self.has_chat = near.has_chat;
+            self.origin.clone_from(&near.origin);
             self.opens_beside = opens_beside;
             self.offers.clear();
             self.tell(cx);
@@ -174,6 +188,9 @@ impl ChangesPane {
         if self.opens_beside {
             offers.push(FileAction::OpenToSide);
         }
+        if self.has_chat {
+            offers.push(FileAction::AddToChat);
+        }
         if self.file_manager.is_some() {
             offers.push(FileAction::Reveal);
         }
@@ -183,13 +200,20 @@ impl ChangesPane {
         if can.discard {
             offers.push(FileAction::Discard);
         }
-        let has_other_offers = self.offers != offers;
+        let drags = self.origin.clone().zip(repository.place());
+        let has_other_offers = self.offers != offers || self.drags != drags;
         self.panel.update(cx, |panel, cx| {
             if has_other_offers {
                 let offers = Offers {
                     actions: offers.clone(),
                     file_manager: self.file_manager.clone(),
                     editor: None,
+                    drag: drags.clone().map(|(origin, place)| {
+                        FileSource::new(move |path| DraggedFile {
+                            origin: origin.clone(),
+                            path: place.target(path),
+                        })
+                    }),
                 };
                 panel.set_offers(offers, cx);
             }
@@ -197,6 +221,7 @@ impl ChangesPane {
             panel.tell(told, cx);
         });
         self.offers = offers;
+        self.drags = drags;
     }
 
     fn hear(
@@ -308,6 +333,7 @@ impl ChangesPane {
                 }
             }
             FileAction::OpenToSide => cx.emit(Wanted::ChangesBeside(path.to_owned())),
+            FileAction::AddToChat => cx.emit(Wanted::AddToChat(place.target(path))),
             FileAction::Reveal => cx.emit(Wanted::Reveal(place.full(path))),
             FileAction::CopyPath => copy(&place.full(path), "Path", cx),
             FileAction::CopyRelativePath => {

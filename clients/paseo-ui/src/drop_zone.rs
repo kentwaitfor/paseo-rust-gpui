@@ -1,15 +1,16 @@
-//! A place that takes files dragged here from another program.
+//! A place that takes files dragged here, from another program or from a list of the workspace.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, DragMoveEvent, ElementId, ExternalPaths, FontWeight, Role, Window, div,
-    ease_in_out, px,
+    AnyElement, App, CursorStyle, DragMoveEvent, ElementId, Entity, ExternalPaths, FontWeight,
+    Role, Window, div, ease_in_out, px,
 };
 use web_time::Instant;
 
+use crate::file_drag::DraggedFile;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
@@ -22,6 +23,7 @@ const DIM: f32 = 0.7;
 const LABEL: &str = "Drop files here";
 
 type Take = Box<dyn Fn(Vec<PathBuf>, &mut Window, &mut App)>;
+type TakeFile = Box<dyn Fn(&DraggedFile, &mut Window, &mut App)>;
 
 /// Its content, and a backdrop over it while files are above it that it would take.
 #[derive(IntoElement)]
@@ -30,6 +32,7 @@ pub struct DropZone {
     content: AnyElement,
     is_refusing: bool,
     take: Take,
+    take_file: Option<TakeFile>,
 }
 
 impl DropZone {
@@ -43,7 +46,18 @@ impl DropZone {
             content: content.into_any_element(),
             is_refusing: false,
             take: Box::new(take),
+            take_file: None,
         }
+    }
+
+    /// Also takes a file of a workspace, of whichever one.
+    #[must_use]
+    pub fn takes_file(
+        mut self,
+        take: impl Fn(&DraggedFile, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.take_file = Some(Box::new(take));
+        self
     }
 
     /// Whether files that are dropped now go nowhere.
@@ -91,6 +105,17 @@ impl Backdrop {
     }
 }
 
+impl Drag {
+    fn moved(own: &Entity<Self>, is_above: bool, cx: &mut App) {
+        own.update(cx, |own, cx| {
+            if own.is_above != is_above {
+                own.is_above = is_above;
+                cx.notify();
+            }
+        });
+    }
+}
+
 impl RenderOnce for DropZone {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let drag = window.use_keyed_state(self.id, cx, |_, _| Drag::default());
@@ -106,15 +131,28 @@ impl RenderOnce for DropZone {
         if is_moving {
             window.request_animation_frame();
         }
-        let follow = move |event: &DragMoveEvent<ExternalPaths>, _: &mut Window, cx: &mut App| {
-            let is_above = event.bounds.contains(&event.event.position);
-            drag.update(cx, |drag, cx| {
-                if drag.is_above != is_above {
-                    drag.is_above = is_above;
-                    cx.notify();
-                }
-            });
+        let follow = {
+            let drag = drag.clone();
+            move |event: &DragMoveEvent<ExternalPaths>, _: &mut Window, cx: &mut App| {
+                let is_above = event.bounds.contains(&event.event.position);
+                Drag::moved(&drag, is_above, cx);
+            }
         };
+        let follow_file =
+            move |event: &DragMoveEvent<DraggedFile>, window: &mut Window, cx: &mut App| {
+                let is_above = event.bounds.contains(&event.event.position);
+                let was_above = drag.read(cx).is_above;
+                Drag::moved(&drag, is_above, cx);
+                // The one that it goes to may hear of it before the one that it leaves.
+                let cursor = match is_above {
+                    true if !is_refusing => CursorStyle::DragCopy,
+                    false if !was_above => return,
+                    _ => CursorStyle::Arrow,
+                };
+                if cx.active_drag_cursor_style() != Some(cursor) {
+                    cx.set_active_drag_cursor_style(cursor, window);
+                }
+            };
         let take = self.take;
         // It lies above the content, so that nothing in there is in the way.
         let catcher = div().absolute().inset_0().on_drag_move(follow).on_drop(
@@ -124,6 +162,14 @@ impl RenderOnce for DropZone {
                 }
             },
         );
+        let catcher = catcher.when_some(self.take_file, |catcher, take| {
+            let catcher = catcher.on_drag_move(follow_file);
+            catcher.on_drop(move |file: &DraggedFile, window, cx| {
+                if !is_refusing {
+                    take(file, window, cx);
+                }
+            })
+        });
         div()
             .relative()
             .size_full()

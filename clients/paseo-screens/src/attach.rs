@@ -160,11 +160,18 @@ impl Screens {
     ) -> DropZone {
         let is_refusing = own.as_ref().is_none_or(|own| own.read(cx).is_busy());
         let screens = cx.weak_entity();
+        let (zone_box, zone_screens) = (own.clone(), screens.clone());
         let zone = DropZone::new(format!("drop-{name}"), chat, move |paths, window, cx| {
             let Some(own) = own.clone() else { return };
             // The app is closing if they are gone.
             let _ = screens.update(cx, |screens, cx| {
                 screens.take_drop(host.as_ref(), own, paths, window, cx);
+            });
+        });
+        let zone = zone.takes_file(move |file, window, cx| {
+            let Some(own) = &zone_box else { return };
+            let _ = zone_screens.update(cx, |screens, cx| {
+                screens.take_dropped_file(own, file, window, cx);
             });
         });
         zone.refusing(is_refusing)

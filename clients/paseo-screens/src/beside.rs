@@ -244,6 +244,7 @@ impl Screens {
             (Wanted::FileBeside(file), _) => {
                 self.open_at_side(&Wish::File(file.clone()), None, cx);
             }
+            (Wanted::AddToChat(path), _) => self.add_to_chat(key, path, cx),
             (Wanted::Changes(file), _) => {
                 let place = self.opens_in(|beside| beside.changes);
                 let wish = self.changes_at(file.clone(), cx);

@@ -3,6 +3,7 @@
 use gpui::{App, Context, Entity, Pixels, Point, SharedString, Window, px};
 
 use crate::color::Color;
+use crate::file_drag::FileSource;
 use crate::icon::Icon;
 use crate::menu::{Entry, Item, Menu, Opens};
 use crate::names::Name;
@@ -49,6 +50,8 @@ pub struct Offers {
     /// The names of the programs, if there are any.
     pub editor: Option<SharedString>,
     pub file_manager: Option<SharedString>,
+    /// Files can be dragged from here.
+    pub drag: Option<FileSource>,
 }
 
 /// Actions of one group have no line between them.

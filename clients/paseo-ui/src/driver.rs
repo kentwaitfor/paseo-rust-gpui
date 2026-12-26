@@ -167,6 +167,13 @@ impl Driver {
         self.window.run_until_parked();
     }
 
+    /// Moves on what [`Self::carry`] started.
+    pub fn carry_on(&mut self, to: Point<Pixels>) {
+        let (button, none) = (MouseButton::Left, Modifiers::default());
+        self.window.simulate_mouse_move(to, button, none);
+        self.window.run_until_parked();
+    }
+
     /// Ends what [`Self::carry`] started.
     pub fn let_go(&mut self, at: Point<Pixels>) {
         let none = Modifiers::default();

@@ -452,6 +452,7 @@ impl Files {
             }
         };
         let title = tree::title(&row, entry.name.clone(), icon, window, theme);
+        let title = self.draggable(&row, title, (&entry.path, entry.kind), |_, _| None);
         let is_open = entry.kind == Kind::Folder && self.tree.is_open(&entry.path);
         let fill = |element: Stateful<Div>| {
             let element = match entry.kind {
@@ -461,6 +462,22 @@ impl Files {
             element.aria_label(entry.name.clone()).child(title)
         };
         Some(self.row(&row, (&entry.path, entry.kind), depth, fill, cx))
+    }
+
+    /// The icon and the name of a file can be dragged away.
+    fn draggable(
+        &self,
+        row: &Name,
+        title: Div,
+        (path, kind): (&str, Kind),
+        more: impl Fn(&Window, &Theme) -> Option<Div> + Clone + 'static,
+    ) -> AnyElement {
+        match &self.offers.drag {
+            Some(source) if kind == Kind::File => {
+                tree::drag(source, row, title, path, more).into_any_element()
+            }
+            _ => title.into_any_element(),
+        }
     }
 
     fn found_row(
@@ -485,24 +502,17 @@ impl Files {
                 .text_color(theme.colors.foreground_muted)
                 .into_any_element(),
         };
-        let small = theme.font_sizes.sm;
-        let folder = (!found.folder().is_empty()).then(|| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_start()
-                .text_size(small)
-                .line_height(line_height(small, window))
-                .text_color(theme.colors.foreground_muted)
-                .child(found.folder().to_owned())
-        });
+        let folder = found.folder().to_owned();
+        let folder = move |window: &Window, theme: &Theme| {
+            (!folder.is_empty()).then(|| folder_of(&folder, window, theme))
+        };
         let title = tree::title(&row, found.name().to_owned(), icon, window, theme);
+        let title = title.children(folder(window, theme));
+        let title = self.draggable(&row, title, (&found.path, found.kind), folder);
         let label = format!("{} {}", found.name(), found.folder());
         let fill = |element: Stateful<Div>| {
             let element = element.aria_label(label.trim_end().to_owned());
-            element.child(title.children(folder))
+            element.child(title)
         };
         self.row(&row, (&found.path, found.kind), 0, fill, cx)
     }
@@ -826,4 +836,19 @@ impl Render for Files {
             .child(div().flex_1().min_h_0().w_full().child(content))
             .child(self.menu.clone())
     }
+}
+
+/// In which folder a file is that was found.
+fn folder_of(folder: &str, window: &Window, theme: &Theme) -> Div {
+    let size = theme.font_sizes.sm;
+    div()
+        .flex_1()
+        .min_w_0()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .text_size(size)
+        .line_height(line_height(size, window))
+        .text_color(theme.colors.foreground_muted)
+        .child(folder.to_owned())
 }
