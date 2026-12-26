@@ -28,6 +28,7 @@ paseo-content = { path = "../paseo-content" }
 paseo-files = { path = "../paseo-files" }
 paseo-files-view = { path = "../paseo-files-view" }
 paseo-git-actions = { path = "../paseo-git-actions" }
+paseo-profiles-view = { path = "../paseo-profiles-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-pull-request = { path = "../paseo-pull-request" }
 paseo-pull-request-view = { path = "../paseo-pull-request-view" }

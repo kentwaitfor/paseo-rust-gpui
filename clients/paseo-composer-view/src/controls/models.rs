@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Keystroke, Pixels, Role,
-    ScrollHandle, SharedString, Size, Stateful, Subscription, WeakEntity, Window, div, px, size,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, Window, div, px, size,
 };
 use paseo_composer::models::{
     Active, Entry, Focus, Fold, Item, List, Models, Move, Offer, Outcome, Pane, Railed,
@@ -23,9 +23,10 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use super::profiles::{
     Act, ModelRow, ProfileAct, draw_create, draw_heading, draw_pencil, draw_profile,
+    draw_provider_pencil,
 };
 use super::rows::Rows;
-use super::{Row, RowEvent};
+use super::{Asked, Hear};
 use crate::names;
 use crate::sizes::is_compact;
 
@@ -65,7 +66,7 @@ pub(super) struct ModelList {
     field: Entity<TextField>,
     rail: ScrollHandle,
     rows: Rows,
-    row: WeakEntity<Row>,
+    hear: Hear,
     _changed: Subscription,
 }
 
@@ -73,7 +74,7 @@ impl ModelList {
     pub(super) fn new(
         offer: Offer,
         is_retrying: bool,
-        row: WeakEntity<Row>,
+        hear: Hear,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -105,7 +106,7 @@ impl ModelList {
             field,
             rail: ScrollHandle::new(),
             rows: Rows::default(),
-            row,
+            hear,
         };
         own.start_rows();
         own
@@ -181,22 +182,19 @@ impl ModelList {
     }
 
     fn choose(&self, provider: &str, model: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // The row has it, so it is there.
-        let _ = self
-            .row
-            .update(cx, |_, cx| Row::choose_model(provider, model, cx));
+        let (provider, model) = (provider.to_owned(), model.to_owned());
+        (self.hear)(Asked::Pick { provider, model }, window, cx);
         self.close(window, cx);
     }
 
     /// Every one of them ends with the list closed. Whoever makes a profile of a model wants the model
     /// too.
     fn act(&self, act: ProfileAct, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.row.update(cx, |_, cx| {
-            if let ProfileAct::Create(seed) = &act {
-                Row::choose_model(&seed.provider, &seed.model, cx);
-            }
-            cx.emit(RowEvent::Profile(act));
-        });
+        if let ProfileAct::Create(seed) = &act {
+            let (provider, model) = (seed.provider.clone(), seed.model.clone());
+            (self.hear)(Asked::Pick { provider, model }, window, cx);
+        }
+        (self.hear)(Asked::Profile(act), window, cx);
         self.close(window, cx);
     }
 
@@ -209,10 +207,7 @@ impl ModelList {
     }
 
     fn close(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let popover = self.row.read_with(cx, |row, _| row.models.clone());
-        if let Ok(popover) = popover {
-            popover.update(cx, |popover, cx| popover.close(window, cx));
-        }
+        (self.hear)(Asked::CloseList, window, cx);
     }
 
     fn click(&mut self, key: &Active, window: &mut Window, cx: &mut Context<Self>) {
@@ -355,6 +350,7 @@ impl ModelList {
         let pane = &self.list.pane;
         let act = Self::acts(cx);
         let state = self.draw_state(window, cx);
+        let provider = self.list.provider(&self.offer);
         let content = match state {
             Some(state) if pane.items().is_empty() => state,
             state => {
@@ -365,7 +361,7 @@ impl ModelList {
                     names::MODEL_ROWS,
                     pane,
                     |at| self.draw_row(at, &act, window, cx),
-                    |heading| draw_heading(heading, edits, window, cx),
+                    |heading| draw_heading(heading, edits, provider, window, cx),
                     div().pb_2().children(state),
                     window,
                 );
@@ -375,7 +371,10 @@ impl ModelList {
         let size = theme.font_sizes.sm;
         let title = pane.title().map(|title| {
             let has_pencil = self.offer.can_edit_profiles && matches!(pane, Pane::Profiles(_));
-            let pencil = has_pencil.then(|| draw_pencil(&act, window, cx));
+            let pencil = match provider {
+                Some(own) => Some(draw_provider_pencil(&own.id, &own.label, window, cx)),
+                None => has_pencil.then(|| draw_pencil(&act, window, cx)),
+            };
             let title = div().flex_1().min_w_0().truncate().child(title.to_owned());
             div()
                 .flex_none()
@@ -404,11 +403,9 @@ impl ModelList {
 
     fn draw_retry(&self, provider: &str, window: &Window, cx: &Context<Self>) -> Control {
         let provider = provider.to_owned();
-        let press = cx.listener(move |own, _, _, cx| {
-            let ask = own
-                .row
-                .update(cx, |row, cx| row.retry_provider(&provider, cx));
-            own.is_retrying = ask.is_ok();
+        let press = cx.listener(move |own, _, window, cx| {
+            own.is_retrying = true;
+            (own.hear)(Asked::Retry(provider.clone()), window, cx);
             cx.notify();
         });
         retry_button(self.is_retrying, Box::new(press), window, cx)

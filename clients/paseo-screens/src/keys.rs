@@ -220,10 +220,10 @@ impl Screens {
 
     pub(crate) fn go_to_tab(&mut self, tab: &Subject, window: &mut Window, cx: &mut Context<Self>) {
         self.await_no_agent();
-        self.attention.look_back();
         if let Some(tabs) = self.open_tabs() {
             tabs.select(tab);
         }
+        self.attention.focus();
         self.show(window, cx);
     }
 

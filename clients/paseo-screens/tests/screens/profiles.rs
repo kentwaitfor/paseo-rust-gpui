@@ -1,6 +1,21 @@
 //! The agent profiles of a daemon.
 
-use super::*;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::px;
+use paseo_client::directory::Turn;
+use paseo_client::providers::Catalog;
+use paseo_composer_view::names as composer;
+use paseo_profiles_view::names as form;
+use paseo_screens::{Told, names};
+use paseo_ui::question::YES;
+use paseo_ui::shell::{Asked, Shell};
+use serde_json::{Value, json};
+
+use super::new_agents::NEW_AGENT;
+use super::{App, agent, directory, from};
 
 impl App {
     /// Opens a chat with an agent whose daemon has these profiles.
@@ -109,4 +124,84 @@ fn a_daemon_that_keeps_no_profiles_offers_none() {
     app.driver.click(&composer::MODEL);
     assert!(app.is_there(&composer::provider("other")));
     assert!(!app.is_there(&composer::RAIL_PROFILES));
+}
+
+#[test]
+fn a_profile_is_changed_over_the_chat() {
+    let mut app = App::with_profiles(two_profiles());
+    app.driver.click(&composer::MODEL);
+    let edit = composer::model_profile("model-edit-profile", "mock", "small");
+    app.driver.click(&edit);
+    app.settle();
+    assert!(app.is_there(&form::SHEET) && !app.is_there(&composer::MODEL_LIST));
+    app.driver.click(&form::NAME);
+    app.driver.type_text("!");
+    app.driver.click(&form::SAVE);
+    app.settle();
+    assert_eq!(app.asked.take().last().unwrap(), "replace profile own");
+    assert_eq!(app.asked.profile.take().unwrap().name, "Own!");
+    assert!(!app.is_there(&form::SHEET));
+}
+
+#[test]
+fn a_new_profile_can_be_changed_or_removed_at_once() {
+    let mut app = App::with_profiles(json!([]));
+    app.create_profile();
+    app.driver.click(&names::PROFILE_EDIT);
+    app.settle();
+    assert!(app.is_there(&form::SHEET) && !app.is_there(&names::PROFILE_SAVED));
+    // The daemon tells of it now.
+    let made = app.asked.profile.take().unwrap();
+    let screens = app.screens.clone();
+    app.driver.update(|window, cx| {
+        screens.update(cx, |own, cx| {
+            own.follow_profiles(Some(vec![made]), window, cx)
+        });
+    });
+    app.asked.take();
+    app.driver.click(&form::SHEET_REMOVE);
+    app.settle();
+    app.driver.click(&YES);
+    app.settle();
+    assert_eq!(app.asked.take(), ["remove profile new"]);
+    assert!(!app.is_there(&form::SHEET));
+}
+
+#[test]
+fn closing_the_form_changes_nothing() {
+    let mut app = App::with_profiles(json!([]));
+    app.create_profile();
+    app.driver.click(&names::PROFILE_EDIT);
+    app.settle();
+    app.asked.take();
+    app.driver.click(&form::NAME);
+    app.driver.type_text("!");
+    app.driver.press("escape");
+    app.settle();
+    assert!(!app.is_there(&form::SHEET));
+    assert!(app.asked.take().is_empty());
+}
+
+#[test]
+fn all_profiles_are_in_the_settings() {
+    // A new agent has the same way there.
+    for is_new in [false, true] {
+        let mut app = App::with_profiles(two_profiles());
+        if is_new {
+            app.driver.press(NEW_AGENT);
+        }
+        let heard = Rc::new(Cell::new(false));
+        let told = heard.clone();
+        app.driver.update(|window, cx| {
+            let shell = window.root::<Shell>().flatten().expect("the shell");
+            cx.subscribe(&shell, move |_, asked, _| {
+                told.set(matches!(asked, Asked::AgentProfiles));
+            })
+            .detach();
+        });
+        app.driver.click(&composer::MODEL);
+        app.driver.click(&composer::RAIL_PROFILES);
+        app.driver.click(&composer::EDIT_PROFILES);
+        assert!(heard.get(), "{is_new}");
+    }
 }

@@ -50,6 +50,7 @@ pub mod question;
 mod quitting;
 pub mod rail;
 pub mod rename;
+pub mod reorder;
 pub mod scrollbar;
 pub mod scroller;
 pub mod search_field;

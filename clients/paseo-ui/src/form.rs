@@ -1,7 +1,10 @@
 //! Fields as they look in a form.
 
 use gpui::prelude::*;
-use gpui::{App, Entity, Focusable, MouseButton, Pixels, Role, Stateful, Window, div, px};
+use gpui::{
+    AnyElement, App, Entity, Focusable, MouseButton, Pixels, Role, SharedString, Stateful, Window,
+    div, px,
+};
 
 use crate::card::{line, text_name};
 use crate::color::Color;
@@ -38,7 +41,7 @@ impl State {
 }
 
 /// Of a field and of everything that stands beside one.
-pub(crate) fn height(sizing: Sizing) -> Pixels {
+pub fn height(sizing: Sizing) -> Pixels {
     match sizing {
         Sizing::Pointer => px(32.),
         Sizing::Touch => px(44.),
@@ -168,7 +171,7 @@ pub fn area_in_card(
 }
 
 /// More about a field, below it, while nothing is wrong with it.
-pub fn hint(name: Name, text: &'static str, cx: &App) -> gpui::Div {
+pub fn hint(name: Name, text: impl Into<SharedString>, cx: &App) -> gpui::Div {
     let theme = cx.theme();
     let size = theme.font_sizes.sm;
     let text = div()
@@ -176,18 +179,31 @@ pub fn hint(name: Name, text: &'static str, cx: &App) -> gpui::Div {
         .text_size(size)
         .line_height((size * 1.4).round())
         .text_color(theme.colors.foreground_muted)
-        .child(text);
+        .child(text.into());
     div().child(text)
 }
 
 /// A field under what it is for, and what is wrong with it.
 pub fn labeled(
-    label: &'static str,
+    label: impl Into<SharedString>,
     field: impl IntoElement,
-    problem: Option<(Name, gpui::SharedString)>,
+    problem: Option<(Name, SharedString)>,
     window: &Window,
     cx: &App,
 ) -> gpui::Div {
+    labeled_with(label, None, field, problem, window, cx)
+}
+
+/// Like [`labeled`], with something at the other end of the line above the field.
+pub fn labeled_with(
+    label: impl Into<SharedString>,
+    beside: Option<AnyElement>,
+    field: impl IntoElement,
+    problem: Option<(Name, SharedString)>,
+    window: &Window,
+    cx: &App,
+) -> gpui::Div {
+    let label = label.into();
     let theme = cx.theme();
     let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
     let problem = problem.map(|(name, problem)| {
@@ -204,14 +220,94 @@ pub fn labeled(
         .gap_2()
         .child(
             div()
-                .named(text_name(label))
-                .text_size(base)
-                .line_height(line(base, window))
-                .text_color(theme.colors.foreground_muted)
-                .child(label),
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .named(text_name(&label))
+                        .text_size(base)
+                        .line_height(line(base, window))
+                        .text_color(theme.colors.foreground_muted)
+                        .child(label),
+                )
+                .children(beside),
         )
         .child(field)
         .children(problem)
+}
+
+/// What a [`select`] shows.
+pub struct Chosen {
+    pub leading: Option<AnyElement>,
+    pub text: SharedString,
+    /// Nothing is chosen, and the text asks for it.
+    pub is_placeholder: bool,
+}
+
+/// The frame of a field that opens something to choose from. `spoken` is what a screen reader calls
+/// it.
+pub fn select(
+    name: Name,
+    spoken: impl Into<SharedString>,
+    chosen: Chosen,
+    is_open: bool,
+    is_disabled: bool,
+    sizing: Sizing,
+    cx: &App,
+) -> Control {
+    let theme = cx.theme();
+    let muted = theme.colors.foreground_muted;
+    let text = div().flex_1().min_w_0().truncate();
+    let text = text.text_color(if chosen.is_placeholder {
+        muted
+    } else {
+        theme.colors.foreground
+    });
+    let arrow = Icon::ChevronDown.draw(icon::MD, sizing).flex_none();
+    let button = framed_button(name.clone(), spoken, is_open, is_disabled, sizing, cx)
+        .w_full()
+        .px_3()
+        .gap_2()
+        .children(chosen.leading)
+        .child(text.child(chosen.text))
+        .child(arrow.text_color(muted));
+    Control::new(name, button, Ring::Around(radius::LG)).disabled(is_disabled)
+}
+
+/// A button that stands among fields and looks like them.
+pub fn framed_button(
+    name: Name,
+    spoken: impl Into<SharedString>,
+    is_open: bool,
+    is_disabled: bool,
+    sizing: Sizing,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let colors = &cx.theme().colors;
+    let (hovered, active) = (colors.border_accent, colors.border_focus);
+    let ring = is_open.then(|| ring(radius::LG, colors.accent));
+    div()
+        .named(name)
+        .role(Role::Button)
+        .aria_label(spoken)
+        .relative()
+        .min_h(height(sizing))
+        .flex()
+        .items_center()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(if is_open { active } else { Color::TRANSPARENT })
+        .bg(colors.surface2)
+        .text_size(cx.theme().font_sizes.base)
+        .line_height(line_of_text(cx))
+        .when(!is_open && !is_disabled, |button| {
+            button
+                .hover(move |style| style.border_color(hovered))
+                .active(move |style| style.border_color(active))
+        })
+        .children(ring)
 }
 
 /// The search at the end of a sheet. It is like the cards above it. `is_narrow` is for a window as

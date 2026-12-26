@@ -213,7 +213,7 @@ impl Render for Cover {
                     .map(|text| small_lines(text, window, cx).into_any_element()),
                 ..Heading::default()
             };
-            let header = heading(words, None, close, sizing, window, cx);
+            let header = heading(words, None, Some(close), sizing, window, cx);
             div()
                 .id("cover")
                 .role(Role::Dialog)

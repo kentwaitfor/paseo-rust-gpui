@@ -80,7 +80,7 @@ fn it_stays_open_when_the_daemon_gets_its_first_project() {
         has_projects: Some(true),
         ..FRESH
     });
-    assert_eq!(open(&setup).step(), Step::Projects);
+    assert_eq!(open(&setup).step(), Step::Providers);
 }
 
 #[test]
@@ -90,13 +90,14 @@ fn it_never_leaves_its_steps() {
     setup.back();
     setup.go_to(Step::Appearance);
     assert_eq!(open(&setup).visit(), visit);
-    advance(&mut setup);
-    advance(&mut setup);
+    for _ in 1..Step::ALL.len() {
+        advance(&mut setup);
+    }
     assert!(open(&setup).is_last());
     setup.go_to(Step::Projects);
     assert_eq!(open(&setup).step(), Step::Projects);
     setup.back();
-    assert_eq!(open(&setup).step(), Step::Appearance);
+    assert_eq!(open(&setup).step(), Step::Providers);
 }
 
 #[test]

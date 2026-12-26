@@ -169,10 +169,6 @@ impl TextButton {
             false => (back, front),
         };
         let (line, small_line) = lines(window);
-        let usual = match look {
-            Look::Outlined | Look::Faint | Look::Bare => icon::SM,
-            Look::Main | Look::Second | Look::Danger => icon::MD,
-        };
         // The width of the border comes on top of the room at the sides.
         let (size, line, height, room, glyph) = match (is_small, sizing) {
             (true, _) => {
@@ -181,11 +177,11 @@ impl TextButton {
             }
             (false, Sizing::Pointer) => {
                 let size = theme.font_sizes.base;
-                (size, line, height(sizing), px(16.), usual)
+                (size, line, height(sizing), px(16.), icon::SM)
             }
             (false, Sizing::Touch) => {
                 let size = theme.font_sizes.base;
-                (size, line, height(sizing), px(24.), usual)
+                (size, line, height(sizing), px(24.), icon::SM)
             }
         };
         let button = div()

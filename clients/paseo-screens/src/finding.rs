@@ -55,7 +55,11 @@ impl Screens {
     }
 
     fn shown_chat(&self) -> Option<Entity<ChatView>> {
-        self.chats.get(&self.shown_agent()?).cloned()
+        let chat = match self.shown_subagent() {
+            Some(key) => self.subagents.chats.get(&key),
+            None => self.chats.get(&self.shown_agent()?),
+        };
+        chat.cloned()
     }
 
     fn shown_view(&self, cx: &App) -> Option<Entity<FileView>> {

@@ -29,6 +29,8 @@ Early. There is nothing to install or use yet. So far the repository holds:
 | `clients/paseo-app` | The app for Mac, Linux, iOS and the browser |
 | `clients/paseo-terminal` | What a terminal of the clients does: keys, mouse reports, its size, following the daemon, and what to draw where |
 | `clients/paseo-terminal-view` | Draws a terminal with GPUI |
+| `clients/paseo-browser-link` | What the app and the program that runs Chromium say to each other |
+| `browser` | [The program that runs Chromium](browser/README.md) for the browser pane on Mac and Linux. The app does not use it yet |
 | `tools/protocol-gen` | Generates those types from Paseo's published package, and compares the two |
 | `parity` | Recorded sessions of the original Paseo 0.22.4 daemon, and the tool that compares another daemon with them |
 | `docs` | The [plan](docs/port-plan.md), [test design](docs/test-design.md), [scope](docs/scope/README.md), [process contract](docs/process-contract.md), [trial findings](docs/findings.md) and [checks](docs/checks.md) |

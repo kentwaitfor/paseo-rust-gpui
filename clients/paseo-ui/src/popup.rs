@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, App, Div, FocusHandle, MouseButton, Pixels, Role, Size, Stateful,
-    Window, div, px,
+    Subscription, Window, div, px,
 };
 
 use crate::color::Color;
@@ -22,6 +22,7 @@ pub(crate) struct Opening {
     before: Option<FocusHandle>,
     /// Only while it is open.
     overlay: Option<Overlay>,
+    covered: Option<Subscription>,
 }
 
 impl Opening {
@@ -30,6 +31,7 @@ impl Opening {
             focus: cx.focus_handle(),
             before: None,
             overlay: None,
+            covered: None,
         }
     }
 
@@ -58,6 +60,7 @@ impl Opening {
         if self.overlay.take().is_none() {
             return false;
         }
+        self.covered = None;
         let before = self.before.take();
         // Something else may have taken it by now.
         if self.focus.contains_focused(window, cx) {
@@ -67,6 +70,11 @@ impl Opening {
             }
         }
         true
+    }
+
+    /// What closes it when something else fills the window.
+    pub(crate) fn closes_with(&mut self, covered: Subscription) {
+        self.covered = Some(covered);
     }
 
     /// Nobody has the keyboard after it.

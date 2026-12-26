@@ -87,7 +87,10 @@ impl Writer {
             let own = cx.new(|cx| MessageBox::new("a", feed, ("", vec![]), album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
                 // These only say that something may be another one.
-                if !matches!(event, BoxEvent::Changed | BoxEvent::ListedReferences) {
+                if !matches!(
+                    event,
+                    BoxEvent::Changed | BoxEvent::Focused | BoxEvent::ListedReferences
+                ) {
                     events.borrow_mut().push(event.clone());
                 }
             })

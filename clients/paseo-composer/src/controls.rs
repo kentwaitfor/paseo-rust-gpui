@@ -13,6 +13,7 @@ pub use facts::facts;
 pub use home::{Block, Escape, HomeRow, Page, Pick, Selection, Subject};
 pub use labels::{mode_label, short_model_label, thinking_label};
 pub use models::{Chosen, Level, Model, Runs, model_name};
+pub(crate) use options::shapes;
 pub use options::{Highlight, SelectOption, Shape, ToggleOption, highlight, options};
 pub use room::{Density, Parts, Presentation, Room, Width, density, thinking_fits};
 pub(crate) use shown::Drafted;

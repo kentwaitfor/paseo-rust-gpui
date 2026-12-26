@@ -22,6 +22,8 @@ pub struct Available {
 pub(crate) struct Options {
     /// What there was at the start, such as that of a message that was taken back from the queue.
     seed: Values,
+    /// Whether what it starts with goes too if a model has no control for it.
+    loses_seed: bool,
     /// What the user chose last for this provider.
     remembered: Values,
     /// What the user chose since. Null takes an option back.
@@ -30,6 +32,8 @@ pub(crate) struct Options {
     told: Option<(Setup, Available)>,
     /// The keys of all controls that there were so far.
     drawn: BTreeSet<String>,
+    /// The keys of the controls that the daemon told last. They stay if it fails to tell more.
+    drawn_last: BTreeSet<String>,
 }
 
 fn without_nulls(values: Values) -> Values {
@@ -60,6 +64,14 @@ impl Options {
         }
     }
 
+    /// Those of a profile.
+    pub(crate) fn of_profile(seed: Values) -> Self {
+        Self {
+            loses_seed: true,
+            ..Self::new(seed)
+        }
+    }
+
     /// Starts over with other options. What the daemon told of the same provider stays.
     pub(crate) fn start_over(&mut self, seed: Values) {
         self.seed = seed;
@@ -86,8 +98,7 @@ impl Options {
     /// What goes to the daemon. A choice for a control that another model does not have waits until
     /// there is such a control again, and one that is only remembered waits for the first.
     pub(crate) fn own(&self) -> Values {
-        let now: BTreeSet<_> = self.controls().iter().map(key).collect();
-        let applies = |key: &str| !self.drawn.contains(key) || now.contains(key);
+        let applies = |key: &str| !self.drawn.contains(key) || self.drawn_last.contains(key);
         let edits = self.edits.iter().filter(|(key, _)| applies(key));
         let remembered = self.controls().iter().filter_map(|control| {
             let (key, value) = self.remembered.get_key_value(key(control))?;
@@ -95,6 +106,9 @@ impl Options {
             counts.then_some((key, value))
         });
         let mut own = self.seed.clone();
+        if self.loses_seed {
+            own.retain(|key, _| applies(key));
+        }
         let later = remembered.chain(edits);
         own.extend(later.map(|(key, value)| (key.clone(), value.clone())));
         without_nulls(own)
@@ -144,9 +158,22 @@ impl Options {
         // Otherwise something else was chosen since.
         if self.asked.as_ref() == Some(&setup) {
             let keys = told.controls.iter().map(|control| key(control).to_owned());
-            self.drawn.extend(keys);
+            self.drawn_last = keys.collect();
+            self.drawn.extend(self.drawn_last.iter().cloned());
             self.told = Some((setup, told));
         }
+    }
+
+    /// The daemon can't say what there is. Nothing is lost because of that.
+    pub(crate) fn failed(&mut self, setup: Setup) {
+        if self.asked.as_ref() == Some(&setup) {
+            self.told = Some((setup, Available::default()));
+        }
+    }
+
+    /// Whether the last answer is for this.
+    pub(crate) fn has(&self, setup: &Setup) -> bool {
+        self.told.as_ref().is_some_and(|(told, _)| told == setup)
     }
 
     /// The daemon can't be asked now. It has to be later, unless this is what it told last.

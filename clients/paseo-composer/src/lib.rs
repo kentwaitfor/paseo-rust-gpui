@@ -13,6 +13,7 @@ mod drafts;
 mod failure;
 mod form;
 mod last_used;
+mod live_choices;
 pub mod models;
 mod own_options;
 pub mod profiles;

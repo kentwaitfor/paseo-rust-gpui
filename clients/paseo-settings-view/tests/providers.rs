@@ -10,7 +10,8 @@ use paseo_settings::host::{Change, HostSettings};
 use paseo_settings::providers::{Choices, Chosen, Model, Provider, ProviderChange, Status};
 use paseo_settings_view::{HostPage, Page, names};
 use paseo_ui::driver::Driver;
-use paseo_ui::names::Name;
+use paseo_ui::names::{Name, SHEET_BACK, SHEET_CLOSE};
+use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use sample::{App, shell};
 
@@ -262,4 +263,75 @@ fn a_person_adds_and_removes_models() {
         person.changes(),
         [ProviderChange::RemoveModel("own".into())]
     );
+}
+
+#[test]
+fn a_provider_opens_over_a_list_of_models() {
+    let mut person = Person::new();
+    let screen = person.app.screen.clone();
+    person.driver.update(|window, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.show_provider("one".into(), window, cx);
+        });
+    });
+    person.driver.wait(Duration::from_millis(400));
+    let title = |person: &mut Person| {
+        let sheet = person.driver.heard(&names::PROVIDER_SHEET);
+        sheet.and_then(|sheet| sheet.label)
+    };
+    assert_eq!(title(&mut person).as_deref(), Some("one"));
+    person.tell(Ok(vec![provider("one", Status::Ready, &["a", "b"])]));
+    assert_eq!(title(&mut person).as_deref(), Some("My one"));
+    // Its page is the same, but nothing leads back to the list of all.
+    assert!(person.has(&names::PROVIDER_DETAIL));
+    assert!(!person.has(&names::PROVIDER_BACK));
+    // The settings behind it still show all of them.
+    assert!(person.has(&names::PROVIDER_LIST));
+
+    person.click(&names::ADD_MODEL);
+    assert!(person.has(&names::ADD_MODEL_SHEET));
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+    assert!(!person.has(&names::ADD_MODEL_SHEET));
+    assert!(person.has(&names::PROVIDER_DETAIL));
+    person.click(&names::PROVIDER_ON);
+    assert_eq!(person.changes(), [ProviderChange::Turn(false)]);
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+    assert!(!person.has(&names::PROVIDER_SHEET));
+}
+
+/// The first setup shows the list. It is a window of its own here.
+#[test]
+fn the_setup_opens_a_provider_as_a_page_of_its_own() {
+    for window in [WIDE, size(px(390.), px(844.))] {
+        let mut person = Person::new();
+        person.driver.resize(window);
+        person.tell(Ok(vec![provider("one", Status::Ready, &["a", "b"])]));
+        let screen = person.app.screen.clone();
+        person.driver.update(|window, cx| {
+            let list = screen.read(cx).providers_for_setup();
+            let shell = window.root::<Shell>().flatten().expect("the shell");
+            shell.update(cx, |shell, cx| shell.show_in_front(list, window, cx));
+        });
+        person.click(&names::provider("one"));
+        person.driver.wait(Duration::from_secs(1));
+        let sheet = person
+            .driver
+            .heard(&names::PROVIDER_SHEET)
+            .expect("a sheet");
+        assert_eq!(sheet.label.as_deref(), Some("My one"));
+        assert!(!person.has(&SHEET_CLOSE));
+        let back = person.driver.heard(&SHEET_BACK).expect("a way back");
+        assert_eq!(back.label.as_deref(), Some("Back to providers"));
+        if window == WIDE {
+            let card = Name::new("provider-settings-sheet-card");
+            let card = person.driver.find(&card).expect("a card");
+            assert_eq!((card.size.width, card.size.height), (px(880.), px(640.)));
+        }
+        person.click(&SHEET_BACK);
+        person.driver.wait(Duration::from_secs(1));
+        assert!(!person.has(&names::PROVIDER_SHEET));
+        assert!(person.has(&names::provider("one")));
+    }
 }

@@ -21,6 +21,7 @@ paseo-help-view = { path = "../paseo-help-view" }
 paseo-hosts = { path = "../paseo-hosts" }
 paseo-hosts-view = { path = "../paseo-hosts-view" }
 paseo-network = { path = "../paseo-network" }
+paseo-profiles-view = { path = "../paseo-profiles-view" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-pull-request = { path = "../paseo-pull-request" }
 paseo-screens = { path = "../paseo-screens" }

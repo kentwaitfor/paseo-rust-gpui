@@ -127,6 +127,8 @@ pub enum BoxEvent {
     Dropped(String),
     /// The user wants to see the changes that comments are about.
     OpenChanges,
+    /// The user can write in it now.
+    Focused,
     /// The user wants to choose something that goes with the message.
     Attach(Wanted),
     /// These files go with the message, if they are pictures.
@@ -531,6 +533,9 @@ impl MessageBox {
             TextFieldEvent::Changed => self.changed(cx),
             TextFieldEvent::Focused | TextFieldEvent::Blurred => {
                 self.is_focused = *event == TextFieldEvent::Focused;
+                if self.is_focused {
+                    cx.emit(BoxEvent::Focused);
+                }
                 self.fades += 1;
                 cx.notify();
             }

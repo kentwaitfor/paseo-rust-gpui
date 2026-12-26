@@ -356,6 +356,32 @@ fn branches_wait_for_the_first_answer() {
 }
 
 #[test]
+fn the_list_of_bases_keeps_its_place_and_stays_in_a_low_window() {
+    let mut fields = in_worktree();
+    let own = fields.base.as_mut().unwrap();
+    (own.is_loading, own.seeks_branches) = (true, true);
+    let mut person = Person::new(WIDE, fields);
+    person.driver.click(&names::BASE);
+    person.driver.wait(Duration::from_millis(300));
+    let place = person.driver.find(&PICKER).expect("it is open");
+    person.show(|fields| {
+        let own = fields.base.as_mut().unwrap();
+        (own.is_loading, own.seeks_branches) = (false, false);
+    });
+    assert_eq!(person.driver.find(&PICKER), Some(place));
+    person.driver.click(&names::CHANGES);
+    assert_eq!(person.driver.find(&PICKER), Some(place));
+
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(300));
+    person.driver.resize(size(WIDE.width, px(500.)));
+    person.driver.click(&names::BASE);
+    person.driver.wait(Duration::from_millis(300));
+    let place = person.driver.find(&PICKER).expect("it is open");
+    assert!(place.top() >= px(0.) && place.bottom() <= px(500.));
+}
+
+#[test]
 fn it_opens_with_the_list_of_what_is_chosen() {
     let mut fields = in_worktree();
     let own = fields.base.as_mut().unwrap();

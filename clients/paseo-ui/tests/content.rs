@@ -51,6 +51,10 @@ struct Person {
 
 impl Person {
     fn reads(texts: &[&str]) -> Self {
+        Self::reads_as(texts, Density::default())
+    }
+
+    fn reads_as(texts: &[&str], density: Density) -> Self {
         let followed = Rc::new(RefCell::new(Vec::new()));
         let shown = Rc::new(RefCell::new(None));
         let enlarged = Rc::new(Cell::new(0));
@@ -68,8 +72,7 @@ impl Person {
                         mono: "Mono".into(),
                         syntax: paseo_highlight::Theme::One,
                     };
-                    let markdown =
-                        Markdown::new(text, Options::default(), choices, Density::default());
+                    let markdown = Markdown::new(text, Options::default(), choices, density);
                     cx.new(|cx| markdown.selected_in(&selection, Place { message, part: 0 }, cx))
                 })
                 .collect();
@@ -393,6 +396,33 @@ fn code_and_quotes_have_a_button_that_copies() {
         person.copies().as_deref(),
         Some("Some _quoted_ text\n\n> and more")
     );
+}
+
+/// From a browser test of the original, `assistant-selection-copy.spec.ts`.
+#[test]
+fn the_button_that_copies_covers_no_code() {
+    for is_narrow in [false, true] {
+        let density = Density {
+            is_narrow,
+            ..Density::default()
+        };
+        // It has no place to break, so it fills its lines.
+        let parts: Vec<_> = (100..250).map(|number| format!("x{number}")).collect();
+        let code = parts.concat();
+        let mut person = Person::reads_as(&[&format!("```\n{code}\n```")], density);
+        let start = person.find(&parts[0]);
+        let button = person.driver.find(&Name::of("block-copy", "0-0-0"));
+        let button = button.expect("the button");
+        let places: Vec<_> = parts.iter().map(|part| person.find(part)).collect();
+        assert!(places.iter().any(|place| place.y > start.y + px(1.)));
+        if is_narrow {
+            assert!(start.y >= button.bottom(), "{start:?} {button:?}");
+        } else {
+            // Of the last part that begins in a line, some letters follow.
+            let right = places.iter().map(|place| place.x).max();
+            assert!(right < Some(button.left()), "{right:?} {button:?}");
+        }
+    }
 }
 
 /// From a browser test of the original, `assistant-selection-copy.spec.ts`.

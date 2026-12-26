@@ -29,13 +29,6 @@ struct Order {
     waker: Option<Waker>,
 }
 
-impl AskedByPage {
-    /// Whether somebody wanted a workspace since this was asked last.
-    pub(crate) fn was_ordered(&self) -> bool {
-        self.order.borrow_mut().new.take().is_some()
-    }
-}
-
 impl PageDaemon for Asked {
     fn make_workspace(
         &self,
@@ -89,6 +82,11 @@ impl AskedByPage {
     fn ask(&self, what: String) {
         self.questions.borrow_mut().push(what);
     }
+
+    /// Whether somebody wanted a workspace since this was asked last.
+    pub(crate) fn was_ordered(&self) -> bool {
+        self.order.borrow_mut().new.take().is_some()
+    }
 }
 
 fn change() -> Reference {
@@ -133,6 +131,12 @@ pub(crate) fn open_page(size: Size<Pixels>) -> App {
 impl App {
     fn questions(&self) -> Vec<String> {
         self.asked.page.questions.take()
+    }
+
+    /// The card beside a workspace goes when the mouse leaves its row. It can lie over the page.
+    pub(crate) fn leave_the_list(&mut self) {
+        self.driver.hover(&composer::TEXT);
+        self.driver.wait(Duration::from_secs(1));
     }
 
     pub(crate) fn pick(&mut self, field: &Name, choice: &Name) {

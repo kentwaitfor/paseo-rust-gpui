@@ -30,6 +30,7 @@ use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Subject, WorkspaceKey};
 
+use crate::archived::Standing;
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::new_workspace::Page;
@@ -337,7 +338,11 @@ impl Screens {
             self.follow_repository(cx);
             own
         };
-        self.greet(tab, &own, window, cx);
+        if self.has_box(agent) {
+            self.greet(tab, &own, window, cx);
+        } else {
+            self.greet_again(&tab);
+        }
     }
 
     /// With what the user had written there before.
@@ -390,7 +395,7 @@ impl Screens {
             return self.new_agents.box_of(draft).cloned();
         }
         let own = match self.shown_tab()? {
-            Subject::Agent(id) => self.boxes.all.get(id),
+            Subject::Agent(id) => self.boxes.all.get(id).filter(|_| self.has_box(id)),
             _ => None,
         };
         own.cloned()
@@ -427,6 +432,7 @@ impl Screens {
             }
             BoxEvent::OpenChanges => self.open_changes(cx),
             BoxEvent::Dropped(part) => self.drop_part(part, cx),
+            BoxEvent::Focused => self.focus_chat(agent, window, cx),
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
                     Self::choose_attachments(own, *wanted, window, cx);
@@ -468,7 +474,7 @@ impl Screens {
                     own.change(choice.clone());
                     self.refresh_box(agent, window, cx);
                 } else {
-                    self.choose(agent, choice.clone(), window, cx);
+                    self.choose_and_keep(agent, choice.clone(), window, cx);
                 }
             }
             BoxEvent::CancelSwitch => {
@@ -585,7 +591,7 @@ impl Screens {
         let wanted = self.told.directory.wanted.of(said);
         let own = self.boxes.switching.entry(agent.to_owned()).or_default();
         if let Some(choice) = own.pick(&wanted, providers, provider, model) {
-            self.choose(agent, choice, window, cx);
+            self.choose_and_keep(agent, choice, window, cx);
         }
         self.refresh_box(agent, window, cx);
     }
@@ -628,6 +634,7 @@ impl Screens {
         let agent = agent.to_owned();
         cx.spawn_in(window, async move |screens, cx| {
             let Delivery { result, switched } = answer.await;
+            let is_sent = result.is_ok();
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, window, cx| {
                 if result.is_ok() {
@@ -636,6 +643,9 @@ impl Screens {
                 if let Some(own) = screens.boxes.all.get(&agent).cloned() {
                     let result = result.map_err(|why| describe(&why));
                     own.update(cx, |own, cx| own.sent(result, window, cx));
+                }
+                if is_sent {
+                    screens.focus_chat(&agent, window, cx);
                 }
                 let Some(staged) = staged else { return };
                 let own = screens.boxes.switching.entry(agent.clone()).or_default();
@@ -757,14 +767,14 @@ impl Screens {
         }));
     }
 
-    /// The box, at its place below the chat.
+    /// What is below the chat: the box, or what an archived agent has in its place.
     pub(crate) fn draw_box(
         &self,
         agent: &str,
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
-        let own = self.boxes.all.get(agent)?;
+        let own = self.boxes.all.get(agent);
         let has_outline = self.has_outline();
         let screens = cx.weak_entity();
         // The next frame uses the width. This one is drawn already.
@@ -783,7 +793,14 @@ impl Screens {
             },
             |_, (), _, _| {},
         );
-        let dock = dock(own.clone(), self.boxes.sides, window, cx);
+        let dock = match self.standing(agent) {
+            Standing::Active => dock(own?.clone(), self.boxes.sides, window, cx),
+            Standing::Leaving => return None,
+            Standing::Archived | Standing::Returning => {
+                let archived = self.draw_archived(agent, window, cx);
+                below(archived, self.boxes.sides, window, cx)
+            }
+        };
         Some(dock.child(measure.absolute().size_full()))
     }
 
@@ -820,6 +837,12 @@ pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window, cx: &
             .bg(cx.theme().colors.surface1)
             .child(own);
     }
+    below(own, sides, window, cx)
+}
+
+/// At the bottom, with space around it.
+fn below(what: impl IntoElement, sides: Sides, window: &Window, cx: &App) -> Div {
+    let insets = window.insets();
     let below = if insets.ime.bottom > px(0.) {
         insets.ime.bottom + SPACE
     } else {
@@ -840,11 +863,11 @@ pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window, cx: &
                 .min_h_0()
                 .max_w(cx.theme().content_width)
                 .flex()
-                .child(own),
+                .child(what),
         )
 }
 
-fn toast_of(notice: Notice) -> Toast {
+pub(crate) fn toast_of(notice: Notice) -> Toast {
     match notice.tone {
         Tone::Info => Toast::info(notice.text),
         Tone::Warning => Toast::warning(notice.text).stays(WARNING),

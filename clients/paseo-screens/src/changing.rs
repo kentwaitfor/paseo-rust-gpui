@@ -106,20 +106,12 @@ impl Screens {
         .detach();
     }
 
-    /// The user does not look at it any more then, until they do something in it. Otherwise they
-    /// would have seen it at once.
+    /// If it is open, it stays unread until the user does something in it.
     fn mark_unread(&mut self, key: &WorkspaceKey, window: &Window, cx: &Context<Self>) {
-        let is_open = self.selected.as_ref() == Some(key);
-        if is_open {
-            self.attention.look_away();
-        }
         let done = self.daemon.mark_workspace_unread(&key.id);
         cx.spawn_in(window, async move |screens, cx| {
             if let Err(why) = done.await {
-                let _ = screens.update(cx, |screens, cx| {
-                    if is_open {
-                        screens.attention.undo_look_away();
-                    }
+                let _ = screens.update(cx, |_, cx| {
                     toast::show_in_sidebar(Toast::error(why.to_string()), cx);
                 });
             }

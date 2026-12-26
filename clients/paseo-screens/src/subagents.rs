@@ -72,7 +72,8 @@ impl Screens {
     /// Whose chat is to see.
     fn shown_parent(&self) -> Option<Parent> {
         match self.shown_tab()?.clone() {
-            Subject::Agent(id) => Some(Parent::Agent(id)),
+            // Above the box, and gone with it.
+            Subject::Agent(id) => self.has_box(&id).then_some(Parent::Agent(id)),
             Subject::Subagent(SubagentKey { agent, id }) => Some(Parent::Subagent { agent, id }),
             _ => None,
         }
@@ -218,11 +219,12 @@ impl Screens {
             })
         });
         if let Some(place) = place.filter(|place| self.selected.as_ref() != Some(place)) {
-            self.go_to(place, cx);
+            self.visit(place, window, cx);
         }
         if let Some(tabs) = self.open_tabs() {
             tabs.go_to(Subject::Agent(id.into()));
         }
+        self.attention.focus();
         self.show(window, cx);
     }
 

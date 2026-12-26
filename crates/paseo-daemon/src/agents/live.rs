@@ -1570,7 +1570,8 @@ impl Live {
 
     /// Stops one thing that goes on in the background.
     pub async fn stop_work(&self, id: &str, token: &str) -> Result<(), AgentError> {
-        let handle = self.handle().ok_or(AgentError::NoStop)?;
+        let handle = self.handle().filter(|handle| handle.can_stop_work());
+        let handle = handle.ok_or(AgentError::NoStop)?;
         let id = self.state.lock().await.agent.may_stop(id, token);
         Ok(handle.stop_work(id.ok_or(AgentError::WorkIsOver)?).await?)
     }

@@ -86,7 +86,7 @@ impl Try {
             let written = ("", vec![]);
             let own = cx.new(|cx| MessageBox::new("a", feed(controls), written, album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
-                if *event != BoxEvent::Changed {
+                if !matches!(event, BoxEvent::Changed | BoxEvent::Focused) {
                     events.borrow_mut().push(event.clone());
                 }
             })

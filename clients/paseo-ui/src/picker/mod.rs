@@ -32,6 +32,7 @@ use crate::font::{lines, reach};
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
+use crate::overlay::Covered;
 use crate::pointer::sizing;
 pub use crate::popup::Opens;
 use crate::popup::{INNER_RADIUS, IS_NATIVE, Opening, backdrop, frame, is_compact};
@@ -317,6 +318,8 @@ impl<T: Clone + PartialEq + 'static> Picker<T> {
         if !self.opening.open(window, cx) {
             return;
         }
+        self.opening
+            .closes_with(cx.observe_global_in::<Covered>(window, Self::close));
         self.scroll = ScrollHandle::new();
         self.searching = self.search.as_ref().map(|search| {
             let own = cx.weak_entity();

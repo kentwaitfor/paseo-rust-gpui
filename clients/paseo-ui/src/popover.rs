@@ -11,6 +11,7 @@ use gpui::{
 use crate::floating::{Spot, over};
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
+use crate::overlay::Covered;
 use crate::popup::{
     Opening, backdrop, coming, frame, is_compact, menu_frame, menu_spot, most_of_menu,
 };
@@ -171,6 +172,8 @@ impl Popover {
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.opening.open(window, cx) {
+            self.opening
+                .closes_with(cx.observe_global_in::<Covered>(window, Self::close));
             let make = self.make.clone();
             self.content = Some(make(window, cx));
             if let Shape::Fitting(own) = &mut self.shape {
