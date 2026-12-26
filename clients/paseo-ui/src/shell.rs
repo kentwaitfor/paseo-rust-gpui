@@ -25,6 +25,7 @@ use crate::layout::{
 use crate::names::{self, Name, Named};
 use crate::pointer::Pointer;
 use crate::question;
+use crate::quitting::quitting;
 use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
@@ -136,6 +137,9 @@ pub struct Room {
 /// The root of every window. The screens come into it.
 pub struct Shell {
     stage: Stage,
+    /// Why the daemon did not start, as long as that is the stage.
+    failed_start: Option<AnyView>,
+    is_quitting: bool,
     screen: Option<Screen>,
     /// In place of the sidebar and the main area.
     front: Option<AnyView>,
@@ -207,6 +211,8 @@ impl EventEmitter<ExplorerMoved> for Shell {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Starting,
+    /// The app's own daemon did not start.
+    Failed,
     /// There is no daemon to show.
     Welcome,
     Started,
@@ -248,6 +254,8 @@ impl Shell {
         let panels = Panels::read(&*Kept::of(cx), !MOBILE_APP);
         Self {
             stage: Stage::Starting,
+            failed_start: None,
+            is_quitting: false,
             screen: None,
             front: None,
             workspaces: None,
@@ -311,6 +319,7 @@ impl Shell {
     /// Replaces the logo with the screens.
     pub fn start(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::Started;
+        self.failed_start = None;
         cx.notify();
     }
 
@@ -322,9 +331,35 @@ impl Shell {
         }
     }
 
+    /// Replaces the logo with what says why the app's own daemon did not start. The screens stay if
+    /// they are there already.
+    pub fn fail_start(&mut self, why: AnyView, cx: &mut Context<Self>) {
+        if self.stage != Stage::Started {
+            self.stage = Stage::Failed;
+            self.failed_start = Some(why);
+            cx.notify();
+        }
+    }
+
+    /// Shows the logo again after [`Self::fail_start`].
+    pub fn start_again(&mut self, cx: &mut Context<Self>) {
+        if self.stage == Stage::Failed {
+            self.stage = Stage::Starting;
+            self.failed_start = None;
+            cx.notify();
+        }
+    }
+
+    /// Covers everything until the app is gone, because it still waits for its daemon to end.
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
+        self.is_quitting = true;
+        cx.notify();
+    }
+
     /// Shows the ways to connect again, because the app knows no daemon any more.
     pub fn forget(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::Welcome;
+        self.failed_start = None;
         self.screen = None;
         self.workspaces = None;
         cx.notify();
@@ -1216,12 +1251,17 @@ impl Render for Shell {
         let sheets: Vec<_> = self.sheets.iter().map(|sheet| sheet.view.clone()).collect();
         let toasts =
             toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
+        let quitting = self.is_quitting.then(|| quitting(window, theme));
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         let front = match self.stage {
             Stage::Starting => Some(splash(theme).into_any_element()),
-            Stage::Welcome | Stage::Started if self.front.is_some() => {
+            Stage::Failed | Stage::Welcome | Stage::Started if self.front.is_some() => {
                 self.front.clone().map(gpui::IntoElement::into_any_element)
+            }
+            Stage::Failed => {
+                let why = self.failed_start.clone();
+                why.map(gpui::IntoElement::into_any_element)
             }
             Stage::Welcome => {
                 let bottom = viewport(window).safe_area.bottom;
@@ -1245,6 +1285,7 @@ impl Render for Shell {
                 .child(front)
                 .children(sheets)
                 .child(toasts)
+                .children(quitting)
                 .children(window_buttons)
                 .children(grips)
                 .into_any_element();
@@ -1321,6 +1362,7 @@ impl Render for Shell {
         })
         .children(sheets)
         .child(toasts)
+        .children(quitting)
         .children(window_buttons)
         .children(grips)
         .into_any_element()
