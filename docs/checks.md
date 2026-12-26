@@ -78,8 +78,9 @@ run loads only those that its checks can use, as `caches` in `CHECKS_IN_ORDER` s
 Cargo compiles them again after every checkout. Together the caches have to stay well below the 10 GB that GitHub
 gives for free. Above that it deletes some.
 
-Only the nightly run saves them, under names made from the lock files, and only if there is none yet with that name. It
-starts without them, so that nothing old collects in them. Other runs use the newest there is, and compile what is missing.
+Only the nightly run saves them, also after a failed check, under names made from the lock files, and only if there is
+none yet with that name. It starts without them, so that nothing old collects in them. Other runs use the newest there
+is, and compile what is missing.
 After a change to the cached folders no older cache fits, so start the nightly run by hand. Restoring and saving have to
 name the same folders: `.github/actions/setup` and `nightly.yml`.
 
