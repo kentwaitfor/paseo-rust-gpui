@@ -129,10 +129,14 @@ impl fmt::Display for Extra {
     }
 }
 
+pub fn is_socket(listen: &str) -> bool {
+    listen.starts_with(['/', '~']) || listen.starts_with("unix://")
+}
+
 /// Splits a setting with commas into the main address and the others. The name of a socket can
 /// have commas.
 pub fn split(listen: &str) -> anyhow::Result<(&str, Vec<Extra>)> {
-    if listen.starts_with(['/', '~']) || listen.starts_with("unix://") {
+    if is_socket(listen) {
         return Ok((listen, Vec::new()));
     }
     let mut all = listen.split(',').map(str::trim);

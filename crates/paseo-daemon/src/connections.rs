@@ -136,6 +136,7 @@ pub use more_addresses::MoreAddresses;
 pub use pairing::Pairing;
 pub use relay::Relay;
 pub use screens::Screens;
+pub use server_info::PASEO_VERSION;
 pub use server_info::ServerIdentity;
 pub use sessions::Sessions;
 use sessions::{Proof, Visit};

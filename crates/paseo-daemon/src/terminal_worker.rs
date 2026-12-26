@@ -22,7 +22,7 @@ mod workers;
 pub use launch::{LAUNCHER, Launch, launch, run_launcher, run_worker};
 pub use member::{Hear, Heard, Member, Unanswered};
 pub use messages::{Known, Reply, Request};
-pub use reaper::{GRACE, ReapError, reap, unconfirmed};
+pub use reaper::{GRACE, NotConfirmed, ReapError, reap, retry, unconfirmed};
 pub use record::MARKER;
 #[cfg(test)]
 pub use serve::tests::launch_inside;

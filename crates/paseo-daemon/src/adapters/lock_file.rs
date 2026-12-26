@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::files;
+use super::owner_socket::NOTICE;
 
 /// Another program can be writing the file at the same moment.
 const READS: usize = 10;
@@ -42,6 +43,89 @@ struct Owner {
     boot_id: Option<String>,
 }
 
+/// What a lock file says about the daemon that wrote it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Instance {
+    #[serde(flatten)]
+    owner: Owner,
+    pub hostname: Option<String>,
+    /// `None` while the daemon is not ready.
+    pub listen: Option<String>,
+    pub owner_endpoint: Option<String>,
+    pub server_id: Option<String>,
+    #[serde(default)]
+    pub desktop_managed: bool,
+}
+
+impl Instance {
+    /// It can be from a daemon that is gone.
+    pub fn last(home: &Path) -> Result<Option<Self>, LockError> {
+        read_all(&path_in(home))
+    }
+
+    pub fn running(home: &Path) -> Result<Option<Self>, LockError> {
+        let daemon = Self::last(home)?.filter(Self::is_running);
+        Ok(daemon.map(|daemon| daemon.with_socket_of_worker(home)))
+    }
+
+    /// A supervisor that kept running while Paseo was updated does not know the user's own socket. Then the worker says
+    /// where it is.
+    fn with_socket_of_worker(mut self, home: &Path) -> Self {
+        let is_known = self
+            .owner_endpoint
+            .as_ref()
+            .is_some_and(|at| !at.is_empty());
+        if is_known || self.listen.is_none() || self.server_id.is_none() {
+            return self;
+        }
+        let said = files::read_optional(&home.join(NOTICE)).ok().flatten();
+        let said = said.and_then(|text| serde_json::from_str::<WorkerNotice>(&text).ok());
+        let said = said.filter(|said| {
+            said.supervisor_pid == self.pid()
+                && Some(&said.server_id) == self.server_id.as_ref()
+                && said.worker.is_running()
+        });
+        self.owner_endpoint = said.map(|said| said.owner_endpoint);
+        self
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.owner.is_running()
+    }
+
+    /// Whether both are from the same start of a daemon.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.pid() == other.pid() && self.started_at() == other.started_at()
+    }
+
+    pub fn pid(&self) -> i32 {
+        self.owner.pid
+    }
+
+    pub fn started_at(&self) -> &str {
+        &self.owner.started_at
+    }
+
+    /// Deletes the file if it is still that of this daemon, which is gone.
+    pub fn forget(&self, home: &Path) {
+        if matches!(Self::last(home), Ok(Some(now)) if now.is_same(self)) {
+            // If this fails, the next daemon sees that this one is gone.
+            let _ = fs::remove_file(path_in(home));
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkerNotice {
+    #[serde(flatten)]
+    worker: Owner,
+    supervisor_pid: i32,
+    server_id: String,
+    owner_endpoint: String,
+}
+
 /// Where clients reach a daemon that is ready.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoints {
@@ -62,7 +146,7 @@ pub struct LockFile {
 impl LockFile {
     /// Waits a moment if the file is being written, so it must not run on a busy thread.
     pub fn acquire(home: &Path, host_name: &str, desktop: bool) -> Result<Self, LockError> {
-        let path = home.join("paseo.pid");
+        let path = path_in(home);
         if let Some(owner) = read(&path)? {
             if owner.is_running() {
                 return Err(taken(owner));
@@ -119,8 +203,7 @@ impl LockFile {
 
     /// The process of the daemon that uses a data folder now. Changes nothing there.
     pub fn user_of(home: &Path) -> Result<Option<i32>, LockError> {
-        let owner = read(&home.join("paseo.pid"))?;
-        Ok(owner.filter(Owner::is_running).map(|owner| owner.pid))
+        Ok(Instance::running(home)?.map(|daemon| daemon.pid()))
     }
 
     /// Says where the daemon listens. `None` while it does not.
@@ -181,16 +264,24 @@ fn taken(owner: Owner) -> LockError {
     }
 }
 
+fn path_in(home: &Path) -> PathBuf {
+    home.join("paseo.pid")
+}
+
 fn read(path: &Path) -> Result<Option<Owner>, LockError> {
+    Ok(read_all(path)?.map(|daemon| daemon.owner))
+}
+
+fn read_all(path: &Path) -> Result<Option<Instance>, LockError> {
     let mut empty = false;
     for _ in 0..READS {
         match files::read_optional(path) {
             Ok(None) => return Ok(None),
             Ok(Some(text)) => {
-                if let Ok(owner) = serde_json::from_str::<Owner>(&text)
-                    && owner.pid > 0
+                if let Ok(daemon) = serde_json::from_str::<Instance>(&text)
+                    && daemon.pid() > 0
                 {
-                    return Ok(Some(owner));
+                    return Ok(Some(daemon));
                 }
                 empty = text.is_empty();
             }

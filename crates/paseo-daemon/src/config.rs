@@ -12,6 +12,7 @@ mod reload;
 mod removed;
 mod settings;
 mod shape;
+mod started;
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ pub use self::proxies::Proxies;
 pub use self::relay::{RelayPlace, RelaySettings};
 pub use self::reload::{LISTEN, PASSWORD, Variables};
 pub use self::settings::{Settings, SettingsError, catalog_limit};
+pub use self::started::SETTINGS_IN_VARIABLES;
 use crate::adapters::files;
 use crate::adapters::listening::{self, Address, Extra};
 
@@ -73,6 +75,36 @@ impl Places {
         };
         Ok(Self { user_home, home })
     }
+}
+
+/// What the commands for the user need of the settings, without those of a running daemon.
+pub struct Summary {
+    /// The main address, as the user wrote it.
+    pub listen: String,
+    pub log: PathBuf,
+}
+
+impl Summary {
+    /// Fails if the file has a mistake.
+    pub fn read(home: &Path) -> anyhow::Result<Self> {
+        let saved = file::open(&home.join(FILE))?.unwrap_or_default();
+        let listen = text_at(&saved, "/daemon/listen");
+        let listen = listen.unwrap_or_else(|| DEFAULT_LISTEN.into());
+        let main = match listening::is_socket(&listen) {
+            true => &*listen,
+            false => listen.split(',').next().unwrap_or_default().trim(),
+        };
+        Ok(Self {
+            listen: main.into(),
+            log: log_of(home),
+        })
+    }
+}
+
+/// Where the log of a daemon is that was started in the background.
+pub fn log_of(home: &Path) -> PathBuf {
+    let place = LogPlace::find(home, |_| None);
+    place.unwrap_or_else(|_| LogPlace::usual(home)).path
 }
 
 #[derive(Debug)]

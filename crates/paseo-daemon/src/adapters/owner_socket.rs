@@ -110,8 +110,10 @@ pub(super) fn remove_old(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }
 
-/// `worker-owner-endpoint.json`, which tells Paseo's own programs about the socket. The file goes
-/// away when this is dropped, unless a later daemon wrote it again.
+/// In the data folder.
+pub const NOTICE: &str = "worker-owner-endpoint.json";
+
+/// Tells other programs about the socket when the supervisor is an old one that does not do it. The file goes away when this is dropped, unless a later daemon wrote it again.
 pub struct Notice {
     path: PathBuf,
     text: String,
@@ -129,7 +131,7 @@ struct Record<'a> {
 
 impl Notice {
     pub fn write(home: &Path, socket: &OwnerSocket, server_id: &str) -> io::Result<Self> {
-        let path = home.join("worker-owner-endpoint.json");
+        let path = home.join(NOTICE);
         let text = serde_json::to_string(&Record {
             pid: std::process::id(),
             supervisor_pid: std::os::unix::process::parent_id(),

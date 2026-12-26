@@ -58,6 +58,14 @@ To run Claude agents from the source, install the daemon's helper first, which r
 npm ci --prefix crates/paseo-daemon/claude-helper
 ```
 
+Then build the daemon and start it in the background. It keeps its data in `~/.paseo-rs` and listens on
+`127.0.0.1:6869`:
+
+```sh
+cargo build --release -p paseo-daemon
+target/release/paseo-daemon start     # also: status, restart, stop
+```
+
 No check calls a paid model or touches your own `~/.paseo`.
 
 ## Contributing
