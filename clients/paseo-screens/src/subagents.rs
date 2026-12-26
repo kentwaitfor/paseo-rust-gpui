@@ -6,6 +6,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Window};
 use paseo_chat_view::ChatView;
 use paseo_client::Failure;
+use paseo_client::background_work;
 use paseo_client::chat::Task;
 use paseo_client::directory::{ArchiveWish, Wanted};
 use paseo_client::subagents::{self, SubagentKey};
@@ -18,12 +19,14 @@ use paseo_workspaces::subagents::{
 use paseo_workspaces::{Elsewhere, Retry, State, Subject, WorkspaceKey};
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
 
-use crate::screens::Screens;
+use crate::screens::{Clock, Screens};
 
 pub(crate) struct Subagents {
     /// Of the agent or the subagent whose chat is to see.
     pub(crate) view: Entity<TrackView>,
     of: Option<Parent>,
+    /// What the agent runs in the background whose chat is to see.
+    pub(crate) background: background_work::Shown,
     /// Those that providers started.
     pub(crate) shown: subagents::Shown,
     /// By who started those which could not be archived.
@@ -35,9 +38,10 @@ pub(crate) struct Subagents {
 }
 
 impl Subagents {
-    pub(crate) fn new(cx: &mut Context<Screens>) -> Self {
+    pub(crate) fn new(clock: Clock, cx: &mut Context<Screens>) -> Self {
         Self {
-            view: cx.new(TrackView::new),
+            view: cx.new(|cx| TrackView::new(move |cx| clock(cx), cx)),
+            background: background_work::Shown::default(),
             of: None,
             shown: subagents::Shown::default(),
             retries: BTreeMap::new(),
@@ -101,6 +105,10 @@ impl Screens {
             self.subagents.retries.remove(parent);
         }
         Track {
+            background: match parent {
+                Parent::Agent(agent) => self.background(agent),
+                Parent::Subagent { .. } => None,
+            },
             // A subagent has the way back in place of its message box.
             starter: match parent {
                 Parent::Agent(agent) => self.starter(agent),
@@ -166,6 +174,7 @@ impl Screens {
         };
         let agent = parent.agent();
         match event {
+            TrackEvent::Background(wish) => self.daemon.act_on_background_work(wish.clone()),
             TrackEvent::OpenStarter => {
                 if let Some(starter) = self.starter_id(agent) {
                     self.open_agent(&starter, window, cx);
@@ -208,7 +217,7 @@ impl Screens {
             })
         });
         if let Some(place) = place.filter(|place| self.selected.as_ref() != Some(place)) {
-            self.go_to(place, window, cx);
+            self.go_to(place, cx);
         }
         if let Some(tabs) = self.open_tabs() {
             tabs.go_to(Subject::Agent(id.into()));

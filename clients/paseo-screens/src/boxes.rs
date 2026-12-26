@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
+use gpui::{App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, Window, canvas, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
 use paseo_chat_view::{Provider, Sides, reported};
@@ -21,12 +21,13 @@ use paseo_composer::{
     Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
     present, provider_label, sent,
 };
-use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox};
+use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox, Purpose};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
+use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::{Subject, WorkspaceKey};
 
@@ -37,8 +38,8 @@ use crate::references::Followed;
 use crate::screens::Screens;
 
 /// The box is as wide as the chat above it.
-const WIDEST: Pixels = px(820.);
-const SPACE: Pixels = px(16.);
+pub(crate) const WIDEST: Pixels = px(820.);
+pub(crate) const SPACE: Pixels = px(16.);
 /// A warning of a provider is to be read before it goes.
 const WARNING: Duration = Duration::from_secs(5);
 /// So long after the last key, what is written is kept.
@@ -61,6 +62,8 @@ pub(crate) struct Boxes {
     greeted: Option<Subject>,
     /// Beside the box below a chat, where it was last drawn.
     sides: Sides,
+    /// The header has gone for the box that is to see.
+    hides_header: bool,
 }
 
 impl Boxes {
@@ -75,6 +78,7 @@ impl Boxes {
             queue: None,
             greeted: None,
             sides: Sides::PLAIN,
+            hides_header: false,
         }
     }
 
@@ -120,7 +124,7 @@ impl Names for Titles<'_> {
     }
 }
 
-fn is_compact(window: &Window) -> bool {
+pub(crate) fn is_compact(window: &Window) -> bool {
     let size = window.viewport_size();
     Viewport::new(size.width.into(), size.height.into()).is_compact()
 }
@@ -245,6 +249,7 @@ impl Screens {
         });
         let usage = agent.and_then(|agent| agent.said.last_usage.as_ref());
         Feed {
+            purpose: Purpose::Send,
             controls: self.controls(id),
             is_connected: self.told.is_connected,
             is_locked: false,
@@ -313,10 +318,9 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<MessageBox> {
-        let (For::Agent(id) | For::New(id)) = whom;
         let draft = self.boxes.drafts.of(host, whom);
         let album = self.album.clone();
-        let own = cx.new(|cx| MessageBox::new(id, feed, draft, album, window, cx));
+        let own = cx.new(|cx| MessageBox::new(whom.id(), feed, draft, album, window, cx));
         cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
             screens.enlarge(picture.clone(), window, cx);
         })
@@ -348,10 +352,12 @@ impl Screens {
     }
 
     pub(crate) fn shown_box(&self) -> Option<Entity<MessageBox>> {
+        if let Some(draft) = self.shown_draft() {
+            return self.new_agents.box_of(draft).cloned();
+        }
         let own = match self.shown_tab()? {
             Subject::Agent(id) => self.boxes.all.get(id),
-            Subject::Draft(id) => self.new_agents.box_of(id),
-            Subject::Terminal(_) | Subject::Subagent(_) => None,
+            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
         };
         own.cloned()
     }
@@ -383,7 +389,7 @@ impl Screens {
         }
         own.update(cx, |own, cx| {
             if stops {
-                own.stop(window, cx);
+                own.escape(window, cx);
             } else {
                 own.focus(window, cx);
             }
@@ -524,8 +530,14 @@ impl Screens {
             BoxEvent::ListedReferences => self.follow_repository(cx),
             // They came when the user came to the chat.
             BoxEvent::ListCommands => {}
+            // Its workspace is there already.
+            BoxEvent::LinkedChange | BoxEvent::FoundChange(_) => {}
             BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
             BoxEvent::Run(own) => self.run(agent, *own, window, cx),
+            BoxEvent::Resized => {
+                self.make_room(window, cx);
+                cx.notify();
+            }
             BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
     }
@@ -703,6 +715,17 @@ impl Screens {
         self.write_drafts(cx);
     }
 
+    /// The new workspace has it now.
+    pub(crate) fn forget_workspace_draft(&mut self, whom: For<'_>, cx: &mut Context<Self>) {
+        self.boxes.drafts.edit("", whom, "", &[], Duration::ZERO);
+        self.write_drafts(cx);
+    }
+
+    /// Whether nothing else is kept for a new workspace.
+    pub(crate) fn has_workspace_draft(&self, whom: For<'_>, text: &str) -> bool {
+        self.boxes.drafts.of("", whom).0 == text
+    }
+
     fn write_drafts(&mut self, cx: &mut Context<Self>) {
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
@@ -737,20 +760,50 @@ impl Screens {
             },
             |_, (), _, _| {},
         );
-        let dock = dock(own.clone(), self.boxes.sides, window);
-        Some(dock.relative().child(measure.absolute().size_full()))
+        let dock = dock(own.clone(), self.boxes.sides, window, cx);
+        Some(dock.child(measure.absolute().size_full()))
+    }
+
+    /// A large box also gets the place of the header, but in a workspace only where the window is as
+    /// narrow as a phone.
+    pub(crate) fn make_room(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let is_large = (self.shown_box()).is_some_and(|own| own.read(cx).is_large());
+        let hides = is_large && (self.page.is_some() || is_compact(window));
+        if self.boxes.hides_header != hides {
+            self.boxes.hides_header = hides;
+            let shell = self.shell.clone();
+            // The window may be drawing right now.
+            cx.defer(move |cx| {
+                // Without the shell there is no header either.
+                let _ = shell.update(cx, |shell, cx| shell.hide_header(hides, cx));
+            });
+        }
     }
 }
 
-/// The box at the bottom, with its space around it.
-pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
+/// The box at the bottom, with its space around it. A large one lies over all of what it is in.
+pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window, cx: &App) -> Div {
     let insets = window.insets();
+    if own.read(cx).is_large() {
+        let safe = insets.safe_area;
+        return div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .pt(safe.top)
+            .pr(safe.right)
+            .pb(insets.ime.bottom.max(safe.bottom))
+            .pl(safe.left)
+            .bg(cx.theme().colors.surface1)
+            .child(own);
+    }
     let below = if insets.ime.bottom > px(0.) {
         insets.ime.bottom + SPACE
     } else {
         insets.safe_area.bottom.max(SPACE)
     };
     div()
+        .relative()
         .w_full()
         .min_h_0()
         .pl(sides.left)

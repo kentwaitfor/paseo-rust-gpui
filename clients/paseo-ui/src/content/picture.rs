@@ -215,6 +215,13 @@ impl Bitmap {
     }
 }
 
+/// Only a picture itself is the same as itself.
+impl PartialEq for Bitmap {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 impl fmt::Debug for Bitmap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_tuple("Bitmap")

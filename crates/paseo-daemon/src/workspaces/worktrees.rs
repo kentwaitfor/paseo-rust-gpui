@@ -370,7 +370,9 @@ impl Directory {
                 base: &made.base,
                 untrusted: made.untrusted.clone(),
             };
-            Ok(known.create_in_worktree(&new, around, wishes)?)
+            self.announced(wishes, |wishes| {
+                known.create_in_worktree(&new, around, wishes)
+            })
         })
         .await
     }

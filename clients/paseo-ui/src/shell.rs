@@ -29,12 +29,13 @@ use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcut::Keyboard;
 use crate::shortcuts;
-use crate::sidebar;
 pub use crate::sidebar::Menus;
+use crate::sidebar::{self, Presses};
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
+use crate::system_view::{covers, shades};
 use crate::theme::{self, ActiveTheme, Preference};
 use crate::toast::{self, Toasts};
 use crate::welcome::welcome;
@@ -137,6 +138,8 @@ pub struct Shell {
     has_tabs: bool,
     has_usage: bool,
     menus: Menus,
+    /// The screen needs the place of the header.
+    is_header_hidden: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -174,6 +177,8 @@ pub enum Asked {
     /// To paste a link that pairs the app with a daemon.
     PairingLink,
     AddProject,
+    /// Not in a certain project.
+    NewWorkspace,
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
@@ -238,6 +243,7 @@ impl Shell {
             has_tabs: false,
             has_usage: true,
             menus: Menus::default(),
+            is_header_hidden: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -314,6 +320,14 @@ impl Shell {
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);
         cx.notify();
+    }
+
+    /// Gives the place of the header to the screen, also what the system covers of it.
+    pub fn hide_header(&mut self, is_hidden: bool, cx: &mut Context<Self>) {
+        if self.is_header_hidden != is_hidden {
+            self.is_header_hidden = is_hidden;
+            cx.notify();
+        }
     }
 
     /// Tells whether the screen starts with a row of tabs, which short messages leave free.
@@ -436,6 +450,13 @@ impl Shell {
             self.intent.sidebar_open = open;
             self.keep_panels(cx);
             cx.notify();
+        }
+    }
+
+    /// On a phone, goes from the list of workspaces to what lies below it.
+    pub fn uncover(&mut self, cx: &mut Context<Self>) {
+        if self.intent.overlay == Overlay::Sidebar {
+            self.cover(Overlay::None, cx);
         }
     }
 
@@ -751,10 +772,11 @@ impl Shell {
         Box::new(cx.listener(|shell, _, window, cx| shell.toggle_sidebar(window, cx)))
     }
 
-    fn press_settings(shell: WeakEntity<Self>) -> Press {
+    fn press(asked: Asked, cx: &Context<Self>) -> Press {
+        let shell = cx.weak_entity();
         Box::new(move |_, _, cx| {
-            // Without the shell nobody can open them.
-            let _ = shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
+            // Without the shell nobody can do it.
+            let _ = shell.update(cx, |_, cx| cx.emit(asked));
         })
     }
 
@@ -765,6 +787,13 @@ impl Shell {
         })
     }
 
+    fn sidebar_presses(cx: &Context<Self>) -> Presses {
+        Presses {
+            new_workspace: Self::press(Asked::NewWorkspace, cx),
+            settings: Self::press(Asked::OpenSettings, cx),
+        }
+    }
+
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let content = sidebar::wide(
             layout,
@@ -772,7 +801,7 @@ impl Shell {
             &self.menus,
             self.has_usage,
             Self::press_toggle(cx),
-            Self::press_settings(cx.weak_entity()),
+            Self::sidebar_presses(cx),
             cx.theme(),
         );
         div()
@@ -924,7 +953,7 @@ impl Shell {
                     let close = Self::press_close(cx.weak_entity());
                     sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
                 },
-                Self::press_settings(cx.weak_entity()),
+                Self::sidebar_presses(cx),
                 theme,
             )
         } else {
@@ -934,7 +963,7 @@ impl Shell {
                 &self.menus,
                 self.has_usage,
                 Self::press_toggle(cx),
-                Self::press_settings(cx.weak_entity()),
+                Self::sidebar_presses(cx),
                 theme,
             )
         };
@@ -947,6 +976,7 @@ impl Shell {
                 .left(px((place - 1.) * width))
                 .w(px(width))
                 .occlude()
+                .child(covers(px(0.)))
                 .child(content),
         )
     }
@@ -965,6 +995,7 @@ impl Shell {
                     .absolute()
                     .size_full()
                     .bg(gpui::black().opacity(0.5 * place))
+                    .child(shades(0.5 * place))
                     .on_click(Self::press_close(cx.weak_entity())),
             )
     }
@@ -1240,7 +1271,9 @@ impl Render for Shell {
                         .h_full()
                         .flex()
                         .flex_col()
-                        .child(self.header(&layout, buttons, cx))
+                        .when(!self.is_header_hidden, |main| {
+                            main.child(self.header(&layout, buttons, cx))
+                        })
                         .children(self.screen.as_ref().map(|screen| {
                             div()
                                 .flex_1()

@@ -5,7 +5,7 @@
 use gpui::prelude::*;
 use gpui::{Context, Div, Entity, Role, SharedString, Window, div, px};
 use paseo_hosts::{
-    Appearance, Badge, Color, Direct, Look, Machine, Refusal, Route, ServerId, address, latency,
+    Appearance, Badge, Color, Connection, Look, Machine, Refusal, Route, ServerId, latency, place,
 };
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::dropdown::dropdown_with;
@@ -51,7 +51,7 @@ pub enum Problem {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Way {
-    pub connection: Direct,
+    pub connection: Connection,
     pub speed: Speed,
     /// Whether the app uses it now.
     pub is_active: bool,
@@ -126,7 +126,7 @@ pub(crate) enum Wish {
     Rename(ServerId),
     Look(ServerId, Look),
     Remove(ServerId),
-    RemoveWay(ServerId, Direct),
+    RemoveWay(ServerId, Connection),
 }
 
 /// Whose menu it is.
@@ -387,7 +387,7 @@ impl Hosts {
                     .text_size(small)
                     .line_height(line(small, window))
                     .text_color(theme.colors.foreground_muted)
-                    .child(address(&way.connection.endpoint)),
+                    .child(place(&way.connection)),
             );
         let speed = div()
             .text_size(small)

@@ -59,6 +59,15 @@ impl Failure {
         }
     }
 
+    /// Why, without the words about OpenCode. For other servers.
+    pub fn reason(&self) -> String {
+        match self {
+            Self::Refused { status, .. } => format!("HTTP {status}"),
+            Self::Page { status, .. } => format!("a page instead of an answer (HTTP {status})"),
+            Self::Broken { why, .. } => why.clone(),
+        }
+    }
+
     /// What was asked for does not exist, or not any more.
     pub fn is_missing(&self) -> bool {
         matches!(self, Self::Refused { status: 404, .. })
@@ -256,7 +265,10 @@ impl Api {
         own: Option<HeaderMap>,
     ) -> Result<(Response<Incoming>, Connection), Failure> {
         let broken = |error: &dyn std::error::Error| Failure::broken(path, error);
-        let path = format!("{}{path}", self.base);
+        let mut path = format!("{}{path}", self.base);
+        if path.is_empty() {
+            path.push('/');
+        }
         let mut target = path.clone();
         if !query.is_empty() {
             let mut letters = url::form_urlencoded::Serializer::new(String::new());

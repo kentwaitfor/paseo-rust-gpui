@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_client::address::Address;
+use paseo_client::background_work::{self, BackgroundWork};
 use paseo_client::chat::Place;
 use paseo_client::chats::{self, Around, Chats};
 use paseo_client::checkouts::{self, Checkouts};
@@ -26,8 +27,8 @@ use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
-    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, MutableDaemonConfig,
-    MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
+    AgentSnapshotPayload, CreationSnapshotWorkspace, FileUploadRequest, FileUploadResponsePayload,
+    MutableDaemonConfig, MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalResponsePayload, UploadedFileAttachment, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::mpsc::{
@@ -41,6 +42,7 @@ use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
 use crate::providers::Held;
 use crate::shelf::{Answer, Kept};
+use crate::tunnel::{Steps, Tunnel};
 
 /// How many bytes may wait in the socket before a file has to.
 const ENOUGH_WAITS: usize = 1024 * 1024;
@@ -58,6 +60,7 @@ pub struct Client {
     pub(crate) checkouts: watch::Receiver<checkouts::Shown>,
     pub(crate) terminals: watch::Receiver<terminals::Shown>,
     pub(crate) subagents: watch::Receiver<subagents::Shown>,
+    pub(crate) background_work: watch::Receiver<background_work::Shown>,
     config: watch::Receiver<daemon_config::Shown>,
 }
 
@@ -90,6 +93,7 @@ type ChatWork = Box<dyn FnOnce(&mut Chats, &mut Around<'_>) + Send>;
 type FileWork = Box<dyn FnOnce(&mut OpenFiles, &mut Connection, Moment) + Send>;
 type CheckoutWork = Box<dyn FnOnce(&mut Checkouts, &mut Connection, Moment) + Send>;
 type TerminalWork = Box<dyn FnOnce(&mut Terminals, &mut Connection, Moment) + Send>;
+type InBackground = Box<dyn FnOnce(&mut BackgroundWork, &mut Connection, Moment) + Send>;
 type SubagentWork = Box<dyn FnOnce(&mut Subagents, &mut Connection, Moment) + Send>;
 type Answered = oneshot::Sender<Result<Arc<SessionOutboundMessage>, Failure>>;
 
@@ -121,6 +125,7 @@ pub(crate) enum Order {
     WithFiles(FileWork),
     WithTerminals(TerminalWork),
     WithSubagents(SubagentWork),
+    WithBackgroundWork(InBackground),
     FollowConfig,
     ChangeConfig(daemon_config::Change, daemon_config::Written),
 }
@@ -440,6 +445,10 @@ impl Client {
         self.with_directory(move |directory| directory.accept_agent(said));
     }
 
+    pub(crate) fn accept_workspace(&self, said: CreationSnapshotWorkspace, will_work: bool) {
+        self.with_directory(move |directory| directory.accept_workspace(said, will_work));
+    }
+
     /// Sends a file, which the daemon keeps. Fails if it is too large.
     pub async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
         check_size(&file)?;
@@ -496,6 +505,13 @@ impl Client {
         act: impl FnOnce(&mut Terminals, &mut Connection, Moment) + Send + 'static,
     ) {
         let _ = self.orders.send(Order::WithTerminals(Box::new(act)));
+    }
+
+    pub(crate) fn with_background_work(
+        &self,
+        act: impl FnOnce(&mut BackgroundWork, &mut Connection, Moment) + Send + 'static,
+    ) {
+        let _ = self.orders.send(Order::WithBackgroundWork(Box::new(act)));
     }
 
     pub(crate) fn with_subagents(
@@ -849,6 +865,7 @@ struct Driver<N: Network> {
     files: OpenFiles,
     terminals: Terminals,
     subagents: Subagents,
+    background_work: BackgroundWork,
     config: DaemonConfig,
     /// How many want the directory.
     wanting: usize,
@@ -859,10 +876,11 @@ struct Driver<N: Network> {
     shown_checkouts: watch::Sender<checkouts::Shown>,
     shown_terminals: watch::Sender<terminals::Shown>,
     shown_subagents: watch::Sender<subagents::Shown>,
+    shown_background_work: watch::Sender<background_work::Shown>,
     shown_config: watch::Sender<daemon_config::Shown>,
     network: N,
     started: Instant,
-    socket: Option<(SocketId, N::Socket)>,
+    link: Option<Link<N::Socket>>,
     reports: UnboundedSender<(SocketId, Report)>,
     reported: UnboundedReceiver<(SocketId, Report)>,
     orders: UnboundedReceiver<Order>,
@@ -882,6 +900,20 @@ struct Driver<N: Network> {
     answered: UnboundedReceiver<Answer>,
 }
 
+/// The WebSocket of the connection.
+struct Link<S> {
+    id: SocketId,
+    socket: S,
+    /// There if a relay is between.
+    tunnel: Option<Tunnel>,
+}
+
+impl<S> Link<S> {
+    fn wake_at(&self) -> Option<Duration> {
+        self.tunnel.as_ref()?.wake_at()
+    }
+}
+
 impl<N: Network> Driver<N> {
     fn new(settings: Settings, network: N, kept: Option<Kept>) -> (Client, Self) {
         let (sender, orders) = unbounded_channel();
@@ -898,6 +930,8 @@ impl<N: Network> Driver<N> {
         let (shown_checkouts, checkouts) = watch::channel(checkouts::Shown::default());
         let (shown_terminals, terminals) = watch::channel(terminals::Shown::default());
         let (shown_subagents, subagents) = watch::channel(subagents::Shown::default());
+        let (shown_background_work, background_work) =
+            watch::channel(background_work::Shown::default());
         let (shown_config, config) = watch::channel(daemon_config::Shown::default());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
@@ -916,11 +950,13 @@ impl<N: Network> Driver<N> {
             shown_terminals,
             subagents: Subagents::default(),
             shown_subagents,
+            background_work: BackgroundWork::default(),
+            shown_background_work,
             config: DaemonConfig::default(),
             shown_config,
             network,
             started: Instant::now(),
-            socket: None,
+            link: None,
             reports,
             reported,
             orders,
@@ -951,6 +987,7 @@ impl<N: Network> Driver<N> {
             checkouts,
             terminals,
             subagents,
+            background_work,
             config,
         };
         (client, driver)
@@ -967,8 +1004,9 @@ impl<N: Network> Driver<N> {
         while self.connection.state() != &State::Closed {
             let (own, lists) = (self.connection.wake_at(), self.lists.wake_at());
             let checkouts = self.checkouts.wake_at();
+            let tunnel = self.link.as_ref().and_then(Link::wake_at);
             let (directory, chats) = (self.directory.wake_at(), self.chats.wake_at());
-            let wake = [own, lists, checkouts, directory, chats]
+            let wake = [own, lists, checkouts, directory, chats, tunnel]
                 .into_iter()
                 .flatten()
                 .min();
@@ -982,11 +1020,11 @@ impl<N: Network> Driver<N> {
                 }
             };
             let has_piece = self.connection.has_piece();
-            let (socket, network) = (&self.socket, &self.network);
+            let (link, network) = (&self.link, &self.network);
             let room = async move {
-                match socket {
-                    Some((_, socket)) if has_piece => {
-                        while socket.waiting() > ENOUGH_WAITS {
+                match link {
+                    Some(link) if has_piece => {
+                        while link.socket.waiting() > ENOUGH_WAITS {
                             network.sleep(ROOM_AGAIN).await;
                         }
                     }
@@ -1004,7 +1042,9 @@ impl<N: Network> Driver<N> {
                 Some((socket, report)) = self.reported.recv() => self.hear(socket, report),
                 () = sleep => {
                     let now = self.now();
-                    if wake == own {
+                    if wake == tunnel {
+                        self.greet_again();
+                    } else if wake == own {
                         self.connection.tick(now);
                     } else if wake == lists {
                         self.lists.tick(now, &mut self.connection);
@@ -1111,6 +1151,9 @@ impl<N: Network> Driver<N> {
             }
             Order::WithTerminals(act) => act(&mut self.terminals, &mut self.connection, now),
             Order::WithSubagents(act) => act(&mut self.subagents, &mut self.connection, now),
+            Order::WithBackgroundWork(act) => {
+                act(&mut self.background_work, &mut self.connection, now);
+            }
             Order::WithChats(act) => {
                 let mut around = Around {
                     now,
@@ -1122,7 +1165,49 @@ impl<N: Network> Driver<N> {
         }
     }
 
+    /// The daemon at the other end of a relay did not answer the last hello.
+    fn greet_again(&mut self) {
+        let now = self.started.elapsed();
+        let link = self.link.as_mut();
+        if let Some((id, tunnel)) = link.and_then(|it| Some((it.id, it.tunnel.as_mut()?))) {
+            let steps = tunnel.tick(now);
+            self.take(id, steps);
+        }
+    }
+
     fn hear(&mut self, socket: SocketId, report: Report) {
+        let now = self.started.elapsed();
+        let link = self.link.as_mut().filter(|link| link.id == socket);
+        match link.map(|link| &mut link.tunnel) {
+            Some(Some(tunnel)) => {
+                let steps = tunnel.hear(now, report);
+                self.take(socket, steps);
+            }
+            // We closed it, and the connection knows.
+            None if self.connection.settings().address.relayed_to().is_some() => {}
+            Some(None) | None => self.tell(socket, report),
+        }
+    }
+
+    /// Does what the encryption wants.
+    fn take(&mut self, socket: SocketId, steps: Steps) {
+        let Steps { send, close, tell } = steps;
+        if let Some(link) = self.link.as_mut().filter(|link| link.id == socket)
+            && let Some(frame) = send
+        {
+            link.socket.send(frame);
+        }
+        if let Some(close) = close
+            && let Some(link) = self.link.take_if(|link| link.id == socket)
+        {
+            link.socket.close(close.code, close.reason);
+        }
+        if let Some(report) = tell {
+            self.tell(socket, report);
+        }
+    }
+
+    fn tell(&mut self, socket: SocketId, report: Report) {
         let now = self.now();
         match report {
             Report::Opened => self.connection.opened(socket),
@@ -1143,6 +1228,7 @@ impl<N: Network> Driver<N> {
                 .and_then(|effect| self.files.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
                 .and_then(|effect| self.subagents.hear(now, connection, effect))
+                .and_then(|effect| self.background_work.hear(now, connection, effect))
                 .and_then(|effect| self.config.hear(now, connection, effect))
                 .and_then(|effect| self.directory.hear(now, connection, effect));
             let mut around = Around {
@@ -1162,13 +1248,25 @@ impl<N: Network> Driver<N> {
                         to: self.reports.clone(),
                     };
                     let settings = self.connection.settings();
+                    let daemon = settings.address.relayed_to();
+                    // The relay must not see it. It goes in the encrypted hello.
                     let password = settings.introduction.password.as_ref();
-                    let open = self.network.open(&settings.address, password, reports);
-                    self.socket = Some((socket, open));
+                    let password = password.filter(|_| daemon.is_none());
+                    self.link = Some(Link {
+                        id: socket,
+                        tunnel: daemon.copied().map(Tunnel::new),
+                        socket: self.network.open(&settings.address, password, reports),
+                    });
                 }
                 Effect::Send(to, frame) => {
-                    if let Some((_, socket)) = self.socket.as_mut().filter(|(id, _)| *id == to) {
-                        socket.send(frame);
+                    if let Some(link) = self.link.as_mut().filter(|link| link.id == to) {
+                        match &mut link.tunnel {
+                            Some(tunnel) => {
+                                let steps = tunnel.seal(frame);
+                                self.take(to, steps);
+                            }
+                            None => link.socket.send(frame),
+                        }
                     }
                 }
                 Effect::Close {
@@ -1176,8 +1274,8 @@ impl<N: Network> Driver<N> {
                     code,
                     reason,
                 } => {
-                    if let Some((_, socket)) = self.socket.take_if(|(id, _)| *id == socket) {
-                        socket.close(code, reason);
+                    if let Some(link) = self.link.take_if(|link| link.id == socket) {
+                        link.socket.close(code, reason);
                     }
                 }
                 Effect::State(state) => {
@@ -1258,6 +1356,10 @@ impl<N: Network> Driver<N> {
         if self.subagents.take_changed() {
             self.shown_subagents
                 .send_replace(self.subagents.shown().clone());
+        }
+        if self.background_work.take_changed() {
+            self.shown_background_work
+                .send_replace(self.background_work.shown().clone());
         }
         if self.config.take_changed() {
             self.shown_config.send_replace(self.config.shown().clone());

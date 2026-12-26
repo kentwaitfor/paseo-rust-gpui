@@ -81,6 +81,7 @@ pub(crate) fn follow(
                 Asked::DirectConnection
                 | Asked::PairingLink
                 | Asked::AddProject
+                | Asked::NewWorkspace
                 | Asked::Diagnostics => {}
             }
         })

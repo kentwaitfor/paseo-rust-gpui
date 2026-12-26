@@ -16,7 +16,7 @@ use super::reading::{Batched, Limits, batched_checks, main_branch, reset};
 use super::{Answers, Failure, GitHub, Place, TOOL, Wanted, is_about_the_limit, now};
 
 /// How many pull requests one question is about.
-const TOGETHER: usize = 25;
+pub(super) const TOGETHER: usize = 25;
 /// How many pull requests of a branch GitHub returns. A full page may leave the right one out.
 const PAGE: usize = 10;
 /// A fork of a fork of a fork is as far as it goes.
@@ -97,6 +97,23 @@ pub struct Memory {
     forks: Mutex<HashMap<String, (Repository, String)>>,
     /// The checks of closed pull requests do not change any more.
     finished: Mutex<HashMap<String, Finished>>,
+    /// Until when there should be no more questions for each host.
+    pauses: Mutex<HashMap<String, Timestamp>>,
+}
+
+/// What came out of a question of the regular looks.
+pub(super) struct Heard {
+    pub answer: Result<Answer, Failure>,
+    /// The host should not be asked before this. An answer that came with it still counts.
+    pub pause: Option<Timestamp>,
+}
+
+#[derive(Default)]
+pub(super) struct Answer {
+    /// The parts by their names, also if others failed.
+    pub data: Map<String, Value>,
+    /// What GitHub says about the parts that failed, as a list.
+    pub errors: Value,
 }
 
 struct Finished {
@@ -338,6 +355,44 @@ impl GitHub {
         asked: &str,
         fragment: &str,
     ) -> Result<Result<Map<String, Value>, Failure>, Timestamp> {
+        let Heard { answer, pause } = self.poll(place, name, asked, fragment).await;
+        match pause {
+            Some(until) => Err(until),
+            None => Ok(answer.map(|answer| answer.data)),
+        }
+    }
+
+    /// Until when the regular looks leave the rest of what a host allows to the user.
+    pub fn paused_until(&self, host: &str) -> Option<Timestamp> {
+        let until = locked(&self.memory.pauses).get(host).copied()?;
+        (until > Timestamp::now()).then_some(until)
+    }
+
+    /// Asks one question of the regular looks.
+    pub(super) async fn poll(
+        &self,
+        place: &Place,
+        name: &str,
+        asked: &str,
+        fragment: &str,
+    ) -> Heard {
+        let host = place.host.as_deref().unwrap_or("github.com");
+        if let Some(until) = self.paused_until(host) {
+            return Heard {
+                answer: Err(Failure::Paused(until)),
+                pause: Some(until),
+            };
+        }
+        let heard = self.poll_now(place, name, asked, fragment).await;
+        if let Some(until) = heard.pause {
+            let mut pauses = locked(&self.memory.pauses);
+            let known = pauses.entry(host.to_owned()).or_insert(until);
+            *known = until.max(*known);
+        }
+        heard
+    }
+
+    async fn poll_now(&self, place: &Place, name: &str, asked: &str, fragment: &str) -> Heard {
         let send = async |fragment: &str| {
             let query = format!(
                 "query=query {name} {{\n  rateLimit {{ limit remaining resetAt }}{asked}\n}}\n{fragment}"
@@ -354,21 +409,29 @@ impl GitHub {
         {
             printed = send(&fragment.replace(QUEUE, "")).await;
         }
-        let data = |printed: &str| {
+        let read = |printed: &str| {
             let mut answer: Value = serde_json::from_str(printed).ok()?;
+            let errors = answer.get_mut("errors").map(Value::take);
             match answer.get_mut("data")?.take() {
-                Value::Object(data) => Some(data),
+                Value::Object(data) => Some(Answer {
+                    data,
+                    errors: errors.unwrap_or_default(),
+                }),
                 _ => None,
             }
         };
+        let only = |answer| Heard {
+            answer,
+            pause: None,
+        };
         let answer = match printed {
-            Ok(printed) => data(&printed).unwrap_or_default(),
+            Ok(printed) => read(&printed).unwrap_or_default(),
             Err(failure) if is_about_the_limit(&failure) => {
                 let limits = self.run(place, &["api", "rate_limit"]).await;
                 let limits = limits.ok().and_then(|it| serde_json::from_str(&it).ok());
-                return match limits.as_ref().and_then(reset) {
-                    Some(at) => Err(at + GRACE),
-                    None => Ok(Err(failure)),
+                return Heard {
+                    answer: Err(failure),
+                    pause: limits.as_ref().and_then(reset).map(|at| at + GRACE),
                 };
             }
             Err(Failure::Refused {
@@ -376,10 +439,10 @@ impl GitHub {
                 command,
                 said,
                 printed,
-            }) => match data(&printed) {
+            }) => match read(&printed) {
                 Some(answer) => answer,
                 None => {
-                    return Ok(Err(Failure::Refused {
+                    return only(Err(Failure::Refused {
                         tool,
                         command,
                         said,
@@ -387,20 +450,20 @@ impl GitHub {
                     }));
                 }
             },
-            Err(failure) => return Ok(Err(failure)),
+            Err(failure) => return only(Err(failure)),
         };
-        if let Some(Ok(limits)) = answer.get("rateLimit").map(Limits::deserialize) {
+        let limits = answer.data.get("rateLimit").map(Limits::deserialize);
+        let limits = limits.and_then(Result::ok).filter(|limits| {
             let budget = Budget {
                 limit: limits.limit,
                 remaining: limits.remaining,
             };
-            if budget.is_low()
-                && let Some(at) = limits.reset()
-            {
-                return Err(at + GRACE);
-            }
+            budget.is_low()
+        });
+        Heard {
+            pause: limits.and_then(|limits| Some(limits.reset()? + GRACE)),
+            answer: Ok(answer),
         }
-        Ok(Ok(answer))
     }
 }
 
@@ -436,7 +499,7 @@ fn requests(items: &[Item]) -> String {
     asked
 }
 
-fn repository(it: &Repository) -> String {
+pub(super) fn repository(it: &Repository) -> String {
     // Texts in GraphQL are written as in JSON.
     let (owner, name) = (json!(it.owner), json!(it.name));
     format!("repository(owner: {owner}, name: {name})")
@@ -458,7 +521,7 @@ fn make_room<T>(map: &mut HashMap<String, T>) {
     }
 }
 
-fn locked<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn locked<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every change is a single step, so the maps are whole after a panic.
     map.lock().unwrap_or_else(PoisonError::into_inner)
 }

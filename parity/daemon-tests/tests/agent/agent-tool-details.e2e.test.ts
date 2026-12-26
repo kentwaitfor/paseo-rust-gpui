@@ -8,6 +8,7 @@ import { type Fields, owner, Tools, url } from "../../support/agent-tools.ts";
 import { DaemonClient } from "../../support/daemon-client.ts";
 import type { TestDaemonOptions } from "../../support/daemon-program.ts";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
+import { changeDatabase, changeSavedAgent, readSavedAgent } from "../../support/saved-state.ts";
 
 const CHILD = { title: "Child", provider: "codex/gpt-5.4", initialPrompt: "Say hello" };
 
@@ -272,5 +273,107 @@ describe("the tools for agents", { timeout: 60_000 }, () => {
     const [notice] = await notices(context, sender.id, "agent_closed");
     const lost = `Agent ${agentId} (Target) was archived before your queued message (${id}) was delivered.`;
     expect(notice?.text).toContain(lost);
+  });
+
+  test("persisted archivedQueueIds prevents stale idle and Stop-held replay after failed SQLite clear across restart while preserving post-archive sends and paseo.db recreation", async () => {
+    const root = folder();
+    const options = { paseoHomeRoot: path.join(root, "home"), workDir: path.join(root, "work") };
+    let context = await start(options);
+    const home = context.daemon.paseoHome;
+    const named = (title: string) => agent(context, { title });
+    const [sender, idle] = [await named("Caller S"), await named("Idle Archived T")];
+    const [held, other] = [await named("Held Archived T"), await named("Other Active T")];
+    const queue = async (tools: Tools, agentId: string, prompt: string) => {
+      const sent = await tools.use("send_agent_prompt", { agentId, prompt, activeTurnBehavior: "queue" });
+      return sent.messageId as string;
+    };
+    const had = (text: string) => context.daemon.codex.prompts().some((prompt) => prompt.includes(text));
+    for (const { id } of [held, other]) {
+      await context.client.sendAgentMessage(id, "HOLD_CHILD");
+      await runs(context, id);
+    }
+    const failure = "block_archive_clear";
+    changeDatabase(
+      home,
+      `CREATE TRIGGER ${failure} BEFORE DELETE ON agent_message_queue_items
+       WHEN OLD.recipient_id IN ('${idle.id}', '${held.id}') BEGIN SELECT RAISE(ABORT, 'SQLITE_BUSY_TEST'); END`,
+    );
+
+    const staleIdle = await queue(sender.tools, idle.id, "STALE_PRE_IDLE");
+    await context.client.archiveAgent(idle.id);
+    const staleHeld = await queue(sender.tools, held.id, "STALE_PRE_HELD");
+    await context.client.cancelAgent(held.id);
+    await context.client.archiveAgent(held.id);
+    const closed = async () => (await notices(context, sender.id, "agent_closed")).length;
+    await expect.poll(closed, { timeout: 15_000 }).toBe(2);
+    const dropped = (id: string) => readSavedAgent(home, id)?.archivedQueueIds;
+    expect([dropped(idle.id), dropped(held.id)]).toEqual([[staleIdle], [staleHeld]]);
+
+    const unrelated = await queue(sender.tools, other.id, "UNRELATED_ACTIVE_MSG");
+    await context.client.cancelAgent(other.id);
+    await queue(sender.tools, idle.id, "INTENTIONAL_POST_ARCHIVE");
+    await cleanups.pop()!();
+    changeDatabase(home, `DROP TRIGGER ${failure}`);
+
+    context = await start(options);
+    await expect.poll(() => had("INTENTIONAL_POST_ARCHIVE"), { timeout: 10_000 }).toBe(true);
+    expect([had("STALE_PRE_IDLE"), had("STALE_PRE_HELD")]).toEqual([false, false]);
+    expect([dropped(idle.id), dropped(held.id)]).toEqual([undefined, undefined]);
+    await context.client.sendAgentMessage(held.id, "FRESH_REOPEN_AFTER_FAULT");
+    await expect.poll(() => had("FRESH_REOPEN_AFTER_FAULT"), { timeout: 10_000 }).toBe(true);
+    await context.client.waitForFinish(held.id, 10_000);
+    expect(had("STALE_PRE_HELD")).toBe(false);
+    expect(await context.client.listAgentQueue(other.id)).toMatchObject({ held: true, items: [{ id: unrelated }] });
+    expect(await closed()).toBe(2);
+    await cleanups.pop()!();
+
+    // The numbers of messages begin again in a new database, so an old note must not hit a new message.
+    for (const end of ["", "-wal", "-shm"]) rmSync(path.join(home, `paseo.db${end}`), { force: true });
+    changeSavedAgent(home, held.id, { archivedQueueIds: [staleHeld] });
+    context = await start(options);
+    await context.client.sendAgentMessage(held.id, "HOLD_CHILD again");
+    await runs(context, held.id);
+    await queue(await owner(context.daemon, sender.id), held.id, "FRESH_AFTER_DB_RECREATE");
+    await cleanups.pop()!();
+    context = await start(options);
+    await expect.poll(() => had("FRESH_AFTER_DB_RECREATE"), { timeout: 10_000 }).toBe(true);
+    expect(had("STALE_PRE_HELD")).toBe(false);
+  });
+
+  // Not from Paseo. Paseo tests this without a daemon.
+  test("messages for agents that are gone are dropped at the start, and their senders hear of it", async () => {
+    const root = folder();
+    const options = { paseoHomeRoot: path.join(root, "home"), workDir: path.join(root, "work") };
+    let context = await start(options);
+    const home = context.daemon.paseoHome;
+    const [sender, away] = [await agent(context, { title: "Caller S" }), await agent(context, { title: "Away" })];
+    await context.client.archiveAgent(away.id);
+    await cleanups.pop()!();
+    const deleted = "7b1b7b0c-3c64-4e0e-9d5a-0a4ad2b7a111";
+    const source = JSON.stringify({ kind: "agent-message", agentId: sender.id, title: "Caller S" });
+    for (const [id, bringsBack] of [[deleted, 1], [away.id, 0]] as const) {
+      changeDatabase(home, "INSERT OR REPLACE INTO agent_message_queue_recipients VALUES (?, 9)", id);
+      changeDatabase(
+        home,
+        `INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, text_json, attachments_json,
+         unarchive, clear_pending_permissions, held, state, source_json)
+         VALUES (?, '"left"', 8, '2026-12-01T10:00:00.000Z', '"LEFT_BEHIND"', '[]', ?, 0, 0, 'queued', ?)`,
+        id,
+        bringsBack,
+        source,
+      );
+    }
+
+    context = await start(options);
+    const heard = async () => {
+      const texts = (await notices(context, sender.id, "agent_closed")).map(({ text }) => String(text));
+      return texts.map((text) => text.split("\n\n")[0]).sort();
+    };
+    const expected = [
+      `Agent ${deleted} was deleted before your queued message (left) was delivered.`,
+      `Agent ${away.id} (Away) was archived before your queued message (left) was delivered.`,
+    ];
+    await expect.poll(heard, { timeout: 15_000 }).toEqual(expected.sort());
+    expect(context.daemon.codex.prompts().some((prompt) => prompt.includes("LEFT_BEHIND"))).toBe(false);
   });
 });

@@ -21,9 +21,10 @@ pub use offer::{NotAnOffer, Offer, is_pairing_link};
 pub use pairing::{NoLink, Pairing};
 pub use refusal::{Refusal, describe_failure};
 pub use registry::{
-    Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
+    Connection, Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, SocketPath,
+    UNREADABLE_REGISTRY,
 };
-pub use route::{Route, address, latency};
+pub use route::{Route, latency, place};
 
 /// A password for a daemon.
 #[derive(Clone, PartialEq, Eq)]

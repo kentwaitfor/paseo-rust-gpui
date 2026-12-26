@@ -167,6 +167,15 @@ struct Topic {
     more: bool,
 }
 
+fn gone(departure: &Departure) -> Gone<'_> {
+    Gone {
+        agent: &departure.agent,
+        title: departure.title.as_deref(),
+        end: departure.end,
+        by: departure.by.as_deref(),
+    }
+}
+
 impl Seen {
     pub fn new(agent: Agent, answer: Option<String>, waiting: Vec<Option<Sender>>) -> Self {
         Self {
@@ -271,26 +280,31 @@ impl Desk {
             Update::Leaves(agent) => self.follows.leaves(agent),
             Update::Stays(agent) => self.follows.stays(&self.sights, agent),
             Update::Left(departure) => self.leave(departure),
+            Update::Missed(departure) => self.tell_writers(departure),
             _ => {}
         }
     }
 
-    fn leave(&mut self, departure: &Departure) {
-        let gone = Gone {
-            agent: &departure.agent,
-            title: departure.title.as_deref(),
-            end: departure.end,
-            by: departure.by.as_deref(),
-        };
-        let mut writers = vec![];
+    fn tell_writers(&mut self, departure: &Departure) {
         for (message, sender) in &departure.missed {
             if let Some(sender) = sender {
+                let gone = gone(departure);
                 self.follows.missed(&self.sights, gone, message, sender);
             }
-            if let Some(Sender::Agent(from)) = sender {
-                writers.push(&*from.agent);
-            }
         }
+    }
+
+    fn leave(&mut self, departure: &Departure) {
+        self.tell_writers(departure);
+        let gone = gone(departure);
+        let writers = departure
+            .missed
+            .iter()
+            .filter_map(|(_, sender)| match sender {
+                Some(Sender::Agent(from)) => Some(&*from.agent),
+                _ => None,
+            });
+        let writers: Vec<_> = writers.collect();
         let worked = departure.worked;
         self.follows.gone(&self.sights, gone, worked, &writers);
         // The desk only knows what the agent follows on this computer.
@@ -480,7 +494,7 @@ mod tests {
     use std::sync::Mutex;
 
     use futures_util::FutureExt;
-    use paseo_core::agents::{Plan, Session, Work};
+    use paseo_core::agents::{Plan, Session, Watch, Work};
     use paseo_core::timeline::ToolCall;
     use serde_json::json;
 
@@ -694,6 +708,25 @@ mod tests {
         let letters = scene.letters().await;
         assert_eq!(letters.len(), 1, "{letters:?}");
         assert!(letters[0].1.text.contains("1 done"));
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_not_done_while_it_follows_a_pull_request() {
+        let (a, mut b) = (agent("a"), agent("b"));
+        let scene = Scene::new(&[&a, &b]).await;
+        scene.follow("a", "b").await;
+        let watch = Watch {
+            url: "https://github.com/a/b/pull/1".into(),
+            description: "a/b #1".into(),
+            since: "then".into(),
+            token: "secret".into(),
+        };
+        assert!(b.has_errands(vec![watch.into()]));
+        scene.turn(&mut b, "1", asked());
+        assert_eq!(scene.letters().await, []);
+        assert!(b.has_errands(vec![]));
+        scene.updates.publish(Update::Agent(Box::new(b)));
+        assert_eq!(scene.letters().await.len(), 1);
     }
 
     #[tokio::test]

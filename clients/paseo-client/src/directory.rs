@@ -26,15 +26,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use paseo_protocol::{
-    AgentSnapshotPayload, AgentUpdateMessagePayload, FetchAgentsRequestMessage,
-    FetchAgentsRequestMessagePage, FetchAgentsRequestMessageScope,
-    FetchAgentsRequestMessageSortItem, FetchAgentsRequestMessageSortItemDirection,
-    FetchAgentsRequestMessageSortItemKey, FetchAgentsRequestMessageSubscribe,
-    FetchAgentsRequestMessageSync, FetchWorkspacesRequestMessage,
-    FetchWorkspacesRequestMessagePage, FetchWorkspacesRequestMessageSortItem,
-    FetchWorkspacesRequestMessageSortItemDirection, FetchWorkspacesRequestMessageSortItemKey,
-    FetchWorkspacesRequestMessageSubscribe, ProjectListRequestMessage, SessionEventSubscription,
-    SessionEventsSetSubscriptionRequest, SessionOutboundMessage, WorkspaceProjectDescriptorPayload,
+    AgentSnapshotPayload, AgentUpdateMessagePayload, CreationSnapshotWorkspace,
+    CreationSnapshotWorkspaceStatus, FetchAgentsRequestMessage, FetchAgentsRequestMessagePage,
+    FetchAgentsRequestMessageScope, FetchAgentsRequestMessageSortItem,
+    FetchAgentsRequestMessageSortItemDirection, FetchAgentsRequestMessageSortItemKey,
+    FetchAgentsRequestMessageSubscribe, FetchAgentsRequestMessageSync,
+    FetchWorkspacesRequestMessage, FetchWorkspacesRequestMessagePage,
+    FetchWorkspacesRequestMessageSortItem, FetchWorkspacesRequestMessageSortItemDirection,
+    FetchWorkspacesRequestMessageSortItemKey, FetchWorkspacesRequestMessageSubscribe,
+    ProjectListRequestMessage, SessionEventSubscription, SessionEventsSetSubscriptionRequest,
+    SessionOutboundMessage, WorkspaceProjectDescriptorPayload,
 };
 
 use serde::{Deserialize, Serialize};
@@ -532,6 +533,16 @@ impl Directory {
     pub fn accept_project(&mut self, said: WorkspaceProjectDescriptorPayload) {
         self.has_changed = true;
         self.shown.workspaces.put_project(said);
+    }
+
+    /// Takes a workspace that the daemon just made. `will_work` if an agent starts in it.
+    pub fn accept_workspace(&mut self, mut said: CreationSnapshotWorkspace, will_work: bool) {
+        self.has_changed = true;
+        if will_work {
+            said.status = CreationSnapshotWorkspaceStatus::Running;
+        }
+        self.shown.workspaces.put(said);
+        self.show();
     }
 
     /// Takes what is for the directory, and gives back everything else.

@@ -731,7 +731,7 @@ test("real WebSocket sessions enforce selective delivery, retained resets, downg
   expect(downgradedDelivery.type).toBe("agent_stream");
 }, 30_000);
 
-test("blocked setup remains readable on mixed-capability sockets sharing a session (phase 3)", async () => {
+test("blocked setup remains readable on mixed-capability sockets sharing a session", async () => {
   await daemon.close();
   const root = await mkdtemp(path.join(os.tmpdir(), "paseo-blocked-compat-"));
   onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));

@@ -92,6 +92,8 @@ pub struct Config {
     /// The proxies that may say how a browser reached them.
     pub proxies: Proxies,
     pub relay: RelaySettings,
+    /// Takes the place of the service that reaches phones, for tests.
+    pub push_service: Option<String>,
     /// Offers the test provider.
     pub development: bool,
     /// Paseo's desktop app started this daemon.
@@ -157,6 +159,7 @@ impl Config {
             git,
             proxies,
             relay,
+            push_service: variable("PASEO_PUSH_URL"),
             server_id: variable("PASEO_SERVER_ID"),
             password,
             desktop: variable("PASEO_DESKTOP_MANAGED").as_deref() == Some("1"),
