@@ -119,7 +119,10 @@ mod tests {
         assert_eq!(of("A -->|<i>a</i>| B(<I >b</i>)"), "A -->|<i>a</i>| B(«b»)");
         assert_eq!(of("A -- <i>a</i> --> B"), "A -- <i>a</i> --> B");
         assert_eq!(marked("A : <i>a</i>", Kind::State), "A : «a»");
-        assert_eq!(marked("A --> B : <i>a</i>", Kind::State), "A --> B : <i>a</i>");
+        assert_eq!(
+            marked("A --> B : <i>a</i>", Kind::State),
+            "A --> B : <i>a</i>"
+        );
         assert_eq!(marked("  <i>a</i>", Kind::Mindmap), "  «a»");
         assert_eq!(marked("A->>B: <i>a</i>", Kind::Other), "A->>B: <i>a</i>");
     }

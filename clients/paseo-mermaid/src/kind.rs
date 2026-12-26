@@ -13,7 +13,10 @@ pub(crate) enum Kind {
 
 impl Kind {
     pub fn of(source: &str) -> Self {
-        let mut lines = source.lines().map(str::trim).filter(|line| !line.is_empty());
+        let mut lines = source
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty());
         let mut first = lines.next();
         // Settings may come before it.
         if first == Some("---") {
