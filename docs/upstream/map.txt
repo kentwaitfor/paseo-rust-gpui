@@ -1633,6 +1633,7 @@ ours  browser/
 
 ### Comparison with Paseo
 ours  clients/compare/
+ours  crates/paseo-daemon/tests/
 ours  docs/scope/
 ours  docs/test-design.md
 ours  parity/

@@ -131,6 +131,19 @@ export const CHECKS_IN_ORDER = [
     ],
   },
   {
+    // Made-up actions on the original daemon and the port's, always the same ones.
+    name: "daemon-random",
+    caches: ["daemon", "npm"],
+    needs: "parity/daemon-tests/random/play.ts",
+    when: (file) => RUST.test(file) || /^parity\/(src|daemon-tests\/(random|stand-ins|support))\/|^parity\/(daemon-tests\/)?[^/]+\.(json|mjs)$/.test(file),
+    folder: "parity",
+    commands: () => [
+      ["npm", "ci", "--no-audit", "--no-fund"],
+      ["npm", "ci", "--no-audit", "--no-fund", "--prefix", "daemon-tests"],
+      ["cargo", "test", "--locked", "--manifest-path", "../Cargo.toml", "-p", "paseo-daemon", "--test", "random", "--", "--ignored"],
+    ],
+  },
+  {
     name: "client-format",
     needs: "clients/Cargo.toml",
     when: CLIENTS,

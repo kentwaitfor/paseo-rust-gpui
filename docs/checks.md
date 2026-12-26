@@ -38,6 +38,8 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   `crates/paseo-screen` runs both theirs and the daemon's. `client-lint` also builds them for the browser if Rust's `wasm32-unknown-unknown` target is
   installed. On GitHub's Linux machines it installs the libraries that GPUI needs, `libfontconfig-dev`,
   `libxkbcommon-dev` and `libxkbcommon-x11-dev`. `client-original` compares the clients with the original client and daemon.
+- `daemon-random` plays the same made-up actions on the original daemon and on ours, and compares what a client can read.
+  It always makes up the same 24 series. For a longer run by hand, see [the daemon tests](../parity/daemon-tests/README.md).
 - The program that runs Chromium, in `browser`, has a lock file and checks too. `browser-lint` needs none of Chromium's
   files. `browser-test` downloads up to 320 MB and starts Chromium, so it runs only at night and when `--only` names it.
   [browser/README.md](../browser/README.md) says what your machine needs for it.
