@@ -40,7 +40,7 @@ pub async fn answer(
             Reply::Nothing
         }
         Request::ArchiveAgentRequest(request) => {
-            let archived = keeping_requests::archive(daemon, *request).await;
+            let archived = keeping_requests::archive(daemon, *request, outbox).await;
             archived.map_or_else(|e| broken(text, &e).into(), Reply::from)
         }
         Request::DeleteAgentRequest(request) => {
@@ -61,7 +61,9 @@ pub async fn answer(
             keeping_requests::unarchive(daemon, *request).await.into()
         }
         Request::CloseItemsRequest(request) => {
-            keeping_requests::close_all(daemon, *request).await.into()
+            keeping_requests::close_all(daemon, *request, outbox)
+                .await
+                .into()
         }
         Request::UpdateAgentRequest(request) => {
             let updated = keeping_requests::update(daemon, *request, outbox).await;
@@ -70,9 +72,9 @@ pub async fn answer(
         Request::AgentMetadataUpdateRequest(request) => {
             keeping_requests::note(daemon, *request).await.into()
         }
-        Request::AgentDetachRequest(request) => {
-            keeping_requests::detach(daemon, *request).await.into()
-        }
+        Request::AgentDetachRequest(request) => keeping_requests::detach(daemon, *request, outbox)
+            .await
+            .into(),
         Request::SetAgentModeRequest(request) => {
             change_requests::mode(daemon, *request, outbox).await.into()
         }

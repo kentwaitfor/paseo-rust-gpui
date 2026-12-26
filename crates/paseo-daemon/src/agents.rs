@@ -260,6 +260,8 @@ struct Message {
     target: Option<Target>,
     /// What the client heard, for when it asks again.
     answer: Option<Queued>,
+    /// The conversation shows it only when the provider has it, under the provider's name.
+    is_named_by_provider: bool,
 }
 
 impl Mail for Message {
@@ -301,7 +303,9 @@ fn together(messages: &[Message]) -> (Prompt, Vec<Item>) {
         form(prompt, message.sender.clone(), &message.id)
     });
     let prompts: Vec<_> = marked.collect();
-    let rows = messages.iter().zip(&prompts).flat_map(|(message, prompt)| {
+    let rows = messages.iter().zip(&prompts);
+    let rows = rows.filter(|(message, _)| !message.is_named_by_provider);
+    let rows = rows.flat_map(|(message, prompt)| {
         let named = !alone || message.fingerprint.is_some();
         let id = named.then(|| message.id.clone());
         let item = Item::UserMessage {
@@ -313,7 +317,10 @@ fn together(messages: &[Message]) -> (Prompt, Vec<Item>) {
         shown(item, text_digest)
     });
     let rows = rows.collect();
-    let ids = messages.iter().map(|message| message.id.clone()).collect();
+    let named = messages
+        .iter()
+        .filter(|message| !message.is_named_by_provider);
+    let ids = named.map(|message| message.id.clone()).collect();
     let prompt = Prompt::joined(&prompts);
     (Prompt { ids, ..prompt }, rows)
 }
@@ -751,9 +758,27 @@ impl Agents {
             mode: mode.filter(|mode| !mode.is_empty()),
             target: None,
             answer: None,
+            is_named_by_provider: false,
         };
         let live = self.find(id).await?;
         in_time(&live, send(&live, message, when)).await
+    }
+
+    /// Starts a new agent on the words of a schedule. Nobody gave these an id.
+    pub async fn begin_schedule(&self, id: &str, content: Content) -> Result<(), AgentError> {
+        let message = Message {
+            id: Uuid::new_v4().to_string(),
+            fingerprint: None,
+            content: Arc::new(content),
+            sender: None,
+            mode: None,
+            target: None,
+            answer: None,
+            is_named_by_provider: true,
+        };
+        let live = self.find(id).await?;
+        let own = Arc::clone(&live);
+        in_time(&live, async move { own.begin(message).await }).await
     }
 
     /// Starts a new agent on the first message of the one that made it.
@@ -777,6 +802,7 @@ impl Agents {
             mode: None,
             target: None,
             answer: None,
+            is_named_by_provider: false,
         };
         let live = self.find(id).await?;
         let own = Arc::clone(&live);
@@ -803,6 +829,7 @@ impl Agents {
             mode: None,
             target: Some(target),
             answer: None,
+            is_named_by_provider: false,
         };
         in_time(&live, send(&live, message, when)).await
     }

@@ -137,6 +137,8 @@ pub struct State {
     moving: bool,
     /// The last turn began with news about an agent that this one follows.
     has_news: bool,
+    /// The conversation shows the message of this turn only under the provider's name for it.
+    shows_named: bool,
     /// The turn whose end the user hears of when the count of awaited agents is right again. The
     /// count only follows after the provider has the news, and a quick turn is over by then.
     unheard: Option<String>,
@@ -243,6 +245,7 @@ impl Live {
                 stopped: None,
                 moving: false,
                 has_news: false,
+                shows_named: false,
                 unheard: None,
                 subagents: Subagents::default(),
                 storage: Arc::clone(&storage),
@@ -933,6 +936,7 @@ impl Live {
                 mode: message.mode,
                 target: message.target,
                 answer: None,
+                is_named_by_provider: false,
             };
             known.answer = Some(state.queued(&known, message.haste, self.can_steer()));
             waiting.push((known, message.haste, message.held));
@@ -1555,6 +1559,7 @@ impl Live {
             }
             let is_news = |message: &Message| matches!(message.sender, Some(Sender::Notice(..)));
             state.has_news = messages.iter().any(is_news);
+            state.shows_named = messages.iter().any(|message| message.is_named_by_provider);
             state.unheard = None;
             state.starting = Some(Starting {
                 turn: turn.clone(),
@@ -1856,7 +1861,11 @@ impl Live {
                     text,
                 } => {
                     let mut state = self.state.lock().await;
-                    state.name_messages(&messages, &turn, &name, &text);
+                    if messages.is_empty() && std::mem::take(&mut state.shows_named) {
+                        state.show_message(name, text, turn);
+                    } else {
+                        state.name_messages(&messages, &turn, &name, &text);
+                    }
                 }
                 What::Began => {
                     let mut state = self.state.lock().await;
@@ -2392,6 +2401,19 @@ impl State {
             retirements: history.retirements(),
         };
         self.publish_news(turn, at, news);
+    }
+
+    /// Shows a message that only the provider has a name for.
+    fn show_message(&mut self, name: String, text: String, turn: String) {
+        let got = Item::UserMessage {
+            text,
+            message_id: Some(name),
+            client_message_id: None,
+            images: vec![],
+        };
+        for item in shown(got, text_digest) {
+            self.group(item, turn.clone());
+        }
     }
 
     /// Notes what the provider calls messages that it got as one, and what each of them says there.

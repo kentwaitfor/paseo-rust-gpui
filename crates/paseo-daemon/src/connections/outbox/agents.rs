@@ -72,7 +72,12 @@ impl Outbox {
         all.agents.push(wanted);
     }
 
-    pub(super) async fn agent(&self, agent: &Agent, daemon: &Daemon) -> Vec<DaemonFrame> {
+    pub(super) async fn agent(
+        &self,
+        agent: &Agent,
+        is_saved: bool,
+        daemon: &Daemon,
+    ) -> Vec<DaemonFrame> {
         let (counted, plain) = {
             let wanted = self.wanted();
             let mut agents = wanted.agents.iter();
@@ -88,17 +93,23 @@ impl Outbox {
             None => false,
         };
         let placed = daemon.workspaces.has(place).await;
-        let entry = agent_requests::entry(daemon, agent).await;
+        let mut entry = agent_requests::entry(daemon, agent).await;
         let workspace = match place {
             Some(id) => daemon.workspaces.find(id).await,
             None => None,
         };
         let workspace = workspace.as_ref();
         // The numbered list has the agent as it is now, which can be newer than this update.
-        let (numbered, seq) = match counted {
+        let (mut numbered, seq) = match counted {
             true => daemon.lists.agent(daemon, &agent.id).await,
             false => (None, 0),
         };
+        if !is_saved {
+            // As in Paseo, news says that no turn runs, and a saved agent leaves that out.
+            for entry in numbered.iter_mut().chain([&mut entry]) {
+                entry.agent.active_turn.get_or_insert(None);
+            }
+        }
         let mut messages = vec![];
         for one in &mut self.wanted().agents {
             let seen = one.reach.has(agent.visibility, hidden);

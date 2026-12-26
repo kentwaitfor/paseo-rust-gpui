@@ -176,6 +176,7 @@ impl Agents {
             mode: None,
             target: None,
             answer: None,
+            is_named_by_provider: false,
         };
         live.tell(message).await
     }

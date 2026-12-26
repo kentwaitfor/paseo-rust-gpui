@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use futures_util::StreamExt;
+use paseo_core::agents::Status;
 use paseo_protocol::{
     AgentArchivedMessage, AgentArchivedMessagePayload, AgentDeletedMessage,
     AgentDeletedMessagePayload, AgentDetachRequestMessage, AgentDetachResponseMessage,
@@ -29,8 +30,9 @@ const AT_ONCE: usize = 5;
 pub async fn archive(
     daemon: &Daemon,
     request: ArchiveAgentRequestMessage,
+    outbox: &Outbox,
 ) -> Result<Answer, AgentError> {
-    let archived_at = close(daemon, &request.agent_id).await?;
+    let archived_at = close(daemon, &request.agent_id, outbox).await?;
     Ok(Answer::AgentArchived(Box::new(AgentArchivedMessage {
         r#type: Default::default(),
         payload: AgentArchivedMessagePayload {
@@ -41,10 +43,10 @@ pub async fn archive(
     })))
 }
 
-/// Archives an agent, and then says to clients once more how it is, as Paseo does.
-async fn close(daemon: &Daemon, id: &str) -> Result<String, AgentError> {
+/// Archives an agent, and then tells the client once more how it is, as Paseo does.
+async fn close(daemon: &Daemon, id: &str, outbox: &Outbox) -> Result<String, AgentError> {
     let at = daemon.agents.archive(id).await?;
-    daemon.agents.announce(id).await?;
+    outbox.as_saved(daemon.agents.get(id).await?.into());
     Ok(at)
 }
 
@@ -76,10 +78,14 @@ pub async fn delete(
 }
 
 /// Archives several agents. One that cannot be archived does not stop the others.
-pub async fn close_all(daemon: &Daemon, request: CloseItemsRequestMessage) -> Answer {
+pub async fn close_all(
+    daemon: &Daemon,
+    request: CloseItemsRequestMessage,
+    outbox: &Outbox,
+) -> Answer {
     let ids = request.agent_ids.unwrap_or_default();
     let closing = ids.into_iter().map(|id| async move {
-        let closed = close(daemon, &id).await;
+        let closed = close(daemon, &id, outbox).await;
         (id, closed)
     });
     let closed: Vec<_> = futures_util::stream::iter(closing)
@@ -165,8 +171,18 @@ pub async fn note(daemon: &Daemon, request: AgentMetadataUpdateRequest) -> Answe
     }))
 }
 
-pub async fn detach(daemon: &Daemon, request: AgentDetachRequestMessage) -> Answer {
+pub async fn detach(
+    daemon: &Daemon,
+    request: AgentDetachRequestMessage,
+    outbox: &Outbox,
+) -> Answer {
     let made = daemon.agents.detach(&request.agent_id).await;
+    if made.is_ok()
+        && let Ok(agent) = daemon.agents.get(&request.agent_id).await
+        && agent.status() == Status::Closed
+    {
+        outbox.as_saved(agent.into());
+    }
     let error = made.err().map(|error| error.to_string());
     Answer::AgentDetachResponse(Box::new(AgentDetachResponseMessage {
         r#type: Default::default(),

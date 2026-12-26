@@ -13,6 +13,7 @@ use paseo_core::program_updates::{self, Check, Piece};
 use paseo_core::timeline::{Cut, Item, Metric};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -36,7 +37,8 @@ pub enum What {
     /// There is more to save about the conversation that is open already.
     Remembered(Saved),
     Item(Item),
-    /// The provider has these messages, all together under this name and with this text.
+    /// The provider has these messages, all together under this name and with this text. There are none if nobody gave
+    /// the prompt an id.
     Named {
         messages: Vec<String>,
         name: String,
@@ -439,7 +441,7 @@ pub trait Provider: Send + Sync {
 }
 
 /// The names of the messages in a prompt for a provider that has none of its own: they keep those
-/// that the app gave them.
+/// that the app gave them. One without a name gets a new one.
 pub fn own_names(prompt: &Prompt) -> Vec<What> {
     let texts = prompt.blocks.iter().filter_map(|block| match block {
         Block::Typed(text) => Some(&**text),
@@ -455,6 +457,13 @@ pub fn own_names(prompt: &Prompt) -> Vec<What> {
         name: id.clone(),
         text: text.clone(),
     };
+    if prompt.ids.is_empty() {
+        return vec![What::Named {
+            messages: vec![],
+            name: Uuid::new_v4().to_string(),
+            text,
+        }];
+    }
     prompt.ids.iter().map(named).collect()
 }
 

@@ -21,6 +21,7 @@ use super::server_info::session;
 use super::sessions::Session;
 use super::written::Written;
 use super::{Daemon, projectless, wire};
+use crate::agents::Snapshot;
 use crate::updates::{Update, Updates};
 use crate::workspaces::Directory;
 
@@ -289,6 +290,12 @@ impl Outbox {
         self.queue.closed().await;
     }
 
+    /// Tells only this client how an agent is, after what it hears already.
+    pub fn as_saved(&self, agent: Snapshot) {
+        let update = Update::AsSaved(agent);
+        let _ = self.queue.send(Outgoing::Update(Arc::new(update)));
+    }
+
     pub async fn list(&self, list: List, text: String) {
         let _ = self.queue.send(Outgoing::List(Box::new(list), text));
     }
@@ -401,8 +408,9 @@ impl Outbox {
 
     async fn usual(&self, update: &Update, daemon: &Daemon) -> Vec<DaemonFrame> {
         match update {
-            Update::Agent(agent) => {
-                let mut messages = self.agent(agent, daemon).await;
+            Update::Agent(agent) | Update::AsSaved(agent) => {
+                let is_saved = matches!(update, Update::AsSaved(_));
+                let mut messages = self.agent(agent, is_saved, daemon).await;
                 // A workspace shows what its agents do.
                 if let Some(workspace) = &agent.workspace_id {
                     messages.extend(self.workspace(workspace, daemon).await);

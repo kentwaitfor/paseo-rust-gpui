@@ -279,8 +279,7 @@ async fn work(daemon: &Daemon, id: &str, prompt: String) -> Result<Option<String
     let content = agents.read_words(Words::from(&*prompt)).await;
     let content = content.map_err(|error| error.to_string())?;
     let turn = FirstTurn::of(id, &daemon.updates);
-    let message = Uuid::new_v4().to_string();
-    let begun = agents.begin(id, content, None, &message).await;
+    let begun = agents.begin_schedule(id, content).await;
     begun.map_err(|error| error.to_string())?;
     let outcome = turn.end().await;
     if let Outcome::Failed {

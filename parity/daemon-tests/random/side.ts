@@ -43,14 +43,17 @@ const SETTINGS: Parameters<DaemonClient["patchDaemonConfig"]>[0][] = [
   { resumeOnStartup: true },
   { metadataGeneration: { providers: [PROVIDER] } },
 ];
-/** What the port says is off, because it does not have it. */
-const UNLIKE = new Set(["tools", "browserTools", "usage", "features", "envOverrides", "autoArchiveAfterMerge"]);
+type Settings = Awaited<ReturnType<DaemonClient["getDaemonConfig"]>>["config"];
+/** What the port says is off, because it comes in the last phase: tools for a browser, usage, and speech. */
+const UNLIKE = new Set(["browserTools", "usage", "features", "envOverrides"]);
 const without = (value: object, names: string[]) => Object.fromEntries(Object.entries(value).filter(([name]) => !names.includes(name)));
-const withoutIds = (item: object) => without(item, ["messageId", "clientMessageId"]);
 /** Paseo tells a client only about changes in Git where it looked a while ago. The port tells all clients (issue 830). */
 const OF_GIT = ["diffStat", "gitRuntime", "githubRuntime", "name", "branch", "project"];
 const withoutChanges = (workspace: object) => without(workspace, OF_GIT);
-const comparable = (settings: object) => Object.fromEntries(Object.entries(settings).filter(([name]) => !UNLIKE.has(name)));
+const comparable = ({ tools, ...settings }: Settings) => {
+  const { browser: _, ...groups } = tools?.groups ?? {};
+  return { ...without(settings, [...UNLIKE]), tools: { ...tools, groups } };
+};
 /** What a project can say in its `paseo.json`. */
 const PROJECT_SETTINGS = [
   { worktree: { setup: ["echo ready > made-by-setup.txt"] } },
@@ -92,8 +95,6 @@ export class Side {
   readonly #agents: string[] = [];
   readonly #terminals: string[] = [];
   readonly #schedules: string[] = [];
-  /** Agents that a schedule made. */
-  readonly #ofSchedules = new Set<string>();
   /** Agents that got the prompt whose turn does not end by itself. */
   readonly #slow = new Set<string>();
 
@@ -209,8 +210,7 @@ export class Side {
       case "openProject": {
         const reply = await client.openProject(path.join(this.#root, "work", action.folder as string));
         this.#keep(reply.workspace);
-        // Paseo still knows what Git said about a folder without a workspace. A message with it follows in any case.
-        return reply.workspace ? { ...reply, workspace: without(reply.workspace, ["diffStat"]) } : reply;
+        return reply;
       }
       case "addProject": {
         const reply = await client.addProject(path.join(this.#root, "work", action.folder as string));
@@ -393,7 +393,6 @@ export class Side {
           return await client.promoteAgentQueueItem(agent, messageId, "interrupt");
         }
         case "rewind": {
-          if (this.#ofSchedules.has(agent)) return NOTHING;
           const { entries } = await client.fetchAgentTimeline(agent, { direction: "tail", limit: 0 });
           const messages = entries.flatMap(({ item }) => (item.type === "user_message" && item.messageId ? [item.messageId] : []));
           const message = pick(messages, "number");
@@ -493,10 +492,7 @@ export class Side {
     for (const id of this.#schedules) {
       const schedule = (await client.scheduleInspect({ id }).catch(() => null))?.schedule;
       for (const { agentId, status } of schedule?.runs ?? []) {
-        if (agentId && !this.#agents.includes(agentId)) {
-          this.#agents.push(agentId);
-          this.#ofSchedules.add(agentId);
-        }
+        if (agentId && !this.#agents.includes(agentId)) this.#agents.push(agentId);
         if (status === "running") return false;
       }
     }
@@ -523,14 +519,11 @@ export class Side {
     return this.#masks.hide({
       agents: await each(this.#agents, async (id) => (await client.fetchAgent(id)) ?? null),
       timelines: await each(this.#agents, async (id) => {
-        const { entries, ...page } = await client.fetchAgentTimeline(id, { direction: "tail", limit: 0 });
-        // Paseo takes the message's id from the provider there, and the port makes one.
-        const isNamed = !this.#ofSchedules.has(id);
-        return { ...page, entries: isNamed ? entries : entries.map((entry) => ({ ...entry, item: withoutIds(entry.item) })) };
+        return await client.fetchAgentTimeline(id, { direction: "tail", limit: 0 });
       }),
       queues: await each(this.#agents, (id) => client.listAgentQueue(id)),
       listed: await tried(async () => this.#inOrder(await client.fetchAgents({ page: { limit: 200 } }))),
-      history: await tried(async () => (await client.fetchAgentHistory({ page: { limit: 200 } })).entries.map(({ agent }) => agent.id)),
+      history: await tried(async () => this.#lately((await client.fetchAgentHistory({ page: { limit: 200 } })).entries)),
       projects: await tried(async () => (await client.listProjects()).projects),
       workspaces: await tried(async () => {
         const { entries, emptyProjects } = await client.fetchWorkspaces({ page: { limit: 200 } });
@@ -542,8 +535,7 @@ export class Side {
         workspaces: await tried(async () => (await older.fetchWorkspaces({ page: { limit: 200 } })).entries),
       },
       heard: this.#heard.map(({ agents, workspaces, attention }) => ({
-        // No turn is `null` or left out, depending on where the agent comes from.
-        agents: this.#agents.map((id) => (id in agents ? { activeTurn: null, ...agents[id] } : null)),
+        agents: this.#agents.map((id) => agents[id] ?? null),
         attention: this.#agents.map((id) => attention[id] ?? null),
         workspaces: this.#workspaces.map(({ id }) => (id in workspaces ? withoutChanges(workspaces[id]!) : null)),
       })),
@@ -564,6 +556,18 @@ export class Side {
       }),
       worktrees: await each(folders, (cwd) => client.listCheckoutWorktrees(cwd)),
     });
+  }
+
+  /** The last changed first. Agents of one workspace are archived at once, so which of them is first is chance. */
+  #lately(entries: { agent: { id: string; updatedAt: string } }[]): string[] {
+    const place = (id: string) => this.#agents.indexOf(id);
+    const groups: { id: string; updatedAt: string }[][] = [];
+    for (const { agent } of entries) {
+      const last = groups.at(-1);
+      if (last && Date.parse(last.at(-1)!.updatedAt) - Date.parse(agent.updatedAt) < 50) last.push(agent);
+      else groups.push([agent]);
+    }
+    return groups.flatMap((group) => group.map(({ id }) => id).sort((a, b) => place(a) - place(b)));
   }
 
   /** The two daemons give their agents other ids, so these come in the order in which they were made. */

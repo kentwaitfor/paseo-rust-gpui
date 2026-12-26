@@ -93,6 +93,7 @@ impl Agents {
                 mode: None,
                 target: None,
                 answer: None,
+                is_named_by_provider: false,
             };
             let live = Arc::clone(live);
             tokio::spawn(async move {
