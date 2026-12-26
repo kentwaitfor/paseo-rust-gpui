@@ -187,7 +187,15 @@ impl Folders {
                 let Ok(entry) = entry else { continue };
                 let path = entry.path();
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    if self.shared.ignores(&path) {
+                        continue;
+                    }
                     left.push(path);
+                    // Too many are not watched one by one before that is known. Later, some of these
+                    // are watched already.
+                    if first && self.watched.len() + left.len() > self.limit {
+                        return Err(self.too_many());
+                    }
                 } else if !first && (self.is_missed(&path) || is_new) {
                     self.shared.add(&path, ChangeKind::Created);
                 }
@@ -286,5 +294,37 @@ impl Follower for Folders {
         }
         self.look_for_missed();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::super::Precision;
+    use super::super::together::Together;
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    /// How many folders are watched after the first look, and whether that was a success.
+    fn first_look(base: &TestFolder, ignored: &[&str], limit: usize) -> (usize, bool) {
+        let shared = Arc::new(Shared::new(&base.0, Precision::Changes));
+        shared.ignore(ignored.iter().map(|name| base.0.join(name)));
+        let member = Together::new().unwrap().join(mpsc::channel().0);
+        let mut folders = Folders::new(shared, member, limit);
+        let is_done = folders.look(true).is_ok();
+        (folders.watched.len(), is_done)
+    }
+
+    #[test]
+    fn too_many_folders_are_not_watched_first() {
+        let base = TestFolder::new();
+        for name in ["a", "b", "c", "d"] {
+            fs::create_dir(base.0.join(name)).unwrap();
+        }
+        assert_eq!(first_look(&base, &[], 5), (5, true));
+        // Only the folder that they are in.
+        assert_eq!(first_look(&base, &[], 4), (1, false));
+        assert_eq!(first_look(&base, &["a", "b"], 3), (3, true));
     }
 }
