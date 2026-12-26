@@ -20,16 +20,18 @@ pub enum For<'a> {
     New(&'a str),
     /// The first agent of a new workspace. As in Paseo, all daemons share it.
     Workspace,
+    /// The same for one that goes on from another chat, which has a name as in [`For::New`].
+    Fork(&'a str),
 }
 
 impl For<'_> {
     /// Tells it from all others.
     const WORKSPACE: &str = "new-workspace";
 
-    /// Its ID, which is the same for all new workspaces.
+    /// Its ID, which is the same for all new workspaces that are no forks.
     pub const fn id(&self) -> &str {
         match self {
-            Self::Agent(id) | Self::New(id) => id,
+            Self::Agent(id) | Self::New(id) | Self::Fork(id) => id,
             Self::Workspace => Self::WORKSPACE,
         }
     }
@@ -55,6 +57,7 @@ fn key(host: &str, whom: For<'_>) -> String {
         For::Agent(agent) => format!("agent:{host}:{agent}"),
         For::New(draft) => format!("draft:{host}:{draft}"),
         For::Workspace => For::WORKSPACE.into(),
+        For::Fork(draft) => format!("{}:draft:{draft}", For::WORKSPACE),
     }
 }
 
@@ -178,6 +181,10 @@ mod tests {
         drafts.edit("host", For::Workspace, "hello", &[], Duration::ZERO);
         assert_eq!(drafts.of("other", For::Workspace).0, "hello");
         assert_eq!(drafts.of("host", For::New("new-workspace")).0, "");
+        assert_eq!(drafts.of("host", For::Fork("a")).0, "");
+        drafts.edit("host", For::Fork("a"), "on", &[], Duration::ZERO);
+        assert_eq!(drafts.of("other", For::Fork("a")).0, "on");
+        assert_eq!(drafts.of("other", For::Workspace).0, "hello");
     }
 
     #[test]
