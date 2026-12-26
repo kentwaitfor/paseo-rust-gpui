@@ -538,8 +538,16 @@ impl RenderOnce for Control {
             let (own, asked) = (focus.clone(), focus.downgrade());
             let cursor = cursor.unwrap_or(CursorStyle::PointingHand);
             let button = button.track_focus(focus).cursor(cursor).children(ring);
+            // Of controls in one another, the innermost gets it, as in a browser. It hears of the press first.
+            let button = button.capture_any_mouse_down(|_, _, cx| {
+                if cx.has_global::<Asked>() {
+                    cx.remove_global::<Asked>();
+                }
+            });
             let button = button.on_mouse_down(MouseButton::Right, move |event, _, cx| {
-                cx.set_global(Asked(asked.clone(), event.position));
+                if !cx.has_global::<Asked>() {
+                    cx.set_global(Asked(asked.clone(), event.position));
+                }
             });
             // A press gives it the focus at once, but `on_focus` comes only when the window draws.
             button.on_mouse_down(MouseButton::Left, move |_, window, cx| {

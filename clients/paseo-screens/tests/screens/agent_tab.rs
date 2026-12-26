@@ -83,3 +83,21 @@ fn an_agent_gets_another_name() {
     assert_eq!(app.asked.take(), ["rename a Plan"]);
     assert!(!app.is_there(&dialog));
 }
+
+/// As in a browser, where the button that was pressed has the keyboard.
+#[test]
+fn a_menu_that_came_from_the_cross_leads_back_to_it() {
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&agent_tab("a"));
+    let cross = list::close_tab(&Subject::Agent("a".into()));
+    app.driver.right_click(&cross);
+    app.driver.wait(Duration::from_millis(200));
+    app.driver.press("escape");
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.driver.has_focus(&cross));
+    app.driver.right_click(&agent_tab("a"));
+    app.driver.wait(Duration::from_millis(200));
+    app.driver.press("escape");
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.driver.has_focus(&agent_tab("a")));
+}
