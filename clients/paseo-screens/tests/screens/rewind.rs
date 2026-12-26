@@ -1,6 +1,7 @@
 //! Going back to an earlier message.
 
 use std::sync::Arc;
+use std::task::Waker;
 use std::time::Duration;
 
 use paseo_chat_view::names as chat;
@@ -10,6 +11,8 @@ use paseo_composer_view::names as composer;
 use paseo_protocol::AgentAttachment;
 use paseo_ui::names::Name;
 use serde_json::json;
+
+use paseo_ui::shortcut::Keyboard;
 
 use super::{App, WIDE, agent, from, kept, row};
 
@@ -111,4 +114,29 @@ fn it_says_why_the_agent_could_not_go_back() {
     assert_eq!(app.said(), "It took too long");
     assert_eq!(app.written(), "");
     assert!(!app.is_there(&chat::REWIND_MENU));
+}
+
+#[test]
+fn nothing_is_sent_while_the_agent_goes_back() {
+    let mut app = open_rewindable();
+    app.driver.type_text("Newer");
+    let later = app.asked.rewinds_later.clone();
+    later.replace(Some(Waker::noop().clone()));
+    rewind(&mut app, &chat::REWIND_CONVERSATION);
+    app.asked.take();
+    app.driver.update(|window, cx| window.blur(cx));
+    app.driver.press(match Keyboard::NATIVE {
+        Keyboard::Mac => "cmd-l",
+        Keyboard::Other => "ctrl-l",
+    });
+    assert!(app.driver.has_focus(&composer::TEXT));
+    app.driver.press("enter");
+    assert!(app.asked.take().is_empty());
+    let waker = later.take().expect("it waits");
+    waker.wake();
+    app.driver.wait(FRAME);
+    // Only the new line of the key came in.
+    assert_eq!(app.written(), "Newer\n");
+    app.driver.click(&composer::SEND);
+    assert_eq!(app.asked.take(), ["send a: Newer"]);
 }

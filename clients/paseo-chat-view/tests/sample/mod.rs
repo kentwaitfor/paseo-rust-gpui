@@ -7,8 +7,9 @@ use std::time::Duration;
 use gpui::{App, AppContext, Entity};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
-use paseo_attachments_view::{Album, Fetched};
-use paseo_chat_view::{Feed, Forks};
+use paseo_attachments::There;
+use paseo_attachments_view::{Album, Answered, Fetched};
+use paseo_chat_view::{Feed, Forks, Shows};
 use paseo_client::chat::{
     Compaction, Content, Coverage, Image, Level, Notice, Picture, Position, Prompt, ProviderSwitch,
     Reply, Row, Switched, Task, TaskList, TaskNews, TaskStatus, Thought, Time, ToolCall,
@@ -16,6 +17,7 @@ use paseo_client::chat::{
 };
 use paseo_client::chats::{Activity, OpenChat};
 use paseo_client::directory::OpenTurn;
+use paseo_client::files::{AboutFile, FileKind, FileRead, Read};
 use paseo_protocol::AgentAttachment;
 use serde_json::{Value, from_value, json};
 
@@ -60,7 +62,18 @@ pub fn album(cx: &mut App) -> Entity<Album> {
         let found = address.starts_with("https://pictures.test/");
         Box::pin(async move { found.then(picture) })
     };
-    let daemon = move |_| -> Fetched { Box::pin(async move { Some(picture()) }) };
+    let daemon = move |file: There, _| -> Answered {
+        let about = AboutFile {
+            path: file.path,
+            kind: FileKind::Image,
+            mime: "image/svg+xml".into(),
+            size: PICTURE.len() as u64,
+            modified_at: String::new(),
+            revision: None,
+        };
+        let bytes = picture();
+        Box::pin(async move { Some(Read::File(FileRead { about, bytes })) })
+    };
     cx.new(|_| Album::new(Rc::new(daemon), Rc::new(web)))
 }
 
@@ -257,6 +270,7 @@ pub fn feed(rows: Vec<Row>) -> Feed {
         rewinds: Rc::default(),
         has_outline: false,
         forks: Forks::AfterRows,
+        shows: Shows::default(),
     }
 }
 

@@ -60,14 +60,18 @@ fn item(attachment: AgentAttachment) -> Item {
 
 impl Screens {
     pub(crate) fn rewind(
-        &self,
+        &mut self,
         agent: &str,
         message: &str,
         mode: AgentRewindMode,
         prompt: &Prompt,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
+        if !self.rewinding.insert(agent.to_owned()) {
+            return;
+        }
+        self.refresh_box(agent, window, cx);
         // With the files alone, the message stays in the chat.
         let back = (mode != AgentRewindMode::Files).then(|| prompt.clone());
         let daemon = self.daemon.clone();
@@ -85,6 +89,8 @@ impl Screens {
             let result = daemon.rewind(&agent, &message, mode).await;
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, window, cx| {
+                screens.rewinding.remove(&agent);
+                screens.refresh_box(&agent, window, cx);
                 if let Some(chat) = screens.chats.get(&agent).cloned() {
                     chat.update(cx, |chat, cx| chat.rewound(window, cx));
                 }

@@ -11,12 +11,12 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_attachments::There;
-use paseo_attachments_view::{Album, Fetched};
+use paseo_attachments_view::{Album, Answered};
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Colleague, Feed, Forks, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
 use paseo_client::directory::{Agent, Progress};
-use paseo_client::files::{Read, ReadFile};
+use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
 use paseo_protocol::{AgentSnapshotPayloadAttentionReason as Reason, CreationSnapshotWorkspace};
@@ -46,6 +46,7 @@ use crate::daemon::{Daemon, Told};
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
+use crate::reading::Reading;
 use crate::removing::Removals;
 use crate::sending::Sending;
 use crate::subagents::Subagents;
@@ -69,6 +70,7 @@ pub struct Screens {
     pub(crate) clock: Clock,
     pub(crate) shell: WeakEntity<Shell>,
     pub(crate) sending: Sending,
+    pub(crate) reading: Reading,
     pub(crate) told: Told,
     pub(crate) loaded: chats::Shown,
     activities: Activities,
@@ -101,6 +103,8 @@ pub struct Screens {
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
     pub(crate) closing: BTreeSet<Subject>,
+    /// The agents that go back to an earlier message now.
+    pub(crate) rewinding: BTreeSet<String>,
     /// The pictures in all of them.
     pub(crate) album: Entity<Album>,
     /// One of them, over everything.
@@ -135,7 +139,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 impl Screens {
@@ -163,15 +167,10 @@ impl Screens {
             let switcher = cx.new(SwitcherView::new);
             Self::hear_keys(window, cx);
             let files = daemon.clone();
-            let fetch = move |file: There| -> Fetched {
+            let ask = move |file: There, unless: Option<String>| -> Answered {
                 let wanted = ReadFile::named(&file.path, file.folder.as_deref());
-                let read = wanted.map(|wanted| files.read_file(wanted));
-                Box::pin(async move {
-                    match read?.await {
-                        Ok(Read::File(file)) => Some(file.bytes),
-                        _ => None,
-                    }
-                })
+                let read = wanted.map(|wanted| files.read_file(ReadFile { unless, ..wanted }));
+                Box::pin(async move { read?.await.ok() })
             };
             let load = move |address: String| web.load(&address);
             let subagents = Subagents::new(clock.clone(), cx);
@@ -188,6 +187,12 @@ impl Screens {
                         let is_covered = shell.read(cx).is_covered();
                         screens.cover_box(is_covered, cx);
                     }),
+                    cx.observe_global_in::<Reading>(window, |screens, window, cx| {
+                        screens.reading = Reading::of(cx);
+                        screens.show_chats(window, cx);
+                        screens.show_subagent(window, cx);
+                        cx.notify();
+                    }),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
                         if let Some(agent) = screens.shown_agent() {
@@ -200,6 +205,7 @@ impl Screens {
                 clock,
                 shell: weak,
                 sending: Sending::of(cx),
+                reading: Reading::of(cx),
                 told: Told::default(),
                 loaded: chats::Shown::default(),
                 activities: Activities::default(),
@@ -218,8 +224,9 @@ impl Screens {
                 terminals: BTreeMap::new(),
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
+                rewinding: BTreeSet::new(),
                 window: window.window_handle(),
-                album: cx.new(|_| Album::new(Rc::new(fetch), Rc::new(load))),
+                album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
                 boxes: Boxes::new(&*storage(cx)),
@@ -262,6 +269,9 @@ impl Screens {
 
     /// Takes over what a daemon tells now.
     pub fn follow(&mut self, told: Told, window: &mut Window, cx: &mut Context<Self>) {
+        if told.host.is_some() && told.host != self.told.host {
+            self.album.update(cx, |album, _| album.forget_files());
+        }
         self.told = if told.host.is_some() {
             told
         } else {
@@ -553,19 +563,23 @@ impl Screens {
             activity: Activity::of(agent, Some(&open)).in_chat(Some(&open)),
             waits_for_permission: !asked.is_empty(),
             approvals: asked.iter().filter_map(approval).collect(),
-            known: self.known(agent.map(|agent| agent.said.cwd.clone())),
+            known: self.known(
+                agent.map(|agent| agent.said.cwd.clone()),
+                self.names_of_commands(id),
+            ),
             has_outline: self.has_outline(),
             forks: if self.told.forks_by_row {
                 Forks::AfterRows
             } else {
                 Forks::AfterReplies
             },
+            shows: self.reading.shows,
             rewinds: agent.map_or_else(Rc::default, |agent| rewinds(&agent.said.capabilities)),
             open,
         }
     }
 
-    pub(crate) fn known(&self, folder: Option<String>) -> Arc<Known> {
+    pub(crate) fn known(&self, folder: Option<String>, commands: Vec<String>) -> Arc<Known> {
         let agents = self.told.directory.agents.iter().map(|agent| {
             let own = Colleague {
                 title: agent.said.title.clone(),
@@ -577,13 +591,14 @@ impl Screens {
         Arc::new(Known {
             providers: labels.cloned().unwrap_or_default(),
             folder,
+            commands,
             agents: agents.collect(),
         })
     }
 
     /// Paseo's phone app has none.
     pub(crate) fn has_outline(&self) -> bool {
-        self.told.lists_prompts && !cfg!(target_os = "ios")
+        self.reading.has_outline && self.told.lists_prompts && !cfg!(target_os = "ios")
     }
 
     /// Shows a picture of the chat that is to see as large as the window allows.
@@ -697,6 +712,11 @@ impl Screens {
                 self.enlarge(picture, window, cx);
             }
             ChatEvent::OpenPage(url) => cx.open_url(url),
+            ChatEvent::WriteCommand(command) => {
+                if let Some(own) = self.boxes.of(agent).cloned() {
+                    own.update(cx, |own, cx| own.write_command(command, window, cx));
+                }
+            }
             ChatEvent::OpenAgent(sender) => self.open_sender(sender, window, cx),
             ChatEvent::Rewind {
                 message,

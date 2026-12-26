@@ -1,6 +1,6 @@
 //! What a person has opened in a chat.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Something that opens and closes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub(crate) enum Fold {
         id: String,
         /// It has a row of its own.
         is_alone: bool,
+        /// It is open until the user closes it.
+        starts_open: bool,
     },
     /// Anything else that has a row, such as a task list.
     Row(String),
@@ -24,7 +26,8 @@ pub(crate) struct Opened {
     /// Turns that ended while one of their calls was open. They don't fold.
     pub(crate) kept: HashSet<String>,
     groups: HashSet<String>,
-    calls: HashSet<String>,
+    /// The ones that the user opened or closed.
+    calls: HashMap<String, bool>,
     rows: HashSet<String>,
 }
 
@@ -41,7 +44,9 @@ impl Opened {
         match fold {
             Fold::Turn(id) => self.turns.contains(id),
             Fold::Group(id) => self.groups.contains(id),
-            Fold::Call { id, .. } => self.calls.contains(id),
+            Fold::Call {
+                id, starts_open, ..
+            } => self.calls.get(id).copied().unwrap_or(*starts_open),
             Fold::Row(id) => self.rows.contains(id),
         }
     }
@@ -51,12 +56,12 @@ impl Opened {
         match fold {
             Fold::Turn(id) => set(&mut self.turns, id, opens),
             Fold::Group(id) => set(&mut self.groups, id, opens),
-            Fold::Call { id, is_alone } => {
+            Fold::Call { id, is_alone, .. } => {
                 // When a second call comes, the group that they become stays open.
                 if is_alone {
                     set(&mut self.groups, id.clone(), opens);
                 }
-                set(&mut self.calls, id, opens);
+                self.calls.insert(id, opens);
             }
             Fold::Row(id) => set(&mut self.rows, id, opens),
         }
@@ -71,12 +76,12 @@ impl Opened {
     }
 
     pub(crate) fn has_call(&self, id: &str) -> bool {
-        self.calls.contains(id)
+        self.calls.get(id) == Some(&true)
     }
 
     /// Whether somebody looks into one of these calls, or into a group that starts with one.
     pub(crate) fn looks_into<'a>(&self, mut calls: impl Iterator<Item = &'a str>) -> bool {
-        calls.any(|id| self.calls.contains(id) || self.groups.contains(id))
+        calls.any(|id| self.has_call(id) || self.groups.contains(id))
     }
 }
 
@@ -86,7 +91,11 @@ mod tests {
 
     fn call(id: &str, is_alone: bool) -> Fold {
         let id = id.into();
-        Fold::Call { id, is_alone }
+        Fold::Call {
+            id,
+            is_alone,
+            starts_open: false,
+        }
     }
 
     #[test]
@@ -105,5 +114,21 @@ mod tests {
         assert!(!opened.has(&Fold::Group("a".into())));
         assert!(opened.looks_into(["b", "a"].into_iter()));
         assert!(!opened.looks_into(["b"].into_iter()));
+    }
+
+    #[test]
+    fn a_thought_that_starts_open_keeps_no_turn_from_folding() {
+        let thought = || Fold::Call {
+            id: "a".into(),
+            is_alone: true,
+            starts_open: true,
+        };
+        let mut opened = Opened::default();
+        assert!(opened.has(&thought()));
+        assert!(!opened.looks_into(["a"].into_iter()));
+        opened.toggle(thought());
+        assert!(!opened.has(&thought()));
+        opened.toggle(thought());
+        assert!(opened.looks_into(["a"].into_iter()));
     }
 }
