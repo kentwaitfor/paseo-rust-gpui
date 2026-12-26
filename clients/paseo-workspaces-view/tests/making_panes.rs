@@ -135,6 +135,7 @@ impl Person {
                     is_unsaved: false,
                     setup: None,
                     last_activity: None,
+                    address: None,
                 });
                 let shown = shown.collect();
                 row.update(cx, |row, cx| row.show(shown, cx));

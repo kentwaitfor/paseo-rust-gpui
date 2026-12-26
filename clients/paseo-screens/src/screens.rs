@@ -1540,6 +1540,8 @@ impl Screens {
                 let pane = self.setups.get(&setup_of(&tab.workspace, id));
                 pane.map_or_else(not_there, |pane| pane.clone().into_any_element())
             }
+            // Nothing opens one yet.
+            Subject::Browser(_) => div().into_any_element(),
             Subject::Agent(id) => self.draw_chat(tab.workspace.agent(&**id), window, cx),
         }
     }

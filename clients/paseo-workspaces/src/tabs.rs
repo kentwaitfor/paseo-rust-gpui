@@ -40,6 +40,8 @@ pub enum Subject {
     Commit(String),
     /// How the worktree with this ID was prepared.
     Setup(String),
+    /// Web pages, by the client's own ID for their tab.
+    Browser(String),
     /// Where the user picks what to open. There can be several.
     New(u64),
 }
@@ -151,6 +153,8 @@ pub struct Tab {
     pub state: Option<State>,
     /// Of an agent or a subagent that is known.
     pub provider: Option<String>,
+    /// Of web pages, once somebody told it.
+    pub address: Option<String>,
     pub is_selected: bool,
     /// Holds something that the user wrote and that is lost with the tab.
     pub is_unsaved: bool,
@@ -542,6 +546,7 @@ impl Tabs {
             title: Some(title),
             state: None,
             provider: None,
+            address: None,
             is_unsaved: false,
             setup: None,
             last_activity: None,
@@ -560,6 +565,7 @@ impl Tabs {
                     last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -575,6 +581,7 @@ impl Tabs {
                     last_activity: None,
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -592,6 +599,7 @@ impl Tabs {
                     last_activity: None,
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -606,6 +614,7 @@ impl Tabs {
                     last_activity: None,
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -618,6 +627,8 @@ impl Tabs {
                 state: (setup == Some(Status::Running)).then_some(State::Running),
                 ..plain("Setup".into())
             },
+            // What the page says is known only where the pages are.
+            Subject::Browser(_) => plain("Browser".into()),
             Subject::New(_) => plain("New tab".into()),
         }
     }

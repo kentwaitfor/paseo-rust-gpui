@@ -422,6 +422,7 @@ fn subject(tab: &Value) -> Option<Subject> {
         }
         "setup" => text_of(&target["workspaceId"]).map(Subject::Setup),
         "commit_diff" => text_of(&target["sha"]).map(Subject::Commit),
+        "browser" => text_of(&target["browserId"]).map(Subject::Browser),
         _ => file(target).map(|file| Subject::File(file.path().into())),
     }
 }
@@ -489,6 +490,7 @@ fn target(subject: &Subject, tabs: &Tabs) -> Value {
         ),
         Subject::Setup(id) => json!({ "kind": "setup", "workspaceId": id }),
         Subject::Commit(sha) => json!({ "kind": "commit_diff", "sha": sha }),
+        Subject::Browser(id) => json!({ "kind": "browser", "browserId": id }),
         Subject::New(_) => json!({ "kind": "new_tab" }),
     }
 }
@@ -507,6 +509,7 @@ fn tab_id(subject: &Subject) -> String {
         Subject::Changes(own) => own.name().into(),
         Subject::Setup(id) => format!("setup_{id}"),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
+        Subject::Browser(id) => format!("browser_{id}"),
         Subject::New(number) => format!("tab_{number}"),
     }
 }
