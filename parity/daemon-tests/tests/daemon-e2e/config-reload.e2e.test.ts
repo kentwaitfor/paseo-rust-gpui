@@ -1,13 +1,15 @@
 // The port's own test of `paseo reload`, after what bootstrap.smoke.test.ts and daemon-config-store.test.ts of Paseo
-// 0.22.4 check in the program. Both daemons have to pass it. What decides who can reach the daemon is not here: the
-// port takes that over only with a restart.
+// 0.22.4 check in the program. Both daemons have to pass it.
 import { readFile, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import path from "node:path";
+import { hashSync } from "bcryptjs";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { owner } from "../../support/agent-tools.ts";
 import { runPaseoCli } from "../../support/cli.ts";
 import { DaemonClient } from "../../support/daemon-client.ts";
 import { TestDaemon } from "../../support/daemon-program.ts";
+import { readOwnerEndpointFromHome } from "../../support/owner-request.ts";
 
 const BEFORE = {
   version: 1,
@@ -95,6 +97,76 @@ test("the daemon follows an edited file at once, and tells the other clients", a
   await edit(BEFORE);
   expect((await client.reloadDaemonConfig()).appliedPaths).toHaveLength(9);
   await codex();
+}, 60_000);
+
+test("the daemon follows at once who may reach it by which name, and from which page", async () => {
+  // With node:http, because fetch does not let a caller choose the name.
+  const ask = (headers: Record<string, string>) =>
+    new Promise<{ status?: number; origin?: string }>((resolve, reject) => {
+      const asked = request({ port: daemon.port, host: "127.0.0.1", path: "/api/health", headers, agent: false });
+      asked.on("error", reject);
+      asked.on("response", (answer) => {
+        answer.resume();
+        resolve({ status: answer.statusCode, origin: answer.headers["access-control-allow-origin"] });
+      });
+      asked.end();
+    });
+  const origin = "https://page.example.test";
+  expect((await ask({ host: "mine.example.test" })).status).toBe(403);
+  expect((await ask({ origin })).origin).toBeUndefined();
+
+  const access = { hostnames: [".example.test"], cors: { allowedOrigins: [origin] }, trustedProxies: ["10.0.0.0/8"] };
+  await edit({ ...BEFORE, daemon: { ...BEFORE.daemon, ...access } });
+  expect(await client.reloadDaemonConfig()).toMatchObject({
+    ...nothing,
+    appliedPaths: ["daemon.cors.allowedOrigins", "daemon.hostnames", "daemon.trustedProxies"],
+  });
+  expect((await ask({ host: "mine.example.test" })).status).toBe(200);
+  expect((await ask({ origin })).origin).toBe(origin);
+  expect((await client.getDaemonConfig()).config).toMatchObject(access);
+
+  // The older word for the names is no other setting.
+  const { hostnames: allowedHosts, ...rest } = access;
+  await edit({ ...BEFORE, daemon: { ...BEFORE.daemon, ...rest, allowedHosts } });
+  expect(await client.reloadDaemonConfig()).toMatchObject(nothing);
+
+  await edit(BEFORE);
+  expect((await client.reloadDaemonConfig()).appliedPaths).toHaveLength(3);
+  expect((await ask({ host: "mine.example.test" })).status).toBe(403);
+  expect((await ask({ origin })).origin).toBeUndefined();
+}, 60_000);
+
+test("a password in the edited file counts at once, and one from the start stays", async () => {
+  const password = hashSync("made-up-password", 4);
+  const status = (secret?: string) =>
+    fetch(`http://127.0.0.1:${daemon.port}/api/status`, {
+      headers: secret ? { Authorization: `Bearer ${secret}` } : {},
+    }).then((answer) => answer.status);
+  const local = () => readOwnerEndpointFromHome(daemon.paseoHome);
+  const own = new DaemonClient({ url: "ws://localhost/ws", socketPath: await local() });
+  await own.connect();
+  await edit({ ...BEFORE, daemon: { ...BEFORE.daemon, auth: { password } } });
+  expect(await own.reloadDaemonConfig()).toMatchObject({ ...nothing, appliedPaths: ["daemon.auth.password"] });
+  expect(await own.reloadDaemonConfig()).toMatchObject(nothing);
+  expect([await status(), await status("made-up-password")]).toEqual([401, 200]);
+
+  await edit(BEFORE);
+  expect(await own.reloadDaemonConfig()).toMatchObject({ ...nothing, appliedPaths: ["daemon.auth.password"] });
+  expect(await status()).toBe(200);
+  await own.close();
+
+  await client.close();
+  await daemon.close();
+  const env = { PASEO_RELAY_ENABLED: "", PASEO_PASSWORD: "made-up-at-start" };
+  daemon = await TestDaemon.start({ config: BEFORE, env });
+  client = new DaemonClient({ url: daemon.url, password: "made-up-at-start" });
+  await client.connect();
+  await edit({ ...BEFORE, daemon: { ...BEFORE.daemon, auth: { password } } });
+  expect(await client.reloadDaemonConfig()).toMatchObject({
+    ...nothing,
+    overrideControlledPaths: ["daemon.auth.password"],
+  });
+  expect([await status("made-up-password"), await status("made-up-at-start")]).toEqual([401, 200]);
 }, 60_000);
 
 test("what needs a restart is named each time, and what the start decided once", async () => {

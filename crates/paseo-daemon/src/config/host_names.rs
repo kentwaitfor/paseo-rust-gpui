@@ -3,7 +3,8 @@
 
 use std::net::IpAddr;
 
-use serde_json::Value;
+use indexmap::IndexSet;
+use serde_json::{Value, json};
 
 /// The names that the user added to the ones that are always right.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,20 +14,31 @@ pub enum HostNames {
     These(Vec<String>),
 }
 
+/// `true`, or the names. What `variable` says is added to what `config.json` has.
+pub(super) fn chosen(variable: Option<&str>, saved: &Value) -> Value {
+    let daemon = &saved["daemon"];
+    let saved = ["hostnames", "allowedHosts"].map(|name| &daemon[name]);
+    let saved = saved.into_iter().find(|names| !names.is_null());
+    let variable = variable.unwrap_or_default().trim();
+    if saved == Some(&Value::Bool(true)) || variable.eq_ignore_ascii_case("true") {
+        return true.into();
+    }
+    let saved = saved.and_then(Value::as_array).into_iter().flatten();
+    let names = saved.filter_map(Value::as_str).chain(variable.split(','));
+    let names: IndexSet<_> = names
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    json!(names)
+}
+
 impl HostNames {
-    /// What `variable` says is added to what `config.json` has.
-    pub(super) fn read(variable: Option<&str>, saved: &Value) -> Self {
-        let daemon = &saved["daemon"];
-        let saved = ["hostnames", "allowedHosts"].map(|name| &daemon[name]);
-        let saved = saved.into_iter().find(|names| !names.is_null());
-        let variable = variable.unwrap_or_default().trim();
-        if saved == Some(&Value::Bool(true)) || variable.eq_ignore_ascii_case("true") {
+    pub(super) fn of(chosen: &Value) -> Self {
+        let Value::Array(names) = chosen else {
             return Self::All;
-        }
-        let saved = saved.and_then(Value::as_array).into_iter().flatten();
-        let names = saved.filter_map(Value::as_str).chain(variable.split(','));
-        let names = names.map(|name| name.trim().to_lowercase());
-        Self::These(names.filter(|name| !name.is_empty()).collect())
+        };
+        let names = names.iter().filter_map(Value::as_str);
+        Self::These(names.map(str::to_lowercase).collect())
     }
 
     /// `host` is what a client sent, often with a port.
@@ -121,7 +133,8 @@ mod tests {
 
     #[test]
     fn the_variable_adds_to_the_file() {
-        let read = |variable, daemon| HostNames::read(variable, &json!({ "daemon": daemon }));
+        let read =
+            |variable, daemon| HostNames::of(&chosen(variable, &json!({ "daemon": daemon })));
         assert_eq!(read(None, json!({})), these(&[]));
         let saved = json!({ "hostnames": ["A ", ""], "allowedHosts": ["older"] });
         assert_eq!(

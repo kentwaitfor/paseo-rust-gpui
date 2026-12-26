@@ -3,7 +3,7 @@
 use std::net::IpAddr;
 
 use anyhow::{Context, bail};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{is_off, is_on};
 
@@ -31,30 +31,31 @@ pub struct Range {
     bits: u32,
 }
 
-impl Proxies {
-    /// `variable` wins over what `config.json` says. Without both, programs on this machine count.
-    pub(super) fn read(variable: Option<&str>, saved: Option<&Value>) -> anyhow::Result<Self> {
-        let text = variable.map(str::trim).filter(|text| !text.is_empty());
-        match (text, saved) {
-            (Some(text), _) if is_on(text) => Ok(Self::All),
-            (Some(text), _) if is_off(text) => Ok(Self::These(Vec::new())),
-            (Some(text), _) => {
-                let names = text.split(',').map(str::trim);
-                Self::of(names.filter(|name| !name.is_empty()))
-            }
-            (None, None) => Self::of(["loopback"]),
-            (None, Some(Value::Bool(true))) => Ok(Self::All),
-            (None, Some(Value::Array(names))) => {
-                let names: Option<Vec<_>> = names.iter().map(Value::as_str).collect();
-                Self::of(names.context("every trusted proxy must be text")?)
-            }
-            (None, Some(_)) => bail!("trusted proxies must be `true` or a list"),
+/// `true` for all, or a list. `variable` wins over what `config.json` says. Without both, programs
+/// on this machine count.
+pub(super) fn chosen(variable: Option<&str>, saved: Option<&Value>) -> Value {
+    let text = variable.map(str::trim).filter(|text| !text.is_empty());
+    match text {
+        Some(text) if is_on(text) => true.into(),
+        Some(text) if is_off(text) => json!([]),
+        Some(text) => {
+            let names = text.split(',').map(str::trim);
+            names.filter(|name| !name.is_empty()).collect()
         }
+        None => saved.cloned().unwrap_or_else(|| json!(["loopback"])),
     }
+}
 
-    fn of<'a>(names: impl IntoIterator<Item = &'a str>) -> anyhow::Result<Self> {
+impl Proxies {
+    pub(super) fn of(chosen: &Value) -> anyhow::Result<Self> {
+        let names = match chosen {
+            Value::Bool(true) => return Ok(Self::All),
+            Value::Array(names) => names,
+            _ => bail!("trusted proxies must be `true` or a list"),
+        };
         let mut ranges = Vec::new();
         for name in names {
+            let name = name.as_str().context("every trusted proxy must be text")?;
             match NAMED.iter().find(|(known, _)| *known == name) {
                 Some((_, several)) => {
                     for one in *several {
@@ -127,9 +128,11 @@ impl Range {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+
+    fn read(variable: Option<&str>, saved: Option<&Value>) -> anyhow::Result<Proxies> {
+        Proxies::of(&chosen(variable, saved))
+    }
 
     fn trusts(proxies: &Proxies, address: &str) -> bool {
         proxies.trust(Some(address.parse().unwrap()))
@@ -137,7 +140,7 @@ mod tests {
 
     #[test]
     fn this_machine_is_trusted_unless_the_user_says_otherwise() {
-        let usual = Proxies::read(None, None).unwrap();
+        let usual = read(None, None).unwrap();
         for address in ["127.0.0.1", "127.9.9.9", "::1", "::ffff:127.0.0.1"] {
             assert!(trusts(&usual, address), "{address}");
         }
@@ -146,10 +149,10 @@ mod tests {
         }
         assert!(!usual.trust(None));
 
-        let none = Proxies::read(Some("off"), Some(&json!(true))).unwrap();
+        let none = read(Some("off"), Some(&json!(true))).unwrap();
         assert!(!trusts(&none, "127.0.0.1"));
-        assert_eq!(Proxies::read(Some("yes"), None).unwrap(), Proxies::All);
-        let saved = Proxies::read(Some(" "), Some(&json!(true))).unwrap();
+        assert_eq!(read(Some("yes"), None).unwrap(), Proxies::All);
+        let saved = read(Some(" "), Some(&json!(true))).unwrap();
         assert!(saved.trust(None));
     }
 
@@ -161,14 +164,14 @@ mod tests {
             "fd00::/8",
             "1.2.3.4"
         ]);
-        let proxies = Proxies::read(None, Some(&saved)).unwrap();
+        let proxies = read(None, Some(&saved)).unwrap();
         for address in ["10.200.0.1", "192.168.1.77", "fd12::1", "1.2.3.4"] {
             assert!(trusts(&proxies, address), "{address}");
         }
         for address in ["11.0.0.1", "192.168.2.1", "fe00::1", "1.2.3.5"] {
             assert!(!trusts(&proxies, address), "{address}");
         }
-        let several = Proxies::read(Some("uniquelocal, linklocal"), None).unwrap();
+        let several = read(Some("uniquelocal, linklocal"), None).unwrap();
         assert!(trusts(&several, "172.31.0.1"));
         assert!(trusts(&several, "169.254.0.1"));
     }
@@ -182,10 +185,10 @@ mod tests {
             "::1/a",
             "10.0.0.0/255.0.255.0",
         ] {
-            assert!(Proxies::read(Some(text), None).is_err(), "{text}");
+            assert!(read(Some(text), None).is_err(), "{text}");
         }
         for saved in [json!(false), json!([1]), json!("loopback")] {
-            assert!(Proxies::read(None, Some(&saved)).is_err(), "{saved}");
+            assert!(read(None, Some(&saved)).is_err(), "{saved}");
         }
     }
 }

@@ -8,8 +8,8 @@ use serde_json::{Map, Value, json};
 use super::{NO_TOOLS, NO_TOOLS_FOR_AGENTS, is_off, is_on, log};
 
 /// What the daemon takes over while it runs: where it is in the file, and in the settings that
-/// clients see. Who may reach the daemon is not here. That changes only with a restart.
-const LIVE: [(&str, &str); 27] = [
+/// clients see.
+const LIVE: [(&str, &str); 30] = [
     ("daemon.relay.enabled", "relay.enabled"),
     (
         "daemon.relay.requireProtectedSecurity",
@@ -30,6 +30,9 @@ const LIVE: [(&str, &str); 27] = [
     ("daemon.tools.groups.browser", "tools.groups.browser"),
     ("daemon.usage.enabled", "usage.enabled"),
     ("daemon.browserTools.enabled", "browserTools.enabled"),
+    ("daemon.hostnames", "hostnames"),
+    ("daemon.cors.allowedOrigins", "cors.allowedOrigins"),
+    ("daemon.trustedProxies", "trustedProxies"),
     (
         "daemon.git.maxProcessesPerSecond",
         "git.maxProcessesPerSecond",
@@ -56,6 +59,12 @@ const LIVE: [(&str, &str); 27] = [
     ("agents.skills.selection", "skills.selection"),
     ("pluginsEnabled", "pluginsEnabled"),
 ];
+
+/// The password is on its own, because no client sees it.
+pub const PASSWORD: &str = "daemon.auth.password";
+
+/// These never count after a restart only. One is an older name of a setting that is live.
+const NO_RESTART: [&str; 4] = ["$schema", "version", "daemon.allowedHosts", PASSWORD];
 
 /// These follow each other, so only the one that is different in the file is named.
 const LINKED: [&str; 5] = [
@@ -138,7 +147,7 @@ pub fn compare(
         .into_iter()
         .filter(|path| {
             let is_live = LIVE.iter().any(|(live, _)| belongs(path, live));
-            !is_live && owner(path).is_none() && !["$schema", "version"].contains(&&**path)
+            !is_live && owner(path).is_none() && !NO_RESTART.contains(&&**path)
         });
     let fixed = edited.iter().filter_map(|path| owner(path));
     Reloaded {
@@ -200,7 +209,7 @@ fn fixed(variables: &Variables) -> Vec<&'static str> {
             limits("PASEO_GIT_MAX_PROCESS_CONCURRENCY") || limits("PASEO_GIT_CONCURRENCY"),
         ),
         ("app.baseUrl", has("PASEO_APP_BASE_URL")),
-        ("daemon.auth.password", says("PASEO_PASSWORD")),
+        (PASSWORD, says("PASEO_PASSWORD")),
         ("daemon.relay.enabled", switches("PASEO_RELAY_ENABLED")),
         ("daemon.relay.endpoint", has("PASEO_RELAY_ENDPOINT")),
         (
@@ -272,7 +281,7 @@ fn note_different(before: &Value, after: &Value, path: String, paths: &mut Vec<S
 mod tests {
     use super::*;
     use crate::adapters::files::{self, TestFolder};
-    use crate::config::{Config, Settings, file};
+    use crate::config::{Config, Proxies, Settings, file};
 
     struct Test {
         folder: TestFolder,
@@ -347,26 +356,32 @@ mod tests {
             "app": { "baseUrl": "https://after.example" },
         });
         let restart: &[_] = &[
-            "daemon.auth.password",
-            "daemon.cors.allowedOrigins",
-            "daemon.hostnames",
             "daemon.listen",
             "daemon.relay.endpoint",
             "daemon.relay.useTls",
-            "daemon.trustedProxies",
         ];
         let applied: &[_] = &[
             "app.baseUrl",
             "daemon.browserTools.enabled",
+            "daemon.cors.allowedOrigins",
             "daemon.git.maxProcessConcurrency",
             "daemon.git.maxProcessesPerSecond",
+            "daemon.hostnames",
             "daemon.relay.enabled",
+            "daemon.trustedProxies",
         ];
         assert_eq!(test.edit(saved).await, paths([applied, restart, &[]]));
         // They still wait.
         assert_eq!(test.reload().await, paths([&[], restart, &[]]));
         assert_eq!(test.settings.app(), "https://after.example");
-        assert!(test.settings.origins.is_empty());
+        let access = test.settings.access();
+        assert!(access.host_names.allow("a.example"));
+        assert_eq!(access.origins, ["https://a.example"]);
+        assert_eq!(access.proxies, Proxies::All);
+        let shown = |path: &str| test.chosen(path);
+        assert_eq!(shown("hostnames"), json!(["a.example"]));
+        assert_eq!(shown("trustedProxies"), true);
+        assert_eq!(test.settings.saved_password().as_deref(), Some(file::HASH));
         assert!(test.settings.wants_relay());
         let limits = test.settings.git();
         assert_eq!((limits.per_second.get(), limits.at_once.get()), (12, 3));
@@ -440,13 +455,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_password_from_a_client_needs_no_restart() {
-        let test = Test::new(&json!({ "daemon": { "listen": "127.0.0.1:1" } }), &[]);
-        let hash = Some(file::HASH.to_owned());
-        test.settings.save_password(hash).await.unwrap();
-        assert_eq!(test.reload().await, paths([&[], &[], &[]]));
-        test.settings.save_password(None).await.unwrap();
-        assert_eq!(test.reload().await, paths([&[], &[], &[]]));
+    async fn the_older_word_for_host_names_is_the_same_setting() {
+        let test = Test::new(
+            &json!({ "daemon": { "hostnames": ["a"] } }),
+            &[("PASEO_HOSTNAMES", "b"), ("PASEO_TRUSTED_PROXIES", "off")],
+        );
+        let older = json!({ "daemon": { "allowedHosts": ["a"], "trustedProxies": true } });
+        let fixed = paths([&[], &[], &["daemon.trustedProxies"]]);
+        assert_eq!(test.edit(older).await, fixed);
+        let older = json!({ "daemon": { "allowedHosts": [] } });
+        let applied = paths([&["daemon.hostnames"], &[], &["daemon.trustedProxies"]]);
+        assert_eq!(test.edit(older).await, applied);
+        assert_eq!(test.chosen("hostnames"), json!(["b"]));
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_is_none_changes_nothing() {
+        let test = Test::new(&json!({}), &[]);
+        let wrong = json!({ "daemon": { "hostnames": ["a"], "trustedProxies": ["nobody"] } });
+        write(&test.folder, &wrong.to_string());
+        assert!(test.settings.reload().await.is_err());
+        assert!(!test.settings.access().host_names.allow("a"));
     }
 
     #[tokio::test]
