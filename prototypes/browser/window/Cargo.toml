@@ -14,3 +14,5 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["fon
 image = { version = "0.25", default-features = false }
 memmap2 = "0.9"
 smallvec = "1"
+serde = "1"
+serde_json = "1"

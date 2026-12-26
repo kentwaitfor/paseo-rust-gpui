@@ -698,6 +698,8 @@ dependencies = [
  "gpui_platform",
  "image",
  "memmap2",
+ "serde",
+ "serde_json",
  "smallvec",
 ]
 

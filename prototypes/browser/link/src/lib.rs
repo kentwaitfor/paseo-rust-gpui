@@ -23,6 +23,7 @@ pub enum Ask {
     Open {
         address: String,
         view: View,
+        pictures: PictureWay,
     },
     /// The view got another size or moved to a screen with another scale.
     Resize {
@@ -63,13 +64,13 @@ pub enum Ask {
     },
     /// A key went down. `text` is what it writes, if anything.
     KeyDown {
-        key: String,
+        key: Key,
         text: Option<String>,
         repeated: bool,
         held: Held,
     },
     KeyUp {
-        key: String,
+        key: Key,
         held: Held,
     },
     /// Text that an input method still changes. `selected` counts in UTF-16 units.
@@ -89,6 +90,45 @@ pub enum Ask {
     },
     /// Leave, and end all of the browser's programs.
     Quit,
+}
+
+/// How pictures get to the window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PictureWay {
+    /// In files that both sides map. [`Tell::Buffers`] names them and [`Tell::Picture`] says when one is ready.
+    Files,
+    /// On a Mac: as `IOSurface`s through the Mach port of this name, which the window has opened. The surfaces know
+    /// themselves whether somebody still shows them, so none of the messages about pictures are sent.
+    Port { name: String },
+}
+
+/// A key, as both a page and Chromium have to know it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Key {
+    /// GPUI's name for it, such as `a` or `enter`.
+    pub name: String,
+    /// The system's own number of the key, where the window gets to know it. Chromium on a Mac needs it.
+    pub number: Option<u32>,
+    /// What the key writes without Ctrl, Alt or Command. Chromium on a Mac needs it, also when the key goes up:
+    /// without it, that counts as another press.
+    pub plain: Option<String>,
+}
+
+impl Key {
+    /// A key of which only the name is known.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            number: None,
+            plain: None,
+        }
+    }
 }
 
 /// What the browser tells the window.
@@ -288,6 +328,9 @@ mod tests {
                     width: 800,
                     height: 600,
                     scale: 2.,
+                },
+                pictures: PictureWay::Port {
+                    name: "pictures".into(),
                 },
             },
             Ask::Compose {

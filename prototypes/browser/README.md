@@ -8,6 +8,7 @@ This is not a part of the app. It tries what
 | `link`   | The messages between a window and the program that runs the browser. Needs neither of the two     |
 | `host`   | The program that runs Chromium through CEF, without a window of its own                          |
 | `window` | A GPUI window that starts `host`, shows its page and passes on the pointer, the keys and the text |
+| `try`    | A page, and a script that uses it in the window with a real pointer and real keys                |
 
 `CEF_PATH` names the folder that CEF is kept in. It is downloaded there if it is missing (333 MB on Linux). `host` needs
 the files of CEF's `Release` and `Resources` folders beside it.

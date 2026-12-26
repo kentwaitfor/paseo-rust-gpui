@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Trial</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; background: #fff; height: 3000px; position: relative }
+  /* The script finds the page in the window by this square. */
+  #mark { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: #f0f }
+  #count, #text, #area, #choice, #card { position: absolute; left: 60px }
+  #count { top: 40px; width: 160px; height: 40px }
+  #count:hover { background: #0f0 }
+  #text { top: 100px; width: 300px; height: 30px }
+  #area { top: 150px; width: 300px; height: 90px }
+  #choice { top: 260px }
+  #card { top: 320px; width: 300px; padding: 12px; border: 1px solid #888; border-radius: 8px }
+  #moving { position: fixed; inset: 0; display: none; background-size: 80px 80px;
+    background-image: linear-gradient(45deg, #124 25%, #fa0 25% 50%, #124 50% 75%, #fa0 75%) }
+  .run #moving { display: block; animation: move 1s linear infinite }
+  @keyframes move { to { background-position: 80px 80px } }
+</style>
+<div id="mark"></div>
+<button id="count">0</button>
+<input id="text">
+<textarea id="area"></textarea>
+<select id="choice"><option>One<option>Two<option>Three</select>
+<section id="card" class="card large"><h2>A card</h2><p>Some <b>text</b> in it.</p></section>
+<div id="moving"></div>
+<script>
+  window.heard = [];
+  for (const type of ["mousedown", "mouseup", "click", "keydown", "keypress", "keyup", "wheel", "compositionstart",
+    "compositionend", "contextmenu"]) {
+    addEventListener(type, (event) => {
+      heard.push({ type, x: event.clientX, y: event.clientY, key: event.key, code: event.code, by: event.deltaY });
+    }, { capture: true, passive: true });
+  }
+  document.getElementById("count").onclick = (event) => { event.target.textContent = +event.target.textContent + 1 };
+</script>

@@ -6,7 +6,9 @@ use std::cell::{Cell, RefCell};
 use std::io;
 use std::rc::Rc;
 
-use browser_link::{Area, Ask, Button, Cursor, Held, PixelArea, Point, Tell, View, send};
+use browser_link::{
+    Area, Ask, Button, Cursor, Held, Key, PictureWay, PixelArea, Point, Tell, View, send,
+};
 use cef::*;
 use serde_json::json;
 
@@ -39,7 +41,17 @@ pub fn forget() {
 }
 
 pub fn perform(ask: Ask) {
-    if let Ask::Open { address, view } = ask {
+    if let Ask::Open {
+        address,
+        view,
+        pictures,
+    } = ask
+    {
+        if pictures != PictureWay::Files {
+            eprintln!("This program gives its pictures only in files.");
+            quit_message_loop();
+            return;
+        }
         if PAGE.with_borrow(Option::is_none) {
             open(&address, view);
         }
@@ -218,18 +230,29 @@ fn pointer(at: Point, held: Held) -> MouseEvent {
     }
 }
 
-fn key_event(kind: KeyEventType, key: &str, held: Held) -> KeyEvent {
-    KeyEvent {
+fn key_event(kind: KeyEventType, key: &Key, held: Held) -> KeyEvent {
+    let mut event = KeyEvent {
         type_: kind,
         modifiers: keys::flags(held),
-        windows_key_code: keys::code(key),
-        native_key_code: keys::native(key),
+        windows_key_code: keys::code(&key.name),
+        native_key_code: key
+            .number
+            .map_or_else(|| keys::native(&key.name), |number| number as Int),
         ..Default::default()
+    };
+    if let Some(unit) = key
+        .plain
+        .as_deref()
+        .and_then(|plain| plain.encode_utf16().next())
+    {
+        event.character = unit;
+        event.unmodified_character = unit;
     }
+    event
 }
 
-fn key_down(host: &BrowserHost, key: &str, text: Option<String>, repeated: bool, held: Held) {
-    let units: Vec<u16> = match (key, &text) {
+fn key_down(host: &BrowserHost, key: &Key, text: Option<String>, repeated: bool, held: Held) {
+    let units: Vec<u16> = match (key.name.as_str(), &text) {
         // Pages and text boxes take Enter from the letter, not from the key.
         ("enter", _) => vec![u16::from(b'\r')],
         (_, Some(text)) => text.encode_utf16().collect(),
@@ -241,7 +264,9 @@ fn key_down(host: &BrowserHost, key: &str, text: Option<String>, repeated: bool,
     }
     if let [unit] = units[..] {
         event.character = unit;
-        event.unmodified_character = unit;
+        if key.plain.is_none() {
+            event.unmodified_character = unit;
+        }
     }
     host.send_key_event(Some(&event));
     match (units.as_slice(), text) {
