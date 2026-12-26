@@ -346,6 +346,10 @@ impl Screens {
                     self.retry_commands_of_new(draft, setup, window, cx);
                 }
             }
+            BoxEvent::Resized => {
+                self.make_room(window, cx);
+                cx.notify();
+            }
             // Its box has no commands of Paseo.
             BoxEvent::Run(_)
             // Nothing works or waits yet.
@@ -570,11 +574,12 @@ impl Screens {
         };
         let chat = new.starting.as_ref().map(|starting| starting.chat.clone());
         let whole = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().children(chat))
-            .child(dock(new.own.clone(), Sides::PLAIN, window));
+            .child(dock(new.own.clone(), Sides::PLAIN, window, cx));
         self.with_drops(draft, Some(new.own.clone()), whole, cx)
             .into_any_element()
     }

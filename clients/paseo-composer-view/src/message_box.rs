@@ -1,6 +1,7 @@
 //! The box where people write to an agent.
 
 mod creating;
+mod large;
 mod linked;
 
 use std::path::PathBuf;
@@ -25,7 +26,7 @@ use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
 use paseo_ui::alert;
 use paseo_ui::color::Color;
 use paseo_ui::content::Bitmap;
-use paseo_ui::control::Press;
+use paseo_ui::control::{Control, Press};
 use paseo_ui::font::line_height;
 use paseo_ui::menu::{Menu, MenuEvent};
 use paseo_ui::metrics::Metric;
@@ -159,6 +160,8 @@ pub enum BoxEvent {
     FoundChange(Box<Found>),
     /// Do this instead of sending something. [`MessageBox::sent`] ends it.
     Run(Own),
+    /// [`MessageBox::is_large`] is something else now.
+    Resized,
 }
 
 /// Somebody wants to see a picture larger.
@@ -194,6 +197,9 @@ pub struct MessageBox {
     references: Entity<References>,
     /// How wide it was drawn.
     width: Option<Pixels>,
+    /// How many lines the text had then.
+    rows: usize,
+    is_large: bool,
     _heard: [Subscription; 8],
 }
 
@@ -279,6 +285,8 @@ impl MessageBox {
             completion,
             references,
             width: None,
+            rows: 1,
+            is_large: false,
         };
         own.show_repository(&repository, cx);
         own.follow_links(cx);
@@ -561,7 +569,9 @@ impl MessageBox {
                 self.row.update(cx, |row, cx| row.toggle_sheet(window, cx));
                 return true;
             }
+            // The button that it opens above is not there in the large box.
             let models = self.row.read(cx).list_of_models();
+            let models = models.filter(|_| !self.is_large);
             let is_there = models.is_some();
             if let Some(models) = models {
                 models.update(cx, |models, cx| models.toggle(window, cx));
@@ -627,6 +637,7 @@ impl MessageBox {
         if text.is_empty() && !self.basket.has_items() || self.is_busy() {
             return;
         }
+        self.set_large(false, cx);
         let own = Own::sent(&text, self.basket.has_items());
         if let Some(own) = own.filter(|_| self.feed.offers.has_own) {
             self.run(own, window, cx);
@@ -650,7 +661,11 @@ impl MessageBox {
         }
         let has_any = !self.text(cx).trim().is_empty() || self.basket.has_items();
         let situation = self.feed.situation;
-        situation.button(has_any, self.is_busy())
+        match situation.button(has_any, self.is_busy()) {
+            // The large box is only there to write.
+            Button::Stop if self.is_large => Button::Nothing,
+            button => button,
+        }
     }
 
     fn press(&self, cx: &Context<Self>) -> Press {
@@ -683,11 +698,18 @@ impl MessageBox {
     }
 
     /// The text, and at its right how to get there.
-    fn draw_text(&self, is_compact: bool, window: &Window, cx: &App) -> impl IntoElement {
+    fn draw_text(
+        &self,
+        is_compact: bool,
+        sizes: Sizes,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let size = theme.font_sizes.content;
         // Paseo's phone app has none, but its web page also has it on a phone.
-        let has_hint = !cfg!(target_os = "ios") && !self.is_focused && self.text(cx).is_empty();
+        let has_hint = !cfg!(target_os = "ios") && !self.is_large;
+        let has_hint = has_hint && !self.is_focused && self.text(cx).is_empty();
         let hint = has_hint.then(|| {
             let size = theme.font_sizes.sm;
             let keys = FOCUS.written(Keyboard::of(cx));
@@ -702,26 +724,33 @@ impl MessageBox {
                 .child(format!("{keys} to focus"))
         });
         // On a phone there is room for the button that makes the box larger, unless the hint is there.
-        let after = if is_compact && !has_hint {
+        let can_grow = is_compact && !self.is_large;
+        let after = if can_grow && !has_hint {
             px(36.)
         } else {
             px(0.)
         };
+        let enlarge = can_grow.then(|| self.draw_enlarge(sizes, cx)).flatten();
         div()
+            .relative()
             .min_h_0()
             .flex()
-            .items_start()
+            .map(|text| match self.is_large {
+                true => text.flex_1(),
+                false => text.items_start(),
+            })
             .text_size(size)
             .line_height(size * 1.4)
             .text_color(theme.colors.foreground)
             .child(div().flex_1().min_w_0().pr(after).child(self.field.clone()))
             .children(hint)
+            .children(enlarge)
     }
 
-    fn draw_buttons(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+    fn draw_disc(&self, sizes: Sizes, cx: &Context<Self>) -> Control {
         let feed = &self.feed;
         let (button, press) = (self.button(cx), self.press(cx));
-        let button = match feed.purpose {
+        match feed.purpose {
             Purpose::Create { .. } => disc::create(button, press, sizes, cx),
             Purpose::Send => disc::draw(
                 button,
@@ -732,7 +761,12 @@ impl MessageBox {
                 sizes,
                 cx,
             ),
-        };
+        }
+    }
+
+    fn draw_buttons(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let feed = &self.feed;
+        let button = self.draw_disc(sizes, cx);
         div()
             .flex_none()
             .min_h(sizes.row)
@@ -842,7 +876,7 @@ impl MessageBox {
                 let line = self.line.clone();
                 surface.child(div().named(names::TRAY).flex_none().w_full().child(line))
             })
-            .child(self.draw_text(is_compact, window, cx))
+            .child(self.draw_text(is_compact, sizes, window, cx))
             .child(self.draw_buttons(sizes, window, cx))
     }
 }
@@ -893,7 +927,7 @@ impl MessageBox {
     fn follow_typed(&self, cx: &mut Context<Self>) {
         // A message that was recalled is sent as it is.
         let is_recalled = self.recall.is_showing(self.text(cx));
-        let typed = self.typed(cx).filter(|_| !is_recalled);
+        let typed = self.typed(cx).filter(|_| !is_recalled && !self.is_large);
         self.completion.update(cx, |own, cx| own.follow(typed, cx));
     }
 
@@ -960,7 +994,7 @@ impl MessageBox {
 }
 
 impl MessageBox {
-    /// Hears how wide the box is.
+    /// Hears how wide the box is, and how many lines its text has.
     fn measure(cx: &Context<Self>) -> impl IntoElement + use<> {
         let own = cx.weak_entity();
         let measure = canvas(
@@ -969,8 +1003,9 @@ impl MessageBox {
                 // It counts from the next frame on, because this one is being drawn.
                 window.defer(cx, move |_, cx| {
                     let _ = own.update(cx, |own, cx| {
-                        if own.width != Some(width) && width > px(0.) {
-                            own.width = Some(width);
+                        let rows = own.field.read(cx).row_count();
+                        if width > px(0.) && (own.width, own.rows) != (Some(width), rows) {
+                            (own.width, own.rows) = (Some(width), rows);
                             cx.notify();
                         }
                     });
@@ -992,13 +1027,21 @@ impl Render for MessageBox {
         } else {
             "Message the agent, tag @files, or use /commands and /skills"
         };
+        let field_kind = self.field_kind(window);
         self.field.update(cx, |field, cx| {
-            field.set_kind(kind(window), cx);
+            field.set_kind(field_kind, cx);
             field.set_placeholder(placeholder, cx);
         });
         self.line
             .update(cx, |line, cx| line.show(self.basket.entries(), window, cx));
         let sizes = Sizes::now(window, cx);
+        if self.is_large {
+            return div()
+                .relative()
+                .size_full()
+                .child(Self::measure(cx))
+                .child(self.draw_large(sizes, window, cx));
+        }
         let own = cx.weak_entity();
         let tell: Tell = Rc::new(move |event, cx| {
             // The box may be gone by then.
