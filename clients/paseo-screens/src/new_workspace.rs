@@ -21,21 +21,22 @@ use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
-use paseo_ui::shell::Asked;
+use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::new_workspace::{
     Around, Base, Bases, Candidate, Candidates, Choice, Choosing, Isolation, Kind, Offer, Place,
-    Setup, Wish, folder_name, usual_base,
+    Setup, Target, Wish, folder_name, usual_base,
 };
 use paseo_workspaces::{DraftSetup, ProjectKey};
 use paseo_workspaces_view::new_workspace::{
-    BaseField, Daemon as Machine, Fields, FieldsEvent, FieldsView, Link, Way,
+    BaseField, Daemon as Machine, Fields, FieldsEvent, FieldsView, Launches, Link, Way,
 };
 
 use crate::answers::Answers;
 use crate::boxes::{SPACE, dock, is_compact};
 use crate::daemon::Answer;
+use crate::launching::Launcher;
 use crate::names;
 use crate::screens::Screens;
 
@@ -91,6 +92,7 @@ pub(crate) struct Page {
     own_change: Option<Reference>,
     /// The workspace is on its way.
     pub(crate) is_pending: bool,
+    pub(crate) launcher: Launcher,
     _heard: Subscription,
 }
 
@@ -137,6 +139,10 @@ const fn nothing_to_show() -> Fields {
         makes_worktrees: false,
         worktrees: vec![],
         base: None,
+        launch: Launches {
+            chosen: Target::Chat,
+            profiles: vec![],
+        },
         is_locked: false,
     }
 }
@@ -354,6 +360,7 @@ impl Screens {
             git: None,
             own_change: None,
             is_pending: false,
+            launcher: Launcher::default(),
             _heard: cx.subscribe_in(&fields, window, Self::hear_fields),
             fields,
         });
@@ -474,6 +481,7 @@ impl Screens {
             worktrees: around.worktrees.to_vec(),
             choice,
             base,
+            launch: self.launches(page),
             is_locked: page.is_pending,
         }
     }
@@ -685,6 +693,16 @@ impl Screens {
                     page.setup.choose_action(*kind, *action);
                 }
             }
+            FieldsEvent::Launch(target) => {
+                if let Some(page) = &mut self.page {
+                    page.launcher.chosen = Some(target.clone());
+                }
+            }
+            FieldsEvent::ManageProfiles => {
+                let ask = |_: &mut Shell, cx: &mut Context<Shell>| cx.emit(Asked::TerminalProfiles);
+                // Without the shell there is nothing left to show them in.
+                let _ = self.shell.update(cx, ask);
+            }
             FieldsEvent::Seek(text) => {
                 if let Some(page) = &mut self.page {
                     page.branches.leave();
@@ -763,7 +781,11 @@ impl Screens {
     }
 
     pub(crate) fn draw_page(&self, page: &Page, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let Some(own) = self.new_agents.box_of(&page.origin.draft).cloned() else {
+        let terminal = page.terminal_box().cloned();
+        let chat = self.new_agents.box_of(&page.origin.draft).cloned();
+        // A terminal takes no files.
+        let takes_files = chat.clone().filter(|_| terminal.is_none());
+        let Some(own) = terminal.or(chat) else {
             return div().into_any_element();
         };
         let whole = div().relative().size_full().flex().flex_col();
@@ -802,7 +824,7 @@ impl Screens {
             )
         };
         let whole = whole.named(names::NEW_WORKSPACE);
-        self.with_drops(&page.origin.draft, Some(own), whole, cx)
+        self.with_drops(&page.origin.draft, takes_files, whole, cx)
             .into_any_element()
     }
 }

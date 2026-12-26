@@ -106,6 +106,8 @@ mod keys;
 mod labels;
 #[path = "screens/large_box.rs"]
 mod large_box;
+#[path = "screens/launching.rs"]
+mod launching;
 #[path = "screens/links.rs"]
 mod links;
 #[path = "screens/new_agent_box.rs"]

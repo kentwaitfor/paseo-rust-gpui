@@ -33,7 +33,7 @@ pub use self::row::{Draw, Row};
 use crate::clamped::clamped;
 use crate::color::Color;
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
-use crate::font::lines;
+use crate::font::{self, lines};
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
@@ -610,15 +610,39 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             _ => colors.foreground,
         };
         let description = item.description.clone().filter(|_| is_idle);
+        let code = item.code.clone().filter(|_| is_idle);
+        let spoken = match &code {
+            Some(code) => format!("{label} {code}").into(),
+            None => label.clone(),
+        };
+        // A space is between the two.
+        let label = match &code {
+            Some(_) => format!("{label} ").into(),
+            None => label.clone(),
+        };
         let text = div()
             .min_w_0()
+            .when(code.is_some(), Styled::flex_1)
             .child(
                 div()
                     .flex()
                     .text_size(theme.font_sizes.base)
                     .line_height(LINE)
                     .text_color(color)
-                    .child(tight(label.clone()).shortens()),
+                    .child(tight(label).shortens())
+                    .children(code.map(|code| {
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            // Small letters stand on the same line as the others.
+                            .relative()
+                            .top(px(1.))
+                            .font_family(font::code(cx))
+                            .text_size(theme.font_sizes.sm)
+                            .text_color(colors.foreground_muted)
+                            .child(tight(code).shortens())
+                    })),
             )
             .children(description.map(|description| {
                 div()
@@ -683,7 +707,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             } else {
                 Role::MenuItem
             })
-            .aria_label(label.clone())
+            .aria_label(spoken)
             .when_some(item.mark.is_set(), |row, is_set| {
                 row.aria_toggled(if is_set {
                     Toggled::True

@@ -128,15 +128,7 @@ impl Screens {
         }
         match made {
             Ok(Some(terminal)) => {
-                let list = self.lists.entry(key.clone()).or_default();
-                let id = terminal.id.clone();
-                // The daemon may have told it already.
-                if list.get(&id).is_none() {
-                    list.terminals = list.terminals.iter().cloned().chain([terminal]).collect();
-                }
-                if let Some(tabs) = self.tabs.get_mut(key) {
-                    tabs.go_to(Subject::Terminal(id));
-                }
+                self.go_to_new_terminal(key, terminal);
             }
             Ok(None) => {}
             Err(why) => {
@@ -144,6 +136,18 @@ impl Screens {
             }
         }
         self.show(window, cx);
+    }
+
+    pub(crate) fn go_to_new_terminal(&mut self, key: &WorkspaceKey, terminal: Terminal) {
+        let list = self.lists.entry(key.clone()).or_default();
+        let id = terminal.id.clone();
+        // The daemon may have told it already.
+        if list.get(&id).is_none() {
+            list.terminals = list.terminals.iter().cloned().chain([terminal]).collect();
+        }
+        if let Some(tabs) = self.tabs.get_mut(key) {
+            tabs.go_to(Subject::Terminal(id));
+        }
     }
 
     pub(crate) fn rename_terminal(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -170,11 +174,15 @@ fn offered(profile: &Profile) -> TerminalProfile {
     TerminalProfile {
         id: profile.id.clone(),
         name: profile.name.clone(),
-        icon: match profile.sign() {
-            Sign::Chosen(provider) => Some(Icon::of_provider(&provider)),
-            Sign::Guessed(provider) => ProviderIcon::named(&provider).map(Icon::Provider),
-            Sign::None => None,
-        },
+        icon: icon_of(profile),
+    }
+}
+
+pub(crate) fn icon_of(profile: &Profile) -> Option<Icon> {
+    match profile.sign() {
+        Sign::Chosen(provider) => Some(Icon::of_provider(&provider)),
+        Sign::Guessed(provider) => ProviderIcon::named(&provider).map(Icon::Provider),
+        Sign::None => None,
     }
 }
 

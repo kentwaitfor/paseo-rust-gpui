@@ -4,6 +4,7 @@ mod creating;
 mod holding;
 mod keys;
 mod large;
+mod launching;
 mod linked;
 
 use std::mem;
@@ -31,7 +32,7 @@ use paseo_ui::alert;
 use paseo_ui::color::Color;
 use paseo_ui::content::Bitmap;
 use paseo_ui::control::{Control, Press};
-use paseo_ui::font::line_height;
+use paseo_ui::font::{self, line_height};
 use paseo_ui::menu::{Menu, MenuEvent};
 use paseo_ui::metrics::Metric;
 use paseo_ui::names::Named;
@@ -53,6 +54,8 @@ use crate::waiting::{self, Tell};
 use crate::{disc, meter, names, quiet};
 use holding::Hold;
 
+pub use launching::Launching;
+
 /// Browsers and desktops leave room for two lines, and an iPhone for one.
 const LEAST: Pixels = if cfg!(target_os = "ios") {
     px(30.)
@@ -66,12 +69,14 @@ const MOST_OF_WINDOW: f32 = 0.5;
 const FADE: Duration = Duration::from_millis(200);
 
 /// What the round button does with what is written.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Purpose {
     #[default]
     Send,
     /// Makes a workspace, also without a message. What is written stays until it is there.
     Create,
+    /// Makes one with a terminal in it.
+    Launch(Launching),
 }
 
 /// All that the box shows of an agent.
@@ -242,7 +247,11 @@ impl MessageBox {
                 knows_words: true,
                 ..Help::default()
             };
-            let field = TextField::new(names::TEXT, "Message agent...", kind, window, cx);
+            let label = match feed.purpose {
+                Purpose::Send | Purpose::Create => "Message agent...",
+                Purpose::Launch(_) => "Terminal prompt",
+            };
+            let field = TextField::new(names::TEXT, label, kind, window, cx);
             let mut field = field.help(help).on_key(move |key, window, cx| {
                 let hear = own.update(cx, |own, cx| own.hear_key(key, window, cx));
                 hear.unwrap_or(false)
@@ -339,7 +348,11 @@ impl MessageBox {
         self.is_focused
     }
 
+    /// Nothing happens if nobody can write in it.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        if self.fixed().is_some() {
+            return;
+        }
         self.field.read(cx).focus_handle(cx).focus(window, cx);
     }
 
@@ -526,7 +539,9 @@ impl MessageBox {
                 self.fades += 1;
                 cx.notify();
             }
-            TextFieldEvent::Pasted(entries) if self.feed.is_connected => {
+            TextFieldEvent::Pasted(entries)
+                if self.feed.is_connected && self.launching().is_none() =>
+            {
                 self.take_in(entries.clone(), cx);
             }
             TextFieldEvent::Moved => self.follow_typed(cx),
@@ -662,7 +677,7 @@ impl MessageBox {
     }
 
     fn button(&self, cx: &App) -> Button {
-        if self.feed.purpose == Purpose::Create {
+        if self.feed.purpose != Purpose::Send {
             return self.create_button(cx);
         }
         let has_any = !self.text(cx).trim().is_empty() || self.basket.has_any();
@@ -717,7 +732,8 @@ impl MessageBox {
         let size = theme.font_sizes.content;
         // Paseo's phone app has none, but its web page also has it on a phone.
         let has_hint = !cfg!(target_os = "ios") && !self.is_large;
-        let has_hint = has_hint && !self.is_focused && self.text(cx).is_empty();
+        let fixed = self.fixed().cloned();
+        let has_hint = has_hint && !self.is_focused && self.text(cx).is_empty() && fixed.is_none();
         let hint = has_hint.then(|| {
             let size = theme.font_sizes.sm;
             // Without any keys, Paseo leaves their place empty.
@@ -734,7 +750,7 @@ impl MessageBox {
                 .child(format!("{keys} to focus"))
         });
         // On a phone there is room for the button that makes the box larger, unless the hint is there.
-        let can_grow = is_compact && !self.is_large;
+        let can_grow = is_compact && !self.is_large && fixed.is_none();
         let after = if can_grow && !has_hint {
             px(36.)
         } else {
@@ -752,16 +768,32 @@ impl MessageBox {
             .text_size(size)
             .line_height(size * 1.4)
             .text_color(theme.colors.foreground)
-            .child(div().flex_1().min_w_0().pr(after).child(self.field.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr(after)
+                    .when(self.launching().is_some(), |text| {
+                        text.font_family(font::code(cx))
+                    })
+                    .map(|text| match fixed {
+                        Some(command) => text.child(Self::draw_fixed(command, cx)),
+                        None => text.child(self.field.clone()),
+                    }),
+            )
             .children(hint)
             .children(enlarge)
     }
 
-    fn draw_disc(&self, sizes: Sizes, cx: &Context<Self>) -> Control {
+    fn draw_disc(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> Control {
         let feed = &self.feed;
         let (button, press) = (self.button(cx), self.press(cx));
-        let button = match feed.purpose {
+        let button = match &feed.purpose {
             Purpose::Create => disc::create(button, press, sizes, cx),
+            Purpose::Launch(launching) => {
+                let has_label = matches!(launching, Launching::Fixed(_));
+                disc::launch(button, has_label, press, sizes, window, cx)
+            }
             Purpose::Send => disc::draw(
                 button,
                 feed.situation,
@@ -777,7 +809,20 @@ impl MessageBox {
 
     fn draw_buttons(&self, sizes: Sizes, window: &Window, cx: &Context<Self>) -> impl IntoElement {
         let feed = &self.feed;
-        let button = self.draw_disc(sizes, cx);
+        let button = self.draw_disc(sizes, window, cx);
+        let choices = self.launching().is_none().then(|| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(sizes.gap)
+                .child(
+                    attach::button(&self.attach, feed.is_open(), sizes, cx)
+                        .child(self.references.read(cx).picker().clone()),
+                )
+                .child(self.row.clone())
+        });
         div()
             .flex_none()
             .min_h(sizes.row)
@@ -785,22 +830,11 @@ impl MessageBox {
             .mr(-sizes.overhang)
             .flex()
             .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(sizes.gap)
-                    .child(
-                        attach::button(&self.attach, feed.is_open(), sizes, cx)
-                            .child(self.references.read(cx).picker().clone()),
-                    )
-                    .child(self.row.clone()),
-            )
+            .children(choices)
             .child(
                 div()
                     .flex_none()
+                    .ml_auto()
                     .flex()
                     .items_center()
                     .gap(sizes.gap)
@@ -815,8 +849,9 @@ impl MessageBox {
     /// The line around the box. It is an element of its own, because each fade needs a new name, and a
     /// button in an element that gets one between the press and the release would not be clicked.
     fn draw_border(&self, sizes: Sizes, cx: &App) -> AnyElement {
-        let from = self.border(!self.is_focused, cx);
-        let to = self.border(self.is_focused, cx);
+        let is_fixed = self.fixed().is_some();
+        let from = self.border(!self.is_focused && !is_fixed, cx);
+        let to = self.border(self.is_focused && !is_fixed, cx);
         // It lies over the edge of what is inside the box's own border.
         let edge = px(-1.);
         let line = div()
@@ -827,6 +862,8 @@ impl MessageBox {
             .left(edge)
             .rounded(sizes.radius)
             .border_1()
+            // Paseo's is dotted, which GPUI does not have.
+            .when(is_fixed, Styled::border_dashed)
             .border_color(to);
         if self.fades == 0 {
             return line.into_any_element();
@@ -939,7 +976,8 @@ impl MessageBox {
     fn follow_typed(&self, cx: &mut Context<Self>) {
         // A message that was recalled is sent as it is.
         let is_recalled = self.recall.is_showing(self.text(cx));
-        let typed = self.typed(cx).filter(|_| !is_recalled && !self.is_large);
+        let offers = !is_recalled && !self.is_large && self.launching().is_none();
+        let typed = self.typed(cx).filter(|_| offers);
         self.completion.update(cx, |own, cx| own.follow(typed, cx));
     }
 
@@ -1034,11 +1072,12 @@ impl Render for MessageBox {
         let is_compact = is_compact(window);
         let is_narrow = is_narrow(self.width, window);
         self.row.update(cx, |row, cx| row.set_narrow(is_narrow, cx));
-        let placeholder = if is_narrow {
+        let usual = if is_narrow {
             "Message, @files, /commands"
         } else {
             "Message the agent, tag @files, or use /commands and /skills"
         };
+        let placeholder = self.placeholder().cloned().unwrap_or(usual.into());
         let field_kind = self.field_kind(window);
         self.field.update(cx, |field, cx| {
             field.set_kind(field_kind, cx);

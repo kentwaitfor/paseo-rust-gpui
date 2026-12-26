@@ -47,6 +47,7 @@ impl<A> From<Item<A>> for Entry<A> {
 pub struct Item<A> {
     pub(super) name: Name,
     pub(super) label: SharedString,
+    pub(super) code: Option<SharedString>,
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) front: Option<Front>,
@@ -133,6 +134,7 @@ impl<A> Item<A> {
         Self {
             name,
             label,
+            code: None,
             does,
             description: None,
             front: None,
@@ -151,6 +153,13 @@ impl<A> Item<A> {
     #[must_use]
     pub fn description(mut self, text: impl Into<SharedString>) -> Self {
         self.description = Some(text.into());
+        self
+    }
+
+    /// A command, right after the label on the same line.
+    #[must_use]
+    pub fn code(mut self, text: impl Into<SharedString>) -> Self {
+        self.code = Some(text.into());
         self
     }
 

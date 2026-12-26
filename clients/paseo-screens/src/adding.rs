@@ -62,7 +62,8 @@ impl Screens {
             | Asked::OpenSettings
             | Asked::AgentProfiles
             | Asked::ToggleSettings
-            | Asked::Diagnostics => {}
+            | Asked::Diagnostics
+            | Asked::TerminalProfiles => {}
         }
     }
 

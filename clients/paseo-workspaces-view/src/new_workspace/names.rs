@@ -34,6 +34,18 @@ pub const ACTIONS: Name = Name::new("new-workspace-ref-picker-action");
 pub const BRANCH_OFF: Name = Name::new("new-workspace-ref-picker-branch-off");
 pub const CHECK_OUT: Name = Name::new("new-workspace-ref-picker-checkout");
 
+pub const LAUNCH: Name = Name::new("new-workspace-launch-trigger");
+pub const LAUNCHES: Name = Name::new("new-workspace-launch-menu");
+pub const CHAT: Name = Name::new("new-workspace-launch-option-chat");
+/// A terminal with nothing but a shell.
+pub const SHELL: Name = Name::new("new-workspace-launch-option-blank");
+pub const MANAGE_PROFILES: Name = Name::new("new-workspace-launch-manage-profiles");
+
+/// A terminal with this profile.
+pub fn launch(profile: &str) -> Name {
+    Name::of("new-workspace-launch-option", profile)
+}
+
 pub fn project(key: &ProjectKey) -> Name {
     Name::of("new-workspace-project-picker-option", key)
 }

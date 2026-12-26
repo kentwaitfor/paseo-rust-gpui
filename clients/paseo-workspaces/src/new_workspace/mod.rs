@@ -8,6 +8,7 @@ mod folder;
 mod moved;
 mod projects;
 mod setup;
+mod target;
 
 use paseo_protocol::{
     WorkspaceCreateRequestSource as Source, WorkspaceCreateRequestSourceDirectory as Directory,
@@ -22,6 +23,7 @@ pub use folder::folder_name;
 pub use moved::moved;
 pub use projects::{Candidate, Candidates, Choice, Choosing, Offer, Wish};
 pub use setup::{Around, Existing, Held, Isolation, Place, Setup, existing, holder, without_home};
+pub use target::Target;
 
 /// Where the daemon makes the workspace of a project.
 #[derive(Debug, Clone, PartialEq)]

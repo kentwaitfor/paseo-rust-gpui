@@ -253,7 +253,10 @@ impl Screens {
             self.ask_for_options(draft, setup, window, cx);
         }
         self.follow_repository(cx);
-        self.greet(Subject::Draft(draft.into()), &own, window, cx);
+        let page = self.page_of(draft);
+        if page.is_none_or(|page| page.terminal_box().is_none()) {
+            self.greet(Subject::Draft(draft.into()), &own, window, cx);
+        }
     }
 
     fn ask_for_options(&self, draft: &str, setup: Setup, window: &Window, cx: &Context<Self>) {

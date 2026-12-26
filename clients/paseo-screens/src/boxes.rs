@@ -31,6 +31,7 @@ use paseo_workspaces::{Subject, WorkspaceKey};
 use crate::archived::Standing;
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
+use crate::new_workspace::Page;
 use crate::offers::{Known, Whose};
 use crate::parts::parts_of;
 use crate::references::Followed;
@@ -364,6 +365,9 @@ impl Screens {
     }
 
     pub(crate) fn shown_box(&self) -> Option<Entity<MessageBox>> {
+        if let Some(own) = self.page.as_ref().and_then(Page::terminal_box) {
+            return Some(own.clone());
+        }
         if let Some(draft) = self.shown_draft() {
             return self.new_agents.box_of(draft).cloned();
         }

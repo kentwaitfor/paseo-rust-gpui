@@ -1829,6 +1829,7 @@ async fn a_workspace_is_made_once_with_its_agent() {
         draft: "draft_1".into(),
         source: source(json!({ "kind": "directory", "path": path, "projectId": project })),
         agent: None,
+        about: String::new(),
     });
     let empty = empty.await;
     assert_eq!(empty.agent, None);
@@ -1849,6 +1850,7 @@ async fn a_workspace_is_made_once_with_its_agent() {
             prompt: draft("one"),
             ..NewAgent::default()
         }),
+        about: String::new(),
     };
     let branched = make(new("off", "branch-off", "refs/heads/main")).await;
     assert!(line.is_broken());
