@@ -207,6 +207,7 @@ impl Live {
             resume: None,
             waiting: vec![],
             passing: false,
+            ..Opening::default()
         };
         let opened = provider.open(opening).await?;
         let handle = Arc::clone(&opened.handle);

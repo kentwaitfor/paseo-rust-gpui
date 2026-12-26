@@ -359,6 +359,7 @@ impl Live {
             variables: agent.variables,
             resume: Some(agent.session).filter(|session| !session.id.is_empty()),
             passing: false,
+            ..Opening::default()
         };
         let opened = provider.open(opening).await;
         let mut state = self.state.lock().await;

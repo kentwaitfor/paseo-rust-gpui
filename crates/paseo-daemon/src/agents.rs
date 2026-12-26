@@ -583,6 +583,7 @@ impl Agents {
             resume,
             waiting: vec![],
             passing: false,
+            ..Opening::default()
         };
         let Opened {
             session,

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::arrangement::{Arrangement, Fold, Grouping, Sort, reorder};
 use crate::collation::{by_name, by_text};
-use crate::key::{HostId, ProjectKey, WorkspaceKey};
+use crate::key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 use crate::project::{Everything, Host, Project, by_key, by_time};
 use crate::state::State;
 use crate::workspace::Workspace;
@@ -69,6 +69,10 @@ pub struct Group {
     pub state: Option<State>,
     /// Whether it can get a new workspace.
     pub can_add: bool,
+    /// For a project, where it is.
+    pub homes: Vec<ProjectHome>,
+    /// For a project, whether a daemon is about to remove it.
+    pub is_removing: bool,
     pub rows: Rows,
 }
 
@@ -217,6 +221,8 @@ impl View<'_> {
                 title: Some(project.name),
                 state: group.is_folded.then_some(state),
                 can_add: project.adds_workspaces,
+                homes: project.homes,
+                is_removing: project.is_removing,
                 ..group
             }
         });
@@ -281,6 +287,8 @@ impl View<'_> {
             is_folded: has_header && self.arrangement.is_folded(&fold),
             state: None,
             can_add: false,
+            homes: vec![],
+            is_removing: false,
             rows: self.rows(own.into_iter().map(row).collect(), &fold),
         }
     }

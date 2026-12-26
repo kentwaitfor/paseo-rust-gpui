@@ -11,10 +11,11 @@ use paseo_protocol::{
     WorkspaceProjectDescriptorPayloadProjectKind as Kind,
 };
 
+use crate::actions::Abilities;
 use crate::activity::Activities;
 use crate::arrangement::Sort;
 use crate::collation::{by_name, by_text};
-use crate::key::{HostId, ProjectKey};
+use crate::key::{HostId, ProjectHome, ProjectKey};
 use crate::workspace::Workspace;
 
 /// The projects and workspaces of a daemon.
@@ -47,6 +48,11 @@ pub struct Host<'a> {
     pub adds_workspaces: bool,
     /// Whether it can make a workspace that belongs to no project.
     pub adds_loose_workspaces: bool,
+    pub can: Abilities,
+    /// The user wants to archive these, and the daemon takes its time to look at them.
+    pub archiving: &'a BTreeSet<String>,
+    /// By the ids of the projects that it is about to remove.
+    pub removing: &'a BTreeSet<String>,
 }
 
 /// A project as a daemon knows it, for its settings.
@@ -89,6 +95,8 @@ pub fn placed(host: &HostId, told: &Told<'_>) -> Vec<Placed> {
 pub(crate) struct Project {
     pub(crate) key: ProjectKey,
     pub(crate) name: String,
+    pub(crate) homes: Vec<ProjectHome>,
+    pub(crate) is_removing: bool,
     pub(crate) adds_workspaces: bool,
     pub(crate) workspaces: Vec<Arc<Workspace>>,
     has_own_name: bool,
@@ -127,7 +135,7 @@ impl Everything {
         for ((host, all), keys) in known.iter().zip(&keys) {
             for said in &all.workspaces {
                 let activity = host.activities.get(said.id.trim());
-                let own = |key| Arc::new(Workspace::new(said, host.id, key, activity));
+                let own = |key| Arc::new(Workspace::new(said, host, key, activity));
                 let Some(id) = said.project_id.as_deref() else {
                     loose.push(own(None));
                     continue;
@@ -178,10 +186,17 @@ fn add(
     let adds = host.adds_workspaces || said.project_kind == Kind::Git;
     let own_name = said.project_custom_name.clone().flatten();
     let has_own_name = own_name.as_ref().is_some_and(|name| !name.is_empty());
+    let home = ProjectHome {
+        host: host.id.clone(),
+        id: said.project_id.clone(),
+    };
+    let is_removing = host.removing.contains(&said.project_id);
     let Some(known) = projects.get_mut(key) else {
         let project = Project {
             key: key.clone(),
             name: name_of(said),
+            homes: vec![home],
+            is_removing,
             adds_workspaces: adds,
             workspaces: vec![],
             has_own_name,
@@ -189,6 +204,8 @@ fn add(
         projects.insert(key.clone(), project);
         return;
     };
+    known.homes.push(home);
+    known.is_removing |= is_removing;
     known.adds_workspaces |= adds;
     if let Some(name) = own_name
         && has_own_name

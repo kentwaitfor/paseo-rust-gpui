@@ -3,7 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, Background, Div, Role, Stateful, div, linear_color_stop, linear_gradient, px, svg,
+    AnyView, App, Background, Div, Role, Stateful, div, linear_color_stop, linear_gradient, px, svg,
 };
 
 use crate::button::{Place, header_button, icon_button};
@@ -16,7 +16,8 @@ use crate::layout::{Layout, Sizing, ToggleOwner};
 use crate::names::{self, Name, Named};
 use crate::shell::AddProject;
 use crate::shortcut::Shortcut;
-use crate::theme::{Theme, icon, radius};
+use crate::theme::{ActiveTheme, Theme, icon, radius};
+use crate::toast;
 
 /// What opens a menu there, with its menu. Until it comes there is a button that does nothing.
 #[derive(Clone, Default)]
@@ -33,6 +34,8 @@ const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
 
 /// Of the bar over the end of a phone's list, without what the system covers.
 pub(crate) const FLOATING_BAR_HEIGHT: f32 = 108.;
+/// Of that bar, its buttons and what is below them.
+const FLOATING_BUTTONS: f32 = 60.;
 
 /// What the buttons do that every sidebar has.
 pub(crate) struct Presses {
@@ -48,8 +51,9 @@ pub(crate) fn wide(
     has_usage: bool,
     toggle: Press,
     presses: Presses,
-    theme: &Theme,
+    cx: &App,
 ) -> Div {
+    let theme = cx.theme();
     let insets = layout.sidebar.region.insets;
     div()
         .size_full()
@@ -66,10 +70,10 @@ pub(crate) fn wide(
         .child(top_line(layout, toggle, presses.new_workspace, theme))
         .child(
             div()
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .overflow_hidden()
-                .child(list.map_or_else(
+                .child(div().size_full().overflow_hidden().child(list.map_or_else(
                     || {
                         div()
                             .pt(px(10.))
@@ -77,7 +81,8 @@ pub(crate) fn wide(
                             .into_any_element()
                     },
                     IntoElement::into_any_element,
-                )),
+                )))
+                .child(toast::over_list(0., cx)),
         )
         .child(footer(layout, menus, has_usage, presses.settings, theme))
 }
@@ -91,8 +96,9 @@ pub(crate) fn compact(
     above: f32,
     top: impl FnOnce() -> Div,
     presses: Presses,
-    theme: &Theme,
+    cx: &App,
 ) -> Div {
+    let theme = cx.theme();
     let insets = layout.sidebar.region.insets;
     let content = list.map_or_else(
         || {
@@ -110,6 +116,7 @@ pub(crate) fn compact(
         .bg(theme.colors.surface_sidebar)
         .child(div().size_full().overflow_hidden().child(content))
         .child(floating_bar(insets.bottom, presses, menus, theme))
+        .child(toast::over_list(FLOATING_BUTTONS + insets.bottom, cx))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
