@@ -17,7 +17,7 @@ use paseo_protocol::{
 use crate::address::Address;
 use crate::chat::Time;
 use crate::files::{self, Downloads, Read, ReadFile};
-use crate::frames::{Agreed, Frame, TooLarge, Wire};
+use crate::frames::{Agreed, Frame, Limits, TooLarge, Wire};
 use crate::hello::{Introduction, Rejection, ServerInfo};
 pub use crate::liveness::MeasurementId;
 use crate::liveness::{self, Liveness, Next};
@@ -723,7 +723,7 @@ impl Connection {
         self.sockets += 1;
         self.socket = Some(Socket {
             id,
-            wire: Wire::default(),
+            wire: Wire::new(Limits::of(&self.settings.address)),
             broken: false,
             closed: false,
         });
