@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::lock::{Instance, Lock, Pid};
@@ -12,9 +13,10 @@ const EXIT_PAUSE: Duration = Duration::from_millis(100);
 const TIME_TO_END: Duration = Duration::from_secs(15);
 
 /// The daemon that this start of the app started, if there is one.
-#[derive(Debug, Default)]
+/// Every clone knows the same one, so that the app can stop it while it is still starting.
+#[derive(Debug, Clone, Default)]
 pub struct OwnDaemon {
-    started: Option<Instance>,
+    started: Arc<Mutex<Option<Instance>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,22 +79,27 @@ pub fn running(machine: &mut impl Machine) -> Result<Option<Lock>, Unreadable> {
 }
 
 impl OwnDaemon {
+    fn instance(&self) -> MutexGuard<'_, Option<Instance>> {
+        // Nothing can fail between two changes of it.
+        self.started.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Call it with the lock file that the started process wrote. A file with another number is of
     /// a daemon that was faster, and that one isn't the app's.
-    pub fn started(&mut self, child: Pid, lock: &Lock) -> bool {
+    pub fn started(&self, child: Pid, lock: &Lock) -> bool {
         let is_own = lock.instance.pid == child;
         if is_own {
-            self.started = Some(lock.instance.clone());
+            *self.instance() = Some(lock.instance.clone());
         }
         is_own
     }
 
     pub fn owns(&self, lock: &Lock) -> bool {
-        self.started.as_ref() == Some(&lock.instance)
+        self.instance().as_ref() == Some(&lock.instance)
     }
 
     /// For the moment when the app quits. Never touches a daemon of somebody else.
-    pub fn stop(&mut self, machine: &mut impl Machine) -> Result<Stopped, NotStopped> {
+    pub fn stop(&self, machine: &mut impl Machine) -> Result<Stopped, NotStopped> {
         match running(machine)? {
             None => Ok(self.forget()),
             Some(lock) if self.owns(&lock) => self.end(&lock, machine),
@@ -102,7 +109,7 @@ impl OwnDaemon {
 
     /// Stops the daemon that the user saw and agreed to stop, whoever started it.
     pub fn stop_confirmed(
-        &mut self,
+        &self,
         confirmed: &Instance,
         machine: &mut impl Machine,
     ) -> Result<Stopped, NotStopped> {
@@ -112,12 +119,12 @@ impl OwnDaemon {
         }
     }
 
-    fn forget(&mut self) -> Stopped {
-        self.started = None;
+    fn forget(&self) -> Stopped {
+        *self.instance() = None;
         Stopped::WasNotRunning
     }
 
-    fn end(&mut self, lock: &Lock, machine: &mut impl Machine) -> Result<Stopped, NotStopped> {
+    fn end(&self, lock: &Lock, machine: &mut impl Machine) -> Result<Stopped, NotStopped> {
         let pid = lock.instance.pid;
         if pid.is_first() || pid == machine.own_pid() {
             return Err(NotStopped::NoDaemon(pid));
@@ -144,7 +151,7 @@ impl OwnDaemon {
         }
         machine.remove_lock(&lock.instance);
         if self.owns(lock) {
-            self.started = None;
+            *self.instance() = None;
         }
         Ok(Stopped::Ended)
     }
