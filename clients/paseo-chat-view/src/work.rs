@@ -4,18 +4,23 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Entity, Pixels, SharedString, Window, div, px};
-use paseo_chat::{Folded, Group, Place, Sign, Told, spoken, target, tell, thinking};
+use paseo_chat::{
+    Folded, Group, Outcome, Place, Sign, Told, outcome, spoken, target, tell, thinking,
+};
 use paseo_client::chat::{Content, Row};
 use paseo_content::markdown::prepare::Growth;
+use paseo_protocol::AgentPermissionRequestPayloadDetail as Detail;
 use paseo_ui::icon::Icon;
 
+use crate::approval::card;
 use crate::badge::{Act, Badge, Shape};
 use crate::details::{self, Of, Room};
 use crate::known::Known;
 use crate::opened::{Fold, Opened};
+use crate::plan::Plan;
 use crate::scroll::Capped;
 use crate::texts::{Shelf, Texts};
-use crate::{names, notes, row};
+use crate::{names, notes, plan, row};
 
 /// How high the calls of a group get.
 const MOST: Pixels = px(460.);
@@ -102,6 +107,9 @@ impl Work<'_> {
                         cx,
                     ));
                 }
+                if let Detail::Plan(plan) = &call.detail {
+                    return Some(self.plan(&row.id, &plan.text, outcome(call), cx));
+                }
                 let agent = target(call).and_then(|id| self.known.agents.get(&id));
                 let place = Place {
                     folder: self.known.folder.as_deref(),
@@ -117,6 +125,28 @@ impl Work<'_> {
             _ => None,
         };
         Some(self.told(&row.id, &told, growth, is_alone, window, cx))
+    }
+
+    /// A plan that needs no answer any more.
+    fn plan(&self, id: &str, text: &str, outcome: Option<Outcome>, cx: &App) -> AnyElement {
+        let name = names::plan(id);
+        let fold = Fold::Plan {
+            id: id.to_owned(),
+            outcome,
+        };
+        let plan = Plan {
+            title: plan::title(outcome),
+            about: None,
+            text,
+            is_open: self.opened.has(&fold),
+            toggle_name: names::toggle(&name),
+            toggle: {
+                let toggle = self.toggle(fold);
+                Box::new(move |_, window, cx| toggle(window, cx))
+            },
+            shelf: self.shelf(id),
+        };
+        plan.draw(card(name, cx).my_3(), cx).into_any_element()
     }
 
     fn told(

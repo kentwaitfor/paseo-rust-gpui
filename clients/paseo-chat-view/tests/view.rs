@@ -6,6 +6,8 @@ mod commands;
 mod groups;
 #[path = "view/paging.rs"]
 mod paging;
+#[path = "view/plans.rs"]
+mod plans;
 mod sample;
 #[path = "view/senders.rs"]
 mod senders;

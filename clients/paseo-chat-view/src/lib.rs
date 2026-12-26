@@ -20,6 +20,7 @@ mod notes;
 mod opened;
 mod order;
 mod outline;
+mod plan;
 mod question_form;
 mod reveal;
 mod rewind;

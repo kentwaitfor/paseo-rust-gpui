@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, Role, SharedString, Stateful, Window, div, percentage, px};
+use gpui::{AnyElement, App, Div, Role, SharedString, Stateful, Window, div, px};
 use paseo_chat::{Action, Leave};
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Press, Ring};
@@ -16,10 +16,8 @@ use paseo_ui::theme::{ActiveTheme, icon, radius};
 
 use crate::details::{Of, Room, details};
 use crate::names;
+use crate::plan::{Plan, heading};
 use crate::texts::Shelf;
-
-/// A plan is above the details of a call, but there are never both.
-const PLAN: usize = 1 << 16;
 
 /// A card in the chat that waits for the user.
 pub(crate) fn card(name: Name, cx: &App) -> Stateful<Div> {
@@ -149,13 +147,14 @@ impl Card<'_> {
         if let (Some(plan), None) = (&leave.plan, &leave.tool) {
             let title = &leave.title;
             return self
-                .plan(card(name, cx), title, about, plan, cx)
+                .plan(title, about, plan)
+                .draw(card(name, cx), cx)
                 .child(self.answers(window, cx))
                 .into_any_element();
         }
         let plan = leave.plan.as_ref().map(|plan| {
             let inner = card(Name::of(name.as_str(), "plan"), cx);
-            self.plan(inner, "Proposed plan", None, plan, cx)
+            self.plan("Proposed plan", None, plan).draw(inner, cx)
         });
         let tool = leave.tool.as_ref();
         let of = Of {
@@ -175,45 +174,17 @@ impl Card<'_> {
             .into_any_element()
     }
 
-    fn plan(
-        &self,
-        card: Stateful<Div>,
-        title: &str,
-        about: Option<Div>,
-        plan: &str,
-        cx: &App,
-    ) -> Stateful<Div> {
-        let is_open = !self.progress.is_closed;
-        let turned = if is_open { 0.25 } else { 0. };
-        let chevron = Icon::ChevronRight
-            .draw(icon::MD, Sizing::Pointer)
-            .text_color(cx.theme().colors.foreground_muted)
-            .with_transformation(gpui::Transformation::rotate(percentage(turned)));
-        let name = names::plan_toggle(self.id);
-        let header = div()
-            .named(name.clone())
-            .role(Role::Button)
-            .aria_label(SharedString::from(title))
-            .aria_expanded(is_open)
-            .cursor_pointer()
-            .min_h_6()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(chevron)
-            .child(heading(title, cx));
+    fn plan<'a>(&self, title: &'a str, about: Option<Div>, text: &'a str) -> Plan<'a> {
         let act = self.act.clone();
-        let header = Control::new(name, header, Ring::Around(radius::SM))
-            .on_click(Box::new(move |_, _, cx| act(Move::Toggle, cx)));
-        let body = is_open.then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(about)
-                .child(self.shelf.prose(PLAN, plan))
-        });
-        card.gap_2().child(header).children(body)
+        Plan {
+            title,
+            about,
+            text,
+            is_open: !self.progress.is_closed,
+            toggle_name: names::plan_toggle(self.id),
+            toggle: Box::new(move |_, _, cx| act(Move::Toggle, cx)),
+            shelf: self.shelf.clone(),
+        }
     }
 
     /// What to say to it.
@@ -258,16 +229,6 @@ impl Card<'_> {
             .child(question)
             .child(buttons(self.is_compact).children(actions))
     }
-}
-
-fn heading(title: &str, cx: &App) -> Div {
-    let theme = cx.theme();
-    div()
-        .min_w_0()
-        .text_size(theme.font_sizes.base)
-        .line_height(px(22.))
-        .text_color(theme.colors.foreground)
-        .child(SharedString::from(title))
 }
 
 fn describe(about: &str, cx: &App) -> Div {

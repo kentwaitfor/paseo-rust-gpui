@@ -1373,6 +1373,7 @@ fn holds(item: &Item, fold: &Fold) -> bool {
         (Item::Folded(turn), Fold::Turn(host)) => turn.host == *host,
         (Item::Group(group), Fold::Group(id)) => group.id == *id,
         (Item::Group(group), Fold::Call { id, .. }) => group.calls.iter().any(|row| row.id == *id),
+        (Item::Row(row), Fold::Plan { id, .. }) => row.id == *id,
         (Item::Row(row), Fold::Call { id, .. } | Fold::Row(id)) => {
             let is_call = matches!(row.content, Content::ToolCall(_) | Content::Thought(_));
             row.id == *id && is_call == matches!(fold, Fold::Call { .. })

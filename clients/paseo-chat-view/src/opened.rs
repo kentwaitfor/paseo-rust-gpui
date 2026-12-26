@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use paseo_chat::Outcome;
+
 /// Something that opens and closes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fold {
@@ -16,6 +18,11 @@ pub(crate) enum Fold {
         /// It is open until the user closes it.
         starts_open: bool,
     },
+    /// The plan of an agent. It is as at first again when the user or the agent decides about it.
+    Plan {
+        id: String,
+        outcome: Option<Outcome>,
+    },
     /// Anything else that has a row, such as a task list.
     Row(String),
 }
@@ -28,6 +35,8 @@ pub(crate) struct Opened {
     groups: HashSet<String>,
     /// The ones that the user opened or closed.
     calls: HashMap<String, bool>,
+    /// As above, with what was decided then.
+    plans: HashMap<String, (Option<Outcome>, bool)>,
     rows: HashSet<String>,
 }
 
@@ -47,6 +56,11 @@ impl Opened {
             Fold::Call {
                 id, starts_open, ..
             } => self.calls.get(id).copied().unwrap_or(*starts_open),
+            Fold::Plan { id, outcome } => {
+                let own = self.plans.get(id).filter(|(of, _)| of == outcome);
+                let is_good = !matches!(outcome, Some(Outcome::Rejected | Outcome::Canceled));
+                own.map_or(is_good, |(_, is_open)| *is_open)
+            }
             Fold::Row(id) => self.rows.contains(id),
         }
     }
@@ -62,6 +76,9 @@ impl Opened {
                     set(&mut self.groups, id.clone(), opens);
                 }
                 self.calls.insert(id, opens);
+            }
+            Fold::Plan { id, outcome } => {
+                self.plans.insert(id, (outcome, opens));
             }
             Fold::Row(id) => set(&mut self.rows, id, opens),
         }

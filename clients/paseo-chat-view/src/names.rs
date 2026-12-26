@@ -170,6 +170,11 @@ pub fn approval(request: &str) -> Name {
 }
 
 /// What opens and closes the plan. In Paseo it has no name.
+/// A plan in the chat that needs no answer any more.
+pub fn plan(id: &str) -> Name {
+    Name::of("timeline-plan-card", id)
+}
+
 pub fn plan_toggle(request: &str) -> Name {
     Name::of("permission-plan-toggle", request)
 }
