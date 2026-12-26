@@ -1,7 +1,8 @@
 //! The changes of a workspace, in the explorer or in a tab.
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, Subscription, Window};
+use gpui::{App, AsyncWindowContext, Context, Entity, EventEmitter, Subscription, Window};
+use paseo_changes_view::asking::discard_changes;
 use paseo_changes_view::{BranchEvent, Panel, PanelEvent, Preferences, Shows};
 use paseo_client::files::ReadFile;
 use paseo_client::files::folders::{Change, NotChanged};
@@ -9,14 +10,13 @@ use paseo_content::diff::Arrangement;
 use paseo_ui::content::Choices;
 use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::layout::Viewport;
-use paseo_ui::question::{self, Question};
 use paseo_ui::storage::{Storage, storage};
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::FileSpot;
 use serde_json::{Map, Value, json};
 
 use crate::explorer::Wanted;
-use crate::repository::{Repository, Watcher, complain};
+use crate::repository::{Repository, Watcher, complain, words};
 use crate::terminals::copy;
 
 pub(crate) struct ChangesPane {
@@ -227,7 +227,7 @@ impl ChangesPane {
                 .detach();
             }
             BranchEvent::Switch(branch) => {
-                repository.update(cx, |own, cx| own.switch(branch, cx));
+                repository.update(cx, |own, cx| own.switch(branch, window, cx));
             }
             BranchEvent::ShowRequest => cx.emit(Wanted::Request),
             BranchEvent::OpenRequest(url) => cx.open_url(url),
@@ -278,21 +278,19 @@ impl ChangesPane {
                 .detach();
             }
             FileAction::Discard => {
-                let message = format!("Changes to \"{path}\" will be permanently discarded.");
-                let question = Question::new("Discard changes?", message, "Discard");
                 let paths = [Some(path), old_path];
                 let paths = paths.into_iter().flatten().map(String::from).collect();
                 let repository = self.repository.downgrade();
-                // While the menu tells what was chosen, the window can't ask.
-                window.defer(cx, move |window, cx| {
-                    let answer = question::ask(question, window, cx);
-                    cx.spawn(async move |cx| {
-                        if answer.await {
-                            let _ = repository.update(cx, |own, cx| own.discard(paths, cx));
-                        }
-                    })
-                    .detach();
-                });
+                let discard = async move |cx: &mut AsyncWindowContext| {
+                    // Another workspace may be open by now.
+                    let Ok(discard) = repository.update(cx, |own, cx| own.discard(paths, cx))
+                    else {
+                        return Ok(());
+                    };
+                    let done = discard.await;
+                    done.map_err(|why| words(why, "Failed to discard changes"))
+                };
+                discard_changes(path, discard, window, cx);
             }
             // They are not offered here.
             _ => {}

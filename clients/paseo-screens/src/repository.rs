@@ -5,9 +5,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Task};
+use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window};
 use paseo_changes::{Checkout as Seen, Commits, Comparison, Diff, File, Place};
+use paseo_changes_view::asking::{self, Switches};
 use paseo_changes_view::{GitButton, GitButtonStyle, GitEvent, Status, Told};
+use paseo_client::checkouts::branches::{NotSwitched, Stash};
 use paseo_client::checkouts::checks::About;
 use paseo_client::checkouts::{
     self, ActionKind, Activity, CheckoutStatus, Fetched, MergeMethod, PullRequestStatus,
@@ -431,9 +433,8 @@ impl Repository {
         );
     }
 
-    pub(crate) fn discard(&self, paths: Vec<String>, cx: &mut Context<Self>) {
-        let discard = checkouts::Action::Discard(paths);
-        self.do_quietly(discard, "Failed to discard changes", cx);
+    pub(crate) fn discard(&self, paths: Vec<String>, cx: &mut App) -> Task<Result<(), String>> {
+        self.checkout.run(checkouts::Action::Discard(paths), cx)
     }
 
     /// Only a failure is told.
@@ -451,15 +452,12 @@ impl Repository {
         self.checkout.branches(cx)
     }
 
-    /// The question about what is not committed is still to come. Until then it says why not.
-    pub(crate) fn switch(&self, branch: &str, cx: &mut Context<Self>) {
-        let switching = self.checkout.switch(branch, cx);
-        cx.spawn(async move |_, cx| {
-            if let Err(why) = switching.await {
-                cx.update(|cx| complain(why, "Failed to switch branch", cx));
-            }
-        })
-        .detach();
+    /// Asks about what is not committed or was put aside, and tells what goes wrong.
+    pub(crate) fn switch(&self, to: &str, window: &mut Window, cx: &mut App) {
+        let git = self.status.value.as_ref();
+        let from = git.and_then(|status| Seen::from(&**status).git?.branch);
+        let folder = Rc::new(Branches(self.checkout.clone()));
+        asking::switch_branch(folder, from, to.to_owned(), window, cx);
     }
 
     pub(crate) fn bases(&self, text: &str, cx: &mut App) -> Task<Result<Vec<String>, String>> {
@@ -471,13 +469,50 @@ impl Repository {
     }
 }
 
+struct Branches(Rc<dyn Checkout>);
+
+impl Switches for Branches {
+    type Stash = Stash;
+
+    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), asking::NotSwitched>> {
+        let switching = self.0.switch(branch, cx);
+        cx.spawn(async move |_| {
+            switching.await.map_err(|not| match not {
+                NotSwitched::Uncommitted(why) => {
+                    asking::NotSwitched::Uncommitted(why.to_string().into())
+                }
+                NotSwitched::Failed(why) => asking::NotSwitched::Failed(why.to_string().into()),
+            })
+        })
+    }
+
+    fn put_aside(&self, branch: Option<&str>, cx: &mut App) -> Task<Result<(), SharedString>> {
+        told(self.0.put_aside(branch, cx), cx)
+    }
+
+    fn stash_of(&self, branch: &str, cx: &mut App) -> Task<Result<Option<Stash>, SharedString>> {
+        told(self.0.stash_of(branch, cx), cx)
+    }
+
+    fn bring_back(&self, stash: Stash, cx: &mut App) -> Task<Result<(), SharedString>> {
+        told(self.0.bring_back(stash, cx), cx)
+    }
+}
+
+fn told<T: 'static>(answer: Task<Result<T, String>>, cx: &App) -> Task<Result<T, SharedString>> {
+    cx.spawn(async move |_| answer.await.map_err(SharedString::from))
+}
+
 /// The daemon's own words, if it has any.
-pub(crate) fn complain(why: String, otherwise: &'static str, cx: &mut App) {
-    let text: SharedString = match why.trim() {
+pub(crate) fn words(why: String, otherwise: &'static str) -> SharedString {
+    match why.trim() {
         "" => otherwise.into(),
         _ => why.into(),
-    };
-    toast::show(Toast::error(text), cx);
+    }
+}
+
+pub(crate) fn complain(why: String, otherwise: &'static str, cx: &mut App) {
+    toast::show(Toast::error(words(why, otherwise)), cx);
 }
 
 fn ship_name(root: &str) -> String {

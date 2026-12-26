@@ -2,6 +2,8 @@
 
 use paseo_changes::Diff;
 use paseo_changes_view::names as changes;
+use paseo_client::Failure;
+use paseo_client::checkouts::branches::{self, NotSwitched, Stash};
 use paseo_client::checkouts::checks::About;
 use paseo_client::checkouts::{Action, CheckoutStatus, Fetched};
 use paseo_client::files::Folder;
@@ -9,6 +11,7 @@ use paseo_client::files::folders::{self, Listed, NotChanged};
 use paseo_files_view::names as file;
 use paseo_protocol::{CheckoutCheckDetails, CheckoutStatusResponsePayload};
 use paseo_screens::{Checkout, FromCheckout, Look, Tree};
+use paseo_ui::question;
 use paseo_ui::tree::pressed;
 use paseo_workspaces::ExplorerView;
 
@@ -48,6 +51,7 @@ impl Folders {
             looks: Cell::default(),
             lists: Cell::default(),
             reads: Cell::default(),
+            is_aside: Cell::default(),
             _listening: listen(&self.0, folder.to_owned(), hear, cx),
         })
     }
@@ -109,6 +113,7 @@ struct Followed {
     looks: Cell<Option<Look>>,
     lists: Cell<bool>,
     reads: Cell<bool>,
+    is_aside: Cell<bool>,
     _listening: Task<()>,
 }
 
@@ -171,8 +176,34 @@ impl Checkout for Followed {
         Task::ready(Ok(vec!["main".into(), "other".into()]))
     }
 
-    fn switch(&self, branch: &str, _: &mut gpui::App) -> Task<Result<(), String>> {
+    /// Changes are in the way of "other" until they are put aside.
+    fn switch(&self, branch: &str, _: &mut gpui::App) -> Task<Result<(), NotSwitched>> {
         self.notes.borrow_mut().push(format!("switch {branch}"));
+        let is_free = branch != "other" || self.is_aside.get();
+        Task::ready(if is_free {
+            Ok(())
+        } else {
+            let why = Failure::NotAsked("Uncommitted changes".into());
+            Err(NotSwitched::Uncommitted(why))
+        })
+    }
+
+    fn put_aside(&self, branch: Option<&str>, _: &mut gpui::App) -> Task<Result<(), String>> {
+        let branch = branch.unwrap_or("nothing");
+        self.notes.borrow_mut().push(format!("aside of {branch}"));
+        self.is_aside.set(true);
+        Task::ready(Ok(()))
+    }
+
+    fn stash_of(&self, branch: &str, _: &mut gpui::App) -> Task<Result<Option<Stash>, String>> {
+        self.notes.borrow_mut().push(format!("aside on {branch}"));
+        let entry = json!({ "index": 0, "message": "", "branch": branch, "isPaseo": true });
+        let all = json!({ "cwd": "/repo", "entries": [entry], "error": null, "requestId": "" });
+        Task::ready(Ok(branches::stash_of(&from(all), branch)))
+    }
+
+    fn bring_back(&self, _: Stash, _: &mut gpui::App) -> Task<Result<(), String>> {
+        self.notes.borrow_mut().push("bring back".into());
         Task::ready(Ok(()))
     }
 
@@ -517,4 +548,39 @@ fn a_commit_shows_its_files_in_a_tab() {
     app.driver.wait(Duration::from_secs(1));
     assert!(app.is_there(&list::tab(&Subject::Changes)));
     assert!(!app.is_there(&tab));
+}
+
+#[test]
+fn changes_can_be_put_aside_to_switch_the_branch() {
+    let mut app = beside(WIDE);
+    app.show_checkout(in_git());
+    app.driver.click(&shell::EXPLORER_TOGGLE);
+    app.driver.click(&explorer_tab(ExplorerView::Changes));
+    app.of_explorer();
+    let branch = |at: usize| Name::of(changes::BRANCHES.as_str(), format!("option-{at}"));
+    let switch = |app: &mut App, at: usize| {
+        app.driver.click(&changes::BRANCH);
+        app.driver.click(&branch(at));
+    };
+    switch(&mut app, 1);
+    let asked = app.label(&question::QUESTION).unwrap();
+    assert!(asked.contains("Uncommitted changes"), "{asked}");
+    app.driver.click(&YES);
+    assert_eq!(
+        app.of_explorer(),
+        ["switch other", "aside of feature", "switch other"]
+    );
+
+    switch(&mut app, 0);
+    let asked = app.label(&question::QUESTION).unwrap();
+    assert!(asked.contains("Restore stashed changes?"), "{asked}");
+    app.driver.click(&YES);
+    assert_eq!(
+        app.of_explorer(),
+        ["switch main", "aside on main", "bring back"]
+    );
+    assert_eq!(
+        app.label(&TOAST).as_deref(),
+        Some("Stashed changes restored")
+    );
 }

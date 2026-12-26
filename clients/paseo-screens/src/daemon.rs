@@ -10,6 +10,7 @@ use paseo_changes::{Comparison, Diff, File as ChangedFile};
 use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
+use paseo_client::checkouts::branches::{NotSwitched, Stash};
 use paseo_client::checkouts::checks::{About, Telling};
 use paseo_client::checkouts::{
     Action, ActionKind, Activity, CheckoutStatus, Commits, Fetched, Progress, PullRequestStatus,
@@ -292,7 +293,12 @@ pub trait Checkout {
     /// Ends when it is done and all that is followed is up to date.
     fn run(&self, action: Action, cx: &mut App) -> Task<Result<(), String>>;
     fn branches(&self, cx: &mut App) -> Task<Result<Vec<String>, String>>;
-    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), String>>;
+    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), NotSwitched>>;
+    /// Puts everything aside that is not committed. `branch` is where it belongs.
+    fn put_aside(&self, branch: Option<&str>, cx: &mut App) -> Task<Result<(), String>>;
+    /// What was put aside on a branch.
+    fn stash_of(&self, branch: &str, cx: &mut App) -> Task<Result<Option<Stash>, String>>;
+    fn bring_back(&self, stash: Stash, cx: &mut App) -> Task<Result<(), String>>;
     /// Whole references that fit a text and can be the base.
     fn bases(&self, text: &str, cx: &mut App) -> Task<Result<Vec<String>, String>>;
     /// Gives a workspace in this folder another base.
