@@ -214,6 +214,7 @@ impl Tools {
                 asks_nobody: (of_caller.as_ref())
                     .is_some_and(|provider| provider.asks_nobody(&caller.options)),
             }),
+            unattended: false,
         };
         let mode = beginner.begin(&mut options);
         let mode = mode.map_err(|error| error.to_string())?;

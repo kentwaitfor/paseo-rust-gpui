@@ -221,7 +221,7 @@ impl Sight for Sights {
         (seen.running && !excepted)
             || agent.next_turn()
             // Without the agents that it follows: two that follow each other would never end.
-            || agent.background().is_some_and(|all| !all.is_empty())
+            || agent.works_in_background()
             || !agent.requests().is_empty()
             || seen.waiting.iter().any(|sender| {
                 !matches!(sender, Some(Sender::Notice(from, _)) if except.contains(&*from.agent))
@@ -323,8 +323,7 @@ impl Desk {
         let fails = agent.status() == Status::Error && seen.agent.status() != Status::Error;
         let expected = seen.agent.next_turn() && !agent.next_turn();
         // The list itself comes before the agent that has it.
-        let goes_on = |agent: &Agent| agent.background().is_some_and(|all| !all.is_empty());
-        let rests = goes_on(&seen.agent) && !goes_on(agent);
+        let rests = seen.agent.works_in_background() && !agent.works_in_background();
         let alone = seen.agent.parent().is_some() && seen.agent.parent() != agent.parent();
         seen.agent.clone_from(agent);
         let running = seen.running;
@@ -494,7 +493,7 @@ mod tests {
     use std::sync::Mutex;
 
     use futures_util::FutureExt;
-    use paseo_core::agents::{Plan, Session, Watch, Work};
+    use paseo_core::agents::{Errands, Plan, Session, Watch, Work};
     use paseo_core::timeline::ToolCall;
     use serde_json::json;
 
@@ -721,10 +720,10 @@ mod tests {
             since: "then".into(),
             token: "secret".into(),
         };
-        assert!(b.has_errands(vec![watch.into()]));
+        assert!(b.has_errands(Errands::Watches, vec![watch.into()]));
         scene.turn(&mut b, "1", asked());
         assert_eq!(scene.letters().await, []);
-        assert!(b.has_errands(vec![]));
+        assert!(b.has_errands(Errands::Watches, vec![]));
         scene.updates.publish(Update::Agent(Box::new(b)));
         assert_eq!(scene.letters().await.len(), 1);
     }

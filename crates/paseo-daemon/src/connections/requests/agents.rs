@@ -108,7 +108,9 @@ pub async fn answer(
             going.into()
         }
         Request::AgentBackgroundWorkStopRequest(request) => {
-            agent_requests::stop_work(daemon, *request).await.into()
+            agent_requests::stop_work(daemon, *request, outbox)
+                .await
+                .into()
         }
         Request::AgentProviderSubagentsListRequest(request) => {
             subagent_requests::list(daemon, *request).await.into()

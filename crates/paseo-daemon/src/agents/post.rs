@@ -5,13 +5,15 @@ use std::sync::{Arc, Weak};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use paseo_core::agents::Going;
 use paseo_core::agents::letters::{Letter, Sender};
+use paseo_core::agents::news::End;
+use paseo_core::agents::{Errands, Going};
 use tokio::sync::mpsc;
 
 use super::{AgentError, Agents, Message, When};
 use crate::adapters::uploads::Words;
 use crate::followers::{Followers, Post};
+use crate::schedules::{self, Schedules};
 use crate::updates::Update;
 use crate::watches::{Audience, Watches};
 
@@ -99,7 +101,28 @@ impl Audience for Weak<Agents> {
             let Some(agents) = agents else { return };
             // It may be deleted by now.
             if let Ok(live) = agents.find(&agent).await {
-                live.state.lock().await.has_errands(all);
+                live.state.lock().await.has_errands(Errands::Watches, all);
+            }
+        }
+        .boxed()
+    }
+}
+
+impl schedules::Audience for Weak<Agents> {
+    fn is_active(&self, agent: String) -> BoxFuture<'static, bool> {
+        Audience::is_active(self, agent)
+    }
+
+    fn show(&self, agent: String, all: Vec<Going>) -> BoxFuture<'static, ()> {
+        let agents = self.upgrade();
+        async move {
+            let Some(agents) = agents else { return };
+            // It may be deleted by now.
+            if let Ok(live) = agents.find(&agent).await {
+                live.state
+                    .lock()
+                    .await
+                    .has_errands(Errands::Heartbeats, all);
             }
         }
         .boxed()
@@ -107,6 +130,23 @@ impl Audience for Weak<Agents> {
 }
 
 impl Agents {
+    /// Ends the heartbeats of agents that are archived from now on. Those of a deleted agent end at their next run.
+    pub fn end_heartbeats(&self, schedules: &Arc<Schedules>) {
+        let (gone, mut all) = mpsc::unbounded_channel();
+        self.updates.listen(move |update| match &**update {
+            Update::Left(departure) if departure.end == End::Archived => {
+                gone.send(departure.agent.clone()).is_ok()
+            }
+            _ => true,
+        });
+        let schedules = Arc::clone(schedules);
+        tokio::spawn(async move {
+            while let Some(agent) = all.recv().await {
+                schedules.end_for(&agent).await;
+            }
+        });
+    }
+
     /// Ends the watches of agents that are archived or deleted from now on.
     pub fn forget_watches(&self, watches: &Arc<Watches>) {
         let (gone, mut all) = mpsc::unbounded_channel();

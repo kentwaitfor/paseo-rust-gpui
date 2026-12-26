@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use paseo_core::agents::{Plan, Reason, Visibility};
 use paseo_core::workspaces::{Wishes, Workspace};
@@ -29,6 +29,7 @@ use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
 use crate::providers::Provider;
 use crate::pushes::Pushes;
+use crate::schedules::Schedules;
 use crate::scripts::Scripts;
 use crate::terminal_worker::launch_inside;
 use crate::terminals::{self, Terminals};
@@ -63,6 +64,8 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
     let code_hosts = Arc::new(CodeHosts::default());
     let sources = Arc::<CodeHosts>::clone(&code_hosts);
     let audience = Arc::new(Arc::downgrade(&agents));
+    let schedules = Schedules::load(&folder.0, Arc::<Weak<Agents>>::clone(&audience));
+    let schedules = schedules.await.unwrap();
     let watches = Watches::start(&folder.0, sources, audience).await;
     Daemon {
         home: folder.0.clone(),
@@ -84,6 +87,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         icons: Icons::new(&folder.0),
         installations: Arc::new(Installations::new(Arc::clone(&updates))),
         code_hosts,
+        schedules,
         watches,
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         diffs: Arc::default(),

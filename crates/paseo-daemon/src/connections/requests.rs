@@ -24,6 +24,7 @@ mod daemon;
 mod files;
 mod git;
 mod providers;
+mod schedules;
 mod terminals;
 mod workspaces;
 
@@ -89,6 +90,7 @@ async fn reply(
     let request = ask!(request, files);
     let request = ask!(request, git);
     let request = ask!(request, terminals);
+    let request = ask!(request, schedules);
     daemon::answer(daemon, request, text, outbox).await
 }
 
