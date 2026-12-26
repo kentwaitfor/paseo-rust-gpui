@@ -4272,6 +4272,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-pull-request"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-git-actions",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-pull-request-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-pull-request",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-references"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4311,6 +4335,10 @@ dependencies = [
  "serde_json",
  "web-time",
 ]
+
+[[package]]
+name = "paseo-second-start"
+version = "0.22.4-alpha.1"
 
 [[package]]
 name = "paseo-settings"
@@ -4428,6 +4456,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "url",
 ]
 

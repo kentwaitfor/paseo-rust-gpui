@@ -13,6 +13,7 @@ pub mod names;
 pub mod pictures;
 pub mod project_config;
 pub mod pull_requests;
+pub mod pushes;
 pub mod remotes;
 pub mod scripts;
 pub mod search;

@@ -6,14 +6,19 @@
 
 use paseo_protocol::{
     BranchSuggestionsRequest, BranchSuggestionsRequestRefMode, BranchSuggestionsResponsePayload,
-    CheckoutSwitchBranchRequest, CheckoutSwitchBranchResponsePayload, StashListRequest,
-    StashListResponsePayload, StashPopRequest, StashPopResponsePayload, StashSaveRequest,
-    StashSaveResponsePayload, WorkspaceBaseBranchSetRequest, WorkspaceBaseBranchSetResponsePayload,
+    BranchSuggestionsResponsePayloadBranchDetailsItem, CheckoutSwitchBranchRequest,
+    CheckoutSwitchBranchResponsePayload, CheckoutWorktree, CheckoutWorktreesListRequest,
+    CheckoutWorktreesListResponsePayload, Number, StashListRequest, StashListResponsePayload,
+    StashPopRequest, StashPopResponsePayload, StashSaveRequest, StashSaveResponsePayload,
+    WorkspaceBaseBranchSetRequest, WorkspaceBaseBranchSetResponsePayload,
 };
 
 use super::status::refused;
 use crate::hello::ServerInfo;
 use crate::questions::Failure;
+
+/// A branch, and on which sides it is.
+pub type BranchDetail = BranchSuggestionsResponsePayloadBranchDetailsItem;
 
 /// How many branches to ask for.
 const MOST: i64 = 200;
@@ -59,11 +64,62 @@ pub fn list_bases(cwd: &str, text: &str) -> BranchSuggestionsRequest {
     }
 }
 
+/// The question for the branches that a new worktree can start from, and that fit a text.
+pub fn list_details(cwd: &str, text: &str) -> BranchSuggestionsRequest {
+    BranchSuggestionsRequest {
+        query: Some(text.to_owned()).filter(|text| !text.is_empty()),
+        limit: Some(20),
+        ..list(cwd)
+    }
+}
+
+/// The answer to [`list_details`]. As in Paseo, nothing is said of an error.
+pub fn details(answer: &BranchSuggestionsResponsePayload) -> Vec<BranchDetail> {
+    let details = answer.branch_details.iter().flatten().cloned();
+    let details: Vec<_> = details.collect();
+    if !details.is_empty() {
+        return details;
+    }
+    // Older daemons only have names.
+    let detail = |name: &String| BranchDetail {
+        name: name.clone(),
+        committer_date: Number(0.),
+        has_local: None,
+        has_remote: None,
+        local_ahead: None,
+        local_behind: None,
+    };
+    answer.branches.iter().map(detail).collect()
+}
+
 /// The answer to [`list`] and [`list_bases`].
 pub fn listed(answer: &BranchSuggestionsResponsePayload) -> Result<Vec<String>, Failure> {
     match answer.error.as_deref() {
         None | Some("") => Ok(answer.branches.clone()),
         Some(error) => Err(said_no(error)),
+    }
+}
+
+pub fn lists_worktrees(server: &ServerInfo) -> bool {
+    server.can("checkoutWorktreeList")
+}
+
+/// The question for all worktrees of the repository.
+pub fn list_worktrees(cwd: &str) -> CheckoutWorktreesListRequest {
+    CheckoutWorktreesListRequest {
+        r#type: Default::default(),
+        cwd: cwd.to_owned(),
+        request_id: String::new(),
+    }
+}
+
+/// The answer to [`list_worktrees`].
+pub fn listed_worktrees(
+    answer: &CheckoutWorktreesListResponsePayload,
+) -> Result<Vec<CheckoutWorktree>, Failure> {
+    match &answer.error {
+        None => Ok(answer.worktrees.clone()),
+        Some(error) => Err(refused(error)),
     }
 }
 

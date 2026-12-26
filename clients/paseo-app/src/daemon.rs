@@ -30,7 +30,7 @@ use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_hosts::{
-    Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
+    Direct, Endpoint, Password, Reached, Refusal, Registry, ServerId, Target, describe_failure,
 };
 use paseo_hosts_view::{AddHost, Connecting};
 use paseo_network::{
@@ -54,6 +54,7 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
 
+use crate::Kept;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
 use crate::profiles;
@@ -792,6 +793,8 @@ struct Link {
     password: Option<Password>,
     /// When it was connected last.
     online: Option<String>,
+    /// The list of hosts had it once. When it is no longer there, the link ends.
+    is_known: bool,
     _listen: [Task<()>; 2],
 }
 
@@ -817,7 +820,8 @@ pub(crate) struct Daemons {
     /// The link to the daemon that the setup is for.
     set_up: Option<LinkId>,
     storage: Rc<dyn Storage>,
-    hosts: Hosts,
+    /// The same for all windows.
+    hosts: Entity<Hosts>,
     /// The host of the workspace that was open last. At the start, only this one is shown.
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
@@ -832,7 +836,7 @@ pub(crate) fn connect(
     shell: &Entity<Shell>,
     settings: Entity<SettingsScreen>,
     guide: Entity<Guide>,
-    storage: &Rc<dyn Storage>,
+    kept: &Kept,
     near: Option<Direct>,
     window: &mut Window,
     cx: &mut App,
@@ -842,8 +846,7 @@ pub(crate) fn connect(
         again.update(cx, |guide, cx| guide.reopen(cx));
     })
     .detach();
-    let daemons =
-        cx.new(|cx| Daemons::new(shell, settings.clone(), guide, storage, near, window, cx));
+    let daemons = cx.new(|cx| Daemons::new(shell, settings.clone(), guide, kept, near, window, cx));
     // It knows the settings, so the settings must not keep it: a closed window would stay connected.
     let changing = daemons.downgrade();
     window
@@ -876,7 +879,7 @@ impl Daemons {
         shell: &Entity<Shell>,
         settings: Entity<SettingsScreen>,
         guide: Entity<Guide>,
-        storage: &Rc<dyn Storage>,
+        kept: &Kept,
         near: Option<Direct>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -887,6 +890,11 @@ impl Daemons {
             }
             // The connections need a moment to send it. GPUI waits no longer than a little more.
             cx.background_executor().timer(Duration::from_millis(50))
+        })
+        .detach();
+        // This window or another one changed them.
+        cx.observe_in(&kept.hosts, window, |daemons, _, window, cx| {
+            daemons.follow_hosts(window, cx);
         })
         .detach();
         // A connection may have died unnoticed while nobody looked.
@@ -903,17 +911,18 @@ impl Daemons {
             settings,
             guide,
             set_up: None,
-            hosts: Hosts::open(storage.clone()),
-            storage: storage.clone(),
+            hosts: kept.hosts.clone(),
+            storage: kept.storage.clone(),
             links: BTreeMap::new(),
             next: LinkId(0),
             shown: None,
             pages: None,
             last: None,
         };
-        let last = paseo_screens::last_host(&**storage);
-        let places = daemons.hosts.places(near, last.as_deref());
-        let last = last.and_then(|last| daemons.hosts.find(&last));
+        let last = paseo_screens::last_host(&*kept.storage);
+        let hosts = daemons.hosts.read(cx);
+        let places = hosts.places(near, last.as_deref());
+        let last = last.and_then(|last| hosts.find(&last));
         daemons.last = last.map(|host| host.server_id().clone());
         if places.is_empty() {
             say("There is no daemon to connect to.");
@@ -968,6 +977,7 @@ impl Daemons {
             }
         });
         let link = Link {
+            is_known: self.hosts.read(cx).at(&connection).is_some(),
             client,
             connection,
             password,
@@ -983,7 +993,7 @@ impl Daemons {
             return;
         };
         let server = link.client.status().server;
-        let may_show = self.shown.is_none() && self.is_first(link);
+        let may_show = self.shown.is_none() && self.is_first(link, cx);
         let version = server.and_then(|server| server.version.clone());
         say(&format!(
             "Daemon {}: {state:?}",
@@ -994,7 +1004,7 @@ impl Daemons {
                 if let Some(link) = self.links.get_mut(&id) {
                     link.online = Some(crate::hosts::now());
                 }
-                self.keep(id);
+                self.keep(id, cx);
                 self.set_up(id, cx);
                 if may_show {
                     self.show(id, window, cx);
@@ -1016,17 +1026,18 @@ impl Daemons {
 
     /// Tells the settings about the daemon that the screens show, or about the first known one.
     fn tell_settings(&mut self, cx: &mut Context<Self>) {
+        let hosts = self.hosts.read(cx);
         let shown = self.shown.as_ref().map(|(id, _)| *id);
         let mut reached = shown.into_iter().chain(self.links.keys().copied());
         let found = reached.find_map(|id| {
             let link = self.links.get(&id)?;
-            Some((id, link, self.hosts.at(&link.connection)?))
+            Some((id, link, hosts.at(&link.connection)?))
         });
         let host = found.map(|(_, link, known)| host(known, &link.client));
-        let known = self.hosts.all().iter();
+        let known = hosts.all().iter();
         let known = known.map(|host| {
             let is_it = |link: &&Link| {
-                let at = self.hosts.at(&link.connection);
+                let at = hosts.at(&link.connection);
                 at.is_some_and(|at| at.server_id() == host.server_id())
             };
             known_host(host, self.links.values().find(is_it))
@@ -1126,57 +1137,52 @@ impl Daemons {
     }
 
     /// Whether this is what to show at the start.
-    fn is_first(&self, link: &Link) -> bool {
+    fn is_first(&self, link: &Link, cx: &App) -> bool {
         let Some(last) = &self.last else {
             return true;
         };
-        let host = self.hosts.at(&link.connection);
+        let host = self.hosts.read(cx).at(&link.connection);
         host.is_some_and(|host| host.server_id() == last)
     }
 
     /// Does what the pages of the hosts in the settings ask for.
     fn change(&mut self, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
-        match change {
-            HostChange::Add => return self.ask_how(window, cx),
-            HostChange::Rename(id, name) => self
-                .hosts
-                .change(|hosts, now| hosts.rename(&id, &name, now)),
-            HostChange::Look(id, look) => self
-                .hosts
-                .change(|hosts, now| hosts.change_look(&id, look, now)),
-            HostChange::Remove(id) => {
-                let gone = self.links_to(&id, |_| true);
-                self.hosts.change(|hosts, _| hosts.remove(&id));
-                self.leave(&gone, window, cx);
-            }
-            HostChange::RemoveWay(id, connection) => {
-                let known = self.hosts.find(id.as_str());
-                let is_last = known.is_some_and(|host| host.connections().len() == 1);
-                let gone = self.links_to(&id, |way| is_last || *way == connection);
-                self.hosts
-                    .change(|hosts, now| hosts.remove_connection(&id, &connection, now));
-                self.leave(&gone, window, cx);
-            }
+        if matches!(change, HostChange::Add) {
+            return self.ask_how(window, cx);
         }
-        self.tell_settings(cx);
+        let edit = |hosts: &mut Registry, now: &str| match change {
+            HostChange::Add => {}
+            HostChange::Rename(id, name) => hosts.rename(&id, &name, now),
+            HostChange::Look(id, look) => hosts.change_look(&id, look, now),
+            HostChange::Remove(id) => hosts.remove(&id),
+            HostChange::RemoveWay(id, connection) => {
+                hosts.remove_connection(&id, &connection, now);
+            }
+        };
+        self.hosts.update(cx, |hosts, cx| hosts.change(edit, cx));
     }
 
-    /// The links to a host, on some of its ways.
-    fn links_to(&self, host: &ServerId, is_meant: impl Fn(&Direct) -> bool) -> Vec<LinkId> {
-        let links = self.links.iter().filter(|(_, link)| {
-            let at = self.hosts.at(&link.connection);
-            at.is_some_and(|at| at.server_id() == host) && is_meant(&link.connection)
+    /// The link to this host, on any of its ways.
+    fn link_to(&self, host: &ServerId, cx: &App) -> Option<&Link> {
+        self.links.values().find(|link| {
+            let at = self.hosts.read(cx).at(&link.connection);
+            at.is_some_and(|at| at.server_id() == host)
+        })
+    }
+
+    /// Ends the links to what is no longer in the list, and reaches out to what is new there.
+    /// Another daemon is shown if the shown one is gone.
+    fn follow_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hosts = self.hosts.read(cx);
+        self.links.retain(|_, link| {
+            let is_there = hosts.at(&link.connection).is_some();
+            let stays = is_there || !link.is_known;
+            link.is_known = is_there;
+            stays
         });
-        links.map(|(id, _)| *id).collect()
-    }
-
-    /// Ends these links. Another daemon is shown if it was the shown one.
-    fn leave(&mut self, gone: &[LinkId], window: &mut Window, cx: &mut Context<Self>) {
-        self.links.retain(|id, _| !gone.contains(id));
         // A host can still have another way.
-        for host in self.hosts.all().to_vec() {
-            let is_reached = !self.links_to(host.server_id(), |_| true).is_empty();
-            if !is_reached {
+        for host in hosts.all().to_vec() {
+            if self.link_to(host.server_id(), cx).is_none() {
                 self.reach_out(
                     host.preferred().clone(),
                     host.password().cloned(),
@@ -1185,6 +1191,12 @@ impl Daemons {
                 );
             }
         }
+        self.leave(window, cx);
+        self.tell_settings(cx);
+    }
+
+    /// Shows another daemon if the link to the shown one has ended.
+    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self
             .shown
             .as_ref()
@@ -1222,27 +1234,32 @@ impl Daemons {
     }
 
     /// Keeps where the daemon is for the next start.
-    fn keep(&mut self, id: LinkId) {
-        let Some(link) = self.links.get(&id) else {
+    fn keep(&mut self, id: LinkId, cx: &mut Context<Self>) {
+        let Some(link) = self.links.get_mut(&id) else {
             return;
         };
         let Some(server) = link.client.status().server else {
             return;
         };
         if let Some(server_id) = ServerId::new(&server.server_id) {
-            self.hosts.keep(Reached {
+            link.is_known = true;
+            let reached = Reached {
                 server_id,
                 label: server.hostname.clone(),
                 connection: link.connection.clone(),
                 password: link.password.clone(),
+            };
+            self.hosts.update(cx, |hosts, cx| {
+                hosts.change(|hosts, now| hosts.keep(reached, now), cx);
             });
         }
     }
 
     /// Shows this one in place of any other. The links to other known hosts stay.
     fn show(&mut self, id: LinkId, window: &mut Window, cx: &mut Context<Self>) {
+        let hosts = self.hosts.read(cx);
         let host_of = |link: &Link| {
-            let host = self.hosts.at(&link.connection)?;
+            let host = hosts.at(&link.connection)?;
             Some(host.server_id().clone())
         };
         let own = self.links.get(&id).and_then(host_of);
@@ -1267,7 +1284,7 @@ impl Daemons {
         let shell = self.shell.upgrade();
         let is_open = shell.is_some_and(|shell| shell.read(cx).has_front());
         let link = self.links.get(&id).filter(|_| is_open);
-        if let Some(host) = link.and_then(|link| self.hosts.at(&link.connection)) {
+        if let Some(host) = link.and_then(|link| self.hosts.read(cx).at(&link.connection)) {
             let host = host.server_id().clone();
             self.settings
                 .update(cx, |settings, cx| settings.show_host(host, cx));
@@ -1279,8 +1296,9 @@ impl Daemons {
         let Some(link) = self.links.get(&id) else {
             return;
         };
-        let host = self.hosts.at(&link.connection);
-        let is_first = host.is_some() && host == self.hosts.all().first();
+        let hosts = self.hosts.read(cx);
+        let host = hosts.at(&link.connection);
+        let is_first = host.is_some() && host == hosts.all().first();
         if is_first && self.set_up != Some(id) {
             self.set_up = Some(id);
             let client = link.client.clone();
@@ -1335,7 +1353,7 @@ impl Daemons {
                 Ok(()) => {
                     client.set_reconnects(true);
                     let id = daemons.follow(client, connection, password, window, cx);
-                    daemons.keep(id);
+                    daemons.keep(id, cx);
                     daemons.set_up(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
                     daemons.show(id, window, cx);
@@ -1494,6 +1512,65 @@ mod tests {
     use paseo_ui::storage::Memory;
 
     use super::*;
+
+    fn found(id: &str, port: u16) -> Reached {
+        Reached {
+            server_id: ServerId::new(id).unwrap(),
+            label: None,
+            connection: Direct {
+                endpoint: Endpoint::read(&format!("127.0.0.1:{port}")).unwrap(),
+                use_tls: false,
+            },
+            password: None,
+        }
+    }
+
+    #[test]
+    fn all_windows_know_the_same_hosts() {
+        // The connections run on it. Nobody listens at these ports.
+        let network = tokio::runtime::Runtime::new().unwrap();
+        let _guard = network.enter();
+        let mut app = gpui::TestAppContext::single();
+        let kept = crate::tests::start(&mut app);
+        let windows = [(); 2].map(|()| crate::tests::open(&kept, &mut app));
+        let reached = |app: &gpui::TestAppContext| {
+            windows.each_ref().map(|(_, daemons)| {
+                daemons
+                    .read_with(app, |daemons, cx| {
+                        let ids = ["one", "two"].map(|id| ServerId::new(id).unwrap());
+                        ids.map(|id| daemons.link_to(&id, cx).is_some())
+                    })
+                    .unwrap()
+            })
+        };
+        let change = |app: &mut gpui::TestAppContext, change: &dyn Fn(&mut Registry, &str)| {
+            kept.hosts.update(app, |hosts, cx| hosts.change(change, cx));
+            app.run_until_parked();
+        };
+        assert_eq!(reached(&app), [[false, false]; 2]);
+        change(&mut app, &|hosts, now| {
+            hosts.keep(found("one", 1), now);
+            hosts.keep(found("two", 2), now);
+        });
+        assert_eq!(reached(&app), [[true, true]; 2]);
+
+        // As if the user removed it on the settings page of the first window.
+        let one = ServerId::new("one").unwrap();
+        let (window, daemons) = &windows[0];
+        app.update_window(*window, |_, window, cx| {
+            let gone = HostChange::Remove(one.clone());
+            daemons
+                .update(cx, |daemons, cx| daemons.change(gone, window, cx))
+                .unwrap();
+        })
+        .unwrap();
+        app.run_until_parked();
+        assert_eq!(reached(&app), [[false, true]; 2]);
+        for (_, daemons) in &windows {
+            let links = daemons.read_with(&app, |daemons, _| daemons.links.len());
+            assert_eq!(links.unwrap(), 1, "the link has ended");
+        }
+    }
 
     #[test]
     fn the_id_stays_after_a_new_start() {

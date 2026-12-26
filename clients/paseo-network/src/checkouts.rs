@@ -2,13 +2,14 @@
 
 use std::sync::Arc;
 
-use paseo_client::checkouts::branches::{self, NotSwitched, Stash};
+use paseo_client::checkouts::branches::{self, BranchDetail, NotSwitched, Stash};
 use paseo_client::checkouts::{
     self, Action, ActionKind, Activity, CheckoutStatus, Checkouts, Commits, Fetched, Part,
     Progress, PullRequestStatus, ShownCheckout,
 };
 use paseo_client::time::Moment;
 use paseo_client::{Ask, Connection, Failure};
+use paseo_protocol::CheckoutWorktree;
 use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio::sync::{oneshot, watch};
 
@@ -71,6 +72,19 @@ impl Checkout {
     /// The branches that it can switch to.
     pub async fn branches(&self) -> Result<Vec<String>, Failure> {
         branches::listed(&self.ask(branches::list(&self.folder)).await?.payload)
+    }
+
+    /// The branches that a new worktree can start from, and that fit a text.
+    pub async fn branch_details(&self, text: &str) -> Result<Vec<BranchDetail>, Failure> {
+        let question = branches::list_details(&self.folder, text);
+        Ok(branches::details(&self.ask(question).await?.payload))
+    }
+
+    /// All worktrees of its repository, whoever made them. Only for a daemon for which
+    /// [`lists_worktrees`](branches::lists_worktrees) holds.
+    pub async fn worktrees(&self) -> Result<Vec<CheckoutWorktree>, Failure> {
+        let answer = self.ask(branches::list_worktrees(&self.folder)).await?;
+        branches::listed_worktrees(&answer.payload)
     }
 
     /// Switches to a branch. See [`Checkout::put_aside`] and [`Checkout::stash_of`] for what is
