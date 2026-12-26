@@ -41,6 +41,7 @@ mod near;
 mod new_agent;
 mod new_workspace;
 mod offers;
+mod paned;
 mod parts;
 mod profile_sheet;
 mod profiles;

@@ -29,7 +29,8 @@ impl Screens {
         let Some(key) = self.selected.clone() else {
             return;
         };
-        let row = self.tabs.get(&key).map(|tabs| tabs.open());
+        let paned = self.tabs.get(&key).map(|tabs| tabs.paned());
+        let row = paned.and_then(|paned| Some(paned.row(paned.pane_of(subject)?)));
         let tabs = closing.of(row.unwrap_or_default(), subject);
         if tabs.is_empty() {
             return;

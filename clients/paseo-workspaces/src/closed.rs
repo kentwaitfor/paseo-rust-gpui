@@ -8,7 +8,7 @@ use std::sync::Arc;
 use paseo_client::directory::Agent;
 
 use crate::key::WorkspaceKey;
-use crate::tabs::Subject;
+use crate::paned_tabs::TabPlace;
 
 /// The tab of an agent as it was when it closed.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,15 +18,8 @@ pub struct ClosedTab {
     pub is_archived: bool,
     /// The agent before that, if it was known.
     pub was: Option<Arc<Agent>>,
-    pub(crate) place: Place,
-}
-
-/// Where a tab was in the row.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Place {
-    pub at: usize,
-    /// The one to its left.
-    pub after: Option<Subject>,
+    /// `None` if it had no tab.
+    pub(crate) place: Option<TabPlace>,
 }
 
 /// Of each workspace the last ones. The newest comes last.
@@ -74,7 +67,7 @@ mod tests {
             agent: agent.into(),
             is_archived: true,
             was: None,
-            place: Place { at: 0, after: None },
+            place: None,
         }
     }
 

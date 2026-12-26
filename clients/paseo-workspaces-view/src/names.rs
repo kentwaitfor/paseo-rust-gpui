@@ -5,7 +5,8 @@ use paseo_ui::names::Name;
 use paseo_workspaces::importing::SessionKey;
 use paseo_workspaces::worktree_setup::Number;
 use paseo_workspaces::{
-    ExplorerView, GroupKey, LabelColor, LabelName, ProjectKey, State, Subject, WorkspaceKey,
+    ExplorerView, GroupId, GroupKey, LabelColor, LabelName, PaneId, ProjectKey, State, Subject,
+    WorkspaceKey,
 };
 
 /// Not Paseo's. There, the grouping decides what it is called.
@@ -143,7 +144,30 @@ pub fn terminal_profile(id: &str) -> Name {
     Name::of("workspace-new-tab-menu-terminal-profile", id)
 }
 
-/// The cross on it.
+pub fn pane(pane: &PaneId) -> Name {
+    Name::of("workspace-pane", &pane.0)
+}
+
+/// Moves the line behind a part of a group. In Paseo they all have the same name.
+pub fn pane_divider(group: &GroupId, at: usize) -> Name {
+    Name::of(
+        "workspace-split-resize-handle",
+        format_args!("{}-{at}", group.0),
+    )
+}
+
+/// Shows that the line can be moved.
+pub fn pane_divider_highlight(group: &GroupId, at: usize) -> Name {
+    Name::of(
+        "workspace-split-resize-handle-highlight",
+        format_args!("{}-{at}", group.0),
+    )
+}
+
+/// Where a dragged tab would go if the user let it go now.
+pub const DROP_PREVIEW: Name = Name::new("split-drop-preview");
+
+/// The cross on a tab.
 pub fn close_tab(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-agent-close", id),
