@@ -71,6 +71,7 @@ use crate::removing::Removals;
 use crate::scripts::Runs;
 use crate::selecting::Selecting;
 use crate::sending::Sending;
+use crate::setup_notice::SetupNotice;
 use crate::setups::{SetupPane, setup_of};
 use crate::sheets::Sheets;
 use crate::sidebar_order;
@@ -136,6 +137,7 @@ pub struct Screens {
     /// How worktrees were prepared, where a tab shows it.
     pub(crate) setups: BTreeMap<WorkspaceKey, Entity<SetupPane>>,
     pub(crate) failed_setups: FailedSetups,
+    pub(crate) setup_notice: SetupNotice,
     /// What stands beside each workspace that was open since the app started.
     pub(crate) explorers: BTreeMap<WorkspaceKey, Entity<ExplorerPane>>,
     /// Whether it covers the main area, in a narrow window.
@@ -298,6 +300,7 @@ impl Screens {
                 files: BTreeMap::new(),
                 setups: BTreeMap::new(),
                 failed_setups: FailedSetups::default(),
+                setup_notice: SetupNotice::new(cx),
                 explorers: BTreeMap::new(),
                 explorer_covers: false,
                 making: BTreeMap::new(),
@@ -354,11 +357,13 @@ impl Screens {
         shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
+        let callout = own.setup_notice.view.clone();
         let own_is_open = own.selected.is_some();
         let header = own_is_open.then(|| header.into());
         let (beside, actions) = screens.update(cx, |own, cx| (own.beside(cx), own.actions(cx)));
         shell.show_tabs(own_is_open, cx);
         shell.list_workspaces(list.into(), cx);
+        shell.show_callout(callout.into(), cx);
         let body = screens.clone().into();
         let screen = Screen {
             header,
@@ -671,6 +676,7 @@ impl Screens {
         self.show_terminals(window, cx);
         self.show_files(window, cx);
         self.show_setups(window, cx);
+        self.follow_setup_notice(cx);
         self.follow_explorers(window, cx);
         self.show_open_button(cx);
         self.show_tracks(window, cx);
@@ -1267,6 +1273,8 @@ impl Screens {
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => self.follow_link(page, window, cx),
+            ListEvent::OpenProjectSettings(project) => self.open_project_settings(project, cx),
+            ListEvent::OpenWindow(folder) => self.open_window(folder, cx),
             ListEvent::OpenFolder(folder) => Self::open_folder(folder, cx),
             ListEvent::AddProject => self.ask_for_project(window, cx),
             ListEvent::Pick(key) => self.pick(key, None),

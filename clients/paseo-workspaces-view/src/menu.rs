@@ -217,11 +217,29 @@ pub(crate) fn new(cx: &mut App) -> Entity<Menu<MenuAction>> {
 /// What the user can do with a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProjectAction {
+    OpenSettings,
+    OpenWindow,
     OpenFolder,
     Remove,
 }
 
-pub(crate) fn project_entries(key: &ProjectKey, group: &Group) -> Vec<Entry<ProjectAction>> {
+/// A window can open only if the app `has_windows`.
+pub(crate) fn project_entries(
+    key: &ProjectKey,
+    group: &Group,
+    has_windows: bool,
+) -> Vec<Entry<ProjectAction>> {
+    let settings = group.homes.first().map(|_| {
+        let name = names::open_project_settings(key);
+        let item = Item::new(name, "Open project settings", ProjectAction::OpenSettings);
+        item.icon_of(Icon::Settings, icon::SM).into()
+    });
+    let window = group.near_folder.as_ref().filter(|_| has_windows);
+    let window = window.map(|_| {
+        let name = names::open_project_window(key);
+        let item = Item::new(name, "Open in new window", ProjectAction::OpenWindow);
+        item.icon_of(Icon::ExternalLink, icon::SM).into()
+    });
     let open = group.near_folder.as_ref().map(|_| {
         let name = names::open_project_folder(key);
         let item = Item::new(name, OPEN_FOLDER, ProjectAction::OpenFolder);
@@ -234,7 +252,8 @@ pub(crate) fn project_entries(key: &ProjectKey, group: &Group) -> Vec<Entry<Proj
         true => item.pending("Removing...").into(),
         false => item.into(),
     };
-    open.into_iter().chain([remove]).collect()
+    let first = settings.into_iter().chain(window).chain(open);
+    first.chain([remove]).collect()
 }
 
 /// Only at the mouse.

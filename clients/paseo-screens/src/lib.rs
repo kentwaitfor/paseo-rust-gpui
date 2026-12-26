@@ -62,6 +62,7 @@ mod scripts;
 mod search;
 mod selecting;
 mod sending;
+mod setup_notice;
 mod setups;
 mod sheets;
 mod side;

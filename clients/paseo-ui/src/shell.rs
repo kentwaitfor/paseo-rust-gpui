@@ -32,7 +32,7 @@ use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcuts as keys;
 pub use crate::sidebar::Menus;
-use crate::sidebar::{self, Presses};
+use crate::sidebar::{self, Contents, Presses};
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
@@ -124,6 +124,7 @@ pub struct Shell {
     /// At the end of the line at the top of a phone, for a screen without a header.
     on_phones: Option<AnyView>,
     has_usage: bool,
+    callout: Option<AnyView>,
     menus: Menus,
     /// The screen needs the place of the header.
     is_header_hidden: bool,
@@ -184,7 +185,20 @@ pub enum Asked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderWanted(pub String);
 
+/// The user wants the settings of a project, by the IDs of its host and of the project there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSettingsWanted {
+    pub host: String,
+    pub project: String,
+}
+
+/// The user wants another window, with the project in this folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowWanted(pub String);
+
 impl EventEmitter<Asked> for Shell {}
+impl EventEmitter<ProjectSettingsWanted> for Shell {}
+impl EventEmitter<WindowWanted> for Shell {}
 impl EventEmitter<ProviderWanted> for Shell {}
 impl EventEmitter<ExplorerMoved> for Shell {}
 
@@ -247,6 +261,7 @@ impl Shell {
             has_tabs: false,
             on_phones: None,
             has_usage: true,
+            callout: None,
             menus: Menus::default(),
             is_header_hidden: false,
             is_display_open: false,
@@ -479,6 +494,12 @@ impl Shell {
             self.has_usage = has_usage;
             cx.notify();
         }
+    }
+
+    /// Puts this between the list and the footer of a wide sidebar.
+    pub fn show_callout(&mut self, callout: AnyView, cx: &mut Context<Self>) {
+        self.callout = Some(callout);
+        cx.notify();
     }
 
     /// Puts the menus into the sidebar.
@@ -868,11 +889,18 @@ impl Shell {
         }
     }
 
+    fn contents(&self) -> Contents<'_> {
+        Contents {
+            list: self.workspaces.clone(),
+            callout: self.callout.clone(),
+            menus: &self.menus,
+        }
+    }
+
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let content = sidebar::wide(
             layout,
-            self.workspaces.clone(),
-            &self.menus,
+            self.contents(),
             self.has_usage,
             Self::press_toggle(cx),
             Self::sidebar_presses(cx),
@@ -1041,8 +1069,7 @@ impl Shell {
         } else {
             sidebar::wide(
                 layout,
-                self.workspaces.clone(),
-                &self.menus,
+                self.contents(),
                 self.has_usage,
                 Self::press_toggle(cx),
                 Self::sidebar_presses(cx),

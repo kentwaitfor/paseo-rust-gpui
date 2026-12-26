@@ -257,6 +257,14 @@ pub fn project_menu(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-context-menu", project)
 }
 
+pub fn open_project_settings(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-menu-open-settings", project)
+}
+
+pub fn open_project_window(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-menu-open-new-window", project)
+}
+
 pub fn open_project_folder(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-menu-open-folder", project)
 }
