@@ -1177,7 +1177,7 @@ impl Daemons {
             return self.ask_how(window, cx);
         }
         let edit = |hosts: &mut Registry, now: &str| match change {
-            HostChange::Add => {}
+            HostChange::Add | HostChange::Show(_) => {}
             HostChange::Rename(id, name) => hosts.rename(&id, &name, now),
             HostChange::Look(id, look) => hosts.change_look(&id, look, now),
             HostChange::Remove(id) => hosts.remove(&id),
