@@ -46,8 +46,8 @@ pub fn output_of(
 fn alone<T>(start: impl FnOnce() -> T) -> T {
     static STARTING: Mutex<()> = Mutex::new(());
     // Linux can do it in one step.
-    let _alone = cfg!(target_os = "macos")
-        .then(|| STARTING.lock().unwrap_or_else(PoisonError::into_inner));
+    let _alone =
+        cfg!(target_os = "macos").then(|| STARTING.lock().unwrap_or_else(PoisonError::into_inner));
     start()
 }
 

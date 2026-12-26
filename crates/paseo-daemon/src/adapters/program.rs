@@ -18,6 +18,7 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc;
 
 use super::child::{ProcessGroup, Refusal, Replies, lock};
+use crate::adapters::starting::Start;
 use crate::providers::{Opening, ProviderError};
 
 /// About the daemon and the program that started it. An agent must not take them for its own.
@@ -267,7 +268,7 @@ impl Program {
             .stderr(Stdio::piped());
         command.kill_on_drop(true).process_group(0);
         let name = language.name;
-        let Some(mut child) = installed(name, command.spawn())? else {
+        let Some(mut child) = installed(name, command.start())? else {
             return Ok(None);
         };
         let id = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
