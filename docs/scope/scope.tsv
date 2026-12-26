@@ -117,7 +117,7 @@ packages/app/e2e/browser/keyboard-focus-ring.spec.ts	1	4	as is
 packages/app/e2e/browser/keyboard-shortcut-sequence.spec.ts	3	4	as is	
 packages/app/e2e/browser/launcher-tab.spec.ts	3	4	as is	
 packages/app/e2e/browser/markdown-relative-links.spec.ts	3	4	as is	
-packages/app/e2e/browser/mcp-server.spec.ts	3.5	7	as is	Outside MCP access
+packages/app/e2e/browser/mcp-server.spec.ts	7	7	as is	Outside MCP access
 packages/app/e2e/browser/mermaid-fullscreen.spec.ts	1	4	as is	
 packages/app/e2e/browser/mermaid-gantt-width.spec.ts	1	4	as is	
 packages/app/e2e/browser/mermaid-runtime-load.spec.ts	1	6	as is	Loading the diagram code in a browser
@@ -660,7 +660,7 @@ packages/server/src/server/daemon-e2e/git-operations.e2e.test.ts	3	-	rewrite
 packages/server/src/server/daemon-e2e/images.e2e.test.ts	2	-	adapter	
 packages/server/src/server/daemon-e2e/live-preferences.e2e.test.ts	2	-	adapter	
 packages/server/src/server/daemon-e2e/live-relay.real.e2e.test.ts	3	-	live	Needs the hosted relay
-packages/server/src/server/daemon-e2e/mcp-server.e2e.test.ts	3.5	-	rewrite	Outside MCP access
+packages/server/src/server/daemon-e2e/mcp-server.e2e.test.ts	7	-	rewrite	Outside MCP access
 packages/server/src/server/daemon-e2e/mode-switch-propagation.e2e.test.ts	1	-	adapter	
 packages/server/src/server/daemon-e2e/model-resolution-on-init.real.e2e.test.ts	2	-	live	
 packages/server/src/server/daemon-e2e/model-runtime-reconcile-claude.real.e2e.test.ts	1	-	live	
