@@ -34,7 +34,7 @@ impl Spot {
         (self.left..=self.right()).contains(&x) && (self.top..=self.bottom()).contains(&y)
     }
 
-    fn from_corners(self, to: (f64, f64)) -> f64 {
+    fn corners_from(self, to: (f64, f64)) -> f64 {
         [self.left, self.right()]
             .iter()
             .flat_map(|x| [self.top, self.bottom()].map(|y| distance((*x, y), to)))
@@ -106,7 +106,7 @@ impl TabPlaces {
         let contents = self.contents.iter();
         let contents = contents.map(|(pane, spot)| (Target::Content(pane), *spot));
         let under = |(_, spot): &(Target<'_>, Spot)| spot.has(pointer);
-        let to_corners = |spot: Spot| spot.from_corners(pointer);
+        let to_corners = |spot: Spot| spot.corners_from(pointer);
         let to_middle = |spot: Spot| distance(spot.middle(), held.middle());
         nearest(tabs.clone().filter(under), to_corners)
             .or_else(|| nearest(contents.clone().filter(under), to_corners))

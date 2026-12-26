@@ -107,6 +107,8 @@ pub const SUBAGENT_FACTS: &str = "subagents-track-row-facts";
 pub const SUBAGENT_PLACE: &str = "subagents-track-row-meta";
 pub const DETACH_SUBAGENT: &str = "subagents-track-detach";
 pub const ARCHIVE_SUBAGENT: &str = "subagents-track-archive";
+/// How many lines changed in the workspace. It leads to the changes.
+pub const CHANGED_LINES: Name = Name::new("composer-diff-stat-pill");
 /// In place of the message box, below what a subagent of a provider said.
 pub const PARENT: Name = Name::new("parent-agent-callout");
 pub const OPEN_PARENT: Name = Name::new("parent-agent-callout-open");

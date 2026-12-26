@@ -229,26 +229,30 @@ impl ListView {
     }
 }
 
+/// How many lines are new and gone, in the size of the text around them.
+pub(crate) fn changed_lines((new, gone): (u64, u64), theme: &Theme) -> Div {
+    let signals = &theme.colors.signals;
+    let count = |sign: char, count, color| {
+        let count = tight(format!("{sign}{}", compact(count)));
+        div().text_color(color).child(count)
+    };
+    div()
+        .flex_none()
+        .h(px(20.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(count('+', new, signals.status_success))
+        .child(count('-', gone, signals.status_danger))
+}
+
 fn content(own: &Workspace, copied: &[Part], look: &Look, cx: &Context<ListView>) -> Stateful<Div> {
     let theme = cx.theme();
     let change = own.change.as_ref();
     let diff = own.diff.map(|diff| {
-        let signals = &theme.colors.signals;
-        let count = |sign: char, count, color| {
-            let count = tight(format!("{sign}{}", compact(count)));
-            div().text_color(color).child(count)
-        };
-        let counts = div()
-            .flex_none()
-            .h(px(20.))
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(count('+', diff.0, signals.status_success))
-            .child(count('-', diff.1, signals.status_danger));
         line()
             .child(small(Icon::FileDiff, theme.colors.foreground_muted, look))
-            .child(counts)
+            .child(changed_lines(diff, theme))
     });
     let host = line()
         .child(small(Icon::Server, theme.colors.foreground_muted, look))
