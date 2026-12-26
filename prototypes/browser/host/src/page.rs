@@ -40,6 +40,12 @@ pub fn forget() {
     PAGE.take();
 }
 
+/// The text that a new one takes the place of: none. CEF ignores a call without this.
+const NOWHERE: Range = Range {
+    from: u32::MAX,
+    to: u32::MAX,
+};
+
 pub fn perform(ask: Ask) {
     if let Ask::Open {
         address,
@@ -64,7 +70,11 @@ pub fn perform(ask: Ask) {
             .as_ref()
             .and_then(|browser| browser.host())
     });
-    let (Some(page), Some(host)) = (page, host) else {
+    let (Some(page), Some(host)) = (page.clone(), host) else {
+        if let (Some(page), Ask::Resize { view }) = (page, &ask) {
+            // Chromium is still opening the page. It is told once that is done.
+            page.view.set(*view);
+        }
         if ask == Ask::Quit {
             quit_message_loop();
         }
@@ -154,11 +164,13 @@ pub fn perform(ask: Ask) {
             host.ime_set_composition(
                 Some(&text.as_str().into()),
                 Some(&[line]),
-                None,
+                Some(&NOWHERE),
                 Some(&selected),
             );
         }
-        Ask::Commit { text } => host.ime_commit_text(Some(&text.as_str().into()), None, 0),
+        Ask::Commit { text } => {
+            host.ime_commit_text(Some(&text.as_str().into()), Some(&NOWHERE), 0)
+        }
         Ask::CancelComposition => host.ime_cancel_composition(),
         Ask::Run { id, script } => {
             let params = json!({
@@ -275,7 +287,9 @@ fn key_down(host: &BrowserHost, key: &Key, text: Option<String>, repeated: bool,
             event.windows_key_code = event.character.into();
             host.send_key_event(Some(&event));
         }
-        ([_, _, ..], Some(text)) => host.ime_commit_text(Some(&text.as_str().into()), None, 0),
+        ([_, _, ..], Some(text)) => {
+            host.ime_commit_text(Some(&text.as_str().into()), Some(&NOWHERE), 0)
+        }
         _ => {}
     }
 }
@@ -481,6 +495,11 @@ wrap_life_span_handler! {
             let answers = browser.host().and_then(|host| host.add_dev_tools_message_observer(Some(&mut Answers::new())));
             self.page.answers.replace(answers);
             self.page.browser.replace(Some(browser.clone()));
+            // On Wayland a window knows its scale only after it was shown.
+            if let Some(host) = browser.host() {
+                host.notify_screen_info_changed();
+                host.was_resized();
+            }
             // SAFETY: it only gives a number of the loaded library. 4 to 7 are the parts of Chromium's version.
             let version: Vec<_> = (4..8).map(|entry| unsafe { cef_version_info(entry) }.to_string()).collect();
             tell(&Tell::Ready { version: version.join(".") });

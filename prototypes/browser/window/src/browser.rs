@@ -22,6 +22,9 @@ impl Browser {
             .arg(profile)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            // It needs neither of them, and with one of them the program that draws ran without a sandbox.
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
             .spawn()?;
         let missing = || io::Error::other("the browser has no pipes");
         let asks = program.stdin.take().ok_or_else(missing)?;

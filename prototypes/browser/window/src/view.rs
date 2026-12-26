@@ -423,7 +423,7 @@ impl PageView {
             .on_click(cx.listener(|view, _, _, cx| view.reload(cx)));
         let notice = div()
             .absolute()
-            .size_full()
+            .inset_0()
             .flex()
             .flex_col()
             .items_center()

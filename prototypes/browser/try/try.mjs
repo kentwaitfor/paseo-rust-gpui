@@ -7,6 +7,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
@@ -42,7 +43,20 @@ if (system === "wayland") {
   delete env.DISPLAY;
   await sleep(2000);
 }
-if (process.env.INPUT_METHOD) Object.assign(env, { XMODIFIERS: "@im=fcitx" });
+if (process.env.INPUT_METHOD) {
+  // An fcitx5 of its own, with a fresh configuration: Ctrl+Space switches between the keyboard and Mozc.
+  const config = path.join(data, "input-method");
+  fs.mkdirSync(path.join(config, "fcitx5"), { recursive: true });
+  fs.writeFileSync(path.join(config, "fcitx5/profile"), "[Groups/0]\nName=Default\nDefault Layout=us\nDefaultIM=mozc\n\n"
+    + "[Groups/0/Items/0]\nName=keyboard-us\n\n[Groups/0/Items/1]\nName=mozc\n\n[GroupOrder]\n0=Default\n");
+  // The page shows what is being written, and not a window of fcitx5.
+  fs.mkdirSync(path.join(config, "fcitx5/conf"), { recursive: true });
+  fs.writeFileSync(path.join(config, "fcitx5/conf/xim.conf"), "UseOnTheSpot=True\n");
+  start("dbus-run-session", ["--", "fcitx5", "--disable=wayland,waylandim,notifications"],
+    { env: { ...process.env, DISPLAY, WAYLAND_DISPLAY: "", XDG_CONFIG_HOME: config } });
+  Object.assign(env, { XMODIFIERS: "@im=fcitx" });
+  await sleep(2500);
+}
 
 const window = start(path.join(here, "../target/release/browser-window"),
   [path.join(programs, "paseo-browser-host"), path.join(data, "profile"), pathToFileURL(path.join(here, "page.html")).href],
@@ -89,6 +103,11 @@ try {
   note("Chromium", toldOf("ready").version);
   await until("the page", () => told.some((tell) => tell.type === "title" && tell.title === "Trial"));
   note("from start to the title, ms", Date.now() - beginning);
+  // There is no window manager to do this, and GPUI draws a window behind others only 20 times a second.
+  if (system === "x11") {
+    xdo("mousemove", 1400, 1000);
+    xdo("windowfocus", String(xdo("getmouselocation", "--shell")).match(/WINDOW=(\d+)/)[1]);
+  }
   await sleep(1500);
 
   const page = look("page");
@@ -102,6 +121,18 @@ try {
   check("each pixel of the page is one of the screen", square);
   check("the page knows the scale", (await run("devicePixelRatio")) === scale, await run("[devicePixelRatio, innerWidth, innerHeight]"));
   const move = async ([x, y]) => { xdo("mousemove", Math.round(origin[0] + x * scale), Math.round(origin[1] + y * scale)); await sleep(150); };
+
+  if (system === "x11") {
+    const id = String(xdo("getmouselocation", "--shell")).match(/WINDOW=(\d+)/)[1];
+    const inner = await run("[innerWidth, innerHeight]");
+    xdo("windowsize", id, 900 * scale, 700 * scale);
+    await sleep(700);
+    const smaller = await run("[innerWidth, innerHeight]");
+    look("smaller");
+    xdo("windowsize", id, inner[0] * scale, (inner[1] + 36) * scale);
+    await sleep(700);
+    check("the page takes the size of the window", smaller[0] === 900 && (await run("innerWidth")) === inner[0], [inner, smaller]);
+  }
 
   const button = await middle("#count");
   await move(button);
@@ -210,7 +241,7 @@ try {
     xdo("click", 1);
     await sleep(300);
     const mine = JSON.parse(await run(pick));
-    const { chromium } = await import("playwright");
+    const { chromium } = createRequire(path.join(here, "../../../parity/package.json"))("playwright");
     const other = await chromium.launch();
     const { width, height } = await run("({ width: innerWidth, height: innerHeight })");
     const tab = await other.newPage({ viewport: { width, height }, deviceScaleFactor: scale });
@@ -219,15 +250,27 @@ try {
     await tab.locator("#card b").click();
     const theirs = JSON.parse(await tab.evaluate(pick));
     await other.close();
-    const differing = Object.keys(theirs).filter((key) => JSON.stringify(mine?.[key]) !== JSON.stringify(theirs[key]));
+    // The two are different versions, which place some letters half a point apart.
+    const near = (one, other) => Object.keys(other).every((side) => Math.abs(one?.[side] - other[side]) <= 1);
+    const same = (key) => key === "boundingRect" ? near(mine?.[key], theirs[key]) : JSON.stringify(mine?.[key]) === JSON.stringify(theirs[key]);
+    const differing = Object.keys(theirs).filter((key) => !same(key));
     check("picking an element gives the same as in another Chromium", mine && !differing.length, differing.map((key) => [key, mine?.[key], theirs[key]]));
     note("picked", mine?.selector);
   }
 
   // What runs now, from the system's own list.
   const programsOf = () => execFileSync("ps", ["-eo", "pid=,ppid=,args="]).toString().trim().split("\n")
-    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter((one) => one?.[3].includes("paseo-browser-host"))
-    .map(([, pid, parent, args]) => ({ pid, parent, kind: args.match(/--type=([\w-]+)/)?.[1] ?? "browser", args }));
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter((one) => one?.[3].startsWith(path.join(programs, "paseo-browser-host")))
+    .map(([, pid, parent, args]) => ({ pid, parent, kind: kindOf(pid, args), args }));
+  // All that a zygote starts keeps its arguments, so only the names of the threads tell what it is.
+  function kindOf(pid, args) {
+    const type = args.match(/--type=([\w-]+)/)?.[1] ?? "browser";
+    if (type !== "zygote") return type;
+    const threads = fs.readdirSync(`/proc/${pid}/task`).map((id) => fs.readFileSync(`/proc/${pid}/task/${id}/comm`, "utf8").trim());
+    if (threads.includes("VizCompositorTh")) return "gpu";
+    if (threads.includes("Compositor")) return "renderer";
+    return threads.length > 1 ? "utility" : "zygote";
+  }
   const all = programsOf();
   const memory = (pid) => {
     const value = fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8").match(/^Pss:\s+(\d+)/m);
@@ -242,7 +285,7 @@ try {
   }
   note("memory of Chromium, MB, shared parts counted once", Math.round(sum));
   note("memory of the window, MB", Math.round(memory(window.pid)));
-  const page_ = all.find((one) => one.kind === "renderer");
+  const page_ = all.filter((one) => one.kind === "renderer").sort((a, b) => memory(b.pid) - memory(a.pid))[0];
   check("the program with the page is in the sandbox", /Seccomp:\s+2/.test(fs.readFileSync(`/proc/${page_.pid}/status`, "utf8")) && !all.some((one) => one.args.includes("no-sandbox")));
 
   const used = (pid) => fs.readFileSync(`/proc/${pid}/stat`, "utf8").replace(/.*\) /, "").split(" ").slice(11, 13).reduce((a, b) => a + +b, 0);
