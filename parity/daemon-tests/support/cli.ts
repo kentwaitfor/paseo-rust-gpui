@@ -17,6 +17,8 @@ interface CliOptions {
   daemon: Pick<TestDaemon, "port" | "paseoHome">;
   args: string[];
   cwd?: string;
+  /** The agent that runs the command. */
+  agentId?: string;
 }
 
 interface CliResult {
@@ -25,8 +27,12 @@ interface CliResult {
   stderr: string;
 }
 
-export function runPaseoCli({ daemon, args, cwd }: CliOptions): Promise<CliResult> {
-  const env = { ...withoutPaseo(process.env), PASEO_HOME: daemon.paseoHome };
+export function runPaseoCli({ daemon, args, cwd, agentId }: CliOptions): Promise<CliResult> {
+  const env = {
+    ...withoutPaseo(process.env),
+    PASEO_HOME: daemon.paseoHome,
+    ...(agentId && { PASEO_AGENT_ID: agentId }),
+  };
   return run(["--host", `127.0.0.1:${daemon.port}`, ...args], env, cwd, 20_000);
 }
 
