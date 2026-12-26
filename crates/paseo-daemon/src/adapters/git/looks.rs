@@ -18,7 +18,6 @@ const OWN: [&str; 4] = ["HEAD", "index", "config.worktree", "paseo/worktree.json
 const SHARED: [&str; 2] = ["config", "info/attributes"];
 
 pub struct Looks {
-    own: PathBuf,
     common: PathBuf,
     seen: Seen,
     pause: Duration,
@@ -26,14 +25,18 @@ pub struct Looks {
 }
 
 /// What each path was like: a file on the disk, or what a branch points to.
-type Seen = BTreeMap<PathBuf, String>;
+pub type Seen = BTreeMap<PathBuf, String>;
+
+/// What the files in the Git folder of a checkout are like now.
+pub fn own_files(own: &Path) -> Seen {
+    files(own, &OWN)
+}
 
 impl Looks {
-    pub async fn new(own: &Path, common: &Path) -> Self {
+    pub async fn new(common: &Path) -> Self {
         Self {
-            own: own.into(),
             common: common.into(),
-            seen: see(own, common, &Seen::new()).await,
+            seen: see(common, &Seen::new()).await,
             pause: PAUSE.0,
             at: Instant::now() + PAUSE.0,
         }
@@ -44,15 +47,12 @@ impl Looks {
     }
 
     /// The paths that are not as they were the last time. A branch has the path that it would have in a
-    /// file of its own.
-    pub async fn look(&mut self) -> Vec<PathBuf> {
-        let now = see(&self.own, &self.common, &self.seen).await;
-        let gone = self.seen.keys().filter(|path| !now.contains_key(*path));
-        let new = now.iter();
-        let new = new.filter(|(path, like)| self.seen.get(*path) != Some(like));
-        let changed: Vec<PathBuf> = new.map(|(path, _)| path).chain(gone).cloned().collect();
+    /// file of its own. `has_news` says that something else changed, too.
+    pub async fn look(&mut self, has_news: bool) -> Vec<PathBuf> {
+        let now = see(&self.common, &self.seen).await;
+        let changed = changes(&self.seen, &now);
         self.seen = now;
-        self.pause = match changed.is_empty() {
+        self.pause = match changed.is_empty() && !has_news {
             true => (self.pause * 2).min(PAUSE.1),
             false => PAUSE.0,
         };
@@ -61,13 +61,24 @@ impl Looks {
     }
 }
 
-/// `before` stays for the branches if Git cannot list them now.
-async fn see(own: &Path, common: &Path, before: &Seen) -> Seen {
-    let own_files = OWN.iter().map(|name| own.join(name));
-    let files = own_files.chain(SHARED.iter().map(|name| common.join(name)));
-    let mut seen: Seen = files
+/// The paths that are not in both, or not the same.
+pub fn changes(before: &Seen, now: &Seen) -> Vec<PathBuf> {
+    let gone = before.keys().filter(|path| !now.contains_key(*path));
+    let new = now.iter();
+    let new = new.filter(|(path, like)| before.get(*path) != Some(like));
+    new.map(|(path, _)| path).chain(gone).cloned().collect()
+}
+
+fn files(folder: &Path, names: &[&str]) -> Seen {
+    let paths = names.iter().map(|name| folder.join(name));
+    paths
         .filter_map(|path| Some((path.clone(), like(&path)?)))
-        .collect();
+        .collect()
+}
+
+/// `before` stays for the branches if Git cannot list them now.
+async fn see(common: &Path, before: &Seen) -> Seen {
+    let mut seen = files(common, &SHARED);
     // Older versions of Git refuse to work inside of a Git folder that nobody named.
     let list = [
         "--git-dir=.",
@@ -122,15 +133,15 @@ mod tests {
         )
         .await;
         let own = base.0.join(".git");
-        let mut looks = Looks::new(&own, &own).await;
-        assert!(looks.look().await.is_empty());
+        let mut looks = Looks::new(&own).await;
+        assert!(looks.look(false).await.is_empty());
         assert_eq!(looks.pause, PAUSE.0 * 2);
 
         // Git keeps both in one file now, but they are what they were.
         commands(path, &["pack-refs --all"]).await;
-        assert!(looks.look().await.is_empty());
+        assert!(looks.look(false).await.is_empty());
         commands(path, &["branch -D b", "branch c", "config a.b c"]).await;
-        let changed = looks.look().await;
+        let changed = looks.look(false).await;
         assert_eq!(
             changed,
             ["config", "refs/heads/c", "refs/heads/b"].map(|name| own.join(name))
