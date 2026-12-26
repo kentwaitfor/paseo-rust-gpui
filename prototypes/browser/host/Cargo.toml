@@ -1,0 +1,13 @@
+[package]
+name = "paseo-browser-host"
+description = "Runs Chromium for a window of another program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+browser-link = { path = "../link" }
+cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
+serde_json = "1"
+memmap2 = "0.9"

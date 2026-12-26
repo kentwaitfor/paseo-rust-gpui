@@ -1,0 +1,16 @@
+[package]
+name = "browser-window"
+description = "Shows the page of a browser that runs in another program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel = "2"
+browser-link = { path = "../link" }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11"] }
+image = { version = "0.25", default-features = false }
+memmap2 = "0.9"
+smallvec = "1"
