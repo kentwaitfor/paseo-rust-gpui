@@ -162,6 +162,12 @@ impl Address {
         }
     }
 
+    /// The name or number of the machine, as a URL has it, if it is reached directly over the
+    /// network.
+    pub fn direct_host(&self) -> Option<&str> {
+        self.url.host_str().filter(|_| self.way == Way::Network)
+    }
+
     /// Whether what is sent there never leaves this machine.
     pub fn is_local(&self) -> bool {
         if self.ssh().is_some() {
@@ -239,6 +245,23 @@ mod tests {
         assert_eq!(address.relayed_to(), Some(&key));
         for wrong in ["", "relay.example/x", "relay.example?x", "relay.example#x"] {
             assert!(at(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn its_host_fits_into_another_url() {
+        for (address, host) in [
+            ("ws://dev.example.com:6767/ws", "dev.example.com"),
+            ("ws://192.168.1.2/ws", "192.168.1.2"),
+            ("ws://[fd00::2]:6767/ws", "[fd00::2]"),
+        ] {
+            let address: Address = address.parse().unwrap();
+            assert_eq!(address.direct_host(), Some(host));
+        }
+        let key = PublicKey::read(&format!("{}=", "A".repeat(43))).unwrap();
+        let relayed = Address::at_relay("relay.example", true, "srv", key).unwrap();
+        for elsewhere in [relayed, Address::at_socket("/a/owner.sock")] {
+            assert_eq!(elsewhere.direct_host(), None);
         }
     }
 
