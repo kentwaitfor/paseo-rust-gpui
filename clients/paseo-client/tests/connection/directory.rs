@@ -8,13 +8,15 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 use paseo_client::directory::{
-    Agent, ArchiveWish, Intent, IntentId, Placement, Progress, Shown, Turn, Wanted, WishId,
-    WishNews,
+    Agent, ArchiveWish, Directory, Intent, IntentId, Placement, Progress, Shown, Turn, Wanted,
+    WishId, WishNews,
 };
 use paseo_client::frames::Frame;
-use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload};
+use paseo_protocol::{
+    CreationSnapshotWorkspace, CreationSnapshotWorkspaceStatus, WorkspaceProjectDescriptorPayload,
+};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::support::{Pong, Requests, Rig, ms, settings};
 
@@ -302,6 +304,28 @@ fn it_knows_what_the_original_knew() {
 fn a_new_directory_goes_the_same_way() {
     let file = std::env::var("PASEO_STORIES").unwrap();
     compare(&std::fs::read_to_string(file).unwrap());
+}
+
+/// Another device can pin a workspace before the daemon answers that it made it.
+#[test]
+fn the_answer_about_a_new_workspace_does_not_undo_what_happened_to_it_since() {
+    let workspace = |more: Value| -> CreationSnapshotWorkspace {
+        let mut said = json!({
+            "id": "w", "projectId": "p", "projectDisplayName": "One", "projectRootPath": "/one",
+            "workspaceDirectory": "/one", "projectKind": "git", "workspaceKind": "worktree",
+            "name": "two", "status": "done", "activityAt": null,
+        });
+        let more = more.as_object().unwrap().clone();
+        said.as_object_mut().unwrap().extend(more);
+        serde_json::from_value(said).unwrap()
+    };
+    let mut directory = Directory::default();
+    let pinned = json!({ "pinnedAt": "2026-01-01T00:00:00.000Z" });
+    directory.accept_workspace(workspace(pinned), false);
+    directory.accept_workspace(workspace(json!({})), true);
+    let shown = directory.shown().workspaces.get("w").unwrap();
+    assert!(shown.pinned_at.is_some());
+    assert_eq!(shown.status, CreationSnapshotWorkspaceStatus::Done);
 }
 
 fn compare(stories: &str) {

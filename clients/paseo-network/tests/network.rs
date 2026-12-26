@@ -54,12 +54,21 @@ async fn welcome(listener: &TcpListener) -> WebSocketStream<TcpStream> {
 }
 
 async fn welcome_with(listener: &TcpListener, features: Value) -> WebSocketStream<TcpStream> {
-    welcomed(accept(listener).await, features).await
+    welcome_as(listener, features, None).await
+}
+
+async fn welcome_as(
+    listener: &TcpListener,
+    features: Value,
+    version: Option<&str>,
+) -> WebSocketStream<TcpStream> {
+    welcomed(accept(listener).await, features, version).await
 }
 
 async fn welcomed<S: AsyncRead + AsyncWrite + Unpin>(
     mut socket: WebSocketStream<S>,
     features: Value,
+    version: Option<&str>,
 ) -> WebSocketStream<S> {
     let hello = socket.next().await.unwrap().unwrap();
     assert!(hello.to_text().unwrap().contains("hello"));
@@ -69,6 +78,7 @@ async fn welcomed<S: AsyncRead + AsyncWrite + Unpin>(
             "type": "status",
             "payload": {
                 "status": "server_info", "serverId": "srv_test", "features": features,
+                "version": version,
             },
         },
     });
@@ -112,7 +122,7 @@ async fn a_socket_on_this_machine() {
     let client = client_at(Address::at_socket(&path));
     let daemon = async {
         let (stream, _) = listener.accept().await.unwrap();
-        welcomed(accept_async(stream).await.unwrap(), json!({})).await
+        welcomed(accept_async(stream).await.unwrap(), json!({}), None).await
     };
     let (connected, _socket) = tokio::join!(client.connect(), daemon);
     connected.unwrap();
@@ -239,6 +249,27 @@ async fn it_goes_another_way_after_the_first_one_failed() {
     assert_eq!(client.status().last_error, None);
     drop(open);
     end(&client).await;
+}
+
+#[tokio::test]
+async fn a_daemon_that_restarts_can_have_a_new_version() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    client.set_reconnects(true);
+    let version = |client: &Client| client.status().server.and_then(|own| own.version.clone());
+    let old = welcome_as(&listener, json!({}), Some("0.8.0"));
+    let (connected, socket) = tokio::join!(client.connect(), old);
+    connected.unwrap();
+    assert_eq!(version(&client).as_deref(), Some("0.8.0"));
+
+    drop(socket);
+    let new = welcome_as(&listener, json!({}), Some("0.9.1"));
+    let _socket = tokio::time::timeout(PATIENCE, new).await.unwrap();
+    let back = client.until(|status| {
+        let server = status.server.as_ref();
+        server.is_some_and(|server| server.version.as_deref() == Some("0.9.1"))
+    });
+    tokio::time::timeout(PATIENCE, back).await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -741,7 +772,7 @@ async fn hands_over(size: u64, content: Option<&str>) -> Result<Vec<u8>, String>
     let client = client_at(Address::at_socket(&path));
     let daemon = async {
         let (stream, _) = listener.accept().await.unwrap();
-        welcomed(accept_async(stream).await.unwrap(), json!({})).await
+        welcomed(accept_async(stream).await.unwrap(), json!({}), None).await
     };
     let (connected, mut socket) = tokio::join!(client.connect(), daemon);
     connected.unwrap();

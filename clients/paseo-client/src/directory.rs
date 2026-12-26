@@ -535,13 +535,14 @@ impl Directory {
         self.shown.workspaces.put_project(said);
     }
 
-    /// Takes a workspace that the daemon just made. `will_work` if an agent starts in it.
+    /// Takes a workspace that the daemon just made. `will_work` if an agent starts in it. The answer can
+    /// come after the first changes of the workspace. So it counts only if the workspace is new here.
     pub fn accept_workspace(&mut self, mut said: CreationSnapshotWorkspace, will_work: bool) {
         self.has_changed = true;
         if will_work {
             said.status = CreationSnapshotWorkspaceStatus::Running;
         }
-        self.shown.workspaces.put(said);
+        self.shown.workspaces.put_if_missing(Arc::new(said));
         self.show();
     }
 

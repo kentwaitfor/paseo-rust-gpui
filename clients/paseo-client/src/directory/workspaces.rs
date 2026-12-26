@@ -138,7 +138,7 @@ impl Workspaces {
         }
     }
 
-    fn put_if_missing(&mut self, workspace: Arc<CreationSnapshotWorkspace>) {
+    pub(super) fn put_if_missing(&mut self, workspace: Arc<CreationSnapshotWorkspace>) {
         if !self.workspaces.contains_key(&workspace.id) {
             Arc::make_mut(&mut self.workspaces).insert(workspace.id.clone(), workspace);
         }

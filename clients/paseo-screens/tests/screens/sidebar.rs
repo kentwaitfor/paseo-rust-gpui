@@ -1,11 +1,9 @@
 //! The list of many workspaces in the sidebar.
 
 use gpui::{Pixels, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
-use paseo_ui::names as shell;
 use paseo_workspaces::{GroupKey, ProjectKey};
-use paseo_workspaces_view::names as list;
 
-use super::{App, agents, directory_with, row};
+use super::*;
 
 fn ids() -> Vec<String> {
     (10..40).map(|number| format!("w{number}")).collect()
@@ -100,4 +98,70 @@ fn moving_a_row_leaves_the_hidden_one_that_was_open_at_its_place() {
     let mut wanted = all;
     wanted.swap(0, 1);
     assert_eq!(order(&mut app), wanted);
+}
+
+/// Nothing may cut it off, because the daemon knows the project only with it.
+#[test]
+fn a_project_can_have_a_folder_that_ends_in_a_space() {
+    let project = |folder: &str| {
+        let name = folder.trim_start_matches("/work/");
+        from(json!({
+            "projectId": folder, "projectDisplayName": name, "projectRootPath": folder,
+            "projectKind": "git", "projectCustomName": null,
+        }))
+    };
+    let mut shown = directory_with(vec![], &[]);
+    shown.workspaces = Workspaces::new([project("/work/repo"), project("/work/repo ")], []);
+    let mut app = App::open(WIDE);
+    app.follow(Told {
+        directory: shown,
+        ..App::told(vec![], true)
+    });
+    app.settle();
+    for folder in ["/work/repo", "/work/repo "] {
+        let project = ProjectKey(json!(["host", folder]).to_string());
+        assert!(app.is_there(&list::first_workspace(&project)), "{folder:?}");
+        let group = GroupKey::Project(project);
+        assert!(app.is_there(&list::group_header(&group)), "{folder:?}");
+    }
+}
+
+/// Both have the same files, but each has its own tabs.
+#[test]
+fn two_workspaces_of_a_folder_have_their_own_tabs() {
+    let mut app = App::open(WIDE);
+    let own = |id: &str, workspace: &str| agent(id, workspace, &json!({ "cwd": "/repo" }));
+    app.tell_files(vec![own("a", "one"), own("c", "two")], true);
+    for (workspace, own, other) in [("one", "a", "c"), ("two", "c", "a"), ("one", "a", "c")] {
+        app.driver.click(&row(workspace));
+        app.settle();
+        assert!(app.is_there(&agent_tab(own)), "{workspace}");
+        assert!(!app.is_there(&agent_tab(other)), "{workspace}");
+    }
+}
+
+#[test]
+fn a_draft_stays_while_the_window_gets_another_shape() {
+    let mut app = App::open_chat(Turn::default());
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Not done");
+    for (width, height, has_sidebar) in [
+        (800., 1280., true),
+        (480., 800., false),
+        (1280., 800., true),
+    ] {
+        app.driver.resize(size(px(width), px(height)));
+        app.settle();
+        assert_eq!(app.is_there(&row("one")), has_sidebar, "{width}");
+        assert!(app.is_there(&composer::TEXT), "{width}");
+    }
+    app.asked.take();
+    app.driver.click(&composer::TEXT);
+    app.driver.press("enter");
+    app.driver.wait(Duration::ZERO);
+    let asked = app.asked.take();
+    assert!(
+        asked.iter().any(|asked| asked.contains("Not done")),
+        "{asked:?}"
+    );
 }

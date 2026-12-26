@@ -206,6 +206,24 @@ fn the_row_scrolls_to_the_selected_tab() {
     assert!(last.right() <= row.right(), "{last:?}");
 }
 
+/// A mouse has no wheel for sideways.
+#[test]
+fn the_wheel_moves_a_full_row_of_tabs() {
+    let (mut driver, _) = opened(WIDE, None, tabs(30, 0));
+    let (first, last) = (
+        names::tab(&agent("agent-0")),
+        names::tab(&agent("agent-29")),
+    );
+    let start = place(&mut driver, &first);
+    let row = place(&mut driver, &names::TABS);
+    driver.scroll(&names::TABS, 200.);
+    assert_eq!(place(&mut driver, &first).left(), start.left() - px(200.));
+    driver.scroll(&names::TABS, 99_999.);
+    assert!(place(&mut driver, &last).right() <= row.right());
+    driver.scroll(&names::TABS, -99_999.);
+    assert_eq!(place(&mut driver, &first), start);
+}
+
 #[test]
 fn a_tab_tells_more_after_the_mouse_rested_on_it() {
     let mut all = tabs(1, 0);

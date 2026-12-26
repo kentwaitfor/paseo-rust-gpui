@@ -58,7 +58,7 @@ use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{
-    AgentId, Folder as FolderId, FolderKey, HostId, Layouts, OnHost, Subject, TerminalId,
+    AgentId, Folder as FolderId, FolderKey, HostId, Layouts, OnHost, State, Subject, TerminalId,
     WorkspaceKey,
 };
 use paseo_workspaces_view::names as list;
@@ -1390,6 +1390,30 @@ fn everything_stays_while_the_daemon_is_away() {
     assert!(app.is_there(&row("two")));
     assert!(app.is_there(&list::HEADER_TITLE));
     assert_eq!(app.asked.take(), Vec::<String>::new());
+}
+
+/// The daemon also says it of the workspace, but that can come much later.
+#[test]
+fn a_workspace_shows_what_its_agents_do_before_the_daemon_says_it_of_the_workspace() {
+    let mut app = App::open(WIDE);
+    let running = || Agent {
+        turn: Turn::Open(OpenTurn::default()),
+        ..agent("b", "one", &json!({ "status": "running" }))
+    };
+    let request = json!({
+        "id": "plan", "provider": "mock", "name": "Plan", "kind": "plan", "title": "Plan",
+    });
+    let asking = json!({ "pendingPermissions": [request] });
+    let shows = |app: &mut App, state| app.is_there(&list::status(state));
+
+    app.tell(vec![agent("a", "one", &asking)]);
+    assert!(shows(&mut app, State::NeedsInput));
+    app.tell(vec![agent("a", "one", &asking), running()]);
+    assert!(shows(&mut app, State::NeedsInput));
+    assert!(!shows(&mut app, State::Running));
+    app.tell(vec![agent("a", "one", &json!({})), running()]);
+    assert!(shows(&mut app, State::Running));
+    assert!(!shows(&mut app, State::NeedsInput));
 }
 
 #[test]
