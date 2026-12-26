@@ -3,11 +3,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum System {
-    MacOs,
-    Linux,
-}
+use paseo_shell_environment::System;
 
 pub struct Machine<'a> {
     pub system: System,

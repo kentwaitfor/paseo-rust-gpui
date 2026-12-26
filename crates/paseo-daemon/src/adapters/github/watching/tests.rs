@@ -47,6 +47,7 @@ fn wanted(url: &str) -> AskedRequest {
     AskedRequest {
         url: url.into(),
         known: Map::new(),
+        seen: HashSet::new(),
     }
 }
 
@@ -98,11 +99,9 @@ fn comment(id: &str, created: &str, updated: &str, edited: Option<&str>) -> Valu
 }
 
 async fn look(github: &GitHub, asked: &AskedRequest) -> Result<Snapshot, String> {
-    let mut all = github
-        .look("github.com", std::slice::from_ref(asked))
-        .await
-        .into_iter();
-    all.next().unwrap()
+    let looked = github.look("github.com", std::slice::from_ref(asked)).await;
+    let first = looked.into_iter().next().unwrap();
+    first.map_err(|failure| failure.to_string())
 }
 
 /// What is read from one answer.
@@ -365,7 +364,8 @@ async fn one_question_asks_for_pages_of_many_pull_requests() {
     let read = github.look("github.com", &asked).await;
     let first = read[0].as_ref().unwrap();
     assert_eq!(revisions(first), [("old", "01"), ("inline", "02")]);
-    assert_eq!(read[1], Err(format!("Could not read {}.", urls[1])));
+    let failed = read[1].as_ref().unwrap_err().to_string();
+    assert_eq!(failed, format!("Could not read {}.", urls[1]));
     assert_eq!(read[2].as_ref().unwrap().status.state, State::Merged);
     let questions = questions(&folder);
     assert_eq!(questions.len(), 2);
@@ -452,7 +452,8 @@ async fn a_company_host_needs_a_sign_in_of_its_own() {
     std::fs::write(file("signed-out"), "").unwrap();
     let asked = [wanted(url)];
     let refused = github.look("ghe.example.com", &asked).await;
-    assert_eq!(refused, [Err("GitHub CLI authentication failed".into())]);
+    let refused = refused[0].as_ref().unwrap_err().to_string();
+    assert_eq!(refused, "GitHub CLI authentication failed");
     assert!(questions(&folder).is_empty());
 
     std::fs::remove_file(file("signed-out")).unwrap();

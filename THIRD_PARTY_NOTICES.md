@@ -62,9 +62,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
 | `clients/paseo-references/src/pages.rs` and `paths.rs` | Written in Rust after the part of Paseo's app that finds the page of a branch or a file on the website of its host |
 | `clients/paseo-references/tests/original-pages.jsonl` | The pages that Paseo's app opens for 400 random branches and files, recorded from its source |
-| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents and the sheet for adding a project show, and what a new workspace gets, with their texts |
-| `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads, adds a project and shows a subagent, with its texts, sizes and test IDs |
-| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its sheet for adding a project and its list of subagents, with their texts, sizes and test IDs |
+| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents, the menu of a workspace and the sheet for adding a project show, and what a new workspace gets, with their texts |
+| `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads, adds a project, changes a workspace, archives it, removes a project and shows a subagent, with its texts, sizes and test IDs |
+| `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its menu, its sheet for adding a project and its list of subagents, with their texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces/tests/original-adding.jsonl` | What Paseo's app showed and asked for in 40 random stories of adding a project, recorded from its source |
 | `clients/paseo-workspaces/src/worktree_setup.rs`, `clients/paseo-workspaces-view/src/setup_panel.rs` | Written in Rust after the panel of Paseo's app about the setup of a worktree, with its texts, sizes and test IDs |
@@ -114,6 +114,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
 | `clients/paseo-editors-view/src` | Written in Rust after the button of Paseo's app that opens a workspace in another program, with its texts, sizes and test IDs |
 | `clients/paseo-editors-view/assets` | The logos of editors and file managers in Paseo's desktop app, copied without changes. See [Logos of editors and file managers](#logos-of-editors-and-file-managers) |
+| `clients/paseo-shell-environment/src` | Written in Rust after the part of Paseo's desktop app that asks the user's shell for its variables, which has a source of its own: see "Visual Studio Code" below. `others.rs` is after the part of its server that takes out what other programs must not get |
+| `clients/paseo-shell-environment/tests/original-stories.jsonl` | How Paseo's desktop app asked 120 random made-up shells for their variables, recorded from its source |
 | `clients/paseo-own-daemon/src` | Written in Rust after the way Paseo's desktop app and server package read `paseo.pid`, start and stop a daemon, with their texts and their list of variables |
 | `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
@@ -656,6 +658,12 @@ Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugi
 | [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
 | [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
 | [zod](https://github.com/colinhacks/zod) 4.6.7 | MIT |
+
+## Visual Studio Code
+
+Paseo adapted the way to ask a shell for its variables, now in `clients/paseo-shell-environment/src`, from
+`src/vs/platform/shell/node/shellEnv.ts` of <https://github.com/microsoft/vscode>. It is available under the MIT License,
+with the same text as above, Copyright (c) 2015 - present Microsoft Corporation.
 
 ## Packages
 

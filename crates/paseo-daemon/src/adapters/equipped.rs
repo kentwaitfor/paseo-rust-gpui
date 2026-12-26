@@ -20,7 +20,7 @@ use crate::providers::{
 };
 
 /// The name that agents know the daemon's tools by.
-const NAME: &str = "paseo";
+pub const NAME: &str = "paseo";
 
 /// Where the tools are, and the secrets for them.
 #[derive(Clone)]
@@ -75,6 +75,7 @@ impl Equipped {
             always_load: None,
         });
         servers.insert(NAME.into(), server);
+        opening.has_own_tools = true;
         Some(key)
     }
 }

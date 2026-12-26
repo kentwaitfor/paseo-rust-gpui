@@ -117,6 +117,9 @@ pub struct Opening {
     pub config: Config,
     /// What somebody chose for this agent's program. They count more than the user's settings.
     pub variables: Variables,
+    /// Whether the tool server with the daemon's name in `config` is the daemon's own, and not one of
+    /// the user's.
+    pub has_own_tools: bool,
     /// The title that somebody chose for a new conversation, or any title that the agent has when it
     /// moves here. A later one does not change it, as in Paseo.
     pub title: Option<String>,

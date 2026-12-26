@@ -30,6 +30,10 @@ struct Said {
     pause: Option<Pause>,
     /// How long an answer takes.
     delay: Duration,
+    /// These are not read because the host asks to wait.
+    refused: HashSet<String>,
+    /// How many looks go on now.
+    going: usize,
 }
 
 impl Hosts {
@@ -95,6 +99,17 @@ impl Sources for Hosts {
         format!("{forge} {}", url.rsplit('/').next().unwrap_or_default())
     }
 
+    fn host(&self, forge: &str, _: &str) -> String {
+        format!("{forge}.example.com")
+    }
+
+    fn pace(&self, forge: &str, _: &str) -> Pace {
+        match forge {
+            "gitlab" => Pace::Apart(2),
+            _ => Pace::Together,
+        }
+    }
+
     fn pause(&self, _: &str, _: &str) -> Option<Pause> {
         self.said().pause.clone()
     }
@@ -104,19 +119,34 @@ impl Sources for Hosts {
         _: &'a str,
         _: &'a str,
         asked: &'a [AskedRequest],
-    ) -> BoxFuture<'a, Vec<Result<Snapshot, String>>> {
+    ) -> BoxFuture<'a, Vec<Result<Snapshot, Failure>>> {
         async move {
             let delay = self.said().delay;
+            self.said().going += 1;
+            // Also if nobody waits for it any more.
+            let _end = Ending(self);
             sleep(delay).await;
             let mut said = self.said();
             let each = asked.iter().map(|one| {
                 said.looks.push(one.url.clone());
+                if said.refused.contains(&one.url) {
+                    let (host, until) = ("gitlab.example.com".into(), Timestamp::now());
+                    return Err(Failure::Busy { host, until });
+                }
                 let found = said.now.get(&one.url).cloned();
-                found.ok_or_else(|| "Forge unavailable".to_owned())
+                found.ok_or_else(|| Failure::Useless("Forge unavailable".into()))
             });
             each.collect()
         }
         .boxed()
+    }
+}
+
+struct Ending<'a>(&'a Hosts);
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        self.0.said().going -= 1;
     }
 }
 
@@ -351,6 +381,92 @@ async fn agents_share_the_looks_at_a_pull_request() {
     assert_eq!(test.hosts.looks(), 2);
     sleep(s(15)).await;
     assert_eq!(test.hosts.looks(), 3);
+}
+
+/// Agents that watch merge requests with these numbers. Nobody looked at them yet.
+async fn merge_requests(
+    numbers: std::ops::RangeInclusive<u8>,
+    delay: Duration,
+) -> (Test, Vec<String>) {
+    let urls: Vec<_> = numbers.map(|at| format!("{GITLAB}{at}")).collect();
+    let saved = urls.iter().map(|url| {
+        let mut saved = saved(url, &["first"], &[]);
+        saved["forge"] = "gitlab".into();
+        saved
+    });
+    let test = Test::saved(saved.collect(), |hosts, _| {
+        for url in &urls {
+            hosts.say(url, |_| {});
+        }
+        hosts.said().delay = delay;
+    });
+    (test.await, urls)
+}
+
+#[tokio::test(start_paused = true)]
+async fn merge_requests_on_a_host_take_turns() {
+    let (test, urls) = merge_requests(1..=3, s(4)).await;
+    let looked = |at: &[usize]| {
+        let all: Vec<_> = at.iter().map(|at| urls[*at].clone()).collect();
+        assert_eq!(test.hosts.said().looks, all);
+    };
+    sleep(s(1)).await;
+    assert_eq!(test.hosts.said().going, 2);
+    sleep(s(4)).await;
+    looked(&[0, 1]);
+    assert_eq!(test.hosts.said().going, 1);
+    sleep(s(4)).await;
+    looked(&[0, 1, 2]);
+
+    // The next look is 20 seconds after the end of the last one, whatever the others do.
+    sleep(s(14)).await;
+    assert_eq!(test.hosts.said().going, 0);
+    sleep(s(2)).await;
+    assert_eq!(test.hosts.said().going, 2);
+    sleep(s(4)).await;
+    looked(&[0, 1, 2, 0, 1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_merge_request_that_cannot_be_read_is_looked_at_less_often() {
+    let (test, urls) = merge_requests(1..=1, s(0)).await;
+    let snapshot = test.hosts.said().now.remove(&urls[0]).unwrap();
+    // After 20, 40, 80 and 160 seconds, and then every 300.
+    let mut count = 0;
+    sleep(s(1)).await;
+    for wait in [20, 40, 80, 160, 300, 300] {
+        count += 1;
+        assert_eq!(test.hosts.looks(), count);
+        sleep(s(wait - 1)).await;
+        assert_eq!(test.hosts.looks(), count, "{wait}");
+        sleep(s(1)).await;
+    }
+    test.hosts.said().now.insert(urls[0].clone(), snapshot);
+    sleep(s(300)).await;
+    // From then on every 20 seconds again.
+    let count = test.hosts.looks();
+    sleep(s(60)).await;
+    assert_eq!(test.hosts.looks(), count + 3);
+
+    // It is no failure if the host asks to wait.
+    test.hosts.said().refused.insert(urls[0].clone());
+    sleep(s(60)).await;
+    assert_eq!(test.hosts.looks(), count + 6);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_look_ends_when_nobody_watches_the_merge_request_any_more() {
+    let (test, urls) = merge_requests(1..=3, s(60)).await;
+    sleep(s(1)).await;
+    assert_eq!(test.hosts.said().going, 2);
+    test.watches.unwatch("first", &urls[0]).await.unwrap();
+    test.watches.unwatch("first", &urls[2]).await.unwrap();
+    sleep(s(1)).await;
+    assert_eq!(test.hosts.said().going, 1);
+    test.watches.close().await;
+    sleep(s(1)).await;
+    assert_eq!(test.hosts.said().going, 0);
+    assert_eq!(test.hosts.looks(), 0);
 }
 
 #[tokio::test(start_paused = true)]

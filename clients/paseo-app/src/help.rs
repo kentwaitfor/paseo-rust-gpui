@@ -49,14 +49,10 @@ pub(crate) fn follow(
 
     let daemons = daemons.clone();
     window
-        .subscribe(shell, cx, move |shell, asked, window, cx| match asked {
-            Asked::Diagnostics => open_report(&shell, &daemons, window, cx),
-            Asked::AddProject
-            | Asked::NewWorkspace
-            | Asked::DirectConnection
-            | Asked::PairingLink
-            | Asked::OpenSettings
-            | Asked::ToggleSettings => {}
+        .subscribe(shell, cx, move |shell, asked: &Asked, window, cx| {
+            if *asked == Asked::Diagnostics {
+                open_report(&shell, &daemons, window, cx);
+            }
         })
         .detach();
 }

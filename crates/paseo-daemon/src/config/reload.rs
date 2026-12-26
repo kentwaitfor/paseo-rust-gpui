@@ -272,7 +272,7 @@ fn note_different(before: &Value, after: &Value, path: String, paths: &mut Vec<S
 mod tests {
     use super::*;
     use crate::adapters::files::{self, TestFolder};
-    use crate::config::{Config, Settings};
+    use crate::config::{Config, Settings, file};
 
     struct Test {
         folder: TestFolder,
@@ -336,7 +336,7 @@ mod tests {
             "$schema": "new",
             "daemon": {
                 "listen": "127.0.0.1:7777",
-                "auth": { "password": "hash" },
+                "auth": { "password": file::HASH },
                 "hostnames": ["a.example"],
                 "cors": { "allowedOrigins": ["https://a.example"] },
                 "trustedProxies": true,
@@ -442,7 +442,7 @@ mod tests {
     #[tokio::test]
     async fn a_password_from_a_client_needs_no_restart() {
         let test = Test::new(&json!({ "daemon": { "listen": "127.0.0.1:1" } }), &[]);
-        let hash = Some("hash".to_owned());
+        let hash = Some(file::HASH.to_owned());
         test.settings.save_password(hash).await.unwrap();
         assert_eq!(test.reload().await, paths([&[], &[], &[]]));
         test.settings.save_password(None).await.unwrap();

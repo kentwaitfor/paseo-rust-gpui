@@ -20,6 +20,13 @@ impl fmt::Display for WorkspaceKey {
     }
 }
 
+/// A project of a daemon.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectHome {
+    pub host: HostId,
+    pub id: String,
+}
+
 /// A project in the list. It can stand for the same repository on several daemons.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProjectKey(pub String);

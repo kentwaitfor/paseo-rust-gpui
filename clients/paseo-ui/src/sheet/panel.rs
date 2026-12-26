@@ -29,7 +29,22 @@ const HANDLE_HEIGHT: Pixels = px(24.);
 const GRIP_WIDTH: f32 = 0.075;
 /// In every theme.
 const GRIP: Color = Color::hex(0x52_52_5b);
-const DIMMED: f32 = 0.45;
+
+/// How it looks, and how dark what is behind it gets.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    is_raised: bool,
+    dimmed: f32,
+}
+
+const PLAIN: Look = Look {
+    is_raised: false,
+    dimmed: 0.45,
+};
+const RAISED: Look = Look {
+    is_raised: true,
+    dimmed: 0.5,
+};
 
 /// How high it can be, as parts of the window.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -385,6 +400,7 @@ pub(crate) fn panel(
         name,
         backdrop: BACKDROP,
         in_place: false,
+        look: PLAIN,
         leave,
         make: Box::new(make),
     }
@@ -398,6 +414,7 @@ pub(crate) struct Drawing {
     backdrop: Name,
     /// It is drawn where it is, and not over all that comes later.
     in_place: bool,
+    look: Look,
     leave: Leave,
     make: Make,
 }
@@ -407,6 +424,12 @@ impl Drawing {
     pub(crate) fn in_place(mut self, backdrop: Name) -> Self {
         self.backdrop = backdrop;
         self.in_place = true;
+        self
+    }
+
+    /// Lighter than the chat, as the sheets of tool calls are.
+    pub(crate) fn raised(mut self) -> Self {
+        self.look = RAISED;
         self
     }
 }
@@ -505,14 +528,18 @@ impl Element for Drawing {
             .flex_col()
             .overflow_hidden()
             .rounded_t(radius::XL2)
-            .bg(theme.colors.surface0)
+            .bg(if self.look.is_raised {
+                theme.colors.surface2
+            } else {
+                theme.colors.surface0
+            })
             .child(handle)
             .child(body);
         let leave = self.leave.clone();
         let behind = backdrop(self.backdrop.clone(), move |window, cx| {
             leave(window, cx);
         });
-        let dimmed = DIMMED * (place / lowest.max(1.)).clamp(0., 1.);
+        let dimmed = self.look.dimmed * (place / lowest.max(1.)).clamp(0., 1.);
         let mut behind = div()
             .size_full()
             .bg(black().opacity(dimmed))
