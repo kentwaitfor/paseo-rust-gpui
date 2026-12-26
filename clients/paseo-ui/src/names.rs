@@ -59,6 +59,8 @@ pub const LIGHTBOX_TOOLBAR: Name = Name::new("zoomable-viewport-toolbar");
 pub const LIGHTBOX_LARGER: Name = Name::new("lightbox-larger");
 pub const LIGHTBOX_SMALLER: Name = Name::new("lightbox-smaller");
 pub const LIGHTBOX_RESET: Name = Name::new("lightbox-reset");
+pub const LIGHTBOX_BESIDE: Name = Name::new("lightbox-beside");
+pub const LIGHTBOX_BROKEN: Name = Name::new("lightbox-broken");
 
 pub const COMPACT_SHELL: Name = Name::new("compact-shell");
 pub const WIDE_SHELL: Name = Name::new("wide-shell");

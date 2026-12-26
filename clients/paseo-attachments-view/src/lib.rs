@@ -3,6 +3,7 @@
 
 mod album;
 mod chip;
+mod large;
 mod lead;
 mod line;
 mod list;
@@ -10,4 +11,5 @@ pub mod names;
 mod summary;
 
 pub use album::{Album, Answered, Ask, Fetch, Fetched};
+pub use large::Large;
 pub use line::{Line, LineEvent, Room};

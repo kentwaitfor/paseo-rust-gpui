@@ -1,14 +1,13 @@
 //! The line with the attachments. It is always as high as one chip, whatever it shows.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, Pixels, Subscription, Window, canvas, div, px,
 };
 use paseo_attachments::{Entry, Lead, count, names as titles};
-use paseo_ui::content::{Bitmap, Picture};
+use paseo_ui::content::Picture;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::names::Named;
@@ -18,6 +17,7 @@ use paseo_ui::theme::radius;
 
 use crate::album::{Album, Key};
 use crate::chip::{BETWEEN, Chip, HEIGHT, natural_width};
+use crate::large::Large;
 use crate::lead::Face;
 use crate::list::List;
 use crate::{names, summary};
@@ -33,7 +33,7 @@ pub enum Room {
 
 pub enum LineEvent {
     /// Somebody wants to see a picture larger.
-    View(Arc<Bitmap>),
+    View(Large),
     /// Somebody wants to open something else, by its key.
     Open(String),
     Remove(String),
@@ -163,14 +163,6 @@ impl Line {
         }
     }
 
-    /// Whether a press on it does something now. A picture has to be here first.
-    fn opens(&self, entry: &Entry) -> bool {
-        match self.face(entry) {
-            Face::Picture(picture) => entry.opens && matches!(picture, Picture::Ready(_)),
-            Face::Glyph(_) | Face::Loading => entry.opens,
-        }
-    }
-
     pub(crate) fn message(&self) -> &str {
         &self.message
     }
@@ -182,7 +174,7 @@ impl Line {
             Listed::One(key) => entry.key == *key,
         };
         let entries = self.entries.iter().filter(is_listed);
-        entries.map(|entry| (entry, self.face(entry), self.opens(entry)))
+        entries.map(|entry| (entry, self.face(entry), entry.opens))
     }
 
     pub(crate) fn sizing(window: &Window, cx: &App) -> Sizing {
@@ -219,12 +211,15 @@ impl Line {
         let Some(entry) = entry else { return };
         if entry.tells_more() {
             self.open_list(Listed::One(key.into()), window, cx);
-        } else if let Face::Picture(picture) = self.face(entry) {
+        } else if !entry.opens {
+        } else if let Lead::Picture(source) = &entry.lead {
             // The list stays behind it.
-            if let Picture::Ready(bitmap) = picture {
-                cx.emit(LineEvent::View(bitmap));
-            }
-        } else if entry.opens {
+            let large = match self.pictures.get(&Key::of(source)) {
+                Some(Picture::Ready(bitmap)) => bitmap.clone().into(),
+                _ => Large::of(source, &self.album, cx),
+            };
+            cx.emit(LineEvent::View(large));
+        } else {
             self.list.update(cx, |list, cx| list.close(window, cx));
             cx.emit(LineEvent::Open(key.into()));
         }
@@ -270,7 +265,7 @@ impl Line {
         let own = cx.entity();
         let names = titles(&self.entries);
         let chips = self.entries.iter().zip(&names).map(|(entry, name)| {
-            let can_open = entry.tells_more() || self.opens(entry);
+            let can_open = entry.tells_more() || entry.opens;
             let chip = Chip {
                 message: &self.message,
                 entry,

@@ -1,16 +1,19 @@
 //! Pictures in full size over the window.
 
 use std::sync::Arc;
+use std::task::Waker;
+use std::time::Duration;
 
 use gpui::{point, px};
-use paseo_client::chat::{Content, Reply, Row, Time};
+use paseo_attachments_view::names as attached;
+use paseo_client::chat::{Content, Image, Prompt, Reply, Row, Time};
 use paseo_client::chats::{OpenChat, Status};
 use paseo_client::directory::Turn;
 use paseo_composer_view::names as composer;
 use paseo_ui::names as shell;
 use serde_json::json;
 
-use super::rewind::{FRAME, said};
+use super::rewind::{FRAME, ROW, said};
 use super::{App, Files, WIDE, agent, row};
 
 #[test]
@@ -28,6 +31,76 @@ fn a_large_picture_goes_with_its_chat() {
     ]);
     assert!(app.is_there(&shell::LIGHTBOX), "the chat is still there");
     app.tell(vec![agent("b", "one", &json!({}))]);
+    assert!(!app.is_there(&shell::LIGHTBOX));
+}
+
+/// A chat with a sent picture that the daemon has. The daemon does not give it out yet.
+fn waits_for_picture() -> App {
+    let shot = json!({
+        "id": "shot", "fileName": "shot.png", "mimeType": "image/png", "size": 9,
+        "path": "/there/shot.png",
+    });
+    let prompt = Prompt {
+        text: "Look".into(),
+        client_id: None,
+        message_id: None,
+        images: vec![Image::Uploaded(
+            serde_json::from_value(shot).expect("a picture"),
+        )],
+        attachments: vec![],
+    };
+    let mut app = App::open(WIDE);
+    app.asked.holds.replace(Some(Waker::noop().clone()));
+    app.tell(vec![agent("a", "one", &json!({}))]);
+    app.driver.click(&row("one"));
+    app.look_away();
+    app.load_rows("a", vec![said(Content::Prompt(prompt))]);
+    app.driver.wait(Duration::from_millis(200));
+    let chip = attached::open(ROW, "image:shot");
+    app.driver.click(&chip);
+    app
+}
+
+fn arrives(app: &mut App) {
+    let waker = app.asked.holds.take().expect("it is on its way");
+    waker.wake();
+    app.driver.wait(Duration::from_millis(200));
+}
+
+#[test]
+fn a_picture_that_is_still_to_come_opens_at_once() {
+    let mut app = waits_for_picture();
+    assert!(app.is_there(&shell::LIGHTBOX));
+    assert!(!app.is_there(&shell::LIGHTBOX_PICTURE) && !app.is_there(&shell::LIGHTBOX_BROKEN));
+    arrives(&mut app);
+    assert!(app.is_there(&shell::LIGHTBOX_PICTURE));
+
+    // Who closed it does not see it later.
+    let mut app = waits_for_picture();
+    app.driver.press("escape");
+    arrives(&mut app);
+    assert!(!app.is_there(&shell::LIGHTBOX));
+}
+
+#[test]
+fn a_damaged_picture_says_so() {
+    let files = Files::new("damaged", &[]);
+    let damaged = files.paths(&["b.png"]).expect("a path");
+    std::fs::write(&damaged[0], "no picture").expect("a file");
+    let mut app = App::open_chat(Turn::default());
+    app.drop(Some(damaged));
+    let tray = app.driver.find(&composer::TRAY).expect("the picture");
+    app.driver
+        .click_at(tray.origin + point(px(16.), tray.size.height / 2.));
+    app.driver.wait(Duration::from_millis(200));
+    let said = app.label(&shell::LIGHTBOX_BROKEN);
+    assert_eq!(said.as_deref(), Some("Couldn't load image"));
+    app.driver.click(&shell::LIGHTBOX_BROKEN);
+    assert!(
+        app.is_there(&shell::LIGHTBOX),
+        "only a press beside it closes"
+    );
+    app.driver.click_at(point(px(20.), px(300.)));
     assert!(!app.is_there(&shell::LIGHTBOX));
 }
 

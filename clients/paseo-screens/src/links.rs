@@ -329,7 +329,7 @@ impl Screens {
             FromFile::Show(place) => self.show_place(place, window, cx),
             FromFile::Modified => self.show_soon(cx),
             FromFile::LinkMenu(link) => self.open_link_menu(link, around, window, cx),
-            FromFile::Enlarge(picture) => self.enlarge(picture.clone(), window, cx),
+            FromFile::Enlarge(picture) => self.enlarge(picture.clone().into(), window, cx),
         }
     }
 

@@ -48,10 +48,8 @@ impl Viewer {
     fn show(&mut self) {
         let lightbox = self.lightbox.clone();
         self.driver.update(|window, cx| {
-            let Picture::Ready(picture) = Picture::read(PICTURE.to_vec(), &cx.svg_renderer())
-            else {
-                panic!("it can be read");
-            };
+            let picture = Picture::read(PICTURE.to_vec(), &cx.svg_renderer());
+            assert!(matches!(picture, Picture::Ready(_)));
             lightbox.update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
         });
     }

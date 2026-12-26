@@ -18,14 +18,15 @@ use web_time::Instant;
 use self::diagram::DiagramView;
 use self::place::{LEAST_SCALE, Look, MOST_SCALE, Stage, turned};
 use crate::button::{Place, icon_button};
-use crate::content::Bitmap;
+use crate::content::{Bitmap, Picture};
 use crate::control::{Control, Ring};
 use crate::curve::ease_in;
+use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{
-    LIGHTBOX, LIGHTBOX_CLOSE, LIGHTBOX_LARGER, LIGHTBOX_PICTURE, LIGHTBOX_RESET, LIGHTBOX_SMALLER,
-    LIGHTBOX_TOOLBAR, Name, Named,
+    LIGHTBOX, LIGHTBOX_BESIDE, LIGHTBOX_BROKEN, LIGHTBOX_CLOSE, LIGHTBOX_LARGER, LIGHTBOX_PICTURE,
+    LIGHTBOX_RESET, LIGHTBOX_SMALLER, LIGHTBOX_TOOLBAR, Name, Named,
 };
 use crate::pointer::Pointer;
 use crate::popup::{Opening, is_compact};
@@ -48,11 +49,13 @@ const LINE: Pixels = px(40.);
 /// A drawing is not made sharper than this, because that would take long and much memory.
 const SHARPEST: f32 = 4096.;
 
-/// Draws nothing until there is a picture to show.
+/// Draws nothing until somebody opens it. It is only dark while the picture is still to come.
 pub struct Lightbox {
     opening: Opening,
     shown: Option<Shown>,
     diagram: Option<DiagramView>,
+    /// There is a picture, but it can't be shown.
+    is_broken: bool,
 }
 
 struct Shown {
@@ -78,6 +81,7 @@ impl Lightbox {
             opening: Opening::new(cx),
             shown: None,
             diagram: None,
+            is_broken: false,
         }
     }
 
@@ -85,11 +89,23 @@ impl Lightbox {
         self.opening.is_open()
     }
 
-    pub fn open(&mut self, bitmap: Arc<Bitmap>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(&mut self, picture: Picture, window: &mut Window, cx: &mut Context<Self>) {
         self.opening.open(window, cx);
+        self.show(picture, window, cx);
+    }
+
+    /// Shows this in place of what was there, if it is still open.
+    pub fn show(&mut self, picture: Picture, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_open() {
+            return;
+        }
         cx.notify();
         self.shown = None;
         self.diagram = None;
+        self.is_broken = matches!(picture, Picture::Unavailable);
+        let Picture::Ready(bitmap) = picture else {
+            return;
+        };
         if let Some(diagram) = bitmap.diagram().cloned() {
             self.diagram = Some(DiagramView::new(bitmap, diagram, window, cx));
             return;
@@ -436,8 +452,12 @@ impl Render for Lightbox {
             let diagram = diagram.render(window, cx);
             return self.over_everything(diagram, window, cx);
         }
-        if self.shown.is_none() {
+        if !self.is_open() {
             return gpui::Empty.into_any_element();
+        }
+        if self.shown.is_none() {
+            let page = self.without_picture(window, cx);
+            return self.over_everything(page, window, cx);
         }
         let insets = window.insets().safe_area;
         let picture = div()
@@ -461,6 +481,43 @@ impl Render for Lightbox {
 }
 
 impl Lightbox {
+    /// A press beside the text closes it.
+    fn without_picture(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let insets = window.insets().safe_area;
+        let theme = cx.theme();
+        let size = theme.font_sizes.base;
+        let text = self.is_broken.then(|| {
+            div()
+                .named(LIGHTBOX_BROKEN)
+                .role(gpui::Role::Label)
+                .aria_label("Couldn't load image")
+                .occlude()
+                .text_size(size)
+                .line_height(line_height(size, window))
+                .text_color(theme.colors.foreground_muted)
+                .child("Couldn't load image")
+        });
+        let beside = div()
+            .named(LIGHTBOX_BESIDE)
+            .role(gpui::Role::Button)
+            .aria_label("Dismiss image")
+            .absolute()
+            .size_full()
+            .on_click(cx.listener(|own, _: &ClickEvent, window, cx| own.close(window, cx)));
+        div()
+            .size_full()
+            .bg(gpui::black().opacity(DARK))
+            .pt(insets.top)
+            .pr(insets.right)
+            .pb(insets.bottom)
+            .pl(insets.left)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(beside)
+            .children(text)
+    }
+
     fn over_everything(&self, page: Div, window: &Window, cx: &Context<Self>) -> AnyElement {
         let area = window.viewport_size();
         let whole = div()

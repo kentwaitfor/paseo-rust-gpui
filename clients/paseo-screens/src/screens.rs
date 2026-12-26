@@ -10,7 +10,7 @@ use gpui::{
     WeakEntity, Window, div,
 };
 use jiff::Zoned;
-use paseo_attachments_view::Album;
+use paseo_attachments_view::{Album, Large};
 use paseo_changes_view::Reviews;
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Colleague, Feed, Forks, Known, Provider, rewinds};
@@ -21,7 +21,6 @@ use paseo_client::subagents;
 use paseo_client::terminals;
 use paseo_protocol::CreationSnapshotWorkspace;
 use paseo_terminal::session::Place;
-use paseo_ui::content::Bitmap;
 use paseo_ui::control::Press;
 use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
@@ -161,6 +160,8 @@ pub struct Screens {
     lightbox: Entity<Lightbox>,
     /// The tab in whose chat the large picture is.
     enlarged_in: Option<TabKey>,
+    /// For as long as the picture that is shown large is still to come.
+    _enlarging: Option<Subscription>,
     /// The scripts that the user starts and stops.
     pub(crate) runs: Runs,
     pub(crate) links: Links,
@@ -340,6 +341,7 @@ impl Screens {
                 web_album,
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
+                _enlarging: None,
                 boxes: Boxes::new(unsent),
                 attached: Attached::default(),
                 reviews: cx.new(|cx| Reviews::new(storage(cx))),
@@ -1098,14 +1100,22 @@ impl Screens {
     }
 
     /// Shows a picture of the chat that the user is with as large as the window allows.
-    pub(crate) fn enlarge(
-        &mut self,
-        picture: Arc<Bitmap>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.lightbox
-            .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
+    pub(crate) fn enlarge(&mut self, large: Large, window: &mut Window, cx: &mut Context<Self>) {
+        self.lightbox.update(cx, |lightbox, cx| {
+            lightbox.open(large.picture.clone(), window, cx);
+        });
+        self._enlarging = large.album().cloned().map(|album| {
+            let mut large = large;
+            cx.observe_in(&album, window, move |screens, _, window, cx| {
+                if large.look(cx) {
+                    let picture = large.picture.clone();
+                    screens
+                        .lightbox
+                        .update(cx, |lightbox, cx| lightbox.show(picture, window, cx));
+                    screens._enlarging = None;
+                }
+            })
+        });
         self.enlarged_in = self.front_key();
     }
 

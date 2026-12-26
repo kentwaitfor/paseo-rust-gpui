@@ -11,7 +11,7 @@ use gpui::{
 };
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_ui::content::{
-    Choices, Density, Enlarged, Markdown, Place, Reshaped, Selection, selectable,
+    Choices, Density, Enlarged, Markdown, Picture, Place, Reshaped, Selection, selectable,
 };
 use paseo_ui::device::PhoneApp;
 use paseo_ui::diagrams::{Draws, Wanted, draw_with};
@@ -74,7 +74,7 @@ impl Page {
         let heard = [
             cx.subscribe_in(&text, window, |page, _, Enlarged(picture), window, cx| {
                 page.lightbox.update(cx, |lightbox, cx| {
-                    lightbox.open(picture.clone(), window, cx)
+                    lightbox.open(Picture::Ready(picture.clone()), window, cx)
                 });
             }),
             cx.subscribe(&text, |page, _, _: &Reshaped, _| page.reshaped += 1),

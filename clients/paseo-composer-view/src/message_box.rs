@@ -10,7 +10,6 @@ mod linked;
 use std::mem;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -20,7 +19,7 @@ use gpui::{
     Subscription, Window, canvas, div, ease_in_out, point, px,
 };
 use paseo_attachments::{Basket, Body, Item, Part, Upload, picture_type};
-use paseo_attachments_view::{Album, Line, LineEvent, Room};
+use paseo_attachments_view::{Album, Large, Line, LineEvent, Room};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
 use paseo_client::references::Found;
@@ -30,7 +29,6 @@ use paseo_composer::{Arrow, Button, Context as Held, Queue, Recall, Situation};
 use paseo_shortcuts::Action;
 use paseo_ui::alert;
 use paseo_ui::color::Color;
-use paseo_ui::content::Bitmap;
 use paseo_ui::control::{Control, Press};
 use paseo_ui::font::{self, line_height};
 use paseo_ui::leaving;
@@ -190,7 +188,7 @@ pub enum BoxEvent {
 }
 
 /// Somebody wants to see a picture larger.
-pub struct Enlarge(pub Arc<Bitmap>);
+pub struct Enlarge(pub Large);
 
 /// A message on its way.
 struct Sending {
