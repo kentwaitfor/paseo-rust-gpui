@@ -189,6 +189,7 @@ pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
     /// To paste a link that pairs the app with a daemon.
+    RemoteSsh,
     PairingLink,
     AddProject,
     /// Not in a certain project.

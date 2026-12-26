@@ -61,6 +61,7 @@ impl Screens {
             Asked::UndoArchive => self.undo_last_archive(cx),
             // The app hears these.
             Asked::DirectConnection
+            | Asked::RemoteSsh
             | Asked::PairingLink
             | Asked::OpenSettings
             | Asked::ToggleSettings
