@@ -88,6 +88,8 @@ pub struct PanesView {
     extent: Extent,
     /// Hides the others. The app forgets it when it ends.
     maximized: BTreeMap<WorkspaceKey, PaneId>,
+    /// The pane that is beside the others. Its row is drawn elsewhere, and still takes tabs.
+    explorer: Option<PaneId>,
     /// The pane with the focus, as far as this knows.
     focused: Option<PaneId>,
     shown: BTreeMap<PaneId, Shown>,
@@ -123,6 +125,7 @@ impl PanesView {
             root: None,
             extent: Extent::All,
             maximized: BTreeMap::new(),
+            explorer: None,
             focused: None,
             shown: BTreeMap::new(),
             hover: None,
@@ -178,6 +181,7 @@ impl PanesView {
             Extent::Focused | Extent::Narrow => Node::Pane(focused.clone()),
             Extent::All => panes.canvas(),
         });
+        self.explorer = panes.docked().cloned();
         self.extent = extent;
         self.focused = Some(focused);
         let maximized = self.maximized.get(workspace);
@@ -311,12 +315,15 @@ impl PanesView {
     fn follow_pointer(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let view = cx.entity();
         let (places, area) = (Rc::clone(&self.places), Rc::clone(&self.area));
+        let (explorer, is_narrow) = (self.explorer.clone(), self.extent == Extent::Narrow);
         canvas(
             move |bounds, _, _| {
                 area.set(bounds);
                 let mut places = places.borrow_mut();
                 places.rows.clear();
                 places.contents.clear();
+                places.is_narrow = is_narrow;
+                places.explorer.clone_from(&explorer);
             },
             move |_, (), window, _| {
                 let moving = view.clone();

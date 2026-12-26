@@ -722,33 +722,36 @@ const AROUND_TITLE: f32 = 14. + 4. + 2. * 8.;
 const GAP: f32 = 4.;
 const ROW_PADDING: f32 = 4.;
 
-/// Whether not even the narrowest tabs fit into the row.
-pub fn row_scrolls(room: f32, tabs: usize) -> bool {
-    room_of_tabs(room, tabs) < LEAST * tabs as f32
-}
-
-fn room_of_tabs(room: f32, tabs: usize) -> f32 {
-    let gaps = tabs.saturating_sub(1) as f32 * GAP;
-    (room - ROW_PADDING * 2. - gaps).max(0.)
+/// How a row shows its tabs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedRow {
+    pub widths: Vec<f32>,
+    /// There is not enough room for them.
+    pub scrolls: bool,
 }
 
 /// Shares the row among its tabs, of which each is as wide as its title needs. If there is not
-/// enough room they all get narrower, and in the end the row scrolls. All sizes are in points.
-pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
+/// enough room they all get narrower, and in the end the row scrolls. On a phone it scrolls at once.
+/// All sizes are in points.
+pub fn share_row(room: f32, titles: &[f32], is_compact: bool) -> SharedRow {
     let count = titles.len();
-    let is_scrolling = row_scrolls(room, count);
-    let room = room_of_tabs(room, count);
+    let gaps = count.saturating_sub(1) as f32 * GAP;
+    let room = (room - ROW_PADDING * 2. - gaps).max(0.);
     let wanted = titles
         .iter()
         .map(|title| (AROUND_TITLE + title).clamp(LEAST, MOST));
     let (total, least) = (wanted.clone().sum::<f32>(), LEAST * count as f32);
-    let less = if !is_scrolling && total > room {
+    let scrolls = room < if is_compact { total } else { least };
+    let less = if !scrolls && total > room {
         (total - room) / (total - least)
     } else {
         0.
     };
     let width = |wanted: f32| (wanted - (wanted - LEAST) * less).round();
-    wanted.map(width).collect()
+    SharedRow {
+        widths: wanted.map(width).collect(),
+        scrolls,
+    }
 }
 
 #[cfg(test)]
@@ -1215,11 +1218,19 @@ mod tests {
 
     #[test]
     fn tabs_share_the_room() {
-        assert_eq!(tab_widths(500., &[]), [0.; 0]);
-        assert_eq!(tab_widths(500., &[10., 60., 400.]), [64., 94., 160.]);
+        let row = |room, titles: &[f32], is_compact| {
+            let row = share_row(room, titles, is_compact);
+            (row.widths, row.scrolls)
+        };
+        let titles = [10., 60., 400.];
+        let all = vec![64., 94., 160.];
+        assert_eq!(row(500., &[], false), (vec![], false));
+        assert_eq!(row(500., &titles, false), (all.clone(), false));
         // Each gives up the same part of what it has beyond the least.
-        assert_eq!(tab_widths(272., &[10., 60., 400.]), [64., 79., 113.]);
+        assert_eq!(row(272., &titles, false), (vec![64., 79., 113.], false));
         // Below that, they scroll at their full width.
-        assert_eq!(tab_widths(200., &[10., 60., 400.]), [64., 94., 160.]);
+        assert_eq!(row(200., &titles, false), (all.clone(), true));
+        assert_eq!(row(272., &titles, true), (all.clone(), true));
+        assert_eq!(row(500., &titles, true), (all, false));
     }
 }

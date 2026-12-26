@@ -14,7 +14,8 @@ use paseo_ui::icon::Icon;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
 use paseo_workspaces::{
-    DropPlace, HostId, Insertion, PaneId, Side, Subject, Tab, TabDrop, Tabs, WorkspaceKey,
+    DropPlace, HostId, Insertion, Launch, PaneId, Side, Subject, Surroundings, Tab, TabDrop, Tabs,
+    WorkspaceKey,
 };
 use paseo_workspaces_view::names::{self, pane, tab};
 use paseo_workspaces_view::{
@@ -423,7 +424,10 @@ fn the_menu_for_new_tabs_has_what_a_workspace_offers() {
             icon: None,
         }],
         is_making_terminal: false,
-        has_changes: true,
+        around: Surroundings {
+            is_repository: true,
+            ..Surroundings::default()
+        },
         archived: Some(Archived::Agents(vec![agent])),
     };
     let rows: Vec<_> = own.rows.values().cloned().collect();
@@ -437,7 +441,7 @@ fn the_menu_for_new_tabs_has_what_a_workspace_offers() {
         items.iter().for_each(|item| own.driver.click(item));
         own.wanted.take()
     };
-    let changes = TabsEvent::New(NewTab::Changes);
+    let changes = TabsEvent::New(NewTab::Launch(Launch::Diff));
     assert_eq!(press(&[names::NEW_DIFF]), [changes]);
     assert_eq!(press(&[names::EDIT_PROFILES]), [TabsEvent::EditProfiles]);
     let archived = [names::ARCHIVED_AGENTS, names::archived_agent("old")];

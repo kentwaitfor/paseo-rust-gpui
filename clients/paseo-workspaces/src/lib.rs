@@ -107,7 +107,6 @@ pub use state::State;
 pub use tab_sheets::TabSheet;
 pub use tabs::own_title;
 pub use tabs::{
-    ChangesTab, FileSpot, Lines, Subject, Tab, Tabs, ToldOfTree, WantedFile, row_scrolls,
-    tab_widths,
+    ChangesTab, FileSpot, Lines, Subject, Tab, Tabs, ToldOfTree, WantedFile, share_row,
 };
 pub use workspace::{Heading, Kind, Service, Workspace};

@@ -24,7 +24,7 @@ use paseo_ui::system_view::{covers, shades};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_ui::tight::tight;
 use paseo_workspaces::switcher::{Candidate, DELAY, Direction, Stays, Switcher};
-use paseo_workspaces::{ChangeRequest, WorkspaceKey};
+use paseo_workspaces::{ChangeRequest, Dock, WorkspaceKey};
 
 use crate::ago::{ago, until};
 use crate::hosts::{Badges, Hosts, badges};
@@ -298,7 +298,7 @@ impl RecentView {
         let colors = &theme.colors;
         let name = names::recent_row(&own.workspace.key);
         let group = SharedString::from(name.as_str().to_owned());
-        let backdrop = Backdrop::of_tab(group.clone(), is_selected, false);
+        let backdrop = Backdrop::of_tab(group.clone(), Dock::Main, is_selected, false);
         let (hovered, pressed) = (colors.surface_hover, colors.surface_selected);
         let title = div()
             .truncate()
