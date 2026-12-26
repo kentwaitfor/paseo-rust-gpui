@@ -4293,6 +4293,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "paseo-content",
  "paseo-ui",
  "serde_json",
  "wasm-bindgen",
