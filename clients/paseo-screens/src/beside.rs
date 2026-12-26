@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Window};
 use paseo_changes_view::{GitButton, Recipient};
+use paseo_editors_view::OpenButton;
 use paseo_files::Target;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Viewport;
@@ -14,11 +15,19 @@ use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
 use crate::screens::Screens;
 
 /// What the header has at its end. The button comes with the folder of the workspace.
-struct Buttons(Entity<ExplorerPane>);
+struct Buttons(Entity<OpenButton>, Entity<ExplorerPane>);
 
 impl Render for Buttons {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        gpui::div().children(self.0.read(cx).button(cx).cloned())
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div()
+            .flex()
+            .items_center()
+            .map(|row| match is_compact(window) {
+                true => row.gap_1(),
+                false => row.gap_2(),
+            })
+            .child(self.0.clone())
+            .children(self.1.read(cx).button(cx).cloned())
     }
 }
 
@@ -42,13 +51,14 @@ impl Screens {
 
     pub(crate) fn actions(&self, cx: &mut App) -> Option<AnyView> {
         let pane = self.explorer()?.clone();
-        Some(cx.new(|_| Buttons(pane)).into())
+        let open = self.elsewhere.button.clone();
+        Some(cx.new(|_| Buttons(open, pane)).into())
     }
 
     /// Only the open workspace has something to follow.
     pub(crate) fn follow_explorers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let size = window.viewport_size();
-        let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
+        let is_compact = is_compact(window);
+        let near = self.near(cx);
         let seen = self.seen_tabs();
         let around = Around {
             clock: &self.clock,
@@ -64,6 +74,7 @@ impl Screens {
             shown: seen.iter().map(|tab| &tab.subject).collect(),
             changed: self.shown_tabs().and_then(Tabs::changed_file),
             agents: self.recipients(),
+            near,
         };
         for (key, pane) in &self.explorers {
             let is_open = self.selected.as_ref() == Some(key) && self.away.is_none();
@@ -159,6 +170,8 @@ impl Screens {
             (Wanted::Review(review), _) => self.attach_review(key, from, review.clone(), cx),
             (Wanted::LeaveReview, _) => self.leave_review(key, from, cx),
             (Wanted::Feedback(feedback), _) => self.send_feedback(feedback, cx),
+            (Wanted::Reveal(path), _) => self.reveal_elsewhere(path.clone(), cx),
+            (Wanted::EditFolder(path), _) => self.edit_folder(path.clone(), cx),
             (Wanted::Request, _) => {
                 self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::PullRequest, cx), cx);
             }
@@ -266,6 +279,11 @@ impl Screens {
         }
         self.show(window, cx);
     }
+}
+
+fn is_compact(window: &Window) -> bool {
+    let size = window.viewport_size();
+    Viewport::new(size.width.into(), size.height.into()).is_compact()
 }
 
 /// A desktop shows a window also while the user works in another one. A phone shows only one app.

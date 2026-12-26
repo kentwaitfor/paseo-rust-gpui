@@ -970,6 +970,10 @@ fn show_screens(
     let screens = shell.update(cx, |shell, cx| {
         Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
     });
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    screens.update(cx, |screens, cx| {
+        screens.use_programs(Rc::new(crate::programs::Installed::default()), cx);
+    });
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());
 

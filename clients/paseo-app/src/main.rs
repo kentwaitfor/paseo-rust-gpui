@@ -20,6 +20,8 @@ mod motion;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod placement;
 mod profiles;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod programs;
 mod project_config;
 mod settings;
 mod setup;

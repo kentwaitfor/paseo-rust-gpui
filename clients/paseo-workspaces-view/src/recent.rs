@@ -19,6 +19,7 @@ use paseo_ui::overlay::Overlay;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{FocusNext, FocusPrevious};
 use paseo_ui::shortcuts::pressed;
+use paseo_ui::system_view::{covers, shades};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_ui::tight::tight;
 use paseo_workspaces::switcher::{Candidate, DELAY, Direction, Stays, Switcher};
@@ -440,6 +441,7 @@ impl RecentView {
             .border_color(colors.border_accent)
             .bg(colors.surface0)
             .shadow(vec![theme.shadows.lg.cast()])
+            .child(covers(radius::XL))
             .child(header)
             .child(content)
             .children(has_footer.then(|| self.draw_footer(all.len(), theme)))
@@ -470,6 +472,7 @@ impl Render for RecentView {
             .absolute()
             .size_full()
             .bg(gpui::black().opacity(SHADE))
+            .child(shades(SHADE))
             .on_click(cx.listener(|view, _, window, cx| view.cancel(window, cx)));
         div()
             .absolute()

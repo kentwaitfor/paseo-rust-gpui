@@ -689,6 +689,7 @@ fn card(name: Name, label: SharedString, edge: Color, theme: &Theme) -> Stateful
         .border_1()
         .border_color(edge)
         .shadow(shadow(theme))
+        .child(covers(radius::XL2))
 }
 
 fn draw_button(

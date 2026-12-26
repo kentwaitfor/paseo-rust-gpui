@@ -65,6 +65,7 @@ use crate::new_workspace::{Origin, Page};
 use crate::paned::Paned;
 use crate::parts::Attached;
 use crate::profiles::Profiles;
+use crate::programs::Elsewhere;
 use crate::reading::Reading;
 use crate::removing::Removals;
 use crate::scripts::Runs;
@@ -155,6 +156,7 @@ pub struct Screens {
     /// The scripts that the user starts and stops.
     pub(crate) runs: Runs,
     pub(crate) links: Links,
+    pub(crate) elsewhere: Elsewhere,
     pub(crate) boxes: Boxes,
     pub(crate) attached: Attached,
     /// What the user writes about changes.
@@ -307,6 +309,7 @@ impl Screens {
                 rewinding: BTreeSet::new(),
                 runs: Runs::default(),
                 links: Links::default(),
+                elsewhere: Elsewhere::new(cx),
                 window: window.window_handle(),
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
@@ -513,7 +516,10 @@ impl Screens {
                 ExplorerEvent::Moved => screens.show_soon(cx),
                 ExplorerEvent::Open(from, wanted) => screens.open_wanted(&own, *from, wanted, cx),
                 ExplorerEvent::Archive => screens.archive_soon(own.clone(), cx),
-                ExplorerEvent::Repository => screens.show_center_soon(cx),
+                ExplorerEvent::Repository => {
+                    screens.show_open_button(cx);
+                    screens.show_center_soon(cx);
+                }
             })
             .detach();
             self.explorers.insert(key.clone(), pane);
@@ -629,6 +635,7 @@ impl Screens {
         self.show_files(window, cx);
         self.show_setups(window, cx);
         self.follow_explorers(window, cx);
+        self.show_open_button(cx);
         self.show_tracks(window, cx);
         self.show_subagent_chats(window, cx);
         self.tell_daemon();
@@ -662,7 +669,8 @@ impl Screens {
         tabs.unwrap_or_default()
     }
 
-    pub(crate) fn show_tabs(&self, cx: &mut Context<Self>) {
+    pub(crate) fn show_tabs(&mut self, cx: &mut Context<Self>) {
+        let near = self.near_files(cx);
         let can_reopen = (self.selected.as_ref()).is_some_and(|key| self.closed.has_any(key));
         let tabs = self.selected.as_ref().and_then(|key| self.tabs.get(key));
         let focused = tabs.map(|tabs| tabs.paned().panes().focused());
@@ -682,6 +690,7 @@ impl Screens {
             let folder = self.folder().map(Into::into);
             row.update(cx, |view, cx| {
                 view.set_folder(folder);
+                view.set_near_files(near.clone());
                 view.show(tabs, cx);
                 view.can_reopen(can_reopen, cx);
             });
@@ -1257,6 +1266,9 @@ impl Screens {
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
             TabsEvent::ShowInFiles(path) => self.show_in_files(path.clone(), window, cx),
+            TabsEvent::Reveal(path) => self.reveal_elsewhere(path.clone(), cx),
+            TabsEvent::OpenByDefault(path) => self.open_by_default(path, cx),
+            TabsEvent::Download(path) => self.download_file(path, cx),
             TabsEvent::CopyPath(path) => copy(path, "Path", cx),
             TabsEvent::CopyRelativePath(path) => copy(path, "Relative path", cx),
             TabsEvent::Rename(Subject::Terminal(id)) => self.rename_terminal(id, window, cx),

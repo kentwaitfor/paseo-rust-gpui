@@ -17,6 +17,7 @@ paseo-client = { path = "../paseo-client" }
 paseo-command-center-contents = { path = "../paseo-command-center-contents" }
 paseo-composer = { path = "../paseo-composer" }
 paseo-diagnostics = { path = "../paseo-diagnostics" }
+paseo-editors = { path = "../paseo-editors" }
 paseo-help-view = { path = "../paseo-help-view" }
 paseo-hosts = { path = "../paseo-hosts" }
 paseo-hosts-view = { path = "../paseo-hosts-view" }
@@ -63,6 +64,9 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
   "UIWindow",
   "block2",
 ] }
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+paseo-editor-launcher = { path = "../paseo-editor-launcher" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", default-features = false }
