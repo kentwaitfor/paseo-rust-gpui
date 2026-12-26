@@ -33,6 +33,10 @@ gpui_platform = { version = "=0.3.0", default-features = false, features = ["way
 paseo-ui = { path = ".", features = ["driver"] }
 serde = { version = "1", features = ["derive"] }
 
+[[test]]
+name = "font"
+harness = false
+
 [[example]]
 name = "pictures"
 required-features = ["driver"]
