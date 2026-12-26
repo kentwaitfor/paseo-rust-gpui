@@ -13,6 +13,7 @@ mod config;
 mod connections;
 mod followers;
 mod icons;
+mod import;
 mod installations;
 mod lifecycle;
 mod live_diffs;
@@ -94,6 +95,7 @@ fn main() -> ExitCode {
         Some(STARTER) => return paseo_terminals::become_program(arguments),
         Some(terminal_worker::LAUNCHER) => return terminal_worker::run_launcher(arguments),
         Some(terminal_worker::MARKER) => return terminal_worker::run_worker(arguments),
+        Some(import::COMMAND) => return import::run(arguments),
         _ => {}
     }
     let mut options: Vec<String> = std::env::args().skip(1).collect();

@@ -71,7 +71,7 @@ impl Shelf for Saved {
 }
 
 pub struct Conversations {
-    database: Arc<Database>,
+    pub(super) database: Arc<Database>,
 }
 
 impl Conversations {

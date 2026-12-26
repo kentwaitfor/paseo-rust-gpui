@@ -1,7 +1,7 @@
 // The check `saved-data`: a home folder that the original wrote opens in the daemon under test with the same content.
 import { cp, mkdtemp, realpath, rm } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -21,8 +21,8 @@ afterEach(async () => {
 });
 
 /** Does something with a daemon on the home folder, and stops the daemon again. */
-async function use<T>(original: boolean, act: (client: DaemonClient) => Promise<T>): Promise<T> {
-  const ctx = await createDaemonTestContext({ original, claude: true, paseoHomeRoot: home(), workDir: work() });
+async function use<T>(original: boolean, act: (client: DaemonClient) => Promise<T>, root = home()): Promise<T> {
+  const ctx = await createDaemonTestContext({ original, claude: true, paseoHomeRoot: root, workDir: work() });
   try {
     return await act(ctx.client);
   } finally {
@@ -114,7 +114,7 @@ async function fill(client: DaemonClient): Promise<void> {
 }
 
 /** All that a client can read of it. */
-async function read(client: DaemonClient) {
+async function read(client: DaemonClient, root = home()) {
   const { entries } = await client.fetchAgentHistory({ page: { limit: 200 } });
   const { entries: open } = await client.fetchAgents({ page: { limit: 200 } });
   const ids = [...new Set([...entries, ...open].map(({ agent }) => agent.id))].sort();
@@ -129,7 +129,7 @@ async function read(client: DaemonClient) {
     history: entries,
     timelines,
     waiting,
-    uploads: await uploads(client),
+    uploads: await uploads(client, root),
     projects: (await client.listProjects()).projects,
     workspaces: (await client.fetchWorkspaces({ page: { limit: 200 } })).entries,
     archived: await client.listArchivedWorkspaces({ limit: 50 }),
@@ -138,16 +138,16 @@ async function read(client: DaemonClient) {
   });
 }
 
-const saved = (name: string) => path.join(home(), ".paseo", name);
-const filesIn = (name: string) =>
-  readdirSync(saved(name), { recursive: true, encoding: "utf8" })
-    .map((file) => path.join(saved(name), file))
+const saved = (name: string, root = home()) => path.join(root, ".paseo", name);
+const filesIn = (name: string, root = home()) =>
+  readdirSync(saved(name, root), { recursive: true, encoding: "utf8" })
+    .map((file) => path.join(saved(name, root), file))
     .filter((file) => statSync(file).isFile())
     .sort();
 
-async function uploads(client: DaemonClient) {
+async function uploads(client: DaemonClient, root = home()) {
   const found = [];
-  for (const file of filesIn("uploads")) {
+  for (const file of filesIn("uploads", root)) {
     // A copy of a folder keeps times less exactly, so they are not compared.
     const { modifiedAt: _, revision: __, ...content } = await client.readFile(path.dirname(file), file);
     found.push([file, content]);
@@ -215,11 +215,87 @@ test("a home folder of the original has the same content", async () => {
   const planned = schedules();
   expect(planned).toHaveLength(1);
   await cp(home(), copy, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
-  const expected = await use(true, read);
+  const expected = await use(true, (client) => read(client));
   await rm(home(), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   await cp(copy, home(), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
 
-  expect(differences(expected, await use(false, read))).toEqual([]);
+  expect(differences(expected, await use(false, (client) => read(client)))).toEqual([]);
   await use(false, goOn);
   expect(schedules()).toEqual(planned);
+}, 180_000);
+
+/** Goes on with the copied conversations, and archives a copied worktree. Its folder goes, as the command warns. */
+async function goOnInPort(client: DaemonClient): Promise<void> {
+  const { entries } = await client.fetchAgents({ page: { limit: 200 } });
+  expect(entries).toHaveLength(4);
+  for (const { agent } of entries) {
+    await client.sendMessage(agent.id, "Go on");
+    expect((await client.waitForFinish(agent.id, 20_000)).status).toBe("idle");
+  }
+  const { entries: workspaces } = await client.fetchWorkspaces({ page: { limit: 200 } });
+  const tree = workspaces.find(({ title }) => title === "A tree with a title");
+  if (!tree) throw new Error("There is no worktree");
+  expect(tree.workspaceDirectory.startsWith(home())).toBe(true);
+  expect(existsSync(tree.workspaceDirectory)).toBe(true);
+  await client.archiveWorkspace(tree.id);
+  await expect.poll(() => existsSync(tree.workspaceDirectory)).toBe(false);
+}
+
+/** Runs the port's command that copies from a home of Paseo. */
+function runImport(answer: string) {
+  const env = { PATH: process.env.PATH, HOME: path.join(folder, "nobody"), PASEO_HOME: path.join(folder, "port", ".paseo") };
+  const options = { env, input: answer, encoding: "utf8" } as const;
+  return spawnSync(process.env.PARITY_DAEMON ?? "", ["import", "--from", path.join(home(), ".paseo")], options);
+}
+
+/** Every file with its content, and every folder. */
+function everything(top: string): string[] {
+  const names = readdirSync(top, { recursive: true, encoding: "utf8" }).sort();
+  return names.map((name) => {
+    const about = lstatSync(path.join(top, name));
+    return `${name} ${about.mtimeMs} ${about.isFile() ? readFileSync(path.join(top, name), "base64") : ""}`;
+  });
+}
+
+// The original has no such command.
+test.skipIf(!process.env.PARITY_DAEMON)("the port copies projects and chats from a home folder of the original", async () => {
+  const port = path.join(folder, "port");
+  await use(true, async (client) => {
+    await fill(client);
+    const refused = runImport("yes\n");
+    expect(refused.stderr).toContain("Paseo is running");
+    expect(refused.stdout).toBe("");
+  });
+  const before = everything(home());
+  for (const answer of ["", "no\n"]) {
+    const declined = runImport(answer);
+    expect(declined.stdout).toContain("that app can delete the folder");
+    expect(declined.stdout).toContain("Nothing was copied.");
+    expect(existsSync(port)).toBe(false);
+  }
+
+  const done = runImport("yes\n");
+  expect(done.stderr).toBe("");
+  expect(done.stdout).toContain("New chats: 6");
+  expect(everything(home())).toEqual(before);
+  expect(readdirSync(path.join(port, ".paseo")).sort()).toEqual(["agents", "paseo.db", "projects", "uploads"]);
+
+  const inPort = await use(false, (client) => read(client, port), port);
+  const expected = await use(true, (client) => read(client));
+  // The port has its own settings, and the messages that wait stay with Paseo.
+  // A project without a remote has a key with the id of its daemon.
+  const copied = ({ waiting: _, config: __, ...content }: Awaited<ReturnType<typeof read>>) =>
+    JSON.parse(JSON.stringify(content).replace(/host:srv_[0-9a-f]+/g, "host:own")) as object;
+  const from = JSON.stringify(path.join(home(), ".paseo", "uploads")).slice(1, -1);
+  const to = JSON.stringify(path.join(port, ".paseo", "uploads")).slice(1, -1);
+  const moved = JSON.parse(JSON.stringify(copied(expected)).replaceAll(from, to)) as object;
+  expect(differences(moved, copied(inPort))).toEqual([]);
+  expect(inPort.waiting.flatMap(([, queue]) => (queue as { items: unknown[] }).items)).toEqual([]);
+
+  // The providers keep their own files in the user's home, which both daemons share outside of a test.
+  for (const name of [".claude", ".codex"]) await cp(path.join(home(), name), path.join(port, name), { recursive: true, force: true });
+  await use(false, goOnInPort, port);
+  const again = runImport("yes\n");
+  expect(again.stdout).toContain("New projects: 0");
+  expect(again.stdout).toContain("New chats: 0");
 }, 180_000);
