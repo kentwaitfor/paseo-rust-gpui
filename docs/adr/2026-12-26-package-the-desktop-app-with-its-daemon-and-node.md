@@ -1,6 +1,6 @@
 # Package the desktop app with its daemon and Node
 
-Status: proposed
+Status: accepted
 
 ## The question
 
@@ -54,8 +54,8 @@ The desktop app is a package with everything that it needs to start, except the 
 
 ## What this costs and brings
 
-- A fresh machine needs one download, as with Paseo. It is about 70 to 120 MB **(guess, until a package is made)**,
-  and Paseo's is 151 to 204 MB for the same systems.
+- A fresh machine needs one download, as with Paseo. The first disk image for a Mac was 113 MB, measured without the
+  command `paseo-rs`, and Paseo's is 204 MB. The packages for Linux are not measured yet. Paseo's are 151 and 180 MB.
 - **Node becomes our work.** Its security fixes reach people only with a new package of ours.
 - Paseo's command, as one bundle, is about 4.4 MB, measured with 0.22.4 on macOS. All 314 packages that it asks for
   are 663 MB, and 340 MB of that are a copy of Claude Code. That the bundle works the same is **not tried yet**.
