@@ -1,17 +1,16 @@
 use std::path::Path;
 
 use paseo_core::git::{
-    BaseBranch, Config, Distance, From, Head, NOTE, Push, Status, Upstream, head, is_apart,
-    pull_remote, push,
+    BaseBranch, Config, Distance, From, Head, Lines, NOTE, Push, Refs, Status, Upstream, head,
+    is_apart, pull_remote, push,
 };
 use paseo_core::pull_requests::Search;
 use serde_json::Value;
 
-use super::command::Failure;
 use super::diffs::named_commit;
 use super::making::is_made;
-use super::notes::UnreadNote;
-use super::{Places, git, refs_of_checkout};
+use super::notes::{UnreadNote, kept_base};
+use super::{Places, git, print_refs};
 
 /// The state of a checkout, read once.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +37,8 @@ pub struct Report {
     /// How a code host knows the pull request of this branch.
     pub search: Option<Search>,
     pub is_made_by_paseo: bool,
+    /// What the changed lines are counted from. `None` if there is nothing.
+    pub lines_from: Option<String>,
 }
 
 /// What a checkout is compared with.
@@ -60,7 +61,7 @@ pub enum Unreadable {
 
 /// Reads a checkout. `None` if the folder is not in a repository. `all` has the worktrees that Paseo made.
 pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadable> {
-    let Some(places) = Places::of(folder).await else {
+    let Some(places) = Places::known(folder).await else {
         return Ok(None);
     };
     let unreadable = || Unreadable::Git(folder.to_owned());
@@ -74,16 +75,19 @@ pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadab
     let (status, config, refs, main_root) = tokio::join!(
         git(folder, &status),
         git(folder, &["config", "--list", "-z"]),
-        refs_of_checkout(folder, all),
+        print_refs(folder),
         places.main_root(folder),
     );
     let status = status.as_deref().and_then(Status::read);
     let status = status.ok_or_else(unreadable)?;
     let config = Config::read(&config.unwrap_or_default());
-    let refs = refs.map_err(|error| match error {
-        Failure::Note(error) => Unreadable::Note(error),
-        _ => unreadable(),
-    })?;
+    let kept = kept_base(folder, all).map_err(Unreadable::Note)?;
+    let refs = refs.map_err(|_| unreadable())?;
+    let remotes = match has_old_remotes(Path::new(&places.common)) {
+        true => git(folder, &["remote"]).await.ok_or_else(unreadable)?,
+        false => config.remotes().join("\n"),
+    };
+    let refs = Refs::read(&refs, &remotes).with_kept(kept);
 
     let branch = match &status.commit {
         Some(_) => status.branch.clone().or_else(|| moving(&places.own)),
@@ -126,6 +130,12 @@ pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadab
     };
     let (apart, push_remote) = tokio::join!(apart, push_remote);
     let of_branch = branch.as_deref();
+    let lines_from = of_branch.and_then(|branch| {
+        let base = base.as_ref();
+        let base = base.map(|base| (base.name.as_str(), base.reference.as_deref()));
+        let from = Lines::compared_with(branch, base)?;
+        (!is_branch(&from) || refs.has(&from)).then_some(from)
+    });
     let note = note(&places.own);
     let search = of_branch.map(|local| {
         let base = base.as_ref().map(|base| base.name.as_str());
@@ -151,6 +161,7 @@ pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadab
         push_remote,
         search,
         is_made_by_paseo: note.is_some(),
+        lines_from,
         root: places.root,
         main_root,
         main: refs.base(of_branch).map(|main| main.reference),
@@ -159,6 +170,22 @@ pub async fn report(folder: &str, all: &Path) -> Result<Option<Report>, Unreadab
         branch,
         base,
     }))
+}
+
+fn is_branch(reference: &str) -> bool {
+    let kinds = ["refs/heads/", "refs/remotes/"];
+    kinds.iter().any(|kind| reference.starts_with(kind))
+}
+
+/// Whether there can be remotes that are not in the settings, as very old versions of Git wrote them.
+fn has_old_remotes(common: &Path) -> bool {
+    let has_files = |name: &str| {
+        let files = std::fs::read_dir(common.join(name)).ok();
+        let mut files = files.into_iter().flatten().flatten();
+        files.any(|file| !file.file_name().as_encoded_bytes().starts_with(b"."))
+    };
+    // With this variable, Git prints other settings than it uses.
+    std::env::var_os("GIT_CONFIG").is_some() || ["remotes", "branches"].into_iter().any(has_files)
 }
 
 /// What Paseo wrote down about a worktree whose Git folder is `own`.
