@@ -128,13 +128,13 @@ impl ProfilesPage {
             };
             let entry = &all[entry];
             let row = self.row(entry, place, is_stacked, sizing, window, cx);
-            (entry.id.clone(), row)
+            (entry.id.clone(), spoken(entry).into(), row)
         });
         let rows: Vec<_> = rows.collect();
         let rows = if can_move {
             reorderable(&self.order, rows, window, cx)
         } else {
-            div().children(rows.into_iter().map(|(_, row)| row))
+            div().children(rows.into_iter().map(|(.., row)| row))
         };
         let add = self.add_row(sizing, window, cx);
         let line = cx.theme().colors.border;
@@ -197,7 +197,7 @@ impl ProfilesPage {
         let press = div()
             .named(names::press(id))
             .role(Role::Button)
-            .aria_label(format!("{}, {}", entry.name, entry.summary))
+            .aria_label(spoken(entry))
             .size_full()
             .active(move |row| row.bg(pressed));
         let press = Control::new(names::press(id), press, Ring::Inside(px(0.))).on_click(Box::new(
@@ -322,6 +322,11 @@ impl ProfilesPage {
             .child(button)
             .children(is_own.then(|| self.menu.clone()))
     }
+}
+
+/// What screen readers say of a row.
+fn spoken(entry: &Entry) -> String {
+    format!("{}, {}", entry.name, entry.summary)
 }
 
 fn tile(entry: &Entry, cx: &App) -> Div {

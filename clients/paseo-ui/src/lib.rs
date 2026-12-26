@@ -58,6 +58,7 @@ pub mod rail;
 pub mod rename;
 pub mod reorder;
 pub mod scrollbar;
+pub mod scrolled;
 pub mod scroller;
 pub mod search_field;
 pub mod segments;

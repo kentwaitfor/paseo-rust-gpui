@@ -459,6 +459,70 @@ fn the_keyboard_arranges_the_cards_too() {
     assert_eq!(on.cards(&cards), ["beta:b", "alpha:a", "gamma:c"]);
 }
 
+/// More than the dialog shows at once, by their names in the alphabet.
+fn many() -> (Vec<Value>, Vec<String>) {
+    let ids: Vec<_> = ('a'..='l').map(|name| format!("{name}:{name}")).collect();
+    let reports = ids.iter().map(|id| weekly(id, &id[..1], 10)).collect();
+    (reports, ids)
+}
+
+#[test]
+fn the_dialog_scrolls_along_with_a_card_that_the_keyboard_has() {
+    let (reports, ids) = many();
+    let mut on = Try::open(DESK, Daemons::new(&reports));
+    on.open_dialog();
+    let first = id(&ids[0]);
+    let grip = names::grip(&first);
+    for _ in 0..9 {
+        if on.driver.has_focus(&grip) {
+            break;
+        }
+        on.press("tab");
+    }
+    let dialog = on.driver.find(&names::DIALOG).unwrap();
+    let second = names::report(&id(&ids[1]));
+    let before = on.driver.find(&second).unwrap().top();
+    on.press("space");
+    for _ in 1..ids.len() {
+        on.press("down");
+        on.driver.wait(Duration::from_millis(400));
+        let card = on.driver.find(&names::report(&first)).unwrap();
+        assert!(card.top() > dialog.top() && card.top() < dialog.bottom());
+    }
+    let moved = before - on.driver.find(&second).unwrap().top();
+    assert!(moved > dialog.size.height / 2., "{moved:?}");
+    on.press("space");
+    on.settle();
+    let cards: Vec<_> = ids.iter().map(String::as_str).collect();
+    let mut expected = cards.clone();
+    expected.rotate_left(1);
+    assert_eq!(on.cards(&cards), expected);
+}
+
+#[test]
+fn the_dialog_scrolls_while_the_mouse_holds_a_card_near_its_edge() {
+    let (reports, ids) = many();
+    let mut on = Try::open(DESK, Daemons::new(&reports));
+    on.open_dialog();
+    let first = id(&ids[0]);
+    let from = on.driver.find(&names::grip(&first)).unwrap().center();
+    let dialog = on.driver.find(&names::DIALOG).unwrap();
+    let edge = point(from.x, dialog.bottom() - px(90.));
+    on.driver.carry(from, point(from.x, from.y + px(10.)));
+    on.driver.carry_on(edge);
+    let card = names::report(&first);
+    let there = on.driver.find(&card).unwrap().top();
+    on.driver.wait(Duration::from_secs(5));
+    // It stays under the mouse while the others go by.
+    let now = on.driver.find(&card).unwrap().top();
+    assert!((now - there).abs() < px(1.), "{there:?} {now:?}");
+    on.driver.let_go(edge);
+    on.settle();
+    let cards: Vec<_> = ids.iter().map(String::as_str).collect();
+    let place = on.cards(&cards).iter().position(|id| *id == ids[0]);
+    assert!(place > Some(8), "{place:?}");
+}
+
 #[test]
 fn what_a_host_tells_by_itself_shows_at_once() {
     let reports = [weekly("alpha:a", "Alpha", 31), weekly("beta:b", "Beta", 7)];

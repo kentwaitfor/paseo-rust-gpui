@@ -21,6 +21,7 @@ use crate::names::{self, Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
+use crate::scrolled::scrolled;
 use crate::shell::{FocusNext, FocusPrevious};
 use crate::system_view::{covers, shades};
 use crate::text_field::TextField;
@@ -412,7 +413,10 @@ impl<F: Filling> Form<F> {
             content
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
-                .child(div().p_6().flex().flex_col().gap_4().child(body))
+                .child(scrolled(
+                    &self.scroll,
+                    div().p_6().flex().flex_col().gap_4().child(body),
+                ))
         };
         card.flex()
             .flex_col()

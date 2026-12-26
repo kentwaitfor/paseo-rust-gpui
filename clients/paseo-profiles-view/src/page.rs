@@ -20,6 +20,7 @@ use paseo_ui::names::{Name, Named};
 use paseo_ui::popover::Opens;
 use paseo_ui::question::{Question, ask};
 use paseo_ui::reorder::{Reorder, Reordered};
+use paseo_ui::scrolled::scrolled;
 use paseo_ui::shell::{Room, Shell};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::text_field::{Kind, TextField};
@@ -772,7 +773,7 @@ impl ProfilesPage {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(column),
+                    .child(scrolled(&self.scroll, column)),
             )
     }
 

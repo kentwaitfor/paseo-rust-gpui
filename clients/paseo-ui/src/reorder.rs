@@ -7,7 +7,9 @@
 //! ```
 //!
 //! As in the original, the mouse takes a row anywhere once it has moved a little. The others make
-//! room, and the dropped order stays until the owner has it too, or another one.
+//! room, and the dropped order stays until the owner has it too, or another one. What
+//! [`scrolled`](crate::scrolled::scrolled) says to be around the rows scrolls along with a row that
+//! goes to its edge.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -15,20 +17,28 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, KeyDownEvent, KeystrokeEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Stateful, Subscription,
-    Window, canvas, deferred, div, px,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, ScrollHandle,
+    SharedString, Stateful, Subscription, Window, canvas, deferred, div, point, px, relative,
 };
 use web_time::Instant;
 
 use crate::control::{Control, Ring};
-use crate::curve::ease;
-use crate::names::Name;
+use crate::curve::{ease, ease_in_out};
+use crate::names::{Name, Named};
+use crate::scrolled::around;
 
 /// The mouse moves so far before it takes a row.
 const REACH: f32 = 6.;
 const SLIDE: Duration = Duration::from_millis(250);
-/// Of the row that the mouse has.
+/// Of the row that is taken.
 const OPACITY: f32 = 0.9;
+/// How much wider that row is, at each side. The original draws all of it 2% larger.
+const WIDER: f32 = 0.01;
+/// The part of what scrolls, at both ends, where it scrolls along with the mouse.
+const EDGE: f32 = 0.2;
+/// How far it scrolls at its very end, and how often.
+const FASTEST: f32 = 10.;
+const TICK: Duration = Duration::from_millis(5);
 
 /// The user dropped a row. All IDs in the new order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,8 +52,13 @@ enum By {
         from: gpui::Point<Pixels>,
         now: gpui::Point<Pixels>,
         is_moving: bool,
+        /// Whether it went up and down since. Nothing scrolls the other way.
+        went: [bool; 2],
+        /// When it scrolled last, while it rests near an end.
+        scrolled: Option<Instant>,
     },
     Keys {
+        /// Without what was scrolled since.
         distance: f32,
         _keys: Subscription,
     },
@@ -55,6 +70,9 @@ struct Held {
     at: usize,
     ids: Vec<String>,
     spans: Vec<Span>,
+    /// How far it was scrolled then, and how far since.
+    scroll: f32,
+    scrolled: f32,
     by: By,
 }
 
@@ -70,16 +88,16 @@ impl Held {
         }
     }
 
+    /// How far it is from its place among the others.
     fn distance(&self) -> f32 {
-        match &self.by {
-            By::Mouse {
-                from,
-                now,
-                is_moving: true,
-            } => f32::from(now.y - from.y),
-            By::Mouse { .. } => 0.,
-            By::Keys { distance, .. } => *distance,
+        if !self.is_moving() {
+            return 0.;
         }
+        let own = match &self.by {
+            By::Mouse { from, now, .. } => f32::from(now.y - from.y),
+            By::Keys { distance, .. } => *distance,
+        };
+        own + self.scrolled
     }
 
     /// Whose place it would take.
@@ -103,6 +121,51 @@ impl Slide {
     }
 }
 
+/// What scrolls, on its way to where an arrow brings the row, as browsers do it smoothly.
+#[derive(Clone, Copy)]
+struct Glide {
+    from: f32,
+    to: f32,
+    since: Instant,
+}
+
+impl Glide {
+    /// Where it is, and whether it goes on.
+    fn at(self, now: Instant) -> (f32, bool) {
+        let way = self.to - self.from;
+        let time = way.abs().sqrt() / 60.;
+        let part = now.duration_since(self.since).as_secs_f32() / time.max(f32::EPSILON);
+        (self.from + way * ease_in_out(part.min(1.)), part < 1.)
+    }
+}
+
+/// How far something scrolls in one tick when the mouse is at `at`, between its ends.
+fn pull(at: f32, (top, bottom): Span) -> f32 {
+    let edge = (bottom - top) * EDGE;
+    if edge <= 0. {
+        0.
+    } else if at <= top + edge {
+        -FASTEST * (top + edge - at) / edge
+    } else if at >= bottom - edge {
+        FASTEST * (at - bottom + edge) / edge
+    } else {
+        0.
+    }
+}
+
+/// How far it scrolls when an arrow brings the top of a row by `way` to `to`. `area` is what
+/// scrolls, and `room` how far it can go up and down.
+fn scrolls_by(to: f32, way: f32, is_down: bool, (top, bottom): Span, [up, down]: [f32; 2]) -> f32 {
+    let middle = f32::midpoint(top, bottom);
+    if is_down && !(top..=middle).contains(&to) {
+        way.min(down)
+    } else if !is_down && !(middle..=bottom).contains(&to) {
+        way.max(-up)
+    } else {
+        0.
+    }
+}
+
 struct Dropped {
     order: Vec<String>,
     /// What the owner had then.
@@ -116,6 +179,9 @@ pub struct Reorder {
     slides: HashMap<String, Slide>,
     dropped: Option<Dropped>,
     ends_drag: bool,
+    /// What scrolls the rows, if anything does.
+    around: Option<ScrollHandle>,
+    glide: Option<Glide>,
 }
 
 impl EventEmitter<Reordered> for Reorder {}
@@ -205,8 +271,83 @@ impl Reorder {
             at,
             ids: ids.into(),
             spans,
+            scroll: self.scroll(),
+            scrolled: 0.,
             by,
         });
+    }
+
+    /// How far the rows are scrolled.
+    fn scroll(&self) -> f32 {
+        let around = self.around.as_ref();
+        around.map_or(0., |around| -f32::from(around.offset().y))
+    }
+
+    /// How far they can go up and down.
+    fn room(&self) -> [f32; 2] {
+        let (now, around) = (self.scroll(), self.around.as_ref());
+        let most = around.map_or(0., |around| around.max_offset().y.into());
+        [now.max(0.), (most - now).max(0.)]
+    }
+
+    fn scroll_to(&self, to: f32) {
+        if let Some(around) = &self.around {
+            let [up, down] = self.room();
+            let now = self.scroll();
+            let to = to.clamp(now - up, now + down);
+            around.set_offset(point(around.offset().x, px(-to)));
+        }
+    }
+
+    /// Scrolls on, before the rows are drawn. Whether it needs another frame for that.
+    fn scroll_on(&mut self, now: Instant) -> bool {
+        let mut goes_on = false;
+        if let Some(glide) = self.glide {
+            let (to, is_on_way) = glide.at(now);
+            self.scroll_to(to);
+            if !is_on_way {
+                self.glide = None;
+            }
+            goes_on = is_on_way;
+        }
+        if let Some(by) = self.pulled(now) {
+            let before = self.scroll();
+            self.scroll_to(before + by);
+            goes_on = true;
+        }
+        let scroll = self.scroll();
+        if let Some(held) = &mut self.held {
+            held.scrolled = scroll - held.scroll;
+        }
+        goes_on
+    }
+
+    /// How far the mouse scrolled since the last time, if it is near an end.
+    fn pulled(&mut self, now: Instant) -> Option<f32> {
+        let [up, down] = self.room();
+        let area = self.around.as_ref()?.bounds();
+        let Some(By::Mouse {
+            now: place,
+            is_moving: true,
+            went,
+            scrolled,
+            ..
+        }) = self.held.as_mut().map(|held| &mut held.by)
+        else {
+            return None;
+        };
+        let by = pull(place.y.into(), (area.top().into(), area.bottom().into()));
+        let can = if by < 0. {
+            went[0] && up > 0.
+        } else {
+            by > 0. && went[1] && down > 0.
+        };
+        if !can {
+            *scrolled = None;
+            return None;
+        }
+        let before = scrolled.replace(now).unwrap_or(now);
+        Some(by * now.duration_since(before).as_secs_f32() / TICK.as_secs_f32())
     }
 
     fn press(&mut self, id: &str, ids: &[String], place: gpui::Point<Pixels>) {
@@ -215,6 +356,8 @@ impl Reorder {
                 from: place,
                 now: place,
                 is_moving: false,
+                went: [false; 2],
+                scrolled: None,
             };
             self.hold(id, ids, by);
         }
@@ -226,13 +369,20 @@ impl Reorder {
             from,
             now,
             is_moving,
+            went,
+            ..
         }) = held
         else {
             return;
         };
-        *now = to;
         let way = to - *from;
-        *is_moving |= f32::from(way.x).hypot(way.y.into()) > REACH;
+        if *is_moving {
+            went[0] |= to.y < now.y;
+            went[1] |= to.y > now.y;
+        } else if f32::from(way.x).hypot(way.y.into()) > REACH {
+            *is_moving = true;
+        }
+        *now = to;
         if *is_moving {
             cx.notify();
         }
@@ -273,15 +423,35 @@ impl Reorder {
     }
 
     fn step(&mut self, is_down: bool, cx: &mut Context<Self>) {
+        let room = self.room();
         let Some(held) = &mut self.held else {
             return;
         };
-        if let By::Keys { distance, .. } = &mut held.by
-            && let Some(far) = step(&held.spans, held.at, *distance, is_down)
-        {
-            *distance = far;
-            cx.notify();
+        let before = held.distance();
+        let By::Keys { distance, .. } = &mut held.by else {
+            return;
+        };
+        let Some(far) = step(&held.spans, held.at, before, is_down) else {
+            return;
+        };
+        let way = far - before;
+        // In the window, where it was scrolled away from.
+        let to = held.spans[held.at].0 + *distance + way;
+        let area = self.around.as_ref().map(ScrollHandle::bounds);
+        let by = area.map_or(0., |area| {
+            let area = (area.top().into(), area.bottom().into());
+            scrolls_by(to, way, is_down, area, room)
+        });
+        *distance += way - by;
+        if by != 0. {
+            let from = self.scroll();
+            self.glide = Some(Glide {
+                from,
+                to: from + by,
+                since: cx.background_executor().now(),
+            });
         }
+        cx.notify();
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
@@ -348,21 +518,30 @@ impl Reorder {
     }
 }
 
-/// Draws the rows with their IDs, one below the other. The mouse takes them anywhere.
+/// Draws the rows with their IDs and what screen readers call them, one below the other. The mouse
+/// takes them anywhere, and the keyboard while it is on the row itself.
 pub fn reorderable(
     state: &Entity<Reorder>,
-    rows: impl IntoIterator<Item = (String, AnyElement)>,
+    rows: impl IntoIterator<Item = (String, SharedString, AnyElement)>,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
     let rows: Vec<_> = rows.into_iter().collect();
-    let ids: Vec<_> = rows.iter().map(|(id, _)| id.clone()).collect();
-    let rows = rows.into_iter().map(|(id, content)| {
-        let row = grip(state, &id, &ids, div()).child(content);
+    let ids: Vec<_> = rows.iter().map(|(id, ..)| id.clone()).collect();
+    let rows = rows.into_iter().map(|(id, label, content)| {
+        let name = row_name(&id);
+        let row = div().named(name.clone()).role(Role::Button);
+        let row = row.aria_label(label).cursor_default();
+        let row = grip_button(state, &id, &ids, name, row).child(content);
         (id, row.into_any_element())
     });
     let rows: Vec<_> = rows.collect();
     reorderable_by_grip(state, rows, window, cx)
+}
+
+/// The row with this ID, where the keyboard can take it.
+pub fn row_name(id: &str) -> Name {
+    Name::of(id, "sortable")
 }
 
 /// Lets the mouse take the row with this `id`, one of `ids`, at `handle`.
@@ -403,12 +582,12 @@ pub fn reorderable_by_grip(
     cx: &mut App,
 ) -> Div {
     let now = cx.background_executor().now();
-    let mut is_sliding = false;
+    let mut goes_on = state.update(cx, |state, _| state.scroll_on(now));
     let drawn: Vec<_> = rows
         .into_iter()
         .map(|(id, content)| {
             let (shift, slides) = state.update(cx, |state, _| state.shift(&id, now));
-            is_sliding |= slides;
+            goes_on |= slides;
             let is_dragged = state.read(cx).is_dragged(&id);
             let row = div()
                 .relative()
@@ -417,14 +596,14 @@ pub fn reorderable_by_grip(
                 .child(content);
             if is_dragged {
                 // Over the others, also over those below it.
-                let row = row.opacity(OPACITY);
+                let row = row.mx(relative(-WIDER)).opacity(OPACITY);
                 div().child(deferred(row)).into_any_element()
             } else {
                 row.into_any_element()
             }
         })
         .collect();
-    if is_sliding {
+    if goes_on {
         window.request_animation_frame();
     }
     div().relative().children(drawn).child(follow(state))
@@ -449,9 +628,9 @@ fn measure(state: Entity<Reorder>, id: String) -> impl IntoElement {
 
 /// Follows the mouse wherever it goes while it has a row.
 fn follow(state: &Entity<Reorder>) -> impl IntoElement + use<> {
-    let state = state.clone();
+    let (state, scrolled) = (state.clone(), state.clone());
     canvas(
-        |_, _, _| (),
+        move |_, _, cx| scrolled.update(cx, |state, _| state.around = around()),
         move |_, (), window, _| {
             let (moved, released, cancelled) = (state.clone(), state.clone(), state.clone());
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
@@ -516,6 +695,31 @@ mod tests {
         assert_eq!(up(3, 0.), Some(-50.));
         assert_eq!(up(3, -50.), Some(-130.));
         assert_eq!(up(0, 0.), None);
+    }
+
+    #[test]
+    fn a_page_scrolls_faster_towards_its_ends() {
+        let area = (100., 600.);
+        for (at, by) in [(100., -10.), (150., -5.), (200., 0.), (400., 0.)] {
+            assert_eq!(pull(at, area), by, "{at}");
+        }
+        for (at, by) in [(500., 0.), (550., 5.), (600., 10.), (650., 15.)] {
+            assert_eq!(pull(at, area), by, "{at}");
+        }
+        assert_eq!(pull(0., (0., 0.)), 0.);
+    }
+
+    #[test]
+    fn a_page_scrolls_when_an_arrow_goes_beyond_its_middle() {
+        let by = |to, way, is_down, room| scrolls_by(to, way, is_down, (0., 400.), room);
+        assert_eq!(by(150., 80., true, [0., 500.]), 0.);
+        assert_eq!(by(250., 80., true, [0., 500.]), 80.);
+        // What it can't scroll, the row goes by itself.
+        assert_eq!(by(250., 80., true, [0., 30.]), 30.);
+        assert_eq!(by(250., -80., false, [500., 0.]), 0.);
+        assert_eq!(by(150., -80., false, [500., 0.]), -80.);
+        assert_eq!(by(150., -80., false, [30., 0.]), -30.);
+        assert_eq!(by(150., -80., false, [0., 0.]), 0.);
     }
 
     #[test]

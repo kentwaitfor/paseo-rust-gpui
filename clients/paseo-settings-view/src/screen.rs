@@ -20,6 +20,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::rename::{Rename, Save};
+use paseo_ui::scrolled::scrolled;
 use paseo_ui::shell::{Room, Shell};
 use paseo_ui::shortcuts::has_keyboard;
 use paseo_ui::theme::{ActiveTheme, icon, radius};
@@ -772,7 +773,7 @@ impl SettingsScreen {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(at)
-            .child(div().pb(px(insets.bottom)).child(content));
+            .child(scrolled(at, div().pb(px(insets.bottom)).child(content)));
         div()
             .size_full()
             .flex()
@@ -850,7 +851,10 @@ impl SettingsScreen {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.page_at)
-                    .child(column(self.content(page), title).pb(px(16. + room.insets.bottom))),
+                    .child(scrolled(
+                        &self.page_at,
+                        column(self.content(page), title).pb(px(16. + room.insets.bottom)),
+                    )),
             );
         div().size_full().flex().child(list).child(detail)
     }
