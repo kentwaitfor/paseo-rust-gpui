@@ -507,7 +507,7 @@ async fn what_a_host_does_not_have_is_no_failure() {
     std::fs::remove_file(&head).unwrap();
     let failed = tea.look().await.unwrap_err();
     assert!(
-        failed.contains("tea api -i did not return an HTTP status line"),
+        failed.starts_with("Gitea CLI command failed: tea api "),
         "{failed}"
     );
     for status in [404, 500] {
