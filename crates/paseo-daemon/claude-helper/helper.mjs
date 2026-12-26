@@ -94,6 +94,8 @@ const watchTimers = {
   ],
 };
 
+let isOver = false;
+
 async function passOn() {
   let error = null;
   try {
@@ -101,6 +103,7 @@ async function passOn() {
   } catch (reason) {
     error = describe(reason);
   }
+  isOver = true;
   send({ event: "finished", error, words });
 }
 
@@ -170,7 +173,15 @@ const commands = {
     }
     return conversation.interrupt();
   },
-  stop_task: ({ task }) => conversation.stopTask(task),
+  async stop_task({ task }) {
+    try {
+      await conversation.stopTask(task);
+    } catch (error) {
+      // If Claude Code ended, the daemon hears that the work is over from "finished", which comes at the same moment.
+      await new Promise(setImmediate);
+      if (!isOver) throw error;
+    }
+  },
   rewind_files: ({ message }) => conversation.rewindFiles(message, { dryRun: false }),
   commands: () => conversation.supportedCommands(),
   set_mode: ({ mode }) => conversation.setPermissionMode(mode),

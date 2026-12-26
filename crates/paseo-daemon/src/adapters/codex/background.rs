@@ -234,6 +234,7 @@ pub async fn watch(talk: Weak<Talk>, mut changed: watch::Receiver<()>) {
                 }
                 Err(
                     Refusal::Ended
+                    | Refusal::Lost(_)
                     | Refusal::Refused {
                         code: METHOD_NOT_FOUND,
                         ..
