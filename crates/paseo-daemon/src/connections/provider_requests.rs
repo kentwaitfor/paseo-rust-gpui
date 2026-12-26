@@ -412,6 +412,9 @@ async fn draft_settings(
     let found = daemon.agents.settings_before(provider, cwd, config).await;
     // Some providers know nothing before a model is chosen, and are then not looked for.
     let found = match found {
+        Err(error @ (AgentError::NoFolder(_) | AgentError::NotAFolder(_))) => {
+            return Err(error.to_string());
+        }
         Ok(nothing) if !has_model && nothing.0.is_empty() => return Ok(nothing),
         found => found,
     };

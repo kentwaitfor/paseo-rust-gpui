@@ -538,6 +538,11 @@ pub trait Handle: Send + Sync {
         Box::pin(async { Ok(vec![]) })
     }
 
+    /// Whether it can stop single things that go on in the background.
+    fn can_stop_work(&self) -> bool {
+        false
+    }
+
     /// Stops one thing that goes on in the background, and waits until it is over.
     fn stop_work<'a>(&'a self, _id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {
         Box::pin(async { Err(ProviderError("Background work cannot be stopped".into())) })

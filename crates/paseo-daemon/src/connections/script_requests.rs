@@ -4,12 +4,12 @@ use paseo_core::workspaces::Workspace;
 use paseo_protocol::{
     SessionOutboundMessage as Answer, StartWorkspaceScriptRequest,
     StartWorkspaceScriptResponseMessage, StartWorkspaceScriptResponseMessagePayload,
-    WorkspaceScriptListRequest, WorkspaceScriptListResponseMessage,
+    WorkspaceScriptLifecycle, WorkspaceScriptListRequest, WorkspaceScriptListResponseMessage,
     WorkspaceScriptListResponseMessagePayload as Payload, WorkspaceScriptPayload,
-    WorkspaceScriptStartRequest, WorkspaceScriptStartResponseMessage, WorkspaceScriptStopRequest,
-    WorkspaceScriptStopResponseMessage, WorkspaceScriptTunnelCloseRequest,
-    WorkspaceScriptTunnelCloseResponseMessage, WorkspaceScriptTunnelOpenRequest,
-    WorkspaceScriptTunnelOpenResponseMessage,
+    WorkspaceScriptPayloadType, WorkspaceScriptStartRequest, WorkspaceScriptStartResponseMessage,
+    WorkspaceScriptStopRequest, WorkspaceScriptStopResponseMessage,
+    WorkspaceScriptTunnelCloseRequest, WorkspaceScriptTunnelCloseResponseMessage,
+    WorkspaceScriptTunnelOpenRequest, WorkspaceScriptTunnelOpenResponseMessage,
 };
 
 use super::{Daemon, describe};
@@ -25,6 +25,8 @@ pub enum Refusal {
     Blocked(String),
     #[error("Script '{0}' did not produce a status record")]
     NotShown(String),
+    #[error("Service '{0}' is not running")]
+    NotRunning(String),
     #[error("Tunnel providers are not available on this daemon")]
     NoTunnels,
     #[error(transparent)]
@@ -171,19 +173,32 @@ pub async fn stop(daemon: &Daemon, request: WorkspaceScriptStopRequest) -> Answe
     }))
 }
 
-pub fn open_tunnel(request: WorkspaceScriptTunnelOpenRequest) -> Answer {
+/// This daemon has no tunnels, but says first what else is wrong, as Paseo does.
+pub async fn open_tunnel(daemon: &Daemon, request: WorkspaceScriptTunnelOpenRequest) -> Answer {
+    let refusal = match find(daemon, &request.workspace_id).await {
+        Ok(entry) => match one(daemon, &entry.workspace, &request.script_name).await {
+            Ok(script) if is_running_service(&script) => Refusal::NoTunnels,
+            _ => Refusal::NotRunning(request.script_name.clone()),
+        },
+        Err(refusal) => refusal,
+    };
     Answer::WorkspaceScriptTunnelOpenResponse(Box::new(WorkspaceScriptTunnelOpenResponseMessage {
         r#type: Default::default(),
         payload: about_one(
             request.request_id,
             request.workspace_id,
             request.script_name,
-            Err(Refusal::NoTunnels),
+            Err(refusal),
         ),
     }))
 }
 
-pub fn close_tunnel(request: WorkspaceScriptTunnelCloseRequest) -> Answer {
+/// No tunnel is ever open, so there is nothing to close.
+pub async fn close_tunnel(daemon: &Daemon, request: WorkspaceScriptTunnelCloseRequest) -> Answer {
+    let script = match find(daemon, &request.workspace_id).await {
+        Ok(entry) => one(daemon, &entry.workspace, &request.script_name).await,
+        Err(refusal) => Err(refusal),
+    };
     Answer::WorkspaceScriptTunnelCloseResponse(Box::new(
         WorkspaceScriptTunnelCloseResponseMessage {
             r#type: Default::default(),
@@ -191,10 +206,16 @@ pub fn close_tunnel(request: WorkspaceScriptTunnelCloseRequest) -> Answer {
                 request.request_id,
                 request.workspace_id,
                 request.script_name,
-                Err(Refusal::NoTunnels),
+                script,
             ),
         },
     ))
+}
+
+fn is_running_service(script: &WorkspaceScriptPayload) -> bool {
+    script.r#type == Some(WorkspaceScriptPayloadType::Service)
+        && script.lifecycle == WorkspaceScriptLifecycle::Running
+        && script.port.is_some()
 }
 
 fn about_one(

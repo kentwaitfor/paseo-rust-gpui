@@ -65,8 +65,28 @@ pub async fn answer(daemon: &Arc<Daemon>, request: Request, text: &str, outbox: 
         Ok(Reply::Message(message)) => outbox.send(message).await,
         Ok(Reply::Frame(frame)) => outbox.frame(frame).await,
         Ok(Reply::Nothing) => {}
+        Err(request) if is_forgotten(&request) => {}
         Err(_) => outbox.frame(unknown(text)).await,
     }
+}
+
+/// Requests that are still in the protocol, but that Paseo has no code for. It never answers them.
+fn is_forgotten(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::ChatCreate(_)
+            | Request::ChatList(_)
+            | Request::ChatInspect(_)
+            | Request::ChatDelete(_)
+            | Request::ChatPost(_)
+            | Request::ChatRead(_)
+            | Request::ChatWait(_)
+            | Request::LoopRun(_)
+            | Request::LoopList(_)
+            | Request::LoopInspect(_)
+            | Request::LoopLogs(_)
+            | Request::LoopStop(_)
+    )
 }
 
 /// Asks one area after the other. Gives the request back if none of them knows it.
