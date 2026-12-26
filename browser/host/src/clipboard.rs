@@ -2,6 +2,7 @@
 //!
 //! Chromium has no window here, so its clipboard is not the one of the system. The app knows that one. A page that nobody
 //! sees reads and writes Chromium's, because only pages can. On a Mac, Chromium uses the clipboard of the system itself.
+//! There the same page is empty, and only holds what [`refused`] needs a page for.
 
 use std::cell::{Cell, RefCell};
 use std::os::raw::c_int;
@@ -10,11 +11,15 @@ use cef::*;
 use paseo_browser_link::{Ask, Copied, PageAsk, PageId, Tell};
 use serde_json::{Value, json};
 
-use crate::pages;
 use crate::tell::tell;
+use crate::{pages, refused};
 
 /// Only a page with an address that counts as safe may read the clipboard. No request for it leaves this program.
-const ADDRESS: &str = "https://clipboard.invalid/";
+const ADDRESS: &str = if cfg!(target_os = "linux") {
+    "https://clipboard.invalid/"
+} else {
+    "about:blank"
+};
 const PAGE: &str = include_str!("clipboard.html");
 
 /// The number of the message that puts something there. The page has nothing else to answer.
@@ -47,7 +52,9 @@ pub fn open() {
         windowless_rendering_enabled: 1,
         ..Default::default()
     };
-    if let Some(profile) = request_context_get_global_context() {
+    if cfg!(target_os = "linux")
+        && let Some(profile) = request_context_get_global_context()
+    {
         let (kind, answer) = (
             ContentSettingTypes::CLIPBOARD_READ_WRITE,
             ContentSettingValues::ALLOW,
@@ -177,6 +184,7 @@ wrap_life_span_handler! {
                 let message = json!({ "id": id, "method": method, "params": params });
                 host.send_dev_tools_message(Some(message.to_string().as_bytes()));
             }
+            refused::refuse_rest(&host);
             // Pages hear of the clipboard only while they have the keyboard. Each page here has one of its own.
             host.set_focus(1);
             STATE.with_borrow_mut(|state| {

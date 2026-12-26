@@ -8,6 +8,7 @@ mod clipboard;
 mod input;
 mod life;
 mod pages;
+mod permissions;
 mod program;
 mod safety;
 mod window;

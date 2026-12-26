@@ -8,7 +8,6 @@ use std::rc::Rc;
 use cef::quit_message_loop;
 use paseo_browser_link::{Ask, PageAsk, PageId, PageTell, Place, View};
 
-#[cfg(target_os = "linux")]
 use crate::clipboard;
 use crate::page::{Kind, Page};
 use crate::tell::tell_of;
@@ -38,14 +37,8 @@ pub fn perform(ask: Ask) {
                 closed(page);
             }
         }
-        Ask::Clipboard { copied } => {
-            #[cfg(target_os = "linux")]
-            clipboard::put(copied);
-            #[cfg(not(target_os = "linux"))]
-            let _ = copied;
-        }
+        Ask::Clipboard { copied } => clipboard::put(copied),
         Ask::Page { page, ask } => {
-            #[cfg(target_os = "linux")]
             let Some(ask) = clipboard::holds(page, ask) else {
                 return;
             };
@@ -122,7 +115,6 @@ pub fn closed(page: PageId) {
 }
 
 /// The same as asking it to leave once more, but only after Chromium is done with what it does now.
-#[cfg(target_os = "linux")]
 pub fn leave_soon_if_asked() {
     if LEAVING.get() {
         crate::post(Ask::Quit);
@@ -134,7 +126,6 @@ pub fn leave_if_empty() {
     if !LEAVING.get() || !PAGES.with_borrow(BTreeMap::is_empty) {
         return;
     }
-    #[cfg(target_os = "linux")]
     if clipboard::close() {
         // It comes back here when that is done.
         return;

@@ -62,9 +62,13 @@ folder `browser` of the app's own data.
   whether there is IPv6, and sends nothing.
 - **It reads no keys of the user.** Cookies are kept without a key from the system's store of passwords.
 - **The person decides what a page may do.** As in Paseo, a page may fill the screen and write to the clipboard after a
-  press. It may show a message and open tabs and windows at any time. It never gets the camera, the
-  microphone, the place, notifications or the clipboard by itself. Files that it reads or saves are chosen in the
-  system's dialog, one by one. The app shows all of these windows, because the program has none.
+  press. It may show a message and open tabs and windows at any time. All else is refused, and Chromium tells pages so at
+  once: the camera, the microphone, the place, notifications, reading the clipboard, motion sensors, keeping the screen
+  on, and what `host/src/refused.rs` lists besides. A few of these have no setting. For them the program keeps a page
+  open that nobody sees. Files that a page reads or saves are chosen in the system's dialog, one by one. The app shows
+  all of these windows, because the program has none.
+- **Pages have no `showOpenFilePicker` and its like.** Chromium crashes when a page wants to change a file that it got
+  this way, because it has no window here to ask in.
 - **It opens no port.** The tools for developers are a page of Chromium's own. The program carries what they and the page say
   to each other.
 

@@ -3,7 +3,6 @@
 //! It takes [`Ask`]s from its standard input, and leaves when that ends. It starts Chromium's other programs from
 //! itself. The sandbox is always on, and nothing here can switch it off.
 
-#[cfg(target_os = "linux")]
 mod clipboard;
 mod events;
 mod input;
@@ -17,6 +16,7 @@ mod pages;
 mod pictures;
 mod questions;
 mod quiet;
+mod refused;
 mod sandbox;
 #[cfg(target_os = "macos")]
 mod surfaces;
@@ -63,7 +63,10 @@ wrap_app! {
 }
 
 fn values(options: &Options) -> Vec<(&'static str, String)> {
-    let mut values = vec![("password-store", "basic".to_owned())];
+    let mut values = vec![
+        ("password-store", "basic".to_owned()),
+        ("disable-blink-features", refused::MISSING.to_owned()),
+    ];
     if cfg!(target_os = "linux") {
         // It never opens a window, so it needs neither X11 nor Wayland.
         values.push(("ozone-platform", "headless".into()));
@@ -84,7 +87,7 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             quiet::set_profile();
-            #[cfg(target_os = "linux")]
+            refused::refuse();
             clipboard::open();
             tell(&Tell::Ready { version: version() });
             std::thread::spawn(|| {
