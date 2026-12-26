@@ -190,6 +190,13 @@ impl Program {
             .any(|tell| matches!(tell, Tell::Page { page: of, tell } if *of == page && is_it(tell)))
     }
 
+    pub fn has_told(&mut self, is_it: impl Fn(&Tell) -> bool) -> bool {
+        while let Ok(tell) = self.told.try_recv() {
+            self.take(tell);
+        }
+        self.kept.iter().any(is_it)
+    }
+
     /// Read pictures as the app does, and keep the rest.
     fn take(&mut self, tell: Tell) {
         match tell {

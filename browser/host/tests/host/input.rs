@@ -28,7 +28,7 @@ fn start() -> Program {
     program
 }
 
-fn click(program: &mut Program, button: Button, x: f32, y: f32) {
+pub fn click(program: &mut Program, button: Button, x: f32, y: f32) {
     let (at, held) = (Point { x, y }, Held::default());
     program.of(ONE, PageAsk::PointerMoved { at, held });
     for pressed in [true, false] {
@@ -45,7 +45,7 @@ fn click(program: &mut Program, button: Button, x: f32, y: f32) {
     }
 }
 
-fn press(program: &mut Program, key: &str, text: Option<&str>, held: Held) {
+pub fn press(program: &mut Program, key: &str, text: Option<&str>, held: Held) {
     let key = Key::named(key);
     program.of(
         ONE,

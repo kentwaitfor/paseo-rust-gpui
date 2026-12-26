@@ -7,6 +7,8 @@ use std::rc::Rc;
 use cef::quit_message_loop;
 use paseo_browser_link::{Ask, PageAsk, PageId, PageTell};
 
+#[cfg(target_os = "linux")]
+use crate::clipboard;
 use crate::page::Page;
 use crate::tell::tell_of;
 
@@ -32,7 +34,17 @@ pub fn perform(ask: Ask) {
                 closed(page);
             }
         }
+        Ask::Clipboard { copied } => {
+            #[cfg(target_os = "linux")]
+            clipboard::put(copied);
+            #[cfg(not(target_os = "linux"))]
+            let _ = copied;
+        }
         Ask::Page { page, ask } => {
+            #[cfg(target_os = "linux")]
+            let Some(ask) = clipboard::holds(page, ask) else {
+                return;
+            };
             // Chromium calls back while it does this, so the list may not be held.
             if let Some(page) = PAGES.with_borrow(|pages| pages.get(&page).cloned()) {
                 page.perform(ask);
@@ -41,9 +53,7 @@ pub fn perform(ask: Ask) {
         Ask::Quit => {
             LEAVING.set(true);
             let pages: Vec<_> = PAGES.with_borrow(|pages| pages.values().cloned().collect());
-            if pages.is_empty() {
-                quit_message_loop();
-            }
+            leave_if_empty();
             for page in pages {
                 page.perform(PageAsk::Close);
             }
@@ -56,9 +66,28 @@ pub fn closed(page: PageId) {
     if gone.is_some() {
         tell_of(page, PageTell::Closed);
     }
-    if LEAVING.get() && PAGES.with_borrow(BTreeMap::is_empty) {
-        quit_message_loop();
+    leave_if_empty();
+}
+
+/// The same as asking it to leave once more, but only after Chromium is done with what it does now.
+#[cfg(target_os = "linux")]
+pub fn leave_soon_if_asked() {
+    if LEAVING.get() {
+        crate::post(Ask::Quit);
     }
+}
+
+/// Ends the program when it should leave and no page is left.
+pub fn leave_if_empty() {
+    if !LEAVING.get() || !PAGES.with_borrow(BTreeMap::is_empty) {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if clipboard::close() {
+        // It comes back here when that is done.
+        return;
+    }
+    quit_message_loop();
 }
 
 pub fn forget() {

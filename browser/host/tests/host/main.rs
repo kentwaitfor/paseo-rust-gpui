@@ -3,6 +3,8 @@
 //! `node browser/build.mjs --test` runs these. They load pages only from this machine.
 #![cfg(target_os = "linux")]
 
+#[cfg(target_os = "linux")]
+mod clipboard;
 mod input;
 mod life;
 mod pages;

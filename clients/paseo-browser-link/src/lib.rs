@@ -43,6 +43,10 @@ pub enum Ask {
         page: PageId,
         ask: PageAsk,
     },
+    /// Have pages paste this. Only for Linux: on a Mac they use the clipboard of the system.
+    Clipboard {
+        copied: Copied,
+    },
     /// Close all pages and leave. The end of the input means the same.
     Quit,
 }
@@ -127,6 +131,14 @@ pub enum PageAsk {
     Close,
 }
 
+/// What is on a clipboard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copied {
+    pub text: Option<String>,
+    /// A picture, as a PNG in base64.
+    pub png: Option<String>,
+}
+
 /// A key, as both a page and Chromium have to know it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -165,6 +177,10 @@ pub enum Tell {
     },
     /// This system does not let Chromium confine its programs, so it does not start.
     NoSandbox,
+    /// A page has copied this. Only on Linux, because on a Mac the system has it then.
+    Copied {
+        copied: Copied,
+    },
     Page {
         page: PageId,
         tell: PageTell,

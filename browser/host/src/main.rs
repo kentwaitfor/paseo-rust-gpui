@@ -3,6 +3,8 @@
 //! It takes [`Ask`]s from its standard input, and leaves when that ends. It starts Chromium's other programs from
 //! itself. The sandbox is always on, and nothing here can switch it off.
 
+#[cfg(target_os = "linux")]
+mod clipboard;
 mod events;
 mod input;
 mod keys;
@@ -75,6 +77,8 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             quiet::set_profile();
+            #[cfg(target_os = "linux")]
+            clipboard::open();
             tell(&Tell::Ready { version: version() });
             std::thread::spawn(|| {
                 for ask in receive::<Ask>(io::stdin().lock()) {
