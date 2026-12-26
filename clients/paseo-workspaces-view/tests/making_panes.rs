@@ -18,8 +18,8 @@ use paseo_workspaces::{
 };
 use paseo_workspaces_view::names::{self, pane, tab};
 use paseo_workspaces_view::{
-    Archived, ArchivedAgent, ArchivedEvent, NewTab, NewTabs, PaneKey, PanesEvent, PanesView,
-    TabsEvent, TabsView, TerminalProfile,
+    Archived, ArchivedAgent, ArchivedEvent, Extent, NewTab, NewTabs, PaneKey, PanesEvent,
+    PanesView, TabsEvent, TabsView, TerminalProfile,
 };
 
 /// A row of tabs over nothing.
@@ -143,7 +143,7 @@ impl Person {
             });
             let contents = contents.collect();
             view.update(cx, |view, cx| {
-                view.show(&workspace, paned.panes(), false, contents, window, cx);
+                view.show(&workspace, paned.panes(), Extent::All, contents, window, cx);
             });
         });
     }

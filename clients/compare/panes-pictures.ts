@@ -1,14 +1,14 @@
 // Divides a workspace of the original app into panes, drags tabs there, saves pictures and writes down where everything
 // is. The Rust client has to look the same: see `panes-pictures.rs`. No window opens, and no provider starts.
 //
-//   node panes-pictures.ts <folder>
+//   node panes-pictures.ts <folder> [<name of a picture>...]
 
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { places, withArchivedAgents } from "./archived-agents.ts";
 
-const [folder] = process.argv.slice(2);
-if (!folder) throw new Error("Usage: node panes-pictures.ts <folder>");
+const [folder, ...only] = process.argv.slice(2);
+if (!folder) throw new Error("Usage: node panes-pictures.ts <folder> [<name>...]");
 await mkdir(folder, { recursive: true });
 
 const SIZE = { width: 1200, height: 800 };
@@ -65,6 +65,12 @@ const LOOKS: Record<string, (page: any) => Promise<unknown>> = {
     const [x, y] = await middle(seen(page, "workspace-tabs-row", 1).locator('[data-testid^="workspace-tab-"]').first());
     await carry(page, [x + 40, y]);
   },
+  focus: async (page) => {
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("Control+Shift+F");
+    await seen(page, "workspace-exit-focus-mode").waitFor();
+    await page.mouse.move(600, 700);
+  },
 };
 
 await withArchivedAgents(async (client, open, { id, folder: cwd }) => {
@@ -73,14 +79,20 @@ await withArchivedAgents(async (client, open, { id, folder: cwd }) => {
     if (!made.terminal) throw new Error(`${name} did not open: ${made.error}`);
   }
   for (const [name, act] of Object.entries(LOOKS)) {
+    if (only.length > 0 && !only.includes(name)) continue;
     for (const theme of ["light", "dark"]) {
       const page = await open({ theme, size: SIZE, archived: 0 });
       await page.addStyleTag({ content: HIDE });
       await page.mouse.move(600, 700);
       await seen(page, "workspace-tabs-row").waitFor();
-      const { x, y } = await seen(page, "workspace-tabs-row").boundingBox();
-      const clip = { x, y, width: SIZE.width - x, height: SIZE.height - y };
+      const place = async () => {
+        const { x, y } = await seen(page, "workspace-tabs-row").boundingBox();
+        return { x, y, width: SIZE.width - x, height: SIZE.height - y };
+      };
+      const before = await place();
       await act(page);
+      // Only there, the panes get another place.
+      const clip = name === "focus" ? await place() : before;
       await page.waitForTimeout(700);
       await page.screenshot({ path: path.join(folder, `${name}-${theme}.png`), clip });
       await writeFile(path.join(folder, `${name}-${theme}.txt`), await places(page, "body", clip));

@@ -41,6 +41,16 @@ pub enum PanesEvent {
     Dropped { tab: Subject, drop: TabDrop },
 }
 
+/// Which panes of a workspace are to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extent {
+    All,
+    /// The one with the focus, without the buttons for others.
+    Focused,
+    /// The same in a window as narrow as a phone, where it has no row of tabs either.
+    Narrow,
+}
+
 /// The divider behind a part of a group.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Divider {
@@ -75,7 +85,7 @@ struct Shown {
 pub struct PanesView {
     workspace: Option<WorkspaceKey>,
     root: Option<Node>,
-    is_compact: bool,
+    extent: Extent,
     /// Hides the others. The app forgets it when it ends.
     maximized: BTreeMap<WorkspaceKey, PaneId>,
     /// The pane with the focus, as far as this knows.
@@ -110,7 +120,7 @@ impl PanesView {
         Self {
             workspace: None,
             root: None,
-            is_compact: false,
+            extent: Extent::All,
             maximized: BTreeMap::new(),
             focused: None,
             shown: BTreeMap::new(),
@@ -125,13 +135,12 @@ impl PanesView {
         }
     }
 
-    /// Shows the panes of a workspace with what is in them, or in a compact window only the one with
-    /// the focus. A pane without a content is empty.
+    /// Shows the panes of a workspace with what is in them. A pane without a content is empty.
     pub fn show(
         &mut self,
         workspace: &WorkspaceKey,
         panes: &Panes,
-        is_compact: bool,
+        extent: Extent,
         mut contents: BTreeMap<PaneId, AnyView>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -156,14 +165,16 @@ impl PanesView {
             self.shown.insert(pane, shown);
         }
         let focused = panes.focused().clone();
-        self.root = Some(match is_compact {
-            true => Node::Pane(focused.clone()),
-            false => panes.canvas(),
+        self.root = Some(match extent {
+            Extent::Focused | Extent::Narrow => Node::Pane(focused.clone()),
+            Extent::All => panes.canvas(),
         });
-        self.is_compact = is_compact;
+        self.extent = extent;
         self.focused = Some(focused);
         let maximized = self.maximized.get(workspace);
-        if maximized.is_some_and(|pane| !panes.is_split() || !panes.open().contains(&pane)) {
+        if extent == Extent::Focused
+            || maximized.is_some_and(|pane| !panes.is_split() || !panes.open().contains(&pane))
+        {
             self.maximized.remove(workspace);
         }
         if self.workspace.as_ref() != Some(workspace) {
@@ -176,7 +187,12 @@ impl PanesView {
     /// The pane that is the only one to see, although there are others.
     fn maximized(&self) -> Option<&PaneId> {
         let maximized = self.maximized.get(self.workspace.as_ref()?);
-        maximized.filter(|_| !self.is_compact)
+        maximized.filter(|_| self.extent != Extent::Narrow)
+    }
+
+    /// The workspace has the whole window.
+    pub(crate) fn has_focus_mode(&self) -> bool {
+        self.extent == Extent::Focused
     }
 
     /// `None` if there is no other pane that it could hide.
@@ -326,7 +342,7 @@ impl PanesView {
 
     fn draw_pane(&self, pane: &PaneId, cx: &Context<Self>) -> impl IntoElement + use<> {
         let shown = self.shown.get(pane);
-        let is_compact = self.is_compact;
+        let is_narrow = self.extent == Extent::Narrow;
         let own = pane.clone();
         let (places, id) = (Rc::clone(&self.places), pane.clone());
         // Its tabs are above it.
@@ -334,7 +350,7 @@ impl PanesView {
             div()
                 .absolute()
                 .inset_0()
-                .when(!is_compact, |below| below.top(tabs::HEIGHT))
+                .when(!is_narrow, |below| below.top(tabs::HEIGHT))
         };
         let measure = canvas(
             move |bounds, _, _| {

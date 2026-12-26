@@ -15,7 +15,7 @@ use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::font;
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 use paseo_workspaces::{HostId, Side, Subject, Tab, Tabs, WorkspaceKey};
-use paseo_workspaces_view::{PanesView, TabsView};
+use paseo_workspaces_view::{Extent, PanesView, TabsView};
 
 struct Pane(Entity<TabsView>);
 
@@ -52,7 +52,7 @@ fn tabs(side: Option<Side>) -> Tabs {
     tabs
 }
 
-fn page(side: Option<Side>, window: &mut Window, cx: &mut Context<Page>) -> Page {
+fn page(side: Option<Side>, extent: Extent, window: &mut Window, cx: &mut Context<Page>) -> Page {
     let tabs = tabs(side);
     let paned = tabs.paned();
     let view = cx.new(|_| PanesView::new());
@@ -82,7 +82,14 @@ fn page(side: Option<Side>, window: &mut Window, cx: &mut Context<Page>) -> Page
     });
     let contents: BTreeMap<_, _> = contents.collect();
     view.update(cx, |view, cx| {
-        view.show(tabs.workspace(), paned.panes(), false, contents, window, cx);
+        view.show(
+            tabs.workspace(),
+            paned.panes(),
+            extent,
+            contents,
+            window,
+            cx,
+        );
     });
     Page(view)
 }
@@ -109,9 +116,15 @@ fn main() {
             Some(Step::Hold(first, at(660., 420.))),
         ),
         ("drag-row", right, Some(Step::Hold(first, at(531., 17.5)))),
+        ("focus", None, None),
     ];
     let wait = Step::Wait(Duration::from_secs(1));
     for (name, side, act) in looks {
+        let (extent, room) = match name {
+            // It has the whole window.
+            "focus" => (Extent::Focused, size(px(1200.), px(800.))),
+            _ => (Extent::All, size(px(880.), px(764.))),
+        };
         for theme in [ThemeName::Light, ThemeName::Dark] {
             let mut steps = vec![Step::MoveTo(at(280., 664.)), wait];
             steps.extend(act);
@@ -119,11 +132,11 @@ fn main() {
             picture_after(
                 &steps,
                 &folder.join(format!("{name}-{theme:?}.png").to_lowercase()),
-                size(px(880.), px(764.)),
+                room,
                 Preference::Always(theme),
                 |window, cx| {
                     font::choose(&["Liberation Sans".into()], &["Liberation Mono".into()], cx);
-                    page(side, window, cx)
+                    page(side, extent, window, cx)
                 },
             );
         }

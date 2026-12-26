@@ -1,6 +1,7 @@
 //! What fills a window: the sidebar and the explorer beside or over the main area.
 
 mod explorer;
+mod focus_mode;
 mod shortcuts;
 
 use std::time::Duration;
@@ -45,6 +46,7 @@ use crate::toast::{self, Toasts};
 use crate::welcome::welcome;
 use crate::window_buttons::{self, WindowButtons};
 pub use explorer::{Explorer, ExplorerMoved};
+pub use focus_mode::{FocusModeSet, buttons_beside_tabs};
 
 actions!(shell, [FocusNext, FocusPrevious]);
 
@@ -123,6 +125,8 @@ pub struct Shell {
     downloads: Entity<Downloads>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    /// It can have the whole window.
+    has_workspace: bool,
     /// At the end of the line at the top of a phone, for a screen without a header.
     on_phones: Option<AnyView>,
     has_usage: bool,
@@ -266,6 +270,7 @@ impl Shell {
             toasts: Toasts::of_app(cx),
             downloads: Downloads::of(cx),
             has_tabs: false,
+            has_workspace: false,
             on_phones: None,
             has_usage: true,
             callout: None,
@@ -825,10 +830,17 @@ impl Shell {
             sidebar_width,
             ..
         } = self.intent;
-        let kept = (self.panels.sidebar_open, self.panels.sidebar_width);
-        if kept != (sidebar_open, sidebar_width) {
-            self.panels.sidebar_open = sidebar_open;
-            self.panels.sidebar_width = sidebar_width;
+        let now = Panels {
+            sidebar_open,
+            sidebar_width,
+            ..self.panels
+        };
+        self.keep(now, cx);
+    }
+
+    fn keep(&mut self, now: Panels, cx: &App) {
+        if self.panels != now {
+            self.panels = now;
             self.panels.write(&*Kept::of(cx));
         }
     }
@@ -1296,7 +1308,10 @@ pub(crate) fn viewport(window: &Window) -> Viewport {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.arrange(window, cx);
-        let has_sidebar = matches!(self.stage, Stage::Started) && self.is_sidebar_open(window);
+        let is_focused = self.has_focus_mode(&layout);
+        let has_sidebar = matches!(self.stage, Stage::Started)
+            && self.is_sidebar_open(window)
+            && layout.sidebar.region.placement != Placement::Hidden;
         cx.defer(move |cx| toast::follow_sidebar(has_sidebar, cx));
         let buttons = self.window_buttons(window);
         let drawn = buttons == WindowButtons::Drawn;
@@ -1315,8 +1330,8 @@ impl Render for Shell {
             .text_size(theme.font_sizes.base)
             .child(follow_mouse());
         let sheets: Vec<_> = self.sheets.iter().map(|sheet| sheet.view.clone()).collect();
-        let toasts =
-            toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
+        let toasts = toast::place(&viewport(window), &layout, self.has_tabs && !is_focused)
+            .child(self.toasts.clone());
         let downloads = download::place(&viewport(window)).child(self.downloads.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
@@ -1389,7 +1404,7 @@ impl Render for Shell {
                             .h_full()
                             .flex()
                             .flex_col()
-                            .when(!self.is_header_hidden, |main| {
+                            .when(!self.is_header_hidden && !is_focused, |main| {
                                 main.child(self.header(&layout, buttons, cx))
                             })
                             .children(self.screen.as_ref().map(|screen| {
