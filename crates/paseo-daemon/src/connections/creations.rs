@@ -627,6 +627,7 @@ impl Run<'_, '_> {
                 title,
                 background: background.or(caller.as_ref().is_some_and(hidden).then_some(true)),
                 parent: caller.as_ref().and_then(|one| one.workspace_id.clone()),
+                expects_agent: true,
                 ..Wishes::default()
             };
             let Makers {
@@ -647,6 +648,7 @@ impl Run<'_, '_> {
             let wishes = Wishes {
                 title,
                 background: Some(plan.visibility == Visibility::Background),
+                expects_agent: true,
                 ..Wishes::default()
             };
             let folder = resolved(Path::new(&plan.cwd));
