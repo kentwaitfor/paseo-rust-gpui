@@ -69,6 +69,7 @@ impl Screens {
             Asked::DirectConnection
             | Asked::PairingLink
             | Asked::OpenSettings
+            | Asked::AgentProfiles
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}
         }

@@ -11,13 +11,15 @@ use paseo_protocol::{
     AgentSkillsGetStatusRequest, AgentSkillsGetStatusResponsePayloadState as WireState,
     AgentSkillsReconcileRequest, AgentSkillsSaveSelectionRequest, AgentSkillsUninstallRequest,
     MutableDaemonConfig, MutableDaemonConfigPatch, MutableDaemonConfigPatchBrowserTools,
-    MutableDaemonConfigPatchMcp, MutableDaemonConfigPatchProvidersValue,
+    MutableDaemonConfigPatchMcp, MutableDaemonConfigPatchMetadataGeneration,
+    MutableDaemonConfigPatchMetadataGenerationProvidersItem as Writer,
+    MutableDaemonConfigPatchProvidersValue,
     MutableDaemonConfigPatchProvidersValueAdditionalModelsItem as AddedModel,
     MutableDaemonToolGroups, MutableDaemonToolsConfigPatch, ProviderSnapshotEntry,
     ProviderSnapshotEntryStatus as WireStatus, TerminalProfile,
 };
 use paseo_settings::host::{
-    Change, HostSettings, RESUME_PROMPT, Resume, Runtime, ToolGroup, Tools,
+    Change, HostSettings, Metadata, OwnModel, RESUME_PROMPT, Resume, Runtime, ToolGroup, Tools,
 };
 use paseo_settings::providers::{Choices, Chosen, Model, Provider, ProviderChange, Status};
 use paseo_settings::skills::{Saved, Selection, Skills, State, Work};
@@ -63,12 +65,25 @@ pub(crate) fn settings(config: &MutableDaemonConfig, server: Option<&ServerInfo>
         resume,
         releases_idle: can("idleRuntimeCleanupSetting").then_some(releases_idle),
     };
+    let told = config.metadata_generation.as_ref();
+    let model = told.and_then(|told| told.providers.as_ref()?.first());
+    let model = model.map(|own| OwnModel {
+        provider: own.provider.clone(),
+        model: own.model.clone().unwrap_or_default(),
+    });
+    let told = told.and_then(|told| told.instructions.clone());
+    let instructions = can("metadataGenerationInstructions").then(|| told.unwrap_or_default());
     HostSettings {
         runtime,
         providers: Choices {
             of: chosen_models(config),
             has_shown: can("providerShownModels"),
         },
+        archives_merged: config.auto_archive_after_merge == Some(true),
+        metadata: Some(Metadata {
+            model,
+            instructions,
+        }),
         tools: Tools::new(is_on, has_tool_groups(server), chosen),
         system_prompt: config.append_system_prompt.clone().unwrap_or_default(),
         has_terminal_hooks: config.enable_terminal_agent_hooks == Some(true),
@@ -224,6 +239,24 @@ fn change_profiles(
     Some(all.collect())
 }
 
+/// The first one is what a person chose. As in Paseo, the others that somebody wrote into the settings
+/// stay behind it.
+fn writers(model: Option<OwnModel>, config: &MutableDaemonConfig) -> Vec<Writer> {
+    let Some(OwnModel { provider, model }) = model else {
+        return vec![];
+    };
+    let first = Writer {
+        provider,
+        model: (!model.is_empty()).then_some(model),
+        thinking_option_id: None,
+        extra: Default::default(),
+    };
+    let told = config.metadata_generation.as_ref();
+    let kept = told.and_then(|told| told.providers.as_deref());
+    let others = kept.unwrap_or_default().iter().skip(1).cloned();
+    std::iter::once(first).chain(others).collect()
+}
+
 /// None if this daemon doesn't know what should change, or nothing would.
 fn patch(
     change: Change,
@@ -284,6 +317,26 @@ fn patch(
         },
         Change::ReleaseIdle(is_on) => MutableDaemonConfigPatch {
             idle_runtime_cleanup: Some(is_on),
+            ..patch
+        },
+        Change::ArchiveMerged(is_on) => MutableDaemonConfigPatch {
+            auto_archive_after_merge: Some(is_on),
+            ..patch
+        },
+        Change::MetadataModel(model) => MutableDaemonConfigPatch {
+            metadata_generation: Some(MutableDaemonConfigPatchMetadataGeneration {
+                providers: Some(writers(model, config)),
+                instructions: None,
+                extra: Default::default(),
+            }),
+            ..patch
+        },
+        Change::MetadataInstructions(text) => MutableDaemonConfigPatch {
+            metadata_generation: Some(MutableDaemonConfigPatchMetadataGeneration {
+                providers: None,
+                instructions: Some(text),
+                extra: Default::default(),
+            }),
             ..patch
         },
         Change::TerminalHooks(is_on) => MutableDaemonConfigPatch {
@@ -508,6 +561,42 @@ mod tests {
         assert_eq!(
             written(ProviderChange::RemoveModel("b".into())),
             Value::Null
+        );
+    }
+
+    #[test]
+    fn a_daemon_is_told_only_what_changes_of_its_workspaces() {
+        let written = |wanted| written(wanted, true);
+        let archive = json!({ "autoArchiveAfterMerge": true });
+        assert_eq!(written(Change::ArchiveMerged(true)), archive);
+        let short = Change::MetadataInstructions("Be brief.".into());
+        let instructions = json!({ "metadataGeneration": { "instructions": "Be brief." } });
+        assert_eq!(written(short), instructions);
+    }
+
+    #[test]
+    fn a_chosen_model_takes_the_place_of_the_first() {
+        let before = json!({ "mcp": { "injectIntoAgents": false }, "metadataGeneration": { "providers": [
+            { "provider": "one", "model": "old" },
+            { "provider": "two", "thinkingOptionId": "low" },
+        ] } });
+        let read: MutableDaemonConfig = serde_json::from_value(before.clone()).expect("a config");
+        let shown = settings(&read, None)
+            .metadata
+            .and_then(|metadata| metadata.model);
+        let own = |provider: &str, model: &str| OwnModel {
+            provider: provider.into(),
+            model: model.into(),
+        };
+        assert_eq!(shown, Some(own("one", "old")));
+        let written = |model| written_to(before.clone(), Change::MetadataModel(model), true);
+        let told = |providers: Value| json!({ "metadataGeneration": { "providers": providers } });
+        assert_eq!(written(None), told(json!([])));
+        assert_eq!(
+            written(Some(own("three", ""))),
+            told(
+                json!([{ "provider": "three" }, { "provider": "two", "thinkingOptionId": "low" }])
+            )
         );
     }
 

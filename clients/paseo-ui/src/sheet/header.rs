@@ -12,7 +12,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::logo::logo;
-use crate::names::{self, Name};
+use crate::names::{self, Name, Named};
 use crate::pointer::sizing;
 use crate::text_field::TextField;
 use crate::theme::{ActiveTheme, Theme, icon};
@@ -141,6 +141,7 @@ pub(super) fn close_button((name, close): (Name, Press), sizing: Sizing, theme: 
 pub fn subtitle(text: impl Into<SharedString>, window: &Window, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
+        .named(names::SHEET_SUBTITLE)
         .truncate()
         .text_size(theme.font_sizes.sm)
         .line_height(lines(window).1)

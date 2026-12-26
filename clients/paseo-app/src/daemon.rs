@@ -36,6 +36,7 @@ use paseo_client::references::{Found as Reference, readable};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
+use paseo_composer::profiles::roster::Change;
 use paseo_hosts::way_finder::{Probe, WayFinder};
 use paseo_hosts::{
     Connection, Direct, Endpoint, Offer, Password, Reached, Refusal, Registry, Relayed, ServerId,
@@ -46,8 +47,8 @@ use paseo_network::{
     Archiving, Client, Delivered, Event, LookAgain, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentProfile,
-    AgentRewindMode, ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
+    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
+    ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
@@ -532,13 +533,7 @@ impl Daemon for Shared {
 
     fn options(&self, setup: Setup) -> Answer<Available> {
         let client = self.client.clone();
-        Box::pin(async move {
-            let said = client.provider_controls(setup).await?;
-            Ok(Available {
-                controls: said.controls.unwrap_or_default(),
-                options: said.options.into_iter().flatten().collect(),
-            })
-        })
+        Box::pin(async move { available(&client, setup).await })
     }
 
     fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
@@ -616,12 +611,8 @@ impl Daemon for Shared {
         profiles::new_id()
     }
 
-    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
-        profiles::add(&self.client, profile)
-    }
-
-    fn remove_profile(&self, id: &str) -> Answer<bool> {
-        profiles::remove(&self.client, id)
+    fn change_profiles(&self, change: Change) -> Answer<bool> {
+        profiles::change(&self.client, change)
     }
 
     fn create_terminal(
@@ -680,6 +671,15 @@ impl Connected {
         };
         self.cx.spawn(async move |_| work.await).detach();
     }
+}
+
+/// The options of an agent, and what is chosen for them.
+pub(crate) async fn available(client: &Client, setup: Setup) -> Result<Available, Failure> {
+    let said = client.provider_controls(setup).await?;
+    Ok(Available {
+        controls: said.controls.unwrap_or_default(),
+        options: said.options.into_iter().flatten().collect(),
+    })
 }
 
 /// What the user reads. The daemon's own words are enough.
@@ -942,7 +942,7 @@ pub(crate) struct Daemons {
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 8])>,
     /// Whose projects and own settings the settings show, and what follows them.
-    pages: Option<(LinkId, [Task<()>; 3])>,
+    pages: Option<(LinkId, [Task<()>; 4])>,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -985,6 +985,7 @@ pub(crate) fn connect(
             | Asked::UndoArchive
             | Asked::DisplayPreferences
             | Asked::OpenSettings
+            | Asked::AgentProfiles
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}
         })
@@ -1185,13 +1186,16 @@ impl Daemons {
             self.pages = of.map(|(id, client, server, name)| {
                 let config = self.follow_config(client.clone(), cx);
                 let providers = self.follow_own_providers(&client, cx);
+                let kept = profiles::show(&client, &self.settings.read(cx).profiles(), cx);
                 let projects = self.follow_projects(client, server, name, cx);
-                (id, [config, providers, projects])
+                (id, [config, providers, kept, projects])
             });
             if self.pages.is_none() {
                 self.settings.update(cx, |settings, cx| {
                     settings.set_host_store(None, cx);
                     settings.set_project_store(None, cx);
+                    let page = settings.profiles();
+                    page.update(cx, |page, cx| page.set_store(None, cx));
                 });
             }
         }
@@ -1228,8 +1232,13 @@ impl Daemons {
         let settings = self.settings.downgrade();
         cx.spawn(async move |_, cx| {
             while let Some(told) = providers.changed().await {
-                let told = told.map(|told| host_providers(&told)).map_err(why);
-                let told = settings.update(cx, |settings, cx| settings.set_providers(told, cx));
+                let told = settings.update(cx, |settings, cx| {
+                    if let Ok(told) = &told {
+                        settings.set_catalog(told, cx);
+                    }
+                    let told = told.map(|told| host_providers(&told)).map_err(why);
+                    settings.set_providers(told, cx);
+                });
                 if told.is_err() {
                     break;
                 }
@@ -1703,6 +1712,7 @@ fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
         reach: reach_of(&status),
         has_mcp_server: has("mcpServer"),
         has_skills: has("skillManagement"),
+        keeps_profiles: has("agentProfiles") && has("agentConfigApply"),
         keeps_terminals: has("terminalsSurviveRestart"),
         updates,
     }

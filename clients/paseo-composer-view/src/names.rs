@@ -25,6 +25,8 @@ pub const MODEL: Name = Name::new("combined-model-selector");
 pub const THINKING: Name = Name::new("agent-thinking-selector");
 pub const MODE: Name = Name::new("mode-control");
 pub const OPTIONS: Name = Name::new("agent-controls-features");
+/// The sheet of a form, with nothing but models.
+pub const MODEL_SHEET: Name = Name::new("model-selector-sheet");
 pub const MODEL_LIST: Name = Name::new("model-picker");
 pub const MODEL_SEARCH: Name = Name::new("model-search-input");
 pub const MODEL_RAIL: Name = Name::new("model-picker-rail");

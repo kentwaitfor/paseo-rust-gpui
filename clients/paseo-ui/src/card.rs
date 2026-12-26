@@ -579,6 +579,8 @@ pub struct Detail {
     pub summary_icon: Option<AnyElement>,
     /// What a screen reader says, if that is not the label with the summary.
     pub spoken: Option<SharedString>,
+    /// The detail is below it, and the arrow points there.
+    pub is_open: bool,
 }
 
 /// A row that opens a detail. Without `open` it has no arrow.
@@ -600,6 +602,7 @@ pub fn detail_row(
         summary,
         summary_icon,
         spoken,
+        is_open,
     } = detail;
     let spoken = spoken.unwrap_or_else(|| match &summary {
         Some(summary) => format!("{label}, {summary}").into(),
@@ -630,9 +633,14 @@ pub fn detail_row(
             .text_color(muted)
             .child(summary)
     });
+    let arrow = if is_open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
     let arrow = open.is_some().then(|| {
         div().flex_none().mr(px(-4.)).child(
-            Icon::ChevronRight
+            arrow
                 .draw(icon::SM, Sizing::Pointer)
                 .text_color(muted)
                 .group_hover(OPENING, move |icon| icon.text_color(foreground)),
