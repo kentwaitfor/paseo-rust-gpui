@@ -438,8 +438,8 @@ impl Live {
         Ok(handle.commands().await?)
     }
 
-    /// Changes how the agent works. Opens the conversation if it is closed. `expected` is the
-    /// provider that the change is meant for.
+    /// Changes how the agent works, unless it is archived. Opens the conversation if it is closed.
+    /// `expected` is the provider that the change is meant for.
     pub async fn change(
         self: &Arc<Self>,
         change: Change,
@@ -454,6 +454,9 @@ impl Live {
         let _lane = self.alone().await;
         {
             let agent = &self.state.lock().await.agent;
+            if agent.archived_at.is_some() {
+                return Err(AgentError::Archived(agent.id.clone()));
+            }
             if let Some(expected) = expected.filter(|expected| *expected != agent.provider) {
                 return Err(AgentError::OtherProvider {
                     agent: agent.id.clone(),
