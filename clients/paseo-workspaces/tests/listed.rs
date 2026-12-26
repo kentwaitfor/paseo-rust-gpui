@@ -10,9 +10,9 @@ use paseo_protocol::{
     AgentSnapshotPayload, CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload,
 };
 use paseo_workspaces::{
-    Activities, Arrangement, Body, ChangeState, Checks, Empty, Fold, Group, GroupKey, Grouping,
-    Host, HostId, List, Order, ProjectKey, Row, Rows, Sort, State, Told, Workspace, WorkspaceKey,
-    list,
+    Abilities, Activities, Arrangement, Body, ChangeState, Checks, Empty, Fold, Group, GroupKey,
+    Grouping, Host, HostId, List, Order, ProjectKey, Row, Rows, Sort, State, Told, Workspace,
+    WorkspaceKey, list,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -239,6 +239,7 @@ fn rows(list: &List) -> Vec<&Row> {
 fn play_all(stories: &str) {
     let mut wrong = vec![];
     let mut count = 0;
+    let nothing = std::collections::BTreeSet::new();
     for story in stories.lines() {
         let Story {
             seed,
@@ -264,7 +265,10 @@ fn play_all(stories: &str) {
                 // Until a daemon has told of its workspaces, it does not count.
                 has_times: host.has_times || !host.has_told,
                 adds_workspaces: host.adds_workspaces,
+                archiving: &nothing,
+                removing: &nothing,
                 adds_loose_workspaces: host.adds_loose,
+                can: Abilities::default(),
             });
         let shown: Vec<_> = shown.collect();
         for (at, look) in looks.iter().enumerate() {

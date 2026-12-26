@@ -22,6 +22,7 @@ mod subagents;
 mod terminals;
 mod tunnel;
 mod web;
+mod workspaces;
 
 #[cfg(target_family = "wasm")]
 mod browser;

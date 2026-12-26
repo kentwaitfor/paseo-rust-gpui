@@ -1,7 +1,7 @@
 //! The row of a workspace.
 
 use gpui::prelude::*;
-use gpui::{App, Div, Role, SharedString, div, px};
+use gpui::{App, Div, Entity, MouseButton, MouseDownEvent, Role, SharedString, Window, div, px};
 use jiff::Zoned;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::icon::Icon;
@@ -12,21 +12,41 @@ use paseo_workspaces::{Row, State, Workspace};
 
 use crate::ago::ago;
 use crate::mark::{self, Backdrop};
+use crate::menu::{self, Kebab, TIME_BEYOND};
 use crate::meta::{self, service_label, shown_service};
 use crate::names;
+use crate::renaming::TitleField;
 use crate::sizes::{END, GAP, Item, PADDING, Sizes, TITLE_LINE};
+
+pub(crate) type Heard<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
 /// What pressing it does.
 pub(crate) struct Presses {
     pub(crate) open: Press,
     /// The page of its pull request.
     pub(crate) open_change: Press,
+    /// The mouse came to the row, or left it.
+    pub(crate) hover: Heard<bool>,
+    pub(crate) right: Heard<MouseDownEvent>,
+}
+
+/// What a row has only for a while.
+#[derive(Default)]
+pub(crate) struct Extras {
+    pub(crate) kebab: Option<Kebab>,
+    /// The mouse is over it, and its menu is not open there.
+    pub(crate) is_hovered: bool,
+    /// It looks as under the mouse then, though the menu covers it.
+    pub(crate) has_open_menu: bool,
+    /// In place of its title.
+    pub(crate) field: Option<Entity<TitleField>>,
 }
 
 pub(crate) fn row(
     row: &Row,
     is_selected: bool,
     presses: Presses,
+    extras: Extras,
     sizes: Sizes,
     now: &Zoned,
     cx: &App,
@@ -40,12 +60,30 @@ pub(crate) fn row(
         theme.colors.surface_sidebar_selected,
     );
     let dim = if own.is_archiving { 0.55 } else { 1. };
+    let is_editing = extras.field.is_some();
+    let title = match extras.field {
+        Some(field) => div().flex_1().min_w_0().child(field).into_any_element(),
+        None => title(own, extras.has_open_menu, &backdrop, theme).into_any_element(),
+    };
+    let has_scrim = extras.is_hovered && !sizes.shows_all;
+    let actions = extras.kebab.map(|mut kebab| {
+        let archive = kebab.archive.take();
+        let scrim = has_scrim.then(|| menu::scrim(&backdrop, archive.is_some(), theme));
+        let archive = archive.map(|press| menu::archive_button(press, &own.key, sizes, theme));
+        Actions {
+            scrim: scrim.map(IntoElement::into_any_element),
+            buttons: archive
+                .into_iter()
+                .chain([kebab.draw(&own.key, sizes, theme)])
+                .collect(),
+        }
+    });
     let line = div()
         .flex()
         .items_start()
         .gap_2()
-        .child(title(own, &backdrop, theme))
-        .child(at_end(own, &backdrop, sizes, now, theme));
+        .child(title)
+        .child(at_end(own, &backdrop, actions, sizes, now, theme));
     let details = meta::meta(own, presses.open_change, sizes, cx);
     let element = div()
         .group(backdrop.item.clone())
@@ -62,13 +100,19 @@ pub(crate) fn row(
         .flex()
         .items_center()
         .rounded(radius::LG)
-        .map(|row| match is_selected {
-            true => row.bg(selected),
-            false => row
+        .map(|row| match (is_selected, is_editing) {
+            (true, _) => row.bg(selected),
+            (false, true) => row,
+            (false, false) => row
+                .when(extras.has_open_menu, |row| row.bg(hovered))
                 .hover(move |row| row.bg(hovered))
                 .active(move |row| row.bg(selected)),
         })
-        .on_click(presses.open)
+        .when(!sizes.shows_all, |row| row.on_hover(presses.hover))
+        .when(!is_editing, |row| row.on_click(presses.open))
+        .when(!is_editing && !own.is_archiving, |row| {
+            row.on_mouse_down(MouseButton::Right, presses.right)
+        })
         .child(
             div()
                 .w_full()
@@ -118,7 +162,7 @@ fn leading(row: &Row, backdrop: &Backdrop, sizes: Sizes, theme: &Theme) -> gpui:
     }
 }
 
-fn title(own: &Workspace, backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
+fn title(own: &Workspace, is_bright: bool, backdrop: &Backdrop, theme: &Theme) -> impl IntoElement {
     let title = div()
         .flex_1()
         .min_w_0()
@@ -131,14 +175,27 @@ fn title(own: &Workspace, backdrop: &Backdrop, theme: &Theme) -> impl IntoElemen
         title.opacity(0.45)
     } else {
         title
-            .opacity(0.76)
+            .opacity(if is_bright { 1. } else { 0.76 })
             .group_hover(backdrop.item.clone(), |title| title.opacity(1.))
     };
     title.child(SharedString::from(own.name.clone()))
 }
 
+/// What the mouse finds at the end of a row.
+struct Actions {
+    scrim: Option<gpui::AnyElement>,
+    buttons: Vec<Control>,
+}
+
 /// Beside the title: what it waits for, and since when it is how it is.
-fn at_end(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: &Theme) -> Div {
+fn at_end(
+    own: &Workspace,
+    backdrop: &Backdrop,
+    actions: Option<Actions>,
+    sizes: Sizes,
+    now: &Zoned,
+    theme: &Theme,
+) -> Div {
     let colors = &theme.colors;
     let waits = (own.waits_for > 0).then(|| {
         let drawing = mark::waiting_icon(icon::XS);
@@ -164,7 +221,20 @@ fn at_end(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme
         .gap(px(6.))
         .children(waits)
         .children(beats)
-        .child(slot(own, backdrop, sizes, now, theme))
+        .child(
+            slot(own, backdrop, sizes, now, theme).when_some(actions, |slot, actions| {
+                slot.children(actions.scrim).child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .h(TITLE_LINE)
+                        .flex()
+                        .items_center()
+                        .children(actions.buttons),
+                )
+            }),
+        )
 }
 
 /// The time. Without a mouse to find it with, the menu of the row has its place.
@@ -182,7 +252,7 @@ fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: 
         div()
             .named(names::TIMESTAMP)
             // It ends where the icons at the end of other items end.
-            .mr(px(-2.))
+            .mr(-TIME_BEYOND)
             .whitespace_nowrap()
             .text_size(theme.font_sizes.sm)
             .line_height(TITLE_LINE)
@@ -212,6 +282,8 @@ fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: 
                 colors.foreground_muted,
             ))
     });
+    // Without a time there is a title below the spinner.
+    let covers_title = own.is_archiving && !is_wide;
     div()
         .relative()
         .min_h(TITLE_LINE)
@@ -220,5 +292,6 @@ fn slot(own: &Workspace, backdrop: &Backdrop, sizes: Sizes, now: &Zoned, theme: 
         .flex_col()
         .items_end()
         .children(time)
+        .children(covers_title.then(|| menu::scrim(backdrop, false, theme)))
         .children(spinner)
 }

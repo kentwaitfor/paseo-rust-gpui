@@ -343,7 +343,7 @@ impl Screens {
         let Some(id) = self.host() else {
             return Candidates::default();
         };
-        Candidates::of(&self.told_host(&id))
+        Candidates::of(&self.told_host(&id, &self.going(&id)))
     }
 
     fn offer<'a>(&self, projects: &'a Candidates) -> Offer<'a> {
