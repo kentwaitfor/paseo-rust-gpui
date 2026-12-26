@@ -77,16 +77,16 @@ pub fn open() {
 
 /// Closes it. Gives whether there was one. While it opens, it closes later.
 pub fn close() -> bool {
-    STATE.with_borrow(|state| match state {
-        State::Missing => false,
-        State::Opening { .. } => true,
-        State::Ready { browser, .. } => {
-            if let Some(host) = browser.host() {
-                host.close_browser(1);
-            }
-            true
-        }
-    })
+    // Chromium may close it at once, and calls back then. So the state may not be held.
+    let browser = STATE.with_borrow(|state| match state {
+        State::Missing => None,
+        State::Opening { .. } => Some(None),
+        State::Ready { browser, .. } => Some(Some(browser.clone())),
+    });
+    if let Some(host) = browser.iter().flatten().find_map(Browser::host) {
+        host.close_browser(1);
+    }
+    browser.is_some()
 }
 
 /// Has pages paste this from now on.

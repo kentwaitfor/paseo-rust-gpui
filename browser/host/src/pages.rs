@@ -2,10 +2,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::quit_message_loop;
-use paseo_browser_link::{Ask, PageAsk, PageId, PageTell};
+use paseo_browser_link::{Ask, PageAsk, PageId, PageTell, Place, View};
 
 #[cfg(target_os = "linux")]
 use crate::clipboard;
@@ -14,6 +15,9 @@ use crate::tell::tell_of;
 
 thread_local! {
     static PAGES: RefCell<BTreeMap<PageId, Rc<Page>>> = const { RefCell::new(BTreeMap::new()) };
+    static LAST_POPUP: Cell<u32> = const { Cell::new(0) };
+    /// Which one belongs to which wish of a page.
+    static POPUPS: RefCell<BTreeMap<(PageId, c_int), PageId>> = const { RefCell::new(BTreeMap::new()) };
     static LEAVING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -58,6 +62,32 @@ pub fn perform(ask: Ask) {
                 page.perform(PageAsk::Close);
             }
         }
+    }
+}
+
+/// Windows that pages open have numbers from here on, and the app gives the ones below.
+const FIRST_POPUP: u32 = 1 << 31;
+
+/// Makes room for a window that a page opens.
+pub fn popup(opener: &Page, popup_id: c_int, place: Place) -> Rc<Page> {
+    let number = PageId(FIRST_POPUP + LAST_POPUP.get());
+    LAST_POPUP.set(LAST_POPUP.get() + 1);
+    POPUPS.with_borrow_mut(|popups| popups.insert((opener.id, popup_id), number));
+    let view = View {
+        width: place.width.unwrap_or(800),
+        height: place.height.unwrap_or(600),
+        scale: opener.view.get().scale,
+    };
+    let page = Rc::new(Page::new(number, view));
+    PAGES.with_borrow_mut(|pages| pages.insert(number, page.clone()));
+    page
+}
+
+/// Chromium could not open it after all.
+pub fn popup_failed(opener: PageId, popup_id: c_int) {
+    let page = POPUPS.with_borrow_mut(|popups| popups.remove(&(opener, popup_id)));
+    if let Some(page) = page {
+        closed(page);
     }
 }
 

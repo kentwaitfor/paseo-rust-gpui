@@ -1,20 +1,24 @@
 //! One page: what the app asks of it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::*;
 use paseo_browser_link::{
-    Ask, Button, Held, Memory, PageAsk, PageId, PageTell, PixelArea, Point, View,
+    Ask, Button, Copied, Edit, Held, Key, Memory, PageAsk, PageId, PageTell, PixelArea, Point,
+    Tell, View,
 };
 use serde_json::json;
 
 use crate::events::Events;
 use crate::input;
+use crate::keys;
 use crate::pictures::{Layer, Pictures};
 use crate::post;
-use crate::tell::tell_of;
+use crate::questions::Questions;
+use crate::tell::{png, tell, tell_of};
 
 pub struct Page {
     pub id: PageId,
@@ -22,6 +26,9 @@ pub struct Page {
     pictures: RefCell<Option<Pictures>>,
     /// The list of a choice, which Chromium draws apart from the page.
     pub list: RefCell<Option<Layer>>,
+    pub questions: Questions,
+    /// Keys that went down and that Chromium may still give back.
+    keys: RefCell<VecDeque<(Key, Held)>>,
     state: RefCell<State>,
 }
 
@@ -36,6 +43,15 @@ enum State {
     Closed,
 }
 
+pub fn settings_of_pages() -> BrowserSettings {
+    BrowserSettings {
+        windowless_frame_rate: 60,
+        // A page without a background lets the app shine through, as in Paseo.
+        background_color: 0,
+        ..Default::default()
+    }
+}
+
 impl Page {
     pub fn new(id: PageId, view: View) -> Self {
         Self {
@@ -43,6 +59,8 @@ impl Page {
             view: Cell::new(view),
             pictures: RefCell::default(),
             list: RefCell::default(),
+            questions: Questions::default(),
+            keys: RefCell::default(),
             state: RefCell::new(State::Opening(Vec::new())),
         }
     }
@@ -52,18 +70,12 @@ impl Page {
             windowless_rendering_enabled: 1,
             ..Default::default()
         };
-        let settings = BrowserSettings {
-            windowless_frame_rate: 60,
-            // A page without a background lets the app shine through, as in Paseo.
-            background_color: 0,
-            ..Default::default()
-        };
         let mut client = Events::new(self.clone());
         browser_host_create_browser(
             Some(&window),
             Some(&mut client),
             Some(&address.into()),
-            Some(&settings),
+            Some(&settings_of_pages()),
             None,
             None,
         ) == 1
@@ -89,7 +101,17 @@ impl Page {
     }
 
     pub fn closed(&self) {
+        self.questions.close();
         self.state.replace(State::Closed);
+    }
+
+    /// The key with this number that went down, and what was held then. Those before it were used.
+    pub fn pressed(&self, number: c_int) -> Option<(Key, Held)> {
+        let mut keys = self.keys.borrow_mut();
+        let at = keys
+            .iter()
+            .position(|(key, _)| keys::code(&key.name) == number)?;
+        keys.drain(..=at).next_back()
     }
 
     pub fn tell(&self, what: PageTell) {
@@ -180,7 +202,17 @@ impl Page {
                 text,
                 repeated,
                 held,
-            } => input::key_down(host, &key, text, repeated, held),
+            } => {
+                {
+                    let mut keys = self.keys.borrow_mut();
+                    keys.push_back((key.clone(), held));
+                    // Nobody types that fast.
+                    if keys.len() > 32 {
+                        keys.pop_front();
+                    }
+                }
+                input::key_down(host, &key, text, repeated, held);
+            }
             PageAsk::KeyUp { key, held } => {
                 host.send_key_event(Some(&input::key_event(KeyEventType::KEYUP, &key, held)))
             }
@@ -220,6 +252,31 @@ impl Page {
                     });
                 }
             }
+            PageAsk::Edit { edit } => {
+                if let Some(frame) = browser.focused_frame() {
+                    match edit {
+                        Edit::Cut => frame.cut(),
+                        Edit::Copy => frame.copy(),
+                        Edit::Paste => frame.paste(),
+                        Edit::SelectAll => frame.select_all(),
+                    }
+                }
+            }
+            PageAsk::CopyImage { address } => {
+                host.download_image(
+                    Some(&address.as_str().into()),
+                    0,
+                    0,
+                    0,
+                    Some(&mut ImageReady::new()),
+                );
+            }
+            PageAsk::Download { address } => host.start_download(Some(&address.as_str().into())),
+            PageAsk::ReplaceWord { word } => host.replace_misspelling(Some(&word.as_str().into())),
+            PageAsk::LearnWord { word } => host.add_word_to_dictionary(Some(&word.as_str().into())),
+            PageAsk::Answer { question, yes } => self.questions.answer(question, yes),
+            PageAsk::Files { question, files } => self.questions.give(question, &files),
+            PageAsk::LeaveFullscreen => host.exit_fullscreen(0),
             PageAsk::Close => host.close_browser(1),
         }
     }
@@ -266,6 +323,21 @@ impl Page {
             y: pixels(area.y),
             width: pixels(area.width),
             height: pixels(area.height),
+        }
+    }
+}
+
+// Copies a picture as soon as it is there.
+wrap_download_image_callback! {
+    struct ImageReady {}
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _address: Option<&CefString>, _status: c_int, image: Option<&mut Image>) {
+            let Some(png) = image.and_then(|image| png(image)) else { return };
+            let copied = Copied { text: None, png: Some(png) };
+            #[cfg(target_os = "linux")]
+            crate::clipboard::put(copied.clone());
+            tell(&Tell::Copied { copied });
         }
     }
 }

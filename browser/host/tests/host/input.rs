@@ -168,7 +168,7 @@ fn a_list_is_part_of_the_picture() {
 }
 
 #[test]
-fn menus_and_choosers_for_files_stay_closed() {
+fn a_page_goes_on_while_a_menu_or_files_are_chosen() {
     let mut program = start();
     click(&mut program, Button::Right, 300., 200.);
     click(&mut program, Button::Left, 20., 170.);

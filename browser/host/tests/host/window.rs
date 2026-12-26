@@ -1,0 +1,331 @@
+//! What a page asks of the window that it is in.
+
+use std::fs;
+
+use paseo_browser_link::{
+    Button, Edit, FileWish, Held, Menu, Message, PageAsk, PageId, PageTell, Place, Point,
+    QuestionId, Tell, Writing,
+};
+
+use crate::input::{click, press};
+use crate::program::{Program, folder, serve};
+
+const PAGE: &str = "<!doctype html><title>Window</title>
+<style>body { margin: 0; background: green } * { position: absolute; left: 0; width: 200px; height: 40px }
+html, body { position: static; width: auto; height: auto }</style>
+<input style='top:0' value='some text'>
+<a style='top:50px' href='https://example.invalid/there'>A link</a>
+<img style='top:100px' src='data:image/svg+xml,<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"3\" height=\"2\"/>'>
+<input style='top:150px' type=file multiple>
+<button style='top:200px' onclick='document.documentElement.requestFullscreen()'>Large</button>
+<button style='top:250px' id=any>Any</button>
+<div style='top:300px' id=told></div>
+<script>
+  let keys = [];
+  addEventListener('keydown', (event) => { if (event.key === 'j') event.preventDefault() });
+</script>";
+
+const ONE: PageId = PageId(1);
+const GREEN: [u8; 3] = [0, 128, 0];
+const CONTROL: Held = Held {
+    shift: false,
+    control: true,
+    alt: false,
+    platform: false,
+    button: None,
+};
+
+fn start() -> Program {
+    let mut program = Program::start(&[]);
+    program.open_fully(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
+    program.of(ONE, PageAsk::Focus { focused: true });
+    program.see(ONE, "the page", |picture| picture.at(300, 200) == GREEN);
+    program
+}
+
+/// A click on a button that runs this.
+fn click_for(program: &mut Program, script: &str) {
+    program
+        .run(ONE, &format!("any.onclick = () => {{ {script} }}; 0"))
+        .unwrap();
+    click(program, Button::Left, 20., 270.);
+}
+
+fn menu(program: &mut Program, y: f32) -> Menu {
+    click(program, Button::Right, 20., y);
+    let (at, menu) = program.wait_of(ONE, "a menu", |tell| match tell {
+        PageTell::Menu { at, menu } => Some((*at, menu.clone())),
+        _ => None,
+    });
+    assert_eq!(at, Point { x: 20., y });
+    menu
+}
+
+fn says(program: &mut Program) -> (QuestionId, Message) {
+    program.wait_of(ONE, "a message", |tell| match tell {
+        PageTell::Says { question, message } => Some((*question, message.clone())),
+        _ => None,
+    })
+}
+
+fn wants_files(program: &mut Program) -> (QuestionId, FileWish) {
+    program.wait_of(ONE, "a wish for files", |tell| match tell {
+        PageTell::WantsFiles { question, wish } => Some((*question, wish.clone())),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_menu_says_what_it_is_for() {
+    let mut program = start();
+    let link = menu(&mut program, 60.);
+    assert_eq!(link.link.as_deref(), Some("https://example.invalid/there"));
+    assert_eq!((link.image, link.writing), (None, None));
+    let image = menu(&mut program, 120.).image.unwrap();
+    assert!(image.starts_with("data:image/svg+xml,"), "{image}");
+    assert_eq!(menu(&mut program, 350.), Menu::default());
+
+    program.of(
+        ONE,
+        PageAsk::Edit {
+            edit: Edit::SelectAll,
+        },
+    );
+    click(&mut program, Button::Left, 20., 20.);
+    press(&mut program, "a", None, CONTROL);
+    let writing = menu(&mut program, 20.);
+    assert!(writing.selected);
+    assert_eq!(
+        writing.writing,
+        Some(Writing {
+            can_cut: true,
+            can_copy: true
+        })
+    );
+    program.of(ONE, PageAsk::Edit { edit: Edit::Cut });
+    program.becomes(ONE, "document.querySelector('input').value", "");
+    program.of(ONE, PageAsk::Edit { edit: Edit::Paste });
+    program.becomes(ONE, "document.querySelector('input').value", "some text");
+}
+
+#[test]
+fn a_picture_can_be_copied() {
+    let mut program = start();
+    let address = menu(&mut program, 120.).image.unwrap();
+    program.of(ONE, PageAsk::CopyImage { address });
+    let png = program.wait("the picture", |tell| match tell {
+        Tell::Copied { copied } => copied.png.clone(),
+        _ => None,
+    });
+    assert!(png.starts_with("iVBORw0KGgo"), "{png}");
+}
+
+#[test]
+fn messages_wait_for_an_answer() {
+    let mut program = start();
+    click_for(&mut program, "alert('Hello'); told.textContent = 'read'");
+    let (question, message) = says(&mut program);
+    let hello = Message {
+        text: "Hello".into(),
+        asks: false,
+    };
+    assert_eq!(message, hello);
+    program.of(
+        ONE,
+        PageAsk::Answer {
+            question,
+            yes: true,
+        },
+    );
+    program.becomes(ONE, "told.textContent", "read");
+    for yes in [true, false] {
+        click_for(&mut program, "told.textContent = confirm('Sure?')");
+        let (question, message) = says(&mut program);
+        assert!(message.asks);
+        program.of(ONE, PageAsk::Answer { question, yes });
+        program.becomes(ONE, "told.textContent", yes.to_string());
+    }
+    // Paseo has none of these, so a page hears "nothing" at once.
+    click_for(&mut program, "told.textContent = String(prompt('Name?'))");
+    program.becomes(ONE, "told.textContent", "null");
+}
+
+#[test]
+fn a_page_can_close_while_it_waits() {
+    let mut program = start();
+    click_for(&mut program, "alert('Hello')");
+    says(&mut program);
+    program.of(ONE, PageAsk::Close);
+    program.wait_of(ONE, "the end", |tell| {
+        (*tell == PageTell::Closed).then_some(())
+    });
+    program.ask(&paseo_browser_link::Ask::Quit);
+    let programs = program.programs();
+    assert!(program.is_gone(&programs).success());
+}
+
+#[test]
+fn a_page_that_wants_to_stay_does_so() {
+    let mut program = start();
+    click_for(
+        &mut program,
+        "addEventListener('beforeunload', (event) => event.preventDefault()); told.textContent = 'here'",
+    );
+    program.becomes(ONE, "told.textContent", "here");
+    program.of(ONE, PageAsk::Reload { anew: false });
+    program.wait_of(ONE, "the wish to leave", |tell| {
+        matches!(tell, PageTell::Leaves { .. }).then_some(())
+    });
+    assert_eq!(program.run(ONE, "told.textContent"), Ok("here".into()));
+}
+
+#[test]
+fn a_page_gets_the_files_that_were_chosen() {
+    let mut program = start();
+    let folder = folder();
+    let files = ["one.txt", "two.txt"].map(|name| folder.join(name));
+    for file in &files {
+        fs::write(file, "Hello").unwrap();
+    }
+    let names = "[...document.querySelector('[type=file]').files].map((file) => file.name).join()";
+    click(&mut program, Button::Left, 20., 170.);
+    let (question, wish) = wants_files(&mut program);
+    assert_eq!(wish, FileWish::Several);
+    program.of(
+        ONE,
+        PageAsk::Files {
+            question,
+            files: files.to_vec(),
+        },
+    );
+    program.becomes(ONE, names, "one.txt,two.txt");
+    click(&mut program, Button::Left, 20., 170.);
+    let (question, _) = wants_files(&mut program);
+    program.of(
+        ONE,
+        PageAsk::Files {
+            question,
+            files: Vec::new(),
+        },
+    );
+    // It can be asked again after a no.
+    click(&mut program, Button::Left, 20., 170.);
+    wants_files(&mut program);
+}
+
+#[test]
+fn a_download_goes_where_the_person_wants() {
+    let mut program = start();
+    let to = folder().join("saved.txt");
+    let save = "const link = document.createElement('a'); link.download = 'notes.txt';
+        link.href = 'data:text/plain,Hello'; link.click()";
+    click_for(&mut program, save);
+    let (question, wish) = wants_files(&mut program);
+    let name = "notes.txt".to_owned();
+    assert_eq!(wish, FileWish::Save { name });
+    program.of(
+        ONE,
+        PageAsk::Files {
+            question,
+            files: Vec::new(),
+        },
+    );
+    let address = format!("http://127.0.0.1:{}/page.html", serve("Hello"));
+    program.of(ONE, PageAsk::Download { address });
+    let (question, wish) = wants_files(&mut program);
+    let name = "page.html".to_owned();
+    assert_eq!(wish, FileWish::Save { name });
+    program.of(
+        ONE,
+        PageAsk::Files {
+            question,
+            files: vec![to.clone()],
+        },
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while fs::read_to_string(&to).ok().as_deref() != Some("Hello") {
+        assert!(std::time::Instant::now() < end, "nothing was saved");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(program.run(ONE, "document.title"), Ok("Window".into()));
+}
+
+#[test]
+fn a_window_of_a_page_stays_connected_with_it() {
+    let mut program = start();
+    click_for(
+        &mut program,
+        "popup = open('about:blank', 'sign-in', 'width=300,height=200,left=5'); popup.document.title = 'Popup'",
+    );
+    let (popup, place) = program.wait_of(ONE, "a window", |tell| match tell {
+        PageTell::Popup { page, place } => Some((*page, *place)),
+        _ => None,
+    });
+    assert_eq!(
+        place,
+        Place {
+            x: Some(5),
+            y: None,
+            width: Some(300),
+            height: Some(200)
+        }
+    );
+    program.becomes(popup, "document.title", "Popup");
+    program.becomes(popup, "innerWidth", 300);
+    program
+        .run(popup, "opener.told.textContent = 'signed in'; 0")
+        .unwrap();
+    program.becomes(ONE, "told.textContent", "signed in");
+    program.run(ONE, "popup.close(); 0").unwrap();
+    program.wait_of(popup, "the end of the window", |tell| {
+        (*tell == PageTell::Closed).then_some(())
+    });
+    program.becomes(ONE, "popup.closed", true);
+
+    // Without a name or a size it is a tab.
+    click_for(&mut program, "open('http://localhost/tab', '_blank')");
+    let address = program.wait_of(ONE, "a tab", |tell| match tell {
+        PageTell::WantsPage { address } => Some(address.clone()),
+        _ => None,
+    });
+    assert_eq!(address, "http://localhost/tab");
+}
+
+#[test]
+fn a_page_can_take_the_whole_screen_but_nothing_that_needs_a_yes() {
+    let mut program = start();
+    click(&mut program, Button::Left, 20., 220.);
+    let is = |on| move |tell: &PageTell| (*tell == PageTell::Fullscreen { on }).then_some(());
+    program.wait_of(ONE, "the whole screen", is(true));
+    program.becomes(ONE, "document.fullscreenElement !== null", true);
+    program.of(ONE, PageAsk::LeaveFullscreen);
+    program.wait_of(ONE, "the end of that", is(false));
+    program.becomes(ONE, "document.fullscreenElement", serde_json::Value::Null);
+
+    let asked = "Notification.requestPermission()";
+    assert_eq!(program.run(ONE, asked), Ok("denied".into()));
+    let place = "new Promise((done) => navigator.geolocation.getCurrentPosition(() => done(0), (error) => done(error.code)))";
+    assert_eq!(program.run(ONE, place), Ok(1.into()));
+    let microphone = "navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'given', (error) => error.name)";
+    let answer = program.run(ONE, microphone).unwrap();
+    assert!(
+        answer == "NotAllowedError" || answer == "NotFoundError",
+        "{answer}"
+    );
+}
+
+#[test]
+fn keys_that_a_page_does_not_use_come_back() {
+    let mut program = start();
+    click(&mut program, Button::Left, 20., 20.);
+    // The page takes the first one, and the text the second.
+    press(&mut program, "j", None, CONTROL);
+    press(&mut program, "a", None, CONTROL);
+    press(&mut program, "k", None, CONTROL);
+    let unused = |tell: &PageTell| match tell {
+        PageTell::KeyUnused { key, held, writes } => Some((key.name.clone(), *held, *writes)),
+        _ => None,
+    };
+    let key = program.wait_of(ONE, "an unused key", unused);
+    assert_eq!(key, ("k".into(), CONTROL, true));
+}

@@ -10,3 +10,4 @@ mod life;
 mod pages;
 mod program;
 mod safety;
+mod window;

@@ -164,7 +164,7 @@ fn a_crash_ends_one_page_and_not_the_others() {
 }
 
 #[test]
-fn a_page_does_not_open_windows() {
+fn a_page_that_wants_a_tab_says_so() {
     let mut program = Program::start(&[]);
     let at = format!("http://127.0.0.1:{}/", serve(PAGE));
     program.open_fully(ONE, &at);
@@ -175,9 +175,6 @@ fn a_page_does_not_open_windows() {
         _ => None,
     });
     assert_eq!(wanted, format!("{at}new"));
-    // These would wait for somebody in a window.
-    let asked = program.run(ONE, "alert('Hello'); [confirm('Sure?'), prompt('Name?')]");
-    assert_eq!(asked, Ok(serde_json::json!([false, null])));
 }
 
 #[test]
