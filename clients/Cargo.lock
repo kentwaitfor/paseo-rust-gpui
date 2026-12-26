@@ -4668,6 +4668,8 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-protocol",
  "paseo-screen",
+ "regex",
+ "serde",
  "serde_json",
  "url",
 ]

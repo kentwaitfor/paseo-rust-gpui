@@ -31,6 +31,7 @@ mod removing;
 mod renaming;
 mod reordering;
 mod retry;
+mod scripts;
 mod selecting;
 mod shown;
 mod state;
@@ -74,6 +75,7 @@ pub use removing::{
 pub use renaming::{Renaming, Written};
 pub use reordering::{Reordered, Sequence};
 pub use retry::Retry;
+pub use scripts::{Link, Restarts, Script, Stage, Tone};
 pub use selecting::Selection;
 pub use shown::{ChecksDisplay, Detail, RowItem, RowItems, Show, Shown, TitleSource, Trailing};
 pub use state::State;

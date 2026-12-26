@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hitbox,
-    HitboxBehavior, Image, KeyDownEvent, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollEvent, Subscription, Task, TextRun, UTF16Selection, Window,
-    canvas, div, fill, point, px, size,
+    App, BorderStyle, Bounds, ClipboardEntry, ClipboardItem, ContentMask, Context, CursorStyle,
+    DispatchPhase, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, Hitbox, HitboxBehavior, Image, KeyDownEvent, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Subscription, Task, TextRun,
+    UTF16Selection, Window, canvas, div, fill, outline, point, px, size,
 };
 use paseo_terminal::colors::Palette;
 use paseo_terminal::drawing::{self, CellSize, Frame, Ink};
@@ -17,8 +17,9 @@ use paseo_terminal::engine::Engine;
 use paseo_terminal::keyboard::{Held, Key, Modifiers, Press};
 use paseo_terminal::mouse::{Button, Tracking};
 use paseo_terminal::scrolling::Slider;
+use paseo_terminal::search::Way;
 use paseo_terminal::size::{Resize, Settling, Size};
-use paseo_terminal::terminal::{Mouse, Terminal, Wish};
+use paseo_terminal::terminal::{Goal, Mouse, Terminal, Wish};
 
 use web_time::Instant;
 
@@ -41,6 +42,15 @@ pub enum TerminalEvent {
     Pressed,
     /// The person clicked on a link to this web page.
     Open(String),
+    /// These look like paths. [`TerminalView::know_paths`] wants to hear which of them lead
+    /// somewhere.
+    LookUp(Vec<String>),
+    /// The person clicked on one of them.
+    OpenPath {
+        path: String,
+        /// Beside this terminal, and not in its place.
+        beside: bool,
+    },
     /// The person wants to search.
     Find,
     /// The person wants a menu, at this place of the window.
@@ -61,6 +71,8 @@ pub struct TerminalView<E> {
     held: Held,
     /// Text that an input method is still working on.
     marked: Option<String>,
+    /// What an input method finds before it.
+    before: &'static str,
     /// The cells, and where the first one is in the window. `None` before it was drawn once.
     grid: Option<(CellSize, Point<Pixels>)>,
     /// The width of the whole terminal, in points.
@@ -112,6 +124,7 @@ impl<E: Engine + 'static> TerminalView<E> {
             focus,
             held: Held::default(),
             marked: None,
+            before: "",
             grid: None,
             width: 0.,
             mouse: None,
@@ -124,6 +137,13 @@ impl<E: Engine + 'static> TerminalView<E> {
             wake: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// iOS shows its keyboard only for something that has a text, and its Delete does nothing where
+    /// the text begins. So it always finds a space before the cursor.
+    pub fn with_text_for_phones(mut self) -> Self {
+        self.before = " ";
+        self
     }
 
     pub fn terminal(&self) -> &Terminal<E> {
@@ -187,6 +207,19 @@ impl<E: Engine + 'static> TerminalView<E> {
         self.held = held;
     }
 
+    /// A button over the keyboard of a phone. The view stays where it is.
+    pub fn press_button(&mut self, key: Key, cx: &mut Context<Self>) {
+        let held = self.use_held(cx);
+        cx.emit(TerminalEvent::Input(self.terminal.press_button(key, held)));
+    }
+
+    fn use_held(&mut self, cx: &mut Context<Self>) -> Held {
+        if self.held != Held::default() {
+            cx.emit(TerminalEvent::HeldUsed);
+        }
+        std::mem::take(&mut self.held)
+    }
+
     /// For the menu, and for text that did not come from the clipboard.
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if !text.is_empty() {
@@ -203,6 +236,26 @@ impl<E: Engine + 'static> TerminalView<E> {
 
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
         self.terminal.select_all();
+        self.changed(cx);
+    }
+
+    /// Selects the next match. An empty text ends the search.
+    pub fn search(&mut self, text: &str, way: Way, cx: &mut Context<Self>) {
+        let now = self.now(cx);
+        self.terminal.search(text, way, now);
+        self.changed(cx);
+    }
+
+    /// What was found last stays selected.
+    pub fn stop_search(&mut self, cx: &mut Context<Self>) {
+        self.terminal.stop_search();
+        self.changed(cx);
+    }
+
+    /// How large the bar for searching is, which lies over a corner at the right.
+    pub fn set_bar(&mut self, size: gpui::Size<Pixels>, cx: &mut Context<Self>) {
+        let left = self.width - f64::from(size.width);
+        self.terminal.set_bar(size.height.into(), left);
         self.changed(cx);
     }
 
@@ -236,6 +289,17 @@ impl<E: Engine + 'static> TerminalView<E> {
         }
     }
 
+    /// The answer to [`TerminalEvent::LookUp`].
+    pub fn know_paths(
+        &mut self,
+        asked: &[String],
+        leads: impl Fn(&str) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.terminal.know_paths(asked, leads);
+        self.changed(cx);
+    }
+
     // Time
 
     fn now(&self, cx: &App) -> Duration {
@@ -245,6 +309,10 @@ impl<E: Engine + 'static> TerminalView<E> {
     /// To be called after everything that can change the picture.
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.terminal.check_link();
+        if let Some(paths) = self.terminal.new_paths() {
+            cx.emit(TerminalEvent::LookUp(paths));
+        }
+        self.terminal.check_bar();
         self.set_alarm(cx);
         cx.notify();
     }
@@ -294,9 +362,11 @@ impl<E: Engine + 'static> TerminalView<E> {
         self.changed(cx);
     }
 
+    /// Whatever it is, it uses up the held modifiers.
     fn send(&mut self, text: String, cx: &mut Context<Self>) {
         if !text.is_empty() {
-            cx.emit(TerminalEvent::Input(text));
+            let held = self.use_held(cx);
+            cx.emit(TerminalEvent::Input(self.terminal.with_held(text, held)));
         }
         self.changed(cx);
     }
@@ -330,8 +400,7 @@ impl<E: Engine + 'static> TerminalView<E> {
         match wish {
             Wish::Send(keys) => self.send(keys, cx),
             Wish::SendHeld(keys) => {
-                self.held = Held::default();
-                cx.emit(TerminalEvent::HeldUsed);
+                self.use_held(cx);
                 self.send(keys, cx);
             }
             Wish::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
@@ -438,11 +507,15 @@ impl<E: Engine + 'static> TerminalView<E> {
             self.send(keys, cx);
         }
         // The right button is for the menu.
-        if let Some(page) = self.terminal.release_link(mouse)
+        if let Some(goal) = self.terminal.release_link(mouse)
             && over
             && button != Button::Right
         {
-            cx.emit(TerminalEvent::Open(page));
+            let beside = event.modifiers.control || event.modifiers.platform;
+            cx.emit(match goal {
+                Goal::Page(page) => TerminalEvent::Open(page),
+                Goal::Path(path) => TerminalEvent::OpenPath { path, beside },
+            });
         }
         if button == Button::Middle && std::mem::take(&mut self.pastes_primary) && over {
             self.paste_primary(cx);
@@ -483,8 +556,11 @@ impl<E: Engine + 'static> TerminalView<E> {
         if turn.up == 0. {
             return;
         }
-        let sent = self.terminal.turn_wheel(turn, mouse, now);
-        self.send(sent.unwrap_or_default(), cx);
+        // The held modifiers wait for something else.
+        if let Some(sent) = self.terminal.turn_wheel(turn, mouse, now) {
+            cx.emit(TerminalEvent::Input(sent));
+        }
+        self.changed(cx);
     }
 
     // The picture
@@ -580,8 +656,51 @@ impl<E: Engine + 'static> TerminalView<E> {
             shapes: &self.shapes,
         };
         painter.paint(frame, window, cx);
+        self.paint_marks(&cell, origin, bounds.right(), window);
         self.paint_slider(bounds, origin, now, window);
         self.paint_marked(&cell, origin, window, cx);
+    }
+
+    /// What the search found, and at the right where it is in all of the text.
+    fn paint_marks(
+        &self,
+        cell: &CellSize,
+        origin: Point<Pixels>,
+        right: Pixels,
+        window: &mut Window,
+    ) {
+        const LINE: Pixels = px(1.);
+        let ink = |chosen| {
+            let [yellow, blue] = [3, 4].map(|number| self.palette.numbered(number));
+            color(Ink {
+                color: if chosen { blue } else { yellow },
+                alpha: 1.,
+            })
+        };
+        let (width, height) = cell.in_points();
+        for mark in self.terminal.marks() {
+            let columns = mark.columns;
+            let left = px(columns.start as f32 * width);
+            let place = Bounds {
+                origin: origin + point(left, px(mark.row as f32 * height)),
+                size: size(px((columns.len() as f32 * width).round()), px(height)),
+            };
+            // The line is around it.
+            let around = place.dilate(LINE);
+            window.paint_quad(outline(around, ink(mark.chosen), BorderStyle::Solid));
+        }
+        // In the middle third of the scrollbar, whose first pixel is a border.
+        let pixels = (Slider::WIDTH as f32 * cell.scale).round() - 1.;
+        let (before, middle) = ((pixels / 3.).floor(), (pixels / 3.).ceil());
+        let left = right - px(Slider::WIDTH as f32) + px((1. + before) / cell.scale);
+        let rows = cell.height * self.terminal.engine().size().rows();
+        for zone in self.terminal.zones(rows, cell.scale) {
+            let area = Bounds {
+                origin: point(left, origin.y + px(zone.top as f32 / cell.scale)),
+                size: size(px(middle), px(zone.height as f32)).map(|side| side / cell.scale),
+            };
+            window.paint_quad(fill(area, ink(zone.chosen)));
+        }
     }
 
     fn paint_slider(
@@ -743,12 +862,26 @@ impl<E: Engine + 'static> Render for TerminalView<E> {
 impl<E: Engine + 'static> EntityInputHandler for TerminalView<E> {
     fn text_for_range(
         &mut self,
-        _: Range<usize>,
+        range: Range<usize>,
         _: &mut Option<Range<usize>>,
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        None
+        if self.before.is_empty() {
+            return None;
+        }
+        let marked = self.marked.as_deref().unwrap_or_default();
+        let text: Vec<_> = self
+            .before
+            .encode_utf16()
+            .chain(marked.encode_utf16())
+            .collect();
+        String::from_utf16(text.get(range)?).ok()
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        let marked = self.marked.as_deref().unwrap_or_default();
+        (!self.before.is_empty()).then(|| self.before.len() + marked.encode_utf16().count())
     }
 
     fn selected_text_range(
@@ -757,15 +890,17 @@ impl<E: Engine + 'static> EntityInputHandler for TerminalView<E> {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
+        let marked = self.marked.as_deref().filter(|_| !self.before.is_empty());
+        let end = self.before.len() + marked.map_or(0, |marked| marked.encode_utf16().count());
         Some(UTF16Selection {
-            range: 0..0,
+            range: end..end,
             reversed: false,
         })
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         let marked = self.marked.as_ref()?;
-        Some(0..marked.encode_utf16().count())
+        Some(self.before.len()..self.before.len() + marked.encode_utf16().count())
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -780,13 +915,21 @@ impl<E: Engine + 'static> EntityInputHandler for TerminalView<E> {
 
     fn replace_text_in_range(
         &mut self,
-        _: Option<Range<usize>>,
+        range: Option<Range<usize>>,
         text: &str,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.marked = None;
-        self.type_text(text, cx);
+        let was_marked = self.marked.take().is_some();
+        let key = match text {
+            "" if !self.before.is_empty() && !was_marked && range.is_some() => Some(Key::Backspace),
+            "\n" if !self.before.is_empty() => Some(Key::Enter),
+            _ => None,
+        };
+        match key {
+            Some(key) => self.press_button(key, cx),
+            None => self.type_text(text, cx),
+        }
     }
 
     fn replace_and_mark_text_in_range(

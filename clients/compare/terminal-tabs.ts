@@ -29,6 +29,10 @@ let display = "";
 const APP = path.join(import.meta.dirname, "../target/debug/paseo-app");
 /** The keys that X calls something else. */
 const KEYS: Record<string, string> = { Backspace: "BackSpace", Enter: "Return" };
+/** The space behind the last button in the header. */
+const HEADER_END = 12;
+/** The height of a row for a tunnel in the menu of the scripts. */
+const TUNNEL = 19;
 const COLORS = "for i in 0 1 2 3 4 5 6 7; do printf \"\\033[3${i}mcolor $i \\033[9${i}mbright\\033[0m \"; done; echo";
 
 const env = { PASEO_WEB_UI_ENABLED: "1", PATH: withoutProviders("/usr/bin:/bin") };
@@ -36,6 +40,13 @@ const world = await World.create(originalDaemon(), "terminal-tabs", env);
 const undo: (() => unknown)[] = [() => world.dispose()];
 try {
   const client = await world.connect();
+  const scripts = {
+    web: { type: "service", command: "exec python3 -m http.server --bind 127.0.0.1 $PASEO_PORT" },
+    broken: { type: "service", command: "exec sleep 1000" },
+    fails: { command: "exit 3" },
+    "a script whose name has no room in the menu": { command: "true" },
+  };
+  await writeFile(path.join(world.repo, "paseo.json"), JSON.stringify({ scripts }));
   const { workspace } = await client.openProject(world.repo);
   if (!workspace) throw new Error("The test project did not open");
   const terminal = async (name: string, script: string): Promise<string> => {
@@ -83,14 +94,20 @@ try {
   x("xdotool", "windowsize", window, String(WIDTH * SCALE), String(HEIGHT * SCALE), "windowmove", window, "0", "0");
   x("xdotool", "windowfocus", window);
   /** Moves both mice to an element of the original, and presses a button there if one is given. */
-  const point = async (testId: string, button?: "left" | "right"): Promise<void> => {
-    const { x: left, y: top, width, height } = await page.getByTestId(testId).first().boundingBox();
+  const point = async (testId: string, button?: "left" | "right", [right, down] = [0, 0]): Promise<void> => {
+    const { x: left, y: top, width, height } = await page.getByTestId(testId).filter({ visible: true }).first().boundingBox();
     const place: [number, number] = [left + width / 2, top + height / 2];
     const press = button ? ["click", button === "left" ? "1" : "3"] : [];
     const move = () => (button ? page.mouse.click(...place, { button }) : page.mouse.move(...place));
-    await both(move, "mousemove", ...place.map((side) => String(Math.round(side * SCALE))), ...press);
+    await both(move, "mousemove", ...[place[0] + right, place[1] + down].map((side) => String(Math.round(side * SCALE))), ...press);
   };
   await look("first");
+  await point("workspace-header-menu-trigger");
+  await look("header");
+  await point("workspace-header-menu-trigger", "left");
+  await look("header-menu");
+  await point("workspace-header-copy-branch-name", "left");
+  await look("header-copied");
   // The tabs are in the order of their ids, so either may be to see first.
   const chip = page.getByTestId(`workspace-tab-terminal_${ids[1]}`);
   const box = await chip.boundingBox();
@@ -140,11 +157,97 @@ try {
   await look("rename-typed");
   await type("Enter");
   await look("renamed");
+  const long = await terminal("Search", "for i in $(seq 200); do echo \"line $i of a long text\"; done; printf '%100s needle\\n' x; exec sleep 1000");
+  await page.getByTestId(`workspace-tab-terminal_${long}`).waitFor();
+  await point(`workspace-tab-terminal_${long}`, "left");
+  await delay(1_000);
+  await both(() => page.keyboard.press("Control+f"), "key", "ctrl+f");
+  await look("search");
+  await both(() => page.keyboard.type("line 19"), "type", "line 19");
+  await look("search-found");
+  await type("Enter");
+  await look("search-next");
+  await both(() => page.keyboard.press("Control+a"), "key", "ctrl+a");
+  await both(() => page.keyboard.type("nothing"), "type", "nothing");
+  await look("search-nothing");
+  await both(() => page.keyboard.press("Control+a"), "key", "ctrl+a");
+  await both(() => page.keyboard.type("9"), "type", "9");
+  await look("search-many");
+  await type("Escape");
+  await look("search-closed");
+  await client.killTerminal(long);
+  // It shows what it gets. A narrow window has more keys below a terminal.
+  const keys = await terminal("Keys", "stty raw -echo; exec cat -v");
+  await page.getByTestId(`workspace-tab-terminal_${keys}`).waitFor();
+  await point(`workspace-tab-terminal_${keys}`, "left");
+  await delay(1_000);
+  for (const width of [390, 310]) {
+    x("xdotool", "windowsize", window, String(width * SCALE), String(700 * SCALE));
+    await page.setViewportSize({ width, height: 700 });
+    await delay(1_000);
+    await look(`keys-${width}`);
+    for (const key of ["esc", "ctrl", "left", "alt", "shift", "up", "enter", "ctrl"]) await point(`terminal-key-${key}`, "left");
+    await both(() => page.keyboard.type("cd"), "type", "cd");
+    await point("terminal-key-alt", "left");
+    await point("terminal-keyboard-toggle", "left");
+    await look(`keys-${width}-pressed`);
+    await type("Tab");
+    await look(`keys-${width}-tab`);
+    await point("terminal-keyboard-toggle", "left");
+    await point("terminal-key-alt", "left");
+  }
+  await client.killTerminal(keys);
   x("xdotool", "windowsize", window, String(1000 * SCALE), String(600 * SCALE));
   await page.setViewportSize({ width: 1000, height: 600 });
   await look("smaller");
+  await client.patchDaemonConfig({
+    terminalProfiles: [
+      { id: "guessed", name: "Guessed by its command", command: "/usr/local/bin/cursor-agent" },
+      { id: "chosen", name: "Chosen", command: "sh", icon: "gemini" },
+      { id: "unknown", name: "Unknown icon", command: "sh", icon: "nobody" },
+      { id: "plain", name: "Without an icon", command: "/bin/sh", args: ["-c", "echo started {{{prompt}}}; exec sleep 1000"] },
+    ],
+  });
+  await delay(500);
+  await point("workspace-new-tab-button", "left");
+  await look("profiles");
+  // The menu of the original has more in it, so its items are in other places.
+  await page.getByTestId("workspace-new-tab-menu-terminal-profile:plain").click();
+  x("xdotool", "key", "Up", "Return");
+  await look("profile-started");
   await client.killTerminal(ids[1]);
   await look("closed");
+  // The original has more buttons at the end of its header, so ours is further to the right. It also has a row for a
+  // tunnel below each service that runs.
+  const button = await page.getByTestId("workspace-scripts-button").boundingBox();
+  const right = 1000 - HEADER_END - button.x - button.width;
+  const script = (name: string, press?: "left", tunnels = 0) =>
+    point(`workspace-scripts-${name}`, press, [right, -tunnels * TUNNEL]);
+  await script("button");
+  await look("scripts-button");
+  await script("button", "left");
+  await look("scripts-idle");
+  await script("start-web");
+  await look("scripts-tooltip");
+  for (const name of ["web", "broken", "fails"]) {
+    await client.startWorkspaceScript(workspace.id, name);
+  }
+  await page.getByTestId("workspace-scripts-start-fails").waitFor();
+  await delay(12_000);
+  await look("scripts-running");
+  await script("view-web", "left", 1);
+  await look("scripts-view");
+  // Both would do it.
+  await script("restart-broken");
+  x("xdotool", "click", "1");
+  await look("scripts-restarted");
+  await script("copy-web", "left", 1);
+  await look("scripts-copied");
+  await script("button", "left");
+  await delay(500);
+  await script("stop-web", "left", 1);
+  await look("scripts-stopped");
+  await type("Escape");
   await world.daemon.stop();
   await look("disconnected");
 } finally {

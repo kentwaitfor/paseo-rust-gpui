@@ -8,6 +8,7 @@ use std::time::Duration;
 use super::notes::UnreadNote;
 use super::turns::turn;
 
+use crate::adapters::starting::Start;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 
@@ -241,7 +242,7 @@ impl<'a> Call<'a> {
             command.env("GIT_INDEX_FILE", index);
         }
         command.envs(self.variables.iter().map(|(name, value)| (name, value)));
-        let mut child = command.spawn().map_err(|error| match error.kind() {
+        let mut child = command.start().map_err(|error| match error.kind() {
             ErrorKind::NotFound => Failure::NotStarted,
             _ => error.into(),
         })?;

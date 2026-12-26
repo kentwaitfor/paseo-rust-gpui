@@ -420,6 +420,7 @@ async fn read(daemon: &Daemon, folder: &str, reads: &Semaphore) -> Reading {
 mod tests {
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::adapters::starting::Start;
     use crate::connections::lists::tests::daemon;
     use crate::connections::outbox::Outbox;
     use crate::connections::provider_requests::Form;
@@ -472,7 +473,14 @@ mod tests {
             let person = ["-c", "user.name=T", "-c", "user.email=t@example.com"];
             let mut git = std::process::Command::new("git");
             let git = git.args(person).arg("-C").arg(folder);
-            assert!(git.args(command.split(' ')).status().unwrap().success());
+            assert!(
+                git.args(command.split(' '))
+                    .start()
+                    .unwrap()
+                    .wait()
+                    .unwrap()
+                    .success()
+            );
         };
         let mut ids = vec![];
         {

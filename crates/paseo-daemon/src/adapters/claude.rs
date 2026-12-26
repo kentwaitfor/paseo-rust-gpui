@@ -51,6 +51,7 @@ use super::installed::{self, Printed};
 use super::program::{self, Launch};
 use super::releases::Releases;
 use super::updater;
+use crate::adapters::starting::output_of;
 use crate::providers::{
     Changed, Checker, Event, Extent, Handle, Installation, Levels, Opened, Opening, Pages, Past,
     Provider, ProviderError, Report, Rewound, Search, Stop, THINKING_LATER, Updater, What,
@@ -267,7 +268,7 @@ impl Installed {
         let Some(program) = launch.find() else {
             return Ok(None);
         };
-        let printed = launch.command().arg("--version").output();
+        let printed = output_of(launch.command().arg("--version"));
         let printed = program::installed(NAME, printed.await)?;
         Ok(printed.map(|printed| Self {
             program,

@@ -11,44 +11,54 @@ use crate::size::Size;
 
 /// Shows output without answering what programs ask in it, because the daemon does.
 #[derive(Debug)]
-pub struct SharedEngine(Rio);
+pub struct SharedEngine {
+    screen: Rio,
+    most_history: usize,
+}
 
 impl SharedEngine {
     /// `history` is the most rows to keep above the screen.
     pub fn new(size: Size, history: usize) -> Self {
-        Self(Rio::new(shared_size(size), history))
+        Self {
+            screen: Rio::new(shared_size(size), history),
+            most_history: history,
+        }
     }
 }
 
 impl Engine for SharedEngine {
     fn write(&mut self, output: &[u8]) {
-        self.0.write(output);
+        self.screen.write(output);
     }
 
     /// One column becomes two, as in the original.
     fn resize(&mut self, size: Size) {
-        self.0.resize(shared_size(size));
+        self.screen.resize(shared_size(size));
     }
 
     fn size(&self) -> Size {
-        let size = self.0.size();
+        let size = self.screen.size();
         Size::new(size.rows().into(), size.columns().into()).expect("no size is zero")
     }
 
     fn history(&self) -> usize {
-        self.0.lines().history()
+        self.screen.lines().history()
+    }
+
+    fn is_full(&self) -> bool {
+        self.screen.is_alternate() || self.history() >= self.most_history
     }
 
     fn forgotten(&self) -> u64 {
-        self.0.lost_lines()
+        self.screen.lost_lines()
     }
 
     fn resets(&self) -> u64 {
-        self.0.resets()
+        self.screen.resets()
     }
 
     fn row(&self, row: usize) -> Option<Row> {
-        let lines = self.0.lines();
+        let lines = self.screen.lines();
         if row >= lines.count() {
             return None;
         }
@@ -74,11 +84,11 @@ impl Engine for SharedEngine {
     }
 
     fn link(&self, row: usize, column: usize) -> Option<String> {
-        self.0.lines().link(row, column).map(str::to_owned)
+        self.screen.lines().link(row, column).map(str::to_owned)
     }
 
     fn cursor(&self) -> Cursor {
-        let cursor = self.0.cursor();
+        let cursor = self.screen.cursor();
         Cursor {
             row: cursor.row,
             column: cursor.column,
@@ -92,7 +102,7 @@ impl Engine for SharedEngine {
     }
 
     fn modes(&self) -> Modes {
-        let modes = self.0.modes();
+        let modes = self.screen.modes();
         Modes {
             application_cursor: modes.application_cursor_keys,
             bracketed_paste: modes.bracketed_paste,
@@ -109,8 +119,8 @@ impl Engine for SharedEngine {
                 MouseEncoding::SgrPixels => Encoding::SgrPixels,
             },
             reports_focus: modes.focus_events,
-            hides_cursor: !self.0.cursor().visible,
-            full_screen: self.0.is_alternate(),
+            hides_cursor: !self.screen.cursor().visible,
+            full_screen: self.screen.is_alternate(),
             synchronized: modes.synchronized,
         }
     }
