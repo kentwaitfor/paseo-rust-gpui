@@ -25,6 +25,10 @@ html, body { position: static; width: auto; height: auto }</style>
   addEventListener('keydown', (event) => { if (event.key === 'j') event.preventDefault() });
 </script>";
 
+/// Whether the tools show the page's link, also deep in their own parts.
+const SEES_LINK: &str = "(() => { const look = (at) => at.textContent.includes('example.invalid')
+    || [...at.querySelectorAll('*')].some((one) => one.shadowRoot && look(one.shadowRoot)); return look(document.body) })()";
+
 const ONE: PageId = PageId(1);
 const GREEN: [u8; 3] = [0, 128, 0];
 const CONTROL: Held = Held {
@@ -273,6 +277,10 @@ fn a_window_of_a_page_stays_connected_with_it() {
     program.becomes(popup, "document.title", "Popup");
     program.becomes(popup, "innerWidth", 300);
     program
+        .run(popup, "document.body.style.background = 'green'; 0")
+        .unwrap();
+    program.see(popup, "the window", |picture| picture.at(5, 5) == GREEN);
+    program
         .run(popup, "opener.told.textContent = 'signed in'; 0")
         .unwrap();
     program.becomes(ONE, "told.textContent", "signed in");
@@ -323,9 +331,46 @@ fn keys_that_a_page_does_not_use_come_back() {
     press(&mut program, "a", None, CONTROL);
     press(&mut program, "k", None, CONTROL);
     let unused = |tell: &PageTell| match tell {
-        PageTell::KeyUnused { key, held, writes } => Some((key.name.clone(), *held, *writes)),
+        PageTell::KeyUnused {
+            key, held, writes, ..
+        } => Some((key.name.clone(), *held, *writes)),
         _ => None,
     };
     let key = program.wait_of(ONE, "an unused key", unused);
     assert_eq!(key, ("k".into(), CONTROL, true));
+}
+
+#[test]
+fn the_tools_for_developers_are_a_page_of_their_own() {
+    let mut program = start();
+    let open = |program: &mut Program| {
+        program.of(ONE, PageAsk::OpenTools);
+        program.wait_of(ONE, "the tools", |tell| match tell {
+            PageTell::Tools { page } => Some(*page),
+            _ => None,
+        })
+    };
+    let tools = open(&mut program);
+    program.wait_of(tools, "their title", |tell| match tell {
+        PageTell::Title { title } => title.contains("DevTools").then_some(()),
+        _ => None,
+    });
+    // They know the page: its link is in the tree of elements.
+    program.becomes(tools, SEES_LINK, true);
+    program.see(tools, "something in them", |picture| {
+        let first = picture.at(0, 0);
+        (0..picture.width).any(|x| picture.at(x, 10) != first)
+    });
+    assert_eq!(open(&mut program), tools);
+    program.of(tools, PageAsk::Close);
+    program.wait_of(tools, "their end", |tell| {
+        (*tell == PageTell::Closed).then_some(())
+    });
+    let again = open(&mut program);
+    assert_ne!(again, tools);
+    // They go with their page.
+    program.of(ONE, PageAsk::Close);
+    program.wait_of(again, "the end of all", |tell| {
+        (*tell == PageTell::Closed).then_some(())
+    });
 }

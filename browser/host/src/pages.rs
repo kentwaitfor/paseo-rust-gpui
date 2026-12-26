@@ -10,7 +10,7 @@ use paseo_browser_link::{Ask, PageAsk, PageId, PageTell, Place, View};
 
 #[cfg(target_os = "linux")]
 use crate::clipboard;
-use crate::page::Page;
+use crate::page::{Kind, Page};
 use crate::tell::tell_of;
 
 thread_local! {
@@ -32,7 +32,7 @@ pub fn perform(ask: Ask) {
                 eprintln!("Page {} is not opened.", page.0);
                 return;
             }
-            let opened = Rc::new(Page::new(page, view));
+            let opened = Rc::new(Page::new(page, view, Kind::Web));
             PAGES.with_borrow_mut(|pages| pages.insert(page, opened.clone()));
             if !opened.open(&address) {
                 closed(page);
@@ -70,17 +70,34 @@ const FIRST_POPUP: u32 = 1 << 31;
 
 /// Makes room for a window that a page opens.
 pub fn popup(opener: &Page, popup_id: c_int, place: Place) -> Rc<Page> {
+    let page = window(opener, place, Kind::Web);
+    POPUPS.with_borrow_mut(|popups| popups.insert((opener.id, popup_id), page.id));
+    page
+}
+
+/// Makes room for the tools for developers.
+pub fn tools(of: &Page) -> Rc<Page> {
+    window(of, Place::default(), Kind::Tools(of.id))
+}
+
+fn window(of: &Page, place: Place, kind: Kind) -> Rc<Page> {
     let number = PageId(FIRST_POPUP + LAST_POPUP.get());
     LAST_POPUP.set(LAST_POPUP.get() + 1);
-    POPUPS.with_borrow_mut(|popups| popups.insert((opener.id, popup_id), number));
     let view = View {
         width: place.width.unwrap_or(800),
         height: place.height.unwrap_or(600),
-        scale: opener.view.get().scale,
+        scale: of.view.get().scale,
     };
-    let page = Rc::new(Page::new(number, view));
+    let page = Rc::new(Page::new(number, view, kind));
     PAGES.with_borrow_mut(|pages| pages.insert(number, page.clone()));
     page
+}
+
+/// The tools for this page said something to it.
+pub fn hear_from_tools(page: PageId, message: &str) {
+    if let Some(page) = PAGES.with_borrow(|pages| pages.get(&page).cloned()) {
+        page.hear_from_tools(message);
+    }
 }
 
 /// Chromium could not open it after all.
@@ -93,8 +110,13 @@ pub fn popup_failed(opener: PageId, popup_id: c_int) {
 
 pub fn closed(page: PageId) {
     let gone = PAGES.with_borrow_mut(|pages| pages.remove(&page));
-    if gone.is_some() {
+    if let Some(gone) = gone {
         tell_of(page, PageTell::Closed);
+        if let Kind::Tools(of) = gone.kind
+            && let Some(of) = PAGES.with_borrow(|pages| pages.get(&of).cloned())
+        {
+            of.loses(page);
+        }
     }
     leave_if_empty();
 }

@@ -157,6 +157,8 @@ pub enum PageAsk {
         files: Vec<PathBuf>,
     },
     LeaveFullscreen,
+    /// Open the tools for developers, or show them again. [`PageTell::Tools`] is the answer.
+    OpenTools,
     /// Close it. [`PageTell::Closed`] is the last that comes from it.
     Close,
 }
@@ -169,6 +171,8 @@ pub struct QuestionId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Edit {
+    Undo,
+    Redo,
     Cut,
     Copy,
     Paste,
@@ -365,6 +369,10 @@ pub enum PageTell {
         page: PageId,
         place: Place,
     },
+    /// The tools for developers of this page are in a page of their own, which may be a new one.
+    Tools {
+        page: PageId,
+    },
     /// The page takes the whole screen, or gives it back.
     Fullscreen {
         on: bool,
@@ -373,6 +381,7 @@ pub enum PageTell {
     /// is in a place for text.
     KeyUnused {
         key: Key,
+        repeated: bool,
         held: Held,
         writes: bool,
     },

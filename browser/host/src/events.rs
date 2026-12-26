@@ -4,14 +4,15 @@ use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::*;
-use paseo_browser_link::{Area, Cursor, PageTell, PixelArea, Place, ScriptId};
+use paseo_browser_link::{Area, Cursor, PageId, PageTell, PixelArea, Place, ScriptId};
 
 use crate::menus::Menus;
-use crate::page::{Page, settings_of_pages};
+use crate::page::{Kind, Page, Pressed, settings_of_pages, window_of_pages};
 use crate::pages;
 use crate::pictures::Layer;
 use crate::questions::{Dialogs, Downloads, FileDialogs};
-use crate::tell::{png, text};
+use crate::tell::{png, tell_of, text};
+use crate::tools;
 
 /// How the system names a cursor. The `cef` crate has no name for it on macOS.
 #[cfg(not(target_os = "macos"))]
@@ -281,7 +282,7 @@ wrap_life_span_handler! {
             // It has to stay a window of this page: sites sign people in and take payments that way.
             let place = place(features);
             let page = pages::popup(&self.page, popup_id, place);
-            *window = WindowInfo { windowless_rendering_enabled: 1, ..Default::default() };
+            *window = window_of_pages();
             *settings = settings_of_pages();
             *client = Some(Events::new(page.clone()));
             self.page.tell(PageTell::Popup { page: page.id, place });
@@ -295,11 +296,13 @@ wrap_life_span_handler! {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let (page, Some(browser)) = (&self.page, browser) else { return };
             let Some(host) = browser.host() else { return };
-            let answers = host.add_dev_tools_message_observer(Some(&mut Answers::new(page.clone())));
-            page.opened(browser, answers);
+            page.opened(browser, hears(&host, page));
             // The view may have changed before Chromium listened to that.
             host.notify_screen_info_changed();
             host.was_resized();
+            if matches!(page.kind, Kind::Tools(_)) {
+                tools::prepare(&host);
+            }
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
@@ -309,19 +312,33 @@ wrap_life_span_handler! {
     }
 }
 
+/// Hears what comes back from scripts in the page.
+pub fn hears(host: &BrowserHost, page: &Page) -> Option<Registration> {
+    host.add_dev_tools_message_observer(Some(&mut Answers::new(page.id, page.kind)))
+}
+
 wrap_dev_tools_message_observer! {
     struct Answers {
-        page: Rc<Page>,
+        page: PageId,
+        kind: Kind,
     }
 
     impl DevToolsMessageObserver {
         fn on_dev_tools_method_result(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             message_id: c_int,
             success: c_int,
             result: Option<&[u8]>,
         ) {
+            let id = message_id - tools::SCRIPTS;
+            if id < 0 {
+                // It is of the tools.
+                if let (Kind::Tools(_), Some(browser)) = (self.kind, browser) {
+                    tools::load(browser, message_id);
+                }
+                return;
+            }
             let answer: serde_json::Value = serde_json::from_slice(result.unwrap_or_default()).unwrap_or_default();
             let failure = answer.pointer("/exceptionDetails/exception/description");
             let failure = failure.or_else(|| answer.pointer("/exceptionDetails/text")).or_else(|| answer.get("message"));
@@ -329,7 +346,15 @@ wrap_dev_tools_message_observer! {
                 (1, None) => Ok(answer.pointer("/result/value").cloned().unwrap_or_default()),
                 (_, reason) => Err(reason.and_then(|reason| reason.as_str()).unwrap_or("The script failed.").into()),
             };
-            self.page.tell(PageTell::Result { id: ScriptId(message_id as u32), result });
+            tell_of(self.page, PageTell::Result { id: ScriptId(id as u32), result });
+        }
+
+        fn on_dev_tools_event(&self, _browser: Option<&mut Browser>, method: Option<&CefString>, params: Option<&[u8]>) {
+            if let Kind::Tools(of) = self.kind
+                && let Some(message) = tools::to_page(&text(method), params.unwrap_or_default())
+            {
+                pages::hear_from_tools(of, &message);
+            }
         }
     }
 }
@@ -454,7 +479,8 @@ wrap_request_handler! {
         ) -> c_int {
             let Some(request) = request else { return 0 };
             let address = CefString::from(&request.url()).to_string();
-            let is_refused = !is_from_the_web(&address);
+            let is_own = matches!(self.page.kind, Kind::Tools(_)) && address.starts_with("devtools:");
+            let is_refused = !is_own && !is_from_the_web(&address);
             if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() == 1) {
                 self.page.tell(PageTell::Leaves { address });
             }
@@ -530,9 +556,9 @@ wrap_keyboard_handler! {
         fn on_key_event(&self, _browser: Option<&mut Browser>, event: Option<&KeyEvent>, _os_event: SystemEvent<'_>) -> c_int {
             let Some(event) = event else { return 0 };
             if matches!(event.type_, KeyEventType::RAWKEYDOWN | KeyEventType::KEYDOWN)
-                && let Some((key, held)) = self.page.pressed(event.windows_key_code)
+                && let Some(Pressed { key, repeated, held }) = self.page.pressed(event.windows_key_code)
             {
-                self.page.tell(PageTell::KeyUnused { key, held, writes: event.focus_on_editable_field == 1 });
+                self.page.tell(PageTell::KeyUnused { key, repeated, held, writes: event.focus_on_editable_field == 1 });
             }
             0
         }

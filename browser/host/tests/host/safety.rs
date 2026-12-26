@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
-use paseo_browser_link::{Ask, PageId, Tell};
+use paseo_browser_link::{Ask, PageAsk, PageId, Tell};
 use serde_json::Value;
 
 use crate::program::{Program, folder, path, serve};
@@ -161,6 +161,7 @@ fn it_contacts_nobody_by_itself() {
     let mut program = Program::start(&["--net-log", log.to_str().unwrap()]);
     let port = serve(PAGE);
     program.open_fully(ONE, &format!("http://127.0.0.1:{port}/"));
+    program.of(ONE, PageAsk::OpenTools);
     // Most of what Chromium asks for comes in the first seconds.
     sleep(Duration::from_secs(20));
     let programs = program.programs();

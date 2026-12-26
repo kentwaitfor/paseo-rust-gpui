@@ -21,6 +21,7 @@ mod sandbox;
 #[cfg(target_os = "macos")]
 mod surfaces;
 mod tell;
+mod tools;
 
 use std::io;
 use std::process::exit;
