@@ -98,6 +98,7 @@ pub enum Icon {
     Forgejo,
     FunnelX,
     Gift,
+    Gauge,
     GitBranch,
     GitCommit,
     GitCompareArrows,
@@ -342,6 +343,7 @@ impl Icon {
             Self::Forgejo => include_str!("../assets/icons/forges/forgejo.svg"),
             Self::FunnelX => include_str!("../assets/icons/funnel-x.svg"),
             Self::Gift => include_str!("../assets/icons/gift.svg"),
+            Self::Gauge => include_str!("../assets/icons/gauge.svg"),
             Self::GitBranch => include_str!("../assets/icons/git-branch.svg"),
             Self::GitCommit => include_str!("../assets/icons/git-commit-horizontal.svg"),
             Self::GitCompareArrows => include_str!("../assets/icons/git-compare-arrows.svg"),
@@ -482,8 +484,21 @@ impl Icon {
 
     /// With lines as thick as this. An icon of Lucide is 24 wide.
     pub fn draw_with(self, stroke: f32, size: Pixels) -> Svg {
-        let stroke = format!(r#"stroke-width="{stroke}""#);
-        let file = self.file().replace(r#"stroke-width="2""#, &stroke);
-        svg().data(file.as_bytes()).size(size).flex_none()
+        drawing(&self.with_lines(stroke), size)
     }
+
+    /// With the color of its lines also between them.
+    pub fn draw_filled(self, size: Pixels) -> Svg {
+        let file = self.with_lines(1.5);
+        drawing(&file.replace(r#"fill="none""#, r##"fill="#000""##), size)
+    }
+
+    fn with_lines(self, stroke: f32) -> String {
+        let stroke = format!(r#"stroke-width="{stroke}""#);
+        self.file().replace(r#"stroke-width="2""#, &stroke)
+    }
+}
+/// Draws the text of an SVG in one color, such as an icon that a daemon sent.
+pub fn drawing(text: &str, size: Pixels) -> Svg {
+    svg().data(text.as_bytes()).size(size).flex_none()
 }

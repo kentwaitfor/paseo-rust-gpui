@@ -232,8 +232,6 @@ pairs! {
         => ProviderInstallationUpdateSubscribeResponse(ProviderInstallationUpdateSubscribeResponseMessage) = "provider.installation.update.subscribe.response",
     ProviderUsageListRequest(ProviderUsageListRequestMessage) = "provider.usage.list.request"
         => ProviderUsageListResponse(ProviderUsageListResponseMessage) = "provider.usage.list.response",
-    UsageListReportsRequest(UsageListReportsRequestMessage) = "usage.list_reports.request"
-        => UsageListReportsResponse(UsageListReportsResponseMessage) = "usage.list_reports.response",
     RestartServerRequest(RestartServerRequestMessage) = "restart_server_request"
         => Status(StatusMessage) = "status",
     DaemonUpdateRequest(DaemonUpdateRequestMessage) = "daemon.update.request"

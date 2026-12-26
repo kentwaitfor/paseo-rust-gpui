@@ -235,6 +235,11 @@ impl Client {
         let _ = self.orders.send(Order::Close);
     }
 
+    /// Whether it is a copy of this one.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.orders.same_channel(&other.orders)
+    }
+
     pub fn status(&self) -> Status {
         self.status.borrow().clone()
     }

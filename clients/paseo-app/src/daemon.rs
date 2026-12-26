@@ -954,7 +954,7 @@ impl Connected {
         }
     }
 
-    fn told(&self) -> Told {
+    pub(crate) fn told(&self) -> Told {
         let config = self.config.shown().config;
         let profiles = config
             .as_ref()
@@ -1289,11 +1289,12 @@ pub(crate) fn connect(
             | Asked::TerminalProfiles => {
                 daemons.update(cx, |daemons, cx| daemons.settle_on(None, cx));
             }
-            // The screens or the menu for help hear it.
+            // The screens, the usage or the menu for help hear it.
             Asked::AddProject
             | Asked::NewWorkspace
             | Asked::DisplayPreferences
-            | Asked::Diagnostics => {}
+            | Asked::Diagnostics
+            | Asked::Usage => {}
         })
         .detach();
     own
@@ -1487,6 +1488,19 @@ impl Daemons {
         }
         self.tell_finder(id, window, cx);
         self.tell_settings(cx);
+    }
+
+    /// The hosts that the app keeps, in its order.
+    pub(crate) fn connected(&self, cx: &App) -> Vec<Rc<Connected>> {
+        let hosts = self
+            .hosts
+            .read(cx)
+            .all()
+            .iter()
+            .map(|host| host_id(host.server_id()));
+        let shown = self.shown.as_ref();
+        let own = |host| Some(shown?.hosts.at(&host)?.own.clone());
+        hosts.filter_map(own).collect()
     }
 
     /// Whether no daemon can be reached.

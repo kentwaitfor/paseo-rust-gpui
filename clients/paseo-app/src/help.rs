@@ -86,8 +86,11 @@ fn hear(
             Wish::Archived => {
                 shortcuts::run(Action::ShowArchived, window, cx);
             }
+            Wish::Usage => {
+                let _ = shell.update(cx, |_, cx| cx.emit(Asked::Usage));
+            }
             // There is nothing yet that could open.
-            Wish::Hosts | Wish::Usage | Wish::Schedules => {}
+            Wish::Hosts | Wish::Schedules => {}
         })
         .detach();
 }

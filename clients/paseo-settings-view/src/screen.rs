@@ -80,6 +80,9 @@ pub enum Leave {
     ToList,
 }
 
+/// Makes a page about the host with this ID.
+type MakePage = dyn Fn(&str, &mut App) -> AnyView;
+
 /// Fills the window, by [`Shell::show_in_front`].
 pub struct SettingsScreen {
     shell: WeakEntity<Shell>,
@@ -102,6 +105,9 @@ pub struct SettingsScreen {
     profiles: Entity<ProfilesPage>,
     workspaces: Entity<WorkspacesPage>,
     daemon: Entity<DaemonPage>,
+    make_usage: Option<Rc<MakePage>>,
+    /// That of a host, while it is to see.
+    usage: Option<(ServerId, AnyView)>,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
     page: Option<Page>,
@@ -165,6 +171,8 @@ impl SettingsScreen {
             profiles,
             workspaces: cx.new(|cx| WorkspacesPage::new(shell, cx)),
             daemon: cx.new(|_| DaemonPage::new(shell)),
+            make_usage: None,
+            usage: None,
             host: None,
             page: None,
             list_at: ScrollHandle::new(),
@@ -300,6 +308,29 @@ impl SettingsScreen {
     }
 
     /// Whose projects the settings show.
+    /// Says how to make the page with the usage. It is made each time that it is opened, because it
+    /// asks the host then.
+    pub fn draw_usage(
+        &mut self,
+        make: impl Fn(&str, &mut App) -> AnyView + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.make_usage = Some(Rc::new(make));
+        cx.notify();
+    }
+
+    fn fit_usage(&mut self, cx: &mut Context<Self>) {
+        let is_open = self.page == Some(Page::Host(HostPage::Usage));
+        let host = self.host.as_ref().filter(|_| is_open);
+        let host = host.map(|host| host.id.clone());
+        if self.usage.as_ref().map(|(host, _)| host) != host.as_ref() {
+            let make = self.make_usage.clone();
+            self.usage = host
+                .zip(make)
+                .map(|(host, make)| (host.clone(), make(host.as_str(), cx)));
+        }
+    }
+
     pub fn set_project_store(
         &mut self,
         store: Option<Rc<dyn ProjectStore>>,
@@ -747,6 +778,10 @@ impl SettingsScreen {
             Page::Host(HostPage::Workspaces) => Some(div().child(self.workspaces.clone())),
             Page::Host(HostPage::Terminals) => Some(div().child(self.terminals.clone())),
             Page::Host(HostPage::Daemon) => Some(div().child(self.daemon.clone())),
+            Page::Host(HostPage::Usage) => {
+                let page = self.usage.as_ref().map(|(_, page)| page.clone());
+                Some(div().children(page))
+            }
             Page::Host(_) => None,
         }
     }
@@ -795,6 +830,7 @@ impl Render for SettingsScreen {
         self.profiles.update(cx, |page, _| page.fit(room));
         self.workspaces.update(cx, |page, _| page.fit(room.sizing));
         self.daemon.update(cx, |page, _| page.fit(room.sizing));
+        self.fit_usage(cx);
         let content = if room.is_compact {
             self.compact(&room, window, cx)
         } else {

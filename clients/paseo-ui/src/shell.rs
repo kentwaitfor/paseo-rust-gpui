@@ -36,7 +36,7 @@ use crate::scroller;
 use crate::sheet::{self, Filling, Form, Gone};
 use crate::shortcuts as keys;
 pub use crate::sidebar::Menus;
-use crate::sidebar::{self, Contents, Presses};
+use crate::sidebar::{self, Contents, Presses, UsageRow};
 use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
@@ -134,6 +134,7 @@ pub struct Shell {
     /// At the end of the line at the top of a phone, for a screen without a header.
     on_phones: Option<AnyView>,
     has_usage: bool,
+    usage: Option<AnyView>,
     callout: Option<AnyView>,
     menus: Menus,
     /// The screen needs the place of the header.
@@ -191,6 +192,8 @@ pub enum Asked {
     ToggleSettings,
     /// The report about the app.
     Diagnostics,
+    /// What accounts have used.
+    Usage,
 }
 
 /// The user wants the settings of the provider with this ID, over what is open.
@@ -285,6 +288,7 @@ impl Shell {
             has_workspace: false,
             on_phones: None,
             has_usage: true,
+            usage: None,
             callout: None,
             menus: Menus::default(),
             is_header_hidden: false,
@@ -544,6 +548,20 @@ impl Shell {
         if self.has_usage != has_usage {
             self.has_usage = has_usage;
             cx.notify();
+        }
+    }
+
+    /// Draws that row, which emits what a press asks for by itself.
+    pub fn draw_usage(&mut self, row: AnyView, cx: &mut Context<Self>) {
+        self.usage = Some(row);
+        cx.notify();
+    }
+
+    fn usage_row(&self) -> UsageRow {
+        match &self.usage {
+            _ if !self.has_usage => UsageRow::Hidden,
+            Some(row) => UsageRow::Drawn(row.clone()),
+            None => UsageRow::Plain,
         }
     }
 
@@ -937,6 +955,7 @@ impl Shell {
         Presses {
             new_workspace: Self::press(Asked::NewWorkspace, cx),
             settings: Self::press(Asked::OpenSettings, cx),
+            usage: Self::press(Asked::Usage, cx),
         }
     }
 
@@ -952,6 +971,7 @@ impl Shell {
             list: self.workspaces.clone(),
             callout: self.callout.clone(),
             menus: &self.menus,
+            usage: self.usage_row(),
         }
     }
 
@@ -959,7 +979,6 @@ impl Shell {
         let content = sidebar::wide(
             layout,
             self.contents(),
-            self.has_usage,
             Self::press_toggle(cx),
             Self::sidebar_presses(cx),
             cx,
@@ -1113,7 +1132,7 @@ impl Shell {
                     let close = Self::press_close(cx.weak_entity());
                     sidebar::top_of_list(
                         layout,
-                        self.has_usage,
+                        (self.usage_row(), Self::press(Asked::Usage, cx)),
                         !self.intent.touch,
                         close,
                         Self::press_display(cx.weak_entity()),
@@ -1128,7 +1147,6 @@ impl Shell {
             sidebar::wide(
                 layout,
                 self.contents(),
-                self.has_usage,
                 Self::press_toggle(cx),
                 Self::sidebar_presses(cx),
                 cx,
@@ -1301,15 +1319,20 @@ impl Render for TopOfList {
         let shell = self.shell.upgrade();
         let shell = shell.as_ref().map(|shell| shell.read(cx));
         let is_display_open = shell.is_some_and(|shell| shell.is_display_open);
-        let known = shell.map(|shell| (shell.intent.clone(), shell.has_usage));
-        let (intent, has_usage) = known.unwrap_or_default();
+        let known = shell.map(|shell| (shell.intent.clone(), shell.usage_row()));
+        let (intent, usage) = known.unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
             let display = Shell::press_display(self.shell.clone());
+            let shell = self.shell.clone();
+            let press: Press = Box::new(move |_, _, cx| {
+                // Without the shell nobody could hear it.
+                let _ = shell.update(cx, |_, cx| cx.emit(Asked::Usage));
+            });
             top.child(sidebar::top_of_list(
                 &layout,
-                has_usage,
+                (usage, press),
                 !intent.touch,
                 close,
                 display,

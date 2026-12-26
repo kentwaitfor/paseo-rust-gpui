@@ -100,6 +100,8 @@ pub struct Settings {
     pub side_pane: SidePane,
     pub pull_request_place: PullRequestPlace,
     pub sidebar_footer: SidebarFooter,
+    /// How the usage of accounts is shown, for the part that shows it. Null if nobody chose.
+    pub usage: Value,
     pub notifications: Notifications,
 }
 
@@ -132,6 +134,7 @@ impl Settings {
             side_pane: SidePane::default(),
             pull_request_place: PullRequestPlace::Explorer,
             sidebar_footer: SidebarFooter::default(),
+            usage: Value::Null,
             notifications: Notifications::default(),
         }
     }
@@ -207,6 +210,7 @@ impl Settings {
                 },
             ),
             sidebar_footer: SidebarFooter::read(get("sidebarFooterItems")),
+            usage: get("usage").clone(),
             notifications: Notifications::read(get("notifications")),
         };
         let had_most = kept.get("contentMaxWidth").is_some_and(Value::is_null)
@@ -253,6 +257,9 @@ impl Settings {
         };
         kept.remove("contentMaxWidth");
         kept.extend(own);
+        if !self.usage.is_null() {
+            kept.insert("usage".into(), self.usage.clone());
+        }
     }
 }
 

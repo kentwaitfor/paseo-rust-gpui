@@ -12,6 +12,7 @@ paseo-changes = { path = "../paseo-changes" }
 paseo-client = { path = "../paseo-client" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-relay = { path = "../../crates/paseo-relay" }
+paseo-usage = { path = "../paseo-usage" }
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
 url = "2"
