@@ -11,6 +11,7 @@ mod changes;
 mod engine;
 mod input_modes;
 pub mod keys;
+mod kitty_flags;
 mod palette;
 mod rio;
 mod save;
@@ -25,6 +26,7 @@ pub use engine::{
     Signal,
 };
 pub use input_modes::InputModes;
+pub use kitty_flags::KittyFlags;
 pub use palette::{ColorScheme, Palette};
 pub use rio::Rio;
 pub use save::Saved;

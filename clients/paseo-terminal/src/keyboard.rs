@@ -395,7 +395,7 @@ mod tests {
     fn enter_with_modifiers_is_told_apart_on_request() {
         let kitty = |system| Situation {
             modes: InputModes {
-                kitty_flags: 1,
+                kitty_flags: 1.into(),
                 ..InputModes::default()
             },
             ..on(system)
