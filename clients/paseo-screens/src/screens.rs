@@ -54,6 +54,7 @@ use crate::daemon::Told;
 use crate::explorer::{ExplorerEvent, ExplorerPane};
 use crate::file::FilePane;
 use crate::hosts::{HostState, Hosts, album};
+use crate::icons::Icons;
 use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
 use crate::keys::Switching;
@@ -138,6 +139,8 @@ pub struct Screens {
     pub(crate) setups: BTreeMap<WorkspaceKey, Entity<SetupPane>>,
     pub(crate) failed_setups: FailedSetups,
     pub(crate) setup_notice: SetupNotice,
+    /// Those of the projects.
+    pub(crate) icons: Entity<Icons>,
     /// What stands beside each workspace that was open since the app started.
     pub(crate) explorers: BTreeMap<WorkspaceKey, Entity<ExplorerPane>>,
     /// Whether it covers the main area, in a narrow window.
@@ -301,6 +304,7 @@ impl Screens {
                 setups: BTreeMap::new(),
                 failed_setups: FailedSetups::default(),
                 setup_notice: SetupNotice::new(cx),
+                icons: Icons::of(cx),
                 explorers: BTreeMap::new(),
                 explorer_covers: false,
                 making: BTreeMap::new(),
@@ -677,6 +681,7 @@ impl Screens {
         self.show_files(window, cx);
         self.show_setups(window, cx);
         self.follow_setup_notice(cx);
+        self.follow_icons(cx);
         self.follow_explorers(window, cx);
         self.show_open_button(cx);
         self.show_tracks(window, cx);

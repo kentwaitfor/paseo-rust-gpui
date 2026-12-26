@@ -256,6 +256,11 @@ pub const RESTART_PROBLEM: Name = Name::new("host-page-restart-error");
 pub const PROJECT_SHEET: Name = Name::new("project-edit-sheet");
 pub const PROJECT_NAME: Name = Name::new("project-edit-name");
 pub const SAVE_PROJECT_NAME: Name = Name::new("project-edit-save");
+/// Not in Paseo.
+pub const PROJECT_ICON: Name = Name::new("project-edit-icon");
+pub const CHOOSE_PROJECT_ICON: Name = Name::new("project-edit-choose-image");
+pub const AUTOMATIC_PROJECT_ICON: Name = Name::new("project-edit-use-automatic");
+pub const PROJECT_ICON_ADDRESS: Name = Name::new("project-edit-image-url");
 /// Paseo has no name for it.
 pub const CANCEL_PROJECT: Name = Name::new("project-edit-cancel");
 pub const HOOKS: Name = Name::new("worktree-group");
@@ -322,6 +327,11 @@ pub const SCRIPT_SAVE: Name = Name::new("script-edit-save");
 /// What went wrong with a field.
 pub fn field_problem(field: &Name) -> Name {
     Name::of(field.as_str(), "error")
+}
+
+/// What more there is to say about a field.
+pub fn field_hint(field: &Name) -> Name {
+    Name::of(field.as_str(), "hint")
 }
 
 /// Around a field, as Paseo names it.

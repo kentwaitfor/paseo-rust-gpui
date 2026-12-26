@@ -13,6 +13,7 @@ use paseo_attachments::Item;
 use paseo_composer::{Drafts, For};
 use paseo_ui::storage::storage;
 
+use crate::icons;
 use crate::screens::Screens;
 
 /// So long after the last key, what is written is kept.
@@ -69,7 +70,8 @@ impl Unsent {
         let drafts = storage.read(Drafts::NAME);
         let drafts = Drafts::read(drafts.as_deref(), |id| storage.read_bytes(id));
         // Some may be left from the last time.
-        storage.keep_bytes(&drafts.pictures().map(|(id, _)| id).collect());
+        let own = drafts.pictures().map(|(id, _)| id);
+        storage.keep_bytes(&own.chain([icons::KEPT]).collect());
         Self {
             pictures: drafts.pictures().map(|(id, _)| id.into()).collect(),
             drafts,
@@ -137,7 +139,9 @@ impl Unsent {
         storage.write(Drafts::NAME, &self.drafts.write());
         let now: BTreeSet<_> = now.into_keys().collect();
         if self.pictures.iter().any(|id| !now.contains(&**id)) {
-            storage.keep_bytes(&now);
+            let mut kept = now.clone();
+            kept.insert(icons::KEPT);
+            storage.keep_bytes(&kept);
         }
         self.pictures = now.into_iter().map(Into::into).collect();
         news

@@ -25,6 +25,7 @@ mod sqlite;
 mod subagents;
 mod terminals;
 mod web;
+mod website_icon;
 mod workspaces;
 
 #[cfg(target_family = "wasm")]
@@ -58,3 +59,4 @@ pub use shelf::{Kept, Shelf, StoreError};
 pub use subagents::FollowedSubagents;
 pub use terminals::{NewTerminal, WorkspaceTerminals};
 pub use web::{LoadError, load};
+pub use website_icon::website_icon;

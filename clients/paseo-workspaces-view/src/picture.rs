@@ -29,12 +29,12 @@ impl Picture {
         let picture = match &self.project {
             Some((key, name)) => mark::tile(key, name, SIZE)
                 .text_size(px(9.))
-                .line_height(px(11.)),
-            None => div().child(
-                Icon::NoProject
-                    .draw(SIZE, Sizing::Pointer)
-                    .text_color(theme.colors.foreground_muted),
-            ),
+                .line_height(px(11.))
+                .into_any_element(),
+            None => Icon::NoProject
+                .draw(SIZE, Sizing::Pointer)
+                .text_color(theme.colors.foreground_muted)
+                .into_any_element(),
         };
         div()
             .relative()
