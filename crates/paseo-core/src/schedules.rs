@@ -10,6 +10,7 @@ mod changes;
 mod cron;
 mod identity;
 mod runs;
+pub mod words;
 
 pub use changes::{Draft, NewAgentUpdate, Update};
 pub use cron::{Cron, CronError};
@@ -74,6 +75,10 @@ pub enum ScheduleError {
     Never(String),
     #[error("Invalid time value")]
     TooLate,
+    #[error("Invalid duration format: {0}. Use formats like: 5m, 30s, 1h, 2h30m")]
+    Duration(String),
+    #[error("{0} cannot be represented faithfully by five-field cron")]
+    Unfaithful(String),
 }
 
 /// When a schedule runs.
@@ -108,11 +113,7 @@ impl Cadence {
     /// The first run after a time.
     pub fn next(&self, after: Moment, zones: &dyn Zones) -> Result<Moment, ScheduleError> {
         match self {
-            Self::Every(millis) => {
-                let next = after.0.checked_add(*millis);
-                let next = next.filter(|next| *next <= END_OF_TIME);
-                next.map(Moment).ok_or(ScheduleError::TooLate)
-            }
+            Self::Every(millis) => after.after(*millis),
             Self::Cron { expression, zone } => {
                 let cron = Cron::parse(expression)?;
                 let zone = zone.as_deref().filter(|zone| *zone != "UTC");
@@ -207,6 +208,15 @@ pub enum Status {
     Paused,
     /// It never runs again.
     Completed,
+}
+
+impl Moment {
+    /// So many milliseconds later. The calendar has an end.
+    pub fn after(self, millis: i64) -> Result<Self, ScheduleError> {
+        let time = self.0.checked_add(millis);
+        let time = time.filter(|time| *time <= END_OF_TIME);
+        time.map(Self).ok_or(ScheduleError::TooLate)
+    }
 }
 
 /// When a schedule ends. Clients can send any text, and a text that is no time never comes.
