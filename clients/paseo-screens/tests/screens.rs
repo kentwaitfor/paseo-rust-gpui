@@ -69,6 +69,8 @@ mod commands;
 mod find;
 #[path = "screens/forks.rs"]
 mod forks;
+#[path = "screens/importing.rs"]
+mod importing;
 #[path = "screens/issues.rs"]
 mod issues;
 #[path = "screens/kept_pictures.rs"]
@@ -727,6 +729,11 @@ impl App {
             has_queue: true,
             detaches: true,
             shows_subagents: true,
+            sessions: paseo_workspaces::importing::Abilities {
+                lists: true,
+                searches: true,
+                fills_workspaces: true,
+            },
             projects: paseo_workspaces::adding::Abilities {
                 adds: true,
                 browses: false,

@@ -16,6 +16,7 @@ mod create;
 mod daemon;
 mod files;
 mod fork;
+mod importing;
 mod last;
 pub mod names;
 mod new_agent;
@@ -43,6 +44,7 @@ pub use changing::ChangesWorkspaces;
 pub use daemon::{
     Answer, Daemon, Delivery, FromTerminal, Hear, History, Switched, Told, Waited, Withdrawn,
 };
+pub use importing::{Imported, ImportsSessions};
 pub use last::last_host;
 pub use paseo_attachments::There;
 pub use paseo_attachments_view::Fetched;

@@ -374,6 +374,8 @@ pairs! {
         => WorkspaceCreateResponse(WorkspaceCreateResponse) = "workspace.create.response" as_long_as it_takes,
     AgentCreateRequest(AgentCreateRequest) = "agent.create.request"
         => AgentCreateResponse(AgentCreateResponse) = "agent.create.response" as_long_as it_takes,
+    ImportAgentRequest(ImportAgentRequestMessage) = "import_agent_request"
+        => Status(StatusMessage) = "status",
     // How agents were started before 0.8.
     CreateAgentRequest(CreateAgentRequestMessage) = "create_agent_request"
         => Status(StatusMessage) = "status" as_long_as it_takes,
