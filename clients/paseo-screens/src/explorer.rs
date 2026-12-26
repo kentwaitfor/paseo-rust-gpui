@@ -13,7 +13,9 @@ use paseo_client::files::ReadFile;
 use paseo_files::Target;
 use paseo_git_actions::Archiving;
 use paseo_ui::theme::ActiveTheme;
-use paseo_workspaces::{Explorer, ExplorerView, FileSpot, Subject, WantedFile, WorkspaceKey};
+use paseo_workspaces::{
+    ChangesTab, Explorer, ExplorerView, FileSpot, Subject, WantedFile, WorkspaceKey,
+};
 use paseo_workspaces_view::{Chosen, ExplorerRow};
 
 use crate::changes::{ChangesPane, MakeTree};
@@ -60,13 +62,14 @@ pub(crate) enum From {
     Files,
     /// What changed.
     Explorer,
-    Tab,
+    /// With its number.
+    Tab(usize),
 }
 
 pub(crate) enum ExplorerEvent {
     /// The user went to another tab of it.
     Moved,
-    Open(From, Wanted),
+    Open(From, Box<Wanted>),
     /// The workspace.
     Archive,
     /// Something is new about its repository.
@@ -100,11 +103,16 @@ struct Parts {
     files: Option<Entity<FilesPane>>,
     changes: Option<Entity<ChangesPane>>,
     request: Option<Entity<RequestPane>>,
-    /// In tabs.
-    all_changes: Option<Entity<ChangesPane>>,
+    all_changes: BTreeMap<ChangesTab, InTab>,
+    commits: BTreeMap<String, Entity<CommitPane>>,
+}
+
+/// All changes in a tab.
+struct InTab {
+    number: usize,
+    pane: Entity<ChangesPane>,
     /// The file that it went to last.
     went_to: Option<WantedFile>,
-    commits: BTreeMap<String, Entity<CommitPane>>,
 }
 
 /// What stays while another workspace is open.
@@ -112,7 +120,7 @@ struct Parts {
 struct Kept {
     comparison: Comparison,
     explorer: Layout,
-    tab: Layout,
+    tabs: BTreeMap<ChangesTab, Layout>,
     /// Where the changes were to see before.
     seen: BTreeSet<Watcher>,
 }
@@ -129,7 +137,7 @@ pub(crate) struct Around<'a> {
     /// Those that are to see.
     pub(crate) shown: Vec<&'a Subject>,
     /// Where to go in the tab of changes.
-    pub(crate) changed: Option<&'a WantedFile>,
+    pub(crate) changed: Option<&'a BTreeMap<ChangesTab, WantedFile>>,
     /// The agents that have a tab.
     pub(crate) agents: Vec<Recipient>,
     /// The programs that open files.
@@ -236,8 +244,9 @@ impl ExplorerPane {
         if let Some(changes) = &self.parts.changes {
             self.kept.explorer = changes.read(cx).layout().clone();
         }
-        if let Some(changes) = &self.parts.all_changes {
-            self.kept.tab = changes.read(cx).layout().clone();
+        for (tab, own) in &self.parts.all_changes {
+            let layout = own.pane.read(cx).layout().clone();
+            self.kept.tabs.insert(tab.clone(), layout);
         }
     }
 
@@ -292,7 +301,7 @@ impl ExplorerPane {
         let sees_changes = shown == Some(ExplorerView::Changes);
         if sees_changes && self.parts.changes.is_none() {
             let repository = repository.clone();
-            let pane = self.changes(Watcher::Explorer, repository, window, cx);
+            let pane = self.changes(Watcher::Explorer, None, repository, window, cx);
             self.parts.changes = Some(pane);
             cx.notify();
         }
@@ -308,7 +317,10 @@ impl ExplorerPane {
             let (own, clock) = (repository.clone(), around.clock.clone());
             let pane = cx.new(|cx| RequestPane::new(own, clock, window, cx));
             cx.subscribe(&pane, |_, _, wanted: &Wanted, cx| {
-                cx.emit(ExplorerEvent::Open(From::Explorer, wanted.clone()));
+                cx.emit(ExplorerEvent::Open(
+                    From::Explorer,
+                    Box::new(wanted.clone()),
+                ));
             })
             .detach();
             self.parts.request = Some(pane);
@@ -334,32 +346,41 @@ impl ExplorerPane {
             true => &around.shown[..],
             false => &[],
         };
-        let sees_changes = shown.contains(&&Subject::Changes);
-        if sees_changes && self.parts.all_changes.is_none() {
-            let pane = self.changes(Watcher::Tab, repository.clone(), window, cx);
-            self.parts.all_changes = Some(pane);
+        let seen = shown.iter().filter_map(|tab| match tab {
+            Subject::Changes(tab) => Some(tab),
+            _ => None,
+        });
+        let seen: Vec<_> = seen.collect();
+        for tab in &seen {
+            self.changes_in(tab, &repository, window, cx);
         }
-        if let Some(changes) = &self.parts.all_changes {
-            changes.update(cx, |changes, cx| {
+        for (tab, own) in &mut self.parts.all_changes {
+            let is_seen = seen.contains(&tab);
+            own.pane.update(cx, |changes, cx| {
                 changes.set_agents(&around.agents, cx);
                 changes.set_near(&around.near, cx);
-                changes.follow(sees_changes, window, cx);
+                changes.follow(is_seen, window, cx);
             });
-            let news = around
-                .changed
-                .filter(|file| sees_changes && self.parts.went_to.as_ref() != Some(*file));
-            if let Some(file) = news {
-                changes.update(cx, |changes, cx| changes.show_file(&file.path, cx));
-                self.parts.went_to = Some(file.clone());
+            let file = around.changed.and_then(|changed| changed.get(tab));
+            if let Some(file) = file.filter(|file| is_seen && own.went_to.as_ref() != Some(*file)) {
+                own.pane
+                    .update(cx, |changes, cx| changes.show_file(&file.path, cx));
+                own.went_to = Some(file.clone());
             }
         }
-        if !tabs.contains(&&Subject::Changes) {
-            self.keep(cx);
-            if self.parts.all_changes.take().is_some() {
-                self.kept.seen.remove(&Watcher::Tab);
-                cx.emit(ExplorerEvent::Open(From::Tab, Wanted::LeaveReview));
+        self.keep(cx);
+        let is_gone = |tab: &ChangesTab| !tabs.contains(&&Subject::Changes(tab.clone()));
+        let gone = self.parts.all_changes.extract_if(.., |tab, _| is_gone(tab));
+        for (tab, own) in gone.collect::<Vec<_>>() {
+            // Another one may get its name.
+            if !tab.is_first() {
+                self.kept.tabs.remove(&tab);
             }
-            self.parts.went_to = None;
+            self.kept.seen.remove(&Watcher::Tab(own.number));
+            cx.emit(ExplorerEvent::Open(
+                From::Tab(own.number),
+                Box::new(Wanted::LeaveReview),
+            ));
         }
 
         let is_alive = |sha: &String| tabs.contains(&&Subject::Commit(sha.clone()));
@@ -383,15 +404,38 @@ impl ExplorerPane {
         }
     }
 
+    fn changes_in(
+        &mut self,
+        tab: &ChangesTab,
+        repository: &Entity<Repository>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.parts.all_changes.contains_key(tab) {
+            return;
+        }
+        let numbers = self.parts.all_changes.values().map(|own| own.number);
+        let number = numbers.max().map_or(0, |last| last + 1);
+        let layout = self.kept.tabs.get(tab).cloned();
+        let pane = self.changes(Watcher::Tab(number), layout, repository.clone(), window, cx);
+        let own = InTab {
+            number,
+            pane,
+            went_to: None,
+        };
+        self.parts.all_changes.insert(tab.clone(), own);
+    }
+
     fn changes(
         &mut self,
         place: Watcher,
+        layout: Option<Layout>,
         repository: Entity<Repository>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<ChangesPane> {
-        let (from, layout) = match place {
-            Watcher::Tab => (From::Tab, self.kept.tab.clone()),
+        let (from, layout) = match (place, layout) {
+            (Watcher::Tab(number), layout) => (From::Tab(number), layout.unwrap_or_default()),
             _ => (From::Explorer, self.kept.explorer.clone()),
         };
         let daemon = self.daemon.clone();
@@ -399,7 +443,7 @@ impl ExplorerPane {
             Rc::new(move |root, cx| daemon.folders(root, Box::new(|_, _| {}), cx));
         // As in Paseo, it starts with its own comments and nothing else.
         if self.kept.seen.insert(place) {
-            cx.emit(ExplorerEvent::Open(from, Wanted::Review(None)));
+            cx.emit(ExplorerEvent::Open(from, Box::new(Wanted::Review(None))));
         }
         let of = Place {
             host: self.key.host.0.clone(),
@@ -410,7 +454,7 @@ impl ExplorerPane {
         let pane =
             cx.new(|cx| ChangesPane::new(place, layout, repository, folders, reviews, window, cx));
         cx.subscribe(&pane, move |_, _, wanted: &Wanted, cx| {
-            cx.emit(ExplorerEvent::Open(from, wanted.clone()));
+            cx.emit(ExplorerEvent::Open(from, Box::new(wanted.clone())));
         })
         .detach();
         pane
@@ -419,7 +463,10 @@ impl ExplorerPane {
     /// What the tab of changes or of a commit shows, once the folder is known.
     pub(crate) fn tab(&self, subject: &Subject) -> Option<AnyView> {
         match subject {
-            Subject::Changes => self.parts.all_changes.clone().map(Into::into),
+            Subject::Changes(tab) => {
+                let own = self.parts.all_changes.get(tab)?;
+                Some(own.pane.clone().into())
+            }
             Subject::Commit(sha) => self.parts.commits.get(sha).cloned().map(Into::into),
             _ => None,
         }
@@ -431,7 +478,7 @@ impl ExplorerPane {
             let daemon = self.daemon.clone();
             let pane = cx.new(|cx| FilesPane::new(key, &folder, &*daemon, window, cx));
             cx.subscribe(&pane, |_, _, wanted: &Wanted, cx| {
-                cx.emit(ExplorerEvent::Open(From::Files, wanted.clone()));
+                cx.emit(ExplorerEvent::Open(From::Files, Box::new(wanted.clone())));
             })
             .detach();
             self.parts.files = Some(pane);

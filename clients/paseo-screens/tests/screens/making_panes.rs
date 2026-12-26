@@ -257,10 +257,10 @@ fn changed_lines_lead_to_the_changes() {
     app.driver.click(&list::CHANGED_LINES);
     app.settle();
     assert!(app.is_there(&list::explorer_tab(ExplorerView::Changes)));
-    assert!(!app.is_there(&list::tab(&Subject::Changes)));
+    assert!(!app.is_there(&list::tab(&Subject::CHANGES)));
     app.driver.click(&list::CHANGED_LINES);
     app.settle();
-    assert!(app.is_there(&list::tab(&Subject::Changes)));
+    assert!(app.is_there(&list::tab(&Subject::CHANGES)));
 }
 
 #[test]

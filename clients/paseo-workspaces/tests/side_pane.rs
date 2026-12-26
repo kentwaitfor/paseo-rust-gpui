@@ -55,6 +55,10 @@ enum Done {
         target: Target,
         pane: usize,
     },
+    /// The user wants another tab with all changes.
+    Diff {
+        pane: usize,
+    },
     Split {
         pane: usize,
     },
@@ -83,6 +87,8 @@ enum Target {
     WorkingDiff {
         focus_path: Option<String>,
         focus_request_id: Option<i64>,
+        /// Only of one that is open: how many of them come before it.
+        at: Option<usize>,
     },
 }
 
@@ -97,6 +103,7 @@ impl From<Target> for Wish {
             Target::WorkingDiff {
                 focus_path,
                 focus_request_id,
+                ..
             } => {
                 let file = focus_path.zip(focus_request_id);
                 Self::Changes(file.map(|(path, at)| WantedFile { path, at }))
@@ -149,12 +156,23 @@ fn drawn(node: &Node) -> Drawn {
     }
 }
 
-fn name(subject: &Subject) -> String {
+fn changes(tabs: &Tabs) -> Vec<&Subject> {
+    let all = tabs.paned().all();
+    all.filter(|own| matches!(own, Subject::Changes(_)))
+        .collect()
+}
+
+fn name(subject: &Subject, tabs: &Tabs) -> String {
     match subject {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
         Subject::File(path) => format!("file_{path}"),
-        Subject::Changes => "working_diff_".into(),
+        Subject::Changes(own) => {
+            let at = changes(tabs).iter().position(|other| *other == subject);
+            let file = tabs.changed_files().get(own);
+            let file = file.map(|file| format!("_{}", file.path));
+            format!("working_diff_{}{}", at.unwrap(), file.unwrap_or_default())
+        }
         Subject::New(_) => "new_tab_".into(),
         other => unreachable!("no story has {other:?}"),
     }
@@ -162,6 +180,7 @@ fn name(subject: &Subject) -> String {
 
 fn seen(tabs: &Tabs) -> Seen {
     let paned = tabs.paned();
+    let name = |own: &Subject| name(own, tabs);
     let panes = paned.panes().open();
     let place = |own: &PaneId| panes.iter().position(|pane| *pane == own);
     let pane = |pane: &&PaneId| SeenPane {
@@ -193,12 +212,23 @@ fn start() -> Tabs {
     tabs
 }
 
+/// Of something that is open.
+fn subject(target: Target, tabs: &Tabs) -> Subject {
+    if let Target::WorkingDiff { at: Some(at), .. } = target {
+        return changes(tabs)[at].clone();
+    }
+    match Wish::from(target) {
+        Wish::File(file) => Subject::File(file.path().into()),
+        Wish::Changes(_) => unreachable!("they have numbers"),
+        Wish::Other(subject) => subject,
+    }
+}
+
 fn run(done: Done, tabs: &mut Tabs, unsaved: &mut BTreeSet<String>) {
     let place = |is_beside| match is_beside {
         true => OpensIn::Side,
         false => OpensIn::Main,
     };
-    let subject = |target: Target| Wish::from(target).subject();
     let pane = |at: usize, tabs: &Tabs| tabs.paned().panes().open()[at].clone();
     match done {
         Done::Open {
@@ -206,7 +236,7 @@ fn run(done: Done, tabs: &mut Tabs, unsaved: &mut BTreeSet<String>) {
             is_beside,
             parent,
         } => {
-            let parent = parent.map(subject);
+            let parent = parent.map(|own| subject(own, tabs));
             tabs.open_in(place(is_beside), &target.into(), parent.as_ref());
         }
         Done::Look { target, is_beside } => {
@@ -215,15 +245,17 @@ fn run(done: Done, tabs: &mut Tabs, unsaved: &mut BTreeSet<String>) {
             });
         }
         Done::Beside { target, parent } => {
-            tabs.open_beside(&target.into(), parent.map(subject).as_ref());
+            let parent = parent.map(|own| subject(own, tabs));
+            tabs.open_beside(&target.into(), parent.as_ref());
         }
-        Done::Close { target } => tabs.close(&[subject(target)]),
+        Done::Close { target } => tabs.close(&[subject(target, tabs)]),
         Done::ClosePane { pane: at } => tabs.close_pane(&pane(at, tabs)),
-        Done::Select { target } => tabs.select(&subject(target)),
-        Done::Move { target, pane: at } => tabs.move_to(&subject(target), &pane(at, tabs)),
+        Done::Select { target } => tabs.select(&subject(target, tabs)),
+        Done::Move { target, pane: at } => tabs.move_to(&subject(target, tabs), &pane(at, tabs)),
+        Done::Diff { pane: at } => tabs.go_to_in(&pane(at, tabs), &tabs.new_changes()),
         Done::Split { pane: at } => drop(tabs.split(&pane(at, tabs), Side::Below)),
         Done::Unsaved { target } => {
-            if let Subject::File(path) = subject(target) {
+            if let Subject::File(path) = subject(target, tabs) {
                 unsaved.insert(path);
             }
         }

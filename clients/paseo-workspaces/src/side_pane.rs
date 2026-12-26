@@ -12,16 +12,6 @@ pub enum Wish {
     Other(Subject),
 }
 
-impl Wish {
-    pub fn subject(&self) -> Subject {
-        match self {
-            Self::File(file) => Subject::File(file.path().into()),
-            Self::Changes(_) => Subject::Changes,
-            Self::Other(subject) => subject.clone(),
-        }
-    }
-}
-
 /// The user chooses this for each kind of thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum OpensIn {
@@ -35,7 +25,7 @@ impl Tabs {
     /// Goes to it. If it is open, it stays where it is. If not, it opens in the pane at the side, or in
     /// the one with the tab from which the user came.
     pub fn open_in(&mut self, place: OpensIn, wish: &Wish, from: Option<&Subject>) {
-        let subject = wish.subject();
+        let subject = self.subject_of(wish);
         let pane = match place {
             // As in the original, the pane comes also for what is open at another place in it.
             OpensIn::Side if !self.is_open_at(wish) => self.paned.ensure_side(),
@@ -43,9 +33,17 @@ impl Tabs {
             OpensIn::Main => from.and_then(|from| self.paned.pane_of(from)).cloned(),
         };
         if let Some(pane) = pane {
-            self.paned.add_in(&pane, subject);
+            self.paned.add_in(&pane, subject.clone());
         }
-        self.arrive(wish, from);
+        self.arrive(subject, wish, from);
+    }
+
+    fn subject_of(&self, wish: &Wish) -> Subject {
+        match wish {
+            Wish::File(file) => Subject::File(file.path().into()),
+            Wish::Changes(_) => self.changes(),
+            Wish::Other(subject) => subject.clone(),
+        }
     }
 
     /// Goes to something that the user picked in a list. It takes the place of a file that is to see
@@ -62,14 +60,20 @@ impl Tabs {
                 None => return,
             },
         };
-        let subject = wish.subject();
+        let subject = self.subject_of(wish);
         let shown = self.paned.selected_in(&pane).cloned();
         let gives_way = match (&shown, &subject) {
-            (Some(Subject::Changes), Subject::Changes) => true,
+            (Some(Subject::Changes(_)), Subject::Changes(_)) => true,
             (Some(Subject::File(shown)), Subject::File(_)) => may_go(shown),
             _ => false,
         };
         match shown.filter(|_| gives_way) {
+            // The one that is to see goes to the file, whichever is found first.
+            Some(Subject::Changes(own)) => {
+                let shown = Subject::Changes(own);
+                self.go_to(shown.clone());
+                return self.point(&shown, wish);
+            }
             // The original has the file in two tabs then.
             Some(shown) if shown != subject && self.has(&subject) => {}
             Some(shown) => {
@@ -84,37 +88,48 @@ impl Tabs {
                 }
             }
         }
-        self.arrive(wish, None);
+        self.arrive(subject, wish, None);
     }
 
     /// Goes to it in the pane at the side. If it is open in another one, it moves there.
     pub fn open_beside(&mut self, wish: &Wish, from: Option<&Subject>) {
+        let subject = self.subject_of(wish);
         if let Some(pane) = self.paned.ensure_side() {
-            self.go_to_in(&pane, &wish.subject());
+            self.go_to_in(&pane, &subject);
         }
-        self.arrive(wish, from);
+        self.arrive(subject, wish, from);
     }
 
     /// Whether it is open, and the user went to this place in it last.
     fn is_open_at(&self, wish: &Wish) -> bool {
-        self.has(&wish.subject())
-            && match wish {
-                Wish::File(file) => self.lines(file.path()) == file.lines(),
-                Wish::Changes(file) => self.changed_file() == file.as_ref(),
-                Wish::Other(_) => true,
+        match wish {
+            Wish::File(file) => {
+                self.has(&self.subject_of(wish)) && self.lines(file.path()) == file.lines()
             }
+            Wish::Changes(file) => self.paned.all().any(|own| match own {
+                Subject::Changes(own) => self.changed.get(own) == file.as_ref(),
+                _ => false,
+            }),
+            Wish::Other(subject) => self.has(subject),
+        }
     }
 
-    fn arrive(&mut self, wish: &Wish, from: Option<&Subject>) {
-        let subject = wish.subject();
+    fn arrive(&mut self, subject: Subject, wish: &Wish, from: Option<&Subject>) {
         self.go_to(subject.clone());
-        match wish {
-            Wish::File(file) => self.point_at(file),
-            Wish::Changes(file) => self.changed.clone_from(file),
-            Wish::Other(_) => {}
-        }
+        self.point(&subject, wish);
         if let Some(from) = from {
             self.paned.attach(&subject, from);
+        }
+    }
+
+    fn point(&mut self, subject: &Subject, wish: &Wish) {
+        match (wish, subject) {
+            (Wish::File(file), _) => self.point_at(file),
+            (Wish::Changes(Some(file)), Subject::Changes(own)) => {
+                self.changed.insert(own.clone(), file.clone());
+            }
+            (Wish::Changes(None), Subject::Changes(own)) => drop(self.changed.remove(own)),
+            _ => {}
         }
     }
 }

@@ -5,10 +5,11 @@ use std::time::Duration;
 
 use paseo_changes_view::names as changes;
 use paseo_files_view::names as file;
+use paseo_new_tab_view::names as new_tab;
 use paseo_screens::{Beside, Reading};
 use paseo_ui::names::{self as shell, Name};
 use paseo_ui::tree::pressed;
-use paseo_workspaces::{ExplorerView, Subject};
+use paseo_workspaces::{ExplorerView, Launch, Subject};
 use paseo_workspaces_view::names as list;
 use serde_json::json;
 
@@ -16,7 +17,7 @@ use super::explorer::{beside, explorer_tab, sees_changes};
 use super::files::file_tab;
 use super::panes::{left, right};
 use super::subagents::{child, inside};
-use super::{App, WIDE, agent_tab};
+use super::{App, WIDE, agent_tab, agents};
 
 impl App {
     fn prefer(&mut self, beside: Beside) {
@@ -93,7 +94,7 @@ fn the_menu_of_a_file_moves_it_to_the_side() {
 
 #[test]
 fn changes_open_at_the_side_once_or_always() {
-    let tab = list::tab(&Subject::Changes);
+    let tab = list::tab(&Subject::CHANGES);
     let mut app = sees_changes(&Rc::default());
     app.open_to_side(&changes::file(0));
     assert!(app.is_within(&right(), &tab));
@@ -122,4 +123,47 @@ fn what_an_agent_started_opens_beside_its_chat() {
     app.wait();
     assert!(app.is_within(&right(), &agent_tab("b")));
     assert!(app.is_within(&left(), &agent_tab("a")));
+}
+
+#[test]
+fn each_choice_of_the_diff_opens_another() {
+    let numbered = |number: u32| Name::of("workspace-tab", format_args!("working_diff_{number}"));
+    let kept = Rc::default();
+    let mut app = sees_changes(&kept);
+    app.look_away();
+    let first = list::tab(&Subject::CHANGES);
+    for _ in 0..2 {
+        app.driver.click(&list::NEW_TAB);
+        app.driver.click(&list::NEW_DIFF);
+        app.wait();
+    }
+    assert!(app.is_there(&first));
+    assert!(app.is_there(&numbered(2)));
+
+    // A new tab becomes one as well.
+    app.driver.click(&list::SPLIT_MENU_BUTTON);
+    app.driver.click(&list::SPLIT_RIGHT);
+    app.wait();
+    app.driver.click(&new_tab::launch(Launch::Diff));
+    app.wait();
+    assert!(app.is_within(&right(), &numbered(3)));
+    assert!(!app.is_there(&new_tab::PAGE));
+
+    // The list of changes leads to the first one.
+    app.driver.click(&pressed(&changes::file(0)));
+    app.wait();
+    assert!(!app.is_there(&numbered(4)));
+    assert!(app.is_within(&left(), &first));
+    drop(app);
+
+    let mut app = App::open_again(WIDE, &kept);
+    app.tell_files(agents(), true);
+    app.wait();
+    assert!(app.is_there(&first) && app.is_there(&numbered(2)));
+    assert!(app.is_within(&right(), &numbered(3)));
+    app.driver.hover(&first);
+    app.driver.click(&list::close_tab(&Subject::CHANGES));
+    app.wait();
+    assert!(!app.is_there(&first));
+    assert!(app.is_there(&numbered(2)) && app.is_there(&numbered(3)));
 }

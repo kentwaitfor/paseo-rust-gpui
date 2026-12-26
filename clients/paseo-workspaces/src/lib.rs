@@ -106,5 +106,7 @@ pub use side_pane::{OpensIn, Wish};
 pub use state::State;
 pub use tab_sheets::TabSheet;
 pub use tabs::own_title;
-pub use tabs::{FileSpot, Lines, Subject, Tab, Tabs, WantedFile, row_scrolls, tab_widths};
+pub use tabs::{
+    ChangesTab, FileSpot, Lines, Subject, Tab, Tabs, WantedFile, row_scrolls, tab_widths,
+};
 pub use workspace::{Heading, Kind, Service, Workspace};

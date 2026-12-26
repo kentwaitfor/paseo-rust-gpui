@@ -36,7 +36,7 @@ pub enum Subject {
     /// In the folder of the workspace, or a full path. See [`FileSpot`].
     File(String),
     /// Everything that changed in the workspace.
-    Changes,
+    Changes(ChangesTab),
     Commit(String),
     /// How the worktree with this ID was prepared.
     Setup(String),
@@ -44,7 +44,31 @@ pub enum Subject {
     New(u64),
 }
 
+/// Which of the tabs with all changes. The user can open several, and each goes to a file of its own.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct ChangesTab(Option<String>);
+
+impl ChangesTab {
+    const FIRST: &str = "working_diff";
+
+    /// By the name that is kept.
+    pub(crate) fn named(name: &str) -> Self {
+        Self((name != Self::FIRST).then(|| name.into()))
+    }
+
+    pub fn name(&self) -> &str {
+        self.0.as_deref().unwrap_or(Self::FIRST)
+    }
+
+    pub const fn is_first(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
 impl Subject {
+    /// The tab with all changes, if there is only one.
+    pub const CHANGES: Self = Self::Changes(ChangesTab(None));
+
     /// Whether its tab is there after the next start.
     pub(crate) const fn lasts(&self) -> bool {
         !matches!(self, Self::Commit(_) | Self::New(_))
@@ -115,7 +139,7 @@ pub struct Tabs {
     /// Where the user went last in the open files.
     lines: BTreeMap<String, Lines>,
     /// Where the user went last in the changes.
-    pub(crate) changed: Option<WantedFile>,
+    pub(crate) changed: BTreeMap<ChangesTab, WantedFile>,
 }
 
 /// What a tab shows.
@@ -148,7 +172,7 @@ impl Tabs {
             setups: BTreeMap::new(),
             started: BTreeSet::new(),
             lines: BTreeMap::new(),
-            changed: None,
+            changed: BTreeMap::new(),
         }
     }
 
@@ -159,7 +183,7 @@ impl Tabs {
         asked: BTreeSet<String>,
         setups: BTreeMap<String, DraftSetup>,
         lines: BTreeMap<String, Lines>,
-        changed: Option<WantedFile>,
+        changed: BTreeMap<ChangesTab, WantedFile>,
     ) -> Self {
         Self {
             workspace,
@@ -302,9 +326,26 @@ impl Tabs {
         };
     }
 
-    /// The file that the user picked last to see its changes.
-    pub fn changed_file(&self) -> Option<&WantedFile> {
-        self.changed.as_ref()
+    /// The files that the user picked last to see their changes, by the tabs for that.
+    pub fn changed_files(&self) -> &BTreeMap<ChangesTab, WantedFile> {
+        &self.changed
+    }
+
+    /// The tab with all changes that somebody finds who looks for one.
+    pub(crate) fn changes(&self) -> Subject {
+        let mut all = self.paned.all();
+        let own = all.find(|own| matches!(own, Subject::Changes(_)));
+        own.cloned().unwrap_or(Subject::CHANGES)
+    }
+
+    /// Another one of these, which is not open yet.
+    pub fn new_changes(&self) -> Subject {
+        let more = (2..).map(|number| format!("{}_{number}", ChangesTab::FIRST));
+        let mut all = [Subject::CHANGES]
+            .into_iter()
+            .chain(more.map(|name| Subject::Changes(ChangesTab(Some(name)))));
+        all.find(|own| !self.has(own))
+            .expect("there are fewer tabs than numbers")
     }
 
     /// Where the user went last in an open file.
@@ -570,7 +611,7 @@ impl Tabs {
                 }
             }
             Subject::File(path) => plain(file_name(path).into()),
-            Subject::Changes => plain("Diff".into()),
+            Subject::Changes(_) => plain("Diff".into()),
             Subject::Commit(sha) => plain(sha.chars().take(7).collect()),
             Subject::Setup(_) => Tab {
                 setup,
@@ -606,7 +647,7 @@ impl Tabs {
                 self.setups.remove(id);
             }
             Subject::File(path) => drop(self.lines.remove(path)),
-            Subject::Changes => self.changed = None,
+            Subject::Changes(tab) => drop(self.changed.remove(tab)),
             _ => {}
         }
     }

@@ -22,7 +22,7 @@ impl TabSheet {
             Subject::Subagent(_) | Subject::File(_) => true,
             Subject::Terminal(_)
             | Subject::Draft(_)
-            | Subject::Changes
+            | Subject::Changes(_)
             | Subject::Commit(_)
             | Subject::Setup(_)
             | Subject::New(_) => false,

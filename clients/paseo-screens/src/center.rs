@@ -378,7 +378,7 @@ impl Screens {
                     Subject::Subagent(_)
                     | Subject::Draft(_)
                     | Subject::New(_)
-                    | Subject::Changes
+                    | Subject::Changes(_)
                     | Subject::Setup(_)
                     | Subject::Commit(_) => TabKind::Other,
                 },

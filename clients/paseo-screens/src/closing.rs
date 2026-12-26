@@ -113,7 +113,7 @@ impl Screens {
             Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
             Subject::Draft(_) | Subject::Subagent(_) | Subject::New(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
-            Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => {
+            Subject::File(_) | Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) => {
                 Loss::Nothing
             }
             Subject::Agent(id) => {

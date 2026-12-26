@@ -117,7 +117,7 @@ fn name(subject: &Subject) -> String {
         Subject::Draft(id) => id.clone(),
         Subject::Subagent(_) => unreachable!("the stories have none"),
         Subject::File(path) => format!("file_{path}"),
-        Subject::Changes => "working_diff".into(),
+        Subject::Changes(own) => own.name().into(),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
         Subject::Setup(id) => format!("setup_{id}"),
         Subject::New(_) => "new".into(),

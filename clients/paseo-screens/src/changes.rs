@@ -360,7 +360,7 @@ fn panel(shows: Shows, window: &mut Window, cx: &mut Context<Panel>) -> Panel {
 }
 
 fn shows(place: Watcher, preferences: Preferences, window: &Window) -> Shows {
-    if place == Watcher::Tab {
+    if matches!(place, Watcher::Tab(_)) {
         return Shows::Changes;
     }
     let size = window.viewport_size();

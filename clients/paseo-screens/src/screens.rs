@@ -1494,7 +1494,7 @@ impl Screens {
                 let pane = self.files.get(&(tab.workspace.clone(), path.clone()));
                 pane.map_or_else(not_there, |pane| pane.clone().into_any_element())
             }
-            Subject::Changes | Subject::Commit(_) => {
+            Subject::Changes(_) | Subject::Commit(_) => {
                 let pane = self.explorer();
                 let pane = pane.and_then(|pane| pane.read(cx).tab(&tab.subject));
                 pane.map_or_else(not_there, IntoElement::into_any_element)

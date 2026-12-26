@@ -72,7 +72,7 @@ impl Screens {
                 .flat_map(Tabs::alive)
                 .collect(),
             shown: seen.iter().map(|tab| &tab.subject).collect(),
-            changed: self.shown_tabs().and_then(Tabs::changed_file),
+            changed: self.shown_tabs().map(Tabs::changed_files),
             agents: self.recipients(),
             near,
         };
@@ -171,7 +171,7 @@ impl Screens {
                 let place = self.opens_in(|beside| match from {
                     From::Files => beside.explorer_files,
                     From::Explorer => beside.changes,
-                    From::Tab => beside.changed_files,
+                    From::Tab(_) => beside.changed_files,
                 });
                 self.look_at(place, &Wish::File(file.clone()), cx);
             }

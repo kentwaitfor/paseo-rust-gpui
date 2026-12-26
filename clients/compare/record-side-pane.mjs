@@ -56,7 +56,15 @@ const some = () =>
     () => ({ kind: "working_diff" }),
     () => ({ kind: "working_diff", focusPath: pick(["one", "two"]), focusRequestId: ++requests }),
   ])();
-const nameOf = (target) => `${target.kind}_${target.agentId ?? target.terminalId ?? target.path ?? ""}`;
+/** There can be several tabs with all changes, so those have numbers in the order in which they are read. */
+const told = (tab) => {
+  if (tab.target.kind !== "working_diff") return tab.target;
+  return { ...tab.target, at: tabs().filter((other) => other.target.kind === "working_diff").indexOf(tab) };
+};
+const nameOf = (tab) => {
+  const { kind, agentId, terminalId, path, at, focusPath } = told(tab);
+  return `${kind}_${agentId ?? terminalId ?? path ?? at ?? ""}${focusPath ? `_${focusPath}` : ""}`;
+};
 const rank = (tab) => ({ agent: 0, terminal: 1 })[tab.target.kind] ?? 2;
 const isNew = (tab) => tab.target.kind === "new_tab";
 const own = () => useWorkspaceLayoutStore.getState();
@@ -74,7 +82,7 @@ const drawn = (node) => {
 };
 
 const seen = () => {
-  const name = (id) => nameOf(tabs().find((tab) => tab.tabId === id).target);
+  const name = (id) => nameOf(tabs().find((tab) => tab.tabId === id));
   const isThere = (id) => tabs().some((tab) => tab.tabId === id);
   const parents = Object.entries(layout().parentTabIdByTabId ?? {}).filter((pair) => pair.every(isThere));
   const place = (id) => {
@@ -82,7 +90,7 @@ const seen = () => {
     return at < 0 ? null : at;
   };
   return {
-    panes: panes().map((pane) => ({ tabs: pane.tabs.map((tab) => nameOf(tab.target)), selected: name(pane.focusedTabId) })),
+    panes: panes().map((pane) => ({ tabs: pane.tabs.map(nameOf), selected: name(pane.focusedTabId) })),
     focused: place(layout().focusedPaneId),
     side: place(own().sidePaneIdByWorkspace[workspaceKey]),
     parents: Object.fromEntries(parents.map(([child, parent]) => [name(child), name(parent)])),
@@ -92,36 +100,41 @@ const seen = () => {
 
 /** What the user did, after it is done. */
 function step() {
-  const kind = pick(["open", "open", "open", "look", "look", "look", "beside", "beside", "close", "close", "closePane", "select", "move", "split", "unsaved"]);
+  const kind = pick(["open", "open", "open", "look", "look", "look", "beside", "beside", "diff", "close", "close", "closePane", "select", "move", "split", "unsaved"]);
   const at = Math.floor(random() * panes().length);
   const pane = panes()[at];
   const target = some();
   const isBeside = random() < 0.5;
   const preferences = { chatFiles: isBeside };
   const parent = random() < 0.7 ? pick(tabs().filter((tab) => !isNew(tab))) : undefined;
+  const from = parent && told(parent);
   const open = { workspaceKey, target, source: "chatFiles", preferences };
   const tab = pick(tabs().filter((tab) => !isNew(tab)));
   switch (kind) {
     case "open":
       beside.openPreferredWorkspaceTarget({ ...open, parentTabId: parent?.tabId });
-      return { kind, target, isBeside, parent: parent?.target };
+      return { kind, target, isBeside, parent: from };
     case "look":
       beside.openPreferredWorkspacePreview({ ...open, explorerSidebarPaneId, lastMainPaneId: layout().focusedPaneId });
       return { kind, target, isBeside };
     case "beside":
       beside.openWorkspaceTargetBeside({ workspaceKey, target, parentTabId: parent?.tabId });
-      return { kind, target, parent: parent?.target };
+      return { kind, target, parent: from };
     case "closePane":
       if (panes().length === 1) return null;
       // As the command does it: the tabs one by one, agents and terminals first.
       for (const { tabId } of pane.tabs.toSorted((a, b) => rank(a) - rank(b))) own().closeTab(workspaceKey, tabId);
       own().closePane(workspaceKey, pane.id);
       return { kind, pane: at };
+    case "diff":
+      own().openTab({ workspaceKey, target: { kind: "working_diff" }, intent: "new", placement: { mode: "pane", paneId: pane.id } });
+      return { kind, pane: at };
     case "split":
       own().splitPaneEmpty(workspaceKey, { targetPaneId: pane.id, position: "bottom" });
       return { kind, pane: at };
   }
   if (!tab) return null;
+  const done = { kind, target: told(tab), pane: at };
   switch (kind) {
     case "close":
       own().closeTab(workspaceKey, tab.tabId);
@@ -135,7 +148,7 @@ function step() {
     case "unsaved":
       unsaved.add(tab.tabId);
   }
-  return { kind, target: tab.target, pane: at };
+  return done;
 }
 
 for (let count = Number(values.stories); count > 0; count--) {
@@ -148,7 +161,7 @@ for (let count = Number(values.stories); count > 0; count--) {
     // It is gone with its tab.
     for (const id of unsaved) if (!tabs().some((tab) => tab.tabId === id)) unsaved.delete(id);
     // The original can have a file in two tabs. The port can't.
-    const names = tabs().filter((tab) => !isNew(tab)).map((tab) => nameOf(tab.target));
+    const names = tabs().filter((tab) => !isNew(tab)).map(nameOf);
     if (new Set(names).size < names.length) break;
     if (done) steps.push({ ...done, seen: seen() });
   }
