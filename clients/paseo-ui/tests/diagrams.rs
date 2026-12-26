@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -178,6 +179,16 @@ impl Person {
     fn copies(&mut self) -> Option<String> {
         self.driver.press(COPY);
         self.driver.update(|_, cx| cx.read_from_clipboard()?.text())
+    }
+
+    fn taps(&mut self, at: Point<Pixels>) {
+        self.driver.touch(at, &[], Duration::ZERO);
+        self.driver.lift(false);
+    }
+
+    fn taps_on(&mut self, name: &Name) {
+        let place = self.driver.find(name).expect("nothing has this name");
+        self.taps(place.center());
     }
 
     fn wanted(&self) -> Vec<Wanted> {
@@ -366,4 +377,24 @@ fn the_app_for_phones_opens_a_diagram_with_a_tap() {
     assert_eq!(person.driver.find(&source), None);
     person.driver.click(&names::MERMAID_CLOSE);
     assert_eq!(person.driver.find(&names::MERMAID_WINDOW), None);
+}
+
+#[test]
+fn a_finger_opens_each_diagram_of_a_text_and_presses_the_buttons_over_it() {
+    let one = "```mermaid\n1152x400\n```";
+    let mut person = Person::reads_in(&format!("{one}\n\n{one}"), PhoneApp(true));
+    let seen = person.sees_diagram().expect("a diagram");
+    // The other one has the same height.
+    let next = seen.size.height + px(20.);
+    let below = seen.origin.y < seen.size.height;
+    let other = point(px(0.), if below { next } else { -next });
+    let source = Name::new("mermaid-source");
+    for at in [seen.center(), seen.center() + other] {
+        person.taps(at);
+        assert!(person.driver.find(&names::MERMAID_WINDOW).is_some());
+        person.taps_on(&names::MERMAID_SOURCE);
+        assert!(person.driver.find(&source).is_some());
+        person.taps_on(&names::MERMAID_CLOSE);
+        assert_eq!(person.driver.find(&names::MERMAID_WINDOW), None);
+    }
 }

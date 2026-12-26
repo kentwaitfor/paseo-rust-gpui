@@ -657,7 +657,9 @@ impl Markdown {
         if PhoneApp::is_here(cx) {
             let picture = markdown.read(cx).diagrams.get(number)?.picture()?.clone();
             let picture = still(picture).on_click(move |_, window, cx| enlarge(window, cx));
-            return Some((picture.into_any_element(), true));
+            // Two in one text would hear each other's taps under the same id.
+            let own = div().id(("diagram", number)).size_full().child(picture);
+            return Some((own.into_any_element(), true));
         }
         let actions = || {
             let turn = does(|markdown, number, cx| markdown.turn_diagram(number, true, cx));

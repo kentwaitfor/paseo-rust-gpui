@@ -105,6 +105,8 @@ impl DiagramView {
             .absolute()
             .top(insets.top + px(12.))
             .right_4()
+            // Else the picture below takes a finger on them.
+            .occlude()
             .flex()
             .gap_2()
             .children(self.phone_buttons(cx));
