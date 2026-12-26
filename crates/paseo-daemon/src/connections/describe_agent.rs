@@ -89,10 +89,13 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             Status::Closed => AgentStatus::Closed,
         },
         background_work: agent.background().filter(|_| !hidden).map(|all| {
+            let count = |number: usize| i64::try_from(number).unwrap_or(i64::MAX);
+            let heartbeats = agent.heartbeats();
+            let some = |number: usize| (heartbeats > 0).then(|| count(number));
             AgentBackgroundWorkSummary {
-                count: i64::try_from(all.len()).unwrap_or(i64::MAX),
-                running_count: None,
-                heartbeat_count: None,
+                count: count(all.len()),
+                running_count: some(all.len() - heartbeats),
+                heartbeat_count: some(heartbeats),
             }
         }),
         waiting_on: waiting,

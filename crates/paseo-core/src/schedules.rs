@@ -173,7 +173,7 @@ pub enum Isolation {
 }
 
 /// What a schedule starts its agents with.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct NewAgent {
     pub provider: String,
     pub cwd: String,

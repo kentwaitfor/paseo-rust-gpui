@@ -2,7 +2,7 @@
 
 use std::net::Ipv4Addr;
 
-use crate::{Direct, Endpoint};
+use crate::{Connection, Endpoint};
 
 /// The kind of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,12 +11,17 @@ pub enum Route {
     Loopback,
     Tailscale,
     Direct,
+    /// To the daemon on this machine, past every network.
+    Socket,
 }
 
 impl Route {
     /// `is_local` tells that the daemon runs on this machine.
-    pub fn of(connection: &Direct, is_local: bool) -> Self {
-        let endpoint = &connection.endpoint;
+    pub fn of(connection: &Connection, is_local: bool) -> Self {
+        let endpoint = match connection {
+            Connection::Tcp(direct) => &direct.endpoint,
+            Connection::Socket(_) => return Self::Socket,
+        };
         if is_local && is_loopback(endpoint) {
             Self::Loopback
         } else if is_tailscale(endpoint) {
@@ -32,22 +37,42 @@ impl Route {
             Self::Loopback => "Localhost",
             Self::Tailscale => "Tailscale",
             Self::Direct => "Direct",
+            Self::Socket => "Local socket",
         }
     }
 
     /// One line for a list of hosts. A local one says no address there.
-    pub fn in_short(self, connection: &Direct) -> String {
+    pub fn in_short(self, connection: &Connection) -> String {
         match self {
-            Self::Loopback => "Local".into(),
+            Self::Loopback | Self::Socket => "Local".into(),
             Self::Tailscale | Self::Direct => {
-                format!("{} · {}", self.title(), address(&connection.endpoint))
+                format!("{} · {}", self.title(), place(connection))
+            }
+        }
+    }
+}
+
+/// Where a connection leads, as a list of them says it.
+pub fn place(connection: &Connection) -> String {
+    match connection {
+        Connection::Tcp(direct) => address(&direct.endpoint),
+        // The folders before the last one are the same for every socket of a person.
+        Connection::Socket(path) => {
+            let path = path.as_str();
+            let parts: Vec<_> = path
+                .split(['\\', '/'])
+                .filter(|it| !it.is_empty())
+                .collect();
+            match parts.as_slice() {
+                [_, .., folder, name] => format!("…/{folder}/{name}"),
+                _ => path.to_owned(),
             }
         }
     }
 }
 
 /// The address without a port that every web server has.
-pub fn address(endpoint: &Endpoint) -> String {
+fn address(endpoint: &Endpoint) -> String {
     let text = endpoint.to_string();
     let short = text.strip_suffix(":443").or(text.strip_suffix(":80"));
     short.map(str::to_owned).unwrap_or(text)
@@ -86,12 +111,10 @@ pub fn latency(milliseconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Direct;
 
-    fn at(text: &str) -> Direct {
-        Direct {
-            endpoint: Endpoint::read(text).unwrap(),
-            use_tls: false,
-        }
+    fn at(text: &str) -> Connection {
+        Connection::from_listen(text).unwrap()
     }
 
     // The cases are Paseo's own.
@@ -127,11 +150,29 @@ mod tests {
     }
 
     #[test]
+    fn a_socket_shows_its_end() {
+        let socket = at("/var/folders/ab/T/paseo-501/owner-a1b2.sock");
+        let route = Route::of(&socket, false);
+        assert_eq!(
+            (route.title(), route.in_short(&socket)),
+            ("Local socket", "Local".into())
+        );
+        assert_eq!(place(&socket), "…/paseo-501/owner-a1b2.sock");
+        assert_eq!(place(&at("/run/x.sock")), "/run/x.sock");
+    }
+
+    #[test]
     fn usual_ports_are_left_out() {
-        let short = |text: &str| address(&at(text).endpoint);
+        let short = |text: &str| {
+            place(&Connection::Tcp(Direct {
+                endpoint: Endpoint::read(text).unwrap(),
+                use_tls: false,
+            }))
+        };
         assert_eq!(short("devbox.example.com:443"), "devbox.example.com");
         assert_eq!(short("example.com:80"), "example.com");
         assert_eq!(short("127.0.0.1:6767"), "127.0.0.1:6767");
+        assert_eq!(short("[::1]:80"), "[::1]");
     }
 
     #[test]

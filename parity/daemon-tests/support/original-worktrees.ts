@@ -1,4 +1,4 @@
-const { createWorktree: create } = await import(
+const { createWorktree: create, getPaseoWorktreesRoot: rootOf } = await import(
   new URL("../utils/worktree.js", import.meta.resolve("@getpaseo/server")).href
 );
 const { readPaseoWorktreeMetadata: read } = await import(
@@ -15,3 +15,6 @@ export const createWorktree: (options: {
 
 /** What the original wrote down about a worktree. */
 export const readPaseoWorktreeMetadata: (folder: string) => Promise<{ baseRef?: string } | null> = read;
+
+/** The folder where the original makes the worktrees of a repository. */
+export const getPaseoWorktreesRoot: (repository: string, paseoHome: string) => Promise<string> = rootOf;

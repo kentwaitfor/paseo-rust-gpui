@@ -2,8 +2,10 @@
 
 use std::io;
 
+use paseo_shell_environment::System;
+
 use crate::launch::Request;
-use crate::machine::{Machine, System};
+use crate::machine::Machine;
 use crate::path::trim;
 use crate::xcode;
 
