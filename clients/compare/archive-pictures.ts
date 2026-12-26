@@ -1,5 +1,5 @@
-// Draws how a workspace is archived and a project removed from the sidebar, in Paseo's web app and in ours, and saves the pictures side by
-// side. `side-by-side.ts` tells what it needs.
+// Draws the card beside a workspace, and how a workspace is archived and a project removed from the sidebar, in Paseo's
+// web app and in ours, and saves the pictures side by side. `side-by-side.ts` tells what it needs.
 //
 //   node archive-pictures.ts <folder for the pictures>
 //
@@ -36,7 +36,7 @@ try {
 
   const both = await SideBySide.open(world, workspace.id, folder, { width: 1200, height: 800 });
   try {
-    const parts = '[data-testid^="sidebar-workspace-"], [data-testid^="workspace-archived"], [role="menu"], [role="dialog"]';
+    const parts = '[data-testid^="sidebar-workspace-"], [data-testid*="hover-card"], [data-testid^="workspace-archived"], [role="menu"], [role="dialog"]';
     const look = (name: string) => both.look(name, parts);
     const row = `sidebar-workspace-row-srv_parity:${tree.id}`;
     const button = `sidebar-workspace-archive-button-srv_parity:${tree.id}`;
@@ -45,6 +45,13 @@ try {
 
     await both.point(row);
     await look("hovered");
+    await both.point("hover-card-workspace-cwd");
+    await look("card-folder");
+    await both.click("hover-card-workspace-branch");
+    await look("card-copied");
+    await both.press("Escape", "Escape");
+    await both.point("sidebar-settings");
+    await both.point(row);
     await both.point(button);
     await look("button");
     await both.click(row, "right");

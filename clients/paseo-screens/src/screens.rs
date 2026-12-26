@@ -349,6 +349,7 @@ impl Screens {
             || directory.workspaces.iter().next().is_some();
         Host {
             id,
+            name: self.told.name.as_deref().unwrap_or(&id.0),
             archiving: &going.archiving,
             removing: &going.removing,
             told: has_told.then(|| (&directory.workspaces).into()),
