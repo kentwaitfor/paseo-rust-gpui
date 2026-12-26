@@ -12,7 +12,7 @@ const LONGEST_LINE: usize = 2000;
 /// Also how far to look for the ends of a line that takes many rows.
 const LONGEST_PATH: usize = 500;
 /// Of those that lead somewhere, only so many of a line are links.
-const MOST: usize = 10;
+pub const MOST: usize = 10;
 
 /// The paths in the line of a row, and in what it runs on from and into. The address of each is its
 /// text, such as `src/main.rs:12`. Later ones can cover the same cells as earlier ones.

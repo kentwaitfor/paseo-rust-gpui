@@ -104,9 +104,9 @@ impl FilesPane {
     }
 
     /// Goes to a file or folder of the workspace.
-    pub(crate) fn reveal(&self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reveal(&self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.view.update(cx, |view, cx| {
-            view.reveal(Target::Entry(path), window, cx);
+            view.reveal(target, window, cx);
         });
     }
 

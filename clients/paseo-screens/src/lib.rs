@@ -4,6 +4,7 @@
 //! What the user wants of the daemon goes to a [`Daemon`]. The app has one with a connection.
 
 mod adding;
+mod agent_tab;
 mod answers;
 mod archived;
 mod archiving;
@@ -33,6 +34,7 @@ mod keys;
 mod labels;
 mod last;
 mod launching;
+mod links;
 mod live_choices;
 mod managing;
 pub mod names;

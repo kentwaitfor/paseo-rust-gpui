@@ -1,4 +1,4 @@
-//! What the user chose to see in chats.
+//! What the user chose for chats and files.
 
 use gpui::{App, Global};
 use paseo_chat_view::Shows;
@@ -9,6 +9,8 @@ pub struct Reading {
     pub shows: Shows,
     /// The outline beside the chat.
     pub has_outline: bool,
+    /// In the editor for files.
+    pub has_vim_keys: bool,
 }
 
 impl Default for Reading {
@@ -16,6 +18,7 @@ impl Default for Reading {
         Self {
             shows: Shows::default(),
             has_outline: true,
+            has_vim_keys: false,
         }
     }
 }

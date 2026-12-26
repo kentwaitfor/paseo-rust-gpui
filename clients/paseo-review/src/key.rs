@@ -34,6 +34,11 @@ impl Key {
         ))
     }
 
+    /// One that [`as_str`](Self::as_str) told.
+    pub fn known(text: &str) -> Self {
+        Self(text.into())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

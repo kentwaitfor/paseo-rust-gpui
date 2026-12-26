@@ -7,7 +7,7 @@ mod entry;
 mod files;
 mod sent;
 
-pub use basket::{Basket, Item, Part, Upload, split};
+pub use basket::{Basket, Body, Item, Part, Upload, split};
 pub use data::written_out;
 pub use entry::{Entry, Glyph, Kind, Lead, Source, There, count, kinds, names};
 pub use files::{file_type, picture_type};

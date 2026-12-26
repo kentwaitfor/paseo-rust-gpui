@@ -29,6 +29,7 @@ use paseo_client::Failure;
 use paseo_client::chat::{Content, Row, ToolStatus};
 use paseo_client::chats::Load;
 use paseo_client::creation::Boundary;
+use paseo_content::links::{Lead, Origin};
 use paseo_protocol::AgentRewindMode;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
@@ -69,7 +70,17 @@ impl Chat {
             cx.subscribe_self(move |_, event, _| match event {
                 ChatEvent::LoadOlder => asked.set(asked.get() + 1),
                 ChatEvent::LoadEnd => ends.set(ends.get() + 1),
-                ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
+                ChatEvent::OpenFile(file) => {
+                    let line = file.lines.start.map(|line| format!(":{line}"));
+                    let line = line.unwrap_or_default();
+                    wanted.borrow_mut().push(format!("{}{line}", file.path));
+                }
+                ChatEvent::OpenFound(file) => {
+                    wanted.borrow_mut().push(format!("find {}", file.ending));
+                }
+                ChatEvent::LookUp(file) => {
+                    wanted.borrow_mut().push(format!("look up {}", file.ending));
+                }
                 ChatEvent::OpenAgent(sender) => wanted.borrow_mut().push(sender.id.clone()),
                 ChatEvent::WriteCommand(command) => {
                     wanted.borrow_mut().push(format!("write {command}"));
@@ -946,6 +957,35 @@ fn links_open_pages_and_files() {
     let mut files = chat.files.borrow().clone();
     files.dedup();
     assert_eq!(files, ["https://example.com/a", "/work/src/main.rs"]);
+}
+
+#[test]
+fn a_link_to_a_file_says_where_it_leads() {
+    let mut own = feed(vec![prompt(2, 1, "Go"), reply(3, 1, "`main.rs:7`")]);
+    own.known = Arc::new(Known {
+        folder: Some("/work".into()),
+        ..Known::default()
+    });
+    let mut chat = Chat::open(DESKTOP, own);
+    let reply = chat.place(&names::reply("row-3"));
+    // The second text of the chat, as the texts are counted.
+    let text = usize::MAX / 2 + (1 << 24);
+    let tooltip = Name::of("link-tooltip", format!("{text}-0-0"));
+    chat.driver
+        .move_mouse(reply.origin + point(px(20.), px(24.)));
+    chat.driver.wait(Duration::from_millis(500));
+    assert_eq!(*chat.files.borrow(), ["look up main.rs"]);
+    assert!(!chat.has(&tooltip));
+
+    let Lead::LookFor(search) = Lead::of("main.rs:7", Origin::Code, Some("/work"), None) else {
+        panic!("a search");
+    };
+    let view = chat.view.clone();
+    let found = "src/main.rs".to_owned();
+    chat.driver
+        .update(|_, cx| view.update(cx, |view, cx| view.found_file(&search, found, cx)));
+    chat.settle();
+    assert!(chat.has(&tooltip));
 }
 
 #[test]

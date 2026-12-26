@@ -33,12 +33,13 @@ use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::{Folders, Found};
-use paseo_client::files::open::{News as FileNews, Trouble};
-use paseo_client::files::{FileRead, Read, ReadFile};
+use paseo_client::files::open::{News as FileNews, Trouble, Version};
+use paseo_client::files::{FileRead, Folder, Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::references::{Found as Reference, readable};
+use paseo_client::resume::{self, NoCommand};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
@@ -55,8 +56,9 @@ use paseo_network::{
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
-    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
+    AgentSnapshotPayload, ListCommandsResponsePayloadCommandsItem, SessionInboundMessage,
+    SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
+    UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
     Answer, Available, Can, Checkout, Daemon, Delivery, Fetched, FromCheckout, FromTerminal, Hear,
@@ -455,6 +457,27 @@ impl Daemon for Shared {
         })
     }
 
+    fn reload(&self, agent: &str) -> Answer<History> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move {
+            Ok(match client.reload_agent(&agent).await? {
+                true => History::Diverged,
+                false => History::Same,
+            })
+        })
+    }
+
+    fn rename_agent(&self, agent: &str, name: &str) -> Answer<()> {
+        let (client, agent, name) = (self.client.clone(), agent.to_owned(), name.to_owned());
+        Box::pin(async move { client.rename_agent(&agent, &name).await })
+    }
+
+    fn resume_command(&self, agent: &AgentSnapshotPayload) -> Result<String, NoCommand> {
+        let config = self.client.daemon_config().shown().config;
+        let settings = config.and_then(|config| config.providers.clone());
+        resume::of_agent(agent, &settings.unwrap_or_default())
+    }
+
     fn detach(&self, agent: &str) -> Answer<()> {
         let (client, agent) = (self.client.clone(), agent.to_owned());
         Box::pin(async move { client.detach_agent(&agent).await })
@@ -564,6 +587,17 @@ impl Daemon for Shared {
         const MOST: u32 = 50;
         let (folders, text) = (self.client.folders(folder), text.to_owned());
         Box::pin(async move { folders.search(&text, MOST).await })
+    }
+
+    fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>> {
+        let (folders, ending) = (self.client.folders(folder), ending.to_owned());
+        Box::pin(async move { folders.search_ending(&ending).await })
+    }
+
+    fn list_folder(&self, workspace: &str, path: &str) -> Answer<Folder> {
+        let (client, workspace, path) =
+            (self.client.clone(), workspace.to_owned(), path.to_owned());
+        Box::pin(async move { client.list_folder(&workspace, &path).await })
     }
 
     fn follow_remote(
@@ -740,6 +774,11 @@ impl OpenFile for OpenedFile {
                 trouble => trouble.to_string(),
             })
         })
+    }
+
+    fn write(&self, text: &str, force: bool, cx: &mut App) -> Task<Result<Version, Trouble>> {
+        let written = self.file.write_text(text.to_owned(), force);
+        cx.spawn(async move |_| written.await)
     }
 }
 

@@ -143,7 +143,7 @@ enum Job {
 struct Write {
     content: Content,
     force: bool,
-    done: Done<()>,
+    done: Done<Version>,
 }
 
 #[derive(Clone)]
@@ -158,11 +158,14 @@ struct Writing {
     is_second_try: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-struct Version {
-    size: u64,
-    modified_at: String,
-    revision: Option<String>,
+/// What the disk had at one time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    pub size: u64,
+    /// As the daemon wrote it.
+    pub modified_at: String,
+    /// Older daemons do not tell it.
+    pub revision: Option<String>,
 }
 
 impl Version {
@@ -309,7 +312,7 @@ impl OpenFiles {
         id: FileId,
         text: &str,
         force: bool,
-        done: Done<()>,
+        done: Done<Version>,
     ) {
         let has_mark = self.files.get(&id).is_some_and(|file| file.has_mark);
         let mark = if has_mark { "\u{feff}" } else { "" };
@@ -324,7 +327,7 @@ impl OpenFiles {
         id: FileId,
         bytes: Arc<[u8]>,
         force: bool,
-        done: Done<()>,
+        done: Done<Version>,
     ) {
         self.write(now, connection, id, Content::Bytes(bytes), force, done);
     }
@@ -712,7 +715,7 @@ impl OpenFiles {
         id: FileId,
         content: Content,
         force: bool,
-        done: Done<()>,
+        done: Done<Version>,
     ) {
         let write = Write {
             content,
@@ -833,12 +836,13 @@ impl OpenFiles {
         };
         let outcome = match answer {
             Ok(FileWriteResult::Written(written)) => {
-                file.adopt(Version {
+                let version = Version {
                     size: super::whole(written.size),
                     modified_at: written.modified_at,
                     revision: written.revision,
-                });
-                Ok(())
+                };
+                file.adopt(version.clone());
+                Ok(version)
             }
             Ok(FileWriteResult::Error(error)) => Err(refused(&error.error).into()),
             Ok(FileWriteResult::Conflict(conflict)) => match &conflict.version {
@@ -865,7 +869,7 @@ impl OpenFiles {
         now: Moment,
         connection: &mut Connection,
         id: FileId,
-        outcome: Result<(), Trouble>,
+        outcome: Result<Version, Trouble>,
     ) {
         let writing = self.files.get_mut(&id).and_then(|file| file.writing.take());
         self.tell_change(now, connection, id);

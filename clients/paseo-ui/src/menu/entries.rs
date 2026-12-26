@@ -59,6 +59,7 @@ pub struct Item<A> {
     pub(super) mark: Mark,
     pub(super) shortcut: Option<KeyHint>,
     pub(super) hint: Option<SharedString>,
+    pub(super) tooltip: Option<SharedString>,
     pub(super) status: Status,
     pub(super) is_disabled: bool,
     pub(super) is_muted: bool,
@@ -148,6 +149,7 @@ impl<A> Item<A> {
             mark: Mark::None,
             shortcut: None,
             hint: None,
+            tooltip: None,
             status: Status::Idle,
             is_disabled: false,
             is_muted: false,
@@ -247,6 +249,13 @@ impl<A> Item<A> {
     #[must_use]
     pub fn hint(mut self, text: impl Into<SharedString>) -> Self {
         self.hint = Some(text.into());
+        self
+    }
+
+    /// What it does, in more words. It comes beside the menu once the mouse rests on it for a moment.
+    #[must_use]
+    pub fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 

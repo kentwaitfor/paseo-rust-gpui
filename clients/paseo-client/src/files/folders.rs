@@ -4,10 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use paseo_protocol::{
-    DirectorySuggestionsRequest, DirectorySuggestionsResponsePayload,
-    DirectorySuggestionsResponsePayloadEntriesItem, FileEntryCreateRequest,
-    FileEntryCreateRequestKind, FileEntryDeleteRequest, FileEntryDuplicateRequest,
-    FileEntryRenameRequest, SessionOutboundMessage,
+    DirectorySuggestionsRequest, DirectorySuggestionsRequestMatchMode,
+    DirectorySuggestionsResponsePayload, DirectorySuggestionsResponsePayloadEntriesItem,
+    FileEntryCreateRequest, FileEntryCreateRequestKind, FileEntryDeleteRequest,
+    FileEntryDuplicateRequest, FileEntryRenameRequest, SessionOutboundMessage,
 };
 
 use super::{Folder, refused};
@@ -219,7 +219,16 @@ pub fn search(workspace: &str, text: &str, at_most: u32) -> DirectorySuggestions
     }
 }
 
-/// The answer to [`search`].
+/// The question for a file of a workspace whose path ends with a text.
+pub fn search_ending(workspace: &str, ending: &str) -> DirectorySuggestionsRequest {
+    DirectorySuggestionsRequest {
+        include_directories: Some(false),
+        match_mode: Some(DirectorySuggestionsRequestMatchMode::Suffix),
+        ..search(workspace, ending, 1)
+    }
+}
+
+/// The answer to [`search`] and [`search_ending`].
 pub fn found(answer: &DirectorySuggestionsResponsePayload) -> Result<Vec<Found>, Failure> {
     match answer.error.as_deref() {
         None | Some("") => Ok(answer.entries.clone().unwrap_or_default()),

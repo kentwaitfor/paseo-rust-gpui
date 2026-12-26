@@ -26,6 +26,8 @@ pub(super) const ATTEMPTS: u32 = 3;
 pub(super) enum Asked {
     /// The newest rows.
     Tail,
+    /// The same. The daemon hears how far the chat goes that is there.
+    TailSince(Place),
     After(Place),
     Before(Place),
     /// An old prompt, with as much before as after it.
@@ -42,6 +44,7 @@ impl Asked {
         };
         let (direction, cursor) = match self {
             Self::Tail => (Direction::Tail, None),
+            Self::TailSince(place) => (Direction::Tail, cursor(place, 0)),
             Self::After(place) => (Direction::After, cursor(place, 0)),
             Self::Before(place) => (Direction::Before, cursor(place, 0)),
             Self::Around(place) => (Direction::Before, cursor(place, PAGE / 2 + 1)),
@@ -86,6 +89,8 @@ pub(super) enum For {
     Jump(u64),
     /// The user goes to the end of the chat.
     Return,
+    /// The daemon loaded the agent again.
+    Reload(u64),
 }
 
 /// Whoever waits for a page.

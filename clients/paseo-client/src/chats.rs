@@ -153,6 +153,9 @@ pub struct Chats {
     /// Chats whose next newest page replaces what is there.
     forced: HashSet<String>,
     jumps: u64,
+    reloads: u64,
+    /// The end of each of them that nobody took yet.
+    reloaded: Vec<(u64, Result<(), Failure>)>,
     has_changed: bool,
     /// The chats that changed since they were last kept on the disk.
     unkept: HashSet<String>,
@@ -237,6 +240,27 @@ impl Chats {
     pub fn return_to_end(&mut self, around: &mut Around<'_>, agent: &str) {
         self.change(agent).newest = Load::Loading;
         self.fetch(around, agent, Asked::Tail, For::Return);
+    }
+
+    /// Asks for the newest rows after the daemon loaded the agent again. It answers with nothing but the end of the chat
+    /// that is there, unless that has become another one. [`take_reloaded`](Self::take_reloaded) tells the end by this
+    /// number.
+    pub fn reload(&mut self, around: &mut Around<'_>, agent: &str) -> u64 {
+        self.reloads += 1;
+        let known = self.open.get(agent).filter(|open| open.is_synced);
+        let known = known.and_then(|open| open.chat.coverage.as_ref());
+        let asked = known.map_or(Asked::Tail, |own| {
+            Asked::TailSince(Place {
+                epoch: own.epoch.clone(),
+                seq: own.end,
+            })
+        });
+        self.fetch(around, agent, asked, For::Reload(self.reloads));
+        self.reloads
+    }
+
+    pub fn take_reloaded(&mut self) -> Vec<(u64, Result<(), Failure>)> {
+        std::mem::take(&mut self.reloaded)
     }
 
     /// Shows what the user sends, before the daemon has it. `id` is the client's name for it.
@@ -591,6 +615,7 @@ impl Chats {
                 open.newest = load();
                 open.ended_returns += 1;
             }
+            For::Reload(number) => self.reloaded.push((number, answer.map(|_| ()))),
             For::Replacement | For::Older | For::Jump(_) | For::Return => {}
         }
     }

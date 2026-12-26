@@ -33,6 +33,7 @@ pub use self::row::{Draw, Row};
 use crate::clamped::clamped;
 use crate::color::Color;
 use crate::content::thumbnail;
+use crate::control::{Tipped, Tooltip};
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::{self, lines};
 use crate::icon::Icon;
@@ -63,6 +64,8 @@ const OPEN_AFTER: Duration = Duration::from_millis(90);
 const CLOSE_AFTER: Duration = Duration::from_millis(260);
 /// iOS may still take the sheet away, and something else could not come up before that is over.
 const ACT_AFTER: Duration = Duration::from_millis(250);
+const TOOLTIP_DELAY: Duration = Duration::from_millis(250);
+const TOOLTIP_DISTANCE: Pixels = px(10.);
 
 /// A disc in a color that can be chosen, or an empty one.
 pub fn swatch(color: Option<Color>, theme: &Theme) -> Div {
@@ -704,8 +707,17 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             }
         );
         let filled = colors.surface2;
+        let tooltip = item.tooltip.clone().map(|text| {
+            let tooltip = Tooltip {
+                delay: TOOLTIP_DELAY,
+                ..Tooltip::new(text, Side::Right)
+            };
+            Tipped::new(item.name.clone(), tooltip, TOOLTIP_DISTANCE)
+        });
         div()
             .named(item.name.clone())
+            .relative()
+            .children(tooltip)
             .role(if stays_open {
                 Role::CheckBox
             } else {

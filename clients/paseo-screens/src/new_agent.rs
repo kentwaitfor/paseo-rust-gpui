@@ -2,9 +2,9 @@
 //! the agent, which then takes over the tab.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::{mem, slice};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Subscription, Window, div};
@@ -25,7 +25,7 @@ use crate::attach::FAILED_TO_PASTE;
 use crate::boxes::dock;
 use crate::daemon::Told;
 use crate::new_workspace::{Origin, Page};
-use crate::parts::keys;
+use crate::parts::parts_of;
 use crate::profiles::Profiles;
 use crate::screens::Screens;
 
@@ -294,7 +294,8 @@ impl Screens {
                 self.show_tabs(cx);
                 self.follow_repository(cx);
             }
-            BoxEvent::Dropped(part) => self.forget_parts(slice::from_ref(part), cx),
+            BoxEvent::OpenChanges => self.open_changes(cx),
+            BoxEvent::Dropped(part) => self.drop_part(part, cx),
             BoxEvent::Attach(wanted) => Self::choose_attachments(own, *wanted, window, cx),
             BoxEvent::AttachPictures(paths) => {
                 Self::attach_pictures(own, paths.clone(), FAILED_TO_PASTE, window, cx);
@@ -455,7 +456,7 @@ impl Screens {
         }
         new.form.remember(known, last);
         storage(cx).write(LastUsed::NAME, &last.write());
-        let parts = keys(&items);
+        let parts = parts_of(&items);
         let (pictures, attachments) = split(items);
         let prompt = Draft {
             text: text.into(),
@@ -480,7 +481,7 @@ impl Screens {
             let _ = screens.update_in(cx, |screens, window, cx| {
                 match result {
                     Ok(agent) => {
-                        screens.forget_parts(&parts, cx);
+                        screens.parts_went(&parts, cx);
                         screens.started(&draft, agent, window, cx);
                     }
                     Err(why) => screens.did_not_start(&draft, why.to_string(), window, cx),

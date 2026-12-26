@@ -4230,6 +4230,7 @@ name = "paseo-client"
 version = "0.22.4-alpha.1"
 dependencies = [
  "flate2",
+ "indexmap",
  "paseo-protocol",
  "paseo-relay",
  "serde",

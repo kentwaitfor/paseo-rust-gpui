@@ -19,7 +19,7 @@ use crate::terminal::default_colors;
 use crate::{finding, names};
 
 /// Of the title of a terminal.
-const MOST_LETTERS: usize = 200;
+pub(crate) const MOST_LETTERS: usize = 200;
 
 /// Sets up the keys that are none of the app's shortcuts.
 pub fn init(cx: &mut App) {

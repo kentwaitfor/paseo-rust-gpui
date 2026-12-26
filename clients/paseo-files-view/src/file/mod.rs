@@ -19,8 +19,8 @@ use paseo_files::draft::{Conflict, News, Status};
 use paseo_files::{Content, Link, Page, Reader, Source as Presentation, Viewer, size_text};
 use paseo_ui::color::Color;
 use paseo_ui::content::{
-    Choices, Cursor, Enlarged, Followed, Form, Picture, Press as LinkPress, Source, SourceEvent,
-    VimMode,
+    Choices, Cursor, Enlarged, Followed, Form, KnownPlace, Picture, Press as LinkPress, Source,
+    SourceEvent, VimMode,
 };
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
@@ -89,6 +89,8 @@ pub enum FileEvent {
     Download,
     /// Somebody pressed a link in the text. It starts from the folder of the file.
     Followed(Followed, LinkPress),
+    /// The mouse is over a link in the text.
+    Hovered(Followed),
     /// Show this picture of the text larger.
     Enlarged(Enlarged),
     /// Get a picture of the text, and answer with [`FileView::set_picture`].
@@ -144,6 +146,7 @@ pub struct FileView {
     going: Vec<Going>,
     asks_for_line: bool,
     has_vim_keys: bool,
+    known: Option<KnownPlace>,
 }
 
 impl EventEmitter<FileEvent> for FileView {}
@@ -168,6 +171,7 @@ impl FileView {
             going: Vec::new(),
             asks_for_line: false,
             has_vim_keys: false,
+            known: None,
         }
     }
 
@@ -177,6 +181,13 @@ impl FileView {
     pub fn editable(mut self, disk: Rc<dyn Disk>, cx: &mut Context<Self>) -> Self {
         self.disk = Some(disk);
         cx.on_release(Self::finish_editing).detach();
+        self
+    }
+
+    /// Tells where the links of its text lead.
+    #[must_use]
+    pub fn known_places(mut self, known: KnownPlace) -> Self {
+        self.known = Some(known);
         self
     }
 
@@ -435,7 +446,8 @@ impl FileView {
             match &mut text.preview {
                 Some(preview) => preview.set_text(&whole, &self.location, cx),
                 None => {
-                    let preview = Preview::new(page, &whole, &self.location, look, cx);
+                    let known = self.known.clone();
+                    let preview = Preview::new(page, &whole, &self.location, look, known, cx);
                     text.preview = Some(Box::new(preview));
                 }
             }

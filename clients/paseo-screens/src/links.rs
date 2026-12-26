@@ -1,0 +1,288 @@
+//! Files and folders that a text mentions, and how they open. All kinds of texts come here.
+
+use std::collections::HashMap;
+
+use gpui::{App, Context, Entity, Task, Window};
+use paseo_chat_view::{ChatEvent, ChatView};
+use paseo_client::files::ReadFile;
+use paseo_content::links::{
+    FileTarget, Mentioned, Search, full_path, is_absolute, is_same_folder, mentioned, relative_path,
+};
+use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::{FileSpot, HostId, Subject, WorkspaceKey};
+
+use crate::file::{FilePane, FromFile};
+use crate::screens::Screens;
+use crate::terminal::{OpenPath, TerminalPane};
+
+/// Where somebody pressed a link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Text {
+    /// Agents often leave out the first folder of a path. Such a file is looked for.
+    Chat,
+    File,
+    /// Each press opens something here, also if the one before is still on its way.
+    Terminal,
+}
+
+/// A text with links.
+#[derive(Debug, Clone)]
+pub(crate) struct Around {
+    pub(crate) text: Text,
+    /// The paths in it start here.
+    pub(crate) folder: Option<String>,
+}
+
+impl Around {
+    pub(crate) fn chat(view: &Entity<ChatView>, cx: &App) -> Self {
+        Self {
+            text: Text::Chat,
+            folder: view.read(cx).folder().map(String::from),
+        }
+    }
+
+    fn folder(&self) -> Option<&str> {
+        let folder = self.folder.as_deref().map(str::trim);
+        folder.filter(|folder| !folder.is_empty())
+    }
+}
+
+/// The user went elsewhere if this is another one.
+type Spot = (Option<WorkspaceKey>, Option<Subject>);
+
+#[derive(Default)]
+pub(crate) struct Links {
+    /// Where files are, by their daemon, the folder and the end of the path that was written.
+    found: HashMap<(Option<HostId>, String, String), String>,
+    /// The last one that was pressed.
+    opening: Option<Task<()>>,
+}
+
+/// What a path turned out to lead to.
+enum Goal {
+    File(FileTarget),
+    Folder(String),
+}
+
+impl Screens {
+    fn spot(&self) -> Spot {
+        (self.selected.clone(), self.shown_tab().cloned())
+    }
+
+    /// Finds a file by the end of its path, and tells its path from the folder on. The daemon is asked until it has
+    /// found it once.
+    pub(crate) fn find_file(
+        &mut self,
+        search: &Search,
+        around: &Around,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<String>> {
+        let Some(folder) = around.folder() else {
+            return Task::ready(None);
+        };
+        let key = (self.host(), folder.to_owned(), search.ending.clone());
+        if let Some(found) = self.links.found.get(&key) {
+            return Task::ready(Some(found.clone()));
+        }
+        let answer = self.daemon.find_file(folder, &search.ending);
+        cx.spawn(async move |screens, cx| {
+            let path = answer.await.ok().flatten()?;
+            let _ = screens.update(cx, |screens, _| {
+                screens.links.found.insert(key, path.clone());
+            });
+            Some(path)
+        })
+    }
+
+    /// Opens a file that the daemon has to look for.
+    pub(crate) fn open_found(&mut self, search: Search, around: Around, cx: &mut Context<Self>) {
+        let (path, from) = (self.find_file(&search, &around, cx), self.spot());
+        cx.spawn(async move |screens, cx| {
+            let path = path.await;
+            let _ = screens.update(cx, |screens, cx| {
+                if screens.spot() != from {
+                    return;
+                }
+                match path.zip(around.folder()) {
+                    Some((path, folder)) => {
+                        let file = search.found(folder, &path);
+                        screens.open_mentioned(file, around, cx);
+                    }
+                    None => {
+                        let text = format!("No file found for {}", search.target.raw.trim());
+                        toast::show(Toast::error(text), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens a file in its tab, at its line, or a folder. Only the daemon can tell which of both it is.
+    pub(crate) fn open_mentioned(
+        &mut self,
+        file: FileTarget,
+        around: Around,
+        cx: &mut Context<Self>,
+    ) {
+        let goal = self.goal(file, &around, cx);
+        let (from, text) = (self.spot(), around.text);
+        let opening = cx.spawn(async move |screens, cx| {
+            let Some(goal) = goal.await else {
+                return;
+            };
+            let _ = screens.update(cx, |screens, cx| {
+                if screens.spot() == from {
+                    screens.go_to_goal(goal, &around, cx);
+                }
+            });
+        });
+        match text {
+            Text::Terminal => opening.detach(),
+            Text::Chat | Text::File => self.links.opening = Some(opening),
+        }
+    }
+
+    fn goal(
+        &self,
+        file: FileTarget,
+        around: &Around,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<Goal>> {
+        let folder = around.folder();
+        let path = match mentioned(&file.path, folder) {
+            None => return Task::ready(None),
+            Some(Mentioned::Folder(path)) => return Task::ready(Some(Goal::Folder(path))),
+            Some(Mentioned::File(path)) => path,
+        };
+        // Folders have no lines.
+        let asked = match file.lines.start {
+            None if folder.is_some() => ReadFile::named(&path, folder),
+            _ => None,
+        };
+        let moved = match around.text {
+            Text::Chat => Search::moved(&file, folder),
+            Text::File | Text::Terminal => None,
+        };
+        let moved = moved.zip(folder.map(String::from));
+        let daemon = self.daemon.clone();
+        cx.spawn(async move |_, _| {
+            if let Some(asked) = asked
+                && daemon
+                    .list_folder(&asked.workspace, &asked.path)
+                    .await
+                    .is_ok()
+            {
+                return Some(Goal::Folder(path));
+            }
+            if let Some((search, folder)) = moved
+                && let Ok(Some(found)) = daemon.find_file(&folder, &search.ending).await
+            {
+                return Some(Goal::File(search.found(&folder, &found)));
+            }
+            Some(Goal::File(file))
+        })
+    }
+
+    fn go_to_goal(&mut self, goal: Goal, around: &Around, cx: &mut Context<Self>) {
+        let file = match goal {
+            Goal::File(file) => file,
+            Goal::Folder(path) => return self.show_folder(&path, around.folder(), cx),
+        };
+        let path = match (around.text, mentioned(&file.path, around.folder())) {
+            // As in the original, a file can have two tabs because of this.
+            (Text::Terminal, _) => file.path,
+            (_, Some(Mentioned::File(path))) => path,
+            (_, Some(Mentioned::Folder(_)) | None) => return,
+        };
+        let spot = FileSpot::new(&path, file.lines.start, file.lines.end);
+        if let Some((spot, key)) = spot.zip(self.selected.clone()) {
+            self.open_file(key, spot, cx);
+        }
+    }
+
+    /// Shows a folder of the workspace beside it, and any other in the program of the system for that.
+    fn show_folder(&mut self, path: &str, start: Option<&str>, cx: &mut Context<Self>) {
+        let path = start.map_or_else(|| path.to_owned(), |start| full_path(path, start));
+        let inside = match self.folder() {
+            Some(own) if is_same_folder(&path, own) => Some(".".to_owned()),
+            Some(own) => relative_path(&path, own),
+            None => (!is_absolute(&path)).then(|| path.clone()),
+        };
+        match inside {
+            Some(inside) => self.explore(&inside, cx),
+            None => self.open_outer_folder(&path, cx),
+        }
+    }
+
+    /// What a chat wants with the files that its texts mention.
+    pub(crate) fn hear_links(
+        &mut self,
+        view: &Entity<ChatView>,
+        event: &ChatEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let around = Around::chat(view, cx);
+        match event {
+            ChatEvent::OpenFile(file) => self.open_mentioned(file.clone(), around, cx),
+            ChatEvent::OpenFound(search) => self.open_found(search.clone(), around, cx),
+            ChatEvent::LookUp(search) => {
+                let path = self.find_file(search, &around, cx);
+                let (view, search) = (view.downgrade(), search.clone());
+                cx.spawn(async move |_, cx| {
+                    if let Some(path) = path.await {
+                        // The chat may be closed by then.
+                        let _ = view.update(cx, |view, cx| view.found_file(&search, path, cx));
+                    }
+                })
+                .detach();
+            }
+            _ => {}
+        }
+    }
+
+    /// What somebody wants with the links and pictures in a file.
+    pub(crate) fn hear_file(
+        &mut self,
+        pane: &Entity<FilePane>,
+        event: &FromFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let around = Around {
+            text: Text::File,
+            folder: self.folder().map(String::from),
+        };
+        match event {
+            FromFile::Open(file) => self.open_mentioned(file.clone(), around, cx),
+            FromFile::Find(search) => self.open_found(search.clone(), around, cx),
+            FromFile::LookUp(search) => {
+                let path = self.find_file(search, &around, cx);
+                let (pane, search) = (pane.downgrade(), search.clone());
+                cx.spawn(async move |_, cx| {
+                    if let Some(path) = path.await {
+                        // Its tab may be closed by then.
+                        let _ = pane.update(cx, |pane, cx| pane.found_file(&search, path, cx));
+                    }
+                })
+                .detach();
+            }
+            FromFile::Modified => self.show_soon(cx),
+            FromFile::Enlarge(picture) => self.enlarge(picture.clone(), window, cx),
+        }
+    }
+
+    /// Somebody pressed a path in a terminal.
+    pub(crate) fn hear_terminal(
+        &mut self,
+        _: Entity<TerminalPane>,
+        OpenPath(file): &OpenPath,
+        cx: &mut Context<Self>,
+    ) {
+        let around = Around {
+            text: Text::Terminal,
+            folder: self.folder().map(String::from),
+        };
+        self.open_mentioned(file.clone(), around, cx);
+    }
+}

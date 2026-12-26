@@ -64,6 +64,11 @@ impl FileView {
         true
     }
 
+    /// Whether [`find`](Self::find) opens the bar now.
+    pub fn can_find(&self) -> bool {
+        self.searchable().is_some()
+    }
+
     /// The source that is seen, if its text can be searched. In the original, that is so in a browser.
     pub(super) fn searchable(&self) -> Option<Entity<Source>> {
         let Body::Text(Text {

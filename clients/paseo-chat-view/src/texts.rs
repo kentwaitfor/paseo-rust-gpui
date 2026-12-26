@@ -11,13 +11,13 @@ use gpui::{App, Context, Entity, EventEmitter, Pixels, SharedString, Subscriptio
 use paseo_attachments::{Source, There, written_out};
 use paseo_attachments_view::Album;
 use paseo_client::chat::{Picture as WrittenOut, Time};
-use paseo_content::links::{PicturePlace, picture_place};
+use paseo_content::links::{Lead, PicturePlace, Search, picture_place, shown_path};
 use paseo_content::markdown::find::Query;
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
 use paseo_ui::content::{
-    Bitmap, Choices, Density, Enlarged, Followed, Lettering, Listing, Markdown, Match, Picture,
-    Place, Plain, Press, Rows, Selection,
+    Bitmap, Choices, Density, Enlarged, Followed, Hovered, Lettering, Listing, Markdown, Match,
+    Picture, Place, Plain, Press, Rows, Selection,
 };
 use paseo_ui::layout::Viewport;
 
@@ -34,6 +34,8 @@ pub(crate) enum TextsEvent {
     /// This row has another height now.
     Resized(SharedString),
     Followed(Followed, Press),
+    /// The mouse is over a link, and only the daemon knows where it leads.
+    LookUp(Search),
     /// A command in a reply was pressed.
     Command(String),
     Enlarge(Arc<Bitmap>),
@@ -46,6 +48,8 @@ pub(crate) struct Texts {
     times: HashMap<String, Time>,
     /// Where the agent works.
     folder: Option<String>,
+    /// Where the files are that the daemon found there, by the ends of their paths that were written.
+    found: HashMap<String, String>,
     /// What the agent can be told to do.
     commands: Vec<String>,
     written: HashMap<Key, Written>,
@@ -61,7 +65,7 @@ struct Written {
     view: Entity<Markdown>,
     /// How much of it was there at the last look, while it grows.
     growing: Option<usize>,
-    _heard: [Subscription; 3],
+    _heard: [Subscription; 4],
 }
 
 struct Listed {
@@ -166,6 +170,7 @@ impl Texts {
             order: Order::default(),
             times: HashMap::new(),
             folder: None,
+            found: HashMap::new(),
             commands: Vec::new(),
             written: HashMap::new(),
             listed: HashMap::new(),
@@ -223,7 +228,28 @@ impl Texts {
     pub(crate) fn set_folder(&mut self, folder: Option<&str>) {
         if self.folder.as_deref() != folder {
             self.folder = folder.map(String::from);
+            self.found.clear();
         }
+    }
+
+    pub(crate) fn lead(&self, link: &Followed) -> Lead {
+        Lead::of(&link.url, link.origin(), self.folder.as_deref(), None)
+    }
+
+    /// The daemon found a file at this path of the folder.
+    pub(crate) fn add_found(&mut self, search: &Search, path: String) {
+        self.found.insert(search.ending.clone(), path);
+    }
+
+    /// Where a link leads, as far as anybody knows.
+    fn known_place(&self, link: &Followed) -> Option<String> {
+        let folder = self.folder.as_deref();
+        let file = match self.lead(link) {
+            Lead::File(file) => file,
+            Lead::LookFor(search) => search.found(folder?, self.found.get(&search.ending)?),
+            Lead::Nowhere | Lead::Outside => return None,
+        };
+        Some(shown_path(&file, folder))
     }
 
     /// Takes the rows that there are now, from the first to the last, each of them once.
@@ -291,8 +317,11 @@ impl Texts {
     ) -> Entity<Markdown> {
         let place = self.place(&what.key).filter(|_| what.is_selectable);
         let options = self.options(what.has_commands);
+        let texts = cx.weak_entity();
+        let known = move |link: &Followed, cx: &App| texts.upgrade()?.read(cx).known_place(link);
         let view = cx.new(|cx| {
             let view = Markdown::new(&what.text, options, choices, density);
+            let view = view.known_places(Rc::new(known));
             match place {
                 Some(place) => view.selected_in(&self.selection, place, cx),
                 None => view,
@@ -311,6 +340,13 @@ impl Texts {
                     }
                 },
             ),
+            cx.subscribe(&view, |texts, _, Hovered(link), cx| {
+                if let Lead::LookFor(search) = texts.lead(link)
+                    && !texts.found.contains_key(&search.ending)
+                {
+                    cx.emit(TextsEvent::LookUp(search));
+                }
+            }),
             cx.subscribe(&view, |_, _, Enlarged(picture), cx| {
                 cx.emit(TextsEvent::Enlarge(picture.clone()));
             }),
