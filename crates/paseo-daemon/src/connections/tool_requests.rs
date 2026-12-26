@@ -19,7 +19,7 @@ use crate::agents::{AgentError, When, ambiguous};
 use crate::followers::Follow;
 
 /// The tools that work so far.
-const READY: [&str; 35] = [
+const READY: [&str; 46] = [
     "create_workspace",
     "list_workspaces",
     "inspect_workspace",
@@ -45,6 +45,17 @@ const READY: [&str; 35] = [
     "kill_terminal",
     "capture_terminal",
     "send_terminal_keys",
+    "create_schedule",
+    "create_heartbeat",
+    "delete_heartbeat",
+    "list_schedules",
+    "inspect_schedule",
+    "pause_schedule",
+    "resume_schedule",
+    "delete_schedule",
+    "update_schedule",
+    "schedule_logs",
+    "run_schedule_once",
     "subscribe_change_request",
     "unsubscribe_change_request",
     "get_agent_activity",
@@ -63,8 +74,10 @@ const DISPATCHED: &str = "Dispatch acknowledged. Observe completion using get_ag
 const FOLLOWS_ACTIVE: &str = "Subscribed. This agent is currently active; you will be notified when it settles, errors, needs input, or closes. Call unsubscribe_agent to stop receiving updates.";
 const FOLLOWS_IDLE: &str = "Subscribed. This agent is currently idle; you will be notified on future turns when it settles, errors, needs input, or closes while active. Call unsubscribe_agent to stop receiving updates.";
 
-/// The user follows agents and pull requests in the app.
-const FOR_AGENTS: [&str; 5] = [
+/// The user follows agents and pull requests in the app, and has no heartbeats.
+const FOR_AGENTS: [&str; 7] = [
+    "create_heartbeat",
+    "delete_heartbeat",
     "subscribe_change_request",
     "unsubscribe_change_request",
     "subscribe_agent",
@@ -222,6 +235,17 @@ impl Toolbox for Tools {
                 "kill_terminal" => self.kill_terminal(read(arguments)?),
                 "capture_terminal" => self.capture(read(arguments)?).await,
                 "send_terminal_keys" => self.send_keys(read(arguments)?),
+                "create_schedule" => self.make_schedule(read(arguments)?).await,
+                "create_heartbeat" => self.make_heartbeat(read(arguments)?).await,
+                "delete_heartbeat" => self.end_heartbeat(read(arguments)?).await,
+                "list_schedules" => self.schedules().await,
+                "inspect_schedule" => self.show_schedule(read(arguments)?).await,
+                "pause_schedule" => self.pause_schedule(read(arguments)?).await,
+                "resume_schedule" => self.resume_schedule(read(arguments)?).await,
+                "delete_schedule" => self.delete_schedule(read(arguments)?).await,
+                "update_schedule" => self.change_schedule(read(arguments)?).await,
+                "schedule_logs" => self.schedule_runs(read(arguments)?).await,
+                "run_schedule_once" => self.run_schedule(read(arguments)?).await,
                 "subscribe_change_request" => self.watch(read(arguments)?).await,
                 "unsubscribe_change_request" => self.unwatch(read(arguments)?).await,
                 "get_agent_activity" => self.activity(read(arguments)?).await,

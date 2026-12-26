@@ -2,19 +2,30 @@
 
 use serde_json::{Map, Value};
 
-use super::creation::mistake;
+use super::{creation, scheduling};
 
 /// `Number.MAX_SAFE_INTEGER`
 const MOST: f64 = 9_007_199_254_740_991.0;
 
 /// Finds a mistake in a field that the schema says nothing about.
-type Own<'a> = &'a dyn Fn(&str, &mut String) -> Option<&'static str>;
+type Own<'a> = &'a dyn Fn(&str, &mut String) -> Option<String>;
 
 /// Fills in what the schema has a default for. Returns every mistake.
 pub fn check(tool: &str, schema: &Value, arguments: &mut Map<String, Value>) -> Result<(), String> {
     let mut mistakes = vec![];
-    let own = |field: &str, text: &mut String| mistake(tool, field, text);
+    let own = |field: &str, text: &mut String| {
+        let mistake = creation::mistake(tool, field, text).map(str::to_owned);
+        mistake.or_else(|| scheduling::mistake(tool, field, text))
+    };
     object(schema, arguments, "", Some(&own), &mut mistakes);
+    // Fields are only looked at together if each has the right kind.
+    let wrong_kind = |mistake: &String| {
+        let kinds = [": Invalid input: ", ": Invalid option: "];
+        kinds.iter().any(|kind| mistake.contains(kind))
+    };
+    if !mistakes.iter().any(wrong_kind) {
+        mistakes.extend(scheduling::wrong_time(tool, arguments));
+    }
     if mistakes.is_empty() {
         Ok(())
     } else {

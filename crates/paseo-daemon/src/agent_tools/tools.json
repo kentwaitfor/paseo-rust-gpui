@@ -814,6 +814,63 @@
     }
   },
   {
+    "name": "create_schedule",
+    "title": "Create schedule",
+    "description": "Create a recurring schedule that starts a new agent on a cron cadence.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cron": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timezone": {
+          "description": "IANA time zone for the cron cadence. For example: America/New_York.",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider": {
+          "description": "Provider, or provider/model (for example: codex or codex/gpt-5.4). Defaults to the caller's provider in an agent-scoped session.",
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "isolation": {
+          "type": "string",
+          "enum": [
+            "local",
+            "worktree"
+          ]
+        },
+        "archiveOnFinish": {
+          "description": "Archive each run's workspace and agent when the run ends. Defaults to true; pass false to keep them active.",
+          "type": "boolean"
+        },
+        "maxRuns": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expiresIn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt",
+        "cron"
+      ]
+    }
+  },
+  {
     "name": "subscribe_change_request",
     "title": "Watch change request",
     "description": "Watch a pull request or merge request for check failures, passing checks, new comments, reviews, approvals, merge queue removals, and closure. Returns the current state and sends future updates after your current turn. While active, this watch keeps your status as waiting so subscribers are not notified until your watch ends; if you need to contact your parent or another agent before the watch finishes, call send_agent_prompt explicitly or call unsubscribe_change_request.",
@@ -848,6 +905,274 @@
       },
       "required": [
         "url"
+      ]
+    }
+  },
+  {
+    "name": "create_heartbeat",
+    "title": "Create heartbeat",
+    "description": "Create a recurring heartbeat that sends you a prompt on a cron cadence.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cron": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timezone": {
+          "description": "IANA time zone for the cron cadence. For example: America/New_York.",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "maxRuns": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expiresIn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt",
+        "cron"
+      ]
+    }
+  },
+  {
+    "name": "delete_heartbeat",
+    "title": "Delete heartbeat",
+    "description": "Delete one of your heartbeats.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "list_schedules",
+    "title": "List schedules",
+    "description": "List all schedules managed by the daemon.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {}
+    }
+  },
+  {
+    "name": "inspect_schedule",
+    "title": "Inspect schedule",
+    "description": "Inspect a schedule and its run history.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "pause_schedule",
+    "title": "Pause schedule",
+    "description": "Pause an active schedule.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "resume_schedule",
+    "title": "Resume schedule",
+    "description": "Resume a paused schedule.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "delete_schedule",
+    "title": "Delete schedule",
+    "description": "Delete a schedule permanently.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "update_schedule",
+    "title": "Update schedule",
+    "description": "Update an existing schedule. Only provided fields are changed; omitted fields remain unchanged.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "cron": {
+          "description": "New cron expression.",
+          "type": "string"
+        },
+        "timezone": {
+          "description": "IANA time zone for cron cadence; requires cron. For example: America/New_York.",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "description": "New name (null to clear).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "prompt": {
+          "description": "New prompt text.",
+          "type": "string",
+          "minLength": 1
+        },
+        "maxRuns": {
+          "description": "New max runs limit (null to clear).",
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "provider": {
+          "description": "New provider for new-agent target.",
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "description": "New model for new-agent target (null to clear).",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mode": {
+          "description": "New mode for new-agent target (null to clear).",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cwd": {
+          "description": "New cwd for new-agent target.",
+          "type": "string",
+          "minLength": 1
+        },
+        "archiveOnFinish": {
+          "description": "Archive the workspace and agent of later runs when each run ends.",
+          "type": "boolean"
+        },
+        "expiresIn": {
+          "description": "New relative expiry duration (for example: 1h, 2d).",
+          "type": "string"
+        },
+        "clearExpires": {
+          "description": "Clear any schedule expiry.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "name": "schedule_logs",
+    "title": "Schedule logs",
+    "description": "Get the run history (logs) for a schedule.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "run_schedule_once",
+    "title": "Run schedule once",
+    "description": "Run a schedule immediately without changing its cron cadence.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
       ]
     }
   },

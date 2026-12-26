@@ -47,6 +47,7 @@ mod retiring;
 mod rights;
 mod rows;
 pub mod schedule_runs;
+mod schedule_tools;
 mod screens;
 mod script_requests;
 mod server_info;

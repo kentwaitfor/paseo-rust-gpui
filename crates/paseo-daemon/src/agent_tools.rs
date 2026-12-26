@@ -5,6 +5,7 @@ mod arguments;
 pub mod creation;
 pub mod keys;
 mod rules;
+mod scheduling;
 mod speech;
 
 use std::sync::LazyLock;

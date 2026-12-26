@@ -157,11 +157,17 @@ describe("the tools for agents", { timeout: 60_000 }, () => {
     expect(await mode()).toBe("full-access");
   });
 
-  // Paseo's test turns the schedules off, which this daemon does not have yet.
   test("tool settings saved by a client change the agent's MCP catalog without a restart", async () => {
     const context = await start();
     await agent(context);
     const tools = new Tools(url(context.daemon), secretOf(context));
+    expect(await tools.names()).toEqual(expect.arrayContaining(["create_agent", "create_schedule"]));
+    await context.client.patchDaemonConfig({ tools: { groups: { schedules: false } } });
+    const withoutSchedules = await tools.names();
+    expect(withoutSchedules).toContain("create_agent");
+    expect(withoutSchedules).not.toContain("create_schedule");
+    expect(withoutSchedules).not.toContain("create_heartbeat");
+    // Not from Paseo.
     for (const orchestration of [true, false, true]) {
       await context.client.patchDaemonConfig({ tools: { groups: { orchestration } } });
       const names = await tools.names();
