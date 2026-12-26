@@ -181,6 +181,40 @@ mod tests {
     }
 
     #[test]
+    fn a_full_screen_program_leaves_what_was_there_before() {
+        let text = |engine: &SharedEngine| -> Vec<String> {
+            let rows = 0..engine.history() + engine.size().rows() as usize;
+            let row = |at| {
+                let mut line = String::new();
+                for cell in engine.row(at).expect("a row").cells {
+                    cell.text.push_to(&mut line);
+                }
+                line
+            };
+            rows.map(row).collect()
+        };
+        let mut engine = engine("one\r\ntwo\r\nthree\r\n$ ");
+        let before = text(&engine);
+        assert_eq!(engine.history(), 2);
+        // It draws over all rows.
+        engine.write(b"\x1b[?1049h\x1b[2J\x1b[Htop\r\nend");
+        assert!(engine.modes().full_screen);
+        let shown = text(&engine);
+        let [.., top, end] = &shown[..] else {
+            panic!("{shown:?}");
+        };
+        assert!(
+            top.starts_with("top") && end.starts_with("end"),
+            "{shown:?}"
+        );
+        engine.write(b"\x1b[?1049l");
+        assert!(!engine.modes().full_screen);
+        assert_eq!(text(&engine), before);
+        engine.write(b"after");
+        assert!(text(&engine).last().unwrap().starts_with("$ after"));
+    }
+
+    #[test]
     fn styles_stay() {
         let colors = first("\x1b[31;48;5;200;4:3;58;2;1;2;3mx").style;
         assert_eq!(colors.foreground, Color::Palette(1));

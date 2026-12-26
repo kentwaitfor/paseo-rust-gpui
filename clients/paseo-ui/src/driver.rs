@@ -306,6 +306,15 @@ impl Driver {
         self.window.run_until_parked();
     }
 
+    /// The user goes to another app, or comes back to this one.
+    pub fn use_app(&mut self, is_used: bool) {
+        match is_used {
+            true => self.window.update(|window, _| window.activate_window()),
+            false => self.window.deactivate_window(),
+        }
+        self.window.run_until_parked();
+    }
+
     /// What a screen reader would say about an element, or `None` if it would pass over it.
     pub fn heard(&mut self, name: &Name) -> Option<Heard> {
         let tree = self

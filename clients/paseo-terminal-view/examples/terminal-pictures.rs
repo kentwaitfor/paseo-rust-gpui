@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, HeadlessAppContext, IntoElement, Pixels, Render, Rgba, Size, Window, div, px, size,
+    App, Context, HeadlessAppContext, IntoElement, Pixels, Render, Rgba, SharedString, Size,
+    Window, div, px, size,
 };
 use paseo_terminal::colors::{Palette, Selection};
 use paseo_terminal::drawing::{Situation, draw};
@@ -27,7 +28,7 @@ impl Render for Picture {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = &self.0;
         let palette = palette(&page["colors"]);
-        let font = TerminalFont::new(page["font"].as_str(), number(&page["fontSize"]), cx);
+        let font = TerminalFont::new(families(page, cx), number(&page["fontSize"]), cx);
         let cell = font.cell(number(&page["scale"]).unwrap(), cx).unwrap();
         let sides = [cell.width, cell.height].map(u64::from);
         let theirs = [0, 1].map(|at| page["cell"][at].as_u64().unwrap());
@@ -45,6 +46,17 @@ impl Render for Picture {
             Shapes::default(),
         ))
     }
+}
+
+/// Those of the page's list that this device has.
+fn families(page: &Value, cx: &App) -> Vec<SharedString> {
+    let installed = cx.text_system().all_font_names();
+    let list = page["font"].as_str().unwrap_or_default().split(',');
+    let names = list.map(|name| name.trim().trim_matches(['"', '\'']).to_owned());
+    names
+        .filter(|name| installed.contains(name))
+        .map(SharedString::from)
+        .collect()
 }
 
 fn main() {

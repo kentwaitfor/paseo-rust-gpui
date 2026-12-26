@@ -31,38 +31,30 @@ pub struct TerminalFont {
 }
 
 impl TerminalFont {
-    /// `families` as a person may choose them, with commas between them. Without any it is Paseo's
-    /// list.
-    pub fn new(families: Option<&str>, size: Option<f32>, cx: &App) -> Self {
-        let chosen: Vec<&str> = families
-            .unwrap_or_default()
-            .split(',')
-            .map(|name| name.trim().trim_matches(['"', '\'']))
-            .filter(|name| !name.is_empty())
-            .collect();
-        let families = if chosen.is_empty() {
-            &FAMILIES[..]
-        } else {
-            &chosen
-        };
-        let installed = cx.text_system().all_font_names();
-        let mut found: Vec<String> = families
-            .iter()
-            .filter(|family| installed.iter().any(|name| name == *family))
-            .map(ToString::to_string)
-            .collect();
-        let family = if found.is_empty() {
-            any_monospace(&installed)
-        } else {
-            found.remove(0).into()
-        };
+    /// `chosen` are families that the device has. Without any it is Paseo's list.
+    pub fn new(chosen: Vec<SharedString>, size: Option<f32>, cx: &App) -> Self {
+        let mut found = chosen;
+        if found.is_empty() {
+            let installed = cx.text_system().all_font_names();
+            let is_there = |family: &&str| installed.iter().any(|name| name == *family);
+            let own = FAMILIES.into_iter().filter(is_there);
+            found.extend(own.map(SharedString::from));
+            if found.is_empty() {
+                found.push(any_monospace(&installed));
+            }
+        }
+        let family = found.remove(0);
         Self {
             family,
-            fallbacks: FontFallbacks::from_fonts(found),
+            fallbacks: FontFallbacks::from_fonts(found.iter().map(ToString::to_string).collect()),
             size: size
                 .filter(|size| size.is_finite() && *size > 0.)
                 .unwrap_or(SIZE),
         }
+    }
+
+    pub fn family(&self) -> &SharedString {
+        &self.family
     }
 
     pub fn size(&self) -> f32 {

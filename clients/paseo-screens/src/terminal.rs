@@ -26,7 +26,7 @@ use paseo_terminal_view::font::TerminalFont;
 use paseo_terminal_view::view::{TerminalEvent, TerminalView};
 use paseo_ui::color::Color;
 use paseo_ui::device::PhoneApp;
-use paseo_ui::font::line_height;
+use paseo_ui::font::{self, line_height};
 use paseo_ui::layout::Viewport;
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
@@ -78,7 +78,7 @@ pub(crate) struct TerminalPane {
     pub(crate) keys: KeyBar,
     /// The size is to count once the keyboard of the phone has arrived or left.
     claims_soon: Option<Task<()>>,
-    _others: [Subscription; 2],
+    _others: [Subscription; 3],
 }
 
 /// What the menu of the right button does.
@@ -109,6 +109,7 @@ impl TerminalPane {
             claims_soon: None,
             _others: [
                 theme::on_change(cx, Self::follow_theme),
+                font::on_change(cx, Self::follow_font),
                 cx.on_release(|pane, cx| {
                     pane.files.cancel(cx);
                 }),
@@ -165,7 +166,7 @@ impl TerminalPane {
     fn draw_anew(window: &mut Window, cx: &mut Context<Self>) -> (Entity<View>, Subscription) {
         let theme = cx.theme();
         let palette = palette(&theme.colors.terminal);
-        let font = TerminalFont::new(None, Some(theme.font_sizes.code.into()), cx);
+        let font = font_of(cx);
         let engine = SharedEngine::new(SIZE, HISTORY as usize);
         let is_app = PhoneApp::is_here(cx);
         let view = cx.new(|cx| {
@@ -493,6 +494,13 @@ impl TerminalPane {
         self.change_view(cx, |view, cx| view.set_palette(palette, cx));
         let orders = self.session.set_colors(colors);
         self.obey(orders, cx);
+        // Its size is a part of the theme.
+        self.follow_font(cx);
+    }
+
+    fn follow_font(&mut self, cx: &mut Context<Self>) {
+        let font = font_of(cx);
+        self.change_view(cx, |view, cx| view.set_font(font, cx));
     }
 
     /// What to say below the terminal.
@@ -503,6 +511,12 @@ impl TerminalPane {
             State::Failed(why) => Some(why),
         }
     }
+}
+
+/// What the user chose for code. The font of the interface has nothing to do with it.
+fn font_of(cx: &App) -> TerminalFont {
+    let size = cx.theme().font_sizes.code;
+    TerminalFont::new(font::chosen_code(cx), Some(size.into()), cx)
 }
 
 impl Render for TerminalPane {
@@ -638,4 +652,26 @@ fn palette(theme: &Theme) -> Palette {
         selection,
         named.map(rgb),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use paseo_ui::device::Device;
+    use paseo_ui::theme::Preference;
+
+    use super::*;
+
+    #[gpui::test]
+    fn a_terminal_has_the_font_of_code_and_not_the_one_of_the_interface(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            paseo_ui::shell::init(Preference::Auto, Device::forgetful(), cx);
+            let own = font_of(cx);
+            font::choose(&["monospace".into()], &[], cx);
+            assert_eq!(font_of(cx), own);
+            font::choose(&[], &["system-ui".into()], cx);
+            assert_eq!(font_of(cx).family(), &font::interface(cx));
+            assert_ne!(font_of(cx), own);
+        });
+    }
 }
