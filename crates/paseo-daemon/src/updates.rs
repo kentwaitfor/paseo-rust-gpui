@@ -39,6 +39,9 @@ pub enum Update {
     Subagent(Box<SubagentUpdate>),
     /// The workspace with this id was opened or put away, or its repository changed.
     Workspace(String),
+    /// The workspace with this id is new, and its first agent is about to start. Clients see it as running when they
+    /// first hear of it, because it would be among those that are done until then.
+    Expects(String),
     /// The workspace with this id comes back. Clients hear nothing of it until its agents are back too, so that they
     /// never show it without them.
     Returns(String),

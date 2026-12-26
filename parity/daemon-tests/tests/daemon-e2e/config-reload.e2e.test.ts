@@ -1,7 +1,7 @@
 // The port's own test of `paseo reload`, after what bootstrap.smoke.test.ts and daemon-config-store.test.ts of Paseo
 // 0.22.4 check in the program. Both daemons have to pass it. What decides who can reach the daemon is not here: the
 // port takes that over only with a restart.
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { owner } from "../../support/agent-tools.ts";
@@ -140,6 +140,20 @@ test("a mistake in the file is refused, and the daemon goes on as before", async
   await expect(client.patchDaemonConfig({ idleRuntimeCleanup: false })).rejects.toThrow(/Invalid config/);
   const refused = await runPaseoCli({ daemon, args: ["reload", "--json"] });
   expect(refused.exitCode).toBe(1);
+}, 60_000);
+
+test("a client hears why the file cannot be read", async () => {
+  const refusal = () => client.reloadDaemonConfig().then(String, (error: Error) => error.message);
+  await rm(file());
+  await mkdir(file());
+  expect(await refusal()).toContain(
+    `[Config] Failed to read ${file()}: EISDIR: illegal operation on a directory, read`,
+  );
+  await rm(file(), { recursive: true });
+  await symlink("config.json", file());
+  expect(await refusal()).toContain(
+    `[Config] Failed to read ${file()}: ELOOP: too many symbolic links encountered, open '${file()}'`,
+  );
 }, 60_000);
 
 test("a daemon does not start with a mistake in the file", async () => {

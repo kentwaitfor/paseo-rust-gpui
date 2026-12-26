@@ -130,6 +130,8 @@ struct Wanted {
     workspaces: Vec<workspaces::WantedWorkspaces>,
     /// The workspaces that come back just now.
     returning: HashSet<String>,
+    /// The new workspaces whose first agent is about to start.
+    expecting: HashSet<String>,
     queues: Vec<conversations::WantedQueue>,
     heads: Vec<archives::WantedHead>,
     events: Vec<(String, Vec<Event>)>,
@@ -419,6 +421,10 @@ impl Outbox {
             }
             Update::Checkout(folder) => self.checkout(folder, daemon),
             Update::Workspace(id) => self.workspace(id, daemon).await,
+            Update::Expects(id) => {
+                self.wanted().expecting.insert(id.clone());
+                vec![]
+            }
             Update::Returns(id) => {
                 self.wanted().returning.insert(id.clone());
                 vec![]

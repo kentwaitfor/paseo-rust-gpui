@@ -283,23 +283,23 @@ const fn drawing(action: Action, forge: &Forge) -> (Icon, Option<Color>) {
         Action::Request
         | Action::MergeRequest(_)
         | Action::EnableAutoMerge(_)
-        | Action::DisableAutoMerge => return mark(forge),
+        | Action::DisableAutoMerge => mark(forge),
         Action::MergeBranch => Icon::GitMerge,
         Action::MergeFromBase => Icon::RefreshCcw,
         Action::Archive => Icon::Archive,
     };
-    (icon, None)
+    (icon, icon.own_color())
 }
 
-/// The mark of a host. Its color is the same in every theme.
-const fn mark(forge: &Forge) -> (Icon, Option<Color>) {
+/// The mark of a host.
+const fn mark(forge: &Forge) -> Icon {
     match forge {
-        Forge::GitHub => (Icon::GitHub, None),
-        Forge::GitLab => (Icon::GitLab, Some(Color::hex(0xfc_6d_26))),
-        Forge::Gitea => (Icon::Gitea, Some(Color::hex(0x60_99_26))),
-        Forge::Forgejo => (Icon::Forgejo, Some(Color::hex(0xfb_92_3c))),
-        Forge::Codeberg => (Icon::Codeberg, Some(Color::hex(0x21_85_d0))),
-        Forge::Other(_) => (Icon::GitPullRequest, None),
+        Forge::GitHub => Icon::GitHub,
+        Forge::GitLab => Icon::GitLab,
+        Forge::Gitea => Icon::Gitea,
+        Forge::Forgejo => Icon::Forgejo,
+        Forge::Codeberg => Icon::Codeberg,
+        Forge::Other(_) => Icon::GitPullRequest,
     }
 }
 

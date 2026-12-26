@@ -21,6 +21,7 @@ use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{AddProject, FocusNext, FocusPrevious, ToggleSidebar};
+use crate::system_view::{covers, shades};
 use crate::theme::{ActiveTheme, radius};
 
 actions!(sheet, [CloseSheet]);
@@ -415,7 +416,8 @@ impl<F: Filling> Form<F> {
             .occlude()
             .rounded(radius::XL)
             .border_1()
-            .border_color(cx.theme().colors.border_accent);
+            .border_color(cx.theme().colors.border_accent)
+            .child(covers(radius::XL));
         let card = self.parts(card, Shape::Dialog, window, cx);
         div()
             .size_full()
@@ -426,6 +428,7 @@ impl<F: Filling> Form<F> {
                     .absolute()
                     .size_full()
                     .bg(gpui::black().opacity(0.55))
+                    .child(shades(0.55 * opacity))
                     .on_click(Self::press_close(cx)),
             )
             .child(
