@@ -256,6 +256,8 @@ fn way_of(connection: &paseo_hosts::Connection) -> Way {
         paseo_hosts::Connection::Tcp(_) => Way::Direct,
         paseo_hosts::Connection::Socket(_) => Way::Socket,
         paseo_hosts::Connection::Relay(_) => Way::Relay,
+        // As in Paseo, whose report has no word for it.
+        paseo_hosts::Connection::Ssh(_) => Way::Unknown,
     }
 }
 

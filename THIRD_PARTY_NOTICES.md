@@ -50,6 +50,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-terminals/src/zsh` | The scripts that make zsh tell about its commands, copied without changes from Paseo's server |
 | `clients/paseo-client/tests/original-kept.jsonl` | What Paseo's app kept on the disk and showed of it, recorded for tests |
 | `clients/paseo-client/src`, `clients/paseo-network/src` | Written in Rust after Paseo's client library and the parts of its app that keep projects, workspaces and agents, follow Git, open files and make the rows of a chat, with their texts |
+| `clients/paseo-network/src/ssh.rs` | Written in Rust after what Paseo's desktop app does to reach a daemon through `ssh`, with its texts |
 | `clients/paseo-client/tests` | Written in Rust after Paseo's tests of its client library. `original.jsonl`, `original-lists.jsonl` and `original-files.jsonl` record what the published `@getpaseo/client` package did, and `original-directory.jsonl`, `original-chat.jsonl`, `original-following.jsonl`, `original-checkouts.jsonl` and `original-open.jsonl` what the app did |
 | `clients/paseo-chat/src` | Written in Rust after the part of Paseo's app that decides which rows a chat shows, with its texts |
 | `clients/paseo-chat/tests/original-shown.jsonl` | What Paseo's app showed of 60 random chats, recorded from its source |
@@ -124,7 +125,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-html-preview/src` | Written in Rust after the way Paseo's app shows HTML files, with its rules and texts. `storage.js` there is copied without changes |
 | `clients/paseo-html-preview/tests/original-pages.jsonl` | What Paseo's app made of made-up HTML files, recorded from its source |
 | `clients/paseo-html-preview/src/page/dialogs.rs` | The words and buttons of a page's own dialogs on phones, after [react-native-webview](https://github.com/react-native-webview/react-native-webview), which Paseo's app uses. Its license is MIT, © 2015-present Facebook, Inc. |
-| `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
+| `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, also those for SSH, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-diagnostics/src`, `clients/paseo-app/src/daemon/report.rs` | Written in Rust after the report of Paseo's app about itself, with its texts |
 | `clients/paseo-diagnostics/tests/original-reports.jsonl` | Written by Paseo's code from made-up hosts, with `clients/compare/record-diagnostics.mjs` |
@@ -132,12 +133,13 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-usage/src`, `clients/paseo-usage/tests` | Written in Rust after the rules of Paseo's app for the usage of accounts and their tests, with their texts |
 | `clients/paseo-usage/icons` | The icons of accounts in Paseo's client package. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-usage-view/src`, `clients/paseo-usage-view/tests`, `clients/paseo-app/src/usage.rs` | Written in Rust after the usage of accounts in Paseo's app and its tests, with their texts, sizes and test IDs |
-| `clients/paseo-hosts-view/src` | Written in Rust after what Paseo's app has for adding a host: the list of ways, and the forms for a direct connection and for a pairing link, with their texts |
+| `clients/paseo-hosts-view/src` | Written in Rust after what Paseo's app has for adding a host: the list of ways, and the forms for a direct connection, for SSH and for a pairing link, with their texts |
 | `clients/paseo-setup/src`, `clients/paseo-setup/tests/setup.rs` | Written in Rust after the model of the first setup in Paseo's app and its tests |
 | `clients/paseo-new-tab-view/src`, `clients/paseo-workspaces/src/launching.rs` | Written in Rust after the page of a new tab in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-tab-sheets-view/src`, `clients/paseo-ui/src/sheet/tab.rs`, `clients/paseo-ui/src/file_actions.rs` | Written in Rust after the sheet that shows a tab in a narrow window of Paseo's app and its menu for files, with their texts, sizes and test IDs |
 | `clients/paseo-setup-view/src`, `clients/paseo-app/src/setup.rs` | Written in Rust after the first setup of Paseo's app, with its texts |
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
+| `clients/paseo-hosts/tests/original-ssh.jsonl` | How Paseo's protocol package read and wrote 400 random addresses for SSH, recorded from its source |
 | `clients/paseo-hosts/tests/original-ways.jsonl` | Which way to a host Paseo's app took in 300 random stories, recorded from its source |
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |

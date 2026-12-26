@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::import::each_letter;
+use super::snapshot::Snapshot;
 use super::subagents::{Subagents, keep_subagents};
 use super::{
     AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, in_background,
@@ -113,7 +114,7 @@ type Pause = oneshot::Sender<oneshot::Receiver<()>>;
 type Refreshing = Shared<BoxFuture<'static, Result<Refreshed, AgentError>>>;
 
 pub struct State {
-    pub agent: Agent,
+    pub agent: Snapshot,
     /// Read when somebody needs it for the first time.
     history: Option<Conversation>,
     grouping: Grouping,
@@ -160,7 +161,7 @@ struct Starting {
 struct Save {
     /// Counts them.
     number: u64,
-    agent: Agent,
+    agent: Snapshot,
 }
 
 /// The last form that was written, and what went wrong with it.
@@ -204,7 +205,7 @@ enum Given {
 
 impl Live {
     pub fn new(
-        agent: Agent,
+        agent: Snapshot,
         history: Option<Conversation>,
         catalogs: Arc<Catalogs>,
         storage: Arc<Storage>,
@@ -333,7 +334,7 @@ impl Live {
 
     /// Opens the provider's conversation again. Only called with the lane held.
     async fn connect_again(self: &Arc<Self>, in_turn: bool) -> Result<Arc<dyn Handle>, AgentError> {
-        let mut agent = self.state.lock().await.agent.clone();
+        let mut agent: Agent = self.state.lock().await.agent.clone().into();
         let provider = self
             .catalogs
             .provider(&agent.provider)
@@ -600,7 +601,7 @@ impl Live {
             return Err(error);
         }
         let rows = state.history()?.len();
-        Ok((state.agent.clone(), rows))
+        Ok((state.agent.clone().into(), rows))
     }
 
     /// Ends the agent's work and puts it away. Returns since when it is away, which is earlier
@@ -614,7 +615,10 @@ impl Live {
             state.leaves(End::Archived, by)
         };
         // The provider ends with its conversation, so this only makes the end a better one.
-        if let Err(error) = self.cancel().await {
+        // As in Paseo, a turn has no end if the agent is put away with another thing.
+        if matches!(away, Away::Itself)
+            && let Err(error) = self.cancel().await
+        {
             tracing::warn!(%error, "an agent was archived in the middle of a turn");
         }
         let _lane = self.alone().await;
@@ -636,6 +640,12 @@ impl Live {
             state.drop_queue();
             state.updates.publish(Update::Left(Box::new(departure)));
         }
+        if matches!(away, Away::WithOther)
+            && let Some(follower) = lock(&self.follower).take()
+        {
+            // Nobody hears that the provider's program ends in the middle of its work.
+            follower.abort();
+        }
         self.shut().await;
         // From now on clients read what is saved, and that does not have what only an open conversation knows.
         self.state.lock().await.agent.lose();
@@ -645,6 +655,7 @@ impl Live {
             tracing::warn!(%error, "the provider did not archive a conversation");
         }
         self.put_former_away(true).await;
+        self.state.lock().await.let_go();
         at.into()
     }
 
@@ -673,15 +684,15 @@ impl Live {
             // The open conversation stays, because it could not be opened again.
             let provider = self.catalogs.provider(&agent.provider);
             if provider.is_none_or(|provider| provider.about().disabled) {
-                return Err(AgentError::NoClient(agent.provider));
+                return Err(AgentError::NoClient(agent.provider.clone()));
             }
         }
         if agent.provider_missing {
-            let (agent, provider) = (agent.id, agent.provider);
+            let (agent, provider) = (agent.id.clone(), agent.provider.clone());
             return Err(AgentError::ProviderGone { agent, provider });
         }
         if agent.session.id.is_empty() && self.handle().is_none() {
-            return Err(AgentError::NoSession(agent.id));
+            return Err(AgentError::NoSession(agent.id.clone()));
         }
         self.shut().await;
         self.open().await?;
@@ -701,7 +712,7 @@ impl Live {
         let repeated = self.handle().and_then(|handle| handle.repeated());
         let agent = self.state.lock().await.agent.clone();
         let provider = self.catalogs.provider(&agent.provider);
-        let provider = provider.ok_or(AgentError::NoClient(agent.provider))?;
+        let provider = provider.ok_or(AgentError::NoClient(agent.provider.clone()))?;
         let past = match repeated {
             Some(items) => Past {
                 rows: items
@@ -1715,7 +1726,9 @@ impl Live {
             let Some(asked) = asked else {
                 let provider = self.catalogs.provider(&state.agent.provider);
                 let gone = || AgentError::NoRequest(request.into());
-                return Ok(provider.ok_or_else(gone)?.answered_in_vain(request)?);
+                provider.ok_or_else(gone)?.answered_in_vain(request)?;
+                state.agent.updated_at = now();
+                return Ok(());
             };
             state.answering.insert(request.into(), asked);
         }
@@ -2107,9 +2120,21 @@ impl State {
         Ok(self.history.insert(history))
     }
 
+    /// Forgets the conversation until somebody reads it, because there can be thousands of archived agents.
+    fn let_go(&mut self) {
+        if self.agent.archived_at.is_some() {
+            self.history.take_if(|history| history.is_shelved());
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_read(&self) -> bool {
+        self.history.is_some()
+    }
+
     fn load_history(&self) -> Result<Conversation, AgentError> {
         let conversations = &self.storage.conversations;
-        let Agent { id, provider, .. } = &self.agent;
+        let Agent { id, provider, .. } = &*self.agent;
         if let Some(history) = conversations.load(id, provider)? {
             return Ok(history);
         }
@@ -2117,7 +2142,8 @@ impl State {
         Ok(conversations.create(id, provider, &epoch)?)
     }
 
-    /// Calls `read` with the agent and its conversation, as they are at one moment.
+    /// Calls `read` with the agent and its conversation, as they are at one moment. That of an archived
+    /// agent does not stay in memory.
     pub fn look<T>(
         &mut self,
         read: impl FnOnce(&Agent, &Conversation) -> rusqlite::Result<T>,
@@ -2127,7 +2153,9 @@ impl State {
             Some(history) => history,
             None => self.load_history()?,
         });
-        Ok(read(&self.agent, history)?)
+        let found = read(&self.agent, history);
+        self.let_go();
+        Ok(found?)
     }
 
     /// What was said about a message that came before, if it did.
@@ -2281,7 +2309,11 @@ impl State {
     fn group(&mut self, item: Item, turn: String) {
         let turn = Some(turn).filter(|turn| !turn.is_empty());
         for (item, turn) in self.grouping.add(item, turn, Instant::now()) {
+            let is_of_user = matches!(item, Item::UserMessage { .. });
             self.record(item, turn.as_deref());
+            if is_of_user {
+                self.publish_agent();
+            }
         }
     }
 
@@ -2292,7 +2324,12 @@ impl State {
     }
 
     fn record(&mut self, item: Item, turn: Option<&str>) {
-        self.record_at(item, turn, now());
+        let at = now();
+        // Not for what the provider's own history adds.
+        if matches!(item, Item::UserMessage { .. }) {
+            self.agent.heard_user(&at);
+        }
+        self.record_at(item, turn, at);
     }
 
     fn record_at(&mut self, item: Item, turn: Option<&str>, at: String) {
@@ -2622,8 +2659,7 @@ impl State {
             save.number += 1;
             save.agent.clone_from(&self.agent);
         });
-        self.updates
-            .publish(Update::Agent(Box::new(self.agent.clone())));
+        self.updates.publish(Update::Agent(self.agent.clone()));
     }
 
     fn publish_background(&self) {

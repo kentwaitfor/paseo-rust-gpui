@@ -1,6 +1,4 @@
 //! The daemon of a host: how it is reached, what it does with its agents, and its restart.
-//!
-//! Not there yet: the daemon that the desktop app of Paseo brings and starts itself.
 
 use std::rc::Rc;
 
@@ -21,6 +19,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use crate::host::{Host, Reach, Updates};
 use crate::hosts::{Known, draw_problem};
+use crate::local_daemon::LocalDaemonCard;
 use crate::names;
 use crate::resume_sheet::ResumeSheet;
 use crate::tools::HostStore;
@@ -58,6 +57,7 @@ pub(crate) struct DaemonPage {
     store: Option<Rc<dyn HostStore>>,
     host: Option<Host>,
     known: Option<Known>,
+    local: Entity<LocalDaemonCard>,
     runtime: Runtime,
     doing: Doing,
     /// Counts what [`Doing`] stands for, so that an answer that comes too late changes nothing.
@@ -66,12 +66,18 @@ pub(crate) struct DaemonPage {
 }
 
 impl DaemonPage {
-    pub(crate) fn new(shell: &Entity<Shell>) -> Self {
+    pub(crate) fn new(
+        shell: &Entity<Shell>,
+        local: Entity<LocalDaemonCard>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&local, |_, _, cx| cx.notify()).detach();
         Self {
             shell: shell.downgrade(),
             store: None,
             host: None,
             known: None,
+            local,
             runtime: Runtime::default(),
             doing: Doing::default(),
             visit: 0,
@@ -513,9 +519,18 @@ impl Render for DaemonPage {
             .as_ref()
             .and_then(|known| known.problem.as_ref())
             .map(|problem| draw_problem(problem, window, theme));
+        let is_local = self.local.read(cx).is_host(&host.id);
+        let local = is_local.then(|| {
+            self.local.update(cx, |local, _| local.fit(self.sizing));
+            self.local.clone()
+        });
+        let updates = (!is_local)
+            .then(|| self.updates(&host, window, cx))
+            .flatten();
         page.children(badges)
             .children(problem)
-            .children(self.updates(&host, window, cx))
+            .children(local)
+            .children(updates)
             .children(runtime)
             .child(self.danger(&host, window, cx))
     }

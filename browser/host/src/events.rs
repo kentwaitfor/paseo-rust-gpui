@@ -32,6 +32,24 @@ fn is_from_the_web(address: &str) -> bool {
     address.starts_with("https:") || address.starts_with("http:") || address == "about:blank"
 }
 
+fn changed_area(parts: Option<&[Rect]>) -> PixelArea {
+    let parts = parts.unwrap_or_default().iter().map(pixel_area);
+    parts.fold(PixelArea::default(), PixelArea::union)
+}
+
+#[cfg(target_os = "macos")]
+wrap_task! {
+    struct Again {
+        host: BrowserHost,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            self.host.invalidate(PaintElementType::VIEW);
+        }
+    }
+}
+
 wrap_client! {
     pub struct Events {
         page: Rc<Page>,
@@ -100,6 +118,8 @@ wrap_render_handler! {
         fn on_popup_show(&self, browser: Option<&mut Browser>, show: c_int) {
             if show == 0 {
                 self.page.list.take();
+                #[cfg(target_os = "macos")]
+                self.page.list_surface.take();
                 if let Some(host) = browser.and_then(|browser| browser.host()) {
                     host.invalidate(PaintElementType::VIEW);
                 }
@@ -138,8 +158,39 @@ wrap_render_handler! {
                 }
                 return;
             }
-            let changed = dirty_rects.unwrap_or_default().iter().map(pixel_area).fold(PixelArea::default(), PixelArea::union);
-            self.page.paint(picture, width, height, changed);
+            self.page.paint(picture, width, height, changed_area(dirty_rects));
+        }
+
+        #[cfg(target_os = "macos")]
+        fn on_accelerated_paint(
+            &self,
+            browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            dirty_rects: Option<&[Rect]>,
+            info: Option<&AcceleratedPaintInfo>,
+        ) {
+            let lent = info.and_then(|info| std::ptr::NonNull::new(info.shared_texture_io_surface));
+            let (Some(lent), Some(host)) = (lent, browser.and_then(|browser| browser.host())) else { return };
+            // SAFETY: CEF lends a surface until this returns.
+            let picture = unsafe { paseo_browser_surfaces::Surface::of_system(lent) };
+            let drawn = if type_ == PaintElementType::POPUP {
+                crate::surfaces::Layer::copied(&picture).map(|copy| {
+                    self.page.list_surface.replace(Some(copy));
+                    if let Some(list) = self.page.list.borrow_mut().as_mut() {
+                        (list.area.width, list.area.height) = (picture.width(), picture.height());
+                    }
+                    host.invalidate(PaintElementType::VIEW);
+                })
+            } else {
+                self.page.paint_surface(&picture, changed_area(dirty_rects)).map(|again| {
+                    if again {
+                        post_delayed_task(ThreadId::UI, Some(&mut Again::new(host)), 8);
+                    }
+                })
+            };
+            if let Err(error) = drawn {
+                eprintln!("A picture is lost: {error}");
+            }
         }
 
         fn on_ime_composition_range_changed(

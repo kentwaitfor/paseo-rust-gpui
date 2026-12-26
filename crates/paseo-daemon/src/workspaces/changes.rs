@@ -186,10 +186,9 @@ impl Directory {
             updates.publish(Update::Project(project));
         }
         updates.publish(Update::Workspace(id));
-        // The answer has only what is saved, like Paseo's. Lists and updates have the rest.
+        // Of what Git said before, the answer has only the changed lines, like Paseo's. Lists and updates have the rest.
         Ok(Entry {
             git: None,
-            lines: None,
             back_since,
             ..entry
         })

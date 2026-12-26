@@ -1,6 +1,7 @@
 //! Where a daemon listens.
 
 use std::net::Ipv4Addr;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 pub use paseo_relay::PublicKey;
@@ -20,6 +21,59 @@ enum Way {
     Socket(PathBuf),
     /// Everything goes to the owner of this key, and nobody between can read it.
     Relay(PublicKey),
+    /// Through a program that leads to the machine of the daemon.
+    Ssh(Ssh),
+}
+
+/// What the user's own `ssh` is told, to reach a daemon that listens only on its own machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ssh {
+    machine: String,
+    port: Option<NonZeroU16>,
+    daemon: NonZeroU16,
+}
+
+impl Ssh {
+    /// `machine` is a word that `ssh` knows, such as `me@box`. What it would take for an option is
+    /// refused.
+    pub fn new(
+        machine: &str,
+        port: Option<NonZeroU16>,
+        daemon: NonZeroU16,
+    ) -> Result<Self, NotAnAddress> {
+        let is_word = !machine.is_empty() && !machine.contains(char::is_whitespace);
+        if !is_word || machine.starts_with('-') {
+            return Err(NotAnAddress(machine.into()));
+        }
+        Ok(Self {
+            machine: machine.into(),
+            port,
+            daemon,
+        })
+    }
+
+    pub fn machine(&self) -> &str {
+        &self.machine
+    }
+
+    /// It never asks the user anything, and passes bytes on between itself and the daemon.
+    pub fn arguments(&self) -> Vec<String> {
+        let mut arguments = vec!["-T".to_owned()];
+        for option in [
+            "BatchMode=yes",
+            "ConnectTimeout=10",
+            "ClearAllForwardings=yes",
+            "ExitOnForwardFailure=yes",
+        ] {
+            arguments.extend(["-o".into(), option.into()]);
+        }
+        if let Some(port) = self.port {
+            arguments.extend(["-p".into(), port.to_string()]);
+        }
+        let daemon = format!("127.0.0.1:{}", self.daemon);
+        arguments.extend(["-W".into(), daemon, self.machine.clone()]);
+        arguments
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -71,6 +125,15 @@ impl Address {
         Ok(address)
     }
 
+    /// A daemon on another machine, where SSH leads.
+    pub fn through_ssh(ssh: Ssh) -> Self {
+        let url = format!("ws://127.0.0.1:{}/ws", ssh.daemon);
+        Self {
+            url: Url::parse(&url).expect("a good address"),
+            way: Way::Ssh(ssh),
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         self.url.as_str()
     }
@@ -79,7 +142,7 @@ impl Address {
     pub fn socket(&self) -> Option<&Path> {
         match &self.way {
             Way::Socket(path) => Some(path),
-            Way::Network | Way::Relay(_) => None,
+            Way::Network | Way::Relay(_) | Way::Ssh(_) => None,
         }
     }
 
@@ -87,7 +150,15 @@ impl Address {
     pub fn relayed_to(&self) -> Option<&PublicKey> {
         match &self.way {
             Way::Relay(daemon) => Some(daemon),
-            Way::Network | Way::Socket(_) => None,
+            Way::Network | Way::Socket(_) | Way::Ssh(_) => None,
+        }
+    }
+
+    /// How SSH leads to the daemon. The text of the address says where it is on the other machine then.
+    pub fn ssh(&self) -> Option<&Ssh> {
+        match &self.way {
+            Way::Ssh(ssh) => Some(ssh),
+            Way::Network | Way::Socket(_) | Way::Relay(_) => None,
         }
     }
 
@@ -126,6 +197,9 @@ impl Address {
 
     /// Whether what is sent there never leaves this machine.
     pub fn is_local(&self) -> bool {
+        if self.ssh().is_some() {
+            return false;
+        }
         match self.url.host() {
             Some(Host::Domain(name)) => {
                 let name = name.to_lowercase();
@@ -166,6 +240,24 @@ mod tests {
         let address = Address::at_socket("/a/owner.sock");
         assert!(address.is_local());
         assert_eq!(address.socket(), Some(Path::new("/a/owner.sock")));
+    }
+
+    // The case is Paseo's own.
+    #[test]
+    fn ssh_asks_nothing_and_leads_to_the_daemon() {
+        let port = |port| NonZeroU16::new(port).unwrap();
+        let ssh = Ssh::new("deploy@build-box", Some(port(2222)), port(7777)).unwrap();
+        assert_eq!(
+            ssh.arguments().join(" "),
+            "-T -o BatchMode=yes -o ConnectTimeout=10 -o ClearAllForwardings=yes \
+             -o ExitOnForwardFailure=yes -p 2222 -W 127.0.0.1:7777 deploy@build-box"
+        );
+        let address = Address::through_ssh(ssh);
+        assert_eq!(address.as_str(), "ws://127.0.0.1:7777/ws");
+        assert!(!address.is_local());
+        for wrong in ["", "-oProxyCommand=bad", "bad host"] {
+            assert!(Ssh::new(wrong, None, port(1)).is_err(), "{wrong}");
+        }
     }
 
     #[test]
@@ -216,7 +308,8 @@ mod tests {
         }
         let key = PublicKey::read(&format!("{}=", "A".repeat(43))).unwrap();
         let relayed = Address::at_relay("relay.example", true, "srv", key).unwrap();
-        for elsewhere in [relayed, Address::at_socket("/a/owner.sock")] {
+        let ssh = Address::through_ssh(Ssh::new("box", None, NonZeroU16::MIN).unwrap());
+        for elsewhere in [relayed, ssh, Address::at_socket("/a/owner.sock")] {
             assert_eq!(elsewhere.download("a"), None);
             assert_eq!(elsewhere.direct_host(), None);
         }

@@ -1,6 +1,6 @@
 // Not from Paseo. Paseo's own tests of runs are in schedule-run-lifecycle.e2e.test.ts, and those of the commands in
 // cli/31-schedule.e2e.test.ts.
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -98,6 +98,32 @@ test("a heartbeat reaches its agent, and its run is saved", async () => {
     detail: { type: "plain_text", text: fired, icon: "sparkles" },
   });
   expect(answer).toMatchObject({ type: "assistant_message", text: ran.runs[0]!.output });
+});
+
+test("only a message of the user counts as one, so a heartbeat does not move its workspace up", async () => {
+  const { client, daemon } = ctx;
+  const open = async (name: string) => {
+    const folder = path.join(daemon.workDir, name);
+    await mkdir(folder);
+    return (await client.openProject(folder)).workspace!.id;
+  };
+  const older = await open("older");
+  const agentId = await agent({ workspaceId: older, cwd: path.join(daemon.workDir, "older"), initialPrompt: "Say hello" });
+  await client.waitForFinish(agentId, 10_000);
+  const newer = await open("newer");
+  const asked = async () => (await client.fetchAgent(agentId))?.agent.lastUserMessageAt;
+  const before = await asked();
+  expect(before).toEqual(TIME);
+
+  const { id } = await create({ target: { type: "agent", agentId } });
+  await run(id);
+  expect(await asked()).toBe(before);
+  const listed = await client.fetchWorkspaces({ sort: [{ key: "activity_at", direction: "desc" }] });
+  expect(listed.entries.map((workspace) => workspace.id)).toEqual([newer, older]);
+
+  await client.sendMessage(agentId, "Say hello again");
+  await client.waitForFinish(agentId, 10_000);
+  expect(await asked()).not.toBe(before);
 });
 
 test("an agent shows its heartbeats, and the user can stop them", async () => {

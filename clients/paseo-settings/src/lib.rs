@@ -5,6 +5,7 @@
 //! was.
 
 mod choice;
+mod desktop;
 mod font;
 pub mod host;
 mod kept;
@@ -22,6 +23,7 @@ pub use choice::{
     ChatDisplay, ContentWidth, PullRequestPlace, SendBehavior, SendShortcut, ServiceUrls,
     SyntaxTheme, ThemeChoice, TitleSource, Trailing, Width,
 };
+pub use desktop::{DESKTOP_SETTINGS, Desktop};
 pub use font::{FontFamily, FontSize, SizeOf};
 pub use kept::{Kept, Loaded, MIGRATIONS, SETTINGS, SETTINGS_BEFORE, Write, load};
 pub use notifications::{Happening, Notifications, Plugins};

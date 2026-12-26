@@ -4,6 +4,8 @@ mod finding;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod finding_tests;
 mod folder;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod local;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod relay_tests;
 pub(crate) mod report;
@@ -22,7 +24,7 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_client::Failure;
-use paseo_client::address::{Address, PublicKey};
+use paseo_client::address::{Address, PublicKey, Ssh};
 use paseo_client::chat::Place;
 use paseo_client::checkouts::branches::{self, lists_worktrees};
 use paseo_client::checkouts::checks::Telling;
@@ -93,7 +95,7 @@ use folder::{ShownCheckout, ShownTree};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
-pub(crate) fn nearest() -> Option<Connection> {
+pub(crate) fn nearest(_: &Kept) -> Option<Connection> {
     let page = web_sys::window()?.location();
     let use_tls = page.protocol().ok()? == "https:";
     let port = page.port().ok().filter(|port| !port.is_empty());
@@ -103,9 +105,14 @@ pub(crate) fn nearest() -> Option<Connection> {
 }
 
 /// The port's own daemon on this machine, or what `PASEO_LOCAL_DAEMON` names, such as
-/// `127.0.0.1:6869`.
+/// `127.0.0.1:6869`. As in Paseo, an app that starts a daemon looks for no other one.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn nearest() -> Option<Connection> {
+#[cfg_attr(target_os = "ios", expect(unused_variables, reason = "it starts none"))]
+pub(crate) fn nearest(kept: &Kept) -> Option<Connection> {
+    #[cfg(not(target_os = "ios"))]
+    if kept.local.is_some() {
+        return None;
+    }
     let place = std::env::var("PASEO_LOCAL_DAEMON").unwrap_or_else(|_| "127.0.0.1:6869".into());
     let endpoint = Endpoint::read(&place)?;
     let use_tls = false;
@@ -113,10 +120,16 @@ pub(crate) fn nearest() -> Option<Connection> {
 }
 
 /// `server` is who is there, if that is known.
-fn address(connection: &Connection, server: Option<&ServerId>) -> Option<Address> {
+pub(crate) fn address(connection: &Connection, server: Option<&ServerId>) -> Option<Address> {
     let connection = match connection {
         Connection::Tcp(direct) => direct,
         Connection::Socket(path) => return Some(Address::at_socket(path.as_str())),
+        // Browsers and phones can't start a program.
+        Connection::Ssh(_) if cfg!(any(target_family = "wasm", target_os = "ios")) => return None,
+        Connection::Ssh(way) => {
+            let ssh = Ssh::new(way.host.as_str(), way.ssh_port, way.daemon_port).ok()?;
+            return Some(Address::through_ssh(ssh));
+        }
         Connection::Relay(relayed) => {
             let relay = relayed.endpoint.to_string();
             let key = PublicKey::read(relayed.key.as_str()).ok()?;
@@ -888,7 +901,7 @@ fn is_near(connection: &Connection) -> bool {
         && match connection {
             Connection::Tcp(direct) => direct.endpoint.is_loopback(),
             Connection::Socket(_) => true,
-            Connection::Relay(_) => false,
+            Connection::Relay(_) | Connection::Ssh(_) => false,
         }
 }
 
@@ -1203,10 +1216,12 @@ fn follow_host(
 /// How long a daemon has to answer.
 const PATIENCE: Duration = Duration::from_secs(6);
 const RELAY_PATIENCE: Duration = Duration::from_secs(10);
+const SSH_PATIENCE: Duration = Duration::from_secs(15);
 
 fn patience_for(way: &Connection) -> Duration {
     match way {
         Connection::Relay(_) => RELAY_PATIENCE,
+        Connection::Ssh(_) => SSH_PATIENCE,
         Connection::Tcp(_) | Connection::Socket(_) => PATIENCE,
     }
 }
@@ -1218,9 +1233,34 @@ type Agreed = Rc<RefCell<Option<(ServerId, Relayed)>>>;
 struct Attempt {
     /// What to call the daemon while its own name isn't known.
     name: String,
-    /// Of a direct connection, to show it.
-    uri: Option<String>,
+    by: By,
     place: Destination,
+}
+
+/// How the user said where the daemon is, which decides how a failure is told.
+enum By {
+    /// An address, without the password.
+    Uri(String),
+    Link,
+    Ssh,
+}
+
+impl By {
+    /// Without a `reason`, there was nothing to even try.
+    fn describe(&self, reason: Option<&str>, last: Option<&str>) -> String {
+        let best = || reason.map(|reason| best_reason(reason, last));
+        match self {
+            Self::Uri(uri) => {
+                let reasons: Vec<_> = reason.into_iter().chain(last).collect();
+                describe_failure(uri, &reasons)
+            }
+            Self::Link => best().unwrap_or_else(|| "Invalid pairing link".into()),
+            Self::Ssh => match best() {
+                Some(detail) => format!("Unable to connect over SSH. {detail}"),
+                None => "Unable to save".into(),
+            },
+        }
+    }
 }
 
 /// Reaches the daemons that the app knows, and tells the screens about all of them.
@@ -1244,6 +1284,10 @@ pub(crate) struct Daemons {
     settings_of: Option<HostId>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
+    /// The page of this host opens in the settings as soon as it is connected.
+    wanted: Option<ServerId>,
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    local: local::Follows,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -1283,6 +1327,9 @@ pub(crate) fn connect(
         .subscribe(shell, cx, move |_, asked, window, cx| match asked {
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
+            }),
+            Asked::RemoteSsh => daemons.update(cx, |daemons, cx| {
+                daemons.ask_for_ssh(window, cx);
             }),
             Asked::PairingLink => daemons.update(cx, |daemons, cx| {
                 daemons.ask_for_link(window, cx);
@@ -1363,6 +1410,9 @@ impl Daemons {
             shown: None,
             settings_of: None,
             pages: None,
+            wanted: None,
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            local: local::Follows::new(kept.local.clone(), window, cx),
         };
         // This tells at once if it does not work.
         cx.foreground_executor()
@@ -1373,17 +1423,19 @@ impl Daemons {
         let places = hosts.places(near, last.as_deref());
         let knows_last = last.is_some_and(|last| hosts.find(&last).is_some());
         if places.is_empty() {
-            say("There is no daemon to connect to.");
+            say("There is no daemon to connect to yet.");
         }
         for place in places {
             daemons.reach_out(place, window, cx);
         }
         daemons.follow_hosts(window, cx);
         // As in Paseo, the workspace that was open last is there before its host is.
-        if knows_last {
+        if knows_last && !daemons.waits_for_local(cx) {
             let _ = daemons.shell.update(cx, |shell, cx| shell.start(cx));
         }
         daemons.start(cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        daemons.follow_local(cx);
         daemons
     }
 
@@ -1403,13 +1455,27 @@ impl Daemons {
     }
 
     /// Leaves the logo for the page for a new workspace, as soon as there is a host to make one on.
-    /// As in Paseo, none of them has to be there for that.
+    /// As in Paseo, none of them has to be there for that, but the app's own daemon has its time to
+    /// start.
     fn start(&self, cx: &mut Context<Self>) {
-        if !self.hosts.read(cx).all().is_empty() && !self.waits_for_setup(cx) {
+        let has_hosts = !self.hosts.read(cx).all().is_empty();
+        if has_hosts && !self.waits_for_local(cx) && !self.waits_for_setup(cx) {
             let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
         }
     }
 
+    /// Whether the logo, or why there is no daemon, has to stay until the app's own one is there.
+    /// As in Paseo, any other daemon that answers is enough.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    fn waits_for_local(&self, cx: &App) -> bool {
+        self.local.waits(cx) && !self.has_answer()
+    }
+
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    #[expect(clippy::unused_self, reason = "the desktop app has one")]
+    const fn waits_for_local(&self, _: &App) -> bool {
+        false
+    }
     fn follow(
         &mut self,
         client: Client,
@@ -1488,10 +1554,11 @@ impl Daemons {
                     link.online = Some(crate::hosts::now());
                 }
                 self.arrive(id, window, cx);
+                self.show_wanted(cx);
             }
             // It goes on trying, and leaves the welcome behind when it connects.
             State::Disconnected { .. } if self.hosts.read(cx).all().is_empty() => {
-                if self.is_alone() {
+                if self.is_alone() && !self.waits_for_local(cx) {
                     let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
                 }
             }
@@ -1513,6 +1580,12 @@ impl Daemons {
         let shown = self.shown.as_ref();
         let own = |host| Some(shown?.hosts.at(&host)?.own.clone());
         hosts.filter_map(own).collect()
+    }
+
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    fn has_answer(&self) -> bool {
+        let mut links = self.links.values();
+        links.any(|link| link.client.status().state == State::Connected)
     }
 
     /// Whether no daemon can be reached.
@@ -1800,8 +1873,12 @@ impl Daemons {
         if matches!(change, HostChange::Add) {
             return self.ask_how(window, cx);
         }
+        if let HostChange::Show(host) = change {
+            self.wanted = Some(host);
+            return self.show_wanted(cx);
+        }
         let edit = |hosts: &mut Registry, now: &str| match change {
-            HostChange::Add => {}
+            HostChange::Add | HostChange::Show(_) => {}
             HostChange::Rename(id, name) => hosts.rename(&id, &name, now),
             HostChange::Look(id, look) => hosts.change_look(&id, look, now),
             HostChange::Remove(id) => hosts.remove(&id),
@@ -1913,6 +1990,21 @@ impl Daemons {
         }
     }
 
+    /// Goes to the host that the user turned on, once it is connected.
+    fn show_wanted(&mut self, cx: &mut Context<Self>) {
+        let is_it = |link: &Link| {
+            let at = self.hosts.read(cx).at(&link.connection);
+            let is_there = link.client.status().state == State::Connected;
+            is_there && at.map(paseo_hosts::Host::server_id) == self.wanted.as_ref()
+        };
+        let mut links = self.links.iter();
+        let Some(id) = links.find(|(_, link)| is_it(link)).map(|(id, _)| *id) else {
+            return;
+        };
+        self.wanted = None;
+        self.show_in_settings(id, cx);
+    }
+
     /// The setup is for the first known host.
     fn set_up(&mut self, id: LinkId, cx: &mut Context<Self>) {
         let Some(link) = self.links.get(&id) else {
@@ -1970,10 +2062,21 @@ impl Daemons {
                 let password = password.and_then(|password| password.trimmed());
                 let attempt = Attempt {
                     name: endpoint.to_string(),
-                    uri: Some(uri),
+                    by: By::Uri(uri),
                     place: Destination {
                         password,
                         ..Connection::Tcp(Direct { endpoint, use_tls }).into()
+                    },
+                };
+                self.dial(form, attempt, window, cx);
+            }
+            Target::Ssh { way, password } => {
+                let attempt = Attempt {
+                    name: way.host.as_str().to_owned(),
+                    by: By::Ssh,
+                    place: Destination {
+                        password,
+                        ..Connection::Ssh(way).into()
                     },
                 };
                 self.dial(form, attempt, window, cx);
@@ -2003,7 +2106,7 @@ impl Daemons {
         let way = (offer.server_id.clone(), Relayed::from(offer));
         let attempt = Attempt {
             name: offer.server_id.as_str().to_owned(),
-            uri: None,
+            by: By::Link,
             place: Destination {
                 server: Some(way.0.clone()),
                 connection: way.1.clone().into(),
@@ -2052,12 +2155,9 @@ impl Daemons {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Attempt { name, uri, place } = attempt;
+        let Attempt { name, by, place } = attempt;
         let Some(address) = address(&place.connection, place.server.as_ref()) else {
-            let why = match &uri {
-                Some(uri) => describe_failure(uri, &[]),
-                None => "Invalid pairing link".into(),
-            };
+            let why = by.describe(None, None);
             form.update(cx, |form, cx| form.fail(why, cx));
             return;
         };
@@ -2087,16 +2187,7 @@ impl Daemons {
                             form.refuse(refusal, window, cx);
                         }
                         Unreached::Failed { reason, last } => {
-                            let last = last.as_deref();
-                            let why = match &uri {
-                                Some(uri) => {
-                                    let reasons: Vec<_> =
-                                        [&*reason].into_iter().chain(last).collect();
-                                    describe_failure(uri, &reasons)
-                                }
-                                None => best_reason(&reason, last),
-                            };
-                            form.fail(why, cx);
+                            form.fail(by.describe(Some(&reason), last.as_deref()), cx);
                         }
                     });
                 }
@@ -2271,6 +2362,14 @@ mod tests {
             }),
             password: None,
         }
+    }
+
+    #[test]
+    fn a_failure_over_ssh_says_what_the_program_said() {
+        let why = "Failed to connect to Remote SSH host box: socket hang up: Permission denied";
+        let told = By::Ssh.describe(Some(why), None);
+        assert_eq!(told, format!("Unable to connect over SSH. {why}"));
+        assert_eq!(By::Ssh.describe(None, None), "Unable to save");
     }
 
     #[test]

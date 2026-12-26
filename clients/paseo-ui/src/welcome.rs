@@ -40,7 +40,7 @@ const SSH: Way = Way {
     name: names::WELCOME_SSH,
     label: "Remote SSH",
     icon: Icon::Terminal,
-    asks: None,
+    asks: Some(Asked::RemoteSsh),
 };
 const PASTE: Way = Way {
     name: names::WELCOME_PASTE,

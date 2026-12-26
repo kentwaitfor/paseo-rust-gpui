@@ -41,7 +41,11 @@ uuid = { version = "1", features = ["v4"] }
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "signal", "sync"] }
+
+[target.'cfg(not(any(target_family = "wasm", target_os = "ios")))'.dependencies]
+paseo-own-daemon = { path = "../paseo-own-daemon" }
+paseo-shell-environment = { path = "../paseo-shell-environment" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 gpui_platform_web = { version = "=0.3.0", default-features = false }

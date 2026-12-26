@@ -139,6 +139,7 @@ mod tests {
         let mut agent = Agent::new(plan, session("1"), "0");
         agent.ready("1");
         agent.start("t".into(), "2").unwrap();
+        agent.heard_user("2");
         let failed = Outcome::Failed {
             error: "e".into(),
             code: None,

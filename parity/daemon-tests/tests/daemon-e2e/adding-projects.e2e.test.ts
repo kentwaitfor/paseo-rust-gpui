@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { git } from "../../support/git-work.ts";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 
 let ctx: DaemonTestContext;
@@ -66,6 +67,28 @@ test("no folder stays behind if it cannot be a project", async () => {
   expect(refused).toMatchObject({ project: null, errorCode: "registration_failed" });
   expect(existsSync(path.join(parentPath, "wks_0123456789abcdef"))).toBe(false);
 });
+
+test("a project that is opened again comes with the lines that changed there", async () => {
+  const { client } = ctx;
+  await client.fetchWorkspaces({ subscribe: {} });
+  const origin = folder("origin.git");
+  git(origin, ["init", "-q", "--bare", "-b", "main"]);
+  const cwd = folder("repository");
+  git(cwd, ["init", "-q", "-b", "main"]);
+  writeFileSync(path.join(cwd, "a.txt"), "one\ntwo\n");
+  git(cwd, ["add", "-A"]);
+  git(cwd, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "First"]);
+  git(cwd, ["remote", "add", "origin", origin]);
+  git(cwd, ["push", "-q", "-u", "origin", "main"]);
+  const first = await client.openProject(cwd);
+  expect(first.workspace?.diffStat).toBeNull();
+  writeFileSync(path.join(cwd, "a.txt"), "three\n");
+  const diffStat = { additions: 1, deletions: 2 };
+  await expect.poll(async () => (await client.fetchWorkspaces()).entries[0]?.diffStat, { timeout: 15_000 }).toEqual(diffStat);
+  const again = (await client.openProject(cwd)).workspace;
+  expect(again).toMatchObject({ id: first.workspace?.id, diffStat });
+  expect(again?.gitRuntime).toBeUndefined();
+}, 30_000);
 
 test("a project gets a name of its own, and its workspaces show it", async () => {
   const { workspace } = await ctx.client.openProject(folder("plain"));

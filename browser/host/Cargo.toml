@@ -6,6 +6,14 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "paseo-browser-host"
+path = "src/main.rs"
+
+[[bin]]
+name = "paseo-browser-helper"
+path = "src/bin/helper.rs"
+
 [features]
 # Lets Clippy look at the code on a machine without Chromium's files. Nothing can be linked with it.
 without-chromium = ["cef/dox"]
@@ -17,5 +25,9 @@ paseo-browser-link = { path = "../../clients/paseo-browser-link" }
 serde_json = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["thread"] }
+rustix = { version = "1", features = ["process", "thread"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes", "objc2-io-surface"] }
+paseo-browser-surfaces = { path = "../../clients/paseo-browser-surfaces" }

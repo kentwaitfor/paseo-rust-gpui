@@ -28,12 +28,13 @@ use crate::about::About;
 use crate::appearance::Appearance;
 use crate::chat::Chat;
 use crate::choices::Choices;
-use crate::confirm::Confirm;
+use crate::confirm::{Act, Confirm};
 use crate::daemon::DaemonPage;
 use crate::general::{General, SetupAgain};
 use crate::host::{Host, Reach};
-use crate::hosts::{Hosts, Known, Wish};
+use crate::hosts::{Hosts, Known, Local, Wish};
 use crate::list::{back, groups};
+use crate::local_daemon::{Enabled, LocalDaemon, LocalDaemonCard, LocalHost};
 use crate::names;
 use crate::notifications::Notifications;
 use crate::page::{AppPage, HostPage, Page};
@@ -66,6 +67,8 @@ const MOST: f32 = 720.;
 pub enum HostChange {
     /// Asks for the form that adds one, or another way to one.
     Add,
+    /// The settings are to show the pages of this one.
+    Show(ServerId),
     Rename(ServerId, String),
     Look(ServerId, Look),
     Remove(ServerId),
@@ -108,6 +111,8 @@ pub struct SettingsScreen {
     make_usage: Option<Rc<MakePage>>,
     /// That of a host, while it is to see.
     usage: Option<(ServerId, AnyView)>,
+    local: Entity<LocalDaemonCard>,
+    local_host: LocalHost,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
     page: Option<Page>,
@@ -132,7 +137,15 @@ impl SettingsScreen {
         let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));
         let sidebar = cx.new(|cx| Sidebar::new(choices.clone(), cx));
         let chat = cx.new(|cx| Chat::new(choices.clone(), window, cx));
-        let notifications = cx.new(|cx| Notifications::new(choices, cx));
+        let notifications = cx.new(|cx| Notifications::new(choices.clone(), cx));
+        let local = cx.new(|cx| LocalDaemonCard::new(shell, choices, cx));
+        cx.observe(&local, |screen, _, cx| screen.tell_hosts(cx))
+            .detach();
+        cx.subscribe(&local, |screen, _, Enabled(id), cx| {
+            cx.emit(HostChange::Show(id.clone()));
+            screen.open(Page::Host(HostPage::Daemon), cx);
+        })
+        .detach();
         let hosts = cx.new(Hosts::new);
         cx.subscribe_in(&hosts, window, Self::hear).detach();
         let projects = cx.new(|_| ProjectPages::new(shell));
@@ -170,7 +183,9 @@ impl SettingsScreen {
             provider_in_sheet: cx.new(|_| ProvidersPage::new(shell, Surface::Sheet)),
             profiles,
             workspaces: cx.new(|cx| WorkspacesPage::new(shell, cx)),
-            daemon: cx.new(|_| DaemonPage::new(shell)),
+            daemon: cx.new(|cx| DaemonPage::new(shell, local.clone(), cx)),
+            local,
+            local_host: LocalHost::Unknown,
             make_usage: None,
             usage: None,
             host: None,
@@ -214,6 +229,49 @@ impl SettingsScreen {
         self.hosts
             .update(cx, |hosts, cx| hosts.set_known(known, cx));
         self.tell_daemon(cx);
+        self.tell_hosts(cx);
+    }
+
+    /// The daemon that the desktop app starts by itself, and which host it is.
+    pub fn set_local_daemon(
+        &mut self,
+        daemon: Option<Rc<dyn LocalDaemon>>,
+        host: LocalHost,
+        cx: &mut Context<Self>,
+    ) {
+        self.local_host = if daemon.is_some() {
+            host.clone()
+        } else {
+            LocalHost::Unknown
+        };
+        self.local
+            .update(cx, |local, cx| local.set_daemon(daemon, host, cx));
+        self.look_at_local(cx);
+    }
+
+    fn look_at_local(&self, cx: &mut Context<Self>) {
+        self.local.update(cx, LocalDaemonCard::look);
+    }
+
+    fn can_enable_daemon(&self, cx: &App) -> bool {
+        let known = self.hosts.read(cx).known().iter();
+        let known = known.map(|host| host.id.clone());
+        self.local.read(cx).can_enable(known)
+    }
+
+    fn tell_hosts(&self, cx: &mut Context<Self>) {
+        let id = match &self.local_host {
+            LocalHost::Is(id) => Some(id.clone()),
+            LocalHost::None | LocalHost::Unknown => None,
+        };
+        let local = Local {
+            id,
+            is_own: self.local.read(cx).is_own(),
+            can_enable: self.can_enable_daemon(cx),
+        };
+        self.hosts
+            .update(cx, |hosts, cx| hosts.set_local(local, cx));
+        cx.notify();
     }
 
     fn tell_daemon(&self, cx: &mut Context<Self>) {
@@ -363,6 +421,7 @@ impl SettingsScreen {
         match wish.clone() {
             Wish::Open(id) => self.open_host(id, cx),
             Wish::Add => cx.emit(HostChange::Add),
+            Wish::EnableDaemon => self.local.update(cx, |local, cx| local.enable(true, cx)),
             Wish::Look(id, look) => cx.emit(HostChange::Look(id, look)),
             Wish::Rename(id) => self.rename(id, window, cx),
             Wish::Remove(id) => {
@@ -370,11 +429,23 @@ impl SettingsScreen {
                     return;
                 };
                 let name = &host.label;
-                let text = format!("Remove {name}? This will delete its saved connections.");
+                let is_local = self.local.read(cx).is_host(&id);
+                let (title, text) = if is_local && self.local.read(cx).is_own() {
+                    let text = "This will remove the localhost connection, turn off built-in \
+                        daemon management, and stop the managed daemon. Remote hosts remain \
+                        connected.";
+                    (
+                        "Remove localhost connection and stop daemon?",
+                        text.to_owned(),
+                    )
+                } else {
+                    let text = format!("Remove {name}? This will delete its saved connections.");
+                    ("Remove host", text)
+                };
                 let ask = Ask {
                     sheet: names::REMOVE_HOST_SHEET,
                     button: names::REMOVE_HOST_CONFIRM,
-                    title: "Remove host",
+                    title,
                     text,
                 };
                 self.ask(ask, HostChange::Remove(id), window, cx);
@@ -406,6 +477,7 @@ impl SettingsScreen {
 
     fn open_host(&mut self, id: Option<ServerId>, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(id, cx));
+        self.look_at_local(cx);
         self.page_at = ScrollHandle::new();
         cx.notify();
     }
@@ -413,19 +485,34 @@ impl SettingsScreen {
     /// Asks before the change is made. The page of a host that goes leads back to the list.
     fn ask(&self, ask: Ask, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
         let screen = cx.weak_entity();
-        let act = move |cx: &mut App| {
-            let _ = screen.update(cx, |screen, cx| {
-                if matches!(change, HostChange::Remove(_)) {
-                    screen.open_host(None, cx);
+        let local = self.local.clone();
+        let act: Act = Box::new(move |cx| {
+            let may = match &change {
+                HostChange::Remove(id) if local.read(cx).is_host(id) => {
+                    local.update(cx, |local, cx| local.let_go(cx))
                 }
-                cx.emit(change);
-            });
-        };
+                _ => Task::ready(true),
+            };
+            let (screen, change) = (screen.clone(), change.clone());
+            cx.spawn(async move |cx| {
+                let may = may.await;
+                if may {
+                    let _ = screen.update(cx, |screen, cx| {
+                        if matches!(change, HostChange::Remove(_)) {
+                            screen.open_host(None, cx);
+                        }
+                        cx.emit(change);
+                    });
+                }
+                may
+            })
+        });
         let confirm = cx.new(|_| Confirm {
             title: ask.title.into(),
             text: ask.text.into(),
             name: ask.button,
-            act: Some(Box::new(act)),
+            act,
+            is_busy: false,
         });
         let _ = self.shell.update(cx, |shell, cx| {
             shell.open_sheet(ask.sheet, confirm, window, cx);
@@ -510,6 +597,7 @@ impl SettingsScreen {
         if self.page != Some(page) {
             self.profiles.update(cx, ProfilesPage::start_over);
             self.show_tools(page == Page::Host(HostPage::Tools), cx);
+            self.look_at_local(cx);
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
             self.page = Some(page);
             self.page_at = ScrollHandle::new();
@@ -526,6 +614,7 @@ impl SettingsScreen {
     /// As the settings open: with the list, or in a wide window with the first page.
     pub fn start_over(&mut self, cx: &mut Context<Self>) {
         self.show_tools(false, cx);
+        self.look_at_local(cx);
         self.profiles.update(cx, ProfilesPage::start_over);
         self.shortcuts.update(cx, |page, cx| page.stop(cx));
         self.page = None;
@@ -604,6 +693,12 @@ impl SettingsScreen {
             }))
         };
         let host = self.host.as_ref();
+        let enable = self.can_enable_daemon(cx).then(|| -> Press {
+            Box::new(cx.listener(|this, _, _, cx| {
+                this.local.update(cx, |local, cx| local.enable(true, cx));
+            }))
+        });
+        let host = host.ok_or(enable);
         let groups = groups(page, host, open, has_keyboard(cx), room, cx.theme(), window);
         div().children(groups)
     }

@@ -1,6 +1,6 @@
 //! Draws how a person adds a daemon.
 //!
-//! [`Ways`] lists the ways to do it. [`AddHost`] and [`PairLink`] are their forms. `paseo-hosts`
+//! [`Ways`] lists the ways to do it. [`AddHost`], [`AddRemoteSsh`] and [`PairLink`] are their forms. `paseo-hosts`
 //! decides what the typed texts mean. The forms draw them, and say with [`Connect`] what the user
 //! wants to reach. They do not know how to connect.
 
@@ -9,6 +9,7 @@ mod fields;
 pub mod names;
 mod pair_link;
 mod refusal;
+mod remote_ssh;
 mod trust;
 mod ways;
 
@@ -19,6 +20,7 @@ use paseo_ui::sheet::Filling;
 
 pub use add_host::AddHost;
 pub use pair_link::PairLink;
+pub use remote_ssh::AddRemoteSsh;
 pub use trust::{Trust, Trusted};
 pub use ways::{Way, Ways};
 

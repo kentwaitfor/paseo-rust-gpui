@@ -719,6 +719,7 @@ fn the_welcome_asks_for_the_way_that_was_pressed() {
     }
     let expected = [
         Asked::PairingLink,
+        Asked::RemoteSsh,
         Asked::DirectConnection,
         Asked::OpenSettings,
     ];

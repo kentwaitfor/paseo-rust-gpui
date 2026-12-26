@@ -10,12 +10,12 @@ use paseo_core::agents::following::{
     Beginning, Ending, Event, Following, Follows, Gone, How, Notice, Sight, Step, View,
 };
 use paseo_core::agents::letters::{From, Letter, Sender};
-use paseo_core::agents::{Agent, Outcome, Status};
+use paseo_core::agents::{Outcome, Status};
 use paseo_core::timeline::{Item, ToolStatus};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::adapters::storage::Storage;
-use crate::agents::now;
+use crate::agents::{Snapshot, now};
 use crate::updates::{Departure, News, Stream, Update, Updates};
 
 /// The wait before a notice is sent again, and the longest one after many tries.
@@ -143,7 +143,7 @@ impl Followers {
 
 /// An agent as the updates show it.
 pub struct Seen {
-    pub agent: Agent,
+    pub agent: Snapshot,
     /// The last thing that it said.
     pub answer: Option<String>,
     /// The turn and the id of the message that its next words may belong to.
@@ -177,7 +177,7 @@ fn gone(departure: &Departure) -> Gone<'_> {
 }
 
 impl Seen {
-    pub fn new(agent: Agent, answer: Option<String>, waiting: Vec<Option<Sender>>) -> Self {
+    pub fn new(agent: Snapshot, answer: Option<String>, waiting: Vec<Option<Sender>>) -> Self {
         Self {
             running: agent.turn().is_some(),
             agent,
@@ -314,7 +314,7 @@ impl Desk {
         }
     }
 
-    fn see(&mut self, agent: &Agent) {
+    fn see(&mut self, agent: &Snapshot) {
         let Some(seen) = self.sights.agents.get_mut(&agent.id) else {
             let seen = Seen::new(agent.clone(), None, vec![]);
             self.sights.agents.insert(agent.id.clone(), seen);
@@ -493,7 +493,7 @@ mod tests {
     use std::sync::Mutex;
 
     use futures_util::FutureExt;
-    use paseo_core::agents::{Errands, Plan, Session, Watch, Work};
+    use paseo_core::agents::{Agent, Errands, Plan, Session, Watch, Work};
     use paseo_core::timeline::ToolCall;
     use serde_json::json;
 
@@ -542,7 +542,7 @@ mod tests {
             let (post, updates) = (Arc::new(Mailbox::default()), Updates::default());
             let seen = agents
                 .iter()
-                .map(|&agent| Seen::new(agent.clone(), None, vec![]));
+                .map(|&agent| Seen::new(agent.clone().into(), None, vec![]));
             let followers = Followers::start(
                 seen.collect(),
                 "here".into(),
@@ -595,8 +595,7 @@ mod tests {
         /// Runs a turn as a live agent does. `begin` is what the turn is about.
         fn turn(&self, agent: &mut Agent, turn: &str, begin: Item) {
             let shows = |agent: &Agent| {
-                let agent = Box::new(agent.clone());
-                self.updates.publish(Update::Agent(agent));
+                self.updates.publish(Update::Agent(agent.clone().into()));
             };
             agent.start(turn.into(), "now").unwrap();
             shows(agent);
@@ -703,7 +702,7 @@ mod tests {
             agent: "b".into(),
             items: vec![],
         });
-        scene.updates.publish(Update::Agent(Box::new(b)));
+        scene.updates.publish(Update::Agent(b.into()));
         let letters = scene.letters().await;
         assert_eq!(letters.len(), 1, "{letters:?}");
         assert!(letters[0].1.text.contains("1 done"));
@@ -724,7 +723,7 @@ mod tests {
         scene.turn(&mut b, "1", asked());
         assert_eq!(scene.letters().await, []);
         assert!(b.has_errands(Errands::Watches, vec![]));
-        scene.updates.publish(Update::Agent(Box::new(b)));
+        scene.updates.publish(Update::Agent(b.into()));
         assert_eq!(scene.letters().await.len(), 1);
     }
 

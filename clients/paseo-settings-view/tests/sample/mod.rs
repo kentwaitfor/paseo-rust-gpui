@@ -1,5 +1,7 @@
 //! What the original showed when it was measured, and a window with the settings.
 
+pub mod local;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;

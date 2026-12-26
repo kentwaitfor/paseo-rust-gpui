@@ -16,6 +16,8 @@ mod icons;
 mod importing;
 mod labels;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod local_daemon;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod log;
 #[cfg(target_os = "macos")]
 mod menus;
@@ -57,6 +59,11 @@ use crate::hosts::Hosts;
 use crate::setup::Guide;
 
 fn main() {
+    // The user's shell starts the app for this, and wants nothing else of it.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    if paseo_shell_environment::print_if_asked() {
+        return;
+    }
     #[cfg(target_family = "wasm")]
     gpui_platform::web_init();
     // The connection to a daemon runs on it. The guard lets GPUI's thread start one.
@@ -115,6 +122,13 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     signals::follow(cx);
     let mut kept = Kept::new(storage, choices, cx);
     kept.shelf = storage::shelf(kept.hosts.read(cx).ids());
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    {
+        kept.local = local_daemon::find(&kept.hosts, &kept.choices, cx);
+        if let Some(local) = &kept.local {
+            local.update(cx, local_daemon::Local::start_if_wanted);
+        }
+    }
     cx.set_global(kept.clone());
     open(kept, cx);
     cx.activate(true);
@@ -128,6 +142,9 @@ struct Kept {
     hosts: Entity<Hosts>,
     /// What the hosts told before. `None` if nothing can be kept.
     shelf: Option<Shelf>,
+    /// The daemon that the app starts, if it has one.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    local: Option<Entity<local_daemon::Local>>,
 }
 
 impl Kept {
@@ -135,6 +152,8 @@ impl Kept {
         Self {
             hosts: cx.new(|_| Hosts::open(storage.clone())),
             shelf: None,
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            local: None,
             storage,
             choices,
         }
@@ -148,7 +167,7 @@ fn open(kept: Kept, cx: &mut App) {
     cx.open_window(options, move |window, cx| {
         #[cfg(target_os = "ios")]
         status_bar(window);
-        let (shell, _) = fill(&kept, daemon::nearest(), window, cx);
+        let (shell, _) = fill(&kept, daemon::nearest(&kept), window, cx);
         shell.update(cx, |_, cx| {
             motion::follow(window, cx);
             #[cfg(not(any(target_family = "wasm", target_os = "ios")))]

@@ -6,12 +6,16 @@
 mod events;
 mod input;
 mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
 mod options;
 mod page;
 mod pages;
 mod pictures;
 mod quiet;
 mod sandbox;
+#[cfg(target_os = "macos")]
+mod surfaces;
 mod tell;
 
 use std::io;
@@ -129,15 +133,37 @@ fn version() -> String {
     (4..8).map(part).collect::<Vec<_>>().join(".")
 }
 
+/// Has the system write down nothing of a program here that crashes.
+///
+/// Linux closes the connections of a program only after its memory was written down or given to a program that collects
+/// it. Until then nobody notices the crash, and that can take long. There may also be passwords in it.
+#[cfg(target_os = "linux")]
+fn leave_no_dumps() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let limit = Rlimit {
+        // Such a collecting program gets a dump also with 0. Only 1 means that it gets none.
+        current: Some(1),
+        ..getrlimit(Resource::Core)
+    };
+    if let Err(error) = setrlimit(Resource::Core, limit) {
+        eprintln!("A crash may be noticed late: {error}");
+    }
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref() == Some(sandbox::TRY) {
         exit(i32::from(!sandbox::attempt()));
     }
+    #[cfg(target_os = "linux")]
+    leave_no_dumps();
     // With one of these, the program that draws connects to the screen and gives up its sandbox for that.
     for screen in ["DISPLAY", "WAYLAND_DISPLAY"] {
         // SAFETY: there is only this thread yet.
         unsafe { std::env::remove_var(screen) };
     }
+    #[cfg(target_os = "macos")]
+    let _framework = mac::prepare();
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
     let code = execute_process(
@@ -146,7 +172,7 @@ fn main() {
         std::ptr::null_mut(),
     );
     if code >= 0 {
-        // This was one of Chromium's other programs.
+        // This was one of Chromium's other programs. On a Mac they have a file of their own.
         exit(code);
     }
     let Some(options) = Options::read(std::env::args_os().skip(1)) else {
@@ -156,6 +182,18 @@ fn main() {
     if !sandbox::is_there() {
         tell(&Tell::NoSandbox);
         exit(3);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if options.surfaces_to.is_some() {
+        eprintln!("{USAGE}");
+        exit(2);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(port) = &options.surfaces_to
+        && let Err(error) = surfaces::Studio::open(port)
+    {
+        eprintln!("The app cannot get surfaces: {error}");
+        exit(1);
     }
     let data = options.data.to_string_lossy();
     let settings = Settings {

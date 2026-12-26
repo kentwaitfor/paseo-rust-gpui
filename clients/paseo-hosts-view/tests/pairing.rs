@@ -174,8 +174,9 @@ fn everything_is_where_the_original_has_it_in_a_wide_window() {
     assert_places(
         &mut ways,
         &[
-            (names::WAY_DIRECT, [365., 353.5, 470., 71.]),
-            (names::WAY_LINK, [365., 440.5, 470., 71.]),
+            (names::WAY_DIRECT, [365., 310., 470., 71.]),
+            (names::WAY_SSH, [365., 397., 470., 71.]),
+            (names::WAY_LINK, [365., 484., 470., 71.]),
         ],
     );
 }
@@ -183,11 +184,18 @@ fn everything_is_where_the_original_has_it_in_a_wide_window() {
 #[test]
 fn everything_is_where_the_original_has_it_on_a_phone() {
     let (mut ways, _) = open(PHONE, names::WAYS, |_, _| Ways);
+    // What SSH does takes one or two lines, which depends on the font.
+    let ssh = ways.find(&names::WAY_SSH).unwrap();
+    let below = f32::from(ssh.bottom()) + 16.;
     assert_places(
         &mut ways,
         &[
             (names::WAY_DIRECT, [24., 408.4, 342., 71.]),
-            (names::WAY_LINK, [24., 495.4, 342., 71.]),
+            (
+                names::WAY_SSH,
+                [24., 495.4, 342., f32::from(ssh.size.height)],
+            ),
+            (names::WAY_LINK, [24., below, 342., 71.]),
         ],
     );
     // A browser scrolls the original's sheet up to the field, so only the distances are the same.
@@ -203,6 +211,7 @@ fn everything_is_where_the_original_has_it_on_a_phone() {
 fn a_way_closes_the_list_and_says_which_one_it_is() {
     for (name, expected) in [
         (names::WAY_DIRECT, Way::Direct),
+        (names::WAY_SSH, Way::RemoteSsh),
         (names::WAY_LINK, Way::PairingLink),
     ] {
         let (mut driver, ways) = open(DESKTOP, names::WAYS, |_, _| Ways);

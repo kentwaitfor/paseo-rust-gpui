@@ -169,6 +169,18 @@ pub(crate) fn link(
     window: &Window,
     cx: &App,
 ) -> AnyElement {
+    link_saying(name, (label, label), page, more, window, cx)
+}
+
+/// A [`link`] with another text for those who hear it.
+pub(crate) fn link_saying(
+    name: Name,
+    (label, spoken): (&'static str, &'static str),
+    page: &'static str,
+    more: Option<&'static str>,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
     const DOCS: &str = "docs-link";
     let theme = cx.theme();
     let size = theme.font_sizes.sm;
@@ -181,7 +193,7 @@ pub(crate) fn link(
         .named(name.clone())
         .group(DOCS)
         .role(Role::Link)
-        .aria_label(label)
+        .aria_label(spoken)
         .flex()
         .items_center()
         .gap_1()

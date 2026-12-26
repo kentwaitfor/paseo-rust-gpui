@@ -3820,6 +3820,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -4101,6 +4102,7 @@ dependencies = [
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",
+ "paseo-own-daemon",
  "paseo-profiles-view",
  "paseo-protocol",
  "paseo-pull-request",
@@ -4110,6 +4112,7 @@ dependencies = [
  "paseo-settings-view",
  "paseo-setup",
  "paseo-setup-view",
+ "paseo-shell-environment",
  "paseo-shortcuts",
  "paseo-terminal",
  "paseo-ui",
@@ -4179,6 +4182,16 @@ dependencies = [
  "async-channel",
  "memmap2",
  "paseo-browser",
+ "paseo-browser-link",
+]
+
+[[package]]
+name = "paseo-browser-surfaces"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "mach2",
+ "objc2-core-foundation",
+ "objc2-io-surface",
  "paseo-browser-link",
 ]
 
@@ -4528,6 +4541,7 @@ dependencies = [
  "paseo-client",
  "paseo-protocol",
  "paseo-relay",
+ "paseo-shell-environment",
  "paseo-terminal",
  "paseo-usage",
  "rusqlite",

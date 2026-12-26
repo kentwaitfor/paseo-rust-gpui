@@ -16,6 +16,7 @@ pub const BACK_TO_WORKSPACE: Name = Name::new("settings-back-to-workspace");
 pub const BACK: Name = Name::new("header-back-button");
 pub const HOST: Name = Name::new("settings-host-picker");
 pub use paseo_ui::host_icon::{HOST_DOT, HOST_ICON};
+pub const ENABLE_DAEMON: Name = Name::new("settings-enable-built-in-daemon");
 pub const ADD_HOST: Name = Name::new("settings-add-host");
 
 pub const DETAIL: Name = Name::new("settings-detail-pane");
@@ -25,6 +26,7 @@ pub const DETAIL_BODY: Name = Name::new("settings-detail-scroll-body");
 pub const HOSTS: Name = Name::new("client-hosts-section");
 pub const HOSTS_INFO: Name = Name::new("client-hosts-section-info");
 pub const HOSTS_CARD: Name = Name::new("client-hosts-card");
+pub const HOSTS_ENABLE_DAEMON: Name = Name::new("client-hosts-enable-built-in-daemon");
 pub const HOSTS_ADD: Name = Name::new("client-hosts-add-row");
 pub const HOST_PAGE: Name = Name::new("client-host-detail-page");
 pub const HOST_TITLE: Name = Name::new("client-host-detail-title");
@@ -232,6 +234,23 @@ pub fn remove_profile(id: &str) -> Name {
 }
 
 pub const DAEMON_IDENTITY: Name = Name::new("host-page-identity");
+pub const LOCAL_DAEMON: Name = Name::new("host-page-daemon-lifecycle-card");
+pub const DAEMON_LOG_SHEET: Name = Name::new("managed-daemon-logs-dialog");
+pub const DAEMON_STATUS_SHEET: Name = Name::new("daemon-cli-status-dialog");
+// Paseo has no names for these.
+pub const DAEMON_DOCS: Name = Name::new("local-daemon-docs");
+pub const DAEMON_LOADING: Name = Name::new("local-daemon-loading");
+pub const DAEMON_STATE: Name = Name::new("local-daemon-state");
+pub const MANAGE_DAEMON: Name = Name::new("local-daemon-manage");
+pub const KEEP_DAEMON: Name = Name::new("local-daemon-keep");
+pub const COPY_LOG_PATH: Name = Name::new("local-daemon-copy-log-path");
+pub const OPEN_DAEMON_LOG: Name = Name::new("local-daemon-open-log");
+pub const VIEW_DAEMON_STATUS: Name = Name::new("local-daemon-view-status");
+pub const STOP_DAEMON: Name = Name::new("local-daemon-stop");
+pub const DAEMON_VERSION_WARNING: Name = Name::new("local-daemon-version-warning");
+pub const PRINTED: Name = Name::new("local-daemon-printed");
+pub const CLOSE_STATUS: Name = Name::new("daemon-cli-status-close");
+pub const COPY_STATUS: Name = Name::new("daemon-cli-status-copy");
 pub const RESUME_ROW: Name = Name::new("host-page-restart-recovery-card");
 pub const EDIT_RESUME: Name = Name::new("host-page-restart-recovery-edit");
 pub const RESUME_SWITCH: Name = Name::new("host-page-restart-recovery-switch");

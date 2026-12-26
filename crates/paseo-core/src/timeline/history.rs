@@ -229,6 +229,11 @@ impl<S: Shelf> History<S> {
         }
     }
 
+    /// Whether the shelf has everything as it is now. Then it can be read from there again.
+    pub fn is_shelved(&self) -> bool {
+        self.held.values().all(|held| held.state == State::Shelved)
+    }
+
     /// How many entries it has.
     pub fn len(&self) -> usize {
         self.outlines.len()
@@ -1188,8 +1193,10 @@ mod tests {
         let facts = vec![Metric::new("Model", "x")];
         let entry = history.set_metrics("t", facts).unwrap().unwrap().clone();
         assert_eq!(history.held.len(), 2, "it is not saved yet");
+        assert!(!history.is_shelved());
         history.shelved(entry.seq_start, true);
         assert_eq!(history.held.len(), 1);
+        assert!(history.is_shelved());
     }
 
     #[test]

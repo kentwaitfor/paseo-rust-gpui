@@ -43,6 +43,11 @@ impl Network for Browser {
             reports.send(Report::Failed(Some(reason.into())));
             return BrowserSocket(None);
         }
+        if address.ssh().is_some() {
+            let reason = "Remote SSH is only available in the desktop app.";
+            reports.send(Report::Failed(Some(reason.into())));
+            return BrowserSocket(None);
+        }
         let socket = match subprotocol(password) {
             Some(protocol) => WebSocket::new_with_str(address.as_str(), &protocol),
             None => WebSocket::new(address.as_str()),

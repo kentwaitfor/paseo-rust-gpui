@@ -10,7 +10,7 @@ use paseo_core::agents::{Agent, Visibility, is_full_id, named, patch};
 use serde_json::{Map, Value};
 
 use super::live::{Away, Live, Refreshed};
-use super::{AgentError, Agents, in_background, now, now_after};
+use super::{AgentError, Agents, Snapshot, in_background, now, now_after};
 use crate::updates::Update;
 
 impl Agents {
@@ -23,7 +23,10 @@ impl Agents {
         // Internal agents are only found by their whole id.
         let mut agents: Vec<_> = self.all(true).await.into_iter().collect();
         agents.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
-        let agents: Vec<_> = agents.into_iter().map(|one| (one.id, one.title)).collect();
+        let agents: Vec<_> = agents
+            .into_iter()
+            .map(|one| (one.id.clone(), one.title.clone()))
+            .collect();
         Ok(named(text, &agents)?)
     }
 
@@ -123,7 +126,7 @@ impl Agents {
         });
         let archived = here.map(|agent| async move {
             let archived = self.archive_at(&agent.id, at, None, Away::WithOther).await;
-            archived.map(|_| agent.id)
+            archived.map(|_| agent.id.clone())
         });
         let mut ids = vec![];
         for archived in join_all(archived).await {
@@ -165,7 +168,7 @@ impl Agents {
     }
 
     /// The agents that work for this one and are not archived.
-    async fn helpers(&self, parent: &Agent) -> Vec<(Agent, Arc<Live>)> {
+    async fn helpers(&self, parent: &Agent) -> Vec<(Snapshot, Arc<Live>)> {
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         let mut helpers = vec![];
         for live in live {
@@ -190,7 +193,7 @@ impl Agents {
         let agents = self.also_internal().await.into_iter();
         let here: Vec<_> = agents
             .filter(|agent| agent.workspace_id.as_deref() == Some(workspace))
-            .filter_map(|agent| Some((agent.id, agent.archived_at?)))
+            .filter_map(|agent| Some((agent.id.clone(), agent.archived_at.clone()?)))
             .collect();
         let mut chosen: Vec<_> = here.iter().filter(|(_, at)| at == since).collect();
         if chosen.is_empty() && by_older {
@@ -248,8 +251,8 @@ impl Agents {
         }
         if known && agent.visibility != Visibility::Internal {
             self.updates.publish(Update::Removed {
-                agent: agent.id,
-                workspace: agent.workspace_id,
+                agent: agent.id.clone(),
+                workspace: agent.workspace_id.clone(),
             });
         }
         Ok(())
