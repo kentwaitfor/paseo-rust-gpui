@@ -7,7 +7,7 @@ use paseo_protocol::{
     SessionEventSubscription as Event, SessionOutboundMessage,
 };
 use paseo_terminals::Id;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::{Outbox, Outgoing, Waiting};
@@ -197,7 +197,7 @@ impl Outbox {
 
     /// How many bytes wait for the client.
     pub fn waiting(&self) -> usize {
-        self.waiting.load(Ordering::Relaxed)
+        self.waiting.load(Ordering::Relaxed) + self.leaving.load(Ordering::Relaxed)
     }
 
     /// Nothing goes out when the client has left.
@@ -212,10 +212,7 @@ impl Outbox {
         let Some(frame) = Waiting::new(frame, size, &self.waiting) else {
             return self.behind.notify_one();
         };
-        let sent = self.queue.try_send(Outgoing::Frame(frame));
-        if matches!(sent, Err(mpsc::error::TrySendError::Full(_))) {
-            self.behind.notify_one();
-        }
+        let _ = self.queue.send(Outgoing::Frame(frame));
     }
 }
 
