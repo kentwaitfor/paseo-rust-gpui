@@ -5,7 +5,9 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use super::{FolderError, Place, failed, is_missing, nanoseconds, plain, reason, revision, time};
+use super::{
+    FolderError, Place, failed, is_missing, nanoseconds, plain, reason, removing, revision, time,
+};
 use crate::adapters::git;
 use paseo_core::files::Scan;
 
@@ -378,11 +380,11 @@ pub fn delete(folder: &Path, place: Result<Place, FolderError>) -> Result<String
     not_whole(folder, &place, "delete")?;
     let path = &place.asked;
     let stat = fs::symlink_metadata(path).map_err(failed("lstat", path));
-    let (call, deleted) = match stat.map_err(gone)?.is_dir() {
-        true => ("rm", fs::remove_dir_all(path)),
-        false => ("unlink", fs::remove_file(path)),
+    let deleted = match stat.map_err(gone)?.is_dir() {
+        true => removing::remove(path),
+        false => fs::remove_file(path).map_err(failed("unlink", path)),
     };
-    deleted.map_err(failed(call, path)).map_err(gone)?;
+    deleted.map_err(gone)?;
     Ok(place.name)
 }
 
@@ -450,6 +452,39 @@ mod tests {
         }
         assert_eq!(delete(&base.0, find("sub")).unwrap(), "sub");
         assert!(matches!(delete(&base.0, find("sub")), Err(EditError::Gone)));
+    }
+
+    #[test]
+    fn what_may_not_be_deleted_is_named() {
+        let base = TestFolder::new();
+        let path = |name: &str| base.0.join(name);
+        for name in ["in/deep/file", "in/other/file", "in/plain"] {
+            fs::create_dir_all(path(name).parent().unwrap()).unwrap();
+            fs::write(path(name), "a").unwrap();
+        }
+        let delete = |mode, locked: &str| {
+            fs::set_permissions(path(locked), Permissions::from_mode(mode)).unwrap();
+            let deleted = delete(&base.0, find(&base.0, &path("in")));
+            fs::set_permissions(path(locked), Permissions::from_mode(0o755)).unwrap();
+            deleted.unwrap_err().to_string()
+        };
+        let says = |call: &str, name: &str| {
+            format!(
+                "EACCES: permission denied, {call} '{}'",
+                path(name).display()
+            )
+        };
+        // Tests can run as root, who may delete everything.
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        assert_eq!(delete(0o555, "."), says("rmdir", "in"));
+        assert!(path("in/plain").exists() && path("in/other/file").exists());
+        assert_eq!(delete(0o555, "in/deep"), says("unlink", "in/deep/file"));
+        assert!(!path("in/plain").exists() && !path("in/other").exists());
+        assert_eq!(delete(0o000, "in/deep"), says("scandir", "in/deep"));
+        assert_eq!(delete(0o555, "in"), says("rmdir", "in/deep"));
+        assert!(path("in/deep/file").exists());
     }
 
     #[test]

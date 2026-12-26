@@ -6,6 +6,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+use super::super::super::child::Refusal;
 use super::super::super::program::{Language, Line, Program, command};
 use super::sse::{problem, refused};
 use super::{Heard, Problem, Way, canceled, hear, notice, request};
@@ -39,6 +40,7 @@ impl Local {
                 Heard::Nothing => Line::Unknown,
             },
             ended: |_| Value::Null,
+            lost: |_| Refusal::Ended,
         };
         let started = Program::start(command, language);
         let started = started.map_err(|error| Problem::Broken(error.0))?;

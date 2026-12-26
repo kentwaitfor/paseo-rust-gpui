@@ -92,6 +92,7 @@ impl Server {
                 Errors::AsTold => |message| read(message, as_told),
             },
             ended: Incoming::Ended,
+            lost: |_| Refusal::Ended,
         };
         // A folder that is gone looks the same.
         let started = Program::start(command, language)?;
@@ -222,7 +223,7 @@ impl From<std::io::Error> for Refused {
 pub fn failed(refusal: Refusal) -> ProviderError {
     ProviderError(match refusal {
         Refusal::Refused { message, .. } => message,
-        Refusal::Ended => "ACP agent disconnected".into(),
+        Refusal::Ended | Refusal::Lost(_) => "ACP agent disconnected".into(),
         Refusal::TimedOut => "The ACP agent did not answer in time".into(),
     })
 }

@@ -5,12 +5,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Context, Entity, Window, div, point, px, size};
-use paseo_html_preview::{Document, HtmlPreview, Page};
+use gpui::{AnyElement, Bounds, Context, Entity, Window, div, point, px, size};
+use paseo_html_preview::{Document, HtmlPreview, PREVIEW, Page};
 use paseo_ui::driver::Driver;
 use paseo_ui::menu::{Entry, Item, Menu, Opens};
 use paseo_ui::names::Name;
-use paseo_ui::system_view::{Place, SystemView};
+use paseo_ui::system_view::{Place, SystemView, system_view};
 use paseo_ui::theme::Preference;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -36,6 +36,10 @@ impl SystemView for Sheet {
 impl Page for Sheet {
     fn load(&self, document: &Document) {
         self.0.borrow_mut().push(Told::Load(document.clone()));
+    }
+
+    fn element(self: Rc<Self>) -> AnyElement {
+        system_view(PREVIEW, self).into_any_element()
     }
 }
 

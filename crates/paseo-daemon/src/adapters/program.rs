@@ -189,6 +189,8 @@ pub struct Language<T> {
     pub read: fn(Value) -> Line<T>,
     /// The last message, which tells how the program ended.
     pub ended: fn(End) -> T,
+    /// What those hear who still wait for an answer then.
+    pub lost: fn(&End) -> Refusal,
 }
 
 /// How a program ended. As text it is a whole sentence with the last words.
@@ -294,10 +296,11 @@ impl Program {
             group.note_descendants();
             let words = errors.await.unwrap_or_default();
             let how = ended(child).await;
-            replies.close();
+            let end = End { name, how, words };
+            replies.close(&(language.lost)(&end));
             group.wait_until_gone(Duration::ZERO).await;
             // Nobody listens any more if the agent closed.
-            drop(sender.send((language.ended)(End { name, how, words })));
+            drop(sender.send((language.ended)(end)));
         });
         Ok(Some((program, incoming)))
     }
