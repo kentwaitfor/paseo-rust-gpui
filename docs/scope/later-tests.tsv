@@ -37,7 +37,6 @@ packages/app/e2e/browser/subagent-origin-pane.spec.ts	MCP delegates to self and 
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	a directly connected B opens and archives its MCP child from A's track	7	Connected hosts
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	an unavailable B child opens its cached workspace with existing reconnecting behavior	7	Connected hosts
 packages/app/e2e/browser/turn-collapse.spec.ts	folds work before a plugin-rendered reply and reopens it	7	Plugin screens
-packages/app/e2e/browser/turn-collapse.spec.ts	a scheduled heartbeat opens a separate turn without reopening the previous response	7	Schedules
 packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host scopes/version on A and flat servesHostLink + via sessions on B	7	Connected hosts
 packages/server/src/server/daemon-client.e2e.test.ts	handles session actions	7	Voice
 packages/server/src/server/daemon-client.e2e.test.ts	DaemonClient delivers uploaded image attachments to plugin providers without leaking uploadedImage metadata	7	Third-party plugins
