@@ -1,5 +1,6 @@
 //! How a workspace is, in one word.
 
+use paseo_client::background_work::running;
 use paseo_client::directory::{Agent, Turn};
 use paseo_client::terminals::Mark;
 use paseo_protocol::{
@@ -71,23 +72,30 @@ impl State {
             .unwrap_or(Self::Done)
     }
 
+    /// Whether an agent runs a turn or waits for something, whatever else there is to say.
+    pub fn of_work(agent: &Agent) -> Option<Self> {
+        let said = &agent.said;
+        let waits_for = said
+            .waiting_on
+            .unwrap_or_else(|| said.background_work.as_ref().map_or(0, running));
+        if !matches!(agent.turn, Turn::Idle { .. }) {
+            Some(Self::Running)
+        } else {
+            (waits_for > 0).then_some(Self::Waiting)
+        }
+    }
+
     /// How one agent is.
     pub fn of(agent: &Agent) -> Self {
         let said = &agent.said;
         let reason = said.attention_reason.as_ref().and_then(Option::as_ref);
         let wants_attention = said.requires_attention == Some(true);
-        let waits_for = said.waiting_on.unwrap_or_else(|| {
-            let work = said.background_work.as_ref();
-            work.map_or(0, |work| work.running_count.unwrap_or(work.count))
-        });
         if !said.pending_permissions.is_empty() || reason == Some(&Reason::Permission) {
             Self::NeedsInput
         } else if wants_attention && reason == Some(&Reason::Error) {
             Self::Failed
-        } else if !matches!(agent.turn, Turn::Idle { .. }) {
-            Self::Running
-        } else if waits_for > 0 {
-            Self::Waiting
+        } else if let Some(work) = Self::of_work(agent) {
+            work
         } else if wants_attention {
             Self::Attention
         } else {
