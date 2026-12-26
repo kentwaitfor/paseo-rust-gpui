@@ -7,6 +7,8 @@ use paseo_workspaces::importing::{self, Found, Home, Question, Session, SessionK
 use paseo_workspaces_view::names as list;
 use serde_json::json;
 
+use super::large_box::write_lines;
+use super::new_agents::NEW_AGENT;
 use super::new_workspace::{open_page, told};
 use super::*;
 
@@ -187,4 +189,44 @@ fn a_session_that_is_not_imported_stays_in_the_sheet() {
     app.settle();
     assert_eq!(app.asked.take(), ["import s"]);
     assert!(app.is_there(&session()));
+}
+
+/// Its place was measured in the original.
+#[test]
+fn a_new_agent_offers_to_import_into_its_workspace() {
+    for (size, gap) in [(WIDE, px(10.)), (PHONE, px(8.))] {
+        let mut app = App::with_provider();
+        app.driver.press(NEW_AGENT);
+        app.driver.resize(size);
+        app.asked.take();
+        let own = app.driver.find(&composer::BOX).unwrap();
+        let button = app.driver.find(&names::NEW_AGENT_IMPORT).unwrap();
+        assert_eq!(own.origin - button.bottom_left(), point(px(0.), gap));
+        assert_eq!(button.size.height, px(32.));
+        app.driver.click(&names::NEW_AGENT_IMPORT);
+        app.settle();
+        assert_eq!(app.asked.take(), [r#"providers Some(Some("/"))"#]);
+        assert!(app.is_there(&list::IMPORTING));
+    }
+}
+
+#[test]
+fn a_new_agent_that_starts_or_has_a_large_box_offers_no_import() {
+    let mut app = App::with_provider();
+    app.driver.press(NEW_AGENT);
+    app.driver.click(&composer::MODEL);
+    app.driver.click(&composer::model("mock", "large"));
+    app.driver.wait(Duration::from_millis(16));
+    app.driver.resize(PHONE);
+    write_lines(&mut app);
+    app.driver.click(&composer::ENLARGE);
+    assert!(!app.is_there(&names::NEW_AGENT_IMPORT));
+    app.driver.press("escape");
+    assert!(app.is_there(&names::NEW_AGENT_IMPORT));
+    app.driver.resize(WIDE);
+    app.driver.click(&composer::TEXT);
+    app.driver.type_text("Go");
+    app.driver.press("enter");
+    app.settle();
+    assert!(!app.is_there(&names::NEW_AGENT_IMPORT));
 }

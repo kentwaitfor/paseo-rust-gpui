@@ -638,12 +638,15 @@ impl Screens {
             return div().into_any_element();
         };
         let chat = new.starting.as_ref().map(|starting| starting.chat.clone());
+        let can_import = chat.is_none() && !new.own.read(cx).is_large();
+        let import = can_import.then(|| Self::draw_import_above(window, cx));
         let whole = div()
             .relative()
             .size_full()
             .flex()
             .flex_col()
             .child(div().flex_1().min_h_0().children(chat))
+            .children(import)
             .child(dock(new.own.clone(), Sides::PLAIN, window, cx));
         let host = self
             .folder_of_new(draft)

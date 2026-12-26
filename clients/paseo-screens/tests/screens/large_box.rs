@@ -4,7 +4,7 @@ use paseo_workspaces_view::new_workspace::names as fields;
 
 use super::*;
 
-fn write_lines(app: &mut App) {
+pub(super) fn write_lines(app: &mut App) {
     app.driver.click(&composer::TEXT);
     app.driver.press("shift-enter shift-enter shift-enter");
 }
