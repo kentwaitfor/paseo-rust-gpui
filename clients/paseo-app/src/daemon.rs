@@ -892,7 +892,7 @@ impl Connected {
         let server = status.server.as_ref();
         let can = |feature: &str| server.is_some_and(|server| server.can(feature));
         Told {
-            machine: describe(kind.as_deref(), &known, &self.connection),
+            machine: describe(kind.as_deref(), &known, &self.connection, is_near),
             host: server.map(|server| server.server_id.clone()),
             is_connected: status.state == State::Connected,
             reach: self.reach(&status),
@@ -1380,6 +1380,9 @@ impl Daemons {
                 followed.own.rename(host, window, cx);
             }
         }
+        shown
+            .screens
+            .update(cx, |screens, cx| screens.forget_gone_hosts(cx));
         self.shown = Some(shown);
         self.tell_settings(cx);
     }

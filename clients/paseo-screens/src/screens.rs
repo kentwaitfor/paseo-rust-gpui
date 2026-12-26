@@ -105,8 +105,6 @@ pub struct Screens {
     pub(crate) arrangement: Arrangement,
     /// What rows show.
     shown: Shown,
-    /// What is kept with the arrangement.
-    arranged: sidebar_view::Rest,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
     /// The one that was open last, also after that.
@@ -222,7 +220,7 @@ impl Screens {
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
         let (layouts, unsent) = (KeptTabs::of(cx), Unsent::of(cx));
-        let (mut arrangement, arranged) = sidebar_view::read(&*storage(cx));
+        let mut arrangement = sidebar_view::read(&*storage(cx));
         arrangement.order = sidebar_order::read(&*storage(cx));
         let screens = cx.new(|cx| {
             let nothing = nothing();
@@ -283,7 +281,6 @@ impl Screens {
 
                 arrangement,
                 shown: Shown::default(),
-                arranged,
                 selected: None,
                 last: None,
                 page_host: HostChoice::default(),
@@ -642,10 +639,12 @@ impl Screens {
         self.follow_selection(cx);
         self.follow_managing(cx);
         let display = Display::new(&self.arrangement, &self.shown);
+        let hosts = self.hosts.looks();
         let selection = self.selecting.as_ref().map(Selecting::selection);
         self.list.update(cx, |view, cx| {
             view.show_selection(selection, cx);
             view.show_labels(&labels, cx);
+            view.show_hosts(&hosts, cx);
             view.show_display(display, cx);
             view.show(list, selected, cx);
         });
@@ -655,8 +654,14 @@ impl Screens {
             imports: self.told().is_connected && self.folder().is_some(),
             setup: self.can_show_setup(),
         };
-        self.header
-            .update(cx, |view, cx| view.show(heading, offers, cx));
+        let open = self.selected.as_ref().map(|key| &key.host);
+        let badge = open.and_then(|host| Some((host.clone(), hosts.get(host)?.badge.clone()?)));
+        self.header.update(cx, |view, cx| {
+            view.show(heading, offers, cx);
+            view.show_host(badge, cx);
+        });
+        let recent = self.switching.view.clone();
+        recent.update(cx, |view, cx| view.show_hosts(&hosts, cx));
         self.show_scripts(cx);
 
         self.show_panes(window, cx);
@@ -1308,7 +1313,7 @@ impl Screens {
     }
 
     pub(crate) fn keep_arrangement(&self, cx: &Context<Self>) {
-        sidebar_view::write(&*storage(cx), &self.arrangement, &self.arranged);
+        sidebar_view::write(&*storage(cx), &self.arrangement);
     }
 
     /// Of the row of a pane.

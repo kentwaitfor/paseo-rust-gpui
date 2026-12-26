@@ -15,6 +15,7 @@ use paseo_workspaces::{
     Shown, Sort, TitleSource, Trailing,
 };
 
+use crate::hosts::Hosts;
 use crate::view::ListEvent;
 use crate::{labels, names};
 
@@ -55,6 +56,7 @@ pub(crate) fn new(cx: &mut App) -> Entity<Menu<ListEvent>> {
 pub(crate) fn entries(
     own: &Display,
     choices: &Choices,
+    hosts: &Hosts,
     catalog: &Catalog,
     theme: &Theme,
 ) -> Vec<Entry<ListEvent>> {
@@ -79,11 +81,20 @@ pub(crate) fn entries(
     entries.push(title.value(title_label(own.shown.title).0).into());
     entries.push(Item::submenu(names::DISPLAY_SHOW, "Show", show(&own.shown)).into());
 
+    // Both make the same list shorter, so they stand together.
+    let mut line = Some(Entry::Separator);
+    if choices.hosts.len() > 1 {
+        let is_active = !choices.filter.hosts.is_empty();
+        let all = Item::submenu(names::DISPLAY_HOSTS, "Host", self::hosts(choices, hosts));
+        entries.extend(line.take());
+        entries.push(all.dot(is_active).into());
+    }
     // One project is the whole list.
     if choices.projects.len() > 1 {
         let is_active = !choices.filter.projects.is_empty();
         let all = Item::submenu(names::DISPLAY_PROJECTS, "Project", projects(choices));
-        entries.extend([Entry::Separator, all.dot(is_active).into()]);
+        entries.extend(line);
+        entries.push(all.dot(is_active).into());
     }
     let is_active = !choices.filter.labels.is_empty();
     // A filter can go on hiding something while nobody can tell the labels.
@@ -206,6 +217,22 @@ fn option(
 ) -> Entry<ListEvent> {
     let item = Item::new(name, label, choice.into());
     item.icon_of(icon, ICON).chosen(is_on).stays_open().into()
+}
+
+fn hosts(choices: &Choices, hosts: &Hosts) -> Vec<Entry<ListEvent>> {
+    let chosen = &choices.filter.hosts;
+    let all = Item::new(names::ALL_HOSTS, "All hosts", Arrange::AllHosts.into());
+    let all = all.chosen(chosen.is_empty()).stays_open();
+    let each = choices.hosts.iter().map(|(id, name)| {
+        let choose = Arrange::Host(id.clone()).into();
+        let item = Item::new(names::host_choice(id), name.clone(), choose);
+        let item = match hosts.get(id) {
+            Some(own) => item.host(own.machine, own.reach),
+            None => item.room_for_icon(),
+        };
+        item.chosen(chosen.contains(id)).stays_open().into()
+    });
+    [all.into()].into_iter().chain(each).collect()
 }
 
 fn projects(choices: &Choices) -> Vec<Entry<ListEvent>> {

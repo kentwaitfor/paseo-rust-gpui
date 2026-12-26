@@ -1,12 +1,10 @@
 //! The icon and the color of a host.
 
-use gpui::prelude::*;
-use gpui::{Div, div, px};
-use paseo_hosts::{Color as Chosen, Machine};
+use paseo_hosts::{Appearance, Badge, Color as Chosen, Machine};
 use paseo_ui::color::Color;
+use paseo_ui::host_badge::{HostBadge, Ink};
 use paseo_ui::icon::Icon;
-use paseo_ui::layout::Sizing;
-use paseo_ui::theme::{Scheme, Theme, icon};
+use paseo_ui::theme::Theme;
 
 pub const fn icon_of(machine: Machine) -> Icon {
     match machine {
@@ -22,10 +20,10 @@ pub const fn icon_of(machine: Machine) -> Icon {
     }
 }
 
-/// Of an icon or a name.
-pub(crate) const fn front(color: Chosen, theme: &Theme) -> Color {
+/// `None` for the usual one.
+pub const fn ink_of(color: Chosen) -> Option<Ink> {
     let (light, dark) = match color {
-        Chosen::None => return theme.colors.foreground_muted,
+        Chosen::None => return None,
         Chosen::Violet => (0x6d49b5, 0xa392d5),
         Chosen::Sky => (0x3d6985, 0x6aa6ce),
         Chosen::Emerald => (0x3e6e5d, 0x6cae96),
@@ -37,10 +35,16 @@ pub(crate) const fn front(color: Chosen, theme: &Theme) -> Color {
         Chosen::Amber => (0x716239, 0xb29d64),
         Chosen::Blue => (0x39649e, 0x7ba1d5),
     };
-    Color::hex(match theme.scheme {
-        Scheme::Light => light,
-        Scheme::Dark => dark,
+    Some(Ink {
+        light: Color::hex(light),
+        dark: Color::hex(dark),
     })
+}
+
+/// Of an icon or a name.
+pub(crate) fn front(color: Chosen, theme: &Theme) -> Color {
+    let muted = theme.colors.foreground_muted;
+    ink_of(color).map_or(muted, |ink| ink.of(theme))
 }
 
 /// Of the disc that stands for it in a menu.
@@ -90,30 +94,21 @@ pub(crate) const fn machine_name(machine: Machine) -> &'static str {
     }
 }
 
-/// What the sidebar shows of a host beside a workspace.
-pub(crate) fn badge(
-    (machine, color): (Machine, Chosen),
-    label: Option<gpui::SharedString>,
-    theme: &Theme,
-) -> Div {
-    let color = front(color, theme);
-    div()
-        .flex()
-        .items_center()
-        .gap(px(3.))
-        .min_w(icon::XS)
-        .child(
-            icon_of(machine)
-                .draw(icon::XS, Sizing::Pointer)
-                .text_color(color),
-        )
-        .children(label.map(|label| {
-            div()
-                .min_w_0()
-                .truncate()
-                .text_size(theme.font_sizes.sm)
-                .line_height(px(16.))
-                .text_color(color)
-                .child(label)
-        }))
+/// What the sidebar shows of a host beside a workspace. `None` if that is nothing.
+pub fn badge_of(
+    looks: &Appearance,
+    machine: Machine,
+    name: &str,
+    is_local: bool,
+) -> Option<HostBadge> {
+    let name = match looks.badge(is_local) {
+        Badge::Name => Some(name.to_owned().into()),
+        Badge::Icon => None,
+        Badge::Hidden => return None,
+    };
+    Some(HostBadge {
+        machine: icon_of(machine),
+        ink: ink_of(looks.color()),
+        name,
+    })
 }

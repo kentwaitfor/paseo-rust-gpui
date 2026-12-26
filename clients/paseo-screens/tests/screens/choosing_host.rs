@@ -18,7 +18,7 @@ impl App {
         self.tell_as(SECOND, told());
     }
 
-    fn tell_as(&mut self, host: &str, told: Told) {
+    pub(crate) fn tell_as(&mut self, host: &str, told: Told) {
         let first = std::mem::replace(&mut self.host, HostId(host.into()));
         self.follow(Told {
             host: told.host.map(|_| host.into()),

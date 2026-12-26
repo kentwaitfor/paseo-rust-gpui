@@ -27,6 +27,7 @@ pub mod floating;
 pub mod font;
 pub mod form;
 pub mod grab;
+pub mod host_badge;
 pub mod host_icon;
 pub mod hover_card;
 pub mod icon;
