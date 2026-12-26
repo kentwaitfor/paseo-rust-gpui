@@ -4312,6 +4312,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-second-start"
+version = "0.22.4-alpha.1"
+
+[[package]]
 name = "paseo-settings"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4418,6 +4422,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "url",
 ]
 

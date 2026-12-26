@@ -63,7 +63,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-references/src` | Written in Rust after the parts of Paseo's app that find issues and pull requests to attach to a message |
 | `clients/paseo-references/src/pages.rs` and `paths.rs` | Written in Rust after the part of Paseo's app that finds the page of a branch or a file on the website of its host |
 | `clients/paseo-references/tests/original-pages.jsonl` | The pages that Paseo's app opens for 400 random branches and files, recorded from its source |
-| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents and the sheet for adding a project show, with their texts |
+| `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents and the sheet for adding a project show, and what a new workspace gets, with their texts |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads, adds a project and shows a subagent, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its sheet for adding a project and its list of subagents, with their texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
@@ -71,6 +71,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/src/worktree_setup.rs`, `clients/paseo-workspaces-view/src/setup_panel.rs` | Written in Rust after the panel of Paseo's app about the setup of a worktree, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces/tests/original-worktree-setups.jsonl` | What that panel of Paseo's app showed in 40 random stories, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 12 looks of its list, measured in its web app |
+| `clients/paseo-workspaces/tests/original-new-workspaces.jsonl` | What Paseo's app let the user choose for new workspaces in 80 random stories, and what it asked the daemon for, recorded from its source |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
 | `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
@@ -106,6 +107,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
 | `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
+| `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
 | `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |

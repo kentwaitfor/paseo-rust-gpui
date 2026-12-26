@@ -2465,7 +2465,7 @@ impl State {
             text: notices::body(reason, message.as_deref(), request),
             at: now(),
             unread_since: self.finished_since().filter(|_| reason == Reason::Finished),
-            notifies: OnceLock::new(),
+            told: OnceLock::new(),
         })));
     }
 

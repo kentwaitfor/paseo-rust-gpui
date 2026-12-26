@@ -16,6 +16,7 @@ use crate::adapters::equipped::{self, Door};
 use crate::adapters::leftovers::Leftovers;
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
+use crate::adapters::phones::PushService;
 use crate::adapters::skills::SkillFolders;
 use crate::adapters::storage::Storage;
 use crate::adapters::{configured, git, identity, machine, opencode};
@@ -32,6 +33,7 @@ use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, TerminalFate, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
+use crate::pushes::Pushes;
 use crate::scripts::Scripts;
 use crate::skills::Skills;
 use crate::terminal_worker;
@@ -56,6 +58,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let server_id = identity.server_id.clone();
     let passwords = Passwords::new(config.password)?;
+    let push_service = PushService::new(config.push_service.as_deref())
+        .context("PASEO_PUSH_URL is not an address")?;
     git::limit(config.git);
     let updates = Arc::new(Updates::default());
     let workspaces = Directory::load(
@@ -147,6 +151,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
+        pushes: Pushes::load(&config.home, push_service),
         downloads: Downloads::default(),
         lanes: connections::Lanes::default(),
         diffs: Arc::default(),
@@ -186,6 +191,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         let archived = |id: &str| followed.scripts.put_away(id);
         followed.workspaces.follow_repositories(archived).await;
     });
+    connections::pushing::follow(Arc::clone(&daemon));
     let routes = connections::routes(Arc::clone(&daemon));
     let strangers = axum::serve(
         without_delay(network),

@@ -181,7 +181,7 @@ fn add(
     let Some(known) = projects.get_mut(key) else {
         let project = Project {
             key: key.clone(),
-            name: own_name.unwrap_or_else(|| said.project_display_name.clone()),
+            name: name_of(said),
             adds_workspaces: adds,
             workspaces: vec![],
             has_own_name,
@@ -199,20 +199,31 @@ fn add(
     }
 }
 
+pub(crate) fn name_of(said: &WorkspaceProjectDescriptorPayload) -> String {
+    let own = said.project_custom_name.clone().flatten();
+    own.unwrap_or_else(|| said.project_display_name.clone())
+}
+
 /// Finds a key for each project. The same repository on two daemons gets the same.
-struct Keys {
+pub(crate) struct Keys {
     taken: BTreeSet<String>,
 }
 
 impl Keys {
-    fn new<'a>(all: impl Iterator<Item = &'a WorkspaceProjectDescriptorPayload>) -> Self {
+    pub(crate) fn new<'a>(
+        all: impl Iterator<Item = &'a WorkspaceProjectDescriptorPayload>,
+    ) -> Self {
         let shared = all.filter_map(shared_key).map(Into::into);
         Self {
             taken: shared.collect(),
         }
     }
 
-    fn of_host<'a>(&mut self, host: &HostId, all: &Told<'a>) -> BTreeMap<&'a str, ProjectKey> {
+    pub(crate) fn of_host<'a>(
+        &mut self,
+        host: &HostId,
+        all: &Told<'a>,
+    ) -> BTreeMap<&'a str, ProjectKey> {
         let mut counts = BTreeMap::new();
         for key in all.projects.iter().copied().filter_map(shared_key) {
             *counts.entry(key).or_insert(0) += 1;
@@ -238,7 +249,7 @@ impl Keys {
     }
 }
 
-fn shared_key(project: &WorkspaceProjectDescriptorPayload) -> Option<&str> {
+pub(crate) fn shared_key(project: &WorkspaceProjectDescriptorPayload) -> Option<&str> {
     project.project_key.as_deref().filter(|key| !key.is_empty())
 }
 

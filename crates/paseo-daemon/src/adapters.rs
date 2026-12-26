@@ -30,6 +30,7 @@ pub mod mock;
 pub mod omp;
 pub mod opencode;
 pub mod owner_socket;
+pub mod phones;
 pub mod program;
 pub mod project_command;
 pub mod project_files;

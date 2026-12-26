@@ -51,8 +51,8 @@ async fn run(
             sheet.progress(id, label.to_owned(), stage, cx);
         })
     };
-    let hosts = daemons.read_with(cx, |daemons, _| {
-        let hosts = daemons.hosts.all().iter();
+    let hosts = daemons.read_with(cx, |daemons, cx| {
+        let hosts = daemons.hosts.read(cx).all().iter();
         let hosts = hosts.map(|host| (host.server_id().clone(), host.label().to_owned()));
         hosts.collect::<Vec<_>>()
     })?;
@@ -80,7 +80,8 @@ async fn run(
     for (host, label) in &hosts {
         let id = format!("host:{}", host.as_str());
         tell(&id, label, Stage::Running, cx)?;
-        let client = daemons.read_with(cx, |daemons, _| daemons.describe(host, &mut report))?;
+        let client =
+            daemons.read_with(cx, |daemons, cx| daemons.describe(host, &mut report, cx))?;
         let stage = match client {
             Some(client) => question(&client, label, &mut report).await,
             None => {
@@ -90,8 +91,8 @@ async fn run(
         };
         tell(&id, label, stage, cx)?;
     }
-    let secrets: Secrets = daemons.read_with(cx, |daemons, _| {
-        daemons.hosts.secrets().into_iter().collect()
+    let secrets: Secrets = daemons.read_with(cx, |daemons, cx| {
+        daemons.hosts.read(cx).secrets().into_iter().collect()
     })?;
     sheet.update(cx, |sheet, cx| sheet.finish(report.finish(&secrets), cx))
 }
@@ -179,10 +180,10 @@ const fn directory(progress: &Progress, had: bool) -> Directory {
 
 impl Daemons {
     /// The versions of all known daemons, for the menu for help.
-    pub(crate) fn versions(&self) -> Vec<HostVersion> {
-        let hosts = self.hosts.all().iter().map(|host| {
+    pub(crate) fn versions(&self, cx: &gpui::App) -> Vec<HostVersion> {
+        let hosts = self.hosts.read(cx).all().iter().map(|host| {
             let status = self
-                .link_to(host.server_id())
+                .link_to(host.server_id(), cx)
                 .map(|link| link.client.status());
             let status = status.filter(|status| status.state == State::Connected);
             let version = status.map(|status| status.server.as_ref()?.version.clone());
@@ -199,16 +200,12 @@ impl Daemons {
         hosts.collect()
     }
 
-    fn link_to(&self, host: &ServerId) -> Option<&super::Link> {
-        let id = self.links_to(host, |_| true).into_iter().next()?;
-        self.links.get(&id)
-    }
-
     /// Writes down what the app knows of a host. Returns its client if it is connected.
-    fn describe(&self, id: &ServerId, report: &mut Report) -> Option<Client> {
+    fn describe(&self, id: &ServerId, report: &mut Report, cx: &gpui::App) -> Option<Client> {
         // It may have been removed in the meantime.
-        let host = self.hosts.find(id.as_str())?;
-        let link = self.link_to(id);
+        let hosts = self.hosts.read(cx);
+        let host = hosts.find(id.as_str())?;
+        let link = self.link_to(id, cx);
         let status = link.map(|link| link.client.status());
         let known = link.map(|link| link.client.known_directory());
         let connections = host.connections().iter().map(|way| {
@@ -222,7 +219,7 @@ impl Daemons {
                 probe: probe.unwrap_or(Probe::Unknown),
             }
         });
-        let unread = self.hosts.unread_ways(id).map(|kind| Connection {
+        let unread = hosts.unread_ways(id).map(|kind| Connection {
             way: Way::read(kind),
             is_active: false,
             probe: Probe::Unknown,
