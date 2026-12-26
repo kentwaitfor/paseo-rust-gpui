@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Entity, Window};
-use paseo_screens::{Beside, Display, Reading, SendBehavior, SendKey, Sending, Shows, Themes};
+use paseo_screens::{
+    Beside, Display, Reading, SendBehavior, SendKey, Sending, Services, Shows, Themes,
+};
 use paseo_settings::{self as settings, Device, Settings};
 use paseo_settings_view::{AppPage, Choices, HostPage, Leave, Page, SettingsScreen, choose_theme};
 use paseo_ui::shell::{Asked, ProviderWanted, SettingsPage, SettingsWanted, Shell};
@@ -80,12 +82,26 @@ fn themes(choices: &Entity<Choices>, cx: &App) -> Themes {
     )
 }
 
+fn services(choices: &Entity<Choices>, cx: &App) -> Services {
+    let own = choices.downgrade();
+    Services::new(
+        choices.read(cx).settings().service_urls,
+        move |chosen, cx| {
+            // Without the choices, nobody can ask again.
+            let _ = own.update(cx, |choices, cx| {
+                choices.change(|settings| settings.service_urls = chosen, cx);
+            });
+        },
+    )
+}
+
 /// Lets the screens go by what is chosen, now and after each change.
 pub(crate) fn tell_screens(choices: &Entity<Choices>, cx: &mut App) {
     let tell = |choices: &Entity<Choices>, cx: &mut App| {
         sending(choices.read(cx).settings()).set(cx);
         reading(choices.read(cx).settings()).set(cx);
         themes(choices, cx).set(cx);
+        services(choices, cx).set(cx);
     };
     tell(choices, cx);
     cx.observe(choices, move |choices, cx| tell(&choices, cx))

@@ -46,7 +46,7 @@ impl Around {
         }
     }
 
-    fn folder(&self) -> Option<&str> {
+    pub(crate) fn folder(&self) -> Option<&str> {
         let folder = self.folder.as_deref().map(str::trim);
         folder.filter(|folder| !folder.is_empty())
     }
@@ -64,7 +64,7 @@ pub(crate) struct Links {
 }
 
 /// What a path turned out to lead to.
-enum Goal {
+pub(crate) enum Goal {
     File(FileTarget),
     Folder(String),
 }
@@ -105,6 +105,17 @@ impl Screens {
 
     /// Opens a file that the daemon has to look for.
     pub(crate) fn open_found(&mut self, search: Search, around: Around, cx: &mut Context<Self>) {
+        self.open_found_in(None, search, around, cx);
+    }
+
+    /// Opens it in this place, or where the user wants files of such a text.
+    pub(crate) fn open_found_in(
+        &mut self,
+        place: Option<OpensIn>,
+        search: Search,
+        around: Around,
+        cx: &mut Context<Self>,
+    ) {
         let (path, from) = (self.find_file(&search, &around, cx), self.spot());
         cx.spawn(async move |screens, cx| {
             let path = path.await;
@@ -115,7 +126,7 @@ impl Screens {
                 match path.zip(around.folder()) {
                     Some((path, folder)) => {
                         let file = search.found(folder, &path);
-                        screens.open_mentioned(file, around, cx);
+                        screens.open_mentioned_in(place, file, around, cx);
                     }
                     None => {
                         let text = format!("No file found for {}", search.target.raw.trim());
@@ -134,6 +145,17 @@ impl Screens {
         around: Around,
         cx: &mut Context<Self>,
     ) {
+        self.open_mentioned_in(None, file, around, cx);
+    }
+
+    /// Opens it in this place, or where the user wants files of such a text.
+    pub(crate) fn open_mentioned_in(
+        &mut self,
+        place: Option<OpensIn>,
+        file: FileTarget,
+        around: Around,
+        cx: &mut Context<Self>,
+    ) {
         let goal = self.goal(file, &around, cx);
         let (from, text) = (self.spot(), around.text);
         let opening = cx.spawn(async move |screens, cx| {
@@ -142,7 +164,7 @@ impl Screens {
             };
             let _ = screens.update(cx, |screens, cx| {
                 if screens.spot() == from {
-                    screens.go_to_goal(goal, &around, cx);
+                    screens.go_to_goal(goal, place, &around, cx);
                 }
             });
         });
@@ -152,7 +174,7 @@ impl Screens {
         }
     }
 
-    fn goal(
+    pub(crate) fn goal(
         &self,
         file: FileTarget,
         around: &Around,
@@ -196,7 +218,13 @@ impl Screens {
         })
     }
 
-    fn go_to_goal(&mut self, goal: Goal, around: &Around, cx: &mut Context<Self>) {
+    fn go_to_goal(
+        &mut self,
+        goal: Goal,
+        place: Option<OpensIn>,
+        around: &Around,
+        cx: &mut Context<Self>,
+    ) {
         let file = match goal {
             Goal::File(file) => file,
             Goal::Folder(path) => return self.show_folder(&path, around.folder(), cx),
@@ -210,10 +238,11 @@ impl Screens {
         let spot = FileSpot::new(&path, file.lines.start, file.lines.end);
         if let Some((spot, key)) = spot.zip(self.selected.clone()) {
             let from = self.front_key().map(|tab| tab.subject);
+            let is_beside = around.text == Text::Terminal { is_beside: true };
+            if (is_beside || place == Some(OpensIn::Side)) && self.has_panes() {
+                return self.open_at_side(&Wish::File(spot), from.as_ref(), cx);
+            }
             let place = match around.text {
-                Text::Terminal { is_beside: true } if self.has_panes() => {
-                    return self.open_at_side(&Wish::File(spot), from.as_ref(), cx);
-                }
                 Text::Terminal { .. } => OpensIn::Main,
                 Text::Chat | Text::File => self.opens_in(|beside| beside.chat_files),
             };
@@ -289,6 +318,7 @@ impl Screens {
             }
             FromFile::Show(place) => self.show_place(place, window, cx),
             FromFile::Modified => self.show_soon(cx),
+            FromFile::LinkMenu(link) => self.open_link_menu(link, around, window, cx),
             FromFile::Enlarge(picture) => self.enlarge(picture.clone(), window, cx),
         }
     }

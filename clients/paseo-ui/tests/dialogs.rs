@@ -9,7 +9,7 @@ use gpui::{Entity, Pixels, Size, Task, px, size};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::overlay;
-use paseo_ui::question::{self, NO, QUESTION, Question, YES};
+use paseo_ui::question::{self, NO, QUESTION, Question, TICK, YES};
 use paseo_ui::rename::Rename;
 use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
@@ -46,6 +46,48 @@ fn asked(driver: &mut Driver) -> Rc<Cell<Option<bool>>> {
     });
     driver.wait(Duration::ZERO);
     answer
+}
+
+/// The same for one with a box to tick.
+fn asked_with_tick(driver: &mut Driver) -> Rc<Cell<Option<(bool, bool)>>> {
+    let answer = Rc::new(Cell::new(None));
+    let told = answer.clone();
+    driver.update(move |window, cx| {
+        let question = Question::new("Open it?", "It is an address.", "Here").no("There");
+        let asked = question::ask_with_tick(question, "Don't ask again", window, cx);
+        cx.spawn(async move |_| told.set(Some(asked.await)))
+            .detach();
+    });
+    driver.wait(Duration::ZERO);
+    answer
+}
+
+#[test]
+fn a_question_can_have_a_box_to_tick() {
+    let (mut driver, _) = open();
+    let ways: [(Way, (bool, bool)); 5] = [
+        (|driver| driver.click(&YES), (true, false)),
+        (|driver| driver.click(&TICK), (true, true)),
+        (|driver| driver.press("tab space"), (true, true)),
+        (|driver| driver.press("tab space space"), (true, false)),
+        (|driver| driver.press("escape"), (false, false)),
+    ];
+    for (at, (way, expected)) in ways.into_iter().enumerate() {
+        let answer = asked_with_tick(&mut driver);
+        way(&mut driver);
+        driver.wait(Duration::ZERO);
+        if answer.get().is_none() {
+            driver.click(&YES);
+            driver.wait(Duration::ZERO);
+        }
+        assert_eq!(answer.get(), Some(expected), "{at}");
+    }
+    // The next question has none.
+    let answer = asked(&mut driver);
+    assert!(driver.find(&QUESTION).is_some() && driver.find(&TICK).is_none());
+    driver.click(&YES);
+    driver.wait(Duration::ZERO);
+    assert_eq!(answer.get(), Some(true));
 }
 
 #[test]

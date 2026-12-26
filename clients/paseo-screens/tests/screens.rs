@@ -132,6 +132,8 @@ mod labels;
 mod large_box;
 #[path = "screens/launching.rs"]
 mod launching;
+#[path = "screens/link_menu.rs"]
+mod link_menu;
 #[path = "screens/links.rs"]
 mod links;
 #[path = "screens/making_panes.rs"]
@@ -172,6 +174,8 @@ mod selecting;
 mod senders;
 #[path = "screens/sending.rs"]
 mod sending;
+#[path = "screens/services.rs"]
+mod services;
 #[path = "screens/settings.rs"]
 mod settings;
 #[path = "screens/setup_notice.rs"]

@@ -176,8 +176,8 @@ pub fn file_tab(path: &str) -> Name {
     list::tab(&Subject::File(path.into()))
 }
 
-/// Workspace "one" with an agent, and with these files in tabs from the last time.
-pub fn with_files(files: &[Value]) -> App {
+/// What is kept when workspace "one" has these files in tabs.
+pub fn with_kept_files(files: &[Value]) -> Rc<Memory> {
     let tab = |file: &Value| {
         let mut target = file.clone();
         target["kind"] = "file".into();
@@ -189,6 +189,12 @@ pub fn with_files(files: &[Value]) -> App {
     let kept = Rc::new(Memory::default());
     let text = json!({ "state": state, "version": 2 }).to_string();
     kept.write("workspace-layout-state", &text);
+    kept
+}
+
+/// Workspace "one" with an agent, and with these files in tabs from the last time.
+pub fn with_files(files: &[Value]) -> App {
+    let kept = with_kept_files(files);
     let mut app = App::open_again(WIDE, &kept);
     app.tell_files(vec![agent("a", "one", &json!({}))], true);
     app.driver.click(&row("one"));

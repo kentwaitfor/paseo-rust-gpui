@@ -23,6 +23,7 @@ use paseo_ui::leaving;
 use crate::Fetched;
 use crate::daemon::{Daemon, OpenFile};
 use crate::download::download;
+use crate::link_menu::PressedLink;
 use crate::web::Web;
 
 pub(crate) struct FilePane {
@@ -99,6 +100,8 @@ pub(crate) enum FromFile {
     Enlarge(Arc<Bitmap>),
     /// A link led to something in the app itself.
     Show(Place),
+    /// The user wants to choose what to do with a link.
+    LinkMenu(PressedLink),
     /// It has changes that are not saved yet, or none any more.
     Modified,
 }
@@ -327,13 +330,19 @@ impl FilePane {
         }
     }
 
-    /// The menu of a link is still to come.
     fn go(&self, link: &Followed, press: Press, cx: &mut Context<Self>) {
         let is_plain = |button| matches!(button, MouseButton::Left | MouseButton::Middle);
-        if !matches!(press, Press::Click { button, .. } if is_plain(button)) {
-            return;
+        let lead = lead(self.view.read(cx).location(), link);
+        match press {
+            Press::Click { button, .. } if is_plain(button) => {}
+            Press::Click { .. } => return,
+            Press::Menu(at) => {
+                let url = link.url.clone();
+                let link = PressedLink { lead, url, at };
+                return cx.emit(FromFile::LinkMenu(link));
+            }
         }
-        match lead(self.view.read(cx).location(), link) {
+        match lead {
             Lead::File(file) => cx.emit(FromFile::Open(file)),
             Lead::LookFor(search) => cx.emit(FromFile::Find(search)),
             Lead::Outside => {

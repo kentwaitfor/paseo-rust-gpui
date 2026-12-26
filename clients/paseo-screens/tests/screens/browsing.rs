@@ -24,7 +24,7 @@ use super::panes::{kept, right, tab};
 use super::{App, Memory, PHONE, WIDE, agent, agent_tab, host, row};
 
 #[derive(Clone, Default)]
-struct Program {
+pub struct Program {
     asked: Rc<RefCell<Vec<Ask>>>,
     tells: Rc<RefCell<Option<Sender<Told>>>>,
 }
@@ -46,7 +46,7 @@ impl Program {
     }
 
     /// The addresses of the pages that opened since the last time.
-    fn opened(&self) -> Vec<String> {
+    pub fn opened(&self) -> Vec<String> {
         let opened = |ask| match ask {
             Ask::Open { address, .. } => Some(address),
             _ => None,
@@ -64,7 +64,7 @@ impl Program {
 }
 
 /// With workspace "one" open, whose agent is "a".
-fn browsing(memory: &Rc<Memory>) -> (App, Program) {
+pub fn browsing(memory: &Rc<Memory>) -> (App, Program) {
     let program = Program::default();
     let start = program.start();
     let device = Device {
@@ -112,7 +112,7 @@ impl App {
         told
     }
 
-    fn page_addresses(&mut self) -> Vec<String> {
+    pub fn page_addresses(&mut self) -> Vec<String> {
         self.web_tabs().into_iter().map(|(_, says)| says).collect()
     }
 

@@ -270,7 +270,7 @@ impl Screens {
         }
     }
 
-    fn offers_of(&mut self, path: &str, cx: &mut Context<Self>) -> OpenFileOffers {
+    pub(crate) fn offers_of(&mut self, path: &str, cx: &mut Context<Self>) -> OpenFileOffers {
         let near = self.near_files(cx);
         let folder = self.folder();
         let is_inside = folder.is_some_and(|folder| relative_path(path, folder).is_some());
@@ -318,7 +318,7 @@ impl Screens {
         }
     }
 
-    fn do_with_file(
+    pub(crate) fn do_with_file(
         &mut self,
         path: &str,
         action: OpenFileAction,

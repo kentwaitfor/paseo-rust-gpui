@@ -38,6 +38,7 @@ pub mod icon;
 pub mod layout;
 pub mod leaving;
 pub mod lightbox;
+pub mod link_menu;
 pub mod loader;
 pub mod logo;
 #[cfg(all(feature = "measure", not(target_family = "wasm")))]

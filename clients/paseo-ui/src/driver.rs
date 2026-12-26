@@ -125,6 +125,15 @@ impl Driver {
         self.click_with(MouseButton::Right, name);
     }
 
+    pub fn right_click_at(&mut self, place: Point<Pixels>) {
+        let none = Modifiers::default();
+        self.window.simulate_mouse_move(place, None, none);
+        self.window
+            .simulate_mouse_down(place, MouseButton::Right, none);
+        self.window
+            .simulate_mouse_up(place, MouseButton::Right, none);
+    }
+
     pub fn click_at(&mut self, place: Point<Pixels>) {
         self.click_at_holding(place, Modifiers::default());
     }
