@@ -11,14 +11,16 @@ use paseo_ui::shell::Room;
 use paseo_ui::theme::{Theme, icon, radius};
 
 use crate::host::{Host, status_icon};
+use crate::hosts::ENABLE_DAEMON;
 use crate::names;
 use crate::page::{AppPage, HostPage, Page};
 use paseo_ui::card::line;
 
-/// The groups of the list. A press on a row gives its page to `open`.
+/// The groups of the list. A press on a row gives its page to `open`. Without a host there is only
+/// what turns on the daemon of the desktop app, if it has one.
 pub(crate) fn groups(
     open_page: Option<Page>,
-    host: Option<&Host>,
+    host: Result<&Host, Option<Press>>,
     open: impl Fn(Page) -> Press,
     has_keyboard: bool,
     room: &Room,
@@ -40,9 +42,16 @@ pub(crate) fn groups(
         .filter(|page| has_keyboard || **page != AppPage::Shortcuts)
         .map(|own| row(Page::App(*own), names::app_page(*own), own.icon()));
     let app = look.group(Some("This device"), app);
-    let Some(host) = host else {
-        let add = look.row(names::ADD_HOST, "Add host", Icon::Plus, false);
-        return [app, look.group(None, [add])];
+    let host = match host {
+        Ok(host) => host,
+        Err(enable) => {
+            let add = look.row(names::ADD_HOST, "Add host", Icon::Plus, false);
+            let enable = enable.map(|press| {
+                look.row(names::ENABLE_DAEMON, ENABLE_DAEMON, Icon::Server, false)
+                    .on_click(press)
+            });
+            return [app, look.group(None, std::iter::once(add).chain(enable))];
+        }
     };
     let pages = HostPage::ALL
         .iter()
