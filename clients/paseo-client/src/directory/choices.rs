@@ -27,7 +27,7 @@ use crate::time::Moment;
 /// How long a choice shows after the daemon agreed, if the agent does not say so itself.
 const FOLLOWS_WITHIN: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
     Model(String),
     Mode(String),

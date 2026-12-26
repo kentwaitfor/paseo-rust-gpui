@@ -24,7 +24,8 @@ pub(super) const fn highlighted(highlight: Highlight) -> Color {
     }
 }
 
-pub(super) const fn mode_icon(sign: ModeSign) -> Icon {
+/// What stands for a mode.
+pub const fn mode_icon(sign: ModeSign) -> Icon {
     match sign {
         ModeSign::Robot => Icon::Bot,
         ModeSign::Shield => Icon::Shield,
@@ -37,7 +38,8 @@ pub(super) const fn mode_icon(sign: ModeSign) -> Icon {
     }
 }
 
-pub(super) fn option_icon(name: Option<&str>) -> Icon {
+/// What stands for an option, by the name of its icon.
+pub fn option_icon(name: Option<&str>) -> Icon {
     match name {
         Some("list-todo") => Icon::ListTodo,
         Some("shield-check") => Icon::ShieldCheck,

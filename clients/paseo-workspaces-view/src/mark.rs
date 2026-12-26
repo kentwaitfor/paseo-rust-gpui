@@ -363,19 +363,16 @@ pub(crate) fn project(
     sizes: Sizes,
     theme: &Theme,
 ) -> Div {
-    let size = sizes.icon();
-    let tile = project_tile(&key.0, initial_of_last(name), size)
+    let tile = tile(key, name, sizes.icon())
         .text_size(px(9.))
         .line_height(px(11.));
     let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
-    slot(sizes).child(
-        div()
-            .relative()
-            .size(size)
-            .flex_none()
-            .child(tile)
-            .children(badge),
-    )
+    slot(sizes).child(tile.relative().children(badge))
+}
+
+/// The first letter of a project on its color.
+pub(crate) fn tile(key: &ProjectKey, name: &str, size: Pixels) -> Div {
+    project_tile(&key.0, initial_of_last(name), size)
 }
 
 fn badge(state: State, backdrop: &Backdrop, sizing: Sizing, theme: &Theme) -> Option<AnyElement> {
@@ -437,6 +434,26 @@ pub(crate) fn tab(
     theme: &Theme,
 ) -> Div {
     let hovered = theme.colors.foreground;
+    let icon = icon.draw(size, Sizing::Pointer).text_color(color_of_icon);
+    let icon = match backdrop.of {
+        Painter::Tabs => {
+            icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
+        }
+        Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,
+    };
+    let badge = state.and_then(|state| small_badge(state, backdrop, theme));
+    let place = div().relative().size(size).flex_none();
+    place.child(icon).children(badge)
+}
+
+/// How something is, in the corner of its picture. It cuts less out of it than the one of a project
+/// in the list.
+pub(crate) fn small_badge(
+    state: State,
+    backdrop: &Backdrop,
+    theme: &Theme,
+) -> Option<Stateful<Div>> {
+    let color = color(state, theme)?;
     let corner = |beyond: Pixels| div().absolute().right(-beyond).bottom(-beyond);
     let ring = |drawing: AnyElement, label: &'static str| {
         let ring = corner(px(5.))
@@ -446,33 +463,23 @@ pub(crate) fn tab(
         backdrop.behind(ring.aria_label(label), |mark, color| mark.bg(color), theme)
     };
     let dot = |color: Color| {
-        let dot = corner(px(2.)).size(DOT + px(2.)).rounded_full();
-        let dot = dot.bg(color).border_1().named(names::TAB_BADGE);
-        backdrop.behind(dot, |mark, color| mark.border_color(color), theme)
+        let dot = div().size(DOT).rounded_full().bg(color);
+        // The color would show around a border.
+        let ring = corner(px(2.)).p_px().rounded_full().child(dot);
+        let ring = ring.named(names::TAB_BADGE);
+        backdrop.behind(ring, |mark, color| mark.bg(color), theme)
     };
-    let badge = state.and_then(|state| {
-        let color = color(state, theme)?;
-        Some(match state {
-            State::Running => ring(RunningRing::new(color).into_any_element(), "Agent running"),
-            State::Waiting => ring(
-                waiting_ring().text_color(color).into_any_element(),
-                "Agent waiting",
-            ),
-            State::NeedsInput => corner(px(3.))
-                .child(alert(Sizing::Pointer, theme))
-                .named(names::TAB_BADGE),
-            State::Failed | State::Attention | State::Done => dot(color),
-        })
-    });
-    let icon = icon.draw(size, Sizing::Pointer).text_color(color_of_icon);
-    let icon = match backdrop.of {
-        Painter::Tabs => {
-            icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
-        }
-        Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,
-    };
-    let place = div().relative().size(size).flex_none();
-    place.child(icon).children(badge)
+    Some(match state {
+        State::Running => ring(RunningRing::new(color).into_any_element(), "Agent running"),
+        State::Waiting => ring(
+            waiting_ring().text_color(color).into_any_element(),
+            "Agent waiting",
+        ),
+        State::NeedsInput => corner(px(3.))
+            .child(alert(Sizing::Pointer, theme))
+            .named(names::TAB_BADGE),
+        State::Failed | State::Attention | State::Done => dot(color),
+    })
 }
 
 /// What stands before the name of a state.

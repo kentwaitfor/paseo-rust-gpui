@@ -4087,6 +4087,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-archive"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-attachments"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4186,6 +4195,65 @@ name = "paseo-command-center"
 version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-command-center-contents"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-archive",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-entries",
+ "paseo-command-center-view",
+ "paseo-protocol",
+ "paseo-text-match",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-command-center-entries"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-changes-view",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-view",
+ "paseo-composer",
+ "paseo-composer-view",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-settings",
+ "paseo-shortcuts",
+ "paseo-ui",
+ "paseo-workspaces",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-command-center-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "paseo-client",
+ "paseo-command-center",
+ "paseo-command-center-entries",
+ "paseo-composer",
+ "paseo-protocol",
+ "paseo-settings",
+ "paseo-shortcuts",
+ "paseo-text-match",
+ "paseo-ui",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
  "serde",
  "serde_json",
 ]

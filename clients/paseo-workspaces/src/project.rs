@@ -111,6 +111,8 @@ pub(crate) struct Project {
     pub(crate) homes: Vec<ProjectHome>,
     pub(crate) near_folder: Option<String>,
     pub(crate) is_removing: bool,
+    /// The one that it has by itself, also if the user gave it another.
+    pub(crate) first_name: String,
     pub(crate) adds_workspaces: bool,
     pub(crate) workspaces: Vec<Arc<Workspace>>,
     has_own_name: bool,
@@ -211,6 +213,7 @@ fn add(
         let project = Project {
             key: key.clone(),
             name: name_of(said),
+            first_name: said.project_display_name.clone(),
             homes: vec![home],
             near_folder,
             is_removing,
@@ -230,6 +233,7 @@ fn add(
         && !known.has_own_name
     {
         known.name = name;
+        known.first_name.clone_from(&said.project_display_name);
         known.has_own_name = true;
     }
 }
