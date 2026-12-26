@@ -11,6 +11,7 @@ pub mod git;
 pub mod icons;
 pub mod names;
 pub mod pictures;
+pub mod program_updates;
 pub mod project_config;
 pub mod pull_requests;
 pub mod pushes;

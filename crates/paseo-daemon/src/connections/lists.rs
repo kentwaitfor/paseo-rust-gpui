@@ -14,7 +14,8 @@ use paseo_protocol::{
     FetchAgentsResponseMessagePayloadEntriesItem, FetchWorkspacesRequestMessage,
     ProjectListRequestMessage, ProjectListResponseMessagePayloadSync,
     ProjectListResponseMessagePayloadSyncMode, ProjectListResponseMessagePayloadSyncReason,
-    ProjectListResponseMessagePayloadSyncRemovalsItem, SessionOutboundMessage,
+    ProjectListResponseMessagePayloadSyncRemovalsItem,
+    ProviderInstallationUpdateSubscribeRequestMessage, SessionOutboundMessage,
     SetAgentTimelineSubscriptionRequestMessage, SubscribeTerminalsRequest,
     SubscriptionReleaseRequest, SubscriptionReleaseResponse, SubscriptionReleaseResponsePayload,
     SyncResponseMeta, SyncResponseMetaMode, SyncResponseMetaReason, UnsubscribeTerminalsRequest,
@@ -25,7 +26,7 @@ use uuid::Uuid;
 
 use super::agent_requests::ListError;
 use super::outbox::{Outbox, TerminalFilter};
-use super::{Daemon, setup_requests};
+use super::{Daemon, program_requests, setup_requests};
 
 mod agents;
 mod clients;
@@ -53,6 +54,7 @@ pub enum List {
     Timelines(Box<SetAgentTimelineSubscriptionRequestMessage>),
     Creation(Box<CreationSubscribeRequest>),
     Setup(Box<WorkspaceSetupSubscribeRequest>),
+    Program(Box<ProviderInstallationUpdateSubscribeRequestMessage>),
     Labels(Box<WorkspaceLabelListRequest>),
     Clients(Box<DaemonClientsListRequest>),
     Terminals(Box<SubscribeTerminalsRequest>),
@@ -193,6 +195,7 @@ pub async fn answer(
         List::Timelines(request) => timelines::answer(daemon, *request, outbox).await,
         List::Creation(request) => creation::answer(daemon, *request, outbox).await,
         List::Setup(request) => setup_requests::subscribe(daemon, *request, outbox).await?,
+        List::Program(request) => program_requests::subscribe(daemon, *request, outbox)?,
         List::Labels(request) => labels::answer(daemon, *request, outbox).await,
         List::Clients(request) => clients::answer(daemon, *request, outbox),
         List::Terminals(request) => terminals::answer(daemon, *request, outbox).await?,

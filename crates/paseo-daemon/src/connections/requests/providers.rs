@@ -6,7 +6,7 @@ use paseo_protocol::SessionInboundMessage as Request;
 
 use super::{Reply, failed};
 use crate::connections::outbox::Outbox;
-use crate::connections::{Daemon, provider_requests, settings};
+use crate::connections::{Daemon, program_requests, provider_requests, settings};
 
 /// Gives the request back if it is about something else.
 pub async fn answer(
@@ -42,6 +42,12 @@ pub async fn answer(
         }
         Request::ProviderInstallationInspectRequest(request) => {
             provider_requests::inspect(daemon, *request).await
+        }
+        Request::ProviderInstallationCheckUpdatesRequest(request) => {
+            program_requests::check(daemon, *request).await
+        }
+        Request::ProviderInstallationUpdateRequest(request) => {
+            program_requests::update(daemon, *request)
         }
         Request::ProviderDiagnosticRequest(request) => {
             provider_requests::report(daemon, *request).await
