@@ -38,6 +38,7 @@ paseo-pull-request-view = { path = "../paseo-pull-request-view" }
 paseo-settings = { path = "../paseo-settings" }
 paseo-references = { path = "../paseo-references" }
 paseo-shortcuts = { path = "../paseo-shortcuts" }
+paseo-tab-sheets-view = { path = "../paseo-tab-sheets-view" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-terminal-view = { path = "../paseo-terminal-view" }
 paseo-ui = { path = "../paseo-ui" }

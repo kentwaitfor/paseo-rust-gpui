@@ -39,7 +39,7 @@ use paseo_workspaces::{
 };
 use paseo_workspaces_view::{
     Display, HeaderEvent, HeaderOffers, HeaderView, ListEvent, ListView, NewTab, PanesEvent,
-    SwitcherView, TabsEvent,
+    SwitcherView, TabsEvent, names as of_view, subtitle,
 };
 
 use crate::adding::Projects;
@@ -71,6 +71,7 @@ use crate::scripts::Runs;
 use crate::selecting::Selecting;
 use crate::sending::Sending;
 use crate::setups::{SetupPane, setup_of};
+use crate::sheets::Sheets;
 use crate::sidebar_order;
 use crate::sidebar_view;
 use crate::subagents::Subagents;
@@ -187,6 +188,8 @@ pub struct Screens {
     pub(crate) header: Entity<HeaderView>,
     pub(crate) paned: Paned,
     pub(crate) new_tabs: NewTabPages,
+    /// What a narrow window shows over the tabs.
+    pub(crate) sheets: Sheets,
     /// There is room for one pane only.
     pub(crate) is_compact: bool,
     switcher: Entity<SwitcherView>,
@@ -330,6 +333,7 @@ impl Screens {
                 header,
                 paned,
                 new_tabs: NewTabPages::default(),
+                sheets: Sheets::new(cx),
                 is_compact: false,
                 switcher,
                 viewed: BTreeSet::new(),
@@ -344,6 +348,7 @@ impl Screens {
             screens
         });
         shortcuts::answer(&screens, window, cx);
+        shell.cover_with(screens.read(cx).sheets.view(), cx);
         shell.cover_with(screens.read(cx).finding.view.clone().into(), cx);
         shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
@@ -583,7 +588,11 @@ impl Screens {
             workspace: key.clone(),
             subject: subject.clone(),
         };
-        seen.map(of).collect()
+        let mut seen: Vec<_> = seen.map(of).collect();
+        // What is below them stays as it is.
+        seen.extend(tabs.sheets().iter().map(|sheet| of(sheet.subject())));
+        self.sheets.add_pages(&mut seen);
+        seen
     }
 
     /// The agents whose chats are to see.
@@ -607,6 +616,7 @@ impl Screens {
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_compact = is_compact(window);
+        self.follow_width(window, cx);
         self.follow_away(window, cx);
         self.follow_arrival(cx);
         self.remember_project();
@@ -660,6 +670,7 @@ impl Screens {
         self.show_syncing(cx);
         self.follow_center(window, cx);
         self.show_archived_menus(window, cx);
+        self.show_sheets(window, cx);
         cx.notify();
     }
 
@@ -911,12 +922,24 @@ impl Screens {
     }
 
     /// Goes to a file of a workspace, unless the user has gone elsewhere meanwhile.
-    pub(crate) fn open_file(&mut self, key: WorkspaceKey, file: FileSpot, cx: &mut Context<Self>) {
+    /// It was opened from another tab, if there is `from`.
+    pub(crate) fn open_file(
+        &mut self,
+        key: WorkspaceKey,
+        file: FileSpot,
+        from: Option<&Subject>,
+        cx: &mut Context<Self>,
+    ) {
         if self.selected.as_ref() != Some(&key) {
             return;
         }
+        let is_compact = self.is_compact;
         if let Some(tabs) = self.open_tabs() {
-            tabs.go_to_file(&file);
+            match (is_compact, from) {
+                (true, _) => tabs.go_to_file_in_narrow(&file, from),
+                (false, Some(from)) => tabs.go_to_file_from(from, &file),
+                (false, None) => tabs.go_to_file(&file),
+            }
         }
         let own = (key, file.path().to_owned());
         if let (Some(pane), Some(lines)) = (self.files.get(&own), file.lines()) {
@@ -935,8 +958,12 @@ impl Screens {
         if self.selected.as_ref() != Some(key) {
             return;
         }
+        let is_compact = self.is_compact;
         if let Some(tabs) = self.open_tabs() {
-            tabs.look_at_file(file);
+            match is_compact {
+                true => tabs.go_to_file_in_narrow(file, None),
+                false => tabs.look_at_file(file),
+            }
         }
         // Without the shell there is nothing left that is covered.
         let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
@@ -1010,7 +1037,7 @@ impl Screens {
     ) {
         self.lightbox
             .update(cx, |lightbox, cx| lightbox.open(picture, window, cx));
-        self.enlarged_in = self.shown_key();
+        self.enlarged_in = self.front_key();
     }
 
     /// A large picture goes with its chat.
@@ -1071,11 +1098,18 @@ impl Screens {
         self.show_box(&agent, &chat, window, cx);
         if let Some(view) = self.chats.get(&agent).cloned() {
             let feed = self.feed(&agent, chat);
-            view.update(cx, |view, cx| view.show(feed, cx));
+            let has_bar = !self.is_in_sheet(&agent);
+            view.update(cx, |view, cx| {
+                view.show(feed, cx);
+                view.set_bar(has_bar, cx);
+            });
             return;
         }
         let (view, events) = self.make_chat(&agent, chat, window, cx);
         events.detach();
+        if self.is_in_sheet(&agent) {
+            view.update(cx, |view, cx| view.set_bar(false, cx));
+        }
         self.chats.insert(agent, view);
     }
 
@@ -1176,10 +1210,11 @@ impl Screens {
         }
     }
 
-    /// All that have a tab, on all hosts.
+    /// All that have a tab or are in a sheet, on all hosts.
     pub(crate) fn open_agents(&self) -> impl Iterator<Item = AgentKey> {
         let tabs = self.tabs.iter();
         tabs.flat_map(|(key, tabs)| tabs.agents().map(|id| key.agent(&**id)))
+            .chain(self.sheets.pages().filter_map(TabKey::agent))
     }
 
     /// What this daemon was told, a new one in its place does not know.
@@ -1452,7 +1487,7 @@ impl Screens {
         self.draw_tab(&tab, window, cx)
     }
 
-    fn draw_tab(&self, tab: &TabKey, window: &Window, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn draw_tab(&self, tab: &TabKey, window: &Window, cx: &Context<Self>) -> AnyElement {
         let not_there = || match self.workspace() {
             Some(_) => waiting::no_folder(window, cx).into_any_element(),
             None => waiting::loading(names::WORKSPACE_LOADING, "Loading workspace", cx)
@@ -1494,11 +1529,14 @@ impl Screens {
     fn draw_chat(&self, agent: AgentKey, window: &Window, cx: &Context<Self>) -> AnyElement {
         if let Some(chat) = self.chats.get(&agent) {
             let parent = agent.beside(Parent::Agent(agent.id().to_string()));
+            let in_sheet = self.is_in_sheet(&agent);
+            let facts = in_sheet.then(|| self.facts_of(&agent)).flatten();
             let whole = div()
                 .relative()
                 .size_full()
                 .flex()
                 .flex_col()
+                .children(facts.map(|facts| subtitle(of_view::AGENT_SUBTITLE, facts, window, cx)))
                 .child(
                     div()
                         .relative()
@@ -1510,7 +1548,10 @@ impl Screens {
                         .children(self.notices.get(&agent).cloned()),
                 )
                 .children(self.draw_not_updated(&agent, window, cx))
-                .children(self.draw_box(&agent, window, cx));
+                .map(|whole| match in_sheet {
+                    true => whole.children(self.way_to_starter(&agent, window, cx)),
+                    false => whole.children(self.draw_box(&agent, window, cx)),
+                });
             let own = self
                 .boxes
                 .of(&agent)

@@ -69,7 +69,8 @@ enum Goal {
 
 impl Screens {
     fn spot(&self) -> Spot {
-        (self.selected.clone(), self.shown_tab().cloned())
+        let front = self.front_key().map(|tab| tab.subject);
+        (self.selected.clone(), front)
     }
 
     /// Finds a file by the end of its path, and tells its path from the folder on. The daemon is asked until it has
@@ -206,7 +207,8 @@ impl Screens {
         };
         let spot = FileSpot::new(&path, file.lines.start, file.lines.end);
         if let Some((spot, key)) = spot.zip(self.selected.clone()) {
-            self.open_file(key, spot, cx);
+            let from = self.front_key().map(|tab| tab.subject);
+            self.open_file(key, spot, from.as_ref(), cx);
         }
     }
 

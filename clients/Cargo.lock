@@ -4531,6 +4531,7 @@ dependencies = [
  "paseo-references",
  "paseo-settings",
  "paseo-shortcuts",
+ "paseo-tab-sheets-view",
  "paseo-terminal",
  "paseo-terminal-view",
  "paseo-ui",
@@ -4594,6 +4595,20 @@ dependencies = [
 name = "paseo-shortcuts"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-tab-sheets-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "paseo-client",
+ "paseo-ui",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
  "serde_json",
 ]
 

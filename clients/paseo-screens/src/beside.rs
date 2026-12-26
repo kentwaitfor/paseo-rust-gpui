@@ -167,7 +167,10 @@ impl Screens {
         }
         match (wanted, from) {
             (Wanted::File(file), From::Explorer) => self.look_at_file(key, file, cx),
-            (Wanted::File(file), From::Tab) => self.open_file(key.clone(), file.clone(), cx),
+            (Wanted::File(file), From::Tab) => {
+                let from = self.shown_tab().cloned();
+                self.open_file(key.clone(), file.clone(), from.as_ref(), cx);
+            }
             (Wanted::Changes(file), _) => {
                 let at = (self.clock)(cx).timestamp().as_millisecond();
                 let file = file.clone().map(|path| WantedFile { path, at });

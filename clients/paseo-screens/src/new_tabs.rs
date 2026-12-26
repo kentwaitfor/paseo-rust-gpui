@@ -213,9 +213,7 @@ impl Screens {
     ) {
         match event {
             ArchivedEvent::Open(id) => {
-                if let Some(tabs) = self.open_tabs() {
-                    tabs.go_to(Subject::Agent(id.clone()));
-                }
+                self.go_to_subject(Subject::Agent(id.clone()), None);
                 self.show(window, cx);
             }
             ArchivedEvent::All => self.show_archived_agents(window, cx),

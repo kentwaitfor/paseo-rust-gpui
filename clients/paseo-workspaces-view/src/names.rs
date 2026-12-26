@@ -114,6 +114,7 @@ pub const CHANGED_LINES: Name = Name::new("composer-diff-stat-pill");
 pub const PARENT: Name = Name::new("parent-agent-callout");
 pub const OPEN_PARENT: Name = Name::new("parent-agent-callout-open");
 pub const PANE_SUBTITLE: Name = Name::new("provider-subagent-pane-subtitle");
+pub const AGENT_SUBTITLE: Name = Name::new("agent-pane-subtitle");
 pub const PLACE: Name = Name::new("sidebar-workspace-project");
 pub const LINES: Name = Name::new("workspace-meta-diff");
 

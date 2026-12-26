@@ -15,13 +15,13 @@ use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::changed_lines;
 use paseo_workspaces::subagents::{
-    Child, Doubt, Row, before_archiving, before_detaching, name_of, rows, starter_of,
+    Child, Doubt, Parent, Row, before_archiving, before_detaching, name_of, rows, starter_of,
 };
 use paseo_workspaces::{
     AgentId, AgentKey, Elsewhere, HostId, OnHost, ParentKey, Retry, State, SubagentOnHost, Subject,
     TabKey, WorkspaceKey,
 };
-use paseo_workspaces_view::OpenChanges;
+use paseo_workspaces_view::{OpenChanges, PageClosed};
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
 
 use crate::screens::Screens;
@@ -90,7 +90,8 @@ impl Screens {
             .subagents
             .tracks
             .extract_if(.., |parent, _| !seen.contains(parent));
-        for (_, view) in left {
+        for (parent, view) in left {
+            self.sheets.close_page(&parent);
             view.update(cx, |view, cx| view.close(window, cx));
         }
         let changed = self.workspace().and_then(changed_lines);
@@ -107,7 +108,9 @@ impl Screens {
                 .is_none()
                 .then_some(changed)
                 .flatten();
+            let in_place = self.children_in_place(&parent, &track);
             view.update(cx, |view, cx| {
+                view.open_in_place(in_place, cx);
                 view.show(track, window, cx);
                 view.show_changes(lines, cx);
             });
@@ -130,6 +133,16 @@ impl Screens {
         cx.subscribe(&view, |screens, _, _: &OpenChanges, cx| {
             screens.open_changed_lines(cx)
         })
+        .detach();
+        let own = parent.clone();
+        cx.subscribe_in(
+            &view,
+            window,
+            move |screens, _, PageClosed(_), window, cx| {
+                screens.sheets.close_page(&own);
+                screens.show(window, cx);
+            },
+        )
         .detach();
         self.subagents.tracks.insert(parent, view.clone());
         view
@@ -187,12 +200,12 @@ impl Screens {
         }
     }
 
-    fn facts_of(&self, agent: &AgentKey) -> Option<String> {
+    pub(crate) fn facts_of(&self, agent: &AgentKey) -> Option<String> {
         let providers = self.providers_of(agent).unwrap_or_default();
         facts(&self.agent(agent)?.said, providers)
     }
 
-    fn starter_of(&self, agent: &AgentKey) -> Option<AgentKey> {
+    pub(crate) fn starter_of(&self, agent: &AgentKey) -> Option<AgentKey> {
         let id = starter_of(self.agent(agent)?, agent.host())?;
         Some(agent.beside(AgentId::new(id)))
     }
@@ -213,6 +226,11 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let agent = parent.agent();
+        if let TrackEvent::Open(child) = event
+            && self.open_in_list(parent, child, window, cx)
+        {
+            return;
+        }
         let Some(daemon) = self.hosts.daemon(agent.host()) else {
             return;
         };
@@ -226,12 +244,14 @@ impl Screens {
                     self.open_agent(&starter, window, cx);
                 }
             }
-            TrackEvent::Open(Child::Agent(id)) => self.open_agent(&beside(id), window, cx),
+            TrackEvent::Open(Child::Agent(id)) => {
+                let from = own_subject(parent);
+                self.open_agent_from(&beside(id), Some(&from), window, cx);
+            }
             TrackEvent::Open(Child::OfProvider(id)) => {
                 let (agent, id) = (agent.id().to_string(), id.clone());
-                if let Some(tabs) = self.open_tabs() {
-                    tabs.go_to(Subject::Subagent(SubagentKey { agent, id }));
-                }
+                let subject = Subject::Subagent(SubagentKey { agent, id });
+                self.go_to_subject(subject, Some(&own_subject(parent)));
                 self.show(window, cx);
             }
             // Its provider can't let go of it.
@@ -260,6 +280,17 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_agent_from(key, None, window, cx);
+    }
+
+    /// The same from a tab of the open workspace.
+    fn open_agent_from(
+        &mut self,
+        key: &AgentKey,
+        mut from: Option<&Subject>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let place = self.agent(key).and_then(|agent| {
             let id = agent.said.workspace_id.clone().filter(|id| !id.is_empty());
             Some(WorkspaceKey {
@@ -269,10 +300,9 @@ impl Screens {
         });
         if let Some(place) = place.filter(|place| self.selected.as_ref() != Some(place)) {
             self.visit(place, window, cx);
+            from = None;
         }
-        if let Some(tabs) = self.open_tabs() {
-            tabs.go_to(Subject::Agent(key.id().to_string()));
-        }
+        self.go_to_subject(Subject::Agent(key.id().to_string()), from);
         self.attention.focus();
         self.show(window, cx);
     }
@@ -413,6 +443,17 @@ impl Screens {
             None => self.subagents.retries.remove(&parent),
         };
         self.show_tracks(window, cx);
+    }
+}
+
+/// The tab that lists these subagents.
+pub(crate) fn own_subject(parent: &ParentKey) -> Subject {
+    match parent.id() {
+        Parent::Agent(id) => Subject::Agent(id.clone()),
+        Parent::Subagent { agent, id } => Subject::Subagent(SubagentKey {
+            agent: agent.clone(),
+            id: id.clone(),
+        }),
     }
 }
 

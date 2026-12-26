@@ -1,0 +1,22 @@
+[package]
+name = "paseo-tab-sheets-view"
+description = "Shows over a narrow window what a wide one shows in tabs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+paseo-ui = { path = "../paseo-ui" }
+paseo-workspaces = { path = "../paseo-workspaces" }
+paseo-workspaces-view = { path = "../paseo-workspaces-view" }
+
+[dev-dependencies]
+# On Linux there is only a font system together with a kind of window.
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }
+
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-client = { path = "../paseo-client" }
+serde_json = "1"

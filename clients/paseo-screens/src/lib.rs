@@ -62,6 +62,7 @@ mod search;
 mod selecting;
 mod sending;
 mod setups;
+mod sheets;
 mod sidebar_order;
 mod sidebar_view;
 mod subagents;

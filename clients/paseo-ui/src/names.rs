@@ -104,6 +104,8 @@ pub fn diff_header(file: usize) -> Name {
 pub const DROP_BACKDROP: Name = Name::new("file-drop-backdrop");
 
 /// Not in Paseo.
+pub const TAB_HEADER: Name = Name::new("sheet-tab-header");
+pub const TAB_BODY: Name = Name::new("sheet-tab-body");
 pub const SHEET_SUBTITLE: Name = Name::new("sheet-subtitle");
 /// Not in Paseo, where it has only a label.
 pub const SHEET_BACK: Name = Name::new("sheet-header-back");

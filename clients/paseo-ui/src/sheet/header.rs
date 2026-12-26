@@ -112,18 +112,23 @@ pub(crate) fn search_field(
         )
 }
 
+/// Of one with a single line.
+pub(super) const HEADER_HEIGHT: Pixels = px(64.);
+
 /// What a header says and has.
 #[derive(Default)]
 pub(super) struct Heading {
     /// Before the title.
     pub(super) icon: Option<(Icon, Color)>,
+    /// Another drawing there, which is as large.
+    pub(super) mark: Option<AnyElement>,
     /// Whether it begins with Paseo's.
     pub(super) has_logo: bool,
     pub(super) title: SharedString,
     /// Below the title.
     pub(super) subtitle: Option<AnyElement>,
     /// Before the button that closes the sheet.
-    pub(super) actions: Vec<Control>,
+    pub(super) actions: Vec<AnyElement>,
 }
 
 /// How far a button goes beyond where the content begins or ends, because its icon is there.
@@ -167,6 +172,7 @@ pub(super) fn heading(
     let theme = cx.theme();
     let Heading {
         icon,
+        mark,
         has_logo,
         title,
         subtitle,
@@ -206,7 +212,7 @@ pub(super) fn heading(
         .children(actions)
         .children(close);
     let row = div()
-        .min_h(px(64.))
+        .min_h(HEADER_HEIGHT)
         .px_6()
         .py_4()
         .flex()
@@ -214,6 +220,7 @@ pub(super) fn heading(
         .gap_2()
         .children(back)
         .children(icon.map(|(icon, color)| icon.draw(icon::MD, sizing).text_color(color)))
+        .children(mark)
         .children(has_logo.then(|| logo(px(20.), theme)))
         .child(title)
         .child(buttons);
