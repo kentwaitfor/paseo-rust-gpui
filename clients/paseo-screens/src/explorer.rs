@@ -46,6 +46,8 @@ pub(crate) enum ExplorerEvent {
     Open(From, Wanted),
     /// The workspace.
     Archive,
+    /// Something is new about its repository.
+    Repository,
 }
 
 /// Everything of it for one workspace. It keeps what the user did there while the app runs.
@@ -140,7 +142,13 @@ impl ExplorerPane {
         Some(repository.read(cx).button())
     }
 
-    fn go_to(&mut self, view: ExplorerView, cx: &mut Context<Self>) {
+    /// What Git can do in it. `None` without Git.
+    pub(crate) fn git<'a>(&self, cx: &'a App) -> Option<&'a Entity<GitButton>> {
+        let repository = self.parts.repository.as_ref()?.read(cx);
+        repository.is_git().then(|| self.button(cx))?
+    }
+
+    pub(crate) fn go_to(&mut self, view: ExplorerView, cx: &mut Context<Self>) {
         self.left.select(view);
         self.show_row(cx);
         cx.notify();
@@ -197,6 +205,8 @@ impl ExplorerPane {
                 cx.emit(ExplorerEvent::Archive);
             })
             .detach();
+            cx.observe(&own, |_, _, cx| cx.emit(ExplorerEvent::Repository))
+                .detach();
             own
         });
         let repository = repository.clone();

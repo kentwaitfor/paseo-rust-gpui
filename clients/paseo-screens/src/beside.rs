@@ -2,10 +2,11 @@
 
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Window};
+use paseo_changes_view::GitButton;
 use paseo_files::Target;
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
-use paseo_workspaces::{Subject, Tabs, WantedFile, WorkspaceKey};
+use paseo_workspaces::{ExplorerView, Subject, Tabs, WantedFile, WorkspaceKey};
 
 use crate::download::download;
 use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
@@ -110,6 +111,23 @@ impl Screens {
                 }
                 self.show_soon(cx);
             }
+        }
+    }
+
+    /// What Git can do in the open workspace. `None` without Git.
+    pub(crate) fn git<'a>(&self, cx: &'a App) -> Option<&'a Entity<GitButton>> {
+        self.explorer()?.read(cx).git(cx)
+    }
+
+    /// The shortcut for the changes does nothing without Git.
+    pub(crate) fn open_view(
+        &mut self,
+        view: ExplorerView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if view == ExplorerView::Files || self.git(cx).is_some() {
+            self.open_beside(|pane, _, cx| pane.go_to(view, cx), window, cx);
         }
     }
 

@@ -133,7 +133,7 @@ impl Render for Body {
                 page()
                     .named(names::MESSAGE)
                     .gap_2()
-                    .child(text("No changes".into()))
+                    .child(text("No changes to display".into()))
                     .children(button)
                     .into_any_element()
             }

@@ -13,17 +13,21 @@ use paseo_command_center::{Archived, Entry, Row, RowId, SublistName, Tab, Task a
 use paseo_command_center_contents::{
     Answer as Found, Around, Ask, Finder, Host, Hosts, Link, Look,
 };
-use paseo_command_center_entries::{Do, OpenTab, Paseo, Root, TabDo, TabKind, Workspace};
+use paseo_command_center_entries::{
+    Do, OpenTab, Panel, Paseo, Place as Opens, Root, TabDo, TabKind, Workspace,
+};
 use paseo_command_center_entries::{root, workspace};
 use paseo_command_center_view::{CenterEvent, CenterView};
-use paseo_content::links::full_path;
+use paseo_content::links::{full_path, relative_path};
 use paseo_settings::ThemeChoice;
 use paseo_shortcuts::Action;
 use paseo_ui::shell::Asked;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::shortcuts::{Answers, ShortcutStore, platform, run};
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Action as OfWorkspace, Closing, FileSpot, HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{
+    Action as OfWorkspace, Closing, ExplorerView, FileSpot, HostId, Subject, WorkspaceKey,
+};
 
 use crate::archiving::DIVERGED;
 use crate::daemon::{Answer, Hear, History};
@@ -348,6 +352,7 @@ impl Screens {
                 place,
             });
             all.extend(workspace(&Workspace {
+                git: self.git(cx).map(|button| button.read(cx).actions()),
                 branch: own.as_ref().and_then(|own| own.branch.as_deref()),
                 is_pinned: own.as_ref().and_then(|own| own.is_pinned()),
                 can_archive: self
@@ -396,7 +401,13 @@ impl Screens {
             | Do::Tab(TabDo::CopyId | TabDo::CloseLeft | TabDo::CloseRight | TabDo::CloseOthers) => {
                 true
             }
-            Do::Tab(TabDo::CopyPath) => matches!(self.shown_tab(), Some(Subject::File(_))),
+            Do::Git(_) => self.git(cx).is_some(),
+            Do::OpenPanel(panel, Opens::Usual) => {
+                view_of(*panel).is_some() && self.explorer().is_some()
+            }
+            Do::Tab(TabDo::CopyPath | TabDo::RevealInFiles) => {
+                matches!(self.shown_tab(), Some(Subject::File(_)))
+            }
             Do::Tab(TabDo::Rename) => matches!(self.shown_tab(), Some(Subject::Terminal(_))),
             _ => false,
         }
@@ -475,10 +486,34 @@ impl Screens {
             Do::RenameWorkspace => self.act_on_open(OfWorkspace::Rename, window, cx),
             Do::CopyPath => self.act_on_open(OfWorkspace::CopyPath, window, cx),
             Do::CopyBranch => self.act_on_open(OfWorkspace::CopyBranch, window, cx),
+            Do::Git(action) => {
+                if let Some(button) = self.git(cx).cloned() {
+                    button.update(cx, |button, cx| button.press(*action, cx));
+                }
+            }
+            Do::OpenPanel(panel, Opens::Usual) => {
+                if let Some(view) = view_of(*panel) {
+                    self.open_view(view, window, cx);
+                }
+            }
             Do::Tab(what) => self.do_with_tab(*what, window, cx),
             // They are not listed.
             _ => {}
         }
+    }
+
+    /// While it is open, it lists what Git can do.
+    pub(crate) fn show_center_soon(&self, cx: &mut Context<Self>) {
+        if self.finding.waits.is_none() {
+            return;
+        }
+        let (window, screens) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            // There may be no window any more.
+            let _ = window.update(cx, |_, window, cx| {
+                screens.update(cx, |screens, cx| screens.follow_center(window, cx))
+            });
+        });
     }
 
     fn act_on_open(&mut self, what: OfWorkspace, window: &mut Window, cx: &mut Context<Self>) {
@@ -500,6 +535,17 @@ impl Screens {
                 if let Subject::File(path) = &tab {
                     let folder = self.folder().unwrap_or_default();
                     copy(&full_path(path, folder), "Path", cx);
+                }
+                return;
+            }
+            TabDo::RevealInFiles => {
+                if let Subject::File(path) = &tab {
+                    match relative_path(path, self.folder().unwrap_or_default()) {
+                        Some(path) => self.show_in_files(path, window, cx),
+                        None => {
+                            toast::show(Toast::error("This file is outside the workspace"), cx);
+                        }
+                    }
                 }
                 return;
             }
@@ -555,5 +601,15 @@ impl Screens {
             });
         })
         .detach();
+    }
+}
+
+/// Of those that open in the explorer.
+const fn view_of(panel: Panel) -> Option<ExplorerView> {
+    match panel {
+        Panel::Changes => Some(ExplorerView::Changes),
+        Panel::Files => Some(ExplorerView::Files),
+        // It is still to come.
+        Panel::ChangeRequest => None,
     }
 }

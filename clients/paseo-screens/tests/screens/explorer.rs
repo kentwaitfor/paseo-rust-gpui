@@ -169,7 +169,7 @@ impl Checkout for Followed {
 
 impl App {
     /// The folder of the workspaces is a repository.
-    fn show_checkout(&mut self, news: FromCheckout) {
+    pub fn show_checkout(&mut self, news: FromCheckout) {
         self.show_checkout_in("/repo", news);
     }
 
@@ -180,7 +180,7 @@ impl App {
     }
 
     /// What was asked about files, changes and Git.
-    fn of_explorer(&self) -> Vec<String> {
+    pub fn of_explorer(&self) -> Vec<String> {
         let mut told = self.asked.take();
         let others = ["view", "keep", "open", "look", "leave", "read"];
         told.retain(|told| !others.iter().any(|other| told.starts_with(other)));
@@ -188,7 +188,7 @@ impl App {
     }
 }
 
-fn in_git() -> FromCheckout {
+pub fn in_git() -> FromCheckout {
     let said: CheckoutStatusResponsePayload = from(json!({
         "cwd": "/repo", "requestId": "r", "error": null, "isGit": true, "hasRemote": false,
         "isPaseoOwnedWorktree": false, "repoRoot": "/repo", "currentBranch": "feature",
@@ -239,7 +239,7 @@ fn commits() -> FromCheckout {
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// Workspace "one" with its explorer.
-fn beside(size: Size<Pixels>) -> App {
+pub fn beside(size: Size<Pixels>) -> App {
     let mut app = App::open(size);
     app.tell_files(agents(), true);
     if size == PHONE {
@@ -252,11 +252,11 @@ fn beside(size: Size<Pixels>) -> App {
 }
 
 /// The button tells what a press on it would do.
-fn is_beside(app: &mut App) -> bool {
+pub fn is_beside(app: &mut App) -> bool {
     app.label(&shell::EXPLORER_TOGGLE).as_deref() == Some("Close Explorer sidebar")
 }
 
-fn explorer_tab(view: ExplorerView) -> Name {
+pub fn explorer_tab(view: ExplorerView) -> Name {
     list::explorer_tab(view)
 }
 

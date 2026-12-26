@@ -6,7 +6,7 @@ use paseo_shortcuts::{Action, Digit, Modifier, Press, shown_key};
 use paseo_ui::shortcuts::{Answers, Numbers, Own, ShortcutStore, find_own, holds, platform};
 use paseo_ui::storage::{Storage, storage};
 use paseo_workspaces::switcher::{Direction, can_switch_to, candidates};
-use paseo_workspaces::{RECENT, Recent, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces::{ExplorerView, RECENT, Recent, Subject, Tabs, WorkspaceKey};
 use paseo_workspaces_view::{Held, RecentEvent, RecentView};
 
 use crate::screens::{Clock, Screens};
@@ -78,6 +78,8 @@ impl Answers for Screens {
             }
             Action::NewAgent
             | Action::NewTerminal
+            | Action::ShowFiles
+            | Action::ShowChanges
             | Action::CloseTab
             | Action::JumpToTab
             | Action::PreviousTab
@@ -133,6 +135,8 @@ impl Answers for Screens {
             Action::SearchFiles => self.look_for_files(window, cx),
             Action::NewAgent => self.new_agent(window, cx),
             Action::NewTerminal => self.new_terminal(None, window, cx),
+            Action::ShowFiles => self.open_view(ExplorerView::Files, window, cx),
+            Action::ShowChanges => self.open_view(ExplorerView::Changes, window, cx),
             Action::CloseTab => self.close_shown(window, cx),
             Action::ReopenTab => self.reopen_last(window, cx),
             Action::JumpToTab => {
@@ -173,6 +177,9 @@ impl Answers for Screens {
 
     fn hear_first(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let view = self.switching.view.clone();
+        if !view.read(cx).is_shown() && self.hear_enter(press, window, cx) {
+            return true;
+        }
         if view.read(cx).is_shown() && press.key != "Escape" {
             let own = [Action::SwitchWorkspace, Action::SwitchWorkspaceBack];
             match find_own(press, &own, cx) {

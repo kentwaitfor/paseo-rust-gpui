@@ -104,12 +104,14 @@ fn time(cx: &App) -> Duration {
 struct WindowKeys {
     answering: RefCell<Vec<Rc<dyn Answering>>>,
     /// What runs once it is clear that the key was not held.
-    due: RefCell<Option<Run>>,
+    due: RefCell<Option<Due>>,
     /// What runs if nothing in the window has a use for the key.
     left_over: RefCell<Option<Run>>,
     /// Since the app started.
     time: Box<dyn Fn(&App) -> Duration>,
 }
+
+type Due = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 impl Global for WindowKeys {}
 
@@ -242,7 +244,10 @@ fn hear(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) -> bool {
             }
         } else if run.is_once {
             if can_run() {
-                run_unless_held(*run, window, cx);
+                let run = *run;
+                unless_held(window, cx, move |window, cx| {
+                    do_it(&run, window, cx);
+                });
                 return true;
             }
         } else if do_it(run, window, cx) {
@@ -258,13 +263,19 @@ fn do_it(run: &Run, window: &mut Window, cx: &mut App) -> bool {
         .any(|own| own.run(run.action, run.digit, window, cx))
 }
 
-/// GPUI tells only those in the window whether a key is held, and right after this.
-fn run_unless_held(run: Run, window: &Window, cx: &mut App) {
-    cx.global::<WindowKeys>().due.replace(Some(run));
+/// For [`Answers::hear_first`]: does it if the key of now is not held already.
+///
+/// GPUI tells only those in the window whether it is, and right after this.
+pub fn unless_held(
+    window: &Window,
+    cx: &mut App,
+    does: impl FnOnce(&mut Window, &mut App) + 'static,
+) {
+    cx.global::<WindowKeys>().due.replace(Some(Box::new(does)));
     window.defer(cx, |window, cx| {
         let due = cx.global::<WindowKeys>().due.take();
-        if let Some(run) = due {
-            do_it(&run, window, cx);
+        if let Some(does) = due {
+            does(window, cx);
         }
     });
 }

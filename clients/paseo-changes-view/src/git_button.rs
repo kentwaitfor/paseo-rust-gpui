@@ -124,7 +124,12 @@ impl GitButton {
         }
     }
 
-    fn press(&self, action: Action, cx: &mut Context<Self>) {
+    pub const fn actions(&self) -> &Actions {
+        &self.actions
+    }
+
+    /// As if the user chose it here.
+    pub fn press(&self, action: Action, cx: &mut Context<Self>) {
         let offer = self.actions.all().find(|offer| offer.action == action);
         let Some(offer) = offer.filter(|offer| !offer.is_disabled) else {
             return;
