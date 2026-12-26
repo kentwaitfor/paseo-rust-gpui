@@ -40,11 +40,14 @@ The app takes surfaces only from the program that it started. Without `--surface
 
 ## Use it in the app
 
-The Linux app looks for `browser/paseo-browser-host` beside its own program. To use one from another place, name it:
+The app looks for its own copy: on Linux it is `browser/paseo-browser-host` beside the app's program, and on a Mac it is
+`Contents/Frameworks/paseo-browser-host.app` in the app's bundle. To use one from another place, name it. This is for Linux:
 
 ```sh
-PASEO_BROWSER_HOST="$PWD/browser/target/paseo-browser-host" cargo run --manifest-path clients/Cargo.toml -p paseo-app
+PASEO_BROWSER_HOST="$PWD/browser/target/paseo-browser-host/paseo-browser-host" cargo run --manifest-path clients/Cargo.toml -p paseo-app
 ```
+
+On a Mac, the end of the path is `paseo-browser-host.app/Contents/MacOS/paseo-browser-host`.
 
 Without it, the app works as usual, and a web page says that the browser is missing. Cookies and other data of the pages are in the
 folder `browser` of the app's own data.
