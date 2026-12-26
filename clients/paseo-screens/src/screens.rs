@@ -217,7 +217,7 @@ pub struct Screens {
     pub(crate) whereabouts: Whereabouts,
     /// What each chat waits for that is to see.
     pub(crate) notices: BTreeMap<AgentKey, Entity<Notice>>,
-    _subscriptions: [Subscription; 15],
+    _subscriptions: [Subscription; 16],
 }
 
 impl Screens {
@@ -257,6 +257,7 @@ impl Screens {
                     }),
                     cx.subscribe_in(&unsent, window, Self::follow_unsent),
                     cx.subscribe_in(&header, window, Self::hear_header),
+                    cx.subscribe_in(&header, window, Self::hear_phone_menu),
                     cx.subscribe_in(&header, window, |screens, _, event, window, cx| {
                         screens.hear_archived(event, window, cx);
                     }),
@@ -1387,6 +1388,13 @@ impl Screens {
             HeaderEvent::CopyBranch(branch) => (branch, "Branch name"),
             HeaderEvent::ShowSetup => return self.show_setup(cx),
             HeaderEvent::ImportSession => return self.import_here(window, cx),
+            HeaderEvent::ToggleMaximized => return self.toggle_maximized(cx),
+            HeaderEvent::Archive => {
+                if let Some(key) = self.selected.clone() {
+                    self.archive_soon(key, cx);
+                }
+                return;
+            }
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         toast::show(Toast::copied(Some(what)), cx);
@@ -1427,7 +1435,12 @@ impl Screens {
     }
 
     /// Of the row and of the list in the header.
-    fn hear_tabs(&mut self, event: &TabsEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn hear_tabs(
+        &mut self,
+        event: &TabsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             TabsEvent::Select(tab) => self.go_to_tab(tab, window, cx),
             TabsEvent::New(new) => {

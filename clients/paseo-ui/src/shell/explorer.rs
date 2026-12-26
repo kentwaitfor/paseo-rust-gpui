@@ -203,6 +203,8 @@ impl Shell {
         Some(
             button
                 .when(is_full, |button| button.mr(px(-8.)))
+                // On phones there is no gap between it and the button before it.
+                .when(!is_full, |button| button.ml(px(-8.)))
                 .into_any_element(),
         )
     }

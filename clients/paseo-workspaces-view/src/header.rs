@@ -20,12 +20,17 @@ use paseo_ui::names::Named;
 use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
 use paseo_ui::tight::tight;
-use paseo_workspaces::{Heading, HostId};
+use paseo_workspaces::{Heading, HostId, Tone};
 
 use crate::archived::{Archived, ArchivedEvent, submenu};
 use crate::names;
-use crate::scripts::ScriptsView;
+use crate::phone_menu::{self, PhoneOffers};
+use crate::scripts::{RED, ScriptsEvent, ScriptsView};
 use crate::switcher::SwitcherView;
+use crate::tabs::TabsEvent;
+
+/// What the button of the menu says of itself.
+const ACTIONS: &str = "Workspace actions";
 
 /// What the user wants of the workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +39,9 @@ pub enum HeaderEvent {
     CopyBranch(String),
     ImportSession,
     ShowSetup,
+    /// Hides the other panes, or brings them back.
+    ToggleMaximized,
+    Archive,
 }
 
 /// What the menu offers, besides what can be copied.
@@ -47,9 +55,11 @@ pub struct HeaderOffers {
 
 /// What an item of the menu does.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Does {
+pub(crate) enum Does {
     Header(HeaderEvent),
     Archived(ArchivedEvent),
+    Tabs(TabsEvent),
+    Script(ScriptsEvent),
 }
 
 /// Below the title in a narrow window: the project, and the daemon that has it.
@@ -82,6 +92,9 @@ pub struct HeaderView {
     /// `None` until the daemon has told of the workspace.
     heading: Option<Heading>,
     offers: HeaderOffers,
+    on_phones: PhoneOffers,
+    /// What it was last drawn as.
+    header: Header,
     /// Where the workspace is, for a narrow window.
     badge: Option<(HostId, HostBadge)>,
     /// Behind the title, in a narrow window.
@@ -96,19 +109,29 @@ impl EventEmitter<HeaderEvent> for HeaderView {}
 
 impl EventEmitter<ArchivedEvent> for HeaderView {}
 
+/// From the menu in a narrow window.
+impl EventEmitter<TabsEvent> for HeaderView {}
+
 impl HeaderView {
     pub fn new(switcher: Entity<SwitcherView>, cx: &mut Context<Self>) -> Self {
         let scripts = cx.new(ScriptsView::new);
-        cx.observe(&scripts, |_, _, cx| cx.notify()).detach();
+        cx.observe(&scripts, |own, _, cx| {
+            own.fill_menu(cx);
+            cx.notify();
+        })
+        .detach();
         let menu = cx.new(|cx| {
             let menu = Menu::new(names::HEADER_MENU, Opens::Below, cx);
-            let mut menu = menu.width(px(220.));
-            menu.show(entries(None, None, HeaderOffers::default()), cx);
-            menu
+            let menu = menu.width(px(220.));
+            menu.sheet_on_phones(Some(ACTIONS.into()))
         });
         cx.subscribe(&menu, |own, _, event, cx| match event {
             MenuEvent::Chosen(Does::Header(event)) => cx.emit(event.clone()),
             MenuEvent::Chosen(Does::Archived(event)) => cx.emit(event.clone()),
+            MenuEvent::Chosen(Does::Tabs(event)) => cx.emit(event.clone()),
+            MenuEvent::Chosen(Does::Script(event)) => own.scripts.update(cx, |_, cx| {
+                ScriptsView::want_from_menu(event.clone(), cx);
+            }),
             MenuEvent::Opened => {
                 // Time has gone on.
                 own.fill_menu(cx);
@@ -117,15 +140,19 @@ impl HeaderView {
             MenuEvent::Closed => cx.notify(),
         })
         .detach();
-        Self {
+        let own = Self {
             heading: None,
             offers: HeaderOffers::default(),
+            on_phones: PhoneOffers::default(),
+            header: Header::Full,
             badge: None,
             switcher,
             menu,
             archived: None,
             scripts,
-        }
+        };
+        own.fill_menu(cx);
+        own
     }
 
     /// Their button, which says what the user wants of them.
@@ -139,6 +166,14 @@ impl HeaderView {
             self.heading = heading;
             self.fill_menu(cx);
             cx.notify();
+        }
+    }
+
+    /// What the menu has besides that in a narrow window.
+    pub fn offer_on_phones(&mut self, offers: PhoneOffers, cx: &mut Context<Self>) {
+        if self.on_phones != offers {
+            self.on_phones = offers;
+            self.fill_menu(cx);
         }
     }
 
@@ -169,13 +204,23 @@ impl HeaderView {
         let archived = self.archived.as_ref();
         let archived =
             archived.map(|(archived, clock)| submenu(archived, &clock(cx), Does::Archived));
-        let entries = entries(self.heading.as_ref(), archived, self.offers);
+        let is_narrow = self.header == Header::Compact;
+        let on_phones = is_narrow.then_some(&self.on_phones);
+        let mut entries = vec![];
+        if let Some(offers) = on_phones {
+            let scripts = self.scripts.read(cx).all();
+            entries = phone_menu::above(offers, scripts, cx);
+        }
+        let reopen = on_phones.map(phone_menu::reopen);
+        entries.extend(usual(self.heading.as_ref(), reopen, archived, self.offers));
+        entries.extend(on_phones.into_iter().flat_map(phone_menu::below));
         self.menu.update(cx, |menu, cx| menu.show(entries, cx));
     }
 }
 
-fn entries(
+fn usual(
     heading: Option<&Heading>,
+    reopen: Option<Item<Does>>,
     archived: Option<Item<Does>>,
     offers: HeaderOffers,
 ) -> Vec<Entry<Does>> {
@@ -201,7 +246,7 @@ fn entries(
     let setup = Item::new(names::SHOW_SETUP, "Show setup", show_setup);
     let setup = [Entry::Separator, setup.icon(Icon::Settings).into()];
     let setup = setup.into_iter().filter(|_| offers.setup);
-    let items = items.chain(archived).map(Into::into);
+    let items = items.chain(reopen).chain(archived).map(Into::into);
     items.chain(setup).collect()
 }
 
@@ -229,13 +274,33 @@ impl HeaderView {
     fn draw_menu(&self, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let color = theme.colors.foreground_extra_muted;
-        let named = (names::HEADER_MENU_BUTTON, "Workspace actions");
-        let sizing = Sizing::Pointer;
+        let is_narrow = self.header == Header::Compact;
+        // Their button would show it in a wide window.
+        let is_unwell =
+            is_narrow && Tone::of_all(&self.scripts.read(cx).all().all) == Tone::Unhealthy;
+        let label = match is_unwell {
+            true => "Workspace actions, a service is unhealthy",
+            false => ACTIONS,
+        };
+        let named = (names::HEADER_MENU_BUTTON, label);
+        let (sizing, round) = match is_narrow {
+            true => (Sizing::Touch, radius::FULL),
+            false => (Sizing::Pointer, radius::MD),
+        };
         // Unlike most others here, it keeps its color under a mouse.
         let dots = Icon::Ellipsis.draw(Place::Header.glyph(sizing), sizing);
-        let button = header_button(named, sizing, theme).child(dots.text_color(color));
+        let button = header_button(named, sizing, theme).rounded(round).child(
+            div()
+                .relative()
+                .child(dots.text_color(color))
+                .children(is_unwell.then(|| {
+                    let dot = div().absolute().top(px(-1.)).right(px(-2.)).size(px(6.));
+                    let dot = dot.rounded(radius::FULL).bg(RED);
+                    dot.named(names::HEADER_ATTENTION)
+                })),
+        );
         let menu = self.menu.clone();
-        let button = Control::new(names::HEADER_MENU_BUTTON, button, Ring::Inside(radius::MD))
+        let button = Control::new(names::HEADER_MENU_BUTTON, button, Ring::Inside(round))
             .when(self.menu.read(cx).is_open(), |button| {
                 button.bg(theme.colors.interaction_highlight)
             })
@@ -252,15 +317,18 @@ impl HeaderView {
 
 impl Render for HeaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let header = header_in(window, cx);
+        if self.header != header {
+            self.header = header;
+            self.fill_menu(cx);
+        }
+        let theme = cx.theme();
         let (weight, width, project_size) = match header {
             Header::Full => (FontWeight::LIGHT, px(220.), theme.font_sizes.base),
             Header::Compact => (FontWeight::MEDIUM, px(140.), theme.font_sizes.sm),
         };
         let switcher = (header == Header::Compact).then(|| self.switcher.clone());
-        // On a phone, the original has the scripts in the menu, which is still to come there.
-        let menu = (header == Header::Full).then(|| self.draw_menu(cx));
+        let menu = self.draw_menu(cx);
         let has_scripts = header == Header::Full && !self.scripts.read(cx).is_empty();
         let scripts = has_scripts.then(|| {
             let scripts = div().flex_none().ml_auto();
@@ -272,8 +340,8 @@ impl Render for HeaderView {
             let place = div().size_full().flex().items_center().gap_2();
             place
                 .child(title.min_w_0())
-                .children(switcher)
-                .children(menu)
+                // Their round highlights touch each other.
+                .child(div().flex_none().flex().children(switcher).child(menu))
                 .children(scripts)
         };
         let Some(heading) = &self.heading else {

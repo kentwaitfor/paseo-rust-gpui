@@ -23,7 +23,7 @@ fn with(scripts: &Value) -> Shown {
     shown
 }
 
-fn script(name: &str, lifecycle: &str) -> Value {
+pub(super) fn script(name: &str, lifecycle: &str) -> Value {
     json!({
         "scriptName": name, "type": "service", "hostname": "h", "port": 3000,
         "lifecycle": lifecycle, "health": null, "terminalId": "run",
@@ -39,7 +39,7 @@ fn with_scripts(scripts: &Value) -> App {
 }
 
 impl App {
-    fn tell_scripts(&mut self, scripts: &Value) {
+    pub(super) fn tell_scripts(&mut self, scripts: &Value) {
         self.follow(Told {
             host: Some("host".into()),
             is_connected: true,

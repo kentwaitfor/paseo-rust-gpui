@@ -1,6 +1,6 @@
 //! What the button for a new tab offers.
 
-use gpui::SharedString;
+use gpui::{Pixels, SharedString};
 use jiff::Zoned;
 use paseo_shortcuts::Action;
 use paseo_ui::icon::Icon;
@@ -60,6 +60,18 @@ fn is_there<'a>(launch: Launch, mut tabs: impl Iterator<Item = &'a Subject>) -> 
     }
 }
 
+/// With its icon if it has one. Its name starts at the same place without one.
+pub(crate) fn room_for_profile<A>(
+    item: Item<A>,
+    profile: &TerminalProfile,
+    size: Pixels,
+) -> Item<A> {
+    match profile.icon {
+        Some(own) => item.icon_of(own, size),
+        None => item.room_for_icon(),
+    }
+}
+
 /// `tabs` are those beside the new one.
 pub(crate) fn new_tabs<'a>(
     dock: Dock,
@@ -103,11 +115,7 @@ pub(crate) fn new_tabs<'a>(
         let name = names::terminal_profile(&profile.id);
         let label = SharedString::from(profile.name.clone());
         let item = Item::new(name, label, event).disabled(new.is_making_terminal);
-        let item = match profile.icon {
-            Some(own) => item.icon_of(own, icon::SM),
-            None => item.room_for_icon(),
-        };
-        item.into()
+        room_for_profile(item, profile, icon::SM).into()
     }));
     let edit = Item::new(
         names::EDIT_PROFILES,

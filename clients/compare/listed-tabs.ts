@@ -37,8 +37,6 @@ try {
   await both.click(`workspace-tab-terminal_${ids[0]}`);
   await both.resize({ width: 390, height: 800 });
   await both.click("workspace-tab-switcher-trigger");
-  // Ours is farther to the right, because the button for a menu beside it is still missing.
-  both.ours("xdotool", "mousemove", "608", "72", "click", "1");
   await look("list");
   await both.click(`${first}-trigger`);
   await look("menu");
