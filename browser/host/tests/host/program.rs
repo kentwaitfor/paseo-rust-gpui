@@ -12,7 +12,7 @@ use std::thread::{panicking, sleep, spawn};
 use std::time::{Duration, Instant};
 
 use paseo_browser_link::{
-    Ask, Buffer, PageAsk, PageId, PageTell, ScriptId, Tell, View, receive, send,
+    Ask, Buffer, Memory, PageAsk, PageId, PageTell, ScriptId, Tell, View, receive, send,
 };
 use serde_json::Value;
 
@@ -197,7 +197,7 @@ impl Program {
                 page,
                 tell:
                     PageTell::Buffers {
-                        files,
+                        memory: Memory::Files { files },
                         width_pixels,
                         height_pixels,
                     },

@@ -5,7 +5,9 @@ use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::*;
-use paseo_browser_link::{Ask, Button, Held, PageAsk, PageId, PageTell, PixelArea, Point, View};
+use paseo_browser_link::{
+    Ask, Button, Held, Memory, PageAsk, PageId, PageTell, PixelArea, Point, View,
+};
 use serde_json::json;
 
 use crate::events::Events;
@@ -232,9 +234,11 @@ impl Page {
             // The old ones go only now, so that the app never waits without any.
             match Pictures::new(self.id, set, width, height) {
                 Ok(made) => {
-                    let files = made.files().to_vec();
+                    let memory = Memory::Files {
+                        files: made.files().to_vec(),
+                    };
                     self.tell(PageTell::Buffers {
-                        files,
+                        memory,
                         width_pixels: width,
                         height_pixels: height,
                     });
