@@ -40,6 +40,8 @@ enum Kind {
         _events: Vec<Subscription>,
     },
     Html(Entity<HtmlPreview>),
+    /// A page of the system needs the window, which is only there when it is drawn.
+    HtmlUnseen(Choices, String),
     /// Nothing draws HTML on this system, so the source is there, as in Paseo on GPUI.
     HtmlSource(Entity<Listing>, ScrollHandle),
 }
@@ -101,16 +103,7 @@ impl Preview {
                     _events: vec![follow, hover, enlarge, reach],
                 }
             }
-            Page::Html => match HtmlPreview::new(text) {
-                Some(page) => Kind::Html(cx.new(|_| page)),
-                None => {
-                    let rows = Rows::file(text, &location.path, None);
-                    let listing = cx.new(|cx| {
-                        Listing::new(rows, choices).selected_in(&selection, Place::default(), cx)
-                    });
-                    Kind::HtmlSource(listing, ScrollHandle::new())
-                }
-            },
+            Page::Html => Kind::HtmlUnseen(choices, location.path.clone()),
         };
         Self {
             text: text.to_owned(),
@@ -118,6 +111,27 @@ impl Preview {
             selection,
             kind,
         }
+    }
+
+    /// To be called before it is drawn.
+    pub fn start(&mut self, window: &mut Window, cx: &mut App) {
+        let Kind::HtmlUnseen(choices, path) = &self.kind else {
+            return;
+        };
+        self.kind = match HtmlPreview::new(&self.text, window, cx) {
+            Some(page) => Kind::Html(cx.new(|_| page)),
+            None => {
+                let rows = Rows::file(&self.text, path, None);
+                let listing = cx.new(|cx| {
+                    Listing::new(rows, choices.clone()).selected_in(
+                        &self.selection,
+                        Place::default(),
+                        cx,
+                    )
+                });
+                Kind::HtmlSource(listing, ScrollHandle::new())
+            }
+        };
     }
 
     pub fn set_text(&mut self, text: &str, location: &Location, cx: &mut App) {
@@ -134,6 +148,7 @@ impl Preview {
                 });
             }
             Kind::Html(page) => page.update(cx, |page, cx| page.show(text, cx)),
+            Kind::HtmlUnseen(..) => {}
             Kind::HtmlSource(listing, _) => {
                 let rows = Rows::file(text, &location.path, None);
                 listing.update(cx, |listing, cx| listing.set_rows(rows, cx));
@@ -141,14 +156,15 @@ impl Preview {
         }
     }
 
-    pub fn set_look(&self, choices: Choices, is_narrow: bool, cx: &mut App) {
-        match &self.kind {
+    pub fn set_look(&mut self, choices: Choices, is_narrow: bool, cx: &mut App) {
+        match &mut self.kind {
             Kind::Markdown { body, .. } => {
                 body.update(cx, |body, cx| {
                     body.set_look(choices, density(is_narrow), cx)
                 });
             }
             Kind::Html(_) => {}
+            Kind::HtmlUnseen(own, _) => *own = choices,
             Kind::HtmlSource(listing, _) => {
                 listing.update(cx, |listing, cx| listing.set_look(choices, cx));
             }
@@ -158,7 +174,7 @@ impl Preview {
     pub fn missing_pictures(&self, cx: &App) -> Vec<String> {
         match &self.kind {
             Kind::Markdown { body, .. } => body.read(cx).missing_pictures(),
-            Kind::Html(_) | Kind::HtmlSource(..) => Vec::new(),
+            Kind::Html(_) | Kind::HtmlUnseen(..) | Kind::HtmlSource(..) => Vec::new(),
         }
     }
 
@@ -200,6 +216,7 @@ impl Preview {
                 (names::MARKDOWN_SCROLL, gutter)
             }
             Kind::Html(page) => return page.clone().into_any_element(),
+            Kind::HtmlUnseen(..) => return gpui::Empty.into_any_element(),
             Kind::HtmlSource(listing, sideways) => {
                 (names::HTML, html(listing, sideways, window, cx))
             }
