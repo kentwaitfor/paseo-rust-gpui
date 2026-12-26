@@ -1,4 +1,4 @@
-//! Reads the headers that `tea api -i` prints. Some versions print them with the answer, others with the warnings.
+//! Reads the headers that `glab api -i` and `tea api -i` print. Some versions of `tea` print them with the warnings.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -47,29 +47,58 @@ impl Response {
         response
     }
 
+    /// `name` is in lower case.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+
     /// When to ask again after the host wanted us to wait.
     pub fn free_again(&self, now: Timestamp) -> Timestamp {
+        let until = self.said_when(now).or_else(|| self.reset());
+        within_bounds(until.unwrap_or(now + USUAL_PAUSE), now)
+    }
+
+    /// When to ask again if the host answers, but wants no more questions soon.
+    pub fn wants_a_break(&self, now: Timestamp) -> Option<Timestamp> {
+        let left = self.number("ratelimit-remaining", "x-ratelimit-remaining");
+        let is_the_last = left.is_some_and(|left| left <= 1.0);
+        let reset = || self.reset().filter(|_| is_the_last);
+        let until = self.said_when(now).or_else(reset)?;
+        Some(within_bounds(until, now))
+    }
+
+    fn said_when(&self, now: Timestamp) -> Option<Timestamp> {
         let after = |seconds: f64| {
             let span = SignedDuration::try_from_secs_f64(seconds);
             span.ok().and_then(|span| now.checked_add(span).ok())
         };
-        let number = |name: &str| self.headers.get(name)?.parse::<f64>().ok();
-        let said = self.headers.get("retry-after");
-        let said = said.and_then(|text| match text.parse::<f64>() {
-            Ok(seconds) if seconds >= 0.0 => after(seconds),
-            _ => {
-                let zoned = rfc2822::parse(text).ok();
-                zoned.map(|zoned| zoned.timestamp())
-            }
-        });
-        let reset = || {
-            let at = number("ratelimit-reset").or_else(|| number("x-ratelimit-reset"));
-            let at = at.filter(|at| *at > 0.0)?;
-            Timestamp::from_second(at as i64).ok()
-        };
-        let until = said.or_else(reset).unwrap_or(now + USUAL_PAUSE);
-        until.clamp(now + SHORTEST_PAUSE, now + LONGEST_PAUSE)
+        self.header("retry-after")
+            .and_then(|text| match text.parse::<f64>() {
+                Ok(seconds) if seconds >= 0.0 => after(seconds),
+                _ => {
+                    let zoned = rfc2822::parse(text).ok();
+                    zoned.map(|zoned| zoned.timestamp())
+                }
+            })
     }
+
+    /// When the host allows more questions again.
+    fn reset(&self) -> Option<Timestamp> {
+        let at = self.number("ratelimit-reset", "x-ratelimit-reset");
+        Timestamp::from_second(at.filter(|at| *at > 0.0)? as i64).ok()
+    }
+
+    /// The first of two headers that is there.
+    fn number(&self, name: &str, other: &str) -> Option<f64> {
+        self.header(name)
+            .or_else(|| self.header(other))?
+            .parse()
+            .ok()
+    }
+}
+
+fn within_bounds(until: Timestamp, now: Timestamp) -> Timestamp {
+    until.clamp(now + SHORTEST_PAUSE, now + LONGEST_PAUSE)
 }
 
 /// The first status in a text.
@@ -156,5 +185,17 @@ mod tests {
         let reset = now.as_second() + 90;
         assert_eq!(waits(&format!("X-RateLimit-Reset: {reset}")), 90);
         assert_eq!(waits("A: b"), 60);
+
+        let wants = |headers: &str| {
+            let response = Response::read(&format!("HTTP/1.1 200 OK\n{headers}\n\n"), "");
+            let until = response.wants_a_break(now)?;
+            Some(until.duration_since(now).as_secs())
+        };
+        assert_eq!(wants("Retry-After: 20"), Some(20));
+        let left = |left: u8| format!("RateLimit-Remaining: {left}\nRateLimit-Reset: {reset}");
+        assert_eq!(wants(&left(1)), Some(90));
+        assert_eq!(wants(&left(2)), None);
+        assert_eq!(wants("RateLimit-Remaining: 0"), None);
+        assert_eq!(wants("A: b"), None);
     }
 }

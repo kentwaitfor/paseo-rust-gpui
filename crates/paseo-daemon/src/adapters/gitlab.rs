@@ -14,13 +14,17 @@ use paseo_core::tickets::{Kind, Ticket};
 use serde::de::DeserializeOwned;
 
 use super::host_program::{HostProgram, opened, says_any};
+use super::patience::Patience;
 use super::program::Launch;
-use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool};
+use crate::code_hosts::{
+    AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool, Watching,
+};
 
 mod finding;
 mod pipelines;
 mod reading;
 mod tickets;
+mod watching;
 mod writing;
 
 const TOOL: Tool = Tool {
@@ -32,6 +36,8 @@ const SHORT: Duration = Duration::from_secs(10);
 
 pub struct GitLab {
     program: HostProgram,
+    /// Only for the regular looks at what agents watch.
+    patience: Patience,
 }
 
 impl Default for GitLab {
@@ -44,6 +50,7 @@ impl Default for GitLab {
                 is_about_the_sign_in,
                 secrets: &[],
             },
+            patience: Patience::default(),
         }
     }
 }
@@ -232,6 +239,10 @@ impl CodeHost for GitLab {
         most: Option<i64>,
     ) -> BoxFuture<'a, Result<Vec<Ticket>, Failure>> {
         self.tickets(place, kind, asked, most).boxed()
+    }
+
+    fn watching(&self) -> Option<&dyn Watching> {
+        Some(self)
     }
 
     fn search_rules(&self) -> SearchRules {
