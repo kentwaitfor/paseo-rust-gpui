@@ -309,3 +309,25 @@ fn another_daemon_at_the_same_address_does_not_count() {
     rig.advance(1500);
     assert_eq!(rig.attempts(), 2);
 }
+
+#[test]
+fn another_daemon_counts_after_the_right_one_was_there() {
+    let mut rig = Rig::new(settings());
+    rig.connect();
+    rig.welcome(0);
+    rig.connection.expect("srv_other".into());
+    rig.close(0, Some(1006), "");
+    rig.advance(1500);
+    rig.welcome(1);
+    assert!(rig.is_connected());
+    // Unless the daemon refused the app in between.
+    rig.close(1, Some(1006), "");
+    rig.advance(1500);
+    rig.open(2);
+    let refusal = json!({ "type": "hello.rejected", "reason": "password_required" });
+    rig.receive(2, Frame::Text(refusal.to_string()));
+    rig.close(2, Some(4401), "Password required");
+    rig.connect();
+    rig.welcome(3);
+    assert!(!rig.is_connected());
+}

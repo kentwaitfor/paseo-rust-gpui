@@ -39,6 +39,7 @@ use gpui::{
     point, px,
 };
 use paseo_hosts::Connection;
+use paseo_network::Shelf;
 use paseo_settings_view::Choices;
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
@@ -105,7 +106,8 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     menus::init(cx);
     #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
     signals::follow(cx);
-    let kept = Kept::new(storage, choices, cx);
+    let mut kept = Kept::new(storage, choices, cx);
+    kept.shelf = storage::shelf(kept.hosts.read(cx).ids());
     cx.set_global(kept.clone());
     open(kept, cx);
     cx.activate(true);
@@ -117,12 +119,15 @@ struct Kept {
     storage: Rc<dyn Storage>,
     choices: Entity<Choices>,
     hosts: Entity<Hosts>,
+    /// What the hosts told before. `None` if nothing can be kept.
+    shelf: Option<Shelf>,
 }
 
 impl Kept {
     fn new(storage: Rc<dyn Storage>, choices: Entity<Choices>, cx: &mut App) -> Self {
         Self {
             hosts: cx.new(|_| Hosts::open(storage.clone())),
+            shelf: None,
             storage,
             choices,
         }
