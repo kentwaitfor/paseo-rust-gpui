@@ -66,7 +66,7 @@ use super::provider_requests::Form;
 use super::retiring::Retiring;
 use super::server_info::status;
 use super::setup_requests::NeedsNewer;
-use super::{Daemon, describe_agent as describe, setup_requests};
+use super::{Daemon, describe_agent as describe, queue_requests, setup_requests};
 use crate::agents::{AgentError, SwitchError, When, failure};
 use crate::providers::Extent;
 use crate::terminal_worker::Newer;
@@ -1049,18 +1049,16 @@ pub async fn background_work(
     daemon: &Daemon,
     request: AgentBackgroundWorkListRequestMessage,
 ) -> SessionOutboundMessage {
-    let (items, error) = match daemon.agents.get(&request.agent_id).await {
-        Ok(agent) => match agent.background() {
-            Some(items) => (describe_agent::background(items), None),
-            None => (
-                vec![],
-                Some("Background work inventory is unavailable".into()),
-            ),
-        },
-        Err(_) => {
-            let error = AgentError::UnknownAgent(request.agent_id.clone());
-            (vec![], Some(error.to_string()))
-        }
+    let items = async {
+        queue_requests::there(daemon, &request.agent_id).await?;
+        let agent = daemon.agents.get(&request.agent_id).await;
+        let agent = agent.map_err(|error| error.to_string())?;
+        let items = agent.background().map(describe_agent::background);
+        items.ok_or_else(|| "Background work inventory is unavailable".to_owned())
+    };
+    let (items, error) = match items.await {
+        Ok(items) => (items, None),
+        Err(error) => (vec![], Some(error)),
     };
     SessionOutboundMessage::AgentBackgroundWorkListResponse(Box::new(
         AgentBackgroundWorkListResponseMessage {

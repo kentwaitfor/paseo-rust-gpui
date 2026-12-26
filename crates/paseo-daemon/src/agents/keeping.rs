@@ -9,7 +9,7 @@ use paseo_core::agents::news::End;
 use paseo_core::agents::{Agent, Visibility, is_full_id, named, patch};
 use serde_json::{Map, Value};
 
-use super::live::{Live, Refreshed};
+use super::live::{Away, Live, Refreshed};
 use super::{AgentError, Agents, in_background, now, now_after};
 use crate::updates::Update;
 
@@ -107,12 +107,12 @@ impl Agents {
     /// Ends an agent's work and puts it away, with the agents that only work for it. Returns
     /// since when it is away.
     pub async fn archive(&self, id: &str) -> Result<String, AgentError> {
-        self.archive_at(id, &now(), None).await
+        self.archive_at(id, &now(), None, Away::Itself).await
     }
 
     /// Like [`Agents::archive`], when another agent does it.
     pub async fn archive_by(&self, id: &str, by: Option<&str>) -> Result<String, AgentError> {
-        self.archive_at(id, &now(), by).await
+        self.archive_at(id, &now(), by, Away::Itself).await
     }
 
     /// Archives everything that works in a workspace, internal agents too.
@@ -122,7 +122,7 @@ impl Agents {
             agent.archived_at.is_none() && agent.workspace_id.as_deref() == Some(workspace)
         });
         let archived = here.map(|agent| async move {
-            let archived = self.archive_at(&agent.id, at, None).await;
+            let archived = self.archive_at(&agent.id, at, None, Away::WithOther).await;
             archived.map(|_| agent.id)
         });
         let mut ids = vec![];
@@ -137,20 +137,26 @@ impl Agents {
         ids
     }
 
-    async fn archive_at(&self, id: &str, at: &str, by: Option<&str>) -> Result<String, AgentError> {
+    async fn archive_at(
+        &self,
+        id: &str,
+        at: &str,
+        by: Option<&str>,
+        away: Away,
+    ) -> Result<String, AgentError> {
         let found = self.live.read().await.get(id).cloned();
         let live = found.ok_or_else(|| match is_full_id(id) {
             true => AgentError::UnknownAgent(id.into()),
             false => AgentError::NoId,
         })?;
-        let at = live.archive(at, by).await;
+        let at = live.archive(at, by, away).await;
         let mut parents = vec![live.state.lock().await.agent.clone()];
         while let Some(parent) = parents.pop() {
             for (helper, live) in self.helpers(&parent).await {
                 if helper.outlives(&parent) {
                     detach(&live).await;
                 } else {
-                    live.archive(&at, None).await;
+                    live.archive(&at, None, Away::WithOther).await;
                     parents.push(helper);
                 }
             }

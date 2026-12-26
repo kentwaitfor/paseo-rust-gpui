@@ -87,7 +87,7 @@ pub async fn promote(
 }
 
 /// Messages wait for agents that the user sees and that are not archived.
-async fn there(daemon: &Daemon, id: &str) -> Result<(), String> {
+pub async fn there(daemon: &Daemon, id: &str) -> Result<(), String> {
     let agent = daemon.agents.get(id).await.ok();
     match agent.filter(|agent| agent.visibility != Visibility::Internal) {
         None => Err(format!("Unknown agent '{id}'")),
