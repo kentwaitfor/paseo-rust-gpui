@@ -8,6 +8,7 @@ mod help;
 mod host_config;
 mod host_lifecycle;
 mod hosts;
+mod importing;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod log;
 #[cfg(target_os = "macos")]
@@ -91,7 +92,7 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     };
     let choices = settings::load(&storage, cx);
     shell::init(choices.read(cx).preference(), device, cx);
-    choices.update(cx, |choices, cx| choices.set_fonts(cx));
+    choices.update(cx, |choices, cx| choices.set_look(cx));
     paseo_screens::init(cx);
     settings::tell_screens(&choices, cx);
     #[cfg(target_os = "macos")]

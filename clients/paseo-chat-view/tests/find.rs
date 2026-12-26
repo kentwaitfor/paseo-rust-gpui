@@ -265,3 +265,32 @@ fn closing_keeps_the_text_for_the_next_time() {
     // What is written now replaces it.
     seeker.looks_for("q");
 }
+
+/// From a browser test of the original, `chat-find.spec.ts`.
+#[test]
+fn keys_move_the_chat_after_the_bar_closed() {
+    let mut seeker = Seeker::open(feed(turns(1..60)));
+    let run = seeker.looks_for("answer 12,");
+    seeker.found(run, &[(25, Role::Assistant)]);
+    let mut close = |act: &dyn Fn(&mut Driver)| {
+        act(&mut seeker.driver);
+        seeker.settle();
+        assert!(seeker.driver.find(&names::FIND).is_none());
+        let row = names::reply("row-25");
+        let before = seeker.place(&row).top();
+        seeker.driver.press("pageup");
+        seeker.settle();
+        let above = seeker.place(&row).top();
+        assert!(above > before + px(100.));
+        seeker.driver.press("pagedown");
+        seeker.settle();
+        let below = seeker.driver.find(&row).map(|row| row.top());
+        assert!(below.is_none_or(|below| below < above - px(100.)));
+        seeker.find();
+        seeker.driver.wait(Duration::from_millis(130));
+        let (run, _, _) = seeker.asked.take().pop().expect("it was asked again");
+        seeker.found(run, &[(25, Role::Assistant)]);
+    };
+    close(&|driver| driver.press("escape"));
+    close(&|driver| driver.click(&Names::close(&names::FIND)));
+}

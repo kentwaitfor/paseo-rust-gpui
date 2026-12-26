@@ -1,34 +1,31 @@
 /**
- * Measures the desktop app: start time, memory, and frames while an answer streams in.
+ * Measures the desktop app: start time, memory, frames while an answer streams in, and typing.
  *
  *   npm run app-speed -- --app <path to the Paseo program>
  *
  * The app gets a profile and a home of its own and a test daemon, so an installed Paseo isn't touched.
  * Unlike the screenshots, it draws with the graphics card. Leave its window in front and the machine idle.
  */
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { type Browser, chromium, type Page } from "playwright";
+import {
+  createAgent, gapsOf, QUIET_MS, type Sample, summaryOf, typeInPage, usage, WORD_EVERY_MS, WORDS,
+} from "./app-speed-parts.ts";
 import { captureFolder, originalDaemon } from "./daemon.ts";
 import { withoutProviders } from "./programs.ts";
 import { continueInSandbox } from "./sandbox.ts";
 import { seed } from "./screens/seed.ts";
+import { machine, save } from "./speed-parts.ts";
 import { World } from "./world.ts";
 
 const PORT = 47_630;
 const DEBUG_PORT = PORT + 100;
-const QUIET_MS = 5_000;
-const WORDS = 1_500;
-const WORD_EVERY_MS = 5;
-const LONG_REPLY = Array.from({ length: WORDS }, (_, at) => `word${at}${at % 60 === 59 ? "\n\n" : ""}`).join(" ");
-
-type Sample = Record<string, number>;
 
 interface App {
   process: ChildProcess;
@@ -141,51 +138,6 @@ async function prepareProfile(world: World): Promise<void> {
 const workspaceShown = (page: Page) =>
   page.locator('[data-testid^="sidebar-workspace-row"]').filter({ visible: true }).first().waitFor({ timeout: 20_000 });
 
-/** Memory as Activity Monitor shows it, which counts shared memory once, and processor time. */
-async function usage(root: number): Promise<{ memoryMb: number; cpuMs: number; processes: number }> {
-  const run = promisify(execFile);
-  const [{ stdout: ps }, { stdout: top }] = await Promise.all([
-    run("ps", ["-axo", "pid=,ppid=,time="]),
-    run("top", ["-l", "1", "-stats", "pid,mem"], { maxBuffer: 2 ** 24 }),
-  ]);
-  const rows = ps.trim().split("\n").map((line) => line.trim().split(/\s+/) as [string, string, string]);
-  const tree = new Set([String(root)]);
-  for (let size = 0; size !== tree.size; ) {
-    size = tree.size;
-    for (const [pid, parent] of rows) if (tree.has(parent)) tree.add(pid);
-  }
-  let memoryMb = 0;
-  let found = 0;
-  for (const [, pid = "", size, unit] of top.matchAll(/^(\d+)\*?\s+(\d+)([KMGB])/gm)) {
-    if (!tree.has(pid)) continue;
-    found += 1;
-    memoryMb += Number(size) * ({ B: 2 ** -20, K: 2 ** -10, M: 1, G: 2 ** 10 }[unit as "B" | "K" | "M" | "G"]);
-  }
-  if (found < 2) throw new Error("The app's memory could not be read");
-  const cpuMs = rows
-    .filter(([pid]) => tree.has(pid))
-    .reduce((sum, [, , time]) => sum + time.split(":").reduce((all, part) => all * 60 + Number(part), 0) * 1000, 0);
-  return { memoryMb, cpuMs, processes: found };
-}
-
-function percentile(all: number[], share: number): number {
-  const sorted = [...all].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? Number.NaN;
-}
-
-async function createAgent(client: DaemonClient, world: World, workspaceId: string): Promise<string> {
-  const { id } = await client.createAgent({
-    provider: "mock",
-    cwd: world.repo,
-    workspaceId,
-    title: "Speed agent",
-    modeId: "load-test",
-    model: "e2e-fast-stream",
-    providerOptions: { mockStreamingAssistantResponse: LONG_REPLY, mockStreamingAssistantIntervalMs: WORD_EVERY_MS },
-  });
-  return id;
-}
-
 /** Gaps between frames in the page while a long answer arrives. */
 async function streamFrames(app: App, client: DaemonClient, agentId: string): Promise<Sample> {
   const { page } = app;
@@ -209,12 +161,8 @@ async function streamFrames(app: App, client: DaemonClient, agentId: string): Pr
   const after = await usage(app.process.pid as number);
   await page.getByText(`word${WORDS - 1}`).filter({ visible: true }).first().waitFor();
   if (visible !== "visible") throw new Error("The window was hidden, so its frames mean nothing");
-  const gaps = frames.slice(1).map((time, at) => time - (frames[at] as number));
   return {
-    frames: gaps.length,
-    frameP50Ms: percentile(gaps, 0.5),
-    frameP95Ms: percentile(gaps, 0.95),
-    frameWorstMs: Math.max(...gaps),
+    ...gapsOf(frames),
     streamCpuMs: after.cpuMs - before.cpuMs,
     memoryAfterStreamMb: after.memoryMb,
   };
@@ -238,6 +186,7 @@ async function measure(world: World, client: DaemonClient, workspaceId: string):
       idleMemoryMb: idle.memoryMb,
       processes: idle.processes,
       ...(await streamFrames(app, client, agentId)),
+      ...(await typeInPage(app.page)),
     };
   } finally {
     await close(app);
@@ -245,7 +194,7 @@ async function measure(world: World, client: DaemonClient, workspaceId: string):
 }
 
 const repeats = Number(values.repeats);
-const loadBefore = os.loadavg()[0] ?? 0;
+const { loadBefore } = machine();
 const samples: Sample[] = [];
 const world = await World.create(originalDaemon(), "app-speed", { PATH: withoutProviders("/usr/bin:/bin") }, PORT);
 try {
@@ -260,19 +209,8 @@ try {
   await world.dispose();
 }
 
-const round = (value: number): number => Math.round(value * 100) / 100;
-const summary = Object.fromEntries(
-  Object.keys(samples[0] ?? {}).map((name) => {
-    const all = samples.map((sample) => sample[name] ?? Number.NaN);
-    return [name, { median: round(percentile(all, 0.5)), min: round(Math.min(...all)), max: round(Math.max(...all)) }];
-  }),
-);
+const summary = summaryOf(samples);
 console.table(summary);
-const machine = {
-  processor: os.cpus()[0]?.model,
-  memoryGb: os.totalmem() / 2 ** 30,
-  system: `${os.platform()} ${os.release()} ${os.arch()}`,
-  loadBefore: round(loadBefore),
-};
+const settings = { repeats, WORDS, WORD_EVERY_MS };
 const file = path.join(RESULTS, `${path.basename(captureFolder())}-app.json`);
-await writeFile(file, `${JSON.stringify({ machine, settings: { repeats, WORDS, WORD_EVERY_MS }, summary, samples }, null, 1)}\n`);
+await save(file, { machine: { ...machine(), loadBefore }, settings, summary, samples });

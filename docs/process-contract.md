@@ -8,11 +8,15 @@ running 0.22.4 daemon. The port matches all of it except the points under "Where
 
 ## Where the port differs
 
-- Data folder `~/.paseo-rust` and address `127.0.0.1:6869`, in place of `~/.paseo` and `127.0.0.1:6767`.
+- Data folder `~/.paseo-rs` and address `127.0.0.1:6869`, in place of `~/.paseo` and `127.0.0.1:6767`.
 - Its own start command. Paseo's app starts a fixed script inside its own package, so the existing desktop
   app cannot start the port. It can connect to a port daemon that is already running.
 - The messages between supervisor and worker are private to the daemon. The port may use another form, but
   must keep the behaviour described here.
+- `paseo-daemon import` copies projects and chats from Paseo's data folder, or from the one after `--from`. It only
+  reads there, asks before it copies, and adds only what the port does not have. Both daemons must be stopped.
+  A copied workspace uses the same code folder as before, so archiving it in one app can delete the folder for both.
+  Don't use one chat in both apps at the same time.
 - Windows rules are left out.
 
 ## Two processes

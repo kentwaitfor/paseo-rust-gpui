@@ -1,8 +1,18 @@
 //! The chat, used without a window.
 
+#[path = "view/commands.rs"]
+mod commands;
+#[path = "view/groups.rs"]
+mod groups;
+#[path = "view/paging.rs"]
+mod paging;
 mod sample;
 #[path = "view/senders.rs"]
 mod senders;
+#[path = "view/thoughts.rs"]
+mod thoughts;
+#[path = "view/turn_end.rs"]
+mod turn_end;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -61,6 +71,9 @@ impl Chat {
                 ChatEvent::LoadEnd => ends.set(ends.get() + 1),
                 ChatEvent::OpenFile(path) => wanted.borrow_mut().push(path.clone()),
                 ChatEvent::OpenAgent(sender) => wanted.borrow_mut().push(sender.id.clone()),
+                ChatEvent::WriteCommand(command) => {
+                    wanted.borrow_mut().push(format!("write {command}"));
+                }
                 ChatEvent::OpenPage(url) => wanted.borrow_mut().push(url.clone()),
                 ChatEvent::Enlarge(_) => wanted.borrow_mut().push("a picture".into()),
                 ChatEvent::Answer { .. }

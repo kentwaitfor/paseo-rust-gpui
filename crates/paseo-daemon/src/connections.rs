@@ -56,6 +56,7 @@ mod server_info;
 mod sessions;
 pub mod settings;
 mod setup_requests;
+mod skill_requests;
 mod subagent_requests;
 mod subscription_id;
 pub mod terminal_reports;
@@ -115,6 +116,7 @@ use crate::passwords::{Cut, Passwords};
 use crate::pushes::Pushes;
 use crate::schedules::Schedules;
 use crate::scripts::Scripts;
+use crate::skills::Skills;
 use crate::terminals::Terminals;
 use crate::updates::Updates;
 use crate::watches::Watches;
@@ -160,7 +162,7 @@ pub struct Daemon {
     /// The secrets of the agents that have an open conversation.
     pub agent_keys: Arc<AgentKeys>,
     /// What clients can see and change.
-    pub settings: Settings,
+    pub settings: Arc<Settings>,
     /// Makes the providers that the settings ask for.
     pub providers: MakeProviders,
     pub workspaces: Directory,
@@ -176,6 +178,7 @@ pub struct Daemon {
     pub lists: Lists,
     pub terminals: Terminals,
     pub agent_hooks: AgentHooks,
+    pub skills: Skills,
     pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,

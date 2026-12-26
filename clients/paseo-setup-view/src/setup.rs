@@ -9,7 +9,7 @@ use paseo_settings_view::{Choices, theme_tiles};
 use paseo_setup::{Host, Open, Setup, State, Step, Visit};
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::names::Named;
-use paseo_ui::sheet::{Done, Filling};
+use paseo_ui::sheet::{self, Done, Filling};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
 
@@ -251,9 +251,10 @@ impl Filling for FirstSetup {
         "Paseo".into()
     }
 
-    fn subtitle(&self) -> Option<SharedString> {
+    fn subtitle(&self, _: Sizing, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let at = self.shown?.index() + 1;
-        Some(format!("Step {at} of {}", Step::ALL.len()).into())
+        let text = format!("Step {at} of {}", Step::ALL.len());
+        Some(sheet::subtitle(text, window, cx))
     }
 
     fn body(

@@ -34,8 +34,8 @@ export class SideBySide {
     this.#undo = undo;
   }
 
-  /** Opens a workspace in both. Pictures go into the folder. */
-  static async open(world: World, workspace: string, folder: string, size: Size): Promise<SideBySide> {
+  /** Opens a workspace in both, or none. Pictures go into the folder. */
+  static async open(world: World, workspace: string | null, folder: string, size: Size): Promise<SideBySide> {
     await mkdir(folder, { recursive: true });
     const undo: (() => unknown)[] = [];
     try {
@@ -54,14 +54,16 @@ export class SideBySide {
 
       const data = path.join(world.root, "app-data");
       await mkdir(data);
-      const last = JSON.stringify({ serverId: "srv_parity", workspaceId: workspace });
-      await writeFile(path.join(data, "paseo:last-workspace-route-selection.json"), last);
+      if (workspace !== null) {
+        const last = JSON.stringify({ serverId: "srv_parity", workspaceId: workspace });
+        await writeFile(path.join(data, "paseo:last-workspace-route-selection.json"), last);
+      }
       const own = { PASEO_LOCAL_DAEMON: endpoint, PASEO_APP_DATA: data, GPUI_X11_SCALE_FACTOR: String(SCALE) };
       const env = { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: "", ...own };
       const app = spawn(APP, [], { stdio: "ignore", env });
       undo.push(() => app.kill());
 
-      await page.goto(`http://${endpoint}/h/srv_parity/workspace/${workspace}`);
+      await page.goto(`http://${endpoint}/${workspace === null ? "" : `h/srv_parity/workspace/${workspace}`}`);
       await page.getByTestId("sidebar-add-project").first().waitFor({ timeout: 20_000 });
       await delay(4_000);
       const window = run(display, "xdotool", "search", "--name", "Paseo").trim().split("\n").at(-1) as string;

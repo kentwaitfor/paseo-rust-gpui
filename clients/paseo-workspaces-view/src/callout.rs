@@ -16,7 +16,6 @@ use crate::sizes::Sizes;
 
 /// As the message box would have.
 const LEAST: Pixels = px(75.);
-const WIDEST: Pixels = px(820.);
 
 /// The agent that a subagent belongs to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,7 +52,7 @@ pub fn callout(own: Callout, open: Press, window: &Window, cx: &App) -> Div {
     let card = div()
         .named(names::PARENT)
         .w_full()
-        .max_w(WIDEST)
+        .max_w(cx.theme().content_width)
         .flex()
         .items_center()
         .gap_3()

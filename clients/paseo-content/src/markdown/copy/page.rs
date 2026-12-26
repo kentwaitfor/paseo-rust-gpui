@@ -3,8 +3,7 @@
 use std::ops::Range;
 
 use super::Spot;
-use crate::links::Address;
-use crate::markdown::prepare::PENDING_LINK;
+use crate::links::Written;
 use crate::markdown::{Admonition, Align, Kind, Node, Target, Task};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,7 +333,11 @@ enum Within {
 }
 
 fn can_open(url: &str) -> bool {
-    !url.is_empty() && url != PENDING_LINK && Address::of(url) != Address::Blocked
+    let written = Written {
+        url,
+        ..Written::default()
+    };
+    !written.is_inert()
 }
 
 /// The part of a leaf's text that is in a range.

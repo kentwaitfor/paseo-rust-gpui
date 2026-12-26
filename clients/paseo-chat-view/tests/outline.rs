@@ -15,7 +15,7 @@ use paseo_chat_view::{ChatEvent, ChatView, Feed, names};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
-use sample::{album, at, change, feed, prompt, turns};
+use sample::{album, at, change, feed, prompt, reply, turns};
 
 const DESKTOP: Size<Pixels> = size(px(1100.), px(700.));
 const FRAME: Duration = Duration::from_millis(16);
@@ -359,4 +359,29 @@ fn a_prompt_that_is_not_there_yet_is_loaded() {
     reader.show(change(&feed(turns(1..30)), |open| open.ended_jumps = 1));
     reader.settle();
     assert_eq!(reader.below_top(3), px(8.));
+}
+
+/// From a browser test of the original, `chat-outline.spec.ts`.
+#[test]
+fn the_newest_prompt_is_the_current_one_while_its_answer_grows() {
+    let mut reader = Reader::open(10);
+    let newest = names::outline_tick(20);
+    reader.driver.click(&newest);
+    reader.settle();
+    // There is not enough below it to have it at the top.
+    let chat = reader.place(&names::CHAT);
+    let place = reader.place(&names::prompt("row-20"));
+    assert!(place.top() > chat.top() + px(8.) && place.bottom() < chat.bottom());
+
+    let mut rows = turns(1..10);
+    rows.push(prompt(20, 10, "Question 10"));
+    for paragraphs in [1, 20, 200] {
+        let mut grown = rows.clone();
+        grown.push(reply(21, 10, &"One more paragraph.\n\n".repeat(paragraphs)));
+        reader.show(feed(grown));
+        reader.settle();
+    }
+    assert!(!reader.is_there(&names::prompt("row-20")), "it is above");
+    let heard = reader.driver.heard(&newest).expect("a tick");
+    assert!(heard.is_selected);
 }

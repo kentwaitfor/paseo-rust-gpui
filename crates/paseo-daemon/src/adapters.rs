@@ -44,6 +44,7 @@ pub mod service_ports;
 mod shapes;
 pub mod shell;
 mod shrink;
+pub mod skills;
 pub mod ssh;
 pub mod storage;
 pub mod suggest;

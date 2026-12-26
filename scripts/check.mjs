@@ -140,6 +140,8 @@ export const CHECKS_IN_ORDER = [
           ]
         : []),
       ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
+      // Only `npm run port-speed` in `parity` needs it.
+      ["cargo", "clippy", "--locked", "-p", "paseo-ui", "--features", "measure", "--", "-D", "warnings"],
       // GitHub's machines start without the browser's target. On your own you decide.
       ...(process.env.GITHUB_ACTIONS ? [["rustup", "target", "add", WEB]] : []),
       ...(web || process.env.GITHUB_ACTIONS
