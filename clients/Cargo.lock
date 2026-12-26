@@ -4366,6 +4366,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-new-tab-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "paseo-shortcuts",
+ "paseo-ui",
+ "paseo-workspaces",
+]
+
+[[package]]
 name = "paseo-profiles-view"
 version = "0.22.4-alpha.1"
 dependencies = [
