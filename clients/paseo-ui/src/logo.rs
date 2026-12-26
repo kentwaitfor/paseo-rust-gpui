@@ -1,4 +1,4 @@
-//! Paseo's logo beside a text.
+//! The app's logo beside a text.
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};

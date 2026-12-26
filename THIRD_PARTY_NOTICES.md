@@ -138,7 +138,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
-| `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, and the icon of a job that somebody has to start, which Paseo made after the one of GitLab (see [GitLab SVGs](#gitlab-svgs)). Copied from its app without changes to the shapes |
+| `clients/paseo-ui/assets/manual-status.svg`, `clients/paseo-ui/assets/no-project.svg` | Two icons of Paseo's app. It made the first one after the one of GitLab (see [GitLab SVGs](#gitlab-svgs)). Copied without changes to the shapes |
+| `clients/paseo-ui/assets/lockup.svg` | The name of the app in the shapes of Inter Medium. See [Inter](#inter) |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input, with their texts |

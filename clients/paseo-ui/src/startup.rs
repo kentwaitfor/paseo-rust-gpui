@@ -10,20 +10,11 @@ use crate::grab::moves_window;
 use crate::names::{Named, STARTUP_SPLASH};
 use crate::theme::Theme;
 
-/// The logo as Paseo draws it everywhere else.
-pub(crate) const MARK: &[u8] = include_bytes!("../assets/paseo.svg");
-
-/// Paseo's web page and desktop app start with an older drawing of the logo than its phone app.
-const LOGO: &[u8] = if cfg!(target_os = "ios") {
-    MARK
-} else {
-    include_bytes!("../assets/startup.svg")
-};
+/// The three lines of the app's own icon in one color. It is where Paseo has its logo.
+pub(crate) const MARK: &[u8] = include_bytes!("../assets/mark.svg");
 
 const PHONE_APP: bool = cfg!(target_os = "ios");
 const SIZE: f32 = if PHONE_APP { 182. } else { 96. };
-/// On a phone it takes over from the launch screen, whose logo is centered by eye.
-const NUDGE: f32 = if PHONE_APP { -4. } else { 0. };
 
 const ROUND: Duration = Duration::from_millis(1800);
 /// The width of the light, and how far it starts and ends beside the logo.
@@ -68,7 +59,7 @@ fn strip(x: f32, part: f32, color: Color) -> Div {
     let shade = shade(PHONE_APP, x + STRIP / 2., SIZE, part);
     let logo = |color| {
         svg()
-            .data(LOGO)
+            .data(MARK)
             .absolute()
             .left(px(-x))
             .size(px(SIZE))
@@ -89,22 +80,18 @@ fn strip(x: f32, part: f32, color: Color) -> Div {
 /// The logo, and a light that runs over it.
 pub(crate) fn splash(theme: &Theme) -> impl IntoElement {
     let color = theme.colors.foreground;
-    let logo = div()
-        .relative()
-        .left(px(NUDGE))
-        .size(px(SIZE))
-        .with_animation(
-            "light",
-            Animation::new(ROUND).repeat(),
-            move |logo, part| {
-                let strips = std::iter::successors(Some(0.), |x| Some(x + STRIP));
-                logo.children(
-                    strips
-                        .take_while(|x| *x < SIZE)
-                        .map(|x| strip(x, part, color)),
-                )
-            },
-        );
+    let logo = div().relative().size(px(SIZE)).with_animation(
+        "light",
+        Animation::new(ROUND).repeat(),
+        move |logo, part| {
+            let strips = std::iter::successors(Some(0.), |x| Some(x + STRIP));
+            logo.children(
+                strips
+                    .take_while(|x| *x < SIZE)
+                    .map(|x| strip(x, part, color)),
+            )
+        },
+    );
     moves_window(div())
         .named(STARTUP_SPLASH)
         .role(Role::Image)
