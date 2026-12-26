@@ -4525,6 +4525,7 @@ dependencies = [
  "paseo-help-view",
  "paseo-hosts",
  "paseo-hosts-view",
+ "paseo-mermaid",
  "paseo-network",
  "paseo-profiles-view",
  "paseo-protocol",
@@ -4541,6 +4542,7 @@ dependencies = [
  "tokio",
  "uuid",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
 ]
 

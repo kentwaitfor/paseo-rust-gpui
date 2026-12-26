@@ -40,6 +40,11 @@ mkdirSync(bundle, { recursive: true });
 if (web) {
   const program = path.join(built, "paseo-app.wasm");
   run("wasm-bindgen", ["--target", "web", "--no-typescript", "--out-name", "paseo", "--out-dir", bundle, program]);
+  // Diagrams are a program of their own, so that the app starts without them.
+  const small = values.release ? ["--profile", "small"] : [];
+  run("cargo", ["build", "--locked", "-p", "paseo-mermaid-web", "--target", target, "--target-dir", targets, ...small]);
+  const diagrams = path.join(targets, target, values.release ? "small" : "debug", "paseo_mermaid_web.wasm");
+  run("wasm-bindgen", ["--target", "web", "--no-typescript", "--out-name", "mermaid", "--out-dir", bundle, diagrams]);
   copyFileSync(path.join(here, "web/index.html"), path.join(bundle, "index.html"));
 } else {
   copyFileSync(path.join(built, "paseo-app"), path.join(bundle, "paseo-app"));

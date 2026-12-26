@@ -5,6 +5,7 @@ mod archive;
 mod background_work;
 mod changing;
 mod daemon;
+mod diagrams;
 mod download;
 mod help;
 mod host_config;
@@ -69,6 +70,7 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     shell::init(choices.read(cx).preference(), device, cx);
     choices.update(cx, |choices, cx| choices.set_look(cx));
     paseo_screens::init(cx);
+    diagrams::init(cx);
     settings::tell_screens(&choices, cx);
     let options = window_options(cx);
     cx.open_window(options, move |window, cx| {
@@ -113,6 +115,7 @@ fn application() -> gpui::Application {
             CanvasFontFallback::EmojiAndCjk,
         ),
     ))
+    .with_assets(paseo_ui::font::PageFonts)
 }
 
 #[cfg(not(target_family = "wasm"))]

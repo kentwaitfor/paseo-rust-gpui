@@ -92,19 +92,17 @@ impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let text = div().w(px(WIDTH)).child(self.text.clone());
         let text = div()
-            .named_scroll()
-            .child(selectable(&self.selection, text, cx));
+            .id("page")
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex_none()
+                    .child(selectable(&self.selection, text, cx)),
+            );
         div().size_full().child(text).child(self.lightbox.clone())
-    }
-}
-
-trait NamedScroll {
-    fn named_scroll(self) -> gpui::Stateful<gpui::Div>;
-}
-
-impl NamedScroll for gpui::Div {
-    fn named_scroll(self) -> gpui::Stateful<gpui::Div> {
-        self.id("page").size_full().overflow_y_scroll()
     }
 }
 

@@ -22,7 +22,7 @@ struct Answers {
 /// The diagram as SVG, or why there is none.
 ///
 /// Only the app has the fonts. `width` gets a text, and the family, size and weight of its font.
-/// `reach` gets only the font, and gives how far its letters go above and below their line.
+/// `reach` gets only the family and the size, and gives how far its letters go above and below their line.
 #[wasm_bindgen]
 pub fn draw(
     source: &str,
@@ -63,7 +63,7 @@ impl Letters for AppLetters {
     }
 
     fn reach(&self, font: Font) -> Reach {
-        let asked = Array::of3(&font.family.into(), &font.size.into(), &font.weight.into());
+        let asked = Array::of2(&font.family.into(), &font.size.into());
         let reach = ANSWERS.with_borrow(|to| to.reach.apply(&JsValue::NULL, &asked));
         let reach = reach.map(|reach| Float64Array::new(&reach).to_vec());
         match reach.as_deref() {
