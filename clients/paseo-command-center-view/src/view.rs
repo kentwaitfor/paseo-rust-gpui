@@ -359,7 +359,11 @@ impl<T: Looks> CenterView<T> {
             }
             Did::Closes => self.close(window, cx),
             Did::Takes(row) => {
-                if !matches!(row, Row::Entry(_) | Row::File(_)) {
+                let gives_back = matches!(
+                    row,
+                    Row::Entry(_) | Row::File(_) | Row::Archived(Archived::Workspace(_))
+                );
+                if !gives_back {
                     // The keyboard is for what opens now.
                     self.focus_before = None;
                 }

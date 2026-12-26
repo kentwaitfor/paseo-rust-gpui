@@ -497,6 +497,7 @@ impl Screens {
                 ExplorerEvent::Moved => screens.show_soon(cx),
                 ExplorerEvent::Open(from, wanted) => screens.open_wanted(&own, *from, wanted, cx),
                 ExplorerEvent::Archive => screens.archive_soon(own.clone(), cx),
+                ExplorerEvent::Repository => screens.show_center_soon(cx),
             })
             .detach();
             self.explorers.insert(key.clone(), pane);

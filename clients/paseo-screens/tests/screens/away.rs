@@ -103,10 +103,10 @@ fn an_archived_workspace_that_is_chosen_opens_and_comes_back_with_enter() {
         Some("Unarchive")
     );
 
+    // The sidebar has the focus still.
     app.driver.press("enter");
     let label = app.label_there(&own::UNARCHIVE_WORKSPACE);
     assert_eq!(label.as_deref(), Some("Unarchiving..."));
-    app.driver.press("enter");
     app.settle();
     assert_eq!(app.told_of("restore"), ["restore old"]);
 
@@ -117,13 +117,20 @@ fn an_archived_workspace_that_is_chosen_opens_and_comes_back_with_enter() {
 }
 
 #[test]
+fn enter_is_for_what_has_the_focus_after_tab() {
+    let mut app = App::open_old(restorable(None));
+    app.driver.press("shift-enter");
+    app.driver.press("tab");
+    app.driver.press("enter");
+    app.driver.wait(std::time::Duration::from_secs(1));
+    assert!(app.told_of("restore").is_empty());
+}
+
+#[test]
 fn one_that_can_not_come_back_says_why() {
     let mut app = App::open_old(Verdict::Impossible("Its folder is gone".into()));
     assert!(app.is_there(&own::AWAY_REASON));
     assert!(!app.is_there(&own::UNARCHIVE_WORKSPACE));
-    app.driver.press("enter");
-    app.settle();
-    assert!(app.told_of("restore").is_empty());
     app.driver.click(&own::AWAY_BACK);
     app.settle();
     assert!(!app.is_there(&own::AWAY));

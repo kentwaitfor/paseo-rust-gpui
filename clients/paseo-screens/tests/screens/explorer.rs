@@ -244,7 +244,7 @@ impl App {
     }
 }
 
-fn in_git() -> FromCheckout {
+pub fn in_git() -> FromCheckout {
     let said: CheckoutStatusResponsePayload = from(json!({
         "cwd": "/repo", "requestId": "r", "error": null, "isGit": true, "hasRemote": false,
         "isPaseoOwnedWorktree": false, "repoRoot": "/repo", "currentBranch": "feature",
@@ -295,7 +295,7 @@ fn commits() -> FromCheckout {
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// Workspace "one" with its explorer.
-fn beside(size: Size<Pixels>) -> App {
+pub fn beside(size: Size<Pixels>) -> App {
     let mut app = App::open(size);
     app.tell_files(agents(), true);
     if size == PHONE {
@@ -308,7 +308,7 @@ fn beside(size: Size<Pixels>) -> App {
 }
 
 /// The button tells what a press on it would do.
-fn is_beside(app: &mut App) -> bool {
+pub fn is_beside(app: &mut App) -> bool {
     app.label(&shell::EXPLORER_TOGGLE).as_deref() == Some("Close Explorer sidebar")
 }
 

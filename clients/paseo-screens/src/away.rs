@@ -4,14 +4,12 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{
-    AnyElement, App, Context, Div, Empty, FocusHandle, KeyDownEvent, Stateful, Task, Window, div,
-    px,
-};
+use gpui::{AnyElement, App, Context, Div, Empty, KeyContext, Stateful, Task, Window, div, px};
 use jiff::Timestamp;
 use paseo_archive::{Gone, Page, Question, Restorable, Return, Verdict};
 use paseo_client::chats::Status;
 use paseo_client::directory::Progress;
+use paseo_shortcuts::{Action, Press as KeyPress};
 use paseo_ui::ago::ago;
 use paseo_ui::control::Press;
 use paseo_ui::font::line_height;
@@ -19,6 +17,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
 use paseo_ui::overlay;
+use paseo_ui::shortcuts::{Answers, MESSAGE_INPUT, TERMINAL, TEXT_FIELD, unless_held};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{Subject, WorkspaceKey};
@@ -46,9 +45,8 @@ pub(crate) struct Away {
     gone: Gone,
     /// The user brought it back from here.
     is_returning: bool,
-    /// It has the keyboard, so Enter works before anything is pressed.
-    focus: FocusHandle,
-    had_focus: bool,
+    /// The user went on with Tab, so Enter is for what has the focus.
+    has_tabbed: bool,
     was_connected: bool,
     questions: Vec<Task<()>>,
     /// Runs while the workspace is there and its contents are not.
@@ -99,8 +97,7 @@ impl Screens {
             key,
             gone: Gone::new(has_agent),
             is_returning: false,
-            focus: cx.focus_handle(),
-            had_focus: false,
+            has_tabbed: false,
             was_connected: self.told.is_connected,
             questions: vec![],
             limit: None,
@@ -139,7 +136,6 @@ impl Screens {
         }
         self.ask_about_away(window, cx);
         self.follow_time(window, cx);
-        self.focus_away(window, cx);
     }
 
     /// The workspace comes with everything at once, and not piece by piece.
@@ -247,16 +243,58 @@ impl Screens {
         });
     }
 
-    /// Whatever opened it often has the focus still, but Enter is not for that.
-    fn focus_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_free = self.is_in_front(cx) && !overlay::is_open(cx);
-        let help = self.told.archive.help();
-        let Some(away) = &mut self.away else { return };
-        let is_archived = matches!(away.gone.page(help), Page::Archived(..));
-        if is_archived && is_free && !away.had_focus {
-            away.had_focus = true;
-            away.focus.focus(window, cx);
+    /// Enter brings the workspace back. Whatever opened the page often has the focus still, but Enter
+    /// is not for that.
+    pub(crate) fn hear_enter(
+        &mut self,
+        press: &KeyPress,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let is_other =
+            !matches!(press.key.as_str(), "Enter" | "Tab") || press.ctrl || press.alt || press.meta;
+        if cfg!(target_os = "ios") || is_other || !self.waits_for_enter(window, cx) {
+            return false;
         }
+        let Some(away) = &mut self.away else {
+            return false;
+        };
+        if press.key == "Tab" {
+            away.has_tabbed = true;
+            return false;
+        }
+        let writes = |context: &KeyContext| {
+            [TEXT_FIELD, MESSAGE_INPUT, TERMINAL]
+                .iter()
+                .any(|own| context.contains(own))
+        };
+        let is_for_other = away.has_tabbed && window.focused(cx).is_some();
+        if press.shift || is_for_other || window.context_stack().iter().any(writes) {
+            return false;
+        }
+        let screens = cx.weak_entity();
+        unless_held(window, cx, move |window, cx| {
+            // The app may be closing.
+            let _ = screens.update(cx, |screens, cx| screens.bring_workspace_back(window, cx));
+        });
+        true
+    }
+
+    /// Not while anything is above it.
+    fn waits_for_enter(&self, window: &Window, cx: &App) -> bool {
+        let help = self.told.archive.help();
+        let page = self.away.as_ref().map(|away| away.gone.page(help));
+        let is_free = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).can_run(Action::ToggleSidebar, window, cx));
+        matches!(
+            page,
+            Some(Page::Archived(_, Return::Possible | Return::Failed(_)))
+        ) && self.lacks_workspace()
+            && is_free
+            && !overlay::is_open(cx)
+            && !self.finding.view.read(cx).is_open()
     }
 
     fn bring_workspace_back(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -457,16 +495,6 @@ impl Screens {
             .child(texts)
             .child(button.draw(sizing(window), window, cx).on_click(press))
             .named(names::AWAY)
-            .track_focus(&away.focus)
-            .when(cfg!(not(target_os = "ios")), |page| {
-                page.on_key_down(cx.listener(|screens, event: &KeyDownEvent, window, cx| {
-                    let press = &event.keystroke;
-                    if press.key == "enter" && !press.modifiers.modified() && !event.is_held {
-                        cx.stop_propagation();
-                        screens.bring_workspace_back(window, cx);
-                    }
-                }))
-            })
             .into_any_element()
     }
 }
