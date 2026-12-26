@@ -67,7 +67,7 @@ use super::retiring::Retiring;
 use super::server_info::status;
 use super::setup_requests::NeedsNewer;
 use super::{Daemon, describe_agent as describe, queue_requests, setup_requests};
-use crate::agents::{AgentError, SwitchError, When, failure};
+use crate::agents::{AgentError, Snapshot, SwitchError, When, failure};
 use crate::providers::Extent;
 use crate::terminal_worker::Newer;
 use crate::workspaces::Entry;
@@ -111,7 +111,7 @@ pub async fn list_for_agent(
 }
 
 /// All agents whose workspace is there, also the archived ones.
-async fn placed(daemon: &Daemon) -> Vec<Agent> {
+async fn placed(daemon: &Daemon) -> Vec<Snapshot> {
     let places = daemon.workspaces.all().await;
     let mut agents = daemon.agents.all(true).await;
     agents.retain(|agent| {
@@ -178,7 +178,7 @@ async fn is_found(daemon: &Daemon, search: &Search, one_workspace: bool, agent: 
 
 async fn find(
     daemon: &Daemon,
-    mut agents: Vec<Agent>,
+    mut agents: Vec<Snapshot>,
     request: FetchAgentsRequestMessage,
     search: Option<Search>,
     subscription: Option<String>,
@@ -341,7 +341,7 @@ pub fn reach(request: &FetchAgentsRequestMessage, form: Form) -> Reach {
 }
 
 /// The agents whose workspace is not archived.
-pub async fn active(daemon: &Daemon, mut agents: Vec<Agent>) -> Vec<Agent> {
+pub async fn active(daemon: &Daemon, mut agents: Vec<Snapshot>) -> Vec<Snapshot> {
     let active = daemon.workspaces.active().await;
     agents.retain(|agent| {
         let workspace = agent.workspace_id.as_ref();
@@ -1464,7 +1464,7 @@ pub async fn seen(
     let payload = ClearAgentAttentionResponseMessagePayload {
         request_id: request.request_id?,
         agent_id,
-        agents: agents.iter().map(describe::agent).collect(),
+        agents: agents.iter().map(|agent| describe::agent(agent)).collect(),
     };
     Some(SessionOutboundMessage::ClearAgentAttentionResponse(
         Box::new(ClearAgentAttentionResponseMessage {

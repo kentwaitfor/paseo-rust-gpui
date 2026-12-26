@@ -2,12 +2,13 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use paseo_core::agents::Going;
 use paseo_core::agents::letters::Sender;
-use paseo_core::agents::{Agent, Going};
 use paseo_protocol::CreationSnapshot;
 use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
+use crate::agents::Snapshot;
 use crate::catalogs::Offer;
 use crate::program_updates::UpdateNews;
 use crate::setups::SetupNews;
@@ -23,7 +24,7 @@ pub use terminals::TerminalNotice;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Update {
-    Agent(Box<Agent>),
+    Agent(Snapshot),
     /// The agent with this id was deleted.
     Removed {
         agent: String,

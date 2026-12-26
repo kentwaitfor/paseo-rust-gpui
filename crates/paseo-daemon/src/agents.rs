@@ -12,6 +12,7 @@ mod keeping;
 mod live;
 mod post;
 mod restart;
+mod snapshot;
 mod subagents;
 
 use std::collections::HashMap;
@@ -47,6 +48,7 @@ use crate::updates::{Departure, Update, Updates};
 pub use asking::Question;
 pub use idling::stop_idle;
 pub use import::Resumption;
+pub use snapshot::Snapshot;
 pub use subagents::SubagentReading;
 
 /// How long whoever sent a message waits until the turn begins. Codex alone may take 90 seconds.
@@ -525,10 +527,10 @@ impl Agents {
         Ok(self.storage.conversations.set_moving(&agent.id, None)?)
     }
 
-    fn watch(&self, agent: Agent, history: Option<Conversation>) -> Arc<Live> {
+    fn watch(&self, agent: impl Into<Snapshot>, history: Option<Conversation>) -> Arc<Live> {
         let catalogs = Arc::clone(&self.catalogs);
         let (storage, updates) = (Arc::clone(&self.storage), Arc::clone(&self.updates));
-        Arc::new(Live::new(agent, history, catalogs, storage, updates))
+        Arc::new(Live::new(agent.into(), history, catalogs, storage, updates))
     }
 
     /// What a provider offers for new agents in a folder. An error if there can be none.
@@ -548,7 +550,7 @@ impl Agents {
     pub async fn create(&self, plan: Plan) -> Result<Agent, AgentError> {
         let live = self.open(plan, None).await?;
         let agent = live.state.lock().await.agent.clone();
-        Ok(agent)
+        Ok(agent.into())
     }
 
     /// Tells clients about an agent as it is now.
@@ -556,7 +558,7 @@ impl Agents {
         let live = self.find(id).await?;
         let state = live.state.lock().await;
         state.publish_agent();
-        Ok(state.agent.clone())
+        Ok(state.agent.clone().into())
     }
 
     /// `past` is an earlier conversation to go on with, and what was said in it.
@@ -621,7 +623,7 @@ impl Agents {
         }
         let (storage, first) = (Arc::clone(&self.storage), agent.clone());
         in_background(move || storage.records.save(&first)).await?;
-        self.updates.publish(Update::Agent(Box::new(agent.clone())));
+        self.updates.publish(Update::Agent(agent.clone().into()));
         agent.ready(&now());
         let live = self.watch(agent, Some(history));
         live.connect(handle, events);
@@ -917,18 +919,18 @@ impl Agents {
         };
         let mut state = live.state.lock().await;
         Ok(Finish {
-            agent: state.agent.clone(),
+            agent: state.agent.clone().into(),
             last_message: state.history()?.last_message()?,
             timed_out,
         })
     }
 
     pub async fn get(&self, id: &str) -> Result<Agent, AgentError> {
-        Ok(self.find(id).await?.state.lock().await.agent.clone())
+        Ok(self.find(id).await?.state.lock().await.agent.clone().into())
     }
 
     /// Every agent that is not internal, the last changed first.
-    pub async fn all(&self, archived: bool) -> Vec<Agent> {
+    pub async fn all(&self, archived: bool) -> Vec<Snapshot> {
         let mut agents = self.also_internal().await;
         agents.retain(|agent| {
             agent.visibility != Visibility::Internal && (archived || agent.archived_at.is_none())
@@ -938,7 +940,7 @@ impl Agents {
     }
 
     /// Every agent, in no order.
-    pub async fn also_internal(&self) -> Vec<Agent> {
+    pub async fn also_internal(&self) -> Vec<Snapshot> {
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         let mut agents = Vec::with_capacity(live.len());
         for live in live {
@@ -948,7 +950,7 @@ impl Agents {
     }
 
     /// The user has seen what these agents did. Fails without a change if there is no such agent.
-    pub async fn seen(&self, ids: &[String]) -> Result<Vec<Agent>, AgentError> {
+    pub async fn seen(&self, ids: &[String]) -> Result<Vec<Snapshot>, AgentError> {
         let mut found = vec![];
         for id in ids {
             found.push(self.find(id).await?);
@@ -1013,7 +1015,7 @@ impl Agents {
     ) -> Result<Reading, AgentError> {
         let live = self.find(id).await?;
         let mut state = live.state.lock().await;
-        let agent = state.agent.clone();
+        let agent = state.agent.clone().into();
         let history = state.history()?;
         let page = Page::read_out(history, part, epoch, limit, whole_turns, rewinds, take)?;
         Ok(Reading { agent, page })
@@ -2501,6 +2503,21 @@ mod tests {
 
         agents.unarchive("k").await.unwrap();
         assert_eq!(agents.restart().await.all(false).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_conversation_of_an_archived_agent_is_only_in_memory_until_everything_is_saved() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "hi", None, When::Instead).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        let before = texts(&agents, "k").await;
+        let live = agents.find("k").await.unwrap();
+        assert!(live.state.lock().await.is_read());
+
+        agents.archive("k").await.unwrap();
+        assert!(!live.state.lock().await.is_read());
+        assert_eq!(texts(&agents, "k").await, before);
     }
 
     #[tokio::test]

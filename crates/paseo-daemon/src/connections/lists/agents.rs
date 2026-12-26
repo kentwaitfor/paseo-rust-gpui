@@ -108,7 +108,7 @@ async fn agents(
         if seen(&entry) {
             held.insert(agent.id.clone());
         }
-        entries.push((agent.id, entry));
+        entries.push((agent.id.clone(), entry));
     }
     tracked.set_all(entries);
     let update = tracked.read(lists.after(sync, reach));

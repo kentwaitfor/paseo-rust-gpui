@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::{Daemon, agent_requests, describe_agent};
 use crate::agent_tools::{Failure, Outcome, Rules, Toolbox};
-use crate::agents::{AgentError, When, ambiguous};
+use crate::agents::{AgentError, Snapshot, When, ambiguous};
 use crate::followers::Follow;
 
 /// The tools that work so far.
@@ -592,7 +592,7 @@ impl Tools {
             seen && !agent.requests().is_empty()
         });
         asking.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
-        let requests = |agent: &Agent| {
+        let requests = |agent: &Snapshot| {
             let agent = describe_agent::agent(agent);
             let (id, status) = (agent.id, agent.status);
             let requests = agent.pending_permissions.into_iter();
