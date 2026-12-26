@@ -41,10 +41,10 @@ earlier is taken off that list. The other tests of those files still decide the 
 OpenCode 1 is left out for now, by the maintainer's decision of 25 December 2026. The port runs OpenCode 2 only, so tests
 that Paseo runs with both versions count with OpenCode 2.
 
-| From | To Phase 3 | To Phase 7 |
-| --- | --- | --- |
-| Phase 1 | 1 | 28 |
-| Phase 2 | | 23 |
+| From | To Phase 7 |
+| --- | --- |
+| Phase 1 | 28 |
+| Phase 2 | 23 |
 
 Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
 serves Paseo's web app every day.
