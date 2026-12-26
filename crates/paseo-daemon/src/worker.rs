@@ -217,6 +217,12 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     tokio::spawn(connections::merge_archives::keep(Arc::clone(&daemon)));
     tokio::spawn(connections::agent_commands::follow(Arc::clone(&daemon)));
     tokio::spawn(connections::follow_projects(Arc::clone(&daemon)));
+    let kept = Arc::clone(&daemon);
+    tokio::spawn(async move {
+        if let Err(error) = kept.skills.repair_installed(&kept.settings).await {
+            tracing::error!(%error, "Failed to maintain orchestration skills at startup");
+        }
+    });
     let followed = Arc::clone(&daemon);
     tokio::spawn(async move {
         let archived = |id: &str| followed.scripts.put_away(id);
