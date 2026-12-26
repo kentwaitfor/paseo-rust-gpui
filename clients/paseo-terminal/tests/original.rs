@@ -4,7 +4,7 @@
 use paseo_terminal::keyboard::{
     FunctionKey, Key, Modifiers, Press, Reaction, System, as_xterm, encode,
 };
-use paseo_terminal::modes::{InputModes, ModeTracker};
+use paseo_terminal::modes::{InputModes, KittyFlags, ModeTracker};
 use paseo_terminal::mouse::{Action, Button, Encoding, Event, Place, Reporter, Tracking};
 use serde_json::Value;
 
@@ -81,7 +81,14 @@ fn finds_modes(outputs: &Value) -> bool {
     let mut tracker = ModeTracker::default();
     outputs.as_array().unwrap().iter().all(|output| {
         tracker.feed(text(&output["output"]).as_bytes());
-        tracker.modes() == modes(&output["modes"])
+        let modes = &output["modes"];
+        // They can be more than a number of JSON holds.
+        let flags = tracker.modes().kitty_flags;
+        let expected = InputModes {
+            kitty_flags: flags,
+            ..others(modes)
+        };
+        flags.to_string() == text(&modes["kittyKeyboardFlags"]) && tracker.modes() == expected
     })
 }
 
@@ -159,12 +166,17 @@ fn modifiers(held: &Value) -> Modifiers {
 }
 
 fn modes(modes: &Value) -> InputModes {
+    let flags = modes["kittyKeyboardFlags"].as_u64().unwrap();
     InputModes {
-        kitty_flags: modes["kittyKeyboardFlags"]
-            .as_u64()
-            .unwrap()
-            .try_into()
-            .unwrap(),
+        kitty_flags: u32::try_from(flags).unwrap().into(),
+        ..others(modes)
+    }
+}
+
+/// Without the flags.
+fn others(modes: &Value) -> InputModes {
+    InputModes {
+        kitty_flags: KittyFlags::default(),
         win32: flag(&modes["win32InputMode"]),
         application_cursor: flag(&modes["applicationCursorKeys"]),
         bracketed_paste: flag(&modes["bracketedPaste"]),

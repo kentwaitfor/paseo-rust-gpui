@@ -138,7 +138,7 @@ pub fn encode(key: Key, modifiers: Modifiers, modes: InputModes) -> String {
             let state = 16 * u8::from(shift) + 8 * u8::from(control) + 2 * u8::from(alt);
             format!("\x1b[13;28;13;1;{state};1_")
         }
-        Key::Enter if any && modes.kitty_flags > 0 => format!("\x1b[13;{number}u"),
+        Key::Enter if any && modes.kitty_flags.any() => format!("\x1b[13;{number}u"),
         Key::Enter => "\r".into(),
         Key::Tab if number == 2 => "\x1b[Z".into(),
         Key::Tab => escaped("\t"),
@@ -195,7 +195,7 @@ mod tests {
         let send = |modes| encode(Key::Enter, control, modes);
         let plain = InputModes::default();
         assert_eq!(send(plain), "\r");
-        let kitty_flags = 1;
+        let kitty_flags = 1.into();
         assert_eq!(
             send(InputModes {
                 kitty_flags,

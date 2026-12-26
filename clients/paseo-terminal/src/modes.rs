@@ -1,6 +1,6 @@
 //! What the program in the terminal asked for about its input.
 
-pub use paseo_screen::InputModes;
+pub use paseo_screen::{InputModes, KittyFlags};
 
 const ESC: u8 = 0x1b;
 
@@ -11,7 +11,7 @@ const ESC: u8 = 0x1b;
 #[derive(Debug, Clone, Default)]
 pub struct ModeTracker {
     modes: InputModes,
-    earlier_flags: Vec<u32>,
+    earlier_flags: Vec<KittyFlags>,
     wants_mouse: bool,
     /// The start of a sequence whose end has not come yet.
     begun: Vec<u8>,
@@ -65,18 +65,18 @@ impl ModeTracker {
         match (sequence.prefix, sequence.last) {
             (Some(b'>'), b'u') => {
                 self.earlier_flags.push(modes.kitty_flags);
-                modes.kitty_flags = number(0).unwrap_or(1);
+                modes.kitty_flags = sequence.flags.unwrap_or(1.into());
             }
             (Some(b'='), b'u') => {
                 modes.kitty_flags = match number(1) {
-                    Some(0) => 0,
-                    _ => number(0).unwrap_or(0),
+                    Some(0) => KittyFlags::default(),
+                    _ => sequence.flags.unwrap_or_default(),
                 };
             }
             (Some(b'<'), b'u') => {
                 for _ in 0..number(0).unwrap_or(1).max(1) {
                     let earlier = self.earlier_flags.pop();
-                    modes.kitty_flags = earlier.unwrap_or(0);
+                    modes.kitty_flags = earlier.unwrap_or_default();
                     if earlier.is_none() {
                         break;
                     }
@@ -101,6 +101,8 @@ impl ModeTracker {
 struct Sequence {
     prefix: Option<u8>,
     numbers: Vec<Option<u32>>,
+    /// The first of the numbers, if they are flags.
+    flags: Option<KittyFlags>,
     last: u8,
 }
 
@@ -130,16 +132,18 @@ impl Sequence {
             return Found::Other;
         }
         let numbers = output[start..end].split(|&byte| byte == b';');
+        let flags = numbers.clone().next().and_then(KittyFlags::read);
         let sequence = Self {
             prefix,
             numbers: numbers.map(number).collect(),
+            flags,
             last,
         };
         Found::Whole(sequence, end + 1)
     }
 }
 
-/// `None` if there is none. No flag or mode is beyond the largest.
+/// `None` if there is none. No mode is beyond the largest.
 fn number(digits: &[u8]) -> Option<u32> {
     if digits.is_empty() {
         return None;
@@ -171,10 +175,11 @@ mod tests {
         let mut tracker = ModeTracker::default();
         let mut flags = |output: &str| {
             tracker.feed(output.as_bytes());
-            tracker.modes().kitty_flags
+            tracker.modes().kitty_flags.to_string()
         };
-        assert_eq!(flags("\x1b[>1u\x1b[>7u"), 7);
-        assert_eq!(flags("\x1b[<u"), 1);
-        assert_eq!(flags("\x1b[>3u\x1b[<4294967295u"), 0);
+        assert_eq!(flags("\x1b[>1u\x1b[>7u"), "7");
+        assert_eq!(flags("\x1b[<u"), "1");
+        assert_eq!(flags("\x1b[>3u\x1b[<4294967295u"), "0");
+        assert_eq!(flags("\x1b[>9001200425u"), "9001200425");
     }
 }
