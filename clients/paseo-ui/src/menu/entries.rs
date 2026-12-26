@@ -60,6 +60,10 @@ pub struct Item<A> {
     pub(super) mark: Mark,
     pub(super) shortcut: Option<KeyHint>,
     pub(super) hint: Option<SharedString>,
+    pub(super) tag: Option<(SharedString, Color)>,
+    pub(super) icon_at_end: Option<Icon>,
+    /// What its submenu holds if it is still open after the item stopped having one.
+    pub(super) left_open: Option<Vec<Entry<A>>>,
     pub(super) status: Status,
     pub(super) is_disabled: bool,
     pub(super) is_muted: bool,
@@ -154,6 +158,9 @@ impl<A> Item<A> {
             mark: Mark::None,
             shortcut: None,
             hint: None,
+            tag: None,
+            icon_at_end: None,
+            left_open: None,
             status: Status::Idle,
             is_disabled: false,
             is_muted: false,
@@ -274,6 +281,27 @@ impl<A> Item<A> {
     #[must_use]
     pub fn hint(mut self, text: impl Into<SharedString>) -> Self {
         self.hint = Some(text.into());
+        self
+    }
+
+    /// A small label at the end, such as how a program ended.
+    #[must_use]
+    pub fn tag(mut self, text: impl Into<SharedString>, color: Color) -> Self {
+        self.tag = Some((text.into(), color));
+        self
+    }
+
+    /// Shows what a press does, after everything else.
+    #[must_use]
+    pub const fn icon_at_end(mut self, icon: Icon) -> Self {
+        self.icon_at_end = Some(icon);
+        self
+    }
+
+    /// For an item that had a submenu before. This takes the place of it if it is open.
+    #[must_use]
+    pub fn left_open(mut self, entries: Vec<Entry<A>>) -> Self {
+        self.left_open = Some(entries);
         self
     }
 
@@ -401,7 +429,10 @@ impl Path {
             menu = menu.1.iter().find_map(|entry| match entry {
                 Entry::Item(item) if item.name == *name => match &item.does {
                     Does::Open { entries, .. } => Some((Some(&**item), entries.as_slice())),
-                    Does::Act { .. } => None,
+                    Does::Act { .. } => {
+                        let entries = item.left_open.as_deref();
+                        entries.map(|entries| (Some(&**item), entries))
+                    }
                 },
                 _ => None,
             })?;

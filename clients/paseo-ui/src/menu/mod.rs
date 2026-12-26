@@ -68,6 +68,21 @@ const CLOSE_AFTER: Duration = Duration::from_millis(260);
 /// iOS may still take the sheet away, and something else could not come up before that is over.
 const ACT_AFTER: Duration = Duration::from_millis(250);
 
+/// A few small letters on a color, as after the name of a script that ended.
+pub fn tag_of(text: impl Into<SharedString>, color: Color, theme: &Theme) -> Div {
+    div()
+        .flex_none()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(2.))
+        .bg(theme.colors.surface2)
+        .text_size(px(10.))
+        .line_height(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .child(text.into())
+}
+
 /// A disc in a color that can be chosen, or an empty one.
 pub fn swatch(color: Option<Color>, theme: &Theme) -> Div {
     div()
@@ -735,6 +750,16 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(colors.foreground_muted)
                     .child(hint)
             }),
+            (Does::Act { .. }, _) if item.tag.is_some() || item.icon_at_end.is_some() => {
+                let tag = item.tag.clone();
+                let icon = item.icon_at_end.map(|icon| {
+                    let icon = icon.draw(icon::SM, sizing);
+                    icon.text_color(colors.foreground_muted)
+                });
+                let end = div().flex().items_center().gap(px(6.));
+                let tag = tag.map(|(text, color)| tag_of(text, color, theme));
+                Some(end.children(tag).children(icon))
+            }
             (Does::Act { .. }, Mark::AtEnd(true)) => {
                 Some(div().child(check(colors.foreground_muted)))
             }
@@ -750,7 +775,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         let filled = colors.surface2;
         div()
             .named(item.name.clone())
-            .role(if stays_open {
+            .role(if stays_open && item.mark.is_set().is_some() {
                 Role::CheckBox
             } else {
                 Role::MenuItem

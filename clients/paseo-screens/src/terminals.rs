@@ -65,6 +65,7 @@ impl Screens {
             is_making_terminal: making.is_some(),
             archived: self.archived_here(),
         };
+        self.offer_on_phones(&new, cx);
         for (_, row) in self.paned.rows() {
             row.update(cx, |row, cx| row.offer(new.clone(), cx));
         }

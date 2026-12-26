@@ -149,6 +149,8 @@ mod pane_commands;
 mod panels;
 #[path = "screens/panes.rs"]
 mod panes;
+#[path = "screens/phone_menu.rs"]
+mod phone_menu;
 #[path = "screens/pictures.rs"]
 mod pictures;
 #[path = "screens/profiles.rs"]

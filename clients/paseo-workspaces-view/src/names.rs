@@ -46,6 +46,31 @@ pub const HEADER_MENU_BUTTON: Name = Name::new("workspace-header-menu-trigger");
 pub const HEADER_MENU: Name = Name::new("workspace-header-menu");
 pub const COPY_FOLDER: Name = Name::new("workspace-header-copy-path");
 pub const HEADER_IMPORT: Name = Name::new("workspace-header-import-agent");
+/// Those of the header's menu in a narrow window.
+pub const HEADER_EXIT_FOCUS: Name = Name::new("workspace-header-exit-focus-mode");
+pub const HEADER_SPLIT_RIGHT: Name = Name::new("workspace-header-split-right");
+pub const HEADER_SPLIT_DOWN: Name = Name::new("workspace-header-split-down");
+pub const HEADER_MAXIMIZE: Name = Name::new("workspace-header-maximize");
+pub const HEADER_SCRIPTS: Name = Name::new("workspace-header-scripts");
+pub const HEADER_REOPEN: Name = Name::new("workspace-header-reopen-closed-tab");
+pub const HEADER_ARCHIVE: Name = Name::new("workspace-header-archive-workspace");
+pub const HEADER_EDIT_PROFILES: Name = Name::new("workspace-header-edit-terminal-profiles");
+/// A service is not well.
+pub const HEADER_ATTENTION: Name = Name::new("workspace-header-menu-attention");
+
+pub fn header_profile(id: &str) -> Name {
+    Name::of("workspace-header-terminal-profile", id)
+}
+
+pub fn script_row(name: &str) -> Name {
+    Name::of("workspace-scripts-row", name)
+}
+
+/// On the page of a script.
+pub fn script_action(script: &str, action: &str) -> Name {
+    Name::of("workspace-script", format_args!("{script}-{action}"))
+}
+
 pub const SHOW_SETUP: Name = Name::new("workspace-header-show-setup");
 pub const COPY_BRANCH: Name = Name::new("workspace-header-copy-branch-name");
 /// In the menu of the header.

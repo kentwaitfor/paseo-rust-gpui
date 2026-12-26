@@ -82,6 +82,14 @@ struct Shown {
     _focused: Subscription,
 }
 
+/// What there is to do with the only pane that is to see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaneOffers {
+    pub splits: bool,
+    /// `None` if there is no other pane.
+    pub is_maximized: Option<bool>,
+}
+
 pub struct PanesView {
     workspace: Option<WorkspaceKey>,
     root: Option<Node>,
@@ -214,8 +222,18 @@ impl PanesView {
         is_split.then(|| self.maximized() == Some(pane))
     }
 
+    /// What the header can do with a pane that is the only one to see.
+    pub fn offers_of(&self, pane: &PaneId) -> Option<PaneOffers> {
+        let is_maximized = self.is_maximized(pane);
+        let is_alone = is_maximized != Some(false);
+        (self.extent != Extent::Narrow && is_alone).then(|| PaneOffers {
+            splits: !self.has_focus_mode(),
+            is_maximized,
+        })
+    }
+
     /// Hides all other panes, or brings them back.
-    pub(crate) fn toggle_maximized(&mut self, pane: &PaneId, cx: &mut Context<Self>) {
+    pub fn toggle_maximized(&mut self, pane: &PaneId, cx: &mut Context<Self>) {
         let Some(workspace) = self.workspace.clone() else {
             return;
         };

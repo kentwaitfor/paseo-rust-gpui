@@ -267,8 +267,9 @@ fn a_mark_tells_how_the_agent_is() {
 fn on_a_phone_the_header_opens_a_list_of_the_tabs() {
     let (mut driver, handle) = opened(PHONE, heading("main", Some("repo")), tabs(3, 1));
     let button = place(&mut driver, &names::SWITCHER_BUTTON);
-    // The original has the buttons for a menu and for the side panel behind it.
-    assert_eq!(button.right(), px(378.));
+    // The buttons for the menu and, where there is one, for the side panel follow without a gap.
+    let menu = place(&mut driver, &names::HEADER_MENU_BUTTON);
+    assert_eq!((button.right(), menu.right()), (menu.left(), px(378.)));
     assert_eq!(button.top(), px(14.));
     assert_eq!(button.size, size(px(44.), px(44.)));
 
@@ -377,7 +378,7 @@ fn a_tab_looks_hovered_while_its_menu_is_open() {
 }
 
 #[test]
-fn only_a_wide_window_has_the_menu_beside_the_title() {
+fn a_phone_has_the_menu_at_the_edge_and_not_beside_the_title() {
     let (mut driver, _) = opened(WIDE, heading("Repo", Some("repo")), vec![]);
     let title = place(&mut driver, &names::HEADER_TITLE);
     let button = place(&mut driver, &names::HEADER_MENU_BUTTON);
@@ -389,5 +390,11 @@ fn only_a_wide_window_has_the_menu_beside_the_title() {
     assert!(driver.find(&names::COPY_BRANCH).is_none());
 
     let (mut driver, _) = opened(PHONE, heading("Repo", Some("repo")), vec![]);
-    assert!(driver.find(&names::HEADER_MENU_BUTTON).is_none());
+    let button = place(&mut driver, &names::HEADER_MENU_BUTTON);
+    assert_eq!((button.top(), button.right()), (px(14.), px(378.)));
+    assert_eq!(button.size, size(px(44.), px(44.)));
+    driver.click(&names::HEADER_MENU_BUTTON);
+    driver.wait(Duration::from_secs(1));
+    let item = place(&mut driver, &names::COPY_FOLDER);
+    assert_eq!(item.size.width, px(390. - 2. * 4.), "it is a sheet");
 }

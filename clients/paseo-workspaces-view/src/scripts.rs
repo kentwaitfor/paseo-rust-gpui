@@ -4,14 +4,15 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, MouseButton, Pixels, Role, SharedString,
-    Stateful, Subscription, WeakEntity, Window, div, px,
+    App, Context, Div, Entity, EventEmitter, MouseButton, Pixels, Role, SharedString, Stateful,
+    Subscription, WeakEntity, Window, div, px,
 };
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Ring, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
+use paseo_ui::menu::tag_of;
 use paseo_ui::names::Named;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::popover::{Opens, Popover, PopoverEvent};
@@ -23,7 +24,7 @@ use crate::names;
 /// In every theme.
 const BLUE: Color = Color::hex(0x3b_82_f6);
 const GREEN: Color = Color::hex(0x22_c5_5e);
-const RED: Color = Color::hex(0xef_44_44);
+pub(crate) const RED: Color = Color::hex(0xef_44_44);
 
 const LEAST: Pixels = px(220.);
 const MOST: Pixels = px(300.);
@@ -90,6 +91,15 @@ impl ScriptsView {
         self.scripts.all.is_empty()
     }
 
+    pub(crate) fn all(&self) -> &Scripts {
+        &self.scripts
+    }
+
+    /// The user chose this somewhere else.
+    pub(crate) fn want_from_menu(event: ScriptsEvent, cx: &mut Context<Self>) {
+        cx.emit(event);
+    }
+
     fn want(&self, event: ScriptsEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.closes_menu() {
             self.menu.update(cx, |menu, cx| menu.close(window, cx));
@@ -153,7 +163,7 @@ fn draw(icon: Icon, size: Pixels, color: Color) -> gpui::Svg {
     icon.draw(size, Sizing::Pointer).text_color(color)
 }
 
-fn color(tone: Tone, theme: &Theme) -> Color {
+pub(crate) fn color(tone: Tone, theme: &Theme) -> Color {
     match tone {
         Tone::Idle => theme.colors.foreground_muted,
         Tone::Running => BLUE,
@@ -309,7 +319,10 @@ impl Rows {
             .min_h(height)
             .child(draw(kind, icon::SM, color(script.tone(), theme)))
             .child(name)
-            .children(exit_code.map(|code| exit_badge(code, theme)))
+            .children(exit_code.map(|code| {
+                let (text, color) = ending(code, theme);
+                tag_of(text, color, theme)
+            }))
             .child(div().flex_1().min_w_0());
         let buttons = Self::buttons(script, scripts).into_iter();
         let first = first.children(buttons.map(|button| self.button(script, button, theme)));
@@ -362,22 +375,13 @@ impl Rows {
     }
 }
 
-fn exit_badge(code: i64, theme: &Theme) -> Div {
-    div()
-        .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(px(2.))
-        .bg(theme.colors.surface2)
-        .text_size(px(10.))
-        .line_height(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if code == 0 {
-            theme.colors.foreground_muted
-        } else {
-            theme.colors.signals.status_danger
-        })
-        .child(format!("exit {code}"))
+/// How it ended, and the color of that.
+pub(crate) fn ending(code: i64, theme: &Theme) -> (String, Color) {
+    let color = match code {
+        0 => theme.colors.foreground_muted,
+        _ => theme.colors.signals.status_danger,
+    };
+    (format!("exit {code}"), color)
 }
 
 impl Render for Rows {

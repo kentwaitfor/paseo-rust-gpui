@@ -108,6 +108,26 @@ impl Script {
     }
 }
 
+impl Tone {
+    /// Of all scripts together. One service that is not well counts for all of them, and they are
+    /// well only if every one of those that run says so.
+    pub fn of_all(scripts: &[Script]) -> Self {
+        let running = || scripts.iter().filter(|script| script.is_running());
+        if running().next().is_none() {
+            return Self::Idle;
+        }
+        let services = running().filter(|script| script.is_service);
+        let services: Vec<_> = services.map(Script::tone).collect();
+        if services.contains(&Self::Unhealthy) {
+            Self::Unhealthy
+        } else if !services.is_empty() && services.iter().all(|tone| *tone == Self::Healthy) {
+            Self::Healthy
+        } else {
+            Self::Running
+        }
+    }
+}
+
 impl Link {
     fn to(host: Option<&str>, port: i64) -> Self {
         let host = match host {
