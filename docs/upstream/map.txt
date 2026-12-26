@@ -494,6 +494,7 @@ ours  crates/paseo-daemon/src/adapters/log_file.rs
 ours  crates/paseo-daemon/src/adapters/log_lines.rs
 ours  crates/paseo-daemon/src/adapters/machine.rs
 ours  crates/paseo-daemon/src/adapters/starting.rs
+ours  crates/paseo-daemon/src/commands*
 ours  crates/paseo-daemon/src/config*
 ours  crates/paseo-daemon/src/connections/diagnostics.rs
 ours  crates/paseo-daemon/src/connections/outbox/host.rs
