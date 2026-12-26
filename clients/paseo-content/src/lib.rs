@@ -3,6 +3,7 @@
 pub mod breaks;
 pub mod changes;
 mod characters;
+pub mod diagrams;
 pub mod diff;
 pub mod links;
 pub mod markdown;
