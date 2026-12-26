@@ -44,6 +44,7 @@ use paseo_workspaces::{
 use crate::adding::AddsProjects;
 use crate::away::KnowsArchived;
 use crate::changing::ChangesWorkspaces;
+use crate::icons::HasIcons;
 use crate::importing::ImportsSessions;
 use crate::labels::LabelsWorkspaces;
 use crate::removing::RemovesProjects;
@@ -107,6 +108,7 @@ pub trait Daemon:
     + ArchivesWorkspaces
     + BackgroundWork
     + ChangesWorkspaces
+    + HasIcons
     + ImportsSessions
     + KnowsArchived
     + LabelsWorkspaces
@@ -423,6 +425,8 @@ pub struct Told {
     pub workspaces: WorkspaceAbilities,
     /// Whether its workspaces can have labels.
     pub has_labels: bool,
+    /// Whether somebody can choose the icons of its projects. `None` until it said what it can do.
+    pub has_custom_icons: Option<bool>,
     /// What the user can start in a new terminal.
     pub profiles: Vec<Profile>,
     /// The machine that it runs on as a URL has it, if the app reaches it directly.

@@ -87,6 +87,8 @@ pub(super) enum Front {
     Icon(Icon, Pixels, Option<Color>),
     Swatch(Option<Color>),
     Dot(Color),
+    /// By its key and letter.
+    Project(String, Option<String>),
     /// As large as an icon.
     Picture(Arc<Bitmap>),
     Host(Icon, Reach),
@@ -200,6 +202,13 @@ impl<A> Item<A> {
     #[must_use]
     pub fn swatch(mut self, color: Option<Color>) -> Self {
         self.front = Some(Front::Swatch(color));
+        self
+    }
+
+    /// The picture of a project, as in [`project_tile`](crate::project_tile::project_tile).
+    #[must_use]
+    pub fn project(mut self, key: &str, initial: Option<String>) -> Self {
+        self.front = Some(Front::Project(key.into(), initial));
         self
     }
 

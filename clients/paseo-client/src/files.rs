@@ -409,7 +409,8 @@ fn whole(number: Number) -> u64 {
     number.0 as u64
 }
 
-fn from_base64(text: &str) -> Option<Vec<u8>> {
+/// `None` if there are other letters in it, also spaces.
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
     let text = text.trim_end_matches('=');
     let mut bytes = Vec::with_capacity(text.len() * 3 / 4);
     let (mut all, mut bits) = (0_u32, 0);

@@ -28,6 +28,7 @@ mod finding;
 mod focus_mode;
 mod fork;
 mod hosts;
+mod icons;
 mod importing;
 mod kept_tabs;
 mod key_bar;
@@ -92,6 +93,7 @@ pub use daemon::{
     Answer, Can, Checkout, Daemon, Delivery, FromCheckout, FromTerminal, Hear, History, Look,
     OpenFile, Switched, Told, Tree, Waited, Withdrawn,
 };
+pub use icons::{HasIcons, IconOf, ProjectIcon};
 pub use importing::{Imported, ImportsSessions};
 pub use labels::LabelsWorkspaces;
 pub use last::last_host;

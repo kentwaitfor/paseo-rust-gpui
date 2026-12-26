@@ -1,11 +1,15 @@
 //! The projects of a daemon for the settings, and their `paseo.json`.
 
+use std::sync::Arc;
+
 use gpui::{App, SharedString, Task, WeakEntity};
 use paseo_client::Failure;
 use paseo_client::directory::{Progress, Shown};
-use paseo_network::Client;
+use paseo_client::prompts::base64;
+use paseo_network::{Client, website_icon};
 use paseo_protocol::{
-    Number, PaseoConfigRevision, ProjectConfigRpcError, ProjectRenameRequest,
+    Number, PaseoConfigRevision, ProjectConfigRpcError, ProjectIconSetRequest, ProjectIconSource,
+    ProjectIconSourceAutomatic, ProjectIconSourceUpload, ProjectRenameRequest,
     ReadProjectConfigRequestMessage, ReadProjectConfigResponseMessagePayload as WasRead,
     WriteProjectConfigRequestMessage, WriteProjectConfigResponseMessagePayload as Written,
 };
@@ -65,6 +69,14 @@ impl ProjectStore for Overheard {
 
     fn rename(&self, id: &str, name: Option<&str>, cx: &App) -> Task<Result<(), String>> {
         self.store.rename(id, name, cx)
+    }
+
+    fn set_icon(&self, id: &str, picture: Option<&[u8]>, cx: &App) -> Task<Result<(), String>> {
+        self.store.set_icon(id, picture, cx)
+    }
+
+    fn load_icon(&self, address: &str, cx: &App) -> Task<Result<Arc<[u8]>, String>> {
+        self.store.load_icon(address, cx)
     }
 }
 
@@ -132,6 +144,39 @@ impl ProjectStore for Remote {
             }
         })
     }
+
+    fn set_icon(&self, id: &str, picture: Option<&[u8]>, cx: &App) -> Task<Result<(), String>> {
+        let client = self.0.clone();
+        let source = match picture {
+            None => ProjectIconSource::Automatic(Box::new(ProjectIconSourceAutomatic {
+                r#type: Default::default(),
+            })),
+            Some(bytes) => ProjectIconSource::Upload(Box::new(ProjectIconSourceUpload {
+                r#type: Default::default(),
+                data: base64(bytes),
+            })),
+        };
+        let asked = ProjectIconSetRequest {
+            r#type: Default::default(),
+            project_id: id.into(),
+            source,
+            request_id: String::new(),
+        };
+        cx.spawn(async move |_| {
+            let answer = client.ask(asked).await.map_err(crate::daemon::why)?;
+            if answer.payload.accepted {
+                Ok(())
+            } else {
+                let why = answer.payload.error.clone();
+                Err(why.unwrap_or_else(|| "setProjectIcon rejected".into()))
+            }
+        })
+    }
+
+    fn load_icon(&self, address: &str, cx: &App) -> Task<Result<Arc<[u8]>, String>> {
+        let address = address.to_owned();
+        cx.spawn(async move |_| website_icon(&address).await.map(Into::into))
+    }
 }
 
 const fn revision(told: &PaseoConfigRevision) -> Revision {
@@ -179,6 +224,7 @@ pub(crate) fn projects(id: &str, host: &str, shown: &Shown) -> Projects {
         name: project.name.into(),
         own_name: project.own_name.map(Into::into),
         root: project.root.into(),
+        has_own_icon: project.has_own_icon,
     });
     let problem: Option<SharedString> = match &shown.workspaces_progress {
         Progress::Failed(failure) => {
@@ -188,6 +234,8 @@ pub(crate) fn projects(id: &str, host: &str, shown: &Shown) -> Projects {
         Progress::Waiting | Progress::Loading | Progress::Ready => None,
     };
     Projects {
+        host: id.to_owned().into(),
+        takes_icons: false,
         all: all.collect(),
         is_loading: matches!(
             shown.workspaces_progress,
