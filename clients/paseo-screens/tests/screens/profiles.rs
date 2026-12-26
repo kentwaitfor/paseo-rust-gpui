@@ -96,6 +96,8 @@ fn a_new_profile_can_be_taken_back() {
     );
     let saved = app.driver.find(&names::PROFILE_SAVED).unwrap();
     assert!(saved.top() > px(72.), "it leaves the tabs free");
+    let undo = app.driver.heard(&names::PROFILE_UNDO).unwrap();
+    assert_eq!(undo.label.as_deref(), Some("Undo saving profile"));
     app.driver.click(&names::PROFILE_UNDO);
     assert_eq!(app.asked.take(), ["remove profile new"]);
     app.driver.wait(Duration::from_secs(1));

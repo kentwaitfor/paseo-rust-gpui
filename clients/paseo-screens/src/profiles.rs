@@ -215,7 +215,7 @@ fn show_saved(host: HostId, profile: AgentProfile, cx: &mut Context<Screens>) {
         .named(names::PROFILE_SAVED)
         .stays(SAVED_STAYS)
         .button(edit)
-        .button(undo.outlined());
+        .button(undo.says("Undo saving profile").outlined());
     toast::show(saved, cx);
 }
 

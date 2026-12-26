@@ -29,6 +29,7 @@ pub use self::bar::{Bar, BarEvent};
 pub use crate::button::Use;
 use crate::button::{Look, text_button};
 use crate::color::Color;
+use crate::control::Control;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
@@ -87,6 +88,7 @@ pub enum Gone {
 pub struct Button {
     name: Name,
     label: SharedString,
+    said: Option<SharedString>,
     shortcut: Option<KeyHint>,
     is_outlined: bool,
     act: Act,
@@ -105,10 +107,18 @@ impl Button {
         Self {
             name,
             label: label.into(),
+            said: None,
             shortcut: None,
             is_outlined: false,
             act: Rc::new(act),
         }
+    }
+
+    /// What a screen reader says, if that is more than what is written on it.
+    #[must_use]
+    pub fn says(mut self, label: impl Into<SharedString>) -> Self {
+        self.said = Some(label.into());
+        self
     }
 
     /// The keys that do the same. It only shows them.
@@ -712,6 +722,7 @@ fn draw_button(
         cx,
     );
     let line = cx.theme().colors.border_accent;
+    let drawn = drawn.when_some(button.said.clone(), Control::says);
     let drawn = drawn.when(button.is_outlined, |button| {
         button.bg(gpui::transparent_black()).border_color(line)
     });
