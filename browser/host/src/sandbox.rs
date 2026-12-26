@@ -3,14 +3,14 @@
 //! Chromium asks for that itself, but it ends with a crash where the answer is no. This finds out before, so that the
 //! app can say what is wrong.
 
-use std::process::{Command, Stdio};
-
 /// The first argument of the copy of this program that tries it. The try changes the whole program, and a system such
 /// as Ubuntu allows it for each program by its path.
 pub const TRY: &str = "--try-sandbox";
 
 #[cfg(target_os = "linux")]
 pub fn is_there() -> bool {
+    use std::process::{Command, Stdio};
+
     Command::new("/proc/self/exe")
         .arg(TRY)
         .stdin(Stdio::null())
