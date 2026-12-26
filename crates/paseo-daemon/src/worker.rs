@@ -173,6 +173,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         settings: config.settings,
         providers: Box::new(make),
         origins: config.origins,
+        host_names: config.host_names,
         workspaces,
         listen: listen.clone(),
         stopping: stopping.clone(),
@@ -204,7 +205,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         followed.workspaces.follow_repositories(archived).await;
     });
     let routes = connections::routes(Arc::clone(&daemon));
-    let strangers = routes.clone().layer(Extension(Peer::Network));
+    let peer = match network {
+        Some(Listener::Socket(..)) => Peer::Socket,
+        _ => Peer::Network,
+    };
+    let strangers = routes.clone().layer(Extension(peer));
     let strangers = strangers_at(network, strangers, stopping.clone());
     let owner = owner_at(
         local,
