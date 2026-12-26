@@ -50,5 +50,5 @@ pub use scripts::{Scripts, ScriptsEvent, ScriptsView};
 pub use setup_panel::{Observed, SetupEvent, SetupPanel};
 pub use switcher::SwitcherView;
 pub use tabs::{NewTab, NewTabs, TabsEvent, TabsView, TerminalProfile};
-pub use track::{Background, Starter, Track, TrackEvent, TrackRow, TrackView};
+pub use track::{Background, OpenChanges, Starter, Track, TrackEvent, TrackRow, TrackView};
 pub use view::{ListEvent, ListView};
