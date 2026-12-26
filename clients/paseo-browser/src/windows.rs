@@ -51,3 +51,21 @@ impl Windows {
         self.0.clear();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_go_with_the_page_that_opened_them() {
+        let id = |name: &str| BrowserId(name.into());
+        let mut windows = Windows::default();
+        windows.add(id("a"), id("tab"));
+        windows.add(id("b"), id("a"));
+        windows.add(id("c"), id("other"));
+        assert_eq!(windows.tab_of(id("b")), id("tab"));
+        assert_eq!(windows.take_with(&id("tab")), [id("a"), id("b")]);
+        assert!(!windows.has(&id("b")) && windows.has(&id("c")));
+        assert_eq!(windows.take_with(&id("c")), [id("c")]);
+    }
+}

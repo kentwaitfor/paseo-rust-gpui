@@ -116,6 +116,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-notifications/tests/original-stories.jsonl` | What Paseo's app showed and opened in 120 random stories with a made-up system, recorded from its source |
 | `clients/paseo-system-notifications/src` | Written in Rust after the parts of Paseo's app and desktop app that hand a notification to the system or the browser |
 | `clients/paseo-browser/src` | Written in Rust after the parts of Paseo's app that keep web pages, know their addresses and decide what the browser pane does, with their texts and names |
+| `browser/host/src/events.rs`, `browser/host/src/menus.rs`, `browser/host/src/questions.rs`, `clients/paseo-browser/src/menu.rs`, `clients/paseo-browser/src/keys.rs` | Written in Rust after the parts of Paseo's desktop app that decide what a web page may do, which windows it opens, which keys it keeps and what its menu offers, with their texts |
 | `clients/paseo-browser-view/src`, `clients/paseo-workspaces-view/src/page_icon.rs`, `clients/paseo-screens/src/browsing.rs` | Written in Rust after the browser pane of Paseo's app and its tabs, with their texts, sizes and test IDs |
 | `clients/paseo-html-preview/src` | Written in Rust after the way Paseo's app shows HTML files, with its rules and texts. `storage.js` there is copied without changes |
 | `clients/paseo-html-preview/tests/original-pages.jsonl` | What Paseo's app made of made-up HTML files, recorded from its source |

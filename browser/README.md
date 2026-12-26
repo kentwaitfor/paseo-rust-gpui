@@ -61,8 +61,15 @@ folder `browser` of the app's own data.
   asks for. That log also shows an address of Google's name server: Chromium asks the system for a way there, to see
   whether there is IPv6, and sends nothing.
 - **It reads no keys of the user.** Cookies are kept without a key from the system's store of passwords.
-- **It has no windows.** Until the app can show them, a page's dialogs are answered with "no", and menus and choosers for files stay
-  closed.
+- **The person decides what a page may do.** As in Paseo, a page may fill the screen, put text on the clipboard after a press,
+  show a message, and ask for another tab or a window that stays connected with it. It never gets the camera, the
+  microphone, the place, notifications or the clipboard by itself. Files that it reads or saves are chosen in the
+  system's dialog, one by one. The app shows all of these windows, because the program has none.
+- **It opens no port.** The tools for developers are a page of Chromium's own. The program carries what they and the page say
+  to each other.
+
+On Linux, Chromium has a clipboard of its own. The app puts there what is on the system's clipboard right before
+somebody pastes, so a page never knows more of it. On a Mac, Chromium uses the clipboard of the system.
 
 It plays no H.264 and no AAC, because CEF's own builds leave them out.
 

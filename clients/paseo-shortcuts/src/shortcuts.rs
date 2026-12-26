@@ -422,3 +422,47 @@ fn conflict(one: &Shortcut, other: &Shortcut, platform: Platform) -> Option<Conf
         kind: one.meets(other, platform)?,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::when::Focus;
+
+    fn from_page(key: &str, place: &str, is_mac: bool, writes: bool) -> Vec<Action> {
+        let press = Press {
+            key: key.into(),
+            place: place.into(),
+            ctrl: !is_mac,
+            meta: is_mac,
+            ..Press::default()
+        };
+        let now = Situation {
+            platform: Platform {
+                is_mac,
+                is_desktop: true,
+            },
+            focus: Focus::Browser,
+            has_command_center: false,
+        };
+        let shortcuts = Shortcuts::new(Changes::default());
+        let found = shortcuts.find_from_page(&press, writes, &now, Duration::ZERO, |_| true);
+        found.runs.iter().map(|run| run.action).collect()
+    }
+
+    #[test]
+    fn browsers_on_a_mac_keep_the_keys_for_back_and_forward() {
+        assert_eq!(from_page("[", "BracketLeft", true, false), []);
+        let elsewhere = from_page("[", "BracketLeft", false, false);
+        assert_eq!(elsewhere, [Action::PreviousWorkspace]);
+    }
+
+    #[test]
+    fn some_keys_do_not_count_where_one_writes() {
+        for shortcut in &Shortcuts::new(Changes::default()).all {
+            let is_beside = shortcut.when.is_beside_text();
+            let leaves = shortcut.works_from_page(false, false);
+            assert_eq!(shortcut.works_from_page(true, false), leaves && !is_beside);
+        }
+        assert_eq!(from_page("b", "KeyB", false, true), [Action::ToggleSidebar]);
+    }
+}

@@ -114,4 +114,17 @@ mod tests {
             None
         );
     }
+
+    #[test]
+    fn only_a_mac_needs_help_with_text() {
+        let held = |shift| Held {
+            platform: true,
+            shift,
+            ..Held::default()
+        };
+        assert_eq!(edit_of("v", held(false), true), Some(Edit::Paste));
+        assert_eq!(edit_of("Z", held(true), true), Some(Edit::Redo));
+        assert_eq!(edit_of("v", held(true), true), None);
+        assert_eq!(edit_of("v", held(false), false), None);
+    }
 }
