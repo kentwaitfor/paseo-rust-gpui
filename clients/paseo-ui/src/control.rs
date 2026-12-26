@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, Entity,
-    FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, Stateful,
+    Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, CursorStyle, Div,
+    Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, Stateful,
     Subscription, Task, WeakFocusHandle, Window, div, px,
 };
 
@@ -523,10 +523,12 @@ impl RenderOnce for Control {
             ..
         } = state.read(cx);
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
-        let button = button.relative();
+        let mut button = button.relative();
+        let cursor = button.style().mouse_cursor;
         let button = if !is_disabled {
             let own = focus.clone();
-            let button = button.track_focus(focus).cursor_pointer().children(ring);
+            let cursor = cursor.unwrap_or(CursorStyle::PointingHand);
+            let button = button.track_focus(focus).cursor(cursor).children(ring);
             // A press gives it the focus at once, but `on_focus` comes only when the window draws.
             button.on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 cx.set_global(Latest(own.downgrade()));
