@@ -42,6 +42,7 @@ mod popup;
 pub mod project_tile;
 pub mod provider_icon;
 pub mod question;
+mod quitting;
 pub mod rail;
 pub mod rename;
 pub mod scrollbar;
