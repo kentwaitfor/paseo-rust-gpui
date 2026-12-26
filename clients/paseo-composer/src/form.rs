@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use paseo_client::creation::NewAgent;
 use paseo_client::directory::Choice;
 use paseo_client::prompts::Draft;
-use paseo_protocol::{ProviderSnapshotEntry, ProviderSnapshotEntryStatus as Status};
+use paseo_protocol::{AgentProfile, ProviderSnapshotEntry, ProviderSnapshotEntryStatus as Status};
 use serde_json::Value;
 
 use crate::controls::models::{Model, by_name, selectable, usual};
@@ -43,6 +43,14 @@ pub struct Known<'a> {
 impl<'a> Known<'a> {
     fn provider(self, id: &str) -> Option<&'a ProviderSnapshotEntry> {
         find(self.providers, id)
+    }
+
+    /// The provider, if it can start agents now.
+    fn works(self, id: &str) -> Option<&'a ProviderSnapshotEntry> {
+        let works = |entry: &&ProviderSnapshotEntry| {
+            entry.status == Status::Ready && entry.enabled != Some(false)
+        };
+        self.provider(id).filter(works)
     }
 }
 
@@ -260,10 +268,7 @@ impl Form {
         model: &str,
     ) -> bool {
         let is_same = self.picked.provider == provider;
-        let works = |entry: &&ProviderSnapshotEntry| {
-            entry.status == Status::Ready && entry.enabled != Some(false)
-        };
-        let Some(entry) = known.provider(provider).filter(works) else {
+        let Some(entry) = known.works(provider) else {
             return false;
         };
         let models = selectable(entry);
@@ -291,6 +296,70 @@ impl Form {
             last.model = Some(model.into());
         }
         true
+    }
+
+    /// Takes over all that a profile says. What it leaves out is as the user chose it last for the
+    /// provider. False if that does not work right now.
+    pub fn apply(&mut self, known: Known<'_>, last: &mut LastUsed, profile: &AgentProfile) -> bool {
+        let provider = profile.provider.trim();
+        let Some(entry) = known.works(provider) else {
+            return false;
+        };
+        let models = selectable(entry);
+        let own = |id: &Option<String>| trimmed(id.as_deref()).to_owned();
+        let or_before = |own: String, before: Option<&String>| {
+            if own.is_empty() {
+                before.cloned().unwrap_or_default()
+            } else {
+                own
+            }
+        };
+        let before = last.of(provider);
+        let wanted = before.and_then(|before| before.model.as_ref());
+        let wanted = or_before(own(&profile.model), wanted);
+        let usual = usual(&models).map_or("", |model| &model.id);
+        let model = first_of([own_id(&models, &wanted), usual]);
+        let level = level(&models, model, thought(&models, before, model));
+        let mode = before.and_then(|before| before.mode.as_ref());
+        let mode = or_before(own(&profile.mode_id), mode);
+        let modes = entry.modes.as_deref().unwrap_or_default();
+        let is_there = |id: &&str| modes.iter().any(|mode| mode.id == **id);
+        let mode = Some(&*mode).filter(is_there);
+        let default = entry.default_mode_id.as_ref().and_then(Option::as_deref);
+        let mode = mode.or(default.filter(is_there));
+        let options: BTreeMap<_, _> = profile.options.clone().into_iter().flatten().collect();
+
+        let previous = self.provider().map(ToOwned::to_owned);
+        self.go_to(provider);
+        self.options.start_over(options.clone());
+        self.picked.model = model.into();
+        self.picked.mode = mode.unwrap_or_default().into();
+        self.picked.thinking = or_before(own(&profile.thinking_option_id), Some(&level));
+        self.picked.system_prompt = own(&profile.system_prompt);
+        self.by_user = ByUser {
+            model: true,
+            mode: true,
+            thinking: true,
+        };
+        if let Some(previous) = previous {
+            last.forget_mode_without(&previous, known.provider(&previous));
+        }
+        self.keep_applied(last.change(provider), &options);
+        true
+    }
+
+    /// The next new agent starts with the same.
+    fn keep_applied(&self, last: &mut Choices, options: &BTreeMap<String, Value>) {
+        let text = |text: &String| Some(text.clone()).filter(|text| !text.is_empty());
+        let model = text(&self.picked.model);
+        last.mode = text(&self.picked.mode);
+        if let Some(model) = &model
+            && !self.picked.thinking.is_empty()
+        {
+            last.think(model, &self.picked.thinking);
+        }
+        last.model = model.or(last.model.take());
+        last.choose_all(options);
     }
 
     /// Changes how the agent is to work.
@@ -407,6 +476,27 @@ impl Form {
             self.options.wait_for(&setup);
             None
         }
+    }
+
+    /// The agent whose commands the user can write. `None` without a provider.
+    pub fn commanded(&self, known: Known<'_>, folder: &str) -> Option<Setup> {
+        let provider = self.provider()?;
+        let text = |text: &str| Some(text.trim().to_owned()).filter(|text| !text.is_empty());
+        let picked = self.effective(known);
+        let modes = known
+            .provider(provider)
+            .and_then(|entry| entry.modes.as_ref());
+        // The original takes the chosen mode here, also one that is gone.
+        let mode = modes.filter(|modes| !modes.is_empty());
+        Some(self.options.setup(Setup {
+            provider: provider.into(),
+            cwd: folder.trim().into(),
+            mode_id: mode.and_then(|_| text(&self.picked.mode)),
+            model: text(&picked.model),
+            thinking_option_id: text(&picked.thinking),
+            feature_values: None,
+            provider_options: None,
+        }))
     }
 
     /// The options that there are, and what is chosen.

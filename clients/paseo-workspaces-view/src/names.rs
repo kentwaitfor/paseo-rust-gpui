@@ -78,6 +78,7 @@ pub fn tab(subject: &Subject) -> Name {
         Subject::Agent(id) => Name::of("workspace-tab", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab", of_subagent(key)),
+        Subject::Draft(id) => Name::of("workspace-tab", id),
     }
 }
 
@@ -89,7 +90,9 @@ fn of_subagent(SubagentKey { agent, id }: &SubagentKey) -> String {
 
 pub const NEW_TAB: Name = Name::new("workspace-new-tab-button");
 pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
+pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
+pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
 
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {
@@ -97,7 +100,15 @@ pub fn close_tab(subject: &Subject) -> Name {
         Subject::Agent(id) => Name::of("workspace-agent-close", id),
         Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
         Subject::Subagent(key) => Name::of("workspace-provider-subagent-close", &key.id),
+        Subject::Draft(id) => Name::of("workspace-draft-close", id),
     }
+}
+
+/// The dot of one with something that the user wrote and did not send.
+pub fn tab_unsaved(subject: &Subject) -> Name {
+    let own = tab(subject);
+    let own = own.as_str().trim_start_matches("workspace-tab-");
+    Name::of("workspace-tab-modified", own)
 }
 
 /// What a right click on it opens.
@@ -106,6 +117,7 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Agent(id) => Name::of("workspace-tab-context", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab-context", of_subagent(key)),
+        Subject::Draft(id) => Name::of("workspace-tab-context", id),
     }
 }
 

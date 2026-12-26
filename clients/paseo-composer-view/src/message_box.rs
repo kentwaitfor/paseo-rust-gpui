@@ -66,10 +66,13 @@ pub struct Feed {
     /// `None` as long as the agent is not known.
     pub controls: Option<Controls>,
     pub is_connected: bool,
+    /// Nothing can be written, added or chosen now, because an agent is starting.
+    pub is_locked: bool,
     /// The user has stopped the agent, but it still works.
     pub is_stopping: bool,
     pub situation: Situation,
-    pub context: Held,
+    /// `None` as long as there is no agent.
+    pub context: Option<Held>,
     /// What the provider tells about the whole session.
     pub session: Rc<[Metric]>,
     pub queue: Queue,
@@ -81,6 +84,13 @@ pub struct Feed {
     pub offers: Offers,
     /// Where its issues and pull requests come from.
     pub repository: Repository,
+}
+
+impl Feed {
+    /// Whether the user can add and choose something.
+    fn is_open(&self) -> bool {
+        self.is_connected && !self.is_locked
+    }
 }
 
 /// What the user wants.
@@ -119,6 +129,8 @@ pub enum BoxEvent {
     RetryQueue,
     /// Look for files with this text. [`MessageBox::found_files`] tells what came of it.
     SearchFiles(String),
+    /// The user begins to write a command, so the list of them is needed now.
+    ListCommands,
     /// Ask for the commands of the provider again.
     RetryCommands,
     /// Look for issues and pull requests with this text. [`MessageBox::found_references`] tells what
@@ -200,7 +212,7 @@ impl MessageBox {
             field.set_text(text, window, cx);
             field
         });
-        let row = cx.new(|cx| Row::new(feed.controls.clone(), feed.is_connected, cx));
+        let row = cx.new(|cx| Row::new(feed.controls.clone(), feed.is_open(), cx));
         let line = format!("composer-{agent}");
         let line = cx.new(|cx| Line::new(line, Room::Whole, Opens::Above, album, cx));
         let attach = cx.new(attach::menu);
@@ -254,11 +266,13 @@ impl MessageBox {
     /// Shows what is new.
     pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
         self.row.update(cx, |row, cx| {
-            row.show(feed.controls.clone(), feed.is_connected, cx);
+            row.show(feed.controls.clone(), feed.is_open(), cx);
         });
         let offers = feed.offers.clone();
         self.completion.update(cx, |own, cx| own.offer(offers, cx));
         self.show_repository(&feed.repository, cx);
+        self.field
+            .update(cx, |field, cx| field.set_disabled(feed.is_locked, cx));
         self.feed = feed;
         cx.notify();
     }
@@ -576,7 +590,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) -> bool {
         let controls = self.feed.controls.as_ref();
-        let controls = controls.filter(|_| self.feed.is_connected);
+        let controls = controls.filter(|_| self.feed.is_open());
         let Some(choice) = controls.and_then(next) else {
             return false;
         };
@@ -701,7 +715,7 @@ impl MessageBox {
                     .items_center()
                     .gap(sizes.gap)
                     .child(
-                        attach::button(&self.attach, feed.is_connected, sizes, cx)
+                        attach::button(&self.attach, feed.is_open(), sizes, cx)
                             .child(self.references.read(cx).picker().clone()),
                     )
                     .child(self.row.clone()),
@@ -712,7 +726,10 @@ impl MessageBox {
                     .flex()
                     .items_center()
                     .gap(sizes.gap)
-                    .child(meter::draw(feed.context, &feed.session, sizes, window, cx))
+                    .children(
+                        feed.context
+                            .map(|context| meter::draw(context, &feed.session, sizes, window, cx)),
+                    )
                     .child(button),
             )
     }
@@ -830,6 +847,11 @@ impl MessageBox {
             .update(cx, |own, cx| own.found(query, files, cx));
     }
 
+    /// Whether the user writes a command right now.
+    pub fn is_in_command(&self, cx: &App) -> bool {
+        self.completion.read(cx).is_command()
+    }
+
     fn typed(&self, cx: &App) -> Option<Typed> {
         let field = self.field.read(cx);
         Typed::at(field.text(), field.selection().start)
@@ -870,6 +892,7 @@ impl MessageBox {
                 self.take(pick, window, cx);
                 self.focus(window, cx);
             }
+            CompletionEvent::Command => cx.emit(BoxEvent::ListCommands),
             CompletionEvent::Search(query) => cx.emit(BoxEvent::SearchFiles(query.clone())),
             CompletionEvent::Retry => {
                 cx.emit(BoxEvent::RetryCommands);

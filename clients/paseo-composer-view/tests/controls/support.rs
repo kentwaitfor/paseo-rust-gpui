@@ -217,6 +217,7 @@ pub fn controls() -> Controls {
         label: id.into(),
     };
     Controls {
+        has_provider: true,
         model: "one/one-1".into(),
         models: Offer {
             can_switch: true,

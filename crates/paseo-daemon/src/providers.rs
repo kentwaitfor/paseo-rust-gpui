@@ -7,7 +7,7 @@ use futures_util::future::BoxFuture;
 use paseo_core::agents::subagents;
 use paseo_core::agents::{
     About, Answer, Block, Catalog, Change, Command, Config, Earlier, Mode, Outcome, Prompt,
-    Request, Saved, Session, Setting, Thinking, Usage, Work,
+    Request, Saved, Session, Setting, Thinking, Usage, Variables, Work,
 };
 use paseo_core::timeline::{Cut, Item, Metric};
 use serde_json::{Map, Value};
@@ -114,6 +114,8 @@ pub struct Opening {
     pub workspace: Option<String>,
     pub cwd: String,
     pub config: Config,
+    /// What somebody chose for this agent's program. They count more than the user's settings.
+    pub variables: Variables,
     /// The title that somebody chose for a new conversation, or any title that the agent has when it
     /// moves here. A later one does not change it, as in Paseo.
     pub title: Option<String>,
@@ -445,6 +447,13 @@ pub trait Handle: Send + Sync {
 
     /// Stops the turn. [`What::Ended`] follows. A turn that is already over is not an error.
     fn interrupt<'a>(&'a self, turn: &'a str) -> BoxFuture<'a, Result<(), ProviderError>>;
+
+    /// Ends the whole program, because it does not react to [`Handle::interrupt`], which nobody waits
+    /// for any more. [`What::Ended`] follows, and the next message opens the conversation again.
+    /// `None` if the provider has no such way.
+    fn end_program<'a>(&'a self, _turn: &'a str) -> Option<BoxFuture<'a, ()>> {
+        None
+    }
 
     /// Passes on the user's answer. [`What::Answered`] follows. If the agent needs a new turn for
     /// what the user allowed, this returns what to begin it with.

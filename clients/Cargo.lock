@@ -3985,7 +3985,9 @@ dependencies = [
  "gpui_platform_ios",
  "gpui_platform_web",
  "jiff",
+ "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "objc2-ui-kit",
  "paseo-client",
  "paseo-composer",
@@ -4123,6 +4125,7 @@ dependencies = [
  "paseo-text-match",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -4158,6 +4161,13 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "regex",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-editor-launcher"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-editors",
 ]
 
 [[package]]
@@ -4261,6 +4271,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-pull-request"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-git-actions",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-pull-request-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-pull-request",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-references"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4300,6 +4334,10 @@ dependencies = [
  "serde_json",
  "web-time",
 ]
+
+[[package]]
+name = "paseo-second-start"
+version = "0.22.4-alpha.1"
 
 [[package]]
 name = "paseo-settings"
@@ -4349,6 +4387,19 @@ name = "paseo-shortcuts"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "paseo-system-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "js-sys",
+ "notify-rust",
+ "paseo-notifications",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "zbus 6.8.0",
 ]
 
 [[package]]
@@ -4408,6 +4459,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "url",
 ]
 

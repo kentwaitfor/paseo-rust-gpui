@@ -748,7 +748,7 @@ fn change(known: &mut Known, news: News) -> Vec<Update> {
                 updates.push(Update::TerminalNotice(Box::new(TerminalNotice {
                     terminal: opened.clone(),
                     reason,
-                    notifies: OnceLock::new(),
+                    told: OnceLock::new(),
                 })));
             }
             updates.push(Update::Terminals { cwd: opened.cwd });

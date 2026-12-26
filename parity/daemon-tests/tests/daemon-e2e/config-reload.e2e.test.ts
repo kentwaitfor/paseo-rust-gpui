@@ -118,8 +118,33 @@ test("a mistake in the file is refused, and the daemon goes on as before", async
   await edit({ ...BEFORE, agents: { idleRuntimeCleanup: false }, daemon: { appendSystemPrompt: 1 } });
   await expect(client.reloadDaemonConfig()).rejects.toThrow();
   expect((await client.getDaemonConfig()).config).toMatchObject({ idleRuntimeCleanup: true });
+
+  // Names that are not known are mistakes too, and all mistakes are named at once.
+  await edit({
+    ...BEFORE,
+    deamon: {},
+    daemon: { ...BEFORE.daemon, relay: { enabled: false, endpont: "a" }, git: { maxProcessConcurrency: 0 } },
+    log: { level: "loud" },
+  });
+  const wrong = await client.reloadDaemonConfig().then(String, (error: Error) => error.message);
+  expect(wrong).toContain(
+    [
+      `[Config] Invalid config in ${file()}:`,
+      "  - daemon.git.maxProcessConcurrency: Too small: expected number to be >0",
+      '  - daemon.relay: Unrecognized key: "endpont"',
+      '  - log.level: Invalid option: expected one of "trace"|"debug"|"info"|"warn"|"error"|"fatal"',
+      '  - : Unrecognized key: "deamon"',
+    ].join("\n"),
+  );
+  // Nobody can change a file that is wrong.
+  await expect(client.patchDaemonConfig({ idleRuntimeCleanup: false })).rejects.toThrow(/Invalid config/);
   const refused = await runPaseoCli({ daemon, args: ["reload", "--json"] });
   expect(refused.exitCode).toBe(1);
+}, 60_000);
+
+test("a daemon does not start with a mistake in the file", async () => {
+  const daemon = { ...BEFORE.daemon, listenn: "127.0.0.1:1" };
+  await expect(TestDaemon.start({ config: { ...BEFORE, daemon } })).rejects.toThrow("exited at startup");
 }, 60_000);
 
 test("a client's change and an edit of the file do not hide each other", async () => {

@@ -89,6 +89,7 @@ impl Agent {
             labels: std::mem::take(&mut self.labels),
             metadata: std::mem::take(&mut self.metadata),
             config,
+            variables: std::mem::take(&mut self.variables),
             visibility: self.visibility,
         };
         let mut agent = Self::new(plan, session, &self.created_at);
@@ -129,8 +130,12 @@ mod tests {
                 instructions: Some("be brief".into()),
                 ..Config::default()
             },
+            variables: [("KEY".to_owned(), "secret".to_owned())]
+                .into_iter()
+                .collect(),
             ..Plan::default()
         };
+        assert_eq!(format!("{:?}", plan.variables), r#"{"KEY"}"#);
         let mut agent = Agent::new(plan, session("1"), "0");
         agent.ready("1");
         agent.start("t".into(), "2").unwrap();
@@ -152,6 +157,7 @@ mod tests {
         agent.move_over("q".into(), config, session("2"), "4");
         assert_eq!((&*agent.id, &*agent.provider), ("a", "q"));
         assert_eq!(agent.title.as_deref(), Some("t"));
+        assert!(agent.variables.iter().eq([("KEY", "secret")]));
         assert_eq!((&*agent.created_at, &*agent.updated_at), ("0", "4"));
         assert_eq!(agent.last_user_message_at.as_deref(), Some("2"));
         assert_eq!(

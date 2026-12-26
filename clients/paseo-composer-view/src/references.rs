@@ -36,7 +36,7 @@ pub enum ReferenceEvent {
     /// These go with the message now, because the text has links to them.
     Attach(Vec<Found>),
     /// The user picked it, so it goes with the message now.
-    Add(Found),
+    Add(Box<Found>),
     /// The user picked what went with the message already, so it does not any more.
     Remove(Reference),
 }
@@ -286,7 +286,7 @@ impl References {
             PickerEvent::Picked(reference) => {
                 let found = self.searches.look(&self.sought).found.iter();
                 if let Some(found) = found.clone().find(|one| one.reference() == *reference) {
-                    cx.emit(ReferenceEvent::Add(found.clone()));
+                    cx.emit(ReferenceEvent::Add(Box::new(found.clone())));
                 }
             }
             PickerEvent::Closed => {}

@@ -1,7 +1,8 @@
 //! The repository of the agent whose chat is to see, and its issues and pull requests.
 
-use gpui::{App, Context, Task, Window};
+use gpui::{App, Context, Task};
 use paseo_composer_view::Repository;
+use paseo_workspaces::Subject;
 
 use crate::daemon::Hear;
 use crate::screens::Screens;
@@ -17,10 +18,9 @@ pub(crate) struct Followed {
 }
 
 impl Screens {
-    /// What the box of an agent knows of its repository.
-    pub(crate) fn repository(&self, agent: &str) -> Repository {
-        let folder = self.agent(agent).map(|agent| agent.said.cwd.trim());
-        let folder = folder.unwrap_or_default();
+    /// What the box for a folder knows of its repository.
+    pub(crate) fn repository(&self, folder: &str) -> Repository {
+        let folder = folder.trim();
         let known = self.boxes.repository.as_ref();
         let known = known.filter(|known| known.folder == folder);
         Repository {
@@ -32,13 +32,22 @@ impl Screens {
         }
     }
 
-    /// Follows the repository of this agent and no other. Where it is hosted only counts while the
-    /// box shows something of it.
-    pub(crate) fn follow_repository(&mut self, agent: &str, cx: &mut Context<Self>) {
-        if self.shown_agent().as_deref() != Some(agent) {
+    /// Where the agent works whose box is to see.
+    fn shown_folder(&self) -> Option<String> {
+        let folder = match self.shown_tab()? {
+            Subject::Agent(id) => self.agent(id)?.said.cwd.clone(),
+            Subject::Draft(id) => self.folder_of_new(id)?,
+            Subject::Terminal(_) | Subject::Subagent(_) => return None,
+        };
+        Some(folder.trim().into())
+    }
+
+    /// Follows the repository of the box that is to see, and no other. Where it is hosted only counts
+    /// while the box shows something of it.
+    pub(crate) fn follow_repository(&mut self, cx: &mut Context<Self>) {
+        let Some(folder) = self.shown_folder() else {
             return;
-        }
-        let folder = self.repository(agent).folder;
+        };
         if folder.is_empty() {
             self.boxes.repository = None;
             return;
@@ -56,7 +65,7 @@ impl Screens {
                     folder,
                 }
             });
-        let own = self.boxes.of(agent);
+        let own = self.shown_box();
         if !own.is_some_and(|own| own.read(cx).wants_forge(cx)) {
             known.follows_forge = None;
         } else if known.follows_forge.is_none() {
@@ -83,26 +92,9 @@ impl Screens {
                         return;
                     };
                     take(known, told);
-                    if let Some(agent) = screens.shown_agent() {
-                        screens.refresh_box(&agent, window, cx);
-                    }
+                    screens.refresh_shown_box(window, cx);
                 })
             });
         })
-    }
-
-    pub(crate) fn search_references(
-        &self,
-        agent: &str,
-        text: &str,
-        window: &Window,
-        cx: &Context<Self>,
-    ) {
-        let folder = self.repository(agent).folder;
-        let answer = self.daemon.search_references(&folder, text);
-        let text = text.to_owned();
-        self.answer(agent, answer, window, cx, move |own, result, _, _, cx| {
-            own.found_references(&text, result.ok(), cx);
-        });
     }
 }

@@ -133,7 +133,7 @@ fn what_is_picked_goes_with_the_message_and_away_again() {
     assert_eq!(person.says(&option(0)), "#17 Fix focus outline");
     person.driver.press("enter");
     let first = both("github").remove(0);
-    assert_eq!(person.heard(), [ReferenceEvent::Add(first)]);
+    assert_eq!(person.heard(), [ReferenceEvent::Add(Box::new(first))]);
     person.tell(|references, cx| references.changed("", [ISSUE], cx));
     // What was found is still new.
     person.open();

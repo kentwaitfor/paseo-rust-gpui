@@ -28,10 +28,11 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::{Subject, WorkspaceKey};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
-use crate::offers::Known;
+use crate::offers::{Known, Whose};
 use crate::references::Followed;
 use crate::screens::Screens;
 
@@ -47,8 +48,8 @@ pub(crate) struct Boxes {
     /// By the agents. What is written stays while the user is elsewhere.
     all: BTreeMap<String, Entity<MessageBox>>,
     drafts: Drafts,
-    /// The commands that they offer, by the agents too.
-    pub(crate) commands: BTreeMap<String, Known>,
+    /// The commands that they offer.
+    pub(crate) commands: BTreeMap<Whose, Known>,
     /// The repository of the agent whose chat is to see.
     pub(crate) repository: Option<Followed>,
     _save: Option<Task<()>>,
@@ -56,8 +57,8 @@ pub(crate) struct Boxes {
     switching: BTreeMap<String, Switching>,
     /// The messages that wait for the agent whose chat is to see.
     queue: Option<(String, Shown<AgentQueue>)>,
-    /// The agent whose box got the caret when its chat came.
-    greeted: Option<String>,
+    /// The tab whose box got the caret when the user came to it.
+    greeted: Option<Subject>,
     /// Beside the box below a chat, where it was last drawn.
     sides: Sides,
 }
@@ -83,7 +84,10 @@ impl Boxes {
 
     pub(crate) fn keep(&mut self, agents: &BTreeSet<String>) {
         self.all.retain(|agent, _| agents.contains(agent));
-        self.commands.retain(|agent, _| agents.contains(agent));
+        self.commands.retain(|own, _| match own {
+            Whose::Agent(agent) => agents.contains(agent),
+            Whose::New(_) => true,
+        });
     }
 
     pub(crate) fn switching(&mut self, agent: &str) -> &mut Switching {
@@ -243,6 +247,7 @@ impl Screens {
         Feed {
             controls: self.controls(id),
             is_connected: self.told.is_connected,
+            is_locked: false,
             is_stopping: agent.is_some_and(|agent| agent.stopping.is_some()),
             situation: Situation {
                 behavior: self.sending.behavior,
@@ -253,7 +258,7 @@ impl Screens {
                 has_queue: self.told.has_queue,
                 switches: self.has_staged(id),
             },
-            context: Held::of(usage),
+            context: Some(Held::of(usage)),
             session: agent
                 .and_then(|agent| agent.said.session_metrics.as_deref())
                 .map_or_else(Rc::default, reported),
@@ -261,7 +266,7 @@ impl Screens {
             switch,
             sent: Rc::from(sent(rows)),
             offers: self.offers(id),
-            repository: self.repository(id),
+            repository: self.repository(agent.map_or("", |agent| &agent.said.cwd)),
         }
     }
 
@@ -275,42 +280,80 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.follow_switching(agent, window, cx);
-        let has_come = self.boxes.greeted.as_deref() != Some(agent);
+        let tab = Subject::Agent(agent.into());
+        let has_come = self.boxes.greeted.as_ref() != Some(&tab);
         self.follow_commands(agent, has_come, window, cx);
-        self.follow_repository(agent, cx);
+        self.follow_repository(cx);
         let feed = self.box_feed(agent, chat);
         let own = if let Some(own) = self.boxes.all.get(agent) {
             own.update(cx, |own, cx| own.show(feed, cx));
             own.clone()
         } else {
-            let host = self.told.host.as_deref().unwrap_or_default();
-            let draft = self.boxes.drafts.of(host, For::Agent(agent));
-            let album = self.album.clone();
-            let own = cx.new(|cx| MessageBox::new(agent, feed, draft, album, window, cx));
+            let host = self.told.host.clone().unwrap_or_default();
+            let own = self.make_box(&host, For::Agent(agent), feed, window, cx);
             let id = agent.to_owned();
             cx.subscribe_in(&own, window, move |screens, _, event, window, cx| {
                 screens.hear_box(&id, event, window, cx);
             })
             .detach();
-            cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
-                screens.enlarge(picture.clone(), window, cx);
-            })
-            .detach();
             self.boxes.all.insert(agent.to_owned(), own.clone());
             // What was written before may have some already.
-            self.follow_repository(agent, cx);
+            self.follow_repository(cx);
             own
         };
-        if has_come {
-            self.boxes.greeted = Some(agent.to_owned());
-            if !is_compact(window) && !Pointer::of(cx).is_finger() {
-                own.update(cx, |own, cx| own.focus(window, cx));
-            }
+        self.greet(tab, &own, window, cx);
+    }
+
+    /// With what the user had written there before.
+    pub(crate) fn make_box(
+        &self,
+        host: &str,
+        whom: For<'_>,
+        feed: Feed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<MessageBox> {
+        let (For::Agent(id) | For::New(id)) = whom;
+        let draft = self.boxes.drafts.of(host, whom);
+        let album = self.album.clone();
+        let own = cx.new(|cx| MessageBox::new(id, feed, draft, album, window, cx));
+        cx.subscribe_in(&own, window, |screens, _, Enlarge(picture), window, cx| {
+            screens.enlarge(picture.clone(), window, cx);
+        })
+        .detach();
+        own
+    }
+
+    /// Gives the box the caret when the user comes to its tab, where there is a keyboard.
+    pub(crate) fn greet(
+        &mut self,
+        tab: Subject,
+        own: &Entity<MessageBox>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.boxes.greeted.as_ref() == Some(&tab) {
+            return;
+        }
+        self.boxes.greeted = Some(tab);
+        if !is_compact(window) && !Pointer::of(cx).is_finger() {
+            own.update(cx, |own, cx| own.focus(window, cx));
         }
     }
 
-    fn shown_box(&self) -> Option<Entity<MessageBox>> {
-        self.boxes.all.get(&self.shown_agent()?).cloned()
+    pub(crate) fn greet_again(&mut self, tab: &Subject) {
+        if self.boxes.greeted.as_ref() == Some(tab) {
+            self.boxes.greeted = None;
+        }
+    }
+
+    pub(crate) fn shown_box(&self) -> Option<Entity<MessageBox>> {
+        let own = match self.shown_tab()? {
+            Subject::Agent(id) => self.boxes.all.get(id),
+            Subject::Draft(id) => self.new_agents.box_of(id),
+            Subject::Terminal(_) | Subject::Subagent(_) => None,
+        };
+        own.cloned()
     }
 
     /// The keys that work wherever the caret is, unless something there needs them.
@@ -356,8 +399,11 @@ impl Screens {
     ) {
         match event {
             BoxEvent::Changed => {
-                self.keep_draft(agent, cx);
-                self.follow_repository(agent, cx);
+                let own = self.boxes.all.get(agent).cloned();
+                if let (Some(own), Some(host)) = (own, self.told.host.clone()) {
+                    self.keep_draft(&host, For::Agent(agent), &own, cx);
+                }
+                self.follow_repository(cx);
             }
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
@@ -465,14 +511,28 @@ impl Screens {
                 );
             }
             BoxEvent::RetryQueue => self.daemon.retry_queue(agent),
-            BoxEvent::SearchFiles(query) => self.search_files(agent, query, window, cx),
-            BoxEvent::SearchReferences(text) => self.search_references(agent, text, window, cx),
-            BoxEvent::ListedReferences => self.follow_repository(agent, cx),
+            BoxEvent::SearchFiles(query) => {
+                if let Some((own, folder)) = self.box_and_folder(agent) {
+                    self.search_files(own, folder, query, cx);
+                }
+            }
+            BoxEvent::SearchReferences(text) => {
+                if let Some((own, folder)) = self.box_and_folder(agent) {
+                    self.search_references(own, folder, text, cx);
+                }
+            }
+            BoxEvent::ListedReferences => self.follow_repository(cx),
+            // They came when the user came to the chat.
+            BoxEvent::ListCommands => {}
             BoxEvent::RetryCommands => self.retry_commands(agent, window, cx),
-            // The boxes do not offer these yet.
-            BoxEvent::Run(_) => {}
+            BoxEvent::Run(own) => self.run(agent, *own, window, cx),
             BoxEvent::Profile(act) => self.hear_profile(agent, act, window, cx),
         }
+    }
+
+    fn box_and_folder(&self, agent: &str) -> Option<(&Entity<MessageBox>, &str)> {
+        let folder = &self.agent(agent)?.said.cwd;
+        Some((self.boxes.all.get(agent)?, folder))
     }
 
     fn pick_model(
@@ -610,15 +670,40 @@ impl Screens {
         }
     }
 
-    fn keep_draft(&mut self, agent: &str, cx: &mut Context<Self>) {
-        let (Some(own), Some(host)) = (self.boxes.all.get(agent), &self.told.host) else {
-            return;
-        };
+    pub(crate) fn keep_draft(
+        &mut self,
+        host: &str,
+        whom: For<'_>,
+        own: &Entity<MessageBox>,
+        cx: &mut Context<Self>,
+    ) {
         let now = Timestamp::now().as_duration().unsigned_abs();
         let own = own.read(cx);
-        self.boxes
-            .drafts
-            .edit(host, For::Agent(agent), own.text(cx), own.items(), now);
+        let (text, items) = (own.text(cx), own.items());
+        self.boxes.drafts.edit(host, whom, text, items, now);
+        self.write_drafts(cx);
+    }
+
+    /// Whether there is something that was written before and not sent.
+    pub(crate) fn has_kept(&self, host: &str, whom: For<'_>) -> bool {
+        let (text, items) = self.boxes.drafts.of(host, whom);
+        !text.is_empty() || !items.is_empty()
+    }
+
+    /// Nobody needs what was written for this new agent any more.
+    pub(crate) fn forget_draft(
+        &mut self,
+        workspace: &WorkspaceKey,
+        draft: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let (host, whom) = (&workspace.host.0, For::New(draft));
+        // Without anything in it, there is no time to keep either.
+        self.boxes.drafts.edit(host, whom, "", &[], Duration::ZERO);
+        self.write_drafts(cx);
+    }
+
+    fn write_drafts(&mut self, cx: &mut Context<Self>) {
         self.boxes._save = Some(cx.spawn(async move |screens, cx| {
             cx.background_executor().timer(REST).await;
             let _ = screens.update(cx, |screens, cx| {
@@ -658,7 +743,7 @@ impl Screens {
 }
 
 /// The box at the bottom, with its space around it.
-fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
+pub(crate) fn dock(own: Entity<MessageBox>, sides: Sides, window: &Window) -> Div {
     let insets = window.insets();
     let below = if insets.ime.bottom > px(0.) {
         insets.ime.bottom + SPACE

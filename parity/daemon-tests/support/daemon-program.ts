@@ -63,6 +63,8 @@ export interface TestDaemonOptions {
   everywhere?: boolean;
   /** More variables for the daemon. `undefined` takes one away. */
   env?: Record<string, string | undefined>;
+  /** More options for the daemon's command line. */
+  args?: string[];
 }
 
 export interface GitCall {
@@ -124,7 +126,8 @@ export class TestDaemon {
         };
         await writeFile(path.join(userHome, ".paseo", "config.json"), JSON.stringify(config));
       }
-      const daemon = await Daemon.start(options.original ? originalDaemon() : daemonUnderTest(), {
+      const program = options.original ? originalDaemon() : daemonUnderTest();
+      const daemon = await Daemon.start({ ...program, args: [...program.args, ...(options.args ?? [])] }, {
         userHome,
         logFile: path.join(root, "daemon-output.log"),
         everywhere: options.everywhere,
@@ -134,6 +137,9 @@ export class TestDaemon {
           PASEO_SERVER_ID: `srv_${createHash("sha256").update(userHome).digest("hex").slice(0, 12)}`,
           // Git reaches no other machine, whatever the address of a remote is.
           GIT_ALLOW_PROTOCOL: "file",
+          // No message for a phone leaves this machine. The original does not know this variable, so a test that
+          // registers a phone needs a PushRecorder.
+          PASEO_PUSH_URL: "http://127.0.0.1:9/",
           ...(model && claudeEnv(model, path.join(userHome, ".claude"))),
           ...options.env,
         }),

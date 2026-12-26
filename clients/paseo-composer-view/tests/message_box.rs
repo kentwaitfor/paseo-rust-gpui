@@ -133,6 +133,7 @@ fn feed() -> Feed {
             ..Situation::default()
         },
         sent: Rc::from(["second".to_owned(), "first".to_owned()]),
+        context: Some(Held::default()),
         ..Feed::default()
     }
 }
@@ -402,6 +403,7 @@ fn controls() -> Controls {
         is_unattended: false,
     };
     Controls {
+        has_provider: true,
         model: "somebody/Fast".into(),
         models: offer(Models::Ready(vec![
             model("fast", false),
@@ -798,7 +800,7 @@ fn used() -> Held {
 #[test]
 fn the_meter_tells_more_if_the_provider_does() {
     let feed = Feed {
-        context: used(),
+        context: Some(used()),
         ..feed()
     };
     let mut writer = Writer::at_desk(feed.clone());
@@ -883,7 +885,11 @@ fn commands_are_offered_above_the_box() {
     writer.driver.press("tab");
     assert_eq!(writer.text(), "/fast ");
     assert!(!writer.is_there(&names::COMPLETION));
-    assert!(writer.heard().is_empty(), "it is not sent yet");
+    assert_eq!(
+        writer.heard(),
+        [BoxEvent::ListCommands],
+        "it is not sent yet"
+    );
 }
 
 #[test]
@@ -916,13 +922,19 @@ fn paseos_own_commands_run_at_once() {
     let mut writer = Writer::at_desk(offering());
     writer.driver.type_text("/exi");
     writer.driver.press("enter");
-    assert_eq!(writer.heard(), [BoxEvent::Run(Own::Exit)]);
+    assert_eq!(
+        writer.heard(),
+        [BoxEvent::ListCommands, BoxEvent::Run(Own::Exit)]
+    );
     assert_eq!(writer.text(), "");
     // Another name for the same is not to see, but works.
     writer.driver.type_text("/new");
     assert!(writer.is_there(&names::completion("/clear")));
     writer.driver.press("enter");
-    assert_eq!(writer.heard(), [BoxEvent::Run(Own::Clear)]);
+    assert_eq!(
+        writer.heard(),
+        [BoxEvent::ListCommands, BoxEvent::Run(Own::Clear)]
+    );
 
     let mut feed = offering();
     feed.offers.has_own = false;
@@ -954,7 +966,10 @@ fn commands_that_failed_can_be_asked_for_again() {
     let mut writer = Writer::at_desk(feed);
     writer.driver.type_text("/");
     writer.driver.click(&names::COMPLETION_RETRY);
-    assert_eq!(writer.heard(), [BoxEvent::RetryCommands]);
+    assert_eq!(
+        writer.heard(),
+        [BoxEvent::ListCommands, BoxEvent::RetryCommands]
+    );
     // There is nothing to choose, so the key does what it always does.
     writer.driver.press("enter");
     assert_eq!(writer.heard(), [send("/", NOW)]);

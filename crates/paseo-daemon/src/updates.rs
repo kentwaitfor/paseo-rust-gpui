@@ -6,6 +6,7 @@ use paseo_core::agents::letters::Sender;
 use paseo_core::agents::{Agent, Going};
 use paseo_protocol::CreationSnapshot;
 use tokio::sync::{Notify, mpsc};
+use uuid::Uuid;
 
 use crate::catalogs::Offer;
 use crate::setups::SetupNews;
@@ -99,6 +100,17 @@ pub enum Update {
     TerminalNotice(Box<TerminalNotice>),
     /// No news. It only shows how far each connection came.
     Mark(Mark),
+}
+
+/// Who tells the user of a notice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// They see it already.
+    Nobody,
+    /// The connection with this name.
+    Client(Uuid),
+    /// They are at none of the clients.
+    Phones,
 }
 
 /// Dropped by a connection that has told everything that came before it.
