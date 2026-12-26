@@ -4120,6 +4120,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-browser-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "async-channel",
+ "gpui",
+ "gpui_platform",
+ "image",
+ "paseo-browser",
+ "paseo-browser-link",
+ "paseo-shortcuts",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-changes"
 version = "0.22.4-alpha.1"
 dependencies = [
