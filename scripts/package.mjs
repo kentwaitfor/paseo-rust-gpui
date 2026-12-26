@@ -7,6 +7,7 @@
 //   --node <program>   pack this Node instead of downloading the fixed one
 //   --no-build         take the app and the daemon that were built before
 //   --folder           stop when everything is in one folder, before packing it
+//   --daemon           only the folder with the daemon and what it needs, without the app
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -214,28 +215,27 @@ export function remapped(root, home, cargo = path.join(home, ".cargo")) {
   return places.map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
 }
 
-function build() {
+function build(programs) {
   const env = {
     ...process.env,
     CARGO_ENCODED_RUSTFLAGS: remapped(ROOT, homedir(), process.env.CARGO_HOME).join("\x1f"),
     CARGO_PROFILE_RELEASE_STRIP: "symbols",
   };
   const cargo = (cwd, program) => run("cargo", ["build", "--locked", "--release", "-p", program], { cwd, env });
-  cargo(ROOT, "paseo-daemon");
-  cargo(path.join(ROOT, "clients"), "paseo-app");
+  for (const [name, workspace] of Object.entries(programs)) cargo(workspace, name);
 }
 
-/** Puts everything that the app needs to start into two folders, which are one and the same on Linux. */
-async function fill({ programs, resources, options, work }) {
+/** Our programs, with the workspace of each. */
+const DAEMON = { "paseo-daemon": ROOT };
+const ALL = { ...DAEMON, "paseo-app": path.join(ROOT, "clients") };
+
+/** Puts `own` and everything that they need to start into two folders, which are one and the same on Linux. */
+async function fill({ own = ALL, programs, resources, options, work }) {
   await mkdir(programs, { recursive: true });
   await mkdir(resources, { recursive: true });
   const { program: ownNode, texts } = await node(options.node, work);
-  const files = {
-    "paseo-app": path.join(ROOT, "clients/target/release/paseo-app"),
-    "paseo-daemon": path.join(ROOT, "target/release/paseo-daemon"),
-    node: ownNode,
-  };
-  for (const [name, file] of Object.entries(files)) {
+  const built = Object.entries(own).map(([name, workspace]) => [name, path.join(workspace, "target/release", name)]);
+  for (const [name, file] of [...built, ["node", ownNode]]) {
     await copyFile(file, path.join(programs, name));
     await chmod(path.join(programs, name), 0o755);
     const program = readFileSync(path.join(programs, name));
@@ -244,8 +244,7 @@ async function fill({ programs, resources, options, work }) {
     }
   }
   const packages = [
-    ...crates(ROOT, "paseo-daemon"),
-    ...crates(path.join(ROOT, "clients"), "paseo-app"),
+    ...Object.entries(own).flatMap(([name, workspace]) => crates(workspace, name)),
     ...(await addHelper(path.join(resources, "claude-helper"))),
     { name: "Node.js", version: options.node ? "chosen by hand" : NODE.version, license: "MIT", texts },
   ];
@@ -254,6 +253,13 @@ async function fill({ programs, resources, options, work }) {
   for (const file of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) {
     await copyFile(path.join(ROOT, file), path.join(resources, file));
   }
+}
+
+async function daemonOnly({ options, into, work }) {
+  const folder = path.join(into, "paseo-daemon");
+  await rm(folder, { recursive: true, force: true });
+  await fill({ own: DAEMON, programs: folder, resources: folder, options, work });
+  return [folder];
 }
 
 async function forMac({ version, options, into, work }) {
@@ -321,6 +327,7 @@ async function main() {
       node: { type: "string" },
       build: { type: "boolean", default: true },
       folder: { type: "boolean", default: false },
+      daemon: { type: "boolean", default: false },
     },
     allowNegative: true,
   });
@@ -330,8 +337,9 @@ async function main() {
   const into = path.resolve(options.into);
   const work = path.join(into, "work");
   await mkdir(work, { recursive: true });
-  if (options.build) build();
-  const make = process.platform === "darwin" ? forMac : forLinux;
+  if (options.build) build(options.daemon ? DAEMON : ALL);
+  const forSystem = process.platform === "darwin" ? forMac : forLinux;
+  const make = options.daemon ? daemonOnly : forSystem;
   for (const made of await make({ version, options, into, work })) {
     const size = statSync(made).isFile() ? `, ${(statSync(made).size / 1e6).toFixed(0)} MB` : "";
     console.log(`Made ${made}${size}`);

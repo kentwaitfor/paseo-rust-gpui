@@ -47,5 +47,8 @@ disk image on a Mac with one of Apple's chips, and a `.deb` and a `.tar.gz` on L
 are not signed, so they are for trying only. `node scripts/try-package.mjs <folder>` starts the daemon of one with a
 made-up home folder.
 
+With `--daemon`, the script makes only the folder `target/package/paseo-daemon`: the daemon, Node and Claude's helper,
+without the app. The three belong side by side. `paseo-daemon` in it starts the daemon.
+
 A crate that brings no license text stops the script. Take the text from the crate's own repository, at the commit that
 its package names, and add it to `licenses`.
