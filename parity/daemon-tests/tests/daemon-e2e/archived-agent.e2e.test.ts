@@ -66,6 +66,18 @@ test("nothing can wait for an archived agent or go on in its background", async 
   await expect(context.client.listAgentBackgroundWork(agent)).rejects.toThrow(error);
 }, 30_000);
 
+test("the settings of an archived agent stay", async () => {
+  const { client } = context;
+  await client.archiveAgent(agent);
+  const before = await read();
+  const error = `Agent is archived: ${agent}`;
+  await expect(client.setAgentMode(agent, "full-access")).rejects.toThrow(error);
+  await expect(client.setAgentModel(agent, null)).rejects.toThrow(error);
+  await expect(client.setAgentThinkingOption(agent, null)).rejects.toThrow(error);
+  await expect(client.applyAgentConfig(agent, {})).rejects.toThrow(error);
+  expect(await read()).toEqual(before);
+}, 30_000);
+
 test("an agent that is archived with its workspace still asks for attention", async () => {
   await context.client.archiveWorkspace(workspace);
   await expect.poll(async () => (await read())?.status).toBe("closed");
