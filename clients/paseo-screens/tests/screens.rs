@@ -71,6 +71,8 @@ mod find;
 mod forks;
 #[path = "screens/issues.rs"]
 mod issues;
+#[path = "screens/kept_pictures.rs"]
+mod kept_pictures;
 #[path = "screens/large_box.rs"]
 mod large_box;
 #[path = "screens/new_agent_box.rs"]
@@ -91,18 +93,24 @@ mod profiles;
 mod removing;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/senders.rs"]
+mod senders;
 #[path = "screens/sending.rs"]
 mod sending;
 #[path = "screens/settings.rs"]
 mod settings;
 #[path = "screens/subagents.rs"]
 mod subagents;
+#[path = "screens/syncing.rs"]
+mod syncing;
 #[path = "screens/tasks.rs"]
 mod tasks;
 #[path = "screens/web.rs"]
 mod web;
 #[path = "screens/workspace_archives.rs"]
 mod workspace_archives;
+#[path = "screens/writing.rs"]
+mod writing;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -670,6 +678,10 @@ impl App {
             storage: kept.clone(),
             ..Device::forgetful()
         };
+        Self::open_on(device, size)
+    }
+
+    fn open_on(device: Device, size: Size<Pixels>) -> Self {
         let asked = Rc::new(Asked::default());
         let handle = Rc::new(RefCell::new(None));
         let (daemon, out) = (asked.clone(), handle.clone());

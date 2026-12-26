@@ -2,12 +2,13 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, Focusable, Pixels, Role, ScrollHandle,
-    SharedString, Subscription, Toggled, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, Focusable, MouseButton,
+    Pixels, Role, ScrollHandle, SharedString, Subscription, Toggled, Window, div, px,
 };
 use paseo_chat::{Answers, Choice, Questions};
 use paseo_protocol::AgentPermissionResponse;
 use paseo_ui::color::Color;
+use paseo_ui::content::Selection;
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::font::{self, line_height};
 use paseo_ui::icon::Icon;
@@ -278,7 +279,15 @@ impl QuestionForm {
         let name = names::choice(&self.id, at);
         let preview = choice.preview.as_ref().map(|text| preview(&name, text, cx));
         let about = choice.about.as_ref();
-        let about = about.map(|about| self.prose(2 + at * 2, about).small(true));
+        let selection = self.shelf.texts.read(cx).selection().clone();
+        let about = about.map(|about| {
+            let selection = selection.clone();
+            div()
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    selection.update(cx, |selection, _| selection.want_press());
+                })
+                .child(self.prose(2 + at * 2, about).small(true))
+        });
         let content = div()
             .flex_1()
             .min_w_0()
@@ -315,7 +324,11 @@ impl QuestionForm {
             .child(mark(is_chosen, takes_many, cx))
             .child(content);
         let press = self.press(move |form, window, cx| form.choose(at, window, cx), cx);
-        control(name, row, press)
+        control(
+            name,
+            row,
+            press.map(|press| unless_selecting(press, selection)),
+        )
     }
 
     fn draw_question(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -419,6 +432,18 @@ impl QuestionForm {
             .child(dismiss.draw(window, cx))
             .child(go_on.draw(window, cx))
     }
+}
+
+/// The second click of two selects a word, and does not take back what the first one chose. Neither does dragging over
+/// a text choose anything.
+fn unless_selecting(press: Press, selection: Entity<Selection>) -> Press {
+    Box::new(move |click, window, cx| {
+        let is_mouse = matches!(click, ClickEvent::Mouse(_));
+        let selects = || click.click_count() > 1 || selection.read(cx).copied().is_some();
+        if !(is_mouse && selects()) {
+            press(click, window, cx);
+        }
+    })
 }
 
 fn control(name: Name, button: gpui::Stateful<Div>, press: Option<Press>) -> AnyElement {

@@ -133,6 +133,22 @@ pub fn call(at: i64, turn: i64, name: &str, status: ToolStatus, detail: Value) -
     row(at, turn, Content::ToolCall(Box::new(call)))
 }
 
+/// What another agent wrote. `sender` is how the daemon tells who it was.
+pub fn received(at: i64, turn: i64, text: &str, sender: &Value) -> Row {
+    let mut row = call(
+        at,
+        turn,
+        "agent_message",
+        ToolStatus::Completed,
+        json!({ "type": "plain_text" }),
+    );
+    if let Content::ToolCall(call) = &mut row.content {
+        let message = json!({ "event": "message", "sender": sender, "text": text });
+        call.agent_message = Some(from_value(message).expect("a message"));
+    }
+    row
+}
+
 pub fn shell(at: i64, turn: i64, command: &str, output: &str) -> Row {
     let detail = json!({ "type": "shell", "command": command, "output": output });
     call(at, turn, "Bash", ToolStatus::Completed, detail)
