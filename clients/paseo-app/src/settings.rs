@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Entity, Window};
-use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows};
+use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows, Themes};
 use paseo_settings::{self as settings, Device, Settings};
-use paseo_settings_view::{Choices, Leave, SettingsScreen};
+use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen, choose_theme};
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 
@@ -54,15 +54,28 @@ fn reading(settings: &Settings) -> Reading {
     }
 }
 
-/// Lets the chats go by what is chosen, now and after each change.
+fn themes(choices: &Entity<Choices>, cx: &App) -> Themes {
+    let own = choices.downgrade();
+    Themes::new(
+        choices.read(cx).settings().theme,
+        move |theme, window, cx| {
+            if let Some(choices) = own.upgrade() {
+                choose_theme(&choices, theme, window, cx);
+            }
+        },
+    )
+}
+
+/// Lets the screens go by what is chosen, now and after each change.
 pub(crate) fn tell_screens(choices: &Entity<Choices>, cx: &mut App) {
-    sending(choices.read(cx).settings()).set(cx);
-    reading(choices.read(cx).settings()).set(cx);
-    cx.observe(choices, |choices, cx| {
+    let tell = |choices: &Entity<Choices>, cx: &mut App| {
         sending(choices.read(cx).settings()).set(cx);
         reading(choices.read(cx).settings()).set(cx);
-    })
-    .detach();
+        themes(choices, cx).set(cx);
+    };
+    tell(choices, cx);
+    cx.observe(choices, move |choices, cx| tell(&choices, cx))
+        .detach();
 }
 
 /// Opens them when the user asks the shell for them. As in Paseo, the key for them also closes them.
@@ -89,8 +102,13 @@ pub(crate) fn follow(
                 Asked::ToggleSettings if is_open => {
                     settings.update(cx, |settings, cx| settings.go_back(window, cx));
                 }
-                Asked::ToggleSettings | Asked::OpenSettings => {
-                    settings.update(cx, SettingsScreen::start_over);
+                Asked::ToggleSettings | Asked::OpenSettings | Asked::TerminalProfiles => {
+                    settings.update(cx, |settings, cx| {
+                        settings.start_over(cx);
+                        if matches!(asked, Asked::TerminalProfiles) {
+                            settings.open(Page::Host(HostPage::Terminals), cx);
+                        }
+                    });
                     let settings = settings.clone().into();
                     shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
                 }

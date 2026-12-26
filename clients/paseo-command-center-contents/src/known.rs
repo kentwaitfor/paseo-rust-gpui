@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use paseo_archive::{ArchivedAgent, Known, Latest, LatestWorkspace, Lists, Place};
+use paseo_archive::{ArchivedAgent, Help, Known, Latest, LatestWorkspace, Lists, Place};
 use paseo_client::directory::{Progress, Shown};
 use paseo_protocol::CreationSnapshotWorkspace;
 use paseo_workspaces::{Activities, HostId, WorkspaceKey};
@@ -36,11 +36,18 @@ pub struct Can {
     pub(crate) workspaces: Lists,
     pub(crate) lists_agents: bool,
     pub(crate) tells_latest: bool,
+    restores: bool,
 }
 
 /// All hosts, in the order in which the user has them.
 #[derive(Debug, Clone, Default)]
 pub struct Hosts(pub Vec<Host>);
+
+impl Default for Can {
+    fn default() -> Self {
+        Self::NOTHING
+    }
+}
 
 impl Can {
     /// Of a host that never said what it can do.
@@ -48,6 +55,7 @@ impl Can {
         workspaces: Lists::Nothing,
         lists_agents: false,
         tells_latest: false,
+        restores: false,
     };
 
     /// `has` tells whether the host has a feature, by its name in the protocol.
@@ -62,6 +70,20 @@ impl Can {
             },
             lists_agents: has("archivedAgentsFilter"),
             tells_latest: has("archiveHeads"),
+            restores: has("workspaceRecovery"),
+        }
+    }
+
+    /// Whether it tells what it archived last without being asked.
+    pub const fn tells_latest(self) -> bool {
+        self.tells_latest
+    }
+
+    /// What it can do for a workspace that it does not list.
+    pub const fn help(self) -> Help {
+        Help {
+            looks_up: matches!(self.workspaces, Lists::Workspaces),
+            restores: self.restores,
         }
     }
 }

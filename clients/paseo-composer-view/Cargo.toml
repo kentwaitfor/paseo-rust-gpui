@@ -15,6 +15,7 @@ paseo-completion = { path = "../paseo-completion" }
 paseo-composer = { path = "../paseo-composer" }
 paseo-git-actions = { path = "../paseo-git-actions" }
 paseo-references = { path = "../paseo-references" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-ui = { path = "../paseo-ui" }
 web-time = "1.1"
 

@@ -16,7 +16,7 @@ use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::Named;
 use paseo_ui::shortcuts::{
-    Recording, ShortcutStore, draw_keys, has_keyboard, held, platform, press,
+    Recording, ShortcutStore, draw_keys, has_keyboard, held, platform, pressed,
 };
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::{ActiveTheme, radius};
@@ -136,7 +136,9 @@ impl ShortcutsPage {
         };
         let recorder = &mut listening.recorder;
         let shortcut = self.store.shortcuts().read(cx).get(recorder.id());
-        recorder.press(&press(&event.keystroke, window), shortcut);
+        if let Some(press) = pressed(&event.keystroke, window.modifiers()) {
+            recorder.press(&press, shortcut);
+        }
         cx.notify();
         true
     }

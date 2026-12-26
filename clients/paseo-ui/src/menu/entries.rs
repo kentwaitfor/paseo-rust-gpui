@@ -9,7 +9,7 @@ use crate::content::Bitmap;
 use crate::icon::Icon;
 use crate::menu::row::Row;
 use crate::names::Name;
-use crate::shortcut::Shortcut;
+use crate::shortcuts::KeyHint;
 use crate::theme::icon;
 
 /// `A` is what a person can choose, such as one of the actions of a screen.
@@ -50,13 +50,14 @@ impl<A> From<Item<A>> for Entry<A> {
 pub struct Item<A> {
     pub(super) name: Name,
     pub(super) label: SharedString,
+    pub(super) code: Option<SharedString>,
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) front: Option<Front>,
     pub(super) has_room_for_icon: bool,
     pub(super) has_bright_icon: bool,
     pub(super) mark: Mark,
-    pub(super) shortcut: Option<Shortcut>,
+    pub(super) shortcut: Option<KeyHint>,
     pub(super) hint: Option<SharedString>,
     pub(super) status: Status,
     pub(super) is_disabled: bool,
@@ -138,6 +139,7 @@ impl<A> Item<A> {
         Self {
             name,
             label,
+            code: None,
             does,
             description: None,
             front: None,
@@ -156,6 +158,13 @@ impl<A> Item<A> {
     #[must_use]
     pub fn description(mut self, text: impl Into<SharedString>) -> Self {
         self.description = Some(text.into());
+        self
+    }
+
+    /// A command, right after the label on the same line.
+    #[must_use]
+    pub fn code(mut self, text: impl Into<SharedString>) -> Self {
+        self.code = Some(text.into());
         self
     }
 
@@ -229,8 +238,8 @@ impl<A> Item<A> {
 
     /// The keys that do the same, at the end in place of a check mark.
     #[must_use]
-    pub const fn shortcut(mut self, shortcut: Shortcut) -> Self {
-        self.shortcut = Some(shortcut);
+    pub fn shortcut(mut self, shortcut: impl Into<KeyHint>) -> Self {
+        self.shortcut = Some(shortcut.into());
         self
     }
 

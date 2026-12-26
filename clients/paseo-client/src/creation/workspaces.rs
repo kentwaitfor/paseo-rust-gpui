@@ -20,6 +20,8 @@ pub struct NewWorkspace {
     /// Its first agent, with the folder that the workspace is made from. The daemon puts it into
     /// the new one, whatever workspace it names.
     pub agent: Option<NewAgent>,
+    /// What it is for, if it has no agent. The daemon names it after this.
+    pub about: String,
 }
 
 /// A workspace that is there now.
@@ -91,11 +93,19 @@ impl NewWorkspace {
             idempotency_key: None,
             title: None,
             metadata: None,
-            first_agent_context: self.agent.as_ref().and_then(context),
+            first_agent_context: self.context(),
             internal: None,
             background: None,
             caller_agent_id: None,
             source: self.source.clone(),
+        }
+    }
+
+    /// What the daemon names it after.
+    fn context(&self) -> Option<FirstAgentContext> {
+        match &self.agent {
+            Some(agent) => context(&agent.prompt.text, &agent.prompt.attachments),
+            None => context(&self.about, &[]),
         }
     }
 
@@ -121,15 +131,14 @@ impl NewWorkspace {
     }
 }
 
-/// What the daemon names the workspace after.
-fn context(agent: &NewAgent) -> Option<FirstAgentContext> {
+fn context(prompt: &str, attachments: &[AgentAttachment]) -> Option<FirstAgentContext> {
     let is_chat = |own: &&AgentAttachment| match own {
         AgentAttachment::Text(text) => text.context_kind.as_deref() == Some("chat_history"),
         _ => false,
     };
-    let own = agent.prompt.attachments.iter();
+    let own = attachments.iter();
     let attachments: Vec<_> = own.filter(|own| !is_chat(own)).cloned().collect();
-    let prompt = agent.prompt.text.trim();
+    let prompt = prompt.trim();
     let is_empty = prompt.is_empty() && attachments.is_empty();
     (!is_empty).then(|| FirstAgentContext {
         prompt: (!prompt.is_empty()).then(|| prompt.into()),
@@ -207,6 +216,7 @@ mod tests {
                 project_id: Some("p".into()),
             })),
             agent,
+            about: String::new(),
         }
     }
 
@@ -219,6 +229,21 @@ mod tests {
         };
         agent.prompt.text = text.into();
         agent
+    }
+
+    #[test]
+    fn a_workspace_without_an_agent_can_be_about_something() {
+        let named = |about: &str| {
+            let new = NewWorkspace {
+                about: about.into(),
+                ..new(None)
+            };
+            let request = new.request(Pictures::Kept(vec![]));
+            assert_eq!(request.agent, None);
+            request.first_agent_context.and_then(|own| own.prompt)
+        };
+        assert_eq!(named(" npm run dev\n").as_deref(), Some("npm run dev"));
+        assert_eq!(named("  "), None);
     }
 
     #[test]

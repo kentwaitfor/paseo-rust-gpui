@@ -14,7 +14,7 @@ use crate::floating::{Side, beside};
 use crate::font::lines;
 use crate::names::{Name, Named};
 use crate::pointer::Pointer;
-use crate::shortcut::{Keyboard, Shortcut};
+use crate::shortcuts::KeyHint;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 /// What a press does.
@@ -35,7 +35,7 @@ pub const MOST: Pixels = px(280.);
 #[derive(Debug, Clone)]
 pub struct Tooltip {
     pub label: SharedString,
-    pub shortcut: Option<Shortcut>,
+    pub shortcut: Option<KeyHint>,
     pub side: Side,
     pub delay: Duration,
     /// Whether its text is of the small size.
@@ -61,9 +61,9 @@ impl Tooltip {
         }
     }
 
-    pub fn shortcut(self, shortcut: Shortcut) -> Self {
+    pub fn shortcut(self, shortcut: impl Into<KeyHint>) -> Self {
         Self {
-            shortcut: Some(shortcut),
+            shortcut: Some(shortcut.into()),
             ..self
         }
     }
@@ -515,7 +515,7 @@ impl Tooltip {
             )
             .children(
                 self.shortcut
-                    .map(|shortcut| shortcut.badge(Keyboard::of(cx), small_line, theme)),
+                    .and_then(|shortcut| shortcut.draw(small_line, cx)),
             )
     }
 }

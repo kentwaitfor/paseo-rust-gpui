@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Global};
+use gpui::{App, Context, Global, Subscription};
 
 pub use crate::popup::focus_beside;
 
@@ -25,6 +25,19 @@ impl Overlay {
             _share: cx.default_global::<Shares>().0.clone(),
         }
     }
+}
+
+/// Tells whenever something opens. The mouse does not move then, so what is below can't tell that it
+/// left.
+pub fn on_open<V: 'static>(
+    cx: &mut Context<V>,
+    mut hear: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Shares>(move |view, cx| {
+        if is_open(cx) {
+            hear(view, cx);
+        }
+    })
 }
 
 /// Ask it before a key that works everywhere does something below, such as the one for searching.

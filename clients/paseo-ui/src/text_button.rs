@@ -12,6 +12,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
+use crate::shortcut::badge;
 use crate::theme::{ActiveTheme, icon, radius};
 use crate::tight::tight;
 
@@ -25,6 +26,8 @@ pub enum Look {
     Danger,
     /// With a line around it.
     Outlined,
+    /// As `Bare`, with a line around it.
+    Faint,
     /// Its text alone.
     Bare,
 }
@@ -50,6 +53,7 @@ pub struct TextButton {
     is_running: bool,
     shows_label: bool,
     is_small: bool,
+    keys: Option<SharedString>,
 }
 
 impl TextButton {
@@ -65,6 +69,7 @@ impl TextButton {
             is_running: false,
             shows_label: true,
             is_small: false,
+            keys: None,
         }
     }
 
@@ -102,6 +107,13 @@ impl TextButton {
         self
     }
 
+    /// Writes these keys after the label. They do the same.
+    #[must_use]
+    pub fn keys(mut self, keys: impl Into<SharedString>) -> Self {
+        self.keys = Some(keys.into());
+        self
+    }
+
     /// It is pale, and a press does nothing.
     #[must_use]
     pub const fn disabled(mut self, is_disabled: bool) -> Self {
@@ -135,6 +147,7 @@ impl TextButton {
             is_running,
             shows_label,
             is_small,
+            keys,
         } = self;
         let is_disabled = is_disabled || is_running;
         let theme = cx.theme();
@@ -144,10 +157,11 @@ impl TextButton {
             Look::Second => (colors.surface3, colors.foreground),
             Look::Danger => (colors.destructive, colors.destructive_foreground),
             Look::Outlined => (Color::TRANSPARENT, colors.foreground),
-            Look::Bare => (Color::TRANSPARENT, colors.foreground_muted),
+            Look::Bare | Look::Faint => (Color::TRANSPARENT, colors.foreground_muted),
         };
         let front = color.unwrap_or(front);
-        let hovered = (look == Look::Bare && !is_disabled).then_some(colors.foreground);
+        let hovered =
+            (matches!(look, Look::Bare | Look::Faint) && !is_disabled).then_some(colors.foreground);
         // A browser fades the button as a whole. GPUI would fade the letters once more than what is behind them.
         let (back, front) = match is_disabled {
             true if back == Color::TRANSPARENT => (back, front.over(theme.colors.surface0, PALE)),
@@ -156,7 +170,7 @@ impl TextButton {
         };
         let (line, small_line) = lines(window);
         let usual = match look {
-            Look::Outlined | Look::Bare => icon::SM,
+            Look::Outlined | Look::Faint | Look::Bare => icon::SM,
             Look::Main | Look::Second | Look::Danger => icon::MD,
         };
         // The width of the border comes on top of the room at the sides.
@@ -196,7 +210,7 @@ impl TextButton {
             // The others have one that nobody sees.
             .border_1()
             .border_color(match look {
-                Look::Outlined => colors.border_accent,
+                Look::Outlined | Look::Faint => colors.border_accent,
                 _ => Color::TRANSPARENT,
             })
             .when_some(hovered, |button, color| {
@@ -216,7 +230,14 @@ impl TextButton {
                 }
                 (false, None) => button,
             })
-            .children(shows_label.then(|| tight(label)));
+            .children(shows_label.then(|| tight(label)))
+            .children(keys.map(|keys| {
+                let badge = badge(keys, lines(window).0, theme);
+                match look {
+                    Look::Main | Look::Danger => badge.bg(front.alpha(0.2)).text_color(front),
+                    Look::Second | Look::Outlined | Look::Bare | Look::Faint => badge,
+                }
+            }));
         Control::new(name, button, Ring::Around(radius::FULL)).inert(is_disabled)
     }
 }

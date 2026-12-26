@@ -24,3 +24,15 @@ fn escape_in_the_settings_leaves_the_agent_alone() {
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
 }
+
+/// As the settings open, over whatever is there.
+pub(super) fn open_settings(app: &mut App) {
+    app.driver.update(|window, cx| {
+        let shell = window.root::<Shell>().flatten().expect("a shell");
+        let settings = cx.new(|_| gpui::Empty);
+        shell.update(cx, |shell, cx| {
+            shell.show_in_front(settings.into(), window, cx);
+        });
+    });
+    app.driver.wait(Duration::from_millis(300));
+}

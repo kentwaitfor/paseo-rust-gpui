@@ -18,6 +18,10 @@ pub const LARGE: Name = Name::new("composer-fullscreen");
 pub const ERROR: Name = Name::new("composer-error");
 /// Instead of the button that sends, for a new workspace.
 pub const CREATE: Name = Name::new("workspace-create-submit");
+/// Starts a terminal in a new workspace.
+pub const LAUNCH: Name = Name::new("new-workspace-launch-submit");
+/// A command in place of the text.
+pub const FIXED: Name = Name::new("composer-readonly-content");
 pub const SWITCH: Name = Name::new("staged-provider-switch-banner");
 pub const SWITCH_CANCEL: Name = Name::new("cancel-staged-provider-switch");
 pub const CONTROLS: Name = Name::new("agent-controls-toolbar");

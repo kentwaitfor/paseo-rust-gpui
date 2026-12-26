@@ -7,9 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Div, Entity, KeystrokeEvent, Pixels, Task, WeakEntity, Window, canvas, div, px,
-};
+use gpui::{App, Context, Div, Entity, Pixels, Task, WeakEntity, Window, canvas, div, px};
 use jiff::Timestamp;
 use paseo_attachments::{Item, split};
 use paseo_chat_view::{Provider, Sides, reported};
@@ -24,11 +22,10 @@ use paseo_composer::{
     Context as Held, Drafts, For, Names, SendBehavior, Situation, Switching, describe, in_chat,
     present, provider_label, sent,
 };
-use paseo_composer_view::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox, Purpose};
+use paseo_composer_view::{BoxEvent, Enlarge, Feed, MessageBox, Purpose};
 use paseo_protocol::{ActiveTurnBehavior, ProviderSnapshotEntry, QueuedProviderSwitch};
 use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
-use paseo_ui::shortcut::Keyboard;
 use paseo_ui::storage::{Storage, storage};
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
@@ -36,6 +33,7 @@ use paseo_workspaces::{Subject, WorkspaceKey};
 
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
+use crate::new_workspace::Page;
 use crate::offers::{Known, Whose};
 use crate::parts::keys;
 use crate::references::Followed;
@@ -386,6 +384,9 @@ impl Screens {
     }
 
     pub(crate) fn shown_box(&self) -> Option<Entity<MessageBox>> {
+        if let Some(own) = self.page.as_ref().and_then(Page::terminal_box) {
+            return Some(own.clone());
+        }
         if let Some(draft) = self.shown_draft() {
             return self.new_agents.box_of(draft).cloned();
         }
@@ -408,40 +409,6 @@ impl Screens {
         let before = std::mem::replace(&mut self.boxes.covered, shown.map(|own| own.downgrade()));
         // It may be gone by then.
         let _ = before.map(|own| own.update(cx, |own, cx| own.set_covered(false, cx)));
-    }
-
-    /// The keys that work wherever the caret is, unless something there needs them.
-    pub(crate) fn hear_key(
-        &mut self,
-        event: &KeystrokeEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if event.action.is_some() {
-            return;
-        }
-        let (key, keys) = (&event.keystroke.key, &event.keystroke.modifiers);
-        let is_command = match Keyboard::of(cx) {
-            Keyboard::Mac => keys.platform,
-            Keyboard::Other => keys.control,
-        };
-        let stops = key == "escape" && !keys.modified();
-        let focuses = key == FOCUS_KEY && is_command && keys.number_of_modifiers() == 1;
-        let Some(own) = self.shown_box().filter(|_| stops || focuses) else {
-            return;
-        };
-        // The settings cover it, and Escape is for them.
-        let shell = self.shell.upgrade();
-        if shell.is_some_and(|shell| shell.read(cx).has_front()) {
-            return;
-        }
-        own.update(cx, |own, cx| {
-            if stops {
-                own.escape(window, cx);
-            } else {
-                own.focus(window, cx);
-            }
-        });
     }
 
     fn hear_box(

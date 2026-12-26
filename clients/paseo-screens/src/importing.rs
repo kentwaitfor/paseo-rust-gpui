@@ -1,13 +1,18 @@
 //! Importing a session: the sheet for it, and what it needs of a daemon.
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Window};
+use gpui::{AnyView, App, Context, Div, Entity, MouseButton, WeakEntity, Window, div};
 use paseo_client::providers::Catalog;
+use paseo_ui::control::Control;
+use paseo_ui::icon::Icon;
+use paseo_ui::layout::Sizing;
+use paseo_ui::text_button::{Look, TextButton};
 use paseo_workspaces::adding::Wish as NewProject;
-use paseo_workspaces::importing::{self, Found, Provider, Question, Scope, Target, Wish};
+use paseo_workspaces::importing::{self, Found, Goal, Home, Provider, Question, Target, Wish};
 use paseo_workspaces::{Subject, WorkspaceKey};
 use paseo_workspaces_view::{ImportSession, ImportSessionEvent, names};
 
+use crate::boxes::SPACE;
 use crate::daemon::Answer;
 use crate::screens::Screens;
 
@@ -37,7 +42,54 @@ pub(crate) struct Sessions {
     arriving: Option<(WorkspaceKey, String)>,
 }
 
+/// The button on the page for a new workspace, at the end of the header of a phone.
+struct ImportButton(WeakEntity<Screens>);
+
+impl Render for ImportButton {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A press on it does not move the window.
+        div()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(button(
+                self.0.clone(),
+                Look::Bare,
+                Sizing::Touch,
+                window,
+                cx,
+            ))
+    }
+}
+
+fn button(
+    screens: WeakEntity<Screens>,
+    look: Look,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Control {
+    TextButton::new(crate::names::NEW_WORKSPACE_IMPORT, "Import session", look)
+        .icon(Icon::Import)
+        .draw(sizing, window, cx)
+        .on_click(Box::new(move |_, window, cx| {
+            // Without the screens there is nothing to import into.
+            let _ = screens.update(cx, |screens, cx| {
+                screens.ask_for_session(Goal::Begin, window, cx);
+            });
+        }))
+}
+
 impl Screens {
+    pub(crate) fn import_on_phones(cx: &mut Context<Self>) -> AnyView {
+        let screens = cx.weak_entity();
+        cx.new(|_| ImportButton(screens)).into()
+    }
+
+    /// Below the box of a wide window.
+    pub(crate) fn draw_import(window: &Window, cx: &Context<Self>) -> Div {
+        let button = button(cx.weak_entity(), Look::Faint, Sizing::Pointer, window, cx);
+        div().flex_none().flex().px(SPACE).pt(SPACE).child(button)
+    }
+
     fn import_target(&self) -> Target {
         let id = self.host().map(|id| id.0).unwrap_or_default();
         Target {
@@ -47,10 +99,10 @@ impl Screens {
         }
     }
 
-    /// Opens the sheet. Without a scope, the agent goes to the workspace of the session's folder.
+    /// Opens the sheet.
     pub(crate) fn ask_for_session(
         &mut self,
-        scope: Option<Scope>,
+        goal: Goal,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -62,7 +114,7 @@ impl Screens {
             sheet
         });
         self.follow_import(window, cx);
-        sheet.update(cx, |sheet, cx| sheet.open(scope, window, cx));
+        sheet.update(cx, |sheet, cx| sheet.open(goal, window, cx));
         // Without the shell nobody can import anything.
         let _ = self.shell.update(cx, |shell, cx| {
             shell.open_sheet(names::IMPORTING, sheet, window, cx);
@@ -145,7 +197,7 @@ impl Screens {
                 }
             };
             let _ = sheet.update_in(cx, |sheet, window, cx| sheet.succeed(window, cx));
-            if wish.workspace.is_none() {
+            if !matches!(wish.home, Home::Workspace(_)) {
                 // The project of its folder may not be here yet.
                 let path = imported.folder.clone();
                 if daemon

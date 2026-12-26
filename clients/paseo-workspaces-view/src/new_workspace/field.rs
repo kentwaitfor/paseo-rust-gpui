@@ -37,6 +37,8 @@ pub(super) struct Field {
     /// A word before the value, for where the label can't be seen.
     pub(super) before: Option<&'static str>,
     pub(super) value: SharedString,
+    /// What tells more of it.
+    pub(super) after: Option<SharedString>,
     pub(super) is_disabled: bool,
 }
 
@@ -61,14 +63,20 @@ impl Field {
         let place = div().size(icon::MD).flex_none().flex().items_center();
         let place = place.justify_center().child(self.icon);
         let before = self.before.filter(|_| !is_compact);
-        let text = match before {
-            None => StyledText::new(self.value.clone()),
-            Some(before) => {
-                let pale = HighlightStyle::color(colors.foreground_extra_muted.into());
-                let text = format!("{before} {}", self.value);
-                StyledText::new(text).with_highlights([(0..before.len(), pale)])
-            }
-        };
+        let pale = HighlightStyle::color(colors.foreground_extra_muted.into());
+        let mut text = String::new();
+        let mut highlights = vec![];
+        if let Some(before) = before {
+            text = format!("{before} ");
+            highlights.push((0..before.len(), pale));
+        }
+        text.push_str(&self.value);
+        if let Some(after) = &self.after {
+            let start = text.len();
+            text = format!("{text} {after}");
+            highlights.push((start..text.len(), pale));
+        }
+        let text = StyledText::new(text).with_highlights(highlights);
         let value = div()
             .min_w_0()
             .truncate()

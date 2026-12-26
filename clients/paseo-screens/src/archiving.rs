@@ -8,9 +8,9 @@ use paseo_client::Failure;
 use paseo_client::directory::{Agent, ArchiveWish, Wanted};
 use paseo_completion::Own;
 use paseo_composer::new_draft;
+use paseo_shortcuts::Action;
 use paseo_ui::toast::{self, Button, Toast};
 use paseo_workspaces::{ClosedTab, DraftSetup, Loss, Subject, WorkspaceKey};
-use paseo_workspaces_view::REOPEN_CLOSED;
 
 use crate::daemon::{Answer, History};
 use crate::names;
@@ -18,7 +18,7 @@ use crate::screens::Screens;
 
 /// How long the user can take it back with the button.
 const UNDO: Duration = Duration::from_secs(6);
-const DIVERGED: &str =
+pub(crate) const DIVERGED: &str =
     "Reloaded agent, but the provider's history doesn't match this chat, so it wasn't synced";
 
 /// The tabs that closed together, while the message about it can be there.
@@ -140,7 +140,7 @@ impl Screens {
             });
         });
         let (text, undo) = match count {
-            1 => ("Agent archived".into(), undo.shortcut(REOPEN_CLOSED)),
+            1 => ("Agent archived".into(), undo.shortcut(Action::ReopenTab)),
             _ => (format!("{count} agents archived"), undo),
         };
         let toast = Toast::new(text).named(names::AGENT_ARCHIVED);

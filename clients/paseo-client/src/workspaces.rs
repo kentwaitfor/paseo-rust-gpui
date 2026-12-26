@@ -10,7 +10,9 @@ use paseo_protocol::{
     WorkspaceArchiveUndoResponsePayload, WorkspaceArchiveWarning, WorkspaceClearAttentionRequest,
     WorkspaceClearAttentionRequestWorkspaceId, WorkspaceClearAttentionResponsePayload,
     WorkspaceMarkUnreadRequest, WorkspaceMarkUnreadResponsePayload, WorkspacePinSetRequest,
-    WorkspacePinSetResponsePayload, WorkspaceTitleSetRequest, WorkspaceTitleSetResponsePayload,
+    WorkspacePinSetResponsePayload, WorkspaceRecoveryRestoreRequest,
+    WorkspaceRecoveryRestoreResponsePayload, WorkspaceTitleSetRequest,
+    WorkspaceTitleSetResponsePayload,
 };
 
 use crate::questions::Failure;
@@ -63,6 +65,23 @@ pub fn marked_read(answer: &WorkspaceClearAttentionResponsePayload) -> Result<()
         answer.success,
         &answer.error,
         "Failed to clear workspace attention",
+    )
+}
+
+/// Brings it back from the archive.
+pub fn restore(workspace: &str) -> WorkspaceRecoveryRestoreRequest {
+    WorkspaceRecoveryRestoreRequest {
+        r#type: Default::default(),
+        workspace_id: workspace.into(),
+        request_id: String::new(),
+    }
+}
+
+pub fn restored(answer: &WorkspaceRecoveryRestoreResponsePayload) -> Result<(), Failure> {
+    agreed(
+        answer.accepted,
+        &answer.error,
+        "Workspace recovery was rejected by the host",
     )
 }
 

@@ -830,7 +830,7 @@ fn told(
         .and_then(|config| config.terminal_profiles.as_deref());
     let status = client.status();
     let server = status.server.as_ref();
-    let can = |feature| server.is_some_and(|server| server.can(feature));
+    let can = |feature: &str| server.is_some_and(|server| server.can(feature));
     Told {
         machine,
         host: server.map(|server| server.server_id.clone()),
@@ -876,6 +876,7 @@ fn told(
         has_labels: can("workspaceLabels"),
         profiles: Profile::all(profiles),
         url_host: client.address().direct_host().map(Into::into),
+        archive: paseo_command_center_contents::Can::of(can),
         directory: directory.shown(),
         can: Can {
             change_files: can("fsEntryOps"),
@@ -1096,12 +1097,11 @@ pub(crate) fn connect(
             // The screens, the settings or the menu for help hear it.
             Asked::AddProject
             | Asked::NewWorkspace
-            | Asked::ArchiveWorkspace
-            | Asked::UndoArchive
             | Asked::DisplayPreferences
             | Asked::OpenSettings
             | Asked::ToggleSettings
-            | Asked::Diagnostics => {}
+            | Asked::Diagnostics
+            | Asked::TerminalProfiles => {}
         })
         .detach();
     own

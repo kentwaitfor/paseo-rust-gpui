@@ -32,6 +32,7 @@ use self::rows::{Rows, Spot};
 use self::surface::Surface;
 use crate::names::{Name, Named};
 use crate::shortcut::Keyboard;
+use crate::shortcuts::TEXT_FIELD;
 
 /// What a field is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -663,6 +664,7 @@ impl Render for TextField {
             // The dots of a secret, not what it says.
             .aria_value(self.shown.clone())
             .aria_placeholder(self.placeholder.clone())
+            .key_context(TEXT_FIELD)
             .track_focus(&self.focus)
             // Some shortcuts of the app belong to the text here.
             .key_context("TextField")

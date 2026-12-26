@@ -19,6 +19,6 @@ pub use attach::Wanted;
 pub use completion::{Commands, Offers};
 pub use controls::ProfileAct;
 pub use controls::{mode_icon, option_icon};
-pub use message_box::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox, Purpose};
+pub use message_box::{BoxEvent, Enlarge, Feed, Launching, MessageBox, Purpose};
 pub use references::{ReferenceEvent, References, Repository};
 pub use sizes::BESIDE_BOX;

@@ -145,6 +145,27 @@ pub enum Outcome {
     Ran(Id),
 }
 
+/// What a key does if whoever may do it does not decline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    pub id: Id,
+    pub action: Action,
+    pub digit: Option<Digit>,
+    /// What has the focus gets the key as well.
+    pub passes: bool,
+    /// Not again while the key is held.
+    pub is_once: bool,
+}
+
+/// What a key can do.
+#[derive(Debug)]
+pub struct Found {
+    /// The first of these that is not declined.
+    pub runs: Vec<Run>,
+    /// If all of them are.
+    begun: Option<Begun>,
+}
+
 /// The keys pressed so far may be how these begin.
 #[derive(Debug)]
 struct Begun {
@@ -242,7 +263,61 @@ impl Shortcuts {
         self.begun = None;
     }
 
-    /// Finds what a key does, and does it. Modifiers on their own are no keys here.
+    /// Finds what a key can do, and tells nobody. Modifiers on their own are no keys here. After
+    /// this, [`Self::start_over`] is due, and [`Self::wait_for`] if nobody runs any of it.
+    pub fn find(
+        &self,
+        press: &Press,
+        now: &Situation,
+        time: Duration,
+        can_run: impl Fn(Action) -> bool,
+    ) -> Found {
+        let begun = self.begun.as_ref().filter(|begun| time < begun.ends);
+        let step = begun.map_or(0, |begun| begun.step);
+        let is_mac = now.platform.is_mac;
+        let mut pressed = Vec::new();
+        for shortcut in &self.all {
+            let is_begun = |begun: &Begun| begun.ids.contains(&shortcut.id);
+            let is_next = begun.is_none_or(is_begun)
+                && shortcut.is_pressed(step, press, is_mac)
+                && shortcut.when.holds(now);
+            if !is_next {
+                continue;
+            }
+            let is_last = step + 1 == shortcut.combos().len();
+            if is_last || step > 0 || can_run(shortcut.action) {
+                pressed.push((shortcut, is_last));
+            }
+        }
+        // The person's own keys go first.
+        pressed.sort_by_key(|(shortcut, _)| Reverse(shortcut.is_changed));
+        let ends = pressed.iter().take_while(|(_, is_last)| *is_last);
+        let runs = ends.map(|(shortcut, _)| Run {
+            id: shortcut.id,
+            action: shortcut.action,
+            digit: press.digit().filter(|_| shortcut.has_digit),
+            passes: shortcut.passes,
+            is_once: shortcut.is_once,
+        });
+        let longer = pressed.iter().filter(|(_, is_last)| !is_last);
+        let ids: Vec<_> = longer.map(|(shortcut, _)| shortcut.id).collect();
+        Found {
+            runs: runs.collect(),
+            begun: (!ids.is_empty()).then(|| Begun {
+                step: step + 1,
+                ids,
+                ends: time + PATIENCE,
+            }),
+        }
+    }
+
+    /// Goes on with those that `found` may be the beginning of. False if there are none.
+    pub fn wait_for(&mut self, found: Found) -> bool {
+        self.begun = found.begun;
+        self.begun.is_some()
+    }
+
+    /// Finds what a key does, and does it.
     pub fn press(
         &mut self,
         press: &Press,
@@ -250,41 +325,17 @@ impl Shortcuts {
         time: Duration,
         actions: &mut impl Actions,
     ) -> Outcome {
-        let begun = self.begun.take().filter(|begun| time < begun.ends);
-        let step = begun.as_ref().map_or(0, |begun| begun.step);
-        let is_mac = now.platform.is_mac;
-        let mut pressed = Vec::new();
-        for shortcut in &self.all {
-            let is_begun = |begun: &Begun| begun.ids.contains(&shortcut.id);
-            let is_next = begun.as_ref().is_none_or(is_begun)
-                && shortcut.is_pressed(step, press, is_mac)
-                && shortcut.when.holds(now);
-            if !is_next {
-                continue;
-            }
-            let is_last = step + 1 == shortcut.combos().len();
-            if is_last || step > 0 || actions.can_run(shortcut.action) {
-                pressed.push((shortcut, is_last));
+        let found = self.find(press, now, time, |action| actions.can_run(action));
+        self.start_over();
+        for run in &found.runs {
+            if actions.run(run.action, run.digit) {
+                return Outcome::Ran(run.id);
             }
         }
-        // The person's own keys go first.
-        pressed.sort_by_key(|(shortcut, _)| Reverse(shortcut.is_changed));
-        for (shortcut, is_last) in &pressed {
-            if !is_last {
-                let longer = pressed.iter().filter(|(_, is_last)| !is_last);
-                self.begun = Some(Begun {
-                    step: step + 1,
-                    ids: longer.map(|(shortcut, _)| shortcut.id).collect(),
-                    ends: time + PATIENCE,
-                });
-                return Outcome::Waiting;
-            }
-            let digit = press.digit().filter(|_| shortcut.has_digit);
-            if actions.run(shortcut.action, digit) {
-                return Outcome::Ran(shortcut.id);
-            }
+        match self.wait_for(found) {
+            true => Outcome::Waiting,
+            false => Outcome::Passed,
         }
-        Outcome::Passed
     }
 
     /// Those that are in each other's way.

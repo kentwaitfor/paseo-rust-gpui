@@ -25,7 +25,7 @@ pub use context::Context;
 pub use drafts::{Drafts, For, new_draft};
 pub use failure::describe;
 pub use form::{Form, Known, Start};
-pub use last_used::{Isolation, LastUsed};
+pub use last_used::{Isolation, LastUsed, LaunchTarget};
 pub use own_options::{Available, Setup};
 pub use queue::{Cause, Names, Queue, Waiting, in_chat, present};
 pub use recall::{Arrow, Recall, sent};

@@ -165,7 +165,7 @@ impl Digit {
 }
 
 impl Press {
-    pub(crate) fn digit(&self) -> Option<Digit> {
+    pub fn digit(&self) -> Option<Digit> {
         let place = &self.place;
         let on_pad = || place.strip_prefix("Numpad");
         Digit::read(match place.strip_prefix(ANY_DIGIT).or_else(on_pad) {
@@ -236,6 +236,24 @@ pub enum Modifier {
     /// Command, or the key with the Windows sign.
     Meta,
     Control,
+}
+
+impl Modifier {
+    /// As people read it.
+    pub fn shown(self, is_mac: bool) -> &'static str {
+        let part = match self {
+            Self::Alt => Part::Alt,
+            // Also where there is no Command key.
+            Self::Meta => Part::Main,
+            Self::Control => Part::Ctrl,
+        };
+        part.sign(is_mac)
+    }
+}
+
+/// A key without modifiers, as people read it.
+pub fn shown_key(key: &str) -> &str {
+    Part::Key(key).sign(false)
 }
 
 impl Combo {

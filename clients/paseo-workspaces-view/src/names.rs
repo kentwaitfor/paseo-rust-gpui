@@ -273,6 +273,11 @@ pub fn title(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-title", key)
 }
 
+/// The number of the row, for the keys that go to it.
+pub fn number(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-number", key)
+}
+
 pub fn waiting_count(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-waiting-count", key)
 }

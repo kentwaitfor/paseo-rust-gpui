@@ -16,7 +16,7 @@ use paseo_protocol::{AgentMode, AgentRewindMode, ProviderSnapshotEntry};
 use paseo_settings::ThemeChoice;
 use paseo_shortcuts::{Changes, Shortcuts};
 use paseo_ui::icon::Icon;
-use paseo_workspaces::Grouping;
+use paseo_workspaces::{Choice as OfLabel, Grouping, Label, LabelColor, LabelName};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -56,6 +56,8 @@ struct ToldWorkspace {
     open: Option<ToldTab>,
     can_split: bool,
     has_browser: bool,
+    /// The name, the color and whether the workspace has it.
+    labels: Vec<(String, String, bool)>,
 }
 
 #[derive(Deserialize)]
@@ -240,6 +242,20 @@ impl ToldAgent {
     }
 }
 
+fn of_label((name, color, is_assigned): &(String, String, bool)) -> OfLabel {
+    let mut colors = LabelColor::ALL.into_iter();
+    OfLabel {
+        label: Label {
+            name: LabelName::new(name).unwrap(),
+            color: colors
+                .find(|own| own.label().to_lowercase() == *color)
+                .unwrap(),
+        },
+        is_assigned: *is_assigned,
+        is_pending: false,
+    }
+}
+
 fn capabilities(more: &Map<String, Value>) -> Value {
     let mut all = json!({
         "supportsStreaming": true, "supportsSessionPersistence": true, "supportsDynamicModes": true,
@@ -271,6 +287,7 @@ fn entries(story: &Story) -> Vec<Rc<Entry<Paseo>>> {
             }),
             can_split: told.can_split,
             has_browser: told.has_browser,
+            labels: told.labels.iter().map(of_label).collect(),
         }));
     }
     if let Some(told) = &story.agent {
@@ -302,6 +319,7 @@ fn does(does: &Do) -> Value {
         Do::Git(action) => json!([["git", action.id()]]),
         Do::ArchiveWorkspace => json!([["archives"]]),
         Do::RenameWorkspace => runs("workspace.rename"),
+        Do::Label(own) => json!([["labels", own.label.name.as_str(), own.is_assigned]]),
         Do::CopyPath => json!([["copies", "path"]]),
         Do::CopyBranch => json!([["copies", "branch"]]),
         Do::ShowSetup => runs("workspace.setup.show"),
@@ -348,6 +366,7 @@ fn drawn(entry: &Entry<Paseo>) -> Value {
         Glyph::Bold(icon) => (icon, json!(2.2)),
         Glyph::Bolder(icon) => (icon, json!(2.4)),
         Glyph::Swatch(color) => return json!(["swatch", format!("#{color:06x}")]),
+        Glyph::Label(color) => return json!(["label", color.label().to_lowercase()]),
     };
     // Theirs were drawn before, by something else that is compared elsewhere.
     if let Task::Run(Do::Git(action)) = &entry.task {

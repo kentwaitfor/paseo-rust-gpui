@@ -64,8 +64,14 @@ mod adding;
 mod archiving;
 #[path = "screens/arranging.rs"]
 mod arranging;
+#[path = "screens/away.rs"]
+mod away;
 #[path = "screens/background_work.rs"]
 mod background_work;
+#[path = "screens/center.rs"]
+mod center;
+#[path = "screens/center_entries.rs"]
+mod center_entries;
 #[path = "screens/changing.rs"]
 mod changing;
 #[path = "screens/commands.rs"]
@@ -88,10 +94,14 @@ mod importing;
 mod issues;
 #[path = "screens/kept_pictures.rs"]
 mod kept_pictures;
+#[path = "screens/keys.rs"]
+mod keys;
 #[path = "screens/labels.rs"]
 mod labels;
 #[path = "screens/large_box.rs"]
 mod large_box;
+#[path = "screens/launching.rs"]
+mod launching;
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
 #[path = "screens/new_agents.rs"]
@@ -102,6 +112,8 @@ mod new_workspace;
 mod outline;
 #[path = "screens/own_commands.rs"]
 mod own_commands;
+#[path = "screens/panels.rs"]
+mod panels;
 #[path = "screens/pictures.rs"]
 mod pictures;
 #[path = "screens/profiles.rs"]
@@ -147,6 +159,7 @@ struct Asked {
     notes: Rc<RefCell<Vec<String>>>,
     explorer: explorer::Folders,
     files: files::Files,
+    archive: RefCell<away::Archive>,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
@@ -188,6 +201,7 @@ impl Default for Asked {
         Self {
             page: Default::default(),
             background_work: Default::default(),
+            archive: Default::default(),
             notes: Rc::default(),
             explorer: Default::default(),
             files: Default::default(),

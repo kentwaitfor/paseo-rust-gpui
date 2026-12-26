@@ -29,6 +29,13 @@ struct Order {
     waker: Option<Waker>,
 }
 
+impl AskedByPage {
+    /// Whether somebody wanted a workspace since this was asked last.
+    pub(crate) fn was_ordered(&self) -> bool {
+        self.order.borrow_mut().new.take().is_some()
+    }
+}
+
 impl PageDaemon for Asked {
     fn make_workspace(
         &self,
@@ -91,7 +98,7 @@ fn change() -> Reference {
     }))
 }
 
-fn told() -> Told {
+pub(crate) fn told() -> Told {
     Told {
         host: Some("host".into()),
         machine: Machine {
@@ -147,14 +154,14 @@ impl App {
         json!(order.new.as_ref().expect("an order").source)
     }
 
-    fn first_message(&self) -> Option<String> {
+    pub(crate) fn first_message(&self) -> Option<String> {
         let order = self.asked.page.order.borrow();
         let new = order.new.as_ref().expect("an order");
         new.agent.as_ref().map(|agent| agent.prompt.text.clone())
     }
 
     /// The daemon has made it, and may still start the agent.
-    fn make(&mut self, id: &str) {
+    pub(crate) fn make(&mut self, id: &str) {
         let made = json!({
             "id": id, "projectId": "repo", "projectDisplayName": "repo", "projectRootPath": "/",
             "workspaceDirectory": format!("/trees/{id}"), "projectKind": "git", "workspaceKind": "local_checkout",

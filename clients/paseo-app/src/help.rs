@@ -4,7 +4,9 @@ use gpui::prelude::*;
 use gpui::{App, Entity, WeakEntity, Window};
 use paseo_help_view::{Diagnostics, HelpButton, Wish, names};
 use paseo_settings_view::Choices;
+use paseo_shortcuts::Action;
 use paseo_ui::shell::{Asked, Menus, Shell};
+use paseo_ui::shortcuts;
 
 use crate::daemon::{Daemons, report};
 
@@ -77,8 +79,15 @@ fn hear(
             Wish::Settings => {
                 let _ = shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
             }
+            Wish::Shortcuts => {
+                // Without the shell there is nothing left to show them in.
+                let _ = shell.update(cx, |shell, cx| shell.toggle_shortcuts(window, cx));
+            }
+            Wish::Archived => {
+                shortcuts::run(Action::ShowArchived, window, cx);
+            }
             // There is nothing yet that could open.
-            Wish::Shortcuts | Wish::Hosts | Wish::Usage | Wish::Archived | Wish::Schedules => {}
+            Wish::Hosts | Wish::Usage | Wish::Schedules => {}
         })
         .detach();
 }

@@ -4,10 +4,10 @@
 use std::rc::Rc;
 
 use gpui::{AnyView, App};
+use paseo_shortcuts::Action;
 
 use crate::icon::Icon;
 use crate::names::{self, Name};
-use crate::shortcut::Shortcut;
 
 /// In the order they have in the footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,10 +78,10 @@ impl FooterAction {
         }
     }
 
-    pub fn shortcut(self) -> Option<Shortcut> {
+    pub fn shortcut(self) -> Option<Action> {
         match self {
-            Self::AddProject => Some(Shortcut::same("O")),
-            Self::Settings => Some(Shortcut::same(",")),
+            Self::AddProject => Some(Action::OpenProject),
+            Self::Settings => Some(Action::ToggleSettings),
             Self::Usage | Self::Hosts | Self::Schedules | Self::Archived | Self::Help => None,
         }
     }

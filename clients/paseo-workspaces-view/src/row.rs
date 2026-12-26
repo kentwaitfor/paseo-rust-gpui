@@ -2,7 +2,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, Entity, MouseButton, MouseDownEvent, Role, SharedString, Toggled, Window, div, px,
+    App, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Role, SharedString, Toggled, Window,
+    div, px,
 };
 use paseo_content::diff::compact;
 use paseo_ui::control::{Control, Press, Ring};
@@ -54,6 +55,8 @@ pub(crate) struct Extras {
     pub(crate) field: Option<Entity<TitleField>>,
     /// Beside it, and those that just leave.
     pub(crate) cards: Vec<gpui::AnyElement>,
+    /// While the key is held that goes to it.
+    pub(crate) number: Option<usize>,
 }
 
 pub(crate) fn row(
@@ -87,8 +90,15 @@ pub(crate) fn row(
             title(own, (is_bright, is_dragged), look, &backdrop, theme).into_any_element()
         }
     };
+    let number = extras.number;
     // Elsewhere the menu has its place, but nobody needs that now.
-    let has_time = !sizes.shows_all() || extras.is_picked.is_some();
+    let trail = if sizes.shows_all() && !is_picking {
+        Trail::Absent
+    } else if extras.number.is_some() || own.is_archiving {
+        Trail::Hidden
+    } else {
+        Trail::Shown
+    };
     let has_scrim = extras.is_hovered && !sizes.shows_all();
     let actions = extras.kebab.map(|mut kebab| {
         let archive = kebab.archive.take();
@@ -107,7 +117,7 @@ pub(crate) fn row(
         .items_start()
         .gap_2()
         .child(title)
-        .child(at_end(own, &backdrop, actions, has_time, look, theme));
+        .child(at_end(own, &backdrop, actions, trail, look, theme));
     let details = meta::meta(row, shown, presses.open_change, sizes, cx);
     let element = div()
         .group(backdrop.item.clone())
@@ -153,6 +163,7 @@ pub(crate) fn row(
         })
         .child(
             div()
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .when(is_dragged, |content| content.mx(lifted::beyond()))
@@ -176,11 +187,40 @@ pub(crate) fn row(
                         .min_w_0()
                         .child(line)
                         .children(details.map(|line| line.opacity(dim))),
+                )
+                .children(
+                    number
+                        .filter(|_| !is_picking)
+                        .map(|number| draw_number(number, own, theme)),
                 ),
         );
     let focus = presses.focus;
     Control::new(name, element, Ring::Around(radius::LG))
         .on_keyboard(move |is_on, window, cx| focus(&is_on, window, cx))
+}
+
+/// Over the end of the title.
+fn draw_number(number: usize, own: &Workspace, theme: &Theme) -> impl IntoElement {
+    div()
+        .named(names::number(&own.key))
+        .absolute()
+        .top(px(1.))
+        .right_0()
+        .min_w(px(18.))
+        .h(px(18.))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::SM)
+        .border_1()
+        .border_color(theme.colors.surface2)
+        .bg(theme.colors.surface0)
+        .text_size(theme.font_sizes.sm)
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(14.))
+        .text_color(theme.colors.foreground_muted)
+        .child(number.to_string())
 }
 
 /// All that a screen reader says of it.
@@ -237,6 +277,15 @@ fn title(
     title.child(SharedString::from(look.shown.title(own).to_owned()))
 }
 
+/// The time or how much changed, at the end of a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trail {
+    Shown,
+    /// Something else is there for a moment. It keeps its place, or the title would move.
+    Hidden,
+    Absent,
+}
+
 /// What the mouse finds at the end of a row.
 struct Actions {
     scrim: Option<gpui::AnyElement>,
@@ -248,7 +297,7 @@ fn at_end(
     own: &Workspace,
     backdrop: &Backdrop,
     actions: Option<Actions>,
-    has_time: bool,
+    trail: Trail,
     look: &Look,
     theme: &Theme,
 ) -> Div {
@@ -279,7 +328,7 @@ fn at_end(
         .children(waits)
         .children(beats)
         .child(
-            slot(own, backdrop, has_time, look, theme).when_some(actions, |slot, actions| {
+            slot(own, backdrop, trail, look, theme).when_some(actions, |slot, actions| {
                 slot.children(actions.scrim).child(
                     div()
                         .absolute()
@@ -296,7 +345,7 @@ fn at_end(
 
 /// The time, or how much changed. Without a mouse to find it with, the menu of the row has its
 /// place.
-fn slot(own: &Workspace, backdrop: &Backdrop, has_time: bool, look: &Look, theme: &Theme) -> Div {
+fn slot(own: &Workspace, backdrop: &Backdrop, trail: Trail, look: &Look, theme: &Theme) -> Div {
     let colors = &theme.colors;
     let trailing = match look.shown.trailing {
         Trailing::Time => own
@@ -305,14 +354,14 @@ fn slot(own: &Workspace, backdrop: &Backdrop, has_time: bool, look: &Look, theme
         Trailing::Diff => own.diff.map(|own| diff(own, theme).into_any_element()),
         Trailing::None => None,
     };
-    let trailing = trailing.filter(|_| has_time).map(|own_text| {
+    let trailing = trailing.filter(|_| trail != Trail::Absent).map(|own_text| {
         div()
             // It ends where the icons at the end of other items end.
             .mr(-TIME_BEYOND)
-            .when(own.is_archiving, |text| text.opacity(0.))
+            .when(trail == Trail::Hidden, |text| text.opacity(0.))
             .child(own_text)
     });
-    let is_wide = trailing.is_some() || !has_time;
+    let is_wide = trailing.is_some() || trail == Trail::Absent;
     let spinner = own.is_archiving.then(|| {
         div()
             .named(names::ARCHIVING)

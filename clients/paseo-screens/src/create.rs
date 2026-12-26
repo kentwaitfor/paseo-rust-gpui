@@ -8,7 +8,7 @@ use paseo_composer::{For, LastUsed};
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceCreateRequestSource as Source};
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::new_workspace::{At, Choice, Place, loose_source, moved, source};
+use paseo_workspaces::new_workspace::{At, Choice, Place, Target, loose_source, moved, source};
 use paseo_workspaces::{DraftSetup, HostId, WorkspaceKey};
 
 use crate::new_agent::known;
@@ -46,6 +46,7 @@ impl Screens {
         };
         let (origin, folder) = (page.origin.clone(), self.folder_of_page(page));
         let (draft, forked) = (&origin.draft, page.forked.clone());
+        self.keep_target(&Target::Chat, cx);
         let has_message = !text.is_empty() || !items.is_empty();
         let known = known(&self.told, &self.providers, &self.profiles, Some(&folder));
         let Some(new) = self.new_agents.all.get(draft) else {
@@ -81,7 +82,7 @@ impl Screens {
         Ok(())
     }
 
-    fn source(&self) -> Result<Source, String> {
+    pub(crate) fn source(&self) -> Result<Source, String> {
         let page = self.page.as_ref().ok_or("Choose a project")?;
         let choice = self.choice(page);
         let project = match &choice {
@@ -117,6 +118,7 @@ impl Screens {
             draft: order.origin.draft.clone(),
             source,
             agent: order.agent.clone(),
+            about: String::new(),
         };
         if let Some(page) = &mut self.page {
             page.is_pending = true;
