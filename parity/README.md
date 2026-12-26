@@ -23,6 +23,7 @@ npm run check -- --runs 10                               # repeat the whole set
 npm run speed                                            # start time, reply times and memory
 npm run long-conversations -- --data <data> --daemon <program> --out <file>   # see below
 npm run app-speed -- --app <path to the Paseo program>    # the desktop app itself, macOS only
+npm run port-speed -- --app ../clients/target/release/paseo-app   # the port's app, see below
 npm run screens -- web-wide                              # also web-phone; add --only <name> for one
 npm run screens -- desktop --app <path to the Paseo program>
 ```
@@ -36,7 +37,7 @@ A daemon under test is configured only through the environment: `PASEO_LISTEN`, 
 other variables set in `src/daemon.ts`. It also has to offer the same `mock` provider as Paseo's
 development mode, with the replies the scenarios use.
 
-`speed`, `app-speed` and `screens` need an otherwise idle machine. `app-speed` opens the app's window once per
+`speed`, `app-speed`, `port-speed` and `screens` need an otherwise idle machine. `app-speed` opens the app's window once per
 repeat, with a profile, home and ports of its own (47630 and 47730). `screens` takes every screen twice, in light and dark,
 and reports any that differ. It uses ports 47610 to 47615, and those plus 100 for the desktop app. On a new
 machine, run `npx playwright install chromium` first. The pictures are not kept in the repository.
@@ -47,6 +48,13 @@ machine, run `npx playwright install chromium` first. The pictures are not kept 
 the original and another daemon in turn, and changes which one goes first. Without `--daemon` it compares the original
 with itself, which shows how much the numbers vary on their own. Add `--skip-terminal` for a daemon without terminals.
 The top of `src/speed.ts` lists the other options.
+
+`npm run port-speed` measures the port's app as `app-speed` measures the original: until the first picture and until the
+list of workspaces, memory, the time between pictures while a long answer arrives, and how long a letter takes to show.
+The app has to be built with `cargo build --release -p paseo-app --features paseo-ui/measure` in `clients`, because no
+other build answers the questions of the test. Its window has to stay in front, so start nothing else meanwhile. The
+result goes to `speed/`. If the original was measured on the same kind of processor, the two are compared: no middle
+value of the port may be higher than the highest one of the original. Measure both on the same day.
 
 On Linux the daemon runs in a control group of its own. The kernel then also counts the processor time of children that
 have ended. Memory is the proportional set size, so shared pages count once. `highestAnonymousMb` is the highest

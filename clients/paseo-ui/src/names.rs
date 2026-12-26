@@ -2,7 +2,9 @@
 //!
 //! They are Paseo's test IDs, so that its interface tests can find the same things here.
 
-use gpui::{InteractiveElement, SharedString, Stateful};
+#[cfg(all(feature = "measure", not(target_family = "wasm")))]
+use gpui::StatefulInteractiveElement;
+use gpui::{Element, InteractiveElement, SharedString, Stateful};
 
 /// The name of an element.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -110,10 +112,14 @@ pub const SHEET_CLOSE: Name = Name::new("sheet-close");
 pub const SHEET_HANDLE: Name = Name::new("sheet-handle");
 
 /// Gives an element its name.
-pub trait Named: InteractiveElement {
+pub trait Named: InteractiveElement + Element {
     fn named(self, name: Name) -> Stateful<Self> {
+        #[cfg(all(feature = "measure", not(target_family = "wasm")))]
+        if let Some(place) = crate::measure::drawn(&name) {
+            return self.id(name.0).track_scroll(&place);
+        }
         self.debug_selector(|| name.0.to_string()).id(name.0)
     }
 }
 
-impl<E: InteractiveElement> Named for E {}
+impl<E: InteractiveElement + Element> Named for E {}
