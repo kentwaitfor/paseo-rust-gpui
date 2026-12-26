@@ -1,6 +1,6 @@
 [package]
 name = "paseo-system-notifications"
-description = "Shows notices on Linux and in browsers"
+description = "Shows notices on macOS, on Linux and in browsers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,23 @@ paseo-notifications = { path = "../paseo-notifications" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4.19"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = { version = "0.6", default-features = false }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSDockTile", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSBundle", "NSError", "NSString"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
+  "UNNotification",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationSound",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+  "bitflags",
+  "block2",
+] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 js-sys = "0.3"

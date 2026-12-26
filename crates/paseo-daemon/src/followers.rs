@@ -494,7 +494,7 @@ mod tests {
     use std::sync::Mutex;
 
     use futures_util::FutureExt;
-    use paseo_core::agents::{Plan, Session, Work};
+    use paseo_core::agents::{Plan, Session, Watch, Work};
     use paseo_core::timeline::ToolCall;
     use serde_json::json;
 
@@ -708,6 +708,25 @@ mod tests {
         let letters = scene.letters().await;
         assert_eq!(letters.len(), 1, "{letters:?}");
         assert!(letters[0].1.text.contains("1 done"));
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_not_done_while_it_follows_a_pull_request() {
+        let (a, mut b) = (agent("a"), agent("b"));
+        let scene = Scene::new(&[&a, &b]).await;
+        scene.follow("a", "b").await;
+        let watch = Watch {
+            url: "https://github.com/a/b/pull/1".into(),
+            description: "a/b #1".into(),
+            since: "then".into(),
+            token: "secret".into(),
+        };
+        assert!(b.has_errands(vec![watch.into()]));
+        scene.turn(&mut b, "1", asked());
+        assert_eq!(scene.letters().await, []);
+        assert!(b.has_errands(vec![]));
+        scene.updates.publish(Update::Agent(Box::new(b)));
+        assert_eq!(scene.letters().await.len(), 1);
     }
 
     #[tokio::test]

@@ -23,4 +23,5 @@ pub mod skills;
 pub mod suggestions;
 pub mod tickets;
 pub mod timeline;
+pub mod watches;
 pub mod workspaces;

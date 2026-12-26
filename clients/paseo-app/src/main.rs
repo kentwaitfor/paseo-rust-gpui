@@ -1,6 +1,7 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod adding;
+mod background_work;
 mod daemon;
 mod help;
 mod host_config;

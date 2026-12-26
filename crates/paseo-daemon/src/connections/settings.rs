@@ -31,7 +31,8 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
     let fixed = json!({
         "tools": { "enabled": tools.are_on, "groups": {
             "orchestration": tools.of_agents,
-            "schedules": false, "changeRequests": false, "browser": false,
+            "changeRequests": tools.watches,
+            "schedules": false, "browser": false,
         } },
         "mcp": { "enabled": tools.are_served, "injectIntoAgents": tools.are_on },
         "browserTools": { "enabled": false },

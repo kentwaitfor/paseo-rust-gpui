@@ -15,6 +15,7 @@ use crate::adapters::skills::SkillFolders;
 use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
 use crate::catalogs::{Catalogs, Known, Providers};
+use crate::code_hosts::CodeHosts;
 use crate::config::{Password, Proxies, RelayPlace};
 use crate::connections::outbox::{Inbox, Outgoing};
 use crate::connections::provider_requests::{self, Form, Old};
@@ -34,6 +35,7 @@ use crate::skills::Skills;
 use crate::terminal_worker::launch_inside;
 use crate::terminals::{self, Terminals};
 use crate::updates::{Notice, Updates};
+use crate::watches::Watches;
 use crate::workspaces::Directory;
 
 /// Keeps the test provider busy.
@@ -60,6 +62,10 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
     let start = terminals::start(None);
     let terminals = Terminals::load(home, launch, start, None, Arc::clone(&updates));
     let terminals = terminals.await;
+    let code_hosts = Arc::new(CodeHosts::default());
+    let sources = Arc::<CodeHosts>::clone(&code_hosts);
+    let audience = Arc::new(Arc::downgrade(&agents));
+    let watches = Watches::start(&folder.0, sources, audience).await;
     Daemon {
         home: folder.0.clone(),
         followers: agents.tell_followers("s".into()).await.unwrap(),
@@ -79,7 +85,8 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         agents,
         icons: Icons::new(&folder.0),
         installations: Arc::new(Installations::new(Arc::clone(&updates))),
-        code_hosts: Default::default(),
+        code_hosts,
+        watches,
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         diffs: Arc::default(),
         lists: Lists::default(),

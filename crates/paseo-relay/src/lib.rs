@@ -20,9 +20,13 @@ pub use channel::{Channel, Received};
 pub use handshake::{Answer, ClientHandshake, Refused, accept};
 pub use keys::{DaemonKeys, PublicKey, WrongKey};
 pub use offer::{Offer, OfferError, Relay, RouteId};
+pub use records::longest_sealed_in;
 
 /// Paseo's own relay.
 pub const HOSTED: &str = "relay.paseo.sh:443";
+
+/// The largest message that a relay passes on.
+pub const LARGEST: usize = 32 * 1024 * 1024;
 
 /// Fills a buffer with random bytes that nobody can guess. A browser has another source than the
 /// daemon, so each caller brings its own.
