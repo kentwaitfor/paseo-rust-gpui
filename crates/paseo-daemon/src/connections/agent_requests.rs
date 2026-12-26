@@ -1136,7 +1136,10 @@ pub async fn cancel(
         request_id: request.request_id?,
         agent_id: request.agent_id,
         agent: agent.as_ref().map(describe::agent),
-        error: Some(canceled.err().map(|error| error.to_string())),
+        error: Some(canceled.err().map(|error| match error {
+            AgentError::NotFound(id) => format!("Agent {id} not found"),
+            error => error.to_string(),
+        })),
     };
     Some(SessionOutboundMessage::CancelAgentResponse(Box::new(
         CancelAgentResponseMessage {

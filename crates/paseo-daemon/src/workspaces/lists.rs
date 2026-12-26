@@ -56,6 +56,12 @@ impl Directory {
         known.of_project(id).into_iter().cloned().collect()
     }
 
+    /// The same in their usual order.
+    pub async fn listed_of_project(&self, id: &str) -> Vec<Workspace> {
+        let known = self.known.lock().await;
+        known.listed_of_project(id).into_iter().cloned().collect()
+    }
+
     /// The workspace of an agent that does not name one.
     pub async fn owner(&self, resident: &Resident) -> Option<String> {
         let known = self.known.lock().await;
