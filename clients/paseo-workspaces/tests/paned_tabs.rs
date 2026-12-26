@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{List, Terminal};
-use paseo_workspaces::{HostId, Layouts, PaneId, Side, Subject, TabPlace, Tabs, WorkspaceKey};
+use paseo_workspaces::{
+    DropPlace, HostId, Insertion, Layouts, PaneId, Side, Subject, TabDrop, TabPlace, Tabs,
+    WorkspaceKey,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -444,4 +447,68 @@ fn a_new_pane_is_not_taken_for_one_that_closed() {
     tabs.focus_pane(&main);
     tabs.put_back(&agent("b"), &place);
     assert_eq!(tabs.paned().pane_of(&agent("b")), Some(&main));
+}
+
+/// `a` and `b` in the first pane and `c` in another one on its right, which has the focus.
+fn beside() -> (Tabs, [PaneId; 2]) {
+    let mut tabs = Tabs::new(key());
+    for id in ["a", "b", "c"] {
+        tabs.go_to(terminal(id));
+    }
+    let main = tabs.paned().panes().focused().clone();
+    let right = tabs.split_with(&terminal("c"), &main, Side::Right);
+    (tabs, [main, right.expect("there is room")])
+}
+
+fn terminal(id: &str) -> Subject {
+    Subject::Terminal(id.into())
+}
+
+#[test]
+fn a_dragged_tab_goes_where_the_user_lets_it_go() {
+    let (mut tabs, [main, right]) = beside();
+    let row = |tabs: &Tabs, pane: &PaneId| tabs.paned().row(pane).to_vec();
+    let in_row = |pane: &PaneId, mark, index| TabDrop::InRow {
+        pane: pane.clone(),
+        place: Insertion { mark, index },
+    };
+    let on = |pane: &PaneId, place| TabDrop::On {
+        pane: pane.clone(),
+        place,
+    };
+    tabs.drop_tab(&terminal("a"), &in_row(&main, 2, 1));
+    assert_eq!(row(&tabs, &main), [terminal("b"), terminal("a")]);
+    assert_eq!(
+        *tabs.paned().panes().focused(),
+        right,
+        "it only changes its place"
+    );
+    tabs.drop_tab(&terminal("a"), &in_row(&right, 0, 0));
+    assert_eq!(row(&tabs, &right), [terminal("a"), terminal("c")]);
+    assert_eq!(tabs.selected(), Some(&terminal("a")));
+
+    let before = tabs.clone();
+    tabs.drop_tab(&terminal("a"), &on(&right, DropPlace::Middle));
+    tabs.drop_tab(&terminal("gone"), &on(&main, DropPlace::Middle));
+    assert_eq!(tabs, before);
+    tabs.drop_tab(&terminal("a"), &on(&main, DropPlace::Middle));
+    assert_eq!(row(&tabs, &main), [terminal("b"), terminal("a")]);
+    tabs.drop_tab(&terminal("b"), &on(&right, DropPlace::Beside(Side::Below)));
+    let below = tabs.paned().panes().focused().clone();
+    assert_eq!(row(&tabs, &below), [terminal("b")]);
+    assert_eq!(tabs.paned().panes().open(), [&main, &right, &below]);
+}
+
+#[test]
+fn keys_go_to_the_next_pane_or_take_the_tab_there() {
+    let (mut tabs, [main, right]) = beside();
+    assert!(!tabs.focus_beside(Side::Right));
+    assert!(tabs.focus_beside(Side::Left));
+    assert_eq!(*tabs.paned().panes().focused(), main);
+    assert_eq!(tabs.selected(), Some(&terminal("b")));
+    assert!(!tabs.move_beside(Side::Above));
+    assert!(tabs.move_beside(Side::Right));
+    assert_eq!(tabs.paned().row(&right), [terminal("c"), terminal("b")]);
+    assert_eq!(tabs.selected(), Some(&terminal("b")));
+    assert_eq!(*tabs.paned().panes().focused(), right);
 }

@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::dragging::TabDrop;
+use crate::drops::DropPlace;
 use crate::panes::{GroupId, PaneId, Panes, Side};
 use crate::tabs::{Subject, Tabs};
 
@@ -556,6 +558,50 @@ impl Tabs {
     /// Puts a tab at the end of a pane.
     pub fn move_to(&mut self, subject: &Subject, pane: &PaneId) {
         self.paned.move_to(subject, pane);
+    }
+
+    /// The user dragged a tab and let it go here.
+    pub fn drop_tab(&mut self, subject: &Subject, drop: &TabDrop) {
+        let Some(from) = self.paned.pane_of(subject).cloned() else {
+            return;
+        };
+        match drop {
+            TabDrop::InRow { pane, place } => {
+                let row = self.paned.row(pane);
+                let mut order: Vec<_> = row.iter().filter(|own| *own != subject).cloned().collect();
+                order.insert(place.index.min(order.len()), subject.clone());
+                if from != *pane {
+                    self.move_to(subject, pane);
+                }
+                self.order(pane, &order);
+            }
+            TabDrop::On { pane, place } => match place {
+                DropPlace::Middle if from == *pane => {}
+                DropPlace::Middle => self.move_to(subject, pane),
+                DropPlace::Beside(side) => {
+                    self.split_with(subject, pane, *side);
+                }
+            },
+        }
+    }
+
+    /// Gives the focus to the pane on this side. False if there is none.
+    pub fn focus_beside(&mut self, side: Side) -> bool {
+        let Some(pane) = self.paned.panes().neighbor(side).cloned() else {
+            return false;
+        };
+        self.focus_pane(&pane);
+        true
+    }
+
+    /// Moves the tab that shows to the pane on this side. False if there is none.
+    pub fn move_beside(&mut self, side: Side) -> bool {
+        let pane = self.paned.panes().neighbor(side).cloned();
+        let (Some(pane), Some(subject)) = (pane, self.selected().cloned()) else {
+            return false;
+        };
+        self.move_to(&subject, &pane);
+        true
     }
 
     /// Orders the tabs of a pane from left to right.
