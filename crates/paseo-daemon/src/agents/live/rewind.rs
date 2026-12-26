@@ -12,7 +12,7 @@ use paseo_core::timeline::{Cut, Intent, Item, Verdict};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::Live;
+use super::{Live, Opens};
 use crate::agents::AgentError;
 use crate::providers::{Extent, Handle, Rewound};
 use crate::updates::{Retired, Update};
@@ -101,7 +101,7 @@ impl Live {
         }
         // Only the conversation itself can tell now, when it is opened again.
         self.shut().await;
-        let handle = self.connect_again(false).await?;
+        let handle = self.connect_again(Opens::Again).await?;
         match self.judge_rewind(&*handle, by).await? {
             Settled::Done => Ok(()),
             Settled::Dropped => Err(RewindError::NothingHappened.into()),
