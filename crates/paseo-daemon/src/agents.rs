@@ -16,14 +16,15 @@ mod subagents;
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::Duration;
 
 use futures_util::future::join_all;
 use paseo_core::agents::creating::NoMode;
 use paseo_core::agents::letters::{self, Sender, enveloped, sealed, shown};
 use paseo_core::agents::mailbox::{Haste, Mail};
+use paseo_core::agents::news::End;
 use paseo_core::agents::{
     Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     Target, ToolPolicy, Visibility, parent_in,
@@ -41,7 +42,7 @@ use crate::adapters::storage::{Conversation, Listed, Moving, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::catalogs::{Catalogs, Known, Offered, Providers};
 use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
-use crate::updates::{Update, Updates};
+use crate::updates::{Departure, Update, Updates};
 pub use asking::Question;
 pub use idling::stop_idle;
 pub use import::Resumption;
@@ -182,6 +183,8 @@ pub struct Agents {
     updates: Arc<Updates>,
     /// The daemon stops, so it takes no new agents.
     closing: AtomicBool,
+    /// Messages for agents that are gone, which were still in the queue when the daemon started.
+    strays: SyncMutex<Vec<Departure>>,
 }
 
 /// When a message reaches an agent that is in the middle of a turn. Without a turn, each of them
@@ -466,6 +469,7 @@ impl Agents {
             storage: Arc::new(storage),
             updates,
             closing: AtomicBool::new(false),
+            strays: SyncMutex::default(),
         };
         let mut waiting = agents.storage.waiting.all()?;
         let mut moving: HashMap<_, _> =
@@ -480,11 +484,16 @@ impl Agents {
                 agent.options = provider.options(std::mem::take(&mut agent.options));
             }
             let id = agent.id.clone();
+            let messages = waiting.remove(&id).map(|all| agents.wanted(&agent, all));
             let live = agents.watch(agent, None);
-            if let Some(messages) = waiting.remove(&id) {
-                live.restore(messages).await?;
+            if let Some(messages) = messages {
+                live.restore(messages?).await?;
             }
             agents.live.write().await.insert(id, live);
+        }
+        for (id, messages) in waiting {
+            agents.storage.waiting.clear(&id)?;
+            agents.stray(id, None, End::Deleted, messages);
         }
         Ok(agents)
     }
@@ -2091,6 +2100,7 @@ mod tests {
             haste: None,
             mode: None,
             held: false,
+            brings_back: true,
             interrupted: false,
         };
         for message in [

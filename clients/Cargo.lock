@@ -4296,6 +4296,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-own-daemon"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "jiff",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-protocol"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4368,6 +4378,7 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "uuid",
  "web-time",
 ]
 

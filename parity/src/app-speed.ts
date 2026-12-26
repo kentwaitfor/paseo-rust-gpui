@@ -17,6 +17,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { type Browser, chromium, type Page } from "playwright";
 import { captureFolder, originalDaemon } from "./daemon.ts";
 import { withoutProviders } from "./programs.ts";
+import { continueInSandbox } from "./sandbox.ts";
 import { seed } from "./screens/seed.ts";
 import { World } from "./world.ts";
 
@@ -44,11 +45,14 @@ if (!values.app) {
   process.exit(2);
 }
 const executable = values.app;
+const RESULTS = path.join(import.meta.dirname, "..", "speed");
+continueInSandbox(RESULTS);
 
 async function launch(world: World): Promise<App> {
   const home = path.join(world.root, "desktop-home");
   const startedAt = Date.now();
-  const app = spawn(executable, [`--remote-debugging-port=${DEBUG_PORT}`], {
+  // Chromium cannot start its own sandbox inside the one that this runs in.
+  const app = spawn(executable, [`--remote-debugging-port=${DEBUG_PORT}`, "--no-sandbox"], {
     detached: true,
     stdio: "ignore",
     env: {
@@ -270,6 +274,5 @@ const machine = {
   system: `${os.platform()} ${os.release()} ${os.arch()}`,
   loadBefore: round(loadBefore),
 };
-const folder = path.join(import.meta.dirname, "..", "speed");
-const file = path.join(folder, `${path.basename(captureFolder())}-app.json`);
+const file = path.join(RESULTS, `${path.basename(captureFolder())}-app.json`);
 await writeFile(file, `${JSON.stringify({ machine, settings: { repeats, WORDS, WORD_EVERY_MS }, summary, samples }, null, 1)}\n`);

@@ -178,10 +178,8 @@ pub fn details(
 }
 
 pub async fn health(State(_): State<Arc<Daemon>>) -> Json<Value> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    Json(json!({ "status": "ok", "timestamp": now.as_secs() }))
+    let now = format!("{:.3}", jiff::Timestamp::now());
+    Json(json!({ "status": "ok", "timestamp": now }))
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ mod view;
 mod when;
 mod work;
 
-pub use fork::{Forks, TurnEnd};
+pub use fork::{ForkWish, Forks, Target, TurnEnd};
 pub use known::{Known, Provider};
 pub use rewind::rewinds;
 pub use row::Sides;

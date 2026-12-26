@@ -18,25 +18,25 @@ packages/app/e2e/browser/context-window-meter.spec.ts	the context window hover c
 packages/app/e2e/browser/context-window-meter.spec.ts	the context window sheet shows the agent's usage and refreshes it (dark)	3	Usage reports
 packages/app/e2e/browser/context-window-meter.spec.ts	the context window sheet shows the agent's usage and refreshes it (light)	3	Usage reports
 packages/app/e2e/browser/context-window-meter.spec.ts	usage arriving after the card opens never moves its bottom edge	3	Usage reports
-packages/app/e2e/browser/creation-idempotency.spec.ts	reopening a pending new-workspace draft creates one workspace and one agent	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace navigation and optimistic prompt precede agent initialization	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization preserves its workspace	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	an edited prompt after failed agent initialization starts the agent in its workspace	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization preserves its workspace after remount	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	an edited prompt after failed agent initialization starts the agent in its workspace after remount	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization keeps the plugin metadata set on New workspace	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	an edited agent draft starts after its first start failed	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	switching only the launch target after a failed New workspace creation starts a new workspace	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	failing New workspace creation after switching workspaces shows an error toast	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	agent draft becomes an agent tab when the first prompt is rejected	3	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace becomes an agent tab when the first prompt is rejected	3	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	reopening a pending new-workspace draft creates one workspace and one agent	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace navigation and optimistic prompt precede agent initialization	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization preserves its workspace	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	an edited prompt after failed agent initialization starts the agent in its workspace	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization preserves its workspace after remount	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	an edited prompt after failed agent initialization starts the agent in its workspace after remount	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization keeps the plugin metadata set on New workspace	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	an edited agent draft starts after its first start failed	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	switching only the launch target after a failed New workspace creation starts a new workspace	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	failing New workspace creation after switching workspaces shows an error toast	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	agent draft becomes an agent tab when the first prompt is rejected	7	The Node host for plugins
+packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace becomes an agent tab when the first prompt is rejected	7	The Node host for plugins
 packages/app/e2e/browser/creation-idempotency.spec.ts	repeated Create clicks before a render create only one worktree workspace	3	Git worktrees
 packages/app/e2e/browser/creation-idempotency.spec.ts	editing a failed New workspace submission starts without a request key conflict	3	Git worktrees
 packages/app/e2e/browser/provider-removal.spec.ts	does not offer Remove for a plugin-registered provider	7	Third-party plugins
 packages/app/e2e/browser/provider-settings-refresh.spec.ts	keeps a wrapped discovery error away from both picker edges at 1200px	7	The Pi provider
 packages/app/e2e/browser/provider-settings-refresh.spec.ts	keeps a wrapped discovery error away from both picker edges at 390px	7	The Pi provider
-packages/app/e2e/browser/streaming-markdown.spec.ts	ACP plugin chunks preserve Markdown and separate turns at 1100px	3	The Node host for plugins
-packages/app/e2e/browser/streaming-markdown.spec.ts	ACP plugin chunks preserve Markdown and separate turns at 390px	3	The Node host for plugins
+packages/app/e2e/browser/streaming-markdown.spec.ts	ACP plugin chunks preserve Markdown and separate turns at 1100px	7	The Node host for plugins
+packages/app/e2e/browser/streaming-markdown.spec.ts	ACP plugin chunks preserve Markdown and separate turns at 390px	7	The Node host for plugins
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	MCP delegates to self and B and opens both qualified children in ordinary conversations	7	Connected hosts
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	a directly connected B opens and archives its MCP child from A's track	7	Connected hosts
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	an unavailable B child opens its cached workspace with existing reconnecting behavior	7	Connected hosts
@@ -47,25 +47,17 @@ packages/app/e2e/browser/turn-collapse.spec.ts	opening a turn keeps the received
 packages/app/e2e/browser/turn-collapse.spec.ts	folds work before a plugin-rendered reply and reopens it	7	Plugin screens
 packages/app/e2e/browser/turn-collapse.spec.ts	a scheduled heartbeat opens a separate turn without reopening the previous response	7	Schedules
 packages/app/e2e/browser/workspace-waiting-status.spec.ts	a lead waiting on agents in other workspaces shows waiting and a count that drops as each reports	2	Messages between agents
-packages/server/src/server/client-activity.e2e.test.ts	push fallback when activity is stale beyond the presence threshold	3	Push messages to phones
-packages/server/src/server/client-activity.e2e.test.ts	notification when no heartbeat received (legacy/new client)	3	Push messages to phones
-packages/server/src/server/client-activity.e2e.test.ts	pushes when both web clients are inactive	3	Push messages to phones
-packages/server/src/server/client-activity.e2e.test.ts	pushes when both devices are inactive and no one is watching agent	3	Push messages to phones
-packages/server/src/server/client-activity.e2e.test.ts	pushes when web is stale and mobile has no heartbeat	3	Push messages to phones
-packages/server/src/server/client-activity.e2e.test.ts	pushes error attention when clients are stale and filters per registered token preferences while preserving sidebar attention state	3	Push messages to phones
 packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host scopes/version on A and flat servesHostLink + via sessions on B	7	Connected hosts
-packages/server/src/server/creation/creation.e2e.test.ts	combined worktree and agent creation owns setup on the workspace and replays one identity	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	automatic workspace naming uses the draft model before any agent has focus (agent.create, worktree)	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	Hub-shaped keyed agent worktree creation uses workspace setup and preserves resource identity	3	Worktrees
-packages/server/src/server/creation/creation.e2e.test.ts	legacy keyed creation preserves checkout error codes	3	Worktrees
 packages/server/src/server/daemon-client.e2e.test.ts	handles session actions	7	Voice
 packages/server/src/server/daemon-client.e2e.test.ts	DaemonClient delivers uploaded image attachments to plugin providers without leaking uploadedImage metadata	7	Third-party plugins
 packages/server/src/server/daemon-e2e/agent-rpc-durability.e2e.test.ts	MCP discovery enforces compact output, cross-workspace search, inspect_workspace, and >200 remote parity	7	Connected hosts and the daemon's tools for agents
 packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	measures real wire bytes and latency over local E2EE relay (ProtectedChannel Noise_NK) on Paseo-shaped workloads	3	The relay
 packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	compresses large timeline and file reads across a routed host channel with Web Streams codec	7	Connected hosts
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled fx requires a config entry and lists models instead of its providers	7	The fx provider
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled Hoplite requires a config entry and removal survives restart	7	The Hoplite provider
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled goose lists configured providers and switches models across providers	7	The goose provider
 packages/server/src/server/owned-subscriptions.e2e.test.ts	browser capability advertisement is passive and explicit hosts own command delivery	7	The in-app browser
 packages/server/src/server/owned-subscriptions.e2e.test.ts	dictation failure belongs only to its requesting source and releases speech demand	7	Voice
 packages/server/src/server/owned-subscriptions.e2e.test.ts	Hub bootstrap sends its server ID before the producer's synchronous snapshot	7	Hub
-packages/server/src/server/selective-timeline-delivery.e2e.test.ts	blocked setup remains readable on mixed-capability sockets sharing a session	3	Setup of workspaces from pull requests
 packages/server/src/server/selective-timeline-delivery.e2e.test.ts	plugin timeline items are sent only to clients that advertise support	7	Third-party plugins
 packages/server/src/server/selective-timeline-delivery.e2e.test.ts	plugin items are gated in provider child streams, child fetches, and rewind replay	7	Third-party plugins

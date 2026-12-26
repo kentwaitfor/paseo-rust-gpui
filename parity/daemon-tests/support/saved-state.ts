@@ -11,6 +11,8 @@ export interface SavedAgent {
   persistence?: { sessionId: string; metadata?: Record<string, unknown> } | null;
   provider?: string;
   config?: { model?: string | null } | null;
+  /** Messages that the agent must not get any more, although they are still in its queue. */
+  archivedQueueIds?: string[];
 }
 
 export interface SavedMessage {
@@ -79,6 +81,16 @@ export function saveDispatchingMessage(paseoHome: string, agentId: string, id: s
           "FROM agent_message_queue_recipients WHERE recipient_id = ?",
       )
       .run(JSON.stringify(id), now, JSON.stringify(text), now, agentId);
+  } finally {
+    database.close();
+  }
+}
+
+/** Changes the database, also under a daemon that runs. */
+export function changeDatabase(paseoHome: string, sql: string, ...values: (string | number | null)[]): void {
+  const database = new DatabaseSync(path.join(paseoHome, "paseo.db"));
+  try {
+    database.prepare(sql).run(...values);
   } finally {
     database.close();
   }

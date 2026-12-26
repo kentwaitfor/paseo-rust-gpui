@@ -39,10 +39,20 @@ pub enum TurnEnd {
     Row(String),
 }
 
+/// Where the user wants the new chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Target {
+pub enum Target {
+    /// A new tab beside this one.
     Tab,
     Workspace,
+}
+
+/// Another agent goes on from here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ForkWish {
+    pub turn: TurnEnd,
+    pub boundary: Boundary,
+    pub target: Target,
 }
 
 /// The menu, which belongs to one turn at a time.
@@ -50,8 +60,8 @@ pub(crate) struct Fork {
     menu: Entity<Menu<Target>>,
     /// The turn that it was opened for.
     turn: Option<TurnEnd>,
-    /// The daemon is asked for what the new chat has to know.
-    is_pending: bool,
+    /// The daemon is asked for what the new chat has to know, which will be there.
+    pending: Option<Target>,
     _heard: [Subscription; 2],
 }
 
@@ -62,32 +72,31 @@ impl Fork {
             _heard: [
                 cx.observe(&menu, |_, _, cx| cx.notify()),
                 cx.subscribe(&menu, |view, _, event, cx| {
-                    if let MenuEvent::Chosen(Target::Tab) = event {
-                        view.fork(cx);
+                    if let MenuEvent::Chosen(target) = event {
+                        view.fork(*target, cx);
                     }
                 }),
             ],
             menu,
             turn: None,
-            is_pending: false,
+            pending: None,
         }
     }
 
     fn show(&self, cx: &mut App) {
         let item = |name, label, target| {
             let item = Item::new(name, label, target);
-            item.icon(Icon::Split).bright_icon().stays_open()
+            let item = item.icon(Icon::Split).bright_icon().stays_open();
+            match self.pending {
+                Some(pending) if pending == target => item.pending(label),
+                pending => item.disabled(pending.is_some()),
+            }
         };
         let tab = item(names::FORK_IN_TAB, IN_TAB, Target::Tab);
-        let tab = match self.is_pending {
-            true => tab.pending(IN_TAB),
-            false => tab,
-        };
-        // There is no screen for a new workspace yet.
         let workspace = item(names::FORK_IN_WORKSPACE, IN_WORKSPACE, Target::Workspace);
-        let entries = vec![tab.into(), workspace.disabled(true).into()];
+        let entries = vec![tab.into(), workspace.into()];
         self.menu.update(cx, |menu, cx| {
-            menu.hold(self.is_pending);
+            menu.hold(self.pending.is_some());
             menu.show(entries, cx);
         });
     }
@@ -108,7 +117,7 @@ impl ChatView {
         self.boundary(&turn)?;
         let own = &self.fork;
         let is_open = own.is_open(&turn, cx);
-        let is_pending = is_open && own.is_pending;
+        let is_pending = is_open && own.pending.is_some();
         let menu = is_open.then(|| own.menu.clone());
         let name = match &turn {
             TurnEnd::Running => names::FORK_RUNNING,
@@ -161,15 +170,20 @@ impl ChatView {
         cx.notify();
     }
 
-    fn fork(&mut self, cx: &mut Context<Self>) {
-        let Some(turn) = self.fork.turn.clone().filter(|_| !self.fork.is_pending) else {
+    fn fork(&mut self, target: Target, cx: &mut Context<Self>) {
+        let turn = self.fork.turn.clone();
+        let Some(turn) = turn.filter(|_| self.fork.pending.is_none()) else {
             return;
         };
         let Some(boundary) = self.boundary(&turn) else {
             return;
         };
-        cx.emit(ChatEvent::Fork { turn, boundary });
-        self.fork.is_pending = true;
+        cx.emit(ChatEvent::Fork(ForkWish {
+            turn,
+            boundary,
+            target,
+        }));
+        self.fork.pending = Some(target);
         self.fork.show(cx);
         cx.notify();
     }
@@ -182,7 +196,7 @@ impl ChatView {
     }
 
     fn close_fork(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.fork.is_pending = false;
+        self.fork.pending = None;
         self.fork.turn = None;
         self.fork.show(cx);
         let menu = self.fork.menu.clone();

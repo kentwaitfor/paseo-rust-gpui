@@ -75,6 +75,11 @@ impl Found {
             .filter(|name| !name.is_empty())
     }
 
+    /// The text below the title.
+    pub fn body(&self) -> Option<&str> {
+        self.body.as_deref().filter(|body| !body.is_empty())
+    }
+
     pub fn last_change(&self) -> Option<Time> {
         Time::parse(self.updated_at.as_deref()?)
     }

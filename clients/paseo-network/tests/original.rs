@@ -838,6 +838,68 @@ async fn a_chat_stays_up_to_date() {
     daemon.end().await;
 }
 
+/// All windows of the app have the same name, so for the daemon they are one client.
+#[tokio::test]
+#[ignore = "needs the original daemon"]
+async fn a_window_goes_on_when_another_one_closes() {
+    let daemon = Daemon::start(None).await;
+    let window = |ids: &'static str| {
+        let mut settings = daemon.settings("app", None);
+        let mut id = 0;
+        settings.new_id = Box::new(move || {
+            id += 1;
+            format!("{ids}-{id}")
+        });
+        Client::start_with(settings)
+    };
+    let (one, two) = (window("one"), window("two"));
+    let (mut directory, mut others) = (one.directory(), two.directory());
+    let (mut chats, mut other_chats) = (one.chats(), two.chats());
+    let (viewer, other_viewer) = (one.viewer(), two.viewer());
+    one.connect().await.unwrap();
+    two.connect().await.unwrap();
+
+    let folder = std::env::temp_dir().canonicalize().unwrap();
+    let folder = folder.join(format!("paseo-client-windows-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let writer = daemon.client("writer", None);
+    writer.connect().await.unwrap();
+    let workspace = open_project(&writer, &folder).await;
+    create_agent(&writer, &workspace, "echo", &folder).await;
+    looks(&mut directory, |shown| shown.agents.iter().count() == 1).await;
+    let shown = directory.shown();
+    let shared = shown.agents.iter().next().unwrap().said.id.clone();
+    create_agent(&writer, &workspace, "echo", &folder).await;
+    looks(&mut others, |shown| shown.agents.iter().count() == 2).await;
+    let shown = others.shown();
+    let mut ids = shown.agents.iter().map(|agent| agent.said.id.clone());
+    let own = ids.find(|id| *id != shared).unwrap();
+
+    // Both look at one chat, and the second window goes on to another one.
+    viewer.show([shared.clone()]);
+    other_viewer.show([shared.clone()]);
+    prompt(&writer, &shared, "one").await;
+    tells(&mut chats, &shared, &["one"]).await;
+    tells(&mut other_chats, &shared, &["one"]).await;
+    other_viewer.show([own.clone()]);
+    two.keep_open([own.clone()]);
+    prompt(&writer, &own, "there").await;
+    tells(&mut other_chats, &own, &["there"]).await;
+    prompt(&writer, &shared, "two").await;
+    tells(&mut chats, &shared, &["one", "two"]).await;
+
+    two.close();
+    two.until(|status| status.state == State::Closed).await;
+    prompt(&writer, &shared, "three").await;
+    tells(&mut chats, &shared, &["one", "two", "three"]).await;
+    create_agent(&writer, &workspace, "echo", &folder).await;
+    looks(&mut directory, |shown| shown.agents.iter().count() == 3).await;
+
+    drop((one, writer));
+    std::fs::remove_dir_all(folder).unwrap();
+    daemon.end().await;
+}
+
 /// Waits until the queue has these prompts, and says whether they are held back.
 #[tokio::test]
 #[ignore = "needs the original daemon"]
@@ -1458,10 +1520,15 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     client.close_terminal(&second).await.unwrap();
     lists(&mut terminals, |list| names(list) == ["one"]).await;
 
-    let lost = client.until(|status| status.state != State::Connected);
-    tokio::join!(daemon.order("restart"), lost);
+    // Right after, before the daemon is back and tells what it has then.
+    let lost = async {
+        let lost = client.until(|status| status.state != State::Connected);
+        lost.await;
+        terminals.shown()
+    };
+    let (_, shown) = tokio::join!(daemon.order("restart"), lost);
     // It stays to see meanwhile, and what comes later is heard again.
-    assert_eq!(names(&terminals.shown()), ["one"]);
+    assert_eq!(names(&shown), ["one"]);
     writer.connect().await.unwrap();
     let mut news = vec![];
     for name in ["new", "newer", "newest"] {
