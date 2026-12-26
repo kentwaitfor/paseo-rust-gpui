@@ -73,10 +73,12 @@ jobs:
         run: |
           read -ra options <<< "$OPTIONS"
           node scripts/check.mjs all --seed "$GITHUB_RUN_NUMBER" "${options[@]}"
+      # Also after a failed check, so that one fault does not make every other run slow.
       - name: Keep only the libraries of others
+        if: ${{ !cancelled() }}
         run: node scripts/drop-own-builds.mjs
       - name: Save the daemon's libraries
-        if: contains(matrix.caches, 'daemon') && steps.setup.outputs.daemon-hit != 'true'
+        if: ${{ !cancelled() && contains(matrix.caches, 'daemon') && steps.setup.outputs.daemon-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -85,7 +87,7 @@ jobs:
             target
           key: ${{ steps.setup.outputs.daemon-key }}
       - name: Save the clients' libraries
-        if: contains(matrix.caches, 'clients') && steps.setup.outputs.clients-hit != 'true'
+        if: ${{ !cancelled() && contains(matrix.caches, 'clients') && steps.setup.outputs.clients-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -94,7 +96,7 @@ jobs:
             clients/target
           key: ${{ steps.setup.outputs.clients-key }}
       - name: Save npm's packages
-        if: contains(matrix.caches, 'npm') && steps.setup.outputs.npm-hit != 'true'
+        if: ${{ !cancelled() && contains(matrix.caches, 'npm') && steps.setup.outputs.npm-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.npm
