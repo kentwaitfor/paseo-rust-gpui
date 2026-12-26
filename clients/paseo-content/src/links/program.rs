@@ -21,7 +21,8 @@ impl Scheme {
             && name.bytes().all(|c| {
                 c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'+' | b'.' | b'-')
             });
-        let is_own = matches!(name, "http" | "https" | "paseo");
+        // The app has links of its own, and those of Paseo lead to the same places.
+        let is_own = matches!(name, "http" | "https" | "paseo" | "paseo-rs");
         (is_valid && !is_own && !is_blocked(name)).then_some(Self(text))
     }
 
@@ -202,6 +203,7 @@ mod tests {
             "http:",
             "https:",
             "paseo:",
+            "paseo-rs:",
             "file:",
             "javascript:",
             "ms-msdt:",

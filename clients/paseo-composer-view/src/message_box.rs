@@ -33,6 +33,7 @@ use paseo_ui::color::Color;
 use paseo_ui::content::Bitmap;
 use paseo_ui::control::{Control, Press};
 use paseo_ui::font::{self, line_height};
+use paseo_ui::leaving;
 use paseo_ui::menu::{Menu, MenuEvent};
 use paseo_ui::metrics::Metric;
 use paseo_ui::names::Named;
@@ -573,8 +574,9 @@ impl MessageBox {
                 cx.emit(BoxEvent::OpenChanges);
             }
             LineEvent::Open(key) => {
-                if let Some(address) = self.basket.address(key) {
-                    cx.open_url(address);
+                if let Some(address) = self.basket.address(key).map(str::to_owned) {
+                    // What can be attached is on the web, so it is no place in Paseo.
+                    let _ = leaving::open(&address, cx);
                 }
             }
         }
