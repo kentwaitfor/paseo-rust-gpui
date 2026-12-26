@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use paseo_protocol::{
     AgentPermissionResolvedMessage, AgentPermissionResponseMessage, ClientFrame,
-    SessionInboundMessage, SessionOutboundMessage, WSSessionInbound, WSSessionInboundType,
+    SessionInboundMessage, SessionOutboundMessage, UsageListReportsRequestMessage,
+    UsageListReportsResponseMessage, WSSessionInbound, WSSessionInboundType,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -94,6 +95,28 @@ impl Ask for AgentPermissionResponseMessage {
     fn answer(message: &SessionOutboundMessage) -> Option<&Self::Answer> {
         match message {
             SessionOutboundMessage::AgentPermissionResolved(answer) => Some(answer),
+            _ => None,
+        }
+    }
+}
+
+/// Its reports come before the answer, and name the request. So whoever wants them chooses the ID.
+impl Ask for UsageListReportsRequestMessage {
+    type Answer = UsageListReportsResponseMessage;
+    const NAME: &'static str = "usage.list_reports.request";
+    const ANSWER: &'static str = "usage.list_reports.response";
+
+    fn own_id(&self) -> Option<RequestId> {
+        Some(RequestId(self.request_id.clone()))
+    }
+
+    fn message(&self, _: &RequestId) -> SessionInboundMessage {
+        SessionInboundMessage::UsageListReportsRequest(Box::new(self.clone()))
+    }
+
+    fn answer(message: &SessionOutboundMessage) -> Option<&Self::Answer> {
+        match message {
+            SessionOutboundMessage::UsageListReportsResponse(answer) => Some(answer),
             _ => None,
         }
     }

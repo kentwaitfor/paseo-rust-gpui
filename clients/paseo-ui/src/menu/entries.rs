@@ -85,6 +85,8 @@ pub(super) enum Does<A> {
 pub(super) enum Front {
     /// Muted, if it has no color.
     Icon(Icon, Pixels, Option<Color>),
+    /// The text of an SVG.
+    Drawing(SharedString, Pixels),
     Swatch(Option<Color>),
     Dot(Color),
     /// By its key and letter.
@@ -195,6 +197,13 @@ impl<A> Item<A> {
     #[must_use]
     pub fn colored_icon(mut self, icon: Icon, size: Pixels, color: Color) -> Self {
         self.front = Some(Front::Icon(icon, size, Some(color)));
+        self
+    }
+
+    /// In place of an icon, the text of an SVG that is drawn in one color.
+    #[must_use]
+    pub fn drawing(mut self, text: impl Into<SharedString>, size: Pixels) -> Self {
+        self.front = Some(Front::Drawing(text.into(), size));
         self
     }
 

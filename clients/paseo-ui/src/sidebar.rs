@@ -28,12 +28,39 @@ pub struct Menus {
     pub more: Option<AnyView>,
 }
 
+/// The row for the usage, over the footer or over the list of a phone.
+#[derive(Clone, Default)]
+pub(crate) enum UsageRow {
+    /// There is a button in its place.
+    Hidden,
+    /// Only its name.
+    #[default]
+    Plain,
+    /// As the app draws it.
+    Drawn(AnyView),
+}
+
+impl UsageRow {
+    const fn is_shown(&self) -> bool {
+        !matches!(self, Self::Hidden)
+    }
+
+    fn draw(self, sizing: Sizing, press: Press, theme: &Theme) -> Option<gpui::AnyElement> {
+        match self {
+            Self::Hidden => None,
+            Self::Plain => Some(usage(sizing, press, theme).into_any_element()),
+            Self::Drawn(row) => Some(row.into_any_element()),
+        }
+    }
+}
+
 /// What comes from outside.
 pub(crate) struct Contents<'a> {
     pub(crate) list: Option<AnyView>,
     /// What the app has to say, over the footer.
     pub(crate) callout: Option<AnyView>,
     pub(crate) menus: &'a Menus,
+    pub(crate) usage: UsageRow,
 }
 
 const LOCKUP: &[u8] = include_bytes!("../assets/lockup.svg");
@@ -47,13 +74,13 @@ const FLOATING_BUTTONS: f32 = 60.;
 pub(crate) struct Presses {
     pub(crate) new_workspace: Press,
     pub(crate) settings: Press,
+    pub(crate) usage: Press,
 }
 
 /// Beside the main area, or over it in a wide window.
 pub(crate) fn wide(
     layout: &Layout,
     contents: Contents<'_>,
-    has_usage: bool,
     toggle: Press,
     presses: Presses,
     cx: &App,
@@ -62,6 +89,7 @@ pub(crate) fn wide(
         list,
         callout,
         menus,
+        usage,
     } = contents;
     let theme = cx.theme();
     let insets = layout.sidebar.region.insets;
@@ -95,7 +123,13 @@ pub(crate) fn wide(
                 .child(toast::over_list(0., cx)),
         )
         .children(callout.map(|callout| div().flex_none().w_full().child(callout)))
-        .child(footer(layout, menus, has_usage, presses.settings, theme))
+        .child(footer(
+            layout,
+            menus,
+            usage,
+            (presses.settings, presses.usage),
+            theme,
+        ))
 }
 
 /// The sidebar of a phone, or of a window as narrow as one. It keeps clear of what the window has
@@ -134,7 +168,7 @@ pub(crate) fn compact(
 /// What a phone has over the list of workspaces. It scrolls away with it.
 pub(crate) fn top_of_list(
     layout: &Layout,
-    has_usage: bool,
+    usage: (UsageRow, Press),
     has_mouse: bool,
     close: Press,
     display: Press,
@@ -152,9 +186,10 @@ pub(crate) fn top_of_list(
             is_display_open,
             theme,
         )))
-        .when(has_usage, |top| {
-            let usage = usage(Sizing::Touch, theme);
-            top.child(div().px_2().pt_1().pb(px(2.)).child(usage))
+        .children({
+            let (row, press) = usage;
+            let row = row.draw(Sizing::Touch, press, theme);
+            row.map(|row| div().px_2().pt_1().pb(px(2.)).child(row))
         })
 }
 
@@ -297,7 +332,7 @@ fn workspaces_header(sizing: Sizing, theme: &Theme) -> Div {
     div().child(row.named(names::SIDEBAR_WORKSPACES))
 }
 
-fn usage(sizing: Sizing, theme: &Theme) -> Div {
+fn usage(sizing: Sizing, press: Press, theme: &Theme) -> Div {
     let (height, glyph) = match sizing {
         Sizing::Touch => (px(44.), icon::TOUCH_MD),
         Sizing::Pointer => (px(28.), icon::SM),
@@ -331,7 +366,7 @@ fn usage(sizing: Sizing, theme: &Theme) -> Div {
                 .group_hover("usage", move |icon| icon.text_color(foreground)),
         )
         .child("Usage");
-    let row = Control::new(names::SIDEBAR_USAGE, row, Ring::Around(radius::LG));
+    let row = Control::new(names::SIDEBAR_USAGE, row, Ring::Around(radius::LG)).on_click(press);
     // As in the original, this cuts off almost all of the ring.
     div().overflow_hidden().child(row)
 }
@@ -378,9 +413,21 @@ const FOOTER: [(Name, &str, Icon, Option<Action>); 7] = [
 ///
 /// They need 184 points, or 212 with that button, and the sidebar is at least 200 wide. If they don't
 /// fit, also with a finger's larger ones or with those of plugins, Paseo puts some in a menu.
-fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, theme: &Theme) -> Div {
+fn footer(
+    layout: &Layout,
+    menus: &Menus,
+    usage: UsageRow,
+    (settings, press_usage): (Press, Press),
+    theme: &Theme,
+) -> Div {
     let sizing = layout.sizing;
+    let has_usage = usage.is_shown();
     let mut settings = Some(settings);
+    let (mut icon_usage, row_usage) = if has_usage {
+        (None, usage.draw(sizing, press_usage, theme))
+    } else {
+        (Some(press_usage), None)
+    };
     let shown = FOOTER
         .into_iter()
         .filter(|(name, ..)| !has_usage || *name != names::SIDEBAR_USAGE_ICON);
@@ -399,6 +446,8 @@ fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, them
             Some(runs(Action::ShowArchived))
         } else if name == names::SIDEBAR_SETTINGS {
             settings.take()
+        } else if name == names::SIDEBAR_USAGE_ICON {
+            icon_usage.take()
         } else {
             None
         };
@@ -421,8 +470,7 @@ fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, them
         div()
             .named(names::SIDEBAR_FOOTER)
             .border_t_1()
-            .when(has_usage, |footer| {
-                let usage = usage(sizing, theme);
+            .when_some(row_usage, |footer, usage| {
                 let row = div().px_2().py(px(6.)).child(usage);
                 footer.child(row).child(div().h(px(1.)))
             })

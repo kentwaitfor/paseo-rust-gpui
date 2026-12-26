@@ -232,7 +232,7 @@ impl Reorder {
     }
 }
 
-/// Draws the rows with their IDs, one below the other.
+/// Draws the rows with their IDs, one below the other. The mouse takes them anywhere.
 pub fn reorderable(
     state: &Entity<Reorder>,
     rows: impl IntoIterator<Item = (String, AnyElement)>,
@@ -241,6 +241,34 @@ pub fn reorderable(
 ) -> Div {
     let rows: Vec<_> = rows.into_iter().collect();
     let ids: Vec<_> = rows.iter().map(|(id, _)| id.clone()).collect();
+    let rows = rows.into_iter().map(|(id, content)| {
+        let row = grip(state, &id, &ids, div()).child(content);
+        (id, row.into_any_element())
+    });
+    let rows: Vec<_> = rows.collect();
+    reorderable_by_grip(state, rows, window, cx)
+}
+
+/// Lets the mouse take the row with this `id`, one of `ids`, at `handle`.
+pub fn grip<E: InteractiveElement>(
+    state: &Entity<Reorder>,
+    id: &str,
+    ids: &[String],
+    handle: E,
+) -> E {
+    let (state, id, ids) = (state.clone(), id.to_owned(), ids.to_vec());
+    handle.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+        state.update(cx, |state, _| state.press(&id, &ids, event.position));
+    })
+}
+
+/// Like [`reorderable`], where only what is a [`grip`] takes a row.
+pub fn reorderable_by_grip(
+    state: &Entity<Reorder>,
+    rows: impl IntoIterator<Item = (String, AnyElement)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
     let now = cx.background_executor().now();
     let mut is_sliding = false;
     let drawn: Vec<_> = rows
@@ -249,15 +277,10 @@ pub fn reorderable(
             let (shift, slides) = state.update(cx, |state, _| state.shift(&id, now));
             is_sliding |= slides;
             let is_dragged = state.read(cx).is_dragged(&id);
-            let (measured, pressed) = (state.clone(), state.clone());
-            let (own, ids) = (id.clone(), ids.clone());
             let row = div()
                 .relative()
                 .top(px(shift))
-                .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-                    pressed.update(cx, |state, _| state.press(&id, &ids, event.position));
-                })
-                .child(measure(measured, own))
+                .child(measure(state.clone(), id))
                 .child(content);
             if is_dragged {
                 // Over the others, also over those below it.

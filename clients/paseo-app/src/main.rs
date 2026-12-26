@@ -22,6 +22,7 @@ mod settings;
 mod setup;
 mod setups;
 mod storage;
+mod usage;
 mod workspaces;
 
 use std::rc::Rc;
@@ -92,7 +93,8 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
             window,
             cx,
         );
-        let daemons = daemon::connect(&shell, settings, guide, &storage, window, cx);
+        let daemons = daemon::connect(&shell, settings.clone(), guide, &storage, window, cx);
+        usage::follow(&shell, &choices, &daemons, &settings, &storage, window, cx);
         help::follow(&shell, &choices, &daemons, window, cx);
         shell
     })
