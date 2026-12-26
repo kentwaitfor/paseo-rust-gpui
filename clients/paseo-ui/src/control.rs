@@ -318,6 +318,12 @@ impl Control {
         self
     }
 
+    /// What a screen reader says, if that is more than what is written on it.
+    pub fn says(mut self, label: impl Into<SharedString>) -> Self {
+        self.button = self.button.aria_label(label);
+        self
+    }
+
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.hint = Some(Hint::Tooltip(tooltip));
         self
@@ -387,10 +393,13 @@ impl RenderOnce for Control {
         } = state.read(cx);
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
         let button = button.relative();
-        let button = if is_disabled {
-            button
-        } else {
+        let button = if !is_disabled {
             button.track_focus(focus).cursor_pointer().children(ring)
+        } else if focus.is_focused(window) {
+            // As in a browser, it stays there. The keys still go to what is around it.
+            button.track_focus(focus)
+        } else {
+            button
         };
         let Some(hint) = hint else {
             return button;
