@@ -13,6 +13,7 @@ use tokio::time::Instant;
 
 use super::child::ProcessGroup;
 use super::program;
+use crate::adapters::starting::Start;
 
 /// How long a command has to end by itself after it was asked to.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -77,7 +78,7 @@ pub fn start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
-        .spawn()
+        .start()
         .map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => "spawn bash ENOENT".to_owned(),
             io::ErrorKind::PermissionDenied => "spawn bash EACCES".to_owned(),

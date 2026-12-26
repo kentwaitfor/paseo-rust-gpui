@@ -74,26 +74,16 @@ jobs:
           echo "Files $tree have $count passed runs."
 
       - name: Set up
-        id: setup
         if: steps.tested.outputs.passed != 'true'
         uses: ./.github/actions/setup
+        with:
+          base: ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha || 'HEAD^1' }}
 
       - name: Check what changed
         if: steps.tested.outputs.passed != 'true'
         env:
           BASE: ${{ github.event_name == 'push' && github.event.before || github.event.merge_group.base_sha || 'HEAD^1' }}
         run: node scripts/check.mjs changed --base "$BASE"
-
-      - name: Save the build cache
-        if: github.event_name == 'push' && steps.tested.outputs.passed != 'true' && steps.setup.outputs.cache-hit != 'true' && hashFiles('target/CACHEDIR.TAG') != ''
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.npm
-            target
-            clients/target
-          key: ${{ steps.setup.outputs.cache-key }}
 
       - name: Note which files passed
         if: steps.tested.outputs.passed != 'true'

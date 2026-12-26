@@ -2,6 +2,7 @@
 //! replies to requests.
 
 use std::collections::HashMap;
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -12,6 +13,8 @@ use rustix::process::{
 };
 use serde_json::Value;
 use tokio::sync::oneshot;
+
+use crate::adapters::starting::Start;
 
 pub fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every change behind these locks is a single step, so the value is whole after a panic.
@@ -148,7 +151,11 @@ fn running_processes() -> Vec<Process> {
     let listing = std::process::Command::new("ps")
         .args(["-axo", "pid=,ppid=,lstart="])
         .env("LC_ALL", "C")
-        .output();
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .start()
+        .and_then(std::process::Child::wait_with_output);
     match listing {
         Ok(listing) => {
             let text = String::from_utf8_lossy(&listing.stdout);
@@ -292,7 +299,7 @@ mod tests {
         let mut child = tokio::process::Command::new("sleep")
             .arg("60")
             .process_group(0)
-            .spawn()
+            .start()
             .unwrap();
         let id = Pid::from_raw(child.id().unwrap().cast_signed()).unwrap();
         let group = ProcessGroup::new(id);

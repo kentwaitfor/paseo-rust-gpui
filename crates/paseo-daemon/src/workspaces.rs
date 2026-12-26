@@ -201,6 +201,7 @@ mod tests {
 
     use super::*;
     use crate::adapters::files::TestFolder;
+    use crate::adapters::starting::Start;
     use crate::updates::Update;
 
     fn load(base: &TestFolder) -> (Directory, tokio::sync::mpsc::UnboundedReceiver<Update>) {
@@ -326,8 +327,8 @@ mod tests {
             let made = std::process::Command::new("git")
                 .args(person)
                 .args(args)
-                .status();
-            assert!(made.unwrap().success());
+                .start();
+            assert!(made.unwrap().wait().unwrap().success());
         };
         git(&["init", "--quiet", "--initial-branch", "work", &repo]);
         git(&[

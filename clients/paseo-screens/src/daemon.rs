@@ -24,6 +24,7 @@ use paseo_protocol::{
     SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
     TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
 };
+use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 
@@ -120,11 +121,12 @@ pub trait Daemon:
         hear: Hear<terminals::List>,
         cx: &mut App,
     ) -> Task<()>;
-    /// Starts the user's shell in a new terminal. `None` if the daemon made none and does not say
+    /// Starts something in a new terminal, or the user's shell. `None` if the daemon made none and does not say
     /// why. An error is for the user to read, here and below.
     fn create_terminal(
         &self,
         place: terminals::Place,
+        launch: Option<Launch>,
         colors: TerminalDefaultColors,
         cx: &mut App,
     ) -> Task<Result<Option<terminals::Terminal>, String>>;
@@ -133,6 +135,10 @@ pub trait Daemon:
     fn close_terminal(&self, id: &str);
     /// As above, but if it fails they come back only with the next change.
     fn close_terminals(&self, ids: Vec<String>);
+    /// Starts a script of a workspace. Gives the ID of its terminal, if there is one.
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>>;
+    /// Ends a script by the terminal that it runs in.
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()>;
     /// Follows what a terminal shows, until the task is dropped.
     fn attach(
         &self,
@@ -275,5 +281,9 @@ pub struct Told {
     pub workspaces: WorkspaceAbilities,
     /// Whether its workspaces can have labels.
     pub has_labels: bool,
+    /// What the user can start in a new terminal.
+    pub profiles: Vec<Profile>,
+    /// The machine that it runs on as a URL has it, if the app reaches it directly.
+    pub url_host: Option<String>,
     pub directory: directory::Shown,
 }

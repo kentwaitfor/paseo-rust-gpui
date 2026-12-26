@@ -10,6 +10,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use super::program::{Launch, command};
+use crate::adapters::starting::Start;
 
 /// How long a program may take to print something short.
 const LIMIT: Duration = Duration::from_secs(5);
@@ -96,7 +97,7 @@ async fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().map_err(|error| {
+    let mut child = command.start().map_err(|error| {
         let code = match error.kind() {
             std::io::ErrorKind::NotFound => "ENOENT",
             std::io::ErrorKind::PermissionDenied => "EACCES",
@@ -178,7 +179,7 @@ async fn starts(program: &Path) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let Ok(mut child) = command.spawn() else {
+    let Ok(mut child) = command.start() else {
         return false;
     };
     match tokio::time::timeout(START_LIMIT, child.wait()).await {

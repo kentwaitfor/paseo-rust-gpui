@@ -239,6 +239,10 @@ impl Engine for Recorded {
         self.now.history
     }
 
+    fn is_full(&self) -> bool {
+        self.now.history == 20
+    }
+
     fn forgotten(&self) -> u64 {
         self.now.forgotten
     }

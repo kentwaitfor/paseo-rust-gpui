@@ -28,7 +28,7 @@ use paseo_client::chat::Place;
 use paseo_client::checkouts::branches::lists_worktrees;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
-use paseo_client::directory::{self, ArchiveWish, Choice, Notice, WishNews};
+use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::Found;
 use paseo_client::files::{Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
@@ -46,7 +46,8 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::{AddHost, Connecting, Trust, Trusted, names::TRUST};
 use paseo_network::{
-    Archiving, Client, Delivered, Event, LookAgain, NewTerminal, News, Queue, Shows, Status, Viewer,
+    Archiving, Client, Delivered, Event, Followed, FollowedConfig, LookAgain, NewTerminal, News,
+    Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
@@ -60,6 +61,7 @@ use paseo_screens::{
 use paseo_settings_view::{
     Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
 };
+use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
@@ -618,14 +620,20 @@ impl Daemon for Shared {
     fn create_terminal(
         &self,
         place: terminals::Place,
+        launch: Option<Launch>,
         colors: TerminalDefaultColors,
         cx: &mut App,
     ) -> Task<Result<Option<terminals::Terminal>, String>> {
         let client = self.client.clone();
-        let new = NewTerminal {
+        let mut new = NewTerminal {
             colors: Some(colors),
             ..NewTerminal::default()
         };
+        if let Some(launch) = launch {
+            new.name = Some(launch.name);
+            new.command = Some(launch.command);
+            new.args = Some(launch.args);
+        }
         cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
     }
 
@@ -654,6 +662,18 @@ impl Daemon for Shared {
         self.do_and_say("Terminals were not closed", async move {
             client.close_terminals(ids).await
         });
+    }
+
+    fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>> {
+        let client = self.client.clone();
+        let (workspace, script) = (workspace.to_owned(), script.to_owned());
+        Box::pin(async move { client.start_script(&workspace, &script).await })
+    }
+
+    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+        let client = self.client.clone();
+        let (script, terminal) = (script.to_owned(), terminal.to_owned());
+        Box::pin(async move { client.stop_script(&script, &terminal).await })
     }
 }
 
@@ -735,8 +755,13 @@ fn told(
     client: &Client,
     is_near: bool,
     machine: paseo_screens::Machine,
-    directory: directory::Shown,
+    directory: &Followed,
+    config: &FollowedConfig,
 ) -> Told {
+    let config = config.shown().config;
+    let profiles = config
+        .as_ref()
+        .and_then(|config| config.terminal_profiles.as_deref());
     let status = client.status();
     let server = status.server.as_ref();
     let can = |feature| server.is_some_and(|server| server.can(feature));
@@ -783,7 +808,9 @@ fn told(
             opens_folders: is_near,
         },
         has_labels: can("workspaceLabels"),
-        directory,
+        profiles: Profile::all(profiles),
+        url_host: client.address().direct_host().map(Into::into),
+        directory: directory.shown(),
     }
 }
 
@@ -796,7 +823,7 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 8] {
+) -> [Task<()>; 9] {
     let labels = client.workspace_labels();
     let connected = Rc::new(Connected {
         client: client.clone(),
@@ -817,23 +844,33 @@ fn show_screens(
     let _ = connected.screens.set(screens.clone());
 
     let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
-    let mut directory = client.directory();
+    let (mut directory, config) = (client.directory(), client.daemon_config());
     let directories = window.spawn(cx, async move |cx| {
-        while let Some(shown) = directory.changed().await {
-            let told = told(&own, is_near, here.clone(), shown);
+        while directory.changed().await.is_some() {
+            let told = told(&own, is_near, here.clone(), &directory, &config);
             // There may be no window any more.
             let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
         }
     });
 
+    let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
+    let (directory, mut config) = (client.directory(), client.daemon_config());
+    let configs = window.spawn(cx, async move |cx| {
+        while config.changed().await.is_some() {
+            let told = told(&own, is_near, here.clone(), &directory, &config);
+            let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+        }
+    });
+
     let (own, view) = (client.clone(), screens.clone());
-    let (directory, mut news) = (client.directory(), client.follow());
+    let (directory, config) = (client.directory(), client.daemon_config());
+    let mut news = client.follow();
     let states = window.spawn(cx, async move |cx| {
         // It may be connected already.
         let mut has_changed = true;
         loop {
             if has_changed {
-                let told = told(&own, is_near, machine.clone(), directory.shown());
+                let told = told(&own, is_near, machine.clone(), &directory, &config);
                 let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
             }
             let Some(news) = news.recv().await else {
@@ -864,6 +901,7 @@ fn show_screens(
     let labels = connected.follow_labels(labels);
     [
         directories,
+        configs,
         states,
         kept,
         providers,
@@ -967,7 +1005,7 @@ pub(crate) struct Daemons {
     /// When this window opened.
     started: Instant,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 8])>,
+    shown: Option<(LinkId, [Task<()>; 9])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
     /// The page of this host opens in the settings as soon as it is connected.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CHECKS_IN_ORDER, choose, crateOptions } from "./check.mjs";
+import { CHECKS_IN_ORDER, cachesOf, choose, crateOptions } from "./check.mjs";
 
 const all = (changed, options) => choose(changed, { system: "linux", ...options }).map(({ name }) => name);
 /** Without the one check that every change calls for. */
@@ -44,7 +44,9 @@ test("the clients have checks of their own", () => {
 test("the program with Chromium has checks of its own, and shares its messages with the clients", () => {
   const browser = ["browser-format", "browser-lint"];
   assert.deepEqual(names(["browser/host/src/main.rs"]), browser);
-  assert.deepEqual(names(["clients/paseo-browser-link/src/lib.rs"]), [...CLIENT, ...browser]);
+  for (const shared of ["link", "surfaces"]) {
+    assert.deepEqual(names([`clients/paseo-browser-${shared}/src/lib.rs`]), [...CLIENT, ...browser]);
+  }
 });
 
 test("Chromium runs only when it is asked for by name", () => {
@@ -92,4 +94,32 @@ test("a seed adds to the fixed messages of wire-schema and does not replace them
       .filter((command) => command.includes("compare"));
   assert.deepEqual(compares(undefined), [["npm", "run", "compare"]]);
   assert.deepEqual(compares("41"), [["npm", "run", "compare"], ["npm", "run", "compare", "--", "--seed", "41"]]);
+});
+
+test("on GitHub every check that builds the clients first gets the libraries that GPUI needs", { skip: process.platform !== "linux" }, () => {
+  const before = process.env.GITHUB_ACTIONS;
+  process.env.GITHUB_ACTIONS = "true";
+  try {
+    for (const name of ["client-lint", "client-original"]) {
+      const { commands } = CHECKS_IN_ORDER.find((check) => check.name === name);
+      assert.match(commands({}).at(0).at(-1), /libfontconfig-dev/, name);
+    }
+  } finally {
+    if (before === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = before;
+  }
+});
+
+test("a run loads only the build caches that its checks can use", () => {
+  const caches = (changed) => cachesOf(choose(changed, { system: "linux" })).join(" ");
+  assert.equal(caches(["docs/port-plan.md"]), "");
+  assert.equal(caches(["crates/paseo-daemon/src/main.rs"]), "daemon");
+  assert.equal(caches(["clients/paseo-ui/src/lib.rs"]), "clients npm");
+  assert.equal(caches(["parity/src/rules.ts"]), "npm");
+  assert.equal(caches(null), "clients daemon npm");
+});
+
+test("every check that compiles or installs says which build cache it can use", () => {
+  const none = CHECKS_IN_ORDER.filter(({ caches }) => !caches).map(({ name }) => name);
+  assert.deepEqual(none, ["check-script", "private-details", "decisions", "format", "client-format", "browser-format", "browser-lint", "browser-test"]);
 });

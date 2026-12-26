@@ -6,6 +6,7 @@ use std::time::Duration;
 use paseo_core::remotes::plain_host;
 
 use super::program::command;
+use crate::adapters::starting::output_of;
 
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -16,7 +17,10 @@ pub async fn host_of(name: &str) -> Option<String> {
     ssh.args(["-G", "--", name])
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let ran = tokio::time::timeout(LIMIT, ssh.output()).await.ok()?.ok()?;
+    let ran = tokio::time::timeout(LIMIT, output_of(&mut ssh))
+        .await
+        .ok()?
+        .ok()?;
     if !ran.status.success() {
         return None;
     }

@@ -57,6 +57,7 @@ use super::installed;
 use super::program::Launch;
 use super::releases::Releases;
 use super::updater;
+use crate::adapters::starting::output_of;
 use crate::providers::{
     Changed, Checker, Event, Extent, Handle, Installation, Opened, Opening, Pages, Past, Provider,
     ProviderError, Report, Rewound, Row, Search, Stop, THINKING_LATER, Updater, What,
@@ -375,7 +376,7 @@ impl Codex {
 
     /// `None` if Codex is not installed.
     async fn version(&self) -> Result<Option<Installed>, ProviderError> {
-        let printed = self.launch.command().arg("--version").output();
+        let printed = output_of(self.launch.command().arg("--version"));
         let printed = server::installed(printed.await)?;
         Ok(printed.map(|printed| {
             let known = Version::parse(&String::from_utf8_lossy(&printed.stdout));
