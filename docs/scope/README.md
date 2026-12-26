@@ -32,7 +32,8 @@ In the two phase columns, `out` means the port leaves it out, and `-` means the 
 | 1. First agent | 107 | 33 |
 | 2. Providers | 62 | 43 |
 | 3. Daily use | 222 | 8 |
-| 7. Breadth | 85 | 14 |
+| 3.5. More of the daemon | 61 | 1 |
+| 7. Breadth | 24 | 13 |
 
 Some files have single tests which need more than the phase of the file builds.
 [`later-tests.tsv`](later-tests.tsv) moves these tests to the phase that builds what they need. A test that passes
@@ -41,16 +42,16 @@ earlier is taken off that list. The other tests of those files still decide the 
 OpenCode 1 is left out for now, by the maintainer's decision of 25 December 2026. The port runs OpenCode 2 only, so tests
 that Paseo runs with both versions count with OpenCode 2.
 
-| From | To Phase 7 |
-| --- | --- |
-| Phase 1 | 28 |
-| Phase 2 | 23 |
+| From | To Phase 3.5 | To Phase 7 |
+| --- | --- | --- |
+| Phase 1 | 25 | 3 |
+| Phase 2 | 7 | 16 |
 
 Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
 serves Paseo's web app every day.
 
 Switching an agent to another provider stays in Phase 2. The browser tests of
-`packages/app/e2e/browser/provider-switching.spec.ts` are in Phase 7 only because their setup needs a plugin.
+`packages/app/e2e/browser/provider-switching.spec.ts` are in Phase 3.5 only because their setup needs a plugin.
 `packages/server/src/server/provider-switching.e2e.test.ts` still decides Phase 2, and the port adds a
 test of switching in the app that needs no plugin.
 
@@ -78,16 +79,21 @@ Screens for narrow widths are in Phase 4, because the shared screens are built f
 
 ## Choices this makes
 
-The plan already settled these: voice, Hub, outside MCP access, third-party plugins and
-other providers wait until Phase 7, and the Claude and Codex usage meters are left out because they
-reuse sign-in tokens.
+The plan already settled these: voice, Hub, outside MCP access and other providers wait until Phase 7, and the Claude
+and Codex usage meters are left out because they reuse sign-in tokens.
 
 The in-app browser of the desktop app was in Phase 7 at first. The maintainer moved it to Phase 4. Schedules were in
 Phase 7 too. The maintainer moved the daemon's part to Phase 3, and their screens stay in Phase 7. The Node host for
 Paseo's built-in plugins was in Phase 3 at first. The maintainer moved it to Phase 7, because Phases 1 to 3 work
 without it.
 
-The plan did not mention these at first. The maintainer chose Phase 7 for all of them:
+On 26 December 2026 the maintainer moved a part of the daemon's work forward from Phase 7 to Phase 3.5, which follows
+Phase 3. It is built in this order: connected hosts, the Node host with first the built-in and then the third-party
+plugins, and tools with which agents use the browser of Paseo's desktop app. The screens of the port's own apps for them
+stay where they were.
+
+The plan did not mention these at first. The maintainer chose Phase 7 for all of them, and later moved 1
+and 5 to Phase 3.5:
 
 1. **Connected hosts**: reaching one daemon through another, and network tunnels such as Tailscale.
 2. **App languages other than English.**

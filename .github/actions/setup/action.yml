@@ -1,16 +1,37 @@
 name: Set up
-description: Installs Rust and Node, and restores the build cache that main or a nightly run saved.
+description: Installs Rust and Node, and loads the build caches that a nightly run saved.
 inputs:
   rust:
     description: Rust version. A rust-toolchain.toml in the repository wins over it.
     default: "1.100.1"
+  base:
+    description: Commit to compare with. Only the caches that the changed files call for are loaded.
+    default: ""
+  caches:
+    description: Names of the caches, if there is no base
+    default: ""
+  lookup-only:
+    description: "'true' loads nothing and only tells whether these exact caches exist"
+    default: "false"
 outputs:
-  cache-key:
-    description: Key under which a run on main may save the cache
-    value: ${{ steps.key.outputs.key }}
-  cache-hit:
+  daemon-key:
+    description: Key under which a nightly run may save the daemon's cache
+    value: ${{ steps.keys.outputs.daemon }}
+  daemon-hit:
     description: "'true' when this exact cache exists already"
-    value: ${{ steps.cache.outputs.cache-hit }}
+    value: ${{ steps.daemon.outputs.cache-hit }}
+  clients-key:
+    description: The same for the clients
+    value: ${{ steps.keys.outputs.clients }}
+  clients-hit:
+    description: The same for the clients
+    value: ${{ steps.clients.outputs.cache-hit }}
+  npm-key:
+    description: The same for npm's packages
+    value: ${{ steps.keys.outputs.npm }}
+  npm-hit:
+    description: The same for npm's packages
+    value: ${{ steps.npm.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -24,21 +45,54 @@ runs:
       run: |
         rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
         rustup default "$RUST"
-    - id: key
+        # Its data only helps when our own crates are compiled again on the same machine.
+        echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
+    - id: keys
       shell: bash
       env:
-        LOCKS: ${{ hashFiles('Cargo.lock', 'clients/Cargo.lock', 'parity/package-lock.json', 'tools/*/package-lock.json') }}
+        BASE: ${{ inputs.base }}
+        CACHES: ${{ inputs.caches }}
+        DAEMON: ${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+        CLIENTS: ${{ hashFiles('clients/Cargo.lock', 'clients/Cargo.toml') }}
+        NPM: ${{ hashFiles('parity/package-lock.json', 'tools/*/package-lock.json') }}
       run: |
-        prefix="build-$RUNNER_OS-$RUNNER_ARCH-$(rustc --version | cut -d' ' -f2)-"
-        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
-        echo "key=$prefix${LOCKS:-none}" >> "$GITHUB_OUTPUT"
-    - id: cache
+        if [[ -n $BASE ]]; then CACHES="$(node scripts/check.mjs changed --base "$BASE" --caches)"; fi
+        echo "Build caches: ${CACHES:-none}"
+        rust="$RUNNER_OS-$RUNNER_ARCH-$(rustc --version | cut -d' ' -f2)"
+        {
+          echo "caches= $CACHES "
+          echo "rust=$rust"
+          echo "daemon=libraries-daemon-$rust-$DAEMON"
+          echo "clients=libraries-clients-$rust-$CLIENTS"
+          echo "npm=npm-$NPM"
+        } >> "$GITHUB_OUTPUT"
+    - id: daemon
+      if: contains(steps.keys.outputs.caches, ' daemon ')
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
-          ~/.cargo/registry
-          ~/.npm
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
           target
+        key: ${{ steps.keys.outputs.daemon }}
+        restore-keys: libraries-daemon-${{ steps.keys.outputs.rust }}-
+        lookup-only: ${{ inputs.lookup-only }}
+    - id: clients
+      if: contains(steps.keys.outputs.caches, ' clients ')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
           clients/target
-        key: ${{ steps.key.outputs.key }}
-        restore-keys: ${{ steps.key.outputs.prefix }}
+        key: ${{ steps.keys.outputs.clients }}
+        restore-keys: libraries-clients-${{ steps.keys.outputs.rust }}-
+        lookup-only: ${{ inputs.lookup-only }}
+    - id: npm
+      if: contains(steps.keys.outputs.caches, ' npm ')
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.npm
+        key: ${{ steps.keys.outputs.npm }}
+        restore-keys: npm-
+        lookup-only: ${{ inputs.lookup-only }}

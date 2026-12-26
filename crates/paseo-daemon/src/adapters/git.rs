@@ -21,6 +21,7 @@ mod looks;
 mod making;
 mod merging;
 mod notes;
+mod places;
 mod removing;
 mod report;
 mod sending;
@@ -50,6 +51,7 @@ pub use making::{
 };
 pub use merging::{Merge, merge_from, merge_into};
 pub use notes::{UnreadNote, change as change_note, noted};
+use places::Places;
 pub use removing::{Loss, NotRemoved, branch_or_folder, head, loss, note_of, remove, shown_branch};
 pub use report::{Report, Unreadable, report};
 pub use sending::{pull, send, send_for_request};
@@ -65,10 +67,15 @@ async fn git(folder: &str, args: &[&str]) -> Option<String> {
 
 /// The branches that a repository knows.
 async fn read_refs(folder: &str) -> Result<Refs, Failure> {
+    let remotes = run(folder, &["remote"]);
+    let (refs, remotes) = tokio::try_join!(print_refs(folder), remotes)?;
+    Ok(Refs::read(&refs, &remotes.text()))
+}
+
+async fn print_refs(folder: &str) -> Result<String, Failure> {
     let format = format!("--format={}", Refs::FORMAT);
     let refs = ["for-each-ref", &format, "refs/heads/", "refs/remotes/"];
-    let (refs, remotes) = tokio::try_join!(run(folder, &refs), run(folder, &["remote"]))?;
-    Ok(Refs::read(&refs.text(), &remotes.text()))
+    Ok(run(folder, &refs).await?.text())
 }
 
 /// The same for a checkout, which can have a base of its own.
@@ -80,6 +87,11 @@ async fn refs_of_checkout(folder: &str, all: &Path) -> Result<Refs, Failure> {
 /// The branch of a checkout, whose Git folder is `own`. Without a commit there is none.
 async fn branch(folder: &str, own: &str) -> Option<String> {
     let head = git(folder, &["rev-parse", "--symbolic-full-name", "HEAD"]).await?;
+    branch_of(&head, own)
+}
+
+/// The same from the full name of what is checked out.
+fn branch_of(head: &str, own: &str) -> Option<String> {
     match head.strip_prefix("refs/heads/") {
         Some(name) => Some(name.to_owned()),
         None => report::moving(own),
@@ -94,11 +106,11 @@ pub async fn shared_folder(folder: &str) -> Option<PathBuf> {
 
 /// What a folder is. `all` has the worktrees that Paseo made.
 pub async fn checkout(folder: &str, all: &Path) -> Result<Checkout, UnreadNote> {
-    let Some(places) = Places::of(folder).await else {
+    let Some((places, head)) = Places::with_head(folder).await else {
         return Ok(Checkout::None);
     };
-    let (branch, remote, main_root) = tokio::join!(
-        branch(folder, &places.own),
+    let branch = head.and_then(|head| branch_of(&head, &places.own));
+    let (remote, main_root) = tokio::join!(
         git(folder, &["config", "--get", "remote.origin.url"]),
         places.main_root(folder),
     );
@@ -132,72 +144,6 @@ async fn ours(folder: &str, all: &Path, branch: Option<&str>) -> Result<Option<O
     Ok(has_base.then_some(Ours { base, untrusted }))
 }
 
-/// Where a checkout and its repository are.
-struct Places {
-    root: String,
-    /// The Git folder of this checkout.
-    own: String,
-    /// The Git folder that all worktrees of the repository share.
-    common: String,
-}
-
-impl Places {
-    /// `None` if there is no repository, or one without files.
-    async fn of(folder: &str) -> Option<Self> {
-        let args = [
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-dir",
-            "--git-common-dir",
-        ];
-        let printed = git(folder, &args).await?;
-        let mut places = printed.lines().map(str::to_owned);
-        Some(Self {
-            root: places.next()?,
-            own: places.next()?,
-            common: places.next()?,
-        })
-    }
-
-    /// The repository's first folder, if this one is an extra worktree of it.
-    async fn main_root(&self, folder: &str) -> Option<String> {
-        if self.own == self.common {
-            return None;
-        }
-        // Usually the shared folder is `.git` in the first worktree. Git knows the other cases.
-        let common = Path::new(&self.common);
-        let main = match common.file_name().is_some_and(|name| name == ".git") {
-            true => common.parent()?.to_str()?.to_owned(),
-            false => {
-                let list = git(folder, &["worktree", "list", "--porcelain"]).await?;
-                main_worktree(&list, common).unwrap_or_else(|| self.common.clone())
-            }
-        };
-        (main != self.root).then_some(main)
-    }
-}
-
-/// The worktree that stands for a repository without files of its own: one inside its folder,
-/// best one called `main`, or else the first.
-fn main_worktree(list: &str, common: &Path) -> Option<String> {
-    let entries = list.split("\n\n");
-    let entries = entries.filter(|entry| !entry.lines().any(|line| line == "bare"));
-    let paths: Vec<&str> = entries
-        .filter_map(|entry| entry.trim_start().lines().next()?.strip_prefix("worktree "))
-        .collect();
-    let mut inside = paths
-        .iter()
-        .filter(|path| Path::new(path).starts_with(common));
-    let named = inside.clone().find(|path| {
-        Path::new(path)
-            .file_name()
-            .is_some_and(|name| name == "main")
-    });
-    let found = named.or_else(|| inside.next()).or(paths.first());
-    found.map(|path| (*path).to_owned())
-}
-
 /// Files and folders that Git leaves out, from this folder.
 pub async fn ignored(folder: &str) -> Vec<String> {
     let args = [
@@ -229,19 +175,6 @@ pub mod tests {
             let args: Vec<&str> = person.into_iter().chain(command.split(' ')).collect();
             assert!(git(folder, &args).await.is_some(), "git {command}");
         }
-    }
-
-    #[test]
-    fn a_worktree_stands_for_a_repository_without_files() {
-        let list =
-            "worktree /r/x.git\nbare\n\nworktree /elsewhere\nHEAD 1\n\nworktree /r/x.git/a\nHEAD 1";
-        let common = Path::new("/r/x.git");
-        let main = |list: &str| main_worktree(list, common);
-        assert_eq!(main(list).as_deref(), Some("/r/x.git/a"));
-        let named = format!("{list}\n\nworktree /r/x.git/main\nHEAD 1");
-        assert_eq!(main(&named).as_deref(), Some("/r/x.git/main"));
-        assert_eq!(main(&list[..46]).as_deref(), Some("/elsewhere"));
-        assert_eq!(main("worktree /r/x.git\nbare"), None);
     }
 
     #[tokio::test]

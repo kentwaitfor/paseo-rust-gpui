@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Git's settings for a folder, from `git config --list -z`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -31,6 +31,16 @@ impl Config {
     pub fn of_remote(&self, remote: &str, setting: &str) -> Option<&str> {
         self.get(&format!("remote.{remote}.{setting}"))
     }
+
+    /// The names of all remotes.
+    pub fn remotes(&self) -> Vec<&str> {
+        let names = self.0.keys().filter_map(|key| {
+            let (name, _) = key.strip_prefix("remote.")?.rsplit_once('.')?;
+            (!name.is_empty()).then_some(name)
+        });
+        let names: BTreeSet<&str> = names.collect();
+        names.into_iter().collect()
+    }
 }
 
 /// Upper and lower case only differ in the middle part, which is a name that the user chose.
@@ -62,5 +72,12 @@ mod tests {
         assert_eq!(config.of_branch("a.b", "remote"), Some("Up"));
         assert_eq!(config.get("Core.Bare"), None);
         assert_eq!(config.get("push.default"), None);
+    }
+    #[test]
+    fn finds_every_remote_once() {
+        let config = Config::read(
+            "Remote.up.url\na\0remote.up.fetch\nb\0remote.a.b.url\nc\0remote.pushdefault\nup\0remote.Up.url\0branch.x.remote\nup\0",
+        );
+        assert_eq!(config.remotes(), ["Up", "a.b", "up"]);
     }
 }

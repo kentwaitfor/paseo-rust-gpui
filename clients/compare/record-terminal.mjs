@@ -113,14 +113,22 @@ const random = randomFrom(Number(values.seed));
 const PIECES = ["\x1b", "[", "\x1b[", "?", ">", "=", "<", "u", "h", "l", ";", "0", "1", "3", "7", "2004", "9001", "25",
   "text", "é", "\x1b[>1u", "\x1b[<u", "\x1b[=5;1u", "\x1b[?1h", "\x1b[?2004;1l", "\x1bc", "\x1b[?u", "\x1b[0m"];
 const upTo = (most) => 1 + Math.floor(random() * most);
-for (let story = 0; story < 3000; story++) {
+/** What programs wrote, and the modes after each piece. Flags can be too large for JSON, so they are text. */
+function follow(story) {
   const tracker = new TerminalInputModeTracker();
-  const outputs = Array.from({ length: upTo(5) }, () => {
-    const output = Array.from({ length: upTo(8) }, () => PIECES[upTo(PIECES.length) - 1]).join("");
+  const outputs = story.map((output) => {
     tracker.feed(output);
-    return { output, modes: tracker.getState() };
+    const { kittyKeyboardFlags, ...modes } = tracker.getState();
+    return { output, modes: { ...modes, kittyKeyboardFlags: String(kittyKeyboardFlags) } };
   });
   lines.push({ outputs });
+}
+// Flags that are larger than 32 bits, 53 bits, what JavaScript writes with all digits, and every number.
+for (const flags of ["9001200425", "90012004200490012", "9001200420049001200425", "9".repeat(400)]) {
+  follow([`\x1b[>${flags}u`, `\x1b[=${flags};1u`, "\x1b[<u"]);
+}
+for (let story = 0; story < 3000; story++) {
+  follow(Array.from({ length: upTo(5) }, () => Array.from({ length: upTo(8) }, () => PIECES[upTo(PIECES.length) - 1]).join("")));
 }
 
 const mouse = new MouseStateService();
