@@ -1,7 +1,6 @@
 //! Answers to requests that show one workspace, put workspaces away, remove projects, and mark what happened in a
 //! workspace as seen or not.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -438,7 +437,11 @@ pub async fn remove_project(
     outbox: &Outbox,
 ) -> Answer {
     let id = request.project_id;
-    let workspaces = daemon.workspaces.of_project(&id).await;
+    let workspaces = match outbox.form.warnings {
+        true => daemon.workspaces.of_project(&id).await,
+        // For older clients all files stay, so Paseo leaves the order.
+        false => daemon.workspaces.listed_of_project(&id).await,
+    };
     let mut blocked = vec![];
     if outbox.form.warnings && request.force != Some(true) {
         let leaving: Vec<_> = workspaces
@@ -505,15 +508,7 @@ async fn clear(
     outbox: &Outbox,
 ) -> Result<(), ArchiveError> {
     let by = By::client(outbox);
-    let mut ordered: Vec<_> = workspaces.iter().collect();
-    if outbox.form.warnings {
-        // What is inside another folder goes first.
-        ordered.sort_by_key(|one| {
-            let depth = Path::new(&one.cwd).components().count();
-            std::cmp::Reverse((depth, one.cwd.len()))
-        });
-    }
-    for workspace in ordered {
+    for workspace in workspaces {
         let id = &workspace.workspace_id;
         if !outbox.form.warnings {
             // Such a client cannot say what would be lost, so all files stay.
