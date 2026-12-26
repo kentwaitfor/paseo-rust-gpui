@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, expect, test } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { DaemonClient } from "../../support/daemon-client.ts";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 
-// Paseo's own test of undoing an archive makes worktrees. These use plain folders.
+// Paseo's own test of undoing an archive makes worktrees. These use plain folders, except for the one with a slow teardown.
 
 let ctx: DaemonTestContext;
 let root: string;
@@ -80,6 +81,42 @@ test("archive, undo, archive leaves the workspace archived", async () => {
   });
   expect(await isActive(workspace.id)).toBe(false);
   expect(await archivedAgents()).toEqual([workspace.agent]);
+});
+
+test("a workspace can be archived again while its undo waits for the teardown", async () => {
+  const repository = path.join(root, "repository");
+  const [started, go] = [path.join(root, "started"), path.join(root, "go")];
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repository, stdio: "pipe" });
+  mkdirSync(repository);
+  git("init", "-b", "main");
+  const teardown = [`touch "${started}"; while [ ! -e "${go}" ]; do sleep 0.02; done`];
+  writeFileSync(path.join(repository, "paseo.json"), JSON.stringify({ worktree: { teardown } }));
+  git("add", ".");
+  git("-c", "user.name=T", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "one");
+  const made = await ctx.client.createWorkspace({
+    source: { kind: "worktree", cwd: repository, worktreeSlug: "one", baseBranch: "main" },
+  });
+  const id = made.workspace!.id;
+  const directory = made.workspace!.workspaceDirectory!;
+  try {
+    const first = ctx.client.archiveWorkspace(id);
+    await vi.waitFor(() => expect(existsSync(started)).toBe(true), 10_000);
+    const undone = ctx.client.undoWorkspaceArchive(id);
+
+    // The app asks this before it archives.
+    const inspected = await ctx.client.inspectWorkspaceArchive([id]);
+    expect(inspected.results).toEqual([{ workspaceId: id, warnings: [], error: null }]);
+
+    const last = ctx.client.archiveWorkspace(id);
+    writeFileSync(go, "");
+    expect((await first).canceled).toBe(true);
+    await undone;
+    expect((await last).error).toBeNull();
+    expect(await isActive(id)).toBe(false);
+    expect(existsSync(directory)).toBe(false);
+  } finally {
+    writeFileSync(go, "");
+  }
 });
 
 test.each(["restore", "undo", "reopen", "refresh"] as const)(
