@@ -7,6 +7,7 @@ use paseo_ui::shortcuts::{Answers, Numbers, Own, ShortcutStore, find_own, holds,
 use paseo_ui::storage::{Storage, storage};
 use paseo_workspaces::switcher::{Direction, can_switch_to, candidates};
 use paseo_workspaces::{ExplorerView, RECENT, Recent, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces_view::PaneKey;
 use paseo_workspaces_view::{Held, RecentEvent, RecentView};
 
 use crate::screens::{Clock, Screens};
@@ -83,7 +84,9 @@ impl Answers for Screens {
             | Action::CloseTab
             | Action::JumpToTab
             | Action::PreviousTab
-            | Action::NextTab => self.open_one(cx).is_some(),
+            | Action::NextTab
+            | Action::NewTab => self.open_one(cx).is_some(),
+            _ if PaneKey::of(action).is_some() => self.open_one(cx).is_some(),
             Action::ReopenTab => self
                 .open_one(cx)
                 .is_some_and(|key| self.closed.has_any(key)),
@@ -109,6 +112,13 @@ impl Answers for Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.answer_in_new_tab(action, cx) {
+            return true;
+        }
+        if let Some(key) = PaneKey::of(action) {
+            self.press_pane_key(key, window, cx);
+            return true;
+        }
         match action {
             Action::ToggleCommandCenter => self.toggle_center(window, cx),
             Action::ShowArchived => self.show_archive(window, cx),
@@ -133,6 +143,7 @@ impl Answers for Screens {
                 self.press_new_workspace(window, cx);
             }
             Action::SearchFiles => self.look_for_files(window, cx),
+            Action::NewTab => self.new_tab(window, cx),
             Action::NewAgent => self.new_agent(window, cx),
             Action::NewTerminal => self.new_terminal(None, window, cx),
             Action::ShowFiles => self.open_view(ExplorerView::Files, window, cx),

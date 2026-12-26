@@ -13,6 +13,7 @@ use paseo_composer::controls::facts;
 use paseo_protocol::AgentMessageSender;
 use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::changed_lines;
 use paseo_workspaces::subagents::{
     Child, Doubt, Row, before_archiving, before_detaching, name_of, rows, starter_of,
 };
@@ -20,6 +21,7 @@ use paseo_workspaces::{
     AgentId, AgentKey, Elsewhere, HostId, OnHost, ParentKey, Retry, State, SubagentOnHost, Subject,
     TabKey, WorkspaceKey,
 };
+use paseo_workspaces_view::OpenChanges;
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
 
 use crate::screens::Screens;
@@ -91,13 +93,24 @@ impl Screens {
         for (_, view) in left {
             view.update(cx, |view, cx| view.close(window, cx));
         }
+        let changed = self.workspace().and_then(changed_lines);
         for parent in seen {
             let track = self.track(&parent);
             let view = match self.track_of(&parent) {
                 Some(view) => view,
-                None => self.make_track(parent, window, cx),
+                None => self.make_track(parent.clone(), window, cx),
             };
-            view.update(cx, |view, cx| view.show(track, window, cx));
+            // As in the original, only above the box of an agent.
+            let lines = parent
+                .id()
+                .subagent()
+                .is_none()
+                .then_some(changed)
+                .flatten();
+            view.update(cx, |view, cx| {
+                view.show(track, window, cx);
+                view.show_changes(lines, cx);
+            });
         }
     }
 
@@ -112,6 +125,10 @@ impl Screens {
         let own = parent.clone();
         cx.subscribe_in(&view, window, move |screens, _, event, window, cx| {
             screens.hear_track(&own, event, window, cx);
+        })
+        .detach();
+        cx.subscribe(&view, |screens, _, _: &OpenChanges, cx| {
+            screens.open_changed_lines(cx)
         })
         .detach();
         self.subagents.tracks.insert(parent, view.clone());
@@ -232,7 +249,7 @@ impl Screens {
                 .detach();
             }
             TrackEvent::ArchiveFinished => self.archive_finished(parent.clone(), window, cx),
-            TrackEvent::OpenPage(page) => cx.open_url(page),
+            TrackEvent::OpenPage(page) => self.follow_link(page, window, cx),
         }
     }
 

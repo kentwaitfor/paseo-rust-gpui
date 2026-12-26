@@ -30,6 +30,7 @@ pub mod host_icon;
 pub mod hover_card;
 pub mod icon;
 pub mod layout;
+pub mod leaving;
 pub mod lightbox;
 pub mod loader;
 pub mod logo;

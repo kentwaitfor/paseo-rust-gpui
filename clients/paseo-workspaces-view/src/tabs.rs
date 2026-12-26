@@ -9,13 +9,12 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, MouseButton, MouseDownEvent,
-    Pixels, Role, ScrollHandle, SharedString, Subscription, Window, container_query, div,
-    linear_color_stop, linear_gradient, px,
+    Pixels, Role, ScrollHandle, SharedString, Stateful, Subscription, WeakEntity, Window, canvas,
+    container_query, div, linear_color_stop, linear_gradient, px,
 };
 use jiff::Zoned;
 use paseo_content::links::{full_path, relative_path};
 use paseo_shortcuts::Action;
-use paseo_ui::button::{Place, icon_button};
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
 use paseo_ui::file_icon::FileIcon;
@@ -30,19 +29,27 @@ use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::worktree_setup::Status;
-use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
+use paseo_workspaces::{Closing, PaneId, Subject, Tab, row_scrolls, tab_widths};
 
 use crate::ago::{ago, in_words};
+use crate::archived::{Archived, ArchivedEvent, submenu};
 use crate::explorer::loading;
 use crate::mark::{self, Backdrop};
 use crate::names;
+use crate::pane_buttons::{self, FOR_MAXIMIZE, FOR_MENU, opens_menu, pane_buttons};
+use crate::panes::PanesView;
+use crate::tab_dragging::spot;
 
 /// With the line below it.
-const HEIGHT: Pixels = px(36.);
-/// The place of the buttons for a new tab and for another pane, which is still to come.
-const FOR_BUTTONS: f32 = 36. + 27.;
-/// Of the button for another pane, with the space before it.
-const OTHER_PANE: Pixels = px(1. + 20.);
+pub(crate) const HEIGHT: Pixels = px(36.);
+/// The place of the button for a new tab.
+const FOR_NEW_TAB: f32 = 36.;
+/// The space beside a tab, half of that between two of them.
+const BESIDE: Pixels = px(2.);
+/// How wide the mark is that shows where a dragged tab would go.
+const MARK: Pixels = px(4.);
+/// Of a tab that the user drags.
+const DRAGGED: f32 = 0.3;
 /// How much of a tab the cross and the fade before it take.
 const OVER_TITLE: Pixels = px(48.);
 /// The part of that in which the title fades.
@@ -78,6 +85,11 @@ pub enum TabsEvent {
     /// Its path in the workspace.
     CopyRelativePath(String),
     Rename(Subject),
+    /// Another pane on this side of the one with this row.
+    Split(paseo_workspaces::Side),
+    /// The user wants to change the terminal profiles.
+    EditProfiles,
+    Archived(ArchivedEvent),
 }
 
 /// What a new tab can be about.
@@ -88,6 +100,8 @@ pub enum NewTab {
     Terminal,
     /// With what the profile with this ID starts.
     Profile(String),
+    /// What changed in the files.
+    Changes,
 }
 
 /// What this device does with files of the workspace. Nothing, if the daemon is on another one.
@@ -104,6 +118,9 @@ pub struct NewTabs {
     pub profiles: Vec<TerminalProfile>,
     /// Another terminal is still being made.
     pub is_making_terminal: bool,
+    pub has_changes: bool,
+    /// The agents of the workspace that were archived. `None` if the daemon can't list them.
+    pub archived: Option<Archived>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,19 +140,28 @@ pub struct TabsView {
     scroll: ScrollHandle,
     clock: Rc<dyn Fn(&App) -> Zoned>,
     new_tab: Entity<Menu<TabsEvent>>,
+    split: Entity<Menu<TabsEvent>>,
+    /// Where the row is, if there can be others.
+    pane: Option<(PaneId, WeakEntity<PanesView>)>,
     can_reopen: bool,
     new: NewTabs,
     /// Of the tab that had the last right click.
     of_tab: Option<(Entity<Menu<TabsEvent>>, Subscription)>,
     /// It looks as if the mouse were on it since its menu opened, until the mouse leaves it.
     lit: Option<Subject>,
-    _new_tab: Subscription,
+    _heard: [Subscription; 2],
+    _panes: Option<Subscription>,
 }
 
 impl EventEmitter<TabsEvent> for TabsView {}
 
 /// What the button for a new tab offers.
-fn new_tabs(can_reopen: bool, new: &NewTabs) -> Vec<Entry<TabsEvent>> {
+fn new_tabs(
+    can_reopen: bool,
+    shows_changes: bool,
+    new: &NewTabs,
+    now: &Zoned,
+) -> Vec<Entry<TabsEvent>> {
     let item = |name: Name, label: &'static str, icon: Icon, event: TabsEvent| {
         Item::new(name, label, event).icon_of(icon, icon::SM)
     };
@@ -151,15 +177,26 @@ fn new_tabs(can_reopen: bool, new: &NewTabs) -> Vec<Entry<TabsEvent>> {
     let terminal = terminal.shortcut(Action::NewTerminal);
     let (label, event) = ("Reopen closed tab", TabsEvent::Reopen);
     let reopen = item(names::REOPEN_CLOSED, label, Icon::RotateCcw, event);
+    let changes = TabsEvent::New(NewTab::Changes);
+    let changes = item(names::NEW_DIFF, "Diff", Icon::FileDiff, changes);
+    let changes = changes.shortcut(Action::ShowChanges);
+    // A pane has it only once.
+    let changes = (new.has_changes && !shows_changes).then_some(changes);
+    let archived = new.archived.as_ref();
+    let archived = archived.map(|archived| submenu(archived, now, TabsEvent::Archived));
     let mut entries = vec![
         agent.into(),
         terminal.disabled(new.is_making_terminal).into(),
+    ];
+    entries.extend(changes.map(Entry::from));
+    entries.extend([
         Entry::Separator,
         reopen
             .shortcut(Action::ReopenTab)
             .disabled(!can_reopen)
             .into(),
-    ];
+    ]);
+    entries.extend(archived.map(Entry::from));
     if !new.profiles.is_empty() {
         entries.extend([Entry::Separator, Entry::Label("Terminal profiles".into())]);
     }
@@ -173,6 +210,14 @@ fn new_tabs(can_reopen: bool, new: &NewTabs) -> Vec<Entry<TabsEvent>> {
         };
         item.into()
     }));
+    if !new.profiles.is_empty() {
+        let edit = Item::new(
+            names::EDIT_PROFILES,
+            "Edit profiles",
+            TabsEvent::EditProfiles,
+        );
+        entries.extend([Entry::Separator, edit.into()]);
+    }
     entries
 }
 
@@ -181,11 +226,15 @@ impl TabsView {
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
         let new_tab = cx.new(|cx| {
             let mut menu = Menu::new(names::NEW_TAB_MENU, Opens::Below, cx).least_width(px(200.));
-            menu.show(new_tabs(false, &NewTabs::default()), cx);
+            menu.show(vec![], cx);
             menu
         });
-        Self {
-            _new_tab: cx.subscribe(&new_tab, Self::hear_menu),
+        let split = cx.new(pane_buttons::menu);
+        let own = Self {
+            _heard: [&new_tab, &split].map(|menu| cx.subscribe(menu, Self::hear_menu)),
+            _panes: None,
+            pane: None,
+            split,
             new_tab,
             can_reopen: false,
             new: NewTabs::default(),
@@ -197,7 +246,17 @@ impl TabsView {
             closing: BTreeSet::new(),
             scroll: ScrollHandle::new(),
             clock: Rc::new(clock),
-        }
+        };
+        own.show_new_tabs(cx);
+        own
+    }
+
+    /// This row is in a pane. It can then tell which one has the focus, and the user can drag its
+    /// tabs to others.
+    pub fn in_pane(&mut self, pane: PaneId, panes: &Entity<PanesView>, cx: &mut Context<Self>) {
+        self.pane = Some((pane, panes.downgrade()));
+        self._panes = Some(cx.observe(panes, |_, _, cx| cx.notify()));
+        cx.notify();
     }
 
     pub fn show(&mut self, tabs: Vec<Tab>, cx: &mut Context<Self>) {
@@ -212,6 +271,7 @@ impl TabsView {
             self.scroll.scroll_to_item(at);
         }
         self.tabs = tabs;
+        self.show_new_tabs(cx);
         cx.notify();
     }
 
@@ -231,7 +291,8 @@ impl TabsView {
     }
 
     fn show_new_tabs(&self, cx: &mut Context<Self>) {
-        let entries = new_tabs(self.can_reopen, &self.new);
+        let shows_changes = self.tabs.iter().any(|tab| tab.subject == Subject::Changes);
+        let entries = new_tabs(self.can_reopen, shows_changes, &self.new, &(self.clock)(cx));
         self.new_tab.update(cx, |menu, cx| menu.show(entries, cx));
     }
 
@@ -267,7 +328,12 @@ impl TabsView {
                 cx.emit(event.clone());
             }
             // Its button changes.
-            MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
+            MenuEvent::Opened => {
+                // Time has gone on.
+                self.show_new_tabs(cx);
+                cx.notify();
+            }
+            MenuEvent::Closed => cx.notify(),
         }
     }
 
@@ -328,7 +394,7 @@ impl TabsView {
             }
             Subject::Subagent(_) => vec![],
             Subject::File(path) => self.entries_of_file(subject, path),
-            Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => vec![],
+            Subject::Changes | Subject::Commit(_) | Subject::Setup(_) | Subject::New(_) => vec![],
         };
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -412,14 +478,20 @@ impl TabsView {
     }
 
     /// The cross, and before it the title that fades into the tab.
-    fn draw_cross(&self, tab: &Tab, group: SharedString, cx: &Context<Self>) -> impl IntoElement {
+    fn draw_cross(
+        &self,
+        tab: &Tab,
+        look: Look,
+        group: SharedString,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let colors = &cx.theme().colors;
-        let filled = match tab.is_selected {
+        let filled = match look.is_live {
             true => colors.surface_selected,
             false => colors.surface_hover,
         };
         let is_closing = self.closing.contains(&tab.subject);
-        let is_lit = self.lit.as_ref() == Some(&tab.subject);
+        let is_lit = look.is_lit;
         let name = names::close_tab(&tab.subject);
         let own = SharedString::from(name.as_str().to_owned());
         let foreground = colors.foreground;
@@ -482,30 +554,48 @@ impl TabsView {
     }
 
     fn draw_new_tab(&self, size: Pixels, cx: &Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        let menu = self.new_tab.clone();
-        let named = (names::NEW_TAB, "New tab");
-        let color = theme.colors.foreground_extra_muted;
-        let button = icon_button(
-            named,
-            Icon::Plus,
-            color,
-            Place::Block,
-            Sizing::Pointer,
-            theme,
-        )
-        .tooltip(Tooltip::new("New tab", Side::Bottom).small())
-        .size(size)
-        .when(menu.read(cx).is_open(), |button| {
-            button.bg(theme.colors.interaction_highlight)
+        let label = "New tab";
+        let named = (names::NEW_TAB, label);
+        let tooltip = Tooltip::new(label, Side::Bottom);
+        opens_menu(named, Icon::Plus, tooltip, size, &self.new_tab, cx)
+    }
+
+    /// Hides the other panes, or brings them back. `None` without another one.
+    fn maximizes(&self, cx: &App) -> Option<(bool, Press)> {
+        let (pane, panes) = self.pane.clone()?;
+        let is_maximized = panes.upgrade()?.read(cx).is_maximized(&pane)?;
+        let press: Press = Box::new(move |_, _, cx| {
+            // They are there, because somebody pressed something in one.
+            let _ = panes.update(cx, |panes, cx| panes.toggle_maximized(&pane, cx));
         });
-        let toggle = menu.clone();
-        div()
-            .relative()
-            .child(button.on_click(Box::new(move |_, window, cx| {
-                toggle.update(cx, |menu, cx| menu.toggle(window, cx));
-            })))
-            .child(menu)
+        Some((is_maximized, press))
+    }
+
+    /// Tells where a tab is, and where the user can take hold of it.
+    fn measure(&self, tab: &Tab, frame: Stateful<Div>) -> Stateful<Div> {
+        let Some((pane, panes)) = self.pane.clone() else {
+            return frame;
+        };
+        let (own, holding, subject) = (tab.clone(), panes.clone(), tab.subject.clone());
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let Some(panes) = panes.upgrade() else {
+                    return;
+                };
+                let mut place = spot(bounds);
+                place.left -= f64::from(BESIDE);
+                place.width += 2. * f64::from(BESIDE);
+                let mut places = panes.read(cx).places.borrow_mut();
+                places.rows.entry(pane).or_default().push((subject, place));
+            },
+            |_, (), _, _| (),
+        );
+        frame.child(measure.absolute().size_full()).on_mouse_down(
+            MouseButton::Left,
+            move |event, _, cx| {
+                let _ = holding.update(cx, |panes, _| panes.hold_tab(&own, event.position));
+            },
+        )
     }
 
     fn draw(&self, room: Pixels, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -516,25 +606,60 @@ impl TabsView {
             // A browser tells the width in whole points, the nearest ones.
             f32::from(letters.round()) + SPARE + dot
         });
-        let room = f32::from(room) - FOR_BUTTONS;
+        let maximizes = self.maximizes(cx);
+        let for_buttons = match maximizes {
+            Some(_) => FOR_NEW_TAB + FOR_MENU + FOR_MAXIMIZE,
+            None => FOR_NEW_TAB + FOR_MENU,
+        };
+        let room = f32::from(room) - for_buttons;
+        let panes = self.pane.as_ref();
+        let panes = panes.and_then(|(pane, panes)| Some((pane, panes.upgrade()?)));
+        let panes = panes.as_ref().map(|(pane, panes)| (*pane, panes.read(cx)));
+        let is_focused = panes.is_none_or(|(pane, panes)| panes.is_focused(pane));
+        let dragged = panes.and_then(|(_, panes)| panes.dragged_tab());
+        let mark = panes.and_then(|(pane, panes)| panes.mark_in(pane));
+        if let Some((pane, panes)) = panes {
+            let mut scrolls = panes.scrolls.borrow_mut();
+            scrolls.insert(pane.clone(), self.scroll.clone());
+        }
+        let count = self.tabs.len();
         let is_scrolling = row_scrolls(room, self.tabs.len());
         let widths = tab_widths(room, &titles.collect::<Vec<_>>());
         let now = (self.clock)(cx);
-        let tabs = self.tabs.iter().zip(widths).map(|(tab, width)| {
-            let is_lit = self.lit.as_ref() == Some(&tab.subject);
-            let button = draw_tab(tab, is_lit, px(width), &now, window, theme);
+        let tabs = self.tabs.iter().zip(widths).enumerate();
+        let tabs = tabs.map(|(at, (tab, width))| {
+            let look = Look {
+                is_live: tab.is_selected && is_focused,
+                is_quiet: tab.is_selected && !is_focused,
+                is_lit: self.lit.as_ref() == Some(&tab.subject),
+            };
+            let button = draw_tab(tab, look, px(width), &now, window, theme);
+            let line = || {
+                let line = div()
+                    .named(names::DROP_MARK)
+                    .absolute()
+                    .top(px(2.))
+                    .bottom(px(2.));
+                line.w(MARK).rounded(radius::FULL).bg(theme.colors.accent)
+            };
+            let beyond = -BESIDE - MARK / 2.;
+            let before = (mark == Some(at)).then(|| line().left(beyond));
+            let after = at + 1 == count && mark == Some(count);
+            let after = after.then(|| line().right(beyond));
             let group = SharedString::from(names::tab(&tab.subject).as_str().to_owned());
             let (menu, close) = (tab.subject.clone(), tab.subject.clone());
             let left = tab.subject.clone();
             let button = button.on_click(Self::on_press(TabsEvent::Select(menu.clone()), cx));
-            let cross = self.draw_cross(tab, group.clone(), cx);
-            div()
-                .named(Name::of(group.as_ref(), "frame"))
+            let cross = self.draw_cross(tab, look, group.clone(), cx);
+            let frame = div().named(Name::of(group.as_ref(), "frame"));
+            self.measure(tab, frame)
                 .group(group)
                 .relative()
                 .flex_none()
-                // Half of the space between two of them.
-                .mx(px(2.))
+                .mx(BESIDE)
+                .when(dragged == Some(&tab.subject), |frame| {
+                    frame.opacity(DRAGGED)
+                })
                 .on_hover(cx.listener(move |view, is_there, _, cx| {
                     if !is_there {
                         view.left(&left, cx);
@@ -553,6 +678,8 @@ impl TabsView {
                 }))
                 .child(button)
                 .child(cross)
+                .children(before)
+                .children(after)
         });
         let inline = (!is_scrolling).then(|| {
             div()
@@ -560,13 +687,8 @@ impl TabsView {
                 .px_1()
                 .child(self.draw_new_tab(px(28.), cx))
         });
-        let beside = is_scrolling.then(|| {
-            div()
-                .flex_none()
-                .pl(px(2.))
-                .pr(OTHER_PANE + px(2. + 3.))
-                .child(self.draw_new_tab(px(20.), cx))
-        });
+        let beside = is_scrolling.then(|| self.draw_new_tab(px(20.), cx).into_any_element());
+        let beside = pane_buttons(beside, maximizes, &self.split, cx);
         let tabs = div()
             .named(names::TABS_SCROLL)
             .flex_1()
@@ -586,7 +708,7 @@ impl TabsView {
             .flex()
             .items_center()
             .child(tabs)
-            .children(beside)
+            .child(beside)
             .children(menu)
     }
 }
@@ -621,6 +743,7 @@ fn title(tab: &Tab) -> &str {
         Subject::Agent(_) | Subject::Subagent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
         Subject::Draft(_) => "New Agent",
+        Subject::New(_) => "New tab",
         Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
@@ -643,6 +766,7 @@ pub(crate) fn picture_of(
     let icon = match tab.subject {
         Subject::Terminal(_) => Icon::Terminal,
         Subject::Draft(_) => Icon::SquarePen,
+        Subject::New(_) => Icon::Plus,
         Subject::Changes => Icon::FileDiff,
         Subject::Commit(_) => Icon::GitCommit,
         Subject::Setup(_) => match tab.setup {
@@ -678,9 +802,20 @@ pub(crate) fn draw_unsaved(tab: &Tab, theme: &Theme) -> impl IntoElement + use<>
         .bg(theme.colors.foreground_muted)
 }
 
+/// How a tab looks, besides what it shows.
+#[derive(Debug, Clone, Copy)]
+struct Look {
+    /// It is to see in the pane with the focus.
+    is_live: bool,
+    /// It is to see in another one.
+    is_quiet: bool,
+    /// It looks as if the mouse were on it.
+    is_lit: bool,
+}
+
 fn draw_tab(
     tab: &Tab,
-    is_lit: bool,
+    look: Look,
     width: Pixels,
     now: &Zoned,
     window: &Window,
@@ -691,7 +826,8 @@ fn draw_tab(
     let colors = &theme.colors;
     let (hovered, foreground) = (colors.surface_hover, colors.foreground);
     let base = theme.font_sizes.base;
-    let color = match tab.is_selected || is_lit {
+    let is_filled = look.is_lit || look.is_quiet;
+    let color = match look.is_live || look.is_lit {
         true => foreground,
         false => colors.foreground_muted,
     };
@@ -710,7 +846,7 @@ fn draw_tab(
         None => loading(colors.surface3).into_any_element(),
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
-    let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
+    let backdrop = Backdrop::of_tab(group.clone(), look.is_live, is_filled);
     let picture = picture_of(tab, color, &backdrop, theme);
     let button = div()
         .named(name.clone())
@@ -724,9 +860,9 @@ fn draw_tab(
         .flex()
         .items_center()
         .gap_1()
-        .map(|button| match tab.is_selected {
+        .map(|button| match look.is_live {
             true => button.bg(colors.surface_selected),
-            false if is_lit => button.bg(hovered),
+            false if is_filled => button.bg(hovered),
             false => button.group_hover(group.clone(), move |button| button.bg(hovered)),
         })
         .child(mark::tab(picture, tab.state, &backdrop, theme))
@@ -741,7 +877,9 @@ fn draw_tab(
     };
     let details = match &tab.subject {
         Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
-        Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => says(whole),
+        Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) | Subject::New(_) => {
+            says(whole)
+        }
         Subject::File(path) => says(path.clone()),
         Subject::Changes => says("Working tree diff".into()),
         Subject::Commit(sha) => says(sha.clone()),

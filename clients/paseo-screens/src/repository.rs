@@ -22,6 +22,7 @@ use paseo_protocol::CheckoutCheckDetails;
 use paseo_pull_request::PullRequest;
 use paseo_pull_request_view::Shown;
 use paseo_references::{Page, Place as Open, page};
+use paseo_ui::leaving;
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
 
@@ -376,7 +377,9 @@ impl Repository {
         if action == Action::Request
             && let Some(request) = self.hosting().request
         {
-            return cx.open_url(&request.url);
+            // It is a page of the forge.
+            let _ = leaving::open(&request.url, cx);
+            return;
         }
         let git = self.status.value.as_ref().and_then(|own| own.git.as_ref());
         let base = git.and_then(|git| git.base.clone());

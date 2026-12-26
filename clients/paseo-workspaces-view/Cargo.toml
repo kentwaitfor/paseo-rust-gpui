@@ -15,6 +15,7 @@ paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-ui = { path = "../paseo-ui" }
 paseo-workspaces = { path = "../paseo-workspaces" }
+web-time = "1.1"
 
 [dev-dependencies]
 # On Linux there is only a font system together with a kind of window.

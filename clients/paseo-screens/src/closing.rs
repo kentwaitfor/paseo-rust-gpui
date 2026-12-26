@@ -7,7 +7,7 @@ use paseo_client::terminals::{List, Terminal};
 use paseo_protocol::AgentStatus;
 use paseo_ui::question::{self, Question};
 use paseo_workspaces::{
-    Closing, Loss, Subject, TabKey, TerminalId, WorkspaceKey, archives_with_tab,
+    Closing, Loss, Subject, TabKey, Tabs, TerminalId, WorkspaceKey, archives_with_tab,
 };
 
 use crate::file::FilePane;
@@ -17,6 +17,15 @@ impl Screens {
     pub(crate) fn close_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(shown) = self.shown_tab().cloned() {
             self.close_tabs(Closing::Itself, &shown, window, cx);
+        }
+    }
+
+    /// With all its tabs. The only one stays.
+    pub(crate) fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.shown_tabs().map(Tabs::paned);
+        let shown = tabs.filter(|tabs| tabs.panes().is_split());
+        if let Some(shown) = shown.and_then(|tabs| tabs.selected()).cloned() {
+            self.close_tabs(Closing::Pane, &shown, window, cx);
         }
     }
 
@@ -32,7 +41,10 @@ impl Screens {
             return;
         };
         let paned = self.tabs.get(&key).map(|tabs| tabs.paned());
-        let row = paned.and_then(|paned| Some(paned.row(paned.pane_of(subject)?)));
+        let pane = paned.and_then(|paned| paned.pane_of(subject)).cloned();
+        let row = paned
+            .zip(pane.as_ref())
+            .map(|(paned, pane)| paned.row(pane));
         let tabs = closing.of(row.unwrap_or_default(), subject);
         if tabs.is_empty() {
             return;
@@ -40,6 +52,7 @@ impl Screens {
         let losses: Vec<_> = tabs.iter().map(|tab| self.loss(&key, tab, cx)).collect();
         let tabs: Vec<_> = tabs.into_iter().cloned().zip(losses.clone()).collect();
         let is_one = closing == Closing::Itself;
+        let pane = pane.filter(|_| closing == Closing::Pane);
         let Some(asked) = closing.question(&losses) else {
             self.close_now(&key, &tabs, is_one, window, cx);
             self.show(window, cx);
@@ -73,6 +86,9 @@ impl Screens {
                 }
                 if is_yes {
                     screens.close_now(&key, &tabs, is_one, window, cx);
+                    if let Some((pane, tabs)) = pane.zip(screens.tabs.get_mut(&key)) {
+                        tabs.close_pane(&pane);
+                    }
                     screens.show(window, cx);
                 }
             });
@@ -84,7 +100,7 @@ impl Screens {
         match subject {
             Subject::Draft(id) if self.has_written(id, cx) => Loss::Changes,
             Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
-            Subject::Draft(_) | Subject::Subagent(_) => Loss::Nothing,
+            Subject::Draft(_) | Subject::Subagent(_) | Subject::New(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
             Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => {
                 Loss::Nothing

@@ -120,11 +120,17 @@ fn name(subject: &Subject) -> String {
         Subject::Changes => "working_diff".into(),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
         Subject::Setup(id) => format!("setup_{id}"),
+        Subject::New(_) => "new".into(),
     }
 }
 
 fn written(layouts: &Layouts) -> Value {
     serde_json::from_str(&layouts.text()).unwrap()
+}
+
+/// Whether there is only the tab where the user picks what to open.
+fn is_as_new(tabs: &Tabs) -> bool {
+    matches!(tabs.open()[..], [Subject::New(_)])
 }
 
 #[test]
@@ -142,7 +148,7 @@ fn tabs_are_kept_as_in_the_original() {
             let kept = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"];
             assert_eq!(kept, &story.kept, "story {at}");
         } else {
-            assert!(tabs.open().is_empty(), "story {at}");
+            assert!(is_as_new(&tabs), "story {at}");
         }
         let mut again = Layouts::read(Some(&layouts.text()));
         let restored = again.tabs(&key());
@@ -165,9 +171,11 @@ fn panes_beside_each_other_are_read() {
         });
         let mut layouts = Layouts::read(Some(&kept.to_string()));
         let tabs = layouts.tabs(&key());
-        let open: Vec<_> = tabs.open().iter().map(name).collect();
+        // The recording leaves panes empty, which get a new tab as soon as they are shown.
+        let old = |tab: &&Subject| !matches!(tab, Subject::New(_));
+        let open: Vec<_> = tabs.open().iter().filter(old).map(name).collect();
         assert_eq!(open, story.restored.open, "story {at}");
-        let selected = tabs.selected().map(name);
+        let selected = tabs.selected().filter(old).map(name);
         assert_eq!(selected, story.restored.selected, "story {at}");
     }
 }
@@ -379,7 +387,7 @@ fn what_can_not_be_read_counts_as_nothing() {
     ] {
         let mut layouts = Layouts::read(Some(text));
         let mut tabs = layouts.tabs(&key());
-        assert!(tabs.open().is_empty(), "{text}");
+        assert!(is_as_new(&tabs), "{text}");
         tabs.go_to(Subject::Terminal("t".into()));
         assert!(layouts.keep(&tabs, 0));
         assert_eq!(layouts.tabs(&key()).open(), tabs.open(), "{text}");

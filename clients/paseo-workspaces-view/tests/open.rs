@@ -16,7 +16,7 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{Heading, State, Subject, Tab};
-use paseo_workspaces_view::{HeaderView, SwitcherView, TabsEvent, TabsView, names};
+use paseo_workspaces_view::{HeaderOffers, HeaderView, SwitcherView, TabsEvent, TabsView, names};
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -55,7 +55,7 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
         .detach();
         let header = cx.new(|cx| {
             let mut header = HeaderView::new(switcher, cx);
-            header.show(heading, false, cx);
+            header.show(heading, HeaderOffers::default(), cx);
             header
         });
         let row = cx.new(|cx| {

@@ -72,7 +72,7 @@ impl Screens {
                     tabs.go_to(Subject::Terminal(terminal.clone()));
                 }
             }
-            ScriptsEvent::Open(link) => cx.open_url(&link.url),
+            ScriptsEvent::Open(link) => self.follow_link(&link.url, window, cx),
             ScriptsEvent::Copy(link) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(link.url.clone()));
                 toast::show(Toast::copied(Some(&link.label)), cx);

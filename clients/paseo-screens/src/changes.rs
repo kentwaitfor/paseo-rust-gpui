@@ -15,6 +15,7 @@ use paseo_content::diff::Arrangement;
 use paseo_ui::content::Choices;
 use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::layout::Viewport;
+use paseo_ui::leaving;
 use paseo_ui::storage::{Storage, storage};
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::FileSpot;
@@ -273,7 +274,10 @@ impl ChangesPane {
                 repository.update(cx, |own, cx| own.switch(branch, window, cx));
             }
             BranchEvent::ShowRequest => cx.emit(Wanted::Request),
-            BranchEvent::OpenRequest(url) => cx.open_url(url),
+            BranchEvent::OpenRequest(url) => {
+                // It is a page of the forge.
+                let _ = leaving::open(url, cx);
+            }
             BranchEvent::Git(event) => repository.update(cx, |own, cx| own.act(event, cx)),
         }
     }

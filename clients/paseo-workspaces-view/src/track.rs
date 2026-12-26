@@ -1,5 +1,6 @@
 //! What floats above the message box of an agent: what it runs in the background, the way back to
-//! the agent that started it, and the tasks and the subagents that it has itself.
+//! the agent that started it, the tasks and the subagents that it has itself, and how many lines
+//! changed in its workspace.
 //!
 //! The original has more there, such as heartbeats.
 
@@ -28,6 +29,7 @@ use paseo_ui::tight::tight;
 use paseo_workspaces::subagents::{Child, Part, Row, summary};
 use paseo_workspaces::{Elsewhere, State};
 
+use crate::card::changed_lines;
 use crate::sizes::Sizes;
 use crate::{mark, names};
 
@@ -85,8 +87,14 @@ pub enum TrackEvent {
     OpenPage(String),
 }
 
+/// The user wants to see what changed in the workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenChanges;
+
 pub struct TrackView {
     track: Track,
+    /// How many lines are new and gone, if any are.
+    changed: Option<(u64, u64)>,
     clock: Clock,
     background: Entity<Menu<TrackEvent>>,
     tasks: Entity<Menu<TrackEvent>>,
@@ -96,6 +104,8 @@ pub struct TrackView {
 }
 
 impl EventEmitter<TrackEvent> for TrackView {}
+
+impl EventEmitter<OpenChanges> for TrackView {}
 
 impl TrackView {
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
@@ -114,6 +124,7 @@ impl TrackView {
                 ]
             }),
             track: Track::default(),
+            changed: None,
             clock: Rc::new(clock),
             background,
             tasks,
@@ -152,6 +163,23 @@ impl TrackView {
             });
         }
         cx.notify();
+    }
+
+    /// How many lines are new and gone in the workspace. A press on them comes as [`OpenChanges`].
+    pub fn show_changes(&mut self, lines: Option<(u64, u64)>, cx: &mut Context<Self>) {
+        let changed = lines.filter(|lines| *lines != (0, 0));
+        if self.changed != changed {
+            self.changed = changed;
+            cx.notify();
+        }
+    }
+
+    fn draw_changes(&self, window: &Window, cx: &Context<Self>) -> Option<Control> {
+        let named = (names::CHANGED_LINES, "Open Changes tab");
+        let button = pill(named, false, window, cx).child(changed_lines(self.changed?, cx.theme()));
+        let button = Control::new(names::CHANGED_LINES, button, Ring::Around(pill::RADIUS));
+        let press = cx.listener(|_, _, _, cx| cx.emit(OpenChanges));
+        Some(button.on_click(Box::new(press)))
     }
 
     fn draw_starter(&self, starter: &Starter, window: &Window, cx: &Context<Self>) -> Control {
@@ -287,8 +315,9 @@ impl Render for TrackView {
         let starter = starter.map(|starter| self.draw_starter(starter, window, cx));
         let subagents = self.draw_subagents(window, cx);
         let tasks = self.draw_tasks(window, cx);
+        let changes = self.draw_changes(window, cx);
         let is_empty = self.track.background.is_none() && starter.is_none();
-        if is_empty && tasks.is_none() && subagents.is_none() {
+        if is_empty && tasks.is_none() && subagents.is_none() && changes.is_none() {
             return div().into_any_element();
         }
         // It is only as wide as what is in it, so that the chat can be reached beside it.
@@ -303,7 +332,8 @@ impl Render for TrackView {
             .children(background)
             .children(starter)
             .children(tasks)
-            .children(subagents);
+            .children(subagents)
+            .children(changes);
         div()
             .absolute()
             .left_0()

@@ -12,7 +12,7 @@ use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::{ActiveTheme, Preference};
-use paseo_workspaces::{DropPlace, GroupId, Node, PaneId, Panes, Side};
+use paseo_workspaces::{DropPlace, GroupId, HostId, Node, PaneId, Panes, Side, WorkspaceKey};
 use paseo_workspaces_view::names::{DROP_PREVIEW, pane, pane_divider, pane_divider_highlight};
 use paseo_workspaces_view::{PanesEvent, PanesView, drop_preview};
 
@@ -44,6 +44,13 @@ struct Person {
 
 fn button(pane: &PaneId) -> Name {
     Name::of("button", &pane.0)
+}
+
+fn workspace() -> WorkspaceKey {
+    WorkspaceKey {
+        host: HostId("host".into()),
+        id: "here".into(),
+    }
 }
 
 fn main() -> PaneId {
@@ -96,8 +103,8 @@ impl Person {
     }
 
     fn show(&mut self) {
-        let (root, focused) = (self.panes.canvas(), self.panes.focused().clone());
-        let panes: Vec<_> = self.panes.open().into_iter().cloned().collect();
+        let own = self.panes.clone();
+        let panes: Vec<_> = own.open().into_iter().cloned().collect();
         self.driver.update(|window, cx| {
             let contents = panes.into_iter().map(|pane| {
                 let content = cx.new(|_| Content(button(&pane)));
@@ -105,7 +112,7 @@ impl Person {
             });
             let contents: BTreeMap<_, _> = contents.collect();
             self.view.update(cx, |view, cx| {
-                view.show(root, focused, contents, window, cx)
+                view.show(&workspace(), &own, false, contents, window, cx)
             });
         });
     }

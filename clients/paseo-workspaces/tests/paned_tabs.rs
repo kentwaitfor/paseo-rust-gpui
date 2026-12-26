@@ -5,12 +5,16 @@ use std::collections::BTreeMap;
 
 use paseo_client::directory::Progress;
 use paseo_client::terminals::{List, Terminal};
-use paseo_workspaces::{HostId, Layouts, PaneId, Side, Subject, TabPlace, Tabs, WorkspaceKey};
+use paseo_workspaces::{
+    DropPlace, HostId, Insertion, Layouts, PaneId, Side, Subject, TabDrop, TabPlace, Tabs,
+    WorkspaceKey,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 struct Story {
+    begin: Seen,
     steps: Vec<Step>,
     kept: Value,
     restored: Seen,
@@ -34,6 +38,14 @@ enum Done {
         target: Target,
         pane: usize,
     },
+    /// The user came from the other one.
+    GoFrom {
+        target: Target,
+        parent: Target,
+    },
+    New {
+        pane: usize,
+    },
     Terminals {
         ids: Vec<String>,
     },
@@ -48,6 +60,11 @@ enum Done {
         target: Target,
     },
     /// The second one takes over the tab of the first one.
+    TakeOver {
+        target: Target,
+        by: Target,
+    },
+    /// The same for an agent, as if the first one were its draft.
     Replace {
         target: Target,
         by: Target,
@@ -84,9 +101,20 @@ enum Done {
     rename_all_fields = "camelCase"
 )]
 enum Target {
-    Agent { agent_id: String },
-    Terminal { terminal_id: String },
-    File { path: String },
+    Agent {
+        agent_id: String,
+    },
+    Terminal {
+        terminal_id: String,
+    },
+    File {
+        path: String,
+    },
+    /// They have their number in the order in which they come.
+    #[serde(rename = "new_tab")]
+    New {
+        number: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -102,20 +130,59 @@ enum Position {
 struct Seen {
     panes: Vec<SeenPane>,
     focused: usize,
+    parents: BTreeMap<String, String>,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
 struct SeenPane {
     tabs: Vec<String>,
-    selected: Option<String>,
+    selected: String,
 }
 
-impl From<Target> for Subject {
-    fn from(target: Target) -> Self {
+/// The new tabs by their numbers.
+#[derive(Default)]
+struct News(Vec<Subject>);
+
+impl News {
+    fn subject(&self, target: Target) -> Subject {
         match target {
-            Target::Agent { agent_id } => Self::Agent(agent_id),
-            Target::Terminal { terminal_id } => Self::Terminal(terminal_id),
-            Target::File { path } => Self::File(path),
+            Target::Agent { agent_id } => Subject::Agent(agent_id),
+            Target::Terminal { terminal_id } => Subject::Terminal(terminal_id),
+            Target::File { path } => Subject::File(path),
+            Target::New { number } => self.0[number].clone(),
+        }
+    }
+
+    fn name(&mut self, subject: &Subject) -> String {
+        if !matches!(subject, Subject::New(_)) {
+            return name(subject);
+        }
+        let known = self.0.iter().position(|own| own == subject);
+        let number = known.unwrap_or_else(|| {
+            self.0.push(subject.clone());
+            self.0.len() - 1
+        });
+        format!("new_{number}")
+    }
+
+    fn seen(&mut self, tabs: &Tabs) -> Seen {
+        let paned = tabs.paned();
+        let panes = paned.panes().open();
+        let focused = paned.panes().focused();
+        let focused = panes.iter().position(|pane| *pane == focused);
+        let pane = |pane: &&PaneId| SeenPane {
+            tabs: paned.row(pane).iter().map(|tab| self.name(tab)).collect(),
+            selected: self.name(paned.selected_in(pane).unwrap()),
+        };
+        let panes = panes.iter().map(pane).collect();
+        let open = paned.all();
+        let parents = open.filter_map(|own| Some((own, paned.parent_of(own)?)));
+        Seen {
+            panes,
+            focused: focused.unwrap(),
+            parents: parents
+                .map(|(own, parent)| (self.name(own), self.name(parent)))
+                .collect(),
         }
     }
 }
@@ -167,23 +234,32 @@ fn terminals(ids: Vec<String>) -> List {
 
 type Closed = BTreeMap<Subject, TabPlace>;
 
-fn run(done: Done, tabs: &mut Tabs, closed: &mut Closed) {
+fn run(done: Done, tabs: &mut Tabs, news: &News, closed: &mut Closed) {
     let panes: Vec<PaneId> = (tabs.paned().panes().open().into_iter().cloned()).collect();
     match done {
-        Done::Go { target } => tabs.go_to(target.into()),
-        Done::GoIn { target, pane } => tabs.go_to_in(&panes[pane], &target.into()),
+        Done::Go { target } => tabs.go_to(news.subject(target)),
+        Done::GoIn { target, pane } => tabs.go_to_in(&panes[pane], &news.subject(target)),
+        Done::GoFrom { target, parent } => {
+            tabs.go_to_from(&news.subject(parent), news.subject(target));
+        }
+        Done::New { pane } => {
+            tabs.go_to_new_tab(&panes[pane]);
+        }
         Done::Terminals { ids } => tabs.follow_terminals(&terminals(ids), &[]),
-        Done::Select { target } => tabs.select(&target.into()),
+        Done::Select { target } => tabs.select(&news.subject(target)),
         Done::Close { target } => {
-            let subject = Subject::from(target);
-            closed.insert(subject.clone(), tabs.place_of(&subject).unwrap());
+            let subject = news.subject(target);
+            if !matches!(subject, Subject::New(_)) {
+                closed.insert(subject.clone(), tabs.place_of(&subject).unwrap());
+            }
             tabs.close(&[subject]);
         }
         Done::Reopen { target } => {
-            let subject = Subject::from(target);
+            let subject = news.subject(target);
             tabs.put_back(&subject, &closed[&subject]);
         }
-        Done::Replace { target, by } => tabs.replace(&target.into(), &by.into()),
+        Done::TakeOver { target, by } => tabs.replace(&news.subject(target), &news.subject(by)),
+        Done::Replace { target, by } => tabs.convert(&news.subject(target), &news.subject(by)),
         Done::Split { pane, position } => {
             tabs.split(&panes[pane], position.into());
         }
@@ -192,31 +268,18 @@ fn run(done: Done, tabs: &mut Tabs, closed: &mut Closed) {
             pane,
             position,
         } => {
-            tabs.split_with(&target.into(), &panes[pane], position.into());
+            tabs.split_with(&news.subject(target), &panes[pane], position.into());
         }
-        Done::Move { target, pane } => tabs.move_to(&target.into(), &panes[pane]),
+        Done::Move { target, pane } => tabs.move_to(&news.subject(target), &panes[pane]),
         Done::Order { pane, targets } => {
-            let order: Vec<_> = targets.into_iter().map(Subject::from).collect();
+            let order: Vec<_> = targets
+                .into_iter()
+                .map(|target| news.subject(target))
+                .collect();
             tabs.order(&panes[pane], &order);
         }
         Done::Focus { pane } => tabs.focus_pane(&panes[pane]),
         Done::ClosePane { pane } => tabs.close_pane(&panes[pane]),
-    }
-}
-
-fn seen(tabs: &Tabs) -> Seen {
-    let paned = tabs.paned();
-    let panes = paned.panes().open();
-    let focused = panes
-        .iter()
-        .position(|pane| *pane == paned.panes().focused());
-    let pane = |pane: &&PaneId| SeenPane {
-        tabs: paned.row(pane).iter().map(name).collect(),
-        selected: paned.selected_in(pane).map(name),
-    };
-    Seen {
-        panes: panes.iter().map(pane).collect(),
-        focused: focused.unwrap(),
     }
 }
 
@@ -241,7 +304,30 @@ fn renamed(kept: &Value) -> Value {
             walk(child, names);
         }
     }
-    let (mut kept, mut names) = (kept.clone(), BTreeMap::new());
+    /// Some of the original's tabs keep the name of the one that they replaced.
+    fn tab_names(value: &Value, names: &mut BTreeMap<String, String>) {
+        for tab in value["pane"]["tabs"].as_array().into_iter().flatten() {
+            let target = &tab["target"];
+            let ids = ["agentId", "terminalId", "path"].map(|id| target[id].as_str());
+            let own = tab["tabId"].as_str().unwrap();
+            let name = ids.into_iter().flatten().next().map_or(own.into(), |id| {
+                format!("{}_{id}", target["kind"].as_str().unwrap())
+            });
+            names.insert(own.into(), name);
+        }
+        let children = value["group"]["children"].as_array();
+        for child in children.into_iter().flatten() {
+            tab_names(child, names);
+        }
+    }
+    let mut tabs = BTreeMap::new();
+    tab_names(&kept["root"], &mut tabs);
+    let mut text = kept.to_string();
+    for (before, after) in tabs {
+        text = text.replace(&format!("\"{before}\""), &format!("\"{after}\""));
+    }
+    let kept: Value = serde_json::from_str(&text).unwrap();
+    let (mut kept, mut names) = (kept, BTreeMap::new());
     // They stay as they are.
     names.extend(["main", "explorer", "workspace-root"].map(|name| (name.into(), name.into())));
     walk(&mut kept["root"], &mut names);
@@ -261,10 +347,16 @@ fn stories() -> impl Iterator<Item = (usize, Story)> {
 fn tabs_are_in_the_same_panes_as_in_the_original() {
     for (at, story) in stories() {
         let (mut tabs, mut closed) = (Tabs::new(key()), Closed::new());
+        let mut news = News::default();
+        assert_eq!(news.seen(&tabs), story.begin);
         for (number, step) in story.steps.into_iter().enumerate() {
             let done = format!("{:?}", step.done);
-            run(step.done, &mut tabs, &mut closed);
-            assert_eq!(seen(&tabs), step.seen, "story {at}, step {number}: {done}");
+            run(step.done, &mut tabs, &news, &mut closed);
+            assert_eq!(
+                news.seen(&tabs),
+                step.seen,
+                "story {at}, step {number}: {done}"
+            );
         }
     }
 }
@@ -274,8 +366,11 @@ fn panes_are_kept_as_in_the_original() {
     for (at, story) in stories() {
         let mut layouts = Layouts::read(None);
         let (mut tabs, mut closed) = (layouts.tabs(&key()), Closed::new());
+        let mut news = News::default();
+        news.seen(&tabs);
         for step in story.steps {
-            run(step.done, &mut tabs, &mut closed);
+            run(step.done, &mut tabs, &news, &mut closed);
+            news.seen(&tabs);
         }
         if layouts.keep(&tabs, 0) {
             let all: Value = serde_json::from_str(&layouts.text()).unwrap();
@@ -284,14 +379,14 @@ fn panes_are_kept_as_in_the_original() {
         }
         let mut again = Layouts::read(Some(&layouts.text()));
         let own = again.tabs(&key());
-        assert_eq!(seen(&own), story.restored, "story {at}");
+        assert_eq!(News::default().seen(&own), story.restored, "story {at}");
         assert!(!again.keep(&own, 0), "story {at}");
 
         let theirs = json!({
             "state": { "layoutByWorkspace": { "host:here": story.kept } }, "version": 2,
         });
         let theirs = Layouts::read(Some(&theirs.to_string())).tabs(&key());
-        assert_eq!(seen(&theirs), story.restored, "story {at}");
+        assert_eq!(News::default().seen(&theirs), story.restored, "story {at}");
     }
 }
 
@@ -352,4 +447,88 @@ fn a_new_pane_is_not_taken_for_one_that_closed() {
     tabs.focus_pane(&main);
     tabs.put_back(&agent("b"), &place);
     assert_eq!(tabs.paned().pane_of(&agent("b")), Some(&main));
+}
+
+/// `a` and `b` in the first pane and `c` in another one on its right, which has the focus.
+fn beside() -> (Tabs, [PaneId; 2]) {
+    let mut tabs = Tabs::new(key());
+    for id in ["a", "b", "c"] {
+        tabs.go_to(terminal(id));
+    }
+    let main = tabs.paned().panes().focused().clone();
+    let right = tabs.split_with(&terminal("c"), &main, Side::Right);
+    (tabs, [main, right.expect("there is room")])
+}
+
+fn terminal(id: &str) -> Subject {
+    Subject::Terminal(id.into())
+}
+
+#[test]
+fn a_dragged_tab_goes_where_the_user_lets_it_go() {
+    let (mut tabs, [main, right]) = beside();
+    let row = |tabs: &Tabs, pane: &PaneId| tabs.paned().row(pane).to_vec();
+    let in_row = |pane: &PaneId, mark, index| TabDrop::InRow {
+        pane: pane.clone(),
+        place: Insertion { mark, index },
+    };
+    let on = |pane: &PaneId, place| TabDrop::On {
+        pane: pane.clone(),
+        place,
+    };
+    tabs.drop_tab(&terminal("a"), &in_row(&main, 2, 1));
+    assert_eq!(row(&tabs, &main), [terminal("b"), terminal("a")]);
+    assert_eq!(
+        *tabs.paned().panes().focused(),
+        right,
+        "it only changes its place"
+    );
+    tabs.drop_tab(&terminal("a"), &in_row(&right, 0, 0));
+    assert_eq!(row(&tabs, &right), [terminal("a"), terminal("c")]);
+    assert_eq!(tabs.selected(), Some(&terminal("a")));
+
+    let before = tabs.clone();
+    tabs.drop_tab(&terminal("a"), &on(&right, DropPlace::Middle));
+    tabs.drop_tab(&terminal("gone"), &on(&main, DropPlace::Middle));
+    assert_eq!(tabs, before);
+    tabs.drop_tab(&terminal("a"), &on(&main, DropPlace::Middle));
+    assert_eq!(row(&tabs, &main), [terminal("b"), terminal("a")]);
+    tabs.drop_tab(&terminal("b"), &on(&right, DropPlace::Beside(Side::Below)));
+    let below = tabs.paned().panes().focused().clone();
+    assert_eq!(row(&tabs, &below), [terminal("b")]);
+    assert_eq!(tabs.paned().panes().open(), [&main, &right, &below]);
+}
+
+#[test]
+fn keys_go_to_the_next_pane_or_take_the_tab_there() {
+    let (mut tabs, [main, right]) = beside();
+    assert!(!tabs.focus_beside(Side::Right));
+    assert!(tabs.focus_beside(Side::Left));
+    assert_eq!(*tabs.paned().panes().focused(), main);
+    assert_eq!(tabs.selected(), Some(&terminal("b")));
+    assert!(!tabs.move_beside(Side::Above));
+    assert!(tabs.move_beside(Side::Right));
+    assert_eq!(tabs.paned().row(&right), [terminal("c"), terminal("b")]);
+    assert_eq!(tabs.selected(), Some(&terminal("b")));
+    assert_eq!(*tabs.paned().panes().focused(), right);
+}
+
+#[test]
+fn the_user_stays_where_they_are_when_a_tab_closes_by_itself() {
+    let mut tabs = Tabs::new(key());
+    let terminal = |id: &str| Subject::Terminal(id.into());
+    tabs.go_to(agent("a"));
+    let main = tabs.paned().panes().focused().clone();
+    tabs.go_to_from(&agent("a"), terminal("gone"));
+    tabs.split_with(&terminal("gone"), &main, Side::Right);
+    tabs.go_to(agent("b"));
+    let list = List {
+        progress: Progress::Ready,
+        terminals: vec![].into(),
+    };
+    tabs.move_to(&agent("b"), &main);
+    // Its pane goes with it, and the user would be at the tab from which it was opened.
+    tabs.follow_terminals(&list, &[]);
+    assert!(!tabs.has(&terminal("gone")));
+    assert_eq!(tabs.selected(), Some(&agent("b")));
 }
