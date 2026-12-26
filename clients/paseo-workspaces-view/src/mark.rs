@@ -11,7 +11,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
-use paseo_ui::project_tile::{initial_of_last, project_tile};
+use paseo_ui::project_tile::{ProjectTile, initial_of_last, project_tile};
 use paseo_ui::theme::{Theme, icon, radius};
 use paseo_workspaces::{Kind, ProjectKey, State, Workspace, WorkspaceKey};
 
@@ -315,7 +315,7 @@ const fn kind(kind: Kind) -> Icon {
 }
 
 /// The picture of a project in a list or a field.
-pub(crate) fn picture(key: &ProjectKey, name: &str) -> Div {
+pub(crate) fn picture(key: &ProjectKey, name: &str) -> ProjectTile {
     let letter = initial_of_last(name).unwrap_or_else(|| "?".into());
     project_tile(&key.0, Some(letter), icon::MD)
         .text_size(px(10.))
@@ -367,11 +367,12 @@ pub(crate) fn project(
         .text_size(px(9.))
         .line_height(px(11.));
     let badge = state.and_then(|state| badge(state, backdrop, sizes.sizing, theme));
-    slot(sizes).child(tile.relative().children(badge))
+    let tile = div().relative().flex_none().child(tile);
+    slot(sizes).child(tile.children(badge))
 }
 
-/// The first letter of a project on its color.
-pub(crate) fn tile(key: &ProjectKey, name: &str, size: Pixels) -> Div {
+/// The icon of a project, or its first letter on its color.
+pub(crate) fn tile(key: &ProjectKey, name: &str, size: Pixels) -> ProjectTile {
     project_tile(&key.0, initial_of_last(name), size)
 }
 

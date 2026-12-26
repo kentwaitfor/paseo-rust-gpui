@@ -47,6 +47,7 @@ use crate::popup::{
     IS_NATIVE, MENU_LINE, MENU_MARGIN, Opening, backdrop, coming, focus_beside, is_compact,
     menu_frame, menu_spot, most_of_menu,
 };
+use crate::project_tile::project_tile;
 use crate::sheet::{Gone, Leave, Panel, Stops, TALL, panel};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::tight::tight;
@@ -619,6 +620,12 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 Some(Front::Dot(color)) => {
                     let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
                     Some(dot.into_any_element())
+                }
+                Some(Front::Project(key, initial)) => {
+                    let tile = project_tile(&key, initial, icon::SM)
+                        .text_size(px(8.))
+                        .line_height(px(10.));
+                    Some(tile.into_any_element())
                 }
                 Some(Front::Picture(picture)) => {
                     Some(thumbnail(picture, icon::MD, px(0.)).into_any_element())
