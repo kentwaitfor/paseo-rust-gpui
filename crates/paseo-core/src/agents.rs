@@ -441,6 +441,7 @@ impl Agent {
         self.close();
         self.usage = None;
         self.session.modes.clear();
+        self.session.usage_scope = None;
         self.session.capabilities = Capabilities::CLOSED;
         before != (self.status, self.session.capabilities)
     }

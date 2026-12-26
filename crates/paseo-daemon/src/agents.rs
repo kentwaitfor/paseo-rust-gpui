@@ -56,6 +56,8 @@ const START_LIMIT: Duration = Duration::from_secs(120);
 pub enum AgentError {
     #[error("Agent not found: {0}")]
     NotFound(String),
+    #[error("Agent is archived: {0}")]
+    Archived(String),
     #[error("{0}")]
     Unnamed(#[from] NoAgent),
     #[error("archiveAgent: agentId must be a UUID")]
