@@ -16,6 +16,9 @@ use paseo_ui::shortcuts;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
 
+#[path = "pane/wishes.rs"]
+mod wishes;
+
 /// The program that is not there.
 #[derive(Clone, Default)]
 struct Program {

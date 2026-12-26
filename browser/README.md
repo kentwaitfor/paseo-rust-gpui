@@ -15,6 +15,9 @@ node browser/build.mjs            # downloads CEF, which is Chromium as a librar
 node browser/build.mjs --test     # also runs the tests with the real Chromium
 ```
 
+On a Mac, Chromium uses the clipboard of the system. Tests that copy or paste would replace what you have copied, so there
+they only run with `--test --clipboard`.
+
 The program is then in `browser/target/paseo-browser-host`, with everything it needs beside it. The download is about
 260 MB on Linux and 106 MB on a Mac, and the script checks it against a known SHA-256. The tests load pages only from
 your own machine.
@@ -62,8 +65,19 @@ folder `browser` of the app's own data.
   asks for. That log also shows an address of Google's name server: Chromium asks the system for a way there, to see
   whether there is IPv6, and sends nothing.
 - **It reads no keys of the user.** Cookies are kept without a key from the system's store of passwords.
-- **It has no windows.** Until the app can show them, a page's dialogs are answered with "no", and menus and choosers for files stay
-  closed.
+- **The person decides what a page may do.** As in Paseo, a page may fill the screen and write to the clipboard after a
+  press. It may show a message and open tabs and windows at any time. All else is refused, and Chromium tells pages so at
+  once: the camera, the microphone, the place, notifications, reading the clipboard, motion sensors, keeping the screen
+  on, and what `host/src/refused.rs` lists besides. A few of these have no setting. For them the program keeps a page
+  open that nobody sees. Files that a page reads or saves are chosen in the system's dialog, one by one. The app shows
+  all of these windows, because the program has none.
+- **Pages have no `showOpenFilePicker` and its like.** Chromium crashes when a page wants to change a file that it got
+  this way, because it has no window here to ask in.
+- **It opens no port.** The tools for developers are a page of Chromium's own. The program carries what they and the page say
+  to each other.
+
+On Linux, Chromium has a clipboard of its own. The app puts there what is on the system's clipboard right before
+somebody pastes, so a page never knows more of it. On a Mac, Chromium uses the clipboard of the system.
 
 It plays no H.264 and no AAC, because CEF's own builds leave them out.
 

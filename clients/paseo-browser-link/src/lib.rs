@@ -43,6 +43,10 @@ pub enum Ask {
         page: PageId,
         ask: PageAsk,
     },
+    /// Have pages paste this. Only for Linux: on a Mac they use the clipboard of the system.
+    Clipboard {
+        copied: Copied,
+    },
     /// Close all pages and leave. The end of the input means the same.
     Quit,
 }
@@ -123,8 +127,124 @@ pub enum PageAsk {
         id: ScriptId,
         script: String,
     },
+    /// What a menu or a key does with the text of the page.
+    Edit {
+        edit: Edit,
+    },
+    /// Put the picture with this address on the clipboard.
+    CopyImage {
+        address: String,
+    },
+    /// Save what is at this address. [`PageTell::WantsFiles`] then asks where.
+    Download {
+        address: String,
+    },
+    /// Write this in the place of the word that the menu was opened for.
+    ReplaceWord {
+        word: String,
+    },
+    LearnWord {
+        word: String,
+    },
+    /// The answer to [`PageTell::Says`].
+    Answer {
+        question: QuestionId,
+        yes: bool,
+    },
+    /// The answer to [`PageTell::WantsFiles`]. Without any, the page gets none.
+    Files {
+        question: QuestionId,
+        files: Vec<PathBuf>,
+    },
+    LeaveFullscreen,
+    /// Open the tools for developers, or show them again. [`PageTell::Tools`] is the answer.
+    OpenTools,
     /// Close it. [`PageTell::Closed`] is the last that comes from it.
     Close,
+}
+
+/// Tells the questions of one page apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct QuestionId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Edit {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// Where a page wants its window, in units of the screen. What it does not say is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// What a menu is for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Menu {
+    pub link: Option<String>,
+    /// Where a picture comes from.
+    pub image: Option<String>,
+    pub word: Option<WrongWord>,
+    /// Whether there is selected text.
+    pub selected: bool,
+    /// What can be done in a place for text.
+    pub writing: Option<Writing>,
+}
+
+/// A word with a mistake, and what it may have to be.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WrongWord {
+    pub word: String,
+    pub suggestions: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Writing {
+    pub can_cut: bool,
+    pub can_copy: bool,
+}
+
+/// What a page says in a window over it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Message {
+    pub text: String,
+    /// Whether it asks for yes or no.
+    pub asks: bool,
+}
+
+/// Which files a page wants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum FileWish {
+    One,
+    Several,
+    Folder,
+    /// A place for a new one.
+    Save {
+        name: String,
+    },
+}
+
+/// What is on a clipboard.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Copied {
+    pub text: Option<String>,
+    /// A picture, as a PNG in base64.
+    pub png: Option<String>,
 }
 
 /// A key, as both a page and Chromium have to know it.
@@ -165,6 +285,10 @@ pub enum Tell {
     },
     /// This system does not let Chromium confine its programs, so it does not start.
     NoSandbox,
+    /// A page has copied this. On a Mac this comes only for pictures, because the system has the rest already.
+    Copied {
+        copied: Copied,
+    },
     Page {
         page: PageId,
         tell: PageTell,
@@ -235,9 +359,48 @@ pub enum PageTell {
     PageCrashed {
         reason: String,
     },
-    /// The page asked for a window of its own.
+    /// The page asked for a tab.
     WantsPage {
         address: String,
+    },
+    /// The page opened a window that stays connected with it. `page` is new, and the app shows it from now on. It has
+    /// the size of its opener until the app says another one.
+    Popup {
+        page: PageId,
+        place: Place,
+    },
+    /// The tools for developers of this page are in a page of their own, which may be a new one.
+    Tools {
+        page: PageId,
+    },
+    /// The page takes the whole screen, or gives it back.
+    Fullscreen {
+        on: bool,
+    },
+    /// A key that went down, and that neither the page nor Chromium has a use for. `writes` tells whether the keyboard
+    /// is in a place for text.
+    KeyUnused {
+        key: Key,
+        repeated: bool,
+        held: Held,
+        writes: bool,
+    },
+    /// The person wants a menu there.
+    Menu {
+        at: Point,
+        menu: Menu,
+    },
+    /// The page shows a message and waits for [`PageAsk::Answer`].
+    Says {
+        question: QuestionId,
+        message: Message,
+    },
+    /// The page no longer waits for that answer.
+    SaysNoMore,
+    /// The page waits for [`PageAsk::Files`].
+    WantsFiles {
+        question: QuestionId,
+        wish: FileWish,
     },
     /// The page could not be opened, or is closed. Nothing more comes from it.
     Closed,

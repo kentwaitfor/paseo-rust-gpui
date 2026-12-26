@@ -17,7 +17,7 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
 use paseo_ui::overlay;
-use paseo_ui::shortcuts::{Answers, MESSAGE_INPUT, TERMINAL, TEXT_FIELD, unless_held};
+use paseo_ui::shortcuts::{Answers, MESSAGE_INPUT, TERMINAL, TEXT_FIELD, WEB_PAGE, unless_held};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{AgentKey, Subject, WorkspaceKey};
@@ -271,7 +271,7 @@ impl Screens {
             return false;
         }
         let writes = |context: &KeyContext| {
-            [TEXT_FIELD, MESSAGE_INPUT, TERMINAL]
+            [TEXT_FIELD, MESSAGE_INPUT, TERMINAL, WEB_PAGE]
                 .iter()
                 .any(|own| context.contains(own))
         };

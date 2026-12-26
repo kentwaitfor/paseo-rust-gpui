@@ -4,8 +4,12 @@ use std::os::raw::c_int;
 
 use cef::*;
 use paseo_browser_link::{Held, Key, Point};
+#[cfg(target_os = "macos")]
+use serde_json::json;
 
 use crate::keys;
+#[cfg(target_os = "macos")]
+use crate::tools;
 
 /// The text that a new one takes the place of: none. CEF ignores a call without this.
 pub const NOWHERE: Range = Range {
@@ -72,4 +76,34 @@ pub fn key_down(host: &BrowserHost, key: &Key, text: Option<String>, repeated: b
         }
         _ => {}
     }
+}
+
+/// Presses a key together with what it does in a text, if macOS has something for it. The page gets the key first, and
+/// can keep the rest from happening.
+#[cfg(target_os = "macos")]
+pub fn edit(host: &BrowserHost, key: &Key, repeated: bool, held: Held) -> bool {
+    let Some(editing) = keys::editing(&key.name, held) else {
+        return false;
+    };
+    let modifiers = [
+        (held.alt, 1),
+        (held.control, 2),
+        (held.platform, 4),
+        (held.shift, 8),
+    ];
+    let modifiers: i32 = modifiers
+        .iter()
+        .filter(|(is_held, _)| *is_held)
+        .map(|(_, bit)| bit)
+        .sum();
+    let native = key
+        .number
+        .map_or_else(|| keys::native(&key.name), |number| number as c_int);
+    let params = json!({
+        "type": "rawKeyDown", "key": editing.key, "code": editing.code, "modifiers": modifiers, "autoRepeat": repeated,
+        "windowsVirtualKeyCode": keys::code(&key.name), "nativeVirtualKeyCode": native, "commands": [editing.command],
+    });
+    let message =
+        json!({ "id": tools::KEYS, "method": "Input.dispatchKeyEvent", "params": params });
+    host.send_dev_tools_message(Some(message.to_string().as_bytes())) == 1
 }

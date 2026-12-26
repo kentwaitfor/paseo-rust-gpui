@@ -4201,6 +4201,7 @@ name = "paseo-browser-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "async-channel",
+ "base64",
  "gpui",
  "gpui_platform",
  "image",

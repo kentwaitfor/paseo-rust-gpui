@@ -138,6 +138,7 @@ fn measure(pane: &Entity<BrowserPane>, bounds: Bounds<Pixels>, window: &Window, 
         height: units(bounds.size.height),
         scale: window.scale_factor(),
     };
+    pane.read(cx).origin.set(bounds.origin);
     if !pane.read(cx).has_room(view) {
         let pane = pane.clone();
         window.defer(cx, move |window, cx| {
