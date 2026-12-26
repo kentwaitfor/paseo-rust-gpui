@@ -11,10 +11,23 @@ const DAY: i64 = 24 * HOUR;
 /// Such as "just now", "5m ago", "2h ago", "3d ago", and "Jan 15" after a week. With it comes how
 /// long it stays true, but not for a date, which always does.
 pub fn ago(then: Timestamp, now: &Zoned) -> (String, Option<Duration>) {
+    let (label, stays) = short(then, now);
+    let label = match stays {
+        None => label,
+        Some(_) if label == NOW => "just now".into(),
+        Some(_) => format!("{label} ago"),
+    };
+    (label, stays)
+}
+
+const NOW: &str = "now";
+
+/// The same in fewer letters: "now", "5m", "2h", "3d" and "Jan 15".
+pub fn short(then: Timestamp, now: &Zoned) -> (String, Option<Duration>) {
     let past = now.timestamp().as_millisecond() - then.as_millisecond();
     let rest = |rest: i64| Some(Duration::from_millis(rest.max(1).unsigned_abs()));
     let (unit, letter) = match past {
-        ..MINUTE => return ("just now".into(), rest(MINUTE - past)),
+        ..MINUTE => return (NOW.into(), rest(MINUTE - past)),
         MINUTE..HOUR => (MINUTE, 'm'),
         HOUR..DAY => (HOUR, 'h'),
         _ if past < 7 * DAY => (DAY, 'd'),
@@ -24,10 +37,7 @@ pub fn ago(then: Timestamp, now: &Zoned) -> (String, Option<Duration>) {
         }
     };
     let count = past / unit;
-    (
-        format!("{count}{letter} ago"),
-        rest((count + 1) * unit - past),
-    )
+    (format!("{count}{letter}"), rest((count + 1) * unit - past))
 }
 
 #[cfg(test)]

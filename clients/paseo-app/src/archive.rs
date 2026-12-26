@@ -66,7 +66,7 @@ impl SearchesArchive for Shared {
     fn follow_archived_agents(
         &self,
         place: Place<HostId>,
-        mut hear: Hear<LatestAgents>,
+        mut hear: Hear<Result<LatestAgents, String>>,
         cx: &mut App,
     ) -> Task<()> {
         if self.tells_latest().is_none() {
@@ -77,8 +77,12 @@ impl SearchesArchive for Shared {
         cx.spawn(async move |cx| {
             let mut next = Some(told.shown());
             while let Some(shown) = next {
-                if let Some(list) = shown.list {
-                    cx.update(|cx| hear(latest_agents(&place, &list), cx));
+                let said = match (shown.error, shown.list) {
+                    (Some(why), _) => Some(Err(why.to_string())),
+                    (None, list) => list.map(|list| Ok(latest_agents(&place, &list))),
+                };
+                if let Some(said) = said {
+                    cx.update(|cx| hear(said, cx));
                 }
                 next = told.changed().await;
             }

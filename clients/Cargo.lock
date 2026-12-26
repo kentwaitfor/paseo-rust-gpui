@@ -4507,6 +4507,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-new-tab-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "jiff",
+ "paseo-shortcuts",
+ "paseo-ui",
+ "paseo-workspaces",
+ "paseo-workspaces-view",
+]
+
+[[package]]
 name = "paseo-notifications"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4642,6 +4655,7 @@ dependencies = [
  "paseo-files-view",
  "paseo-git-actions",
  "paseo-hosts",
+ "paseo-new-tab-view",
  "paseo-profiles-view",
  "paseo-protocol",
  "paseo-pull-request",
@@ -4840,6 +4854,7 @@ dependencies = [
  "paseo-workspaces",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]

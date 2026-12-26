@@ -16,18 +16,18 @@ use super::{App, Memory, PHONE, WIDE, agent, agent_tab, granted, host, row, term
 
 const LAYOUTS: &str = "workspace-layout-state";
 
-fn tab(kind: &str, id: &str) -> Value {
+pub(super) fn tab(kind: &str, id: &str) -> Value {
     json!({
         "tabId": format!("{kind}_{id}"), "target": { "kind": kind, format!("{kind}Id"): id },
         "createdAt": 0,
     })
 }
 
-fn left() -> Name {
+pub(super) fn left() -> Name {
     list::pane(&PaneId("main".into()))
 }
 
-fn right() -> Name {
+pub(super) fn right() -> Name {
     list::pane(&PaneId("pane_1".into()))
 }
 
@@ -37,7 +37,7 @@ fn divider() -> Name {
 
 /// Workspace "one" with these tabs in two panes beside each other, of which the left one has the
 /// focus. What is beside them stays hidden.
-fn kept(main: &[Value], beside: &[Value]) -> Rc<Memory> {
+pub(super) fn kept(main: &[Value], beside: &[Value]) -> Rc<Memory> {
     let pane = |id: &str, tabs: &[Value]| {
         json!({ "kind": "pane", "pane": {
             "id": id, "tabs": tabs, "tabIds": tabs.iter().map(|tab| &tab["tabId"]).collect::<Vec<_>>(),
@@ -64,18 +64,18 @@ fn kept(main: &[Value], beside: &[Value]) -> Rc<Memory> {
 }
 
 impl App {
-    fn place(&mut self, name: &Name) -> Bounds<Pixels> {
+    pub(super) fn place(&mut self, name: &Name) -> Bounds<Pixels> {
         self.driver.find(name).expect("it is to see")
     }
 
     /// In the upper half of a pane, where no control is.
-    fn within(&mut self, pane: &Name) -> Point<Pixels> {
+    pub(super) fn within(&mut self, pane: &Name) -> Point<Pixels> {
         let place = self.place(pane);
         point(place.center().x, place.top() + px(150.))
     }
 
     /// The daemon has loaded the chats of these agents.
-    fn load_all(&mut self, agents: &[&str]) {
+    pub(super) fn load_all(&mut self, agents: &[&str]) {
         let chat = |id: &&str| {
             let mut open = OpenChat::default();
             open.is_synced = true;

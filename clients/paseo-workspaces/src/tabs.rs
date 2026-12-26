@@ -39,6 +39,15 @@ pub enum Subject {
     Commit(String),
     /// How the worktree with this ID was prepared.
     Setup(String),
+    /// Where the user picks what to open. There can be several.
+    New(u64),
+}
+
+impl Subject {
+    /// Whether its tab is there after the next start.
+    pub(crate) const fn lasts(&self) -> bool {
+        !matches!(self, Self::Commit(_) | Self::New(_))
+    }
 }
 
 /// The file among the changes that the user wanted to see last.
@@ -224,15 +233,21 @@ impl Tabs {
 
     /// Goes to it. It gets a tab if it has none, whatever is known of it.
     pub fn go_to(&mut self, subject: Subject) {
-        if let Subject::Agent(id) = &subject {
-            self.asked.insert(id.clone());
-            self.leaving.remove(id);
-        }
+        self.want(&subject);
         self.paned.add(subject.clone());
         self.paned.select(&subject);
     }
 
-    /// Opens it behind what is to see, in the pane that the workspace started with if that is there.
+    /// The user asked for it.
+    pub(crate) fn want(&mut self, subject: &Subject) {
+        if let Subject::Agent(id) = subject {
+            self.asked.insert(id.clone());
+            self.leaving.remove(id);
+        }
+    }
+
+    /// Opens it behind what is to see, in the pane that the workspace started with, or in the first one
+    /// if that is gone.
     pub fn open_behind(&mut self, subject: Subject) {
         self.paned.add_in(&PaneId(Panes::MAIN.into()), subject);
     }
@@ -279,7 +294,7 @@ impl Tabs {
             && !self.has(&subject)
         {
             self.lines.remove(&shown);
-            self.paned.replace(&Subject::File(shown), &subject);
+            self.replace(&Subject::File(shown), &subject);
         }
         self.go_to_file(file);
     }
@@ -355,7 +370,7 @@ impl Tabs {
         self.setups.remove(draft);
         let (draft, id) = (Subject::Draft(draft.into()), agent.to_owned());
         if self.has(&draft) {
-            self.paned.replace(&draft, &Subject::Agent(id.clone()));
+            self.convert(&draft, &Subject::Agent(id.clone()));
             self.asked.insert(id);
         }
     }
@@ -367,7 +382,7 @@ impl Tabs {
             self.setups.insert(draft.into(), setup);
         }
         let (agent, draft) = (Subject::Agent(agent.into()), Subject::Draft(draft.into()));
-        self.paned.replace(&agent, &draft);
+        self.replace(&agent, &draft);
     }
 
     /// Takes over which agents there are. `is_complete` is false while more are to come. An agent
@@ -375,6 +390,12 @@ impl Tabs {
     /// has. While one of the user's own starts, no other gets a tab, because it can be that one.
     pub fn follow<'a>(&mut self, agents: impl Iterator<Item = &'a Agent>, is_complete: bool) {
         let agents: Agents<'_> = agents.map(|agent| (&*agent.said.id, agent)).collect();
+        let before = self.paned.clone();
+        self.follow_all(&agents, is_complete);
+        self.paned.stay_as(&before);
+    }
+
+    fn follow_all(&mut self, agents: &Agents<'_>, is_complete: bool) {
         let workspace = self.workspace.id.clone();
         let is_here = |id: &str| {
             let agent = agents.get(id).copied();
@@ -403,7 +424,7 @@ impl Tabs {
         let mut news: Vec<_> = agents
             .values()
             .filter(|agent| {
-                counts_for(agent, &agents, &self.workspace.host) == Some(&*self.workspace.id)
+                counts_for(agent, agents, &self.workspace.host) == Some(&*self.workspace.id)
                     && !self.leaving.contains(&agent.said.id)
             })
             .collect();
@@ -416,6 +437,7 @@ impl Tabs {
     /// Takes over which terminals there are. Those that run one of the workspace's scripts get no
     /// tab by themselves.
     pub fn follow_terminals(&mut self, list: &terminals::List, scripts: &[WorkspaceScriptPayload]) {
+        let before = self.paned.clone();
         if list.progress == Progress::Ready {
             let started = self.started.clone();
             self.close_unless(|subject| match subject {
@@ -436,6 +458,7 @@ impl Tabs {
         for id in news {
             self.paned.add(Subject::Terminal(id.clone()));
         }
+        self.paned.stay_as(&before);
     }
 
     /// The tabs of a pane, from left to right.
@@ -530,6 +553,7 @@ impl Tabs {
                     state: (setup == Some(Status::Running)).then_some(State::Running),
                     ..plain("Setup".into())
                 },
+                Subject::New(_) => plain("New tab".into()),
             }
         };
         self.paned.row(pane).iter().map(tab).collect()
@@ -543,9 +567,10 @@ impl Tabs {
         }
     }
 
-    fn remove(&mut self, subject: &Subject) {
+    pub(crate) fn remove(&mut self, subject: &Subject) {
         self.paned.remove(subject);
         match subject {
+            Subject::Agent(id) => drop(self.asked.remove(id)),
             Subject::Draft(id) => {
                 self.starting.remove(id);
                 self.setups.remove(id);
@@ -688,6 +713,11 @@ mod tests {
         })
     }
 
+    /// Whether there is only the tab where the user picks what to open.
+    fn is_as_new(tabs: &Tabs) -> bool {
+        matches!(tabs.open()[..], [Subject::New(_)]) && tabs.selected() == tabs.open().first()
+    }
+
     #[test]
     fn every_agent_of_the_workspace_gets_a_tab() {
         let mut tabs = tabs();
@@ -745,7 +775,7 @@ mod tests {
         tabs.follow(left(&["a"]).iter(), true);
         assert_eq!(tabs.selected(), Some(&of("a")));
         tabs.follow(left(&[]).iter(), true);
-        assert_eq!((tabs.open().len(), tabs.selected()), (0, None));
+        assert!(is_as_new(&tabs));
     }
 
     #[test]
@@ -815,7 +845,7 @@ mod tests {
         let none = json!({});
         tabs.follow([agent("asked", "here", 1, &none)].iter(), true);
         tabs.follow([].iter(), true);
-        assert!(tabs.open().is_empty());
+        assert!(is_as_new(&tabs));
     }
 
     #[test]
@@ -848,7 +878,7 @@ mod tests {
         tabs.follow_terminals(&list(Progress::Loading, &[]), &[]);
         assert_eq!(tabs.open().len(), 2);
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
-        assert_eq!((tabs.open().len(), tabs.selected()), (0, None));
+        assert!(is_as_new(&tabs));
     }
 
     #[test]
@@ -896,7 +926,7 @@ mod tests {
         tabs.start("d", "Go");
         tabs.close(&[draft]);
         tabs.started("d", "a");
-        assert!(tabs.open().is_empty());
+        assert!(is_as_new(&tabs));
         tabs.follow([agent("a", "here", 1, &json!({}))].iter(), true);
         assert_eq!(tabs.open(), own(&["a"]));
     }
@@ -912,7 +942,7 @@ mod tests {
         tabs.follow_terminals(&list(Progress::Ready, &["t"]), &[]);
         assert_eq!(tabs.open().len(), 1);
         tabs.follow_terminals(&before, &[]);
-        assert!(tabs.open().is_empty());
+        assert!(is_as_new(&tabs));
     }
 
     #[test]

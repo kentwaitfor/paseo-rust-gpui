@@ -31,10 +31,20 @@ pub fn init(cx: &mut App) {
 
 /// A terminal that the user wants in a workspace.
 pub(crate) enum Making {
-    /// It is asked for once the daemon is there. Without a launch, it gets the user's shell. Its tab
-    /// comes in the pane where the user wanted it.
-    Waits(Option<Launch>, Option<PaneId>),
+    /// It is asked for once the daemon is there. Without a launch, it gets the user's shell.
+    Waits(Option<Launch>, Goal),
     Asked(Task<()>),
+}
+
+/// Where the tab of a new terminal comes.
+#[derive(Debug, Clone)]
+pub(crate) enum Goal {
+    /// The pane with the focus.
+    Here,
+    /// The one where the user wanted it, or that with the focus if it is gone.
+    In(PaneId),
+    /// It takes over this tab.
+    For(Subject),
 }
 
 impl Screens {
@@ -52,24 +62,37 @@ impl Screens {
         let new = NewTabs {
             profiles: self.told().profiles.iter().map(offered).collect(),
             is_making_terminal: making.is_some(),
+            has_changes: self.git(cx).is_some(),
+            archived: self.archived_here(),
         };
         for (_, row) in self.paned.rows() {
             row.update(cx, |row, cx| row.offer(new.clone(), cx));
         }
     }
 
-    pub(crate) fn start_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// The daemon may have lost it since the user saw it.
+    pub(crate) fn launch_of(&self, profile: &str) -> Option<Launch> {
         let mut profiles = self.told().profiles.iter();
-        // The daemon may have lost it since the menu opened.
-        if let Some(profile) = profiles.find(|profile| profile.id == id) {
-            let launch = profile.launch();
-            self.new_terminal(Some(launch), window, cx);
-        }
+        let profile = profiles.find(|own| own.id == profile)?;
+        Some(profile.launch())
+    }
+
+    /// In the pane with the focus.
+    pub(crate) fn new_terminal(
+        &mut self,
+        launch: Option<Launch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.open_tabs().map(|tabs| tabs.paned().panes().focused());
+        let goal = pane.map_or(Goal::Here, |pane| Goal::In(pane.clone()));
+        self.new_terminal_for(goal, launch, window, cx);
     }
 
     /// Only one at a time for each workspace.
-    pub(crate) fn new_terminal(
+    pub(crate) fn new_terminal_for(
         &mut self,
+        goal: Goal,
         launch: Option<Launch>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -86,9 +109,7 @@ impl Screens {
             toast::show(Toast::error("Workspace path is not available yet"), cx);
             return;
         }
-        let pane = self.tabs.get(&key);
-        let pane = pane.map(|tabs| tabs.paned().panes().focused().clone());
-        self.making.insert(key, Making::Waits(launch, pane));
+        self.making.insert(key, Making::Waits(launch, goal));
         if !self.make_terminal(window, cx) {
             let text = "Preparing workspace, opening terminal when ready...";
             toast::show(Toast::new(text), cx);
@@ -104,10 +125,10 @@ impl Screens {
         let Some(place) = self.place().filter(|_| self.told().is_connected) else {
             return false;
         };
-        let Some(Making::Waits(launch, pane)) = self.making.get(&key) else {
+        let Some(Making::Waits(launch, goal)) = self.making.get(&key) else {
             return false;
         };
-        let (launch, pane) = (launch.clone(), pane.clone());
+        let (launch, goal) = (launch.clone(), goal.clone());
         let colors = default_colors(&cx.theme().colors.terminal);
         let Some(daemon) = self.hosts.daemon(&key.host) else {
             return false;
@@ -117,7 +138,7 @@ impl Screens {
         let task = cx.spawn_in(window, async move |screens, cx| {
             let made = made.await;
             let _ = screens.update_in(cx, |screens, window, cx| {
-                screens.show_new(&own, pane.as_ref(), made, window, cx);
+                screens.show_new(&own, &goal, made, window, cx);
             });
         });
         self.making.insert(key, Making::Asked(task));
@@ -127,7 +148,7 @@ impl Screens {
     fn show_new(
         &mut self,
         key: &WorkspaceKey,
-        pane: Option<&PaneId>,
+        goal: &Goal,
         made: Result<Option<Terminal>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -137,7 +158,7 @@ impl Screens {
         }
         match made {
             Ok(Some(terminal)) => {
-                self.go_to_new_terminal(key, pane, terminal);
+                self.go_to_new_terminal(key, goal, terminal);
             }
             Ok(None) => {}
             Err(why) => {
@@ -147,11 +168,11 @@ impl Screens {
         self.show(window, cx);
     }
 
-    /// In the pane with the focus if `pane` is not there.
+    /// Its tab opens where the user wanted it.
     pub(crate) fn go_to_new_terminal(
         &mut self,
         key: &WorkspaceKey,
-        pane: Option<&PaneId>,
+        goal: &Goal,
         terminal: Terminal,
     ) {
         let list = self.lists.entry(key.clone()).or_default();
@@ -162,9 +183,10 @@ impl Screens {
         }
         if let Some(tabs) = self.tabs.get_mut(key) {
             let terminal = Subject::Terminal(id);
-            match pane {
-                Some(pane) => tabs.go_to_in(pane, &terminal),
-                None => tabs.go_to(terminal),
+            match goal {
+                Goal::Here => tabs.go_to(terminal),
+                Goal::In(pane) => tabs.go_to_in(pane, &terminal),
+                Goal::For(tab) => tabs.replace(tab, &terminal),
             }
         }
     }
@@ -213,7 +235,7 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
         Subject::Agent(id) => (id, "Agent ID"),
         Subject::Terminal(id) => (id, "Terminal ID"),
         // Their menus do not offer that.
-        Subject::Subagent(_) | Subject::Draft(_) | Subject::Setup(_) => return,
+        Subject::Subagent(_) | Subject::Draft(_) | Subject::Setup(_) | Subject::New(_) => return,
         // What it has in place of one is its path.
         Subject::File(path) => (path, "Path"),
         Subject::Commit(sha) => (sha, "Commit"),

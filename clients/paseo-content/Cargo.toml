@@ -9,8 +9,8 @@ publish.workspace = true
 [dependencies]
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+serde_json = { version = "1", features = ["preserve_order"] }
 url = "2"
 
 [dev-dependencies]
 paseo-highlight = { path = "../../crates/paseo-highlight" }
-serde_json = "1"

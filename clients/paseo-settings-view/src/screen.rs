@@ -120,7 +120,7 @@ impl SettingsScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let general = cx.new(|_| General::new());
+        let general = cx.new(General::new);
         cx.subscribe(&general, |_, _, again: &SetupAgain, cx| cx.emit(*again))
             .detach();
         let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));

@@ -77,7 +77,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/tests/original-new-workspace-hosts.jsonl` | Which daemon Paseo's app took for a new workspace in 80 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-panes.jsonl` | How Paseo's app divided a workspace into panes in 60 random stories, recorded from its source |
-| `clients/paseo-workspaces/tests/original-paned-tabs.jsonl` | How Paseo's app moved tabs between panes and kept them in 80 random stories, recorded from its source |
+| `clients/paseo-workspaces/tests/original-paned-tabs.jsonl` | How Paseo's app moved tabs between panes and kept them in 120 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-importing.jsonl` | What Paseo's app showed and asked for in 24 random stories of importing a session, recorded from its source |
 | `clients/paseo-workspaces/tests/original-labels.jsonl` | Which labels Paseo's app had and offered in 30 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-selecting.jsonl` | Which workspaces were picked in Paseo's app after each press in 60 random stories, recorded from its source |
@@ -98,7 +98,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-pull-request-view/src` | Written in Rust after the panel of a pull request in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-git-actions/tests/original-offers.jsonl` | Which Git actions Paseo's app offered in 250 random repositories, recorded from its source |
 | `clients/paseo-changes/tests/original-changes.jsonl` | What Paseo's client made of 30 random stories of changed files, recorded from its source |
-| `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it and tells what changed in a file |
+| `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it, asks before they open another app and tells what changed in a file |
 | `clients/paseo-content/tests/original-markdown.json` | What Paseo's reader of markdown made of the samples there and of random texts, recorded for tests |
 | `clients/paseo-content/tests/original-preparation.jsonl` | How Paseo's app prepared the same samples and random texts, recorded for tests |
 | `clients/paseo-content/tests/original-copies.jsonl` | What Paseo's app copied when parts of random texts were selected, recorded for tests |
@@ -125,6 +125,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-help-view/src` | Written in Rust after the help menu, the phone's sheet beside it and the report of Paseo's app, with their texts |
 | `clients/paseo-hosts-view/src` | Written in Rust after what Paseo's app has for adding a host: the list of ways, and the forms for a direct connection and for a pairing link, with their texts |
 | `clients/paseo-setup/src`, `clients/paseo-setup/tests/setup.rs` | Written in Rust after the model of the first setup in Paseo's app and its tests |
+| `clients/paseo-new-tab-view/src`, `clients/paseo-workspaces/src/launching.rs` | Written in Rust after the page of a new tab in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-setup-view/src`, `clients/paseo-app/src/setup.rs` | Written in Rust after the first setup of Paseo's app, with its texts |
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
 | `clients/paseo-hosts/tests/original-ways.jsonl` | Which way to a host Paseo's app took in 300 random stories, recorded from its source |

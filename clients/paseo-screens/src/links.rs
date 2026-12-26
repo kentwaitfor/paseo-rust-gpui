@@ -5,11 +5,14 @@ use std::collections::HashMap;
 use gpui::{App, Context, Entity, Task, Window};
 use paseo_chat_view::{ChatEvent, ChatView};
 use paseo_client::files::ReadFile;
+use paseo_content::links::Place;
 use paseo_content::links::{
     FileTarget, Mentioned, Search, full_path, is_absolute, is_same_folder, mentioned, relative_path,
 };
+use paseo_ui::leaving;
+use paseo_ui::shell::Asked;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{FileSpot, HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{AgentId, AgentKey, FileSpot, HostId, Subject, WorkspaceKey};
 
 use crate::file::{FilePane, FromFile};
 use crate::screens::Screens;
@@ -273,8 +276,43 @@ impl Screens {
                 })
                 .detach();
             }
+            FromFile::Show(place) => self.show_place(place, window, cx),
             FromFile::Modified => self.show_soon(cx),
             FromFile::Enlarge(picture) => self.enlarge(picture.clone(), window, cx),
+        }
+    }
+
+    /// Asks before another app opens. A link can also lead to something here.
+    pub(crate) fn follow_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(place) = leaving::open(url, cx) {
+            self.show_place(&place, window, cx);
+        }
+    }
+
+    /// Those that are not here yet lead nowhere.
+    fn show_place(&mut self, place: &Place, window: &mut Window, cx: &mut Context<Self>) {
+        match place {
+            Place::Agent { server, agent } => {
+                let agent = AgentKey::new(HostId(server.clone()), AgentId::new(&**agent));
+                if self.agent(&agent).is_some() {
+                    self.open_agent(&agent, window, cx);
+                }
+            }
+            Place::Workspace { server, workspace } => {
+                let key = WorkspaceKey {
+                    host: HostId(server.clone()),
+                    id: workspace.clone(),
+                };
+                self.visit(key, window, cx);
+                self.show(window, cx);
+            }
+            Place::New => self.new_workspace(window, cx),
+            Place::OpenProject => self.ask_for_project(window, cx),
+            Place::Settings(_) => {
+                // Without the shell there is nothing left to show them in.
+                let _ = self.shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
+            }
+            Place::Sessions | Place::Schedules => {}
         }
     }
 

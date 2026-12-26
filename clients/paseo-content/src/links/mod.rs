@@ -6,6 +6,7 @@ mod find;
 mod look_up;
 mod picture;
 mod place;
+mod program;
 mod tooltip;
 
 pub use address::{Address, Place, SCHEME, SettingsPage};
@@ -16,4 +17,5 @@ pub use find::{Finder, https_only};
 pub use look_up::{Lead, Origin, Search};
 pub use picture::{PicturePlace, picture_place};
 pub use place::{Mentioned, full_path, is_same_folder, mentioned, relative_path, shown_path};
+pub use program::{Allowed, Answer, Questions, Request, Scheme, Step, Unreadable};
 pub use tooltip::{Tooltip, Written};

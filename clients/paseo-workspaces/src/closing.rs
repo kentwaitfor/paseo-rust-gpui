@@ -9,6 +9,8 @@ pub enum Closing {
     Left,
     Right,
     Others,
+    /// All of its pane, which goes with them.
+    Pane,
 }
 
 impl Closing {
@@ -27,6 +29,7 @@ impl Closing {
             Self::Left => at < own,
             Self::Right => at > own,
             Self::Others => at != own,
+            Self::Pane => true,
         };
         let tabs = row.into_iter().enumerate();
         tabs.filter_map(|(at, tab)| is_meant(at).then_some(tab))
@@ -40,6 +43,7 @@ impl Closing {
             Self::Left => "Close tabs to the left?",
             Self::Right => "Close tabs to the right?",
             Self::Others => "Close other tabs?",
+            Self::Pane => "Close pane?",
         };
         let count =
             |is_meant: fn(&Loss) -> bool| losses.iter().filter(|loss| is_meant(loss)).count();
@@ -143,6 +147,7 @@ mod tests {
         assert_eq!(meant(Closing::Left), "a");
         assert_eq!(meant(Closing::Right), "cd");
         assert_eq!(meant(Closing::Others), "acd");
+        assert_eq!(meant(Closing::Pane), "abcd");
         assert!(Closing::Left.of(&row, &row[0]).is_empty());
         let gone = Subject::Terminal("gone".into());
         assert!(Closing::Others.of(&row, &gone).is_empty());
@@ -170,6 +175,8 @@ mod tests {
         assert_eq!(text(&[agent]), "This will archive 1 agent(s).");
         // Even if nothing is lost.
         assert_eq!(text(&[tab, tab]), "This will close 2 tab(s).");
+        let title = Closing::Pane.question(&[tab]).map(|asked| asked.title);
+        assert_eq!(title, Some("Close pane?"));
         assert_eq!(
             text(&[terminal]),
             format!("This will close 1 terminal(s). {stops}")

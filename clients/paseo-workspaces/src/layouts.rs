@@ -22,6 +22,8 @@ const LAYOUTS: &str = "layoutByWorkspace";
 const PINNED: &str = "pinnedAgentIdsByWorkspace";
 /// What the user made of the sizes of panes.
 const SIZES: &str = "splitSizesByWorkspace";
+/// From which tab another one was opened, by their names.
+const PARENTS: &str = "parentTabIdByTabId";
 const EXPLORER: &str = "explorer";
 /// Which pane is the one with the files, by its present and its old name.
 const EXPLORERS: [&str; 2] = [
@@ -75,15 +77,27 @@ impl Layouts {
             .and_then(|pane| text_of(&pane["id"]));
         let layout = self.of(LAYOUTS, &id);
         let panes = tree::read(layout, docked.map(PaneId), self.of(SIZES, &id)).unwrap_or_default();
-        let paned = PanedTabs::kept(panes, |id| {
-            let Some(pane) = kept.iter().find(|pane| pane["id"] == *id.0) else {
-                return (Vec::new(), None);
-            };
-            let tabs = items(&pane["tabs"]);
-            let selected = tabs.iter().find(|tab| tab["tabId"] == pane["focusedTabId"]);
-            let open = tabs.iter().filter_map(subject).collect();
-            (open, selected.and_then(subject))
-        });
+        let named = |id: &str| {
+            let mut tabs = kept.iter().flat_map(|pane| items(&pane["tabs"]));
+            tabs.find(|tab| tab["tabId"] == id).and_then(subject)
+        };
+        let parents = layout[PARENTS].as_object().into_iter().flatten();
+        let parents =
+            parents.filter_map(|(child, parent)| Some((named(child)?, named(parent.as_str()?)?)));
+        let parents = parents.collect();
+        let paned = PanedTabs::kept(
+            panes,
+            |id| {
+                let Some(pane) = kept.iter().find(|pane| pane["id"] == *id.0) else {
+                    return (Vec::new(), None);
+                };
+                let tabs = items(&pane["tabs"]);
+                let selected = tabs.iter().find(|tab| tab["tabId"] == pane["focusedTabId"]);
+                let open = tabs.iter().filter_map(subject).collect();
+                (open, selected.and_then(subject))
+            },
+            parents,
+        );
         let all = || kept.iter().flat_map(|pane| items(&pane["tabs"]));
         let mut lines = BTreeMap::new();
         for file in all().filter_map(|tab| file(&tab["target"])) {
@@ -134,28 +148,30 @@ impl Layouts {
             tab["tabId"] = tab_id(subject).into();
             tab
         };
-        // Those of commits are gone after a restart.
-        let lasts = |subject: &&Subject| !matches!(subject, Subject::Commit(_));
         let (paned, panes) = (tabs.paned(), tabs.paned().panes());
         let explorer = self.explorer_pane(&id).unwrap_or_else(|| new_explorer(now));
         let mut root = tree::write(panes.root(), &|pane| {
             if Some(pane) == panes.docked() {
                 return explorer.clone();
             }
-            let row: Vec<_> = paned.row(pane).iter().filter(lasts).collect();
-            let selected = paned.selected_in(pane).filter(lasts);
-            let selected = selected.or(row.last().copied());
+            let row: Vec<_> = paned.row(pane).iter().filter(|own| own.lasts()).collect();
             json!({
                 "id": pane.0,
                 "tabIds": row.iter().map(|subject| tab_id(subject)).collect::<Vec<_>>(),
                 "tabs": row.iter().map(|subject| kept(subject)).collect::<Vec<_>>(),
-                "focusedTabId": selected.map(tab_id),
+                "focusedTabId": paned.kept_in(pane).map(tab_id),
             })
         });
         if panes.docked().is_none() {
             root = beside(root, explorer);
         }
-        let layout = json!({ "root": root, "focusedPaneId": panes.focused().0 });
+        let mut layout = json!({ "root": root, "focusedPaneId": panes.focused().0 });
+        let parents = paned.lasting_parents();
+        let parents = parents.map(|(child, parent)| (tab_id(child), tab_id(parent).into()));
+        let parents: Map<_, _> = parents.collect();
+        if !parents.is_empty() {
+            layout[PARENTS] = parents.into();
+        }
         self.set(LAYOUTS, &id, Some(layout));
         let sizes = tree::sizes(panes);
         self.set(SIZES, &id, sizes);
@@ -455,6 +471,7 @@ fn target(subject: &Subject, tabs: &Tabs) -> Value {
         Subject::Changes => with_file(json!({ "kind": "working_diff" }), tabs.changed_file()),
         Subject::Setup(id) => json!({ "kind": "setup", "workspaceId": id }),
         Subject::Commit(sha) => json!({ "kind": "commit_diff", "sha": sha }),
+        Subject::New(_) => json!({ "kind": "new_tab" }),
     }
 }
 
@@ -472,5 +489,6 @@ fn tab_id(subject: &Subject) -> String {
         Subject::Changes => "working_diff".into(),
         Subject::Setup(id) => format!("setup_{id}"),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
+        Subject::New(number) => format!("tab_{number}"),
     }
 }

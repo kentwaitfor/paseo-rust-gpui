@@ -32,6 +32,7 @@ use paseo_ui::content::{Bitmap, Followed, Press, selectable};
 use paseo_ui::control::{self, Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
+use paseo_ui::leaving;
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::pill;
@@ -428,12 +429,15 @@ impl ChatView {
         match self.texts.read(cx).lead(followed) {
             Lead::File(file) => cx.emit(ChatEvent::OpenFile(file)),
             Lead::LookFor(search) => cx.emit(ChatEvent::OpenFound(search)),
-            // Before another program opens something, the user has to be asked.
-            Lead::Outside => {
-                if let Address::Web(url) = Address::of(&followed.url) {
-                    cx.emit(ChatEvent::OpenPage(url));
+            Lead::Outside => match Address::of(&followed.url) {
+                Address::Web(url) => cx.emit(ChatEvent::OpenPage(url)),
+                Address::Program { url, .. } => {
+                    // It never leads to a place in Paseo.
+                    let _ = leaving::open(&url, cx);
                 }
-            }
+                // Links to something in Paseo are still to come.
+                Address::Internal { .. } | Address::Blocked | Address::None => {}
+            },
             Lead::Nowhere => {}
         }
     }

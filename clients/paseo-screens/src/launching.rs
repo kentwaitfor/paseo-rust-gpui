@@ -25,7 +25,7 @@ use crate::daemon::Daemon;
 use crate::new_workspace::Page;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
-use crate::terminals::icon_of;
+use crate::terminals::{Goal, icon_of};
 
 /// The profile that Paseo keeps for a terminal without one.
 const BLANK: &str = "blank";
@@ -311,7 +311,7 @@ impl Screens {
                 };
                 self.awaited = Some(key.clone());
                 self.go_to(key.clone(), cx);
-                self.go_to_new_terminal(&key, None, terminal);
+                self.go_to_new_terminal(&key, &Goal::Here, terminal);
             }
             (Ok(_), None) => {}
             (Err(why), Some(page)) => {

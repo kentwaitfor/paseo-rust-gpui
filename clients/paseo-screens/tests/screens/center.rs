@@ -91,7 +91,7 @@ impl SearchesArchive for Asked {
     fn follow_archived_agents(
         &self,
         place: Place<HostId>,
-        mut hear: Hear<LatestAgents>,
+        mut hear: Hear<Result<LatestAgents, String>>,
         cx: &mut Gpui,
     ) -> Task<()> {
         self.note(format!("follow the archive of {}", place.workspace));
@@ -106,7 +106,7 @@ impl SearchesArchive for Asked {
             rows: vec![Rc::new(agent)],
             is_all: true,
         };
-        cx.spawn(async move |cx| cx.update(|cx| hear(Rc::new(latest), cx)))
+        cx.spawn(async move |cx| cx.update(|cx| hear(Ok(Rc::new(latest)), cx)))
     }
 
     fn follow_plainness(&self, folder: &str, mut hear: Hear<bool>, cx: &mut Gpui) -> Task<()> {

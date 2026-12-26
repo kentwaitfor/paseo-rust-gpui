@@ -1,17 +1,18 @@
 //! What is about the whole app.
 //!
-//! Not there yet: other languages, and plugins with the question before one runs. In Paseo's
-//! desktop app there are also the other apps that links may open.
+//! Not there yet: other languages, and plugins with the question before one runs.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, EventEmitter, Window};
+use gpui::{Context, Div, Entity, EventEmitter, SharedString, Stateful, Subscription, Window};
 use paseo_ui::card::{Room, row, rows, section};
 use paseo_ui::dropdown::dropdown;
 use paseo_ui::layout::Sizing;
+use paseo_ui::leaving::{ASKS, Leaving};
 use paseo_ui::names::Named;
 use paseo_ui::switch::switch;
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
+use paseo_ui::toast::{self, Toast};
 
 use crate::names;
 
@@ -23,13 +24,18 @@ pub(crate) struct General {
     /// Without a host, there is nothing to set up.
     has_hosts: bool,
     sizing: Sizing,
+    leaving: Entity<Leaving>,
+    _leaving: Subscription,
 }
 
 impl EventEmitter<SetupAgain> for General {}
 
 impl General {
-    pub(crate) const fn new() -> Self {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        let leaving = Leaving::of(cx);
         Self {
+            _leaving: cx.observe(&leaving, |_, _, cx| cx.notify()),
+            leaving,
             has_hosts: false,
             sizing: Sizing::Pointer,
         }
@@ -42,7 +48,7 @@ impl General {
 
     fn row(
         &self,
-        texts: (&'static str, &'static str),
+        texts: (&'static str, impl Into<SharedString>),
         control: impl IntoElement,
         window: &Window,
         cx: &Context<Self>,
@@ -66,6 +72,28 @@ impl General {
         let texts = ("Setup", "Run the welcome guide again");
         self.row(texts, button, window, cx)
     }
+
+    /// The other apps that links open without a question.
+    fn app_links(&self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
+        let allowed = self.leaving.read(cx).allowed();
+        let is_empty = allowed.is_empty();
+        let schemes: Vec<_> = allowed.schemes().map(ToString::to_string).collect();
+        let hint = if is_empty {
+            "Ask before opening custom app links".into()
+        } else {
+            format!("Always allowed: {}", schemes.join(", "))
+        };
+        let reset = cx.listener(|this, _, _, cx| {
+            this.leaving.update(cx, Leaving::reset);
+            toast::show(Toast::success("External app link approvals reset"), cx);
+        });
+        let button = TextButton::new(names::APP_LINKS_RESET, "Reset", Look::Second)
+            .disabled(is_empty)
+            .draw(self.sizing, window, cx)
+            .when(!is_empty, |button| button.on_click(Box::new(reset)));
+        self.row(("External app links", hint), button, window, cx)
+            .named(names::APP_LINKS_ROW)
+    }
 }
 
 impl Render for General {
@@ -86,6 +114,7 @@ impl Render for General {
         let all: Vec<_> = all
             .map(IntoElement::into_any_element)
             .chain([plugins.into_any_element()])
+            .chain(ASKS.then(|| self.app_links(window, cx).into_any_element()))
             .collect();
         let theme = cx.theme();
         section("General", rows(all, theme), theme, window)

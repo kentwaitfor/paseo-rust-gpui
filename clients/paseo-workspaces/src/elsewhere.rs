@@ -31,12 +31,10 @@ impl Elsewhere {
             // Without a branch, its name is all that there is to say.
             branch(there).is_none().then(|| there.name.clone())
         };
-        let lines = there.diff_stat.as_ref().and_then(Option::as_ref);
-        let lines = lines.map(|lines| (lines.additions.0 as u64, lines.deletions.0 as u64));
         Self {
             place,
             change: change(there),
-            lines: lines.filter(|lines| *lines != (0, 0)),
+            lines: changed_lines(there),
         }
     }
 
@@ -44,6 +42,13 @@ impl Elsewhere {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// How many lines were added and deleted in a workspace, if any were.
+pub fn changed_lines(workspace: &CreationSnapshotWorkspace) -> Option<(u64, u64)> {
+    let lines = workspace.diff_stat.as_ref().and_then(Option::as_ref)?;
+    let lines = (lines.additions.0 as u64, lines.deletions.0 as u64);
+    Some(lines).filter(|lines| *lines != (0, 0))
 }
 
 #[cfg(test)]

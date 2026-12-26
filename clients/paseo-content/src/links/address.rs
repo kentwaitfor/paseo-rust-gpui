@@ -28,6 +28,11 @@ pub const SCHEME: &str = "paseo-rs";
 /// The agents' instructions come from Paseo and name its scheme, so a text may hold either.
 const PASEO: &str = "paseo";
 
+/// `scheme` is without its colon.
+pub(super) fn is_blocked(scheme: &str) -> bool {
+    BLOCKED.contains(&scheme)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
     Web(String),
@@ -84,7 +89,7 @@ impl Address {
                 },
                 None => Self::Blocked,
             },
-            scheme if BLOCKED.contains(&scheme) => Self::Blocked,
+            scheme if is_blocked(scheme) => Self::Blocked,
             scheme => Self::Program {
                 scheme: scheme.to_owned(),
                 url: url.into(),

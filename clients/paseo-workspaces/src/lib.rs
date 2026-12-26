@@ -15,6 +15,7 @@ mod closed;
 mod closing;
 mod collation;
 mod draft_setup;
+mod dragging;
 mod drops;
 mod elsewhere;
 mod everywhere;
@@ -24,6 +25,7 @@ mod filter;
 pub mod importing;
 mod key;
 mod labels;
+mod launching;
 mod layouts;
 mod list;
 mod managing;
@@ -63,8 +65,9 @@ pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closed::{ClosedTab, ClosedTabs};
 pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
+pub use dragging::{Spot, TabDrop, TabPlaces, row_speed};
 pub use drops::{DropPlace, Insertion};
-pub use elsewhere::Elsewhere;
+pub use elsewhere::{Elsewhere, changed_lines};
 pub use everywhere::{Everywhere, Found};
 pub use explorer::{Explorer, ExplorerView};
 pub use failed_setups::{FailedSetups, can_show_setup};
@@ -74,6 +77,7 @@ pub use labels::{
     Access, Assignment, Catalog, Choice, Choosing, Label, LabelColor, LabelKey, LabelName,
     NewLabel, Outcome,
 };
+pub use launching::{Dock, Launch, Surroundings};
 pub use layouts::Layouts;
 pub use list::{
     Body, Choices, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list,
