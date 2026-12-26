@@ -4,14 +4,16 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Context, Empty, Entity, EventEmitter, KeyDownEvent, Pixels,
-    ScrollHandle, SharedString, Size, Stateful, Subscription, Window, div, px,
+    AnyElement, AnyView, App, Bounds, Context, Div, Empty, Entity, EventEmitter, KeyDownEvent,
+    Pixels, ScrollHandle, SharedString, Size, Stateful, Subscription, Window, div, px,
 };
 
-use crate::floating::over;
+use crate::floating::{Spot, over};
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::popup::{Opening, backdrop, frame, is_compact};
+use crate::popup::{
+    Opening, backdrop, coming, frame, is_compact, menu_frame, menu_spot, most_of_menu,
+};
 use crate::sheet::{Leave, Panel, Stops, header, panel};
 use crate::theme::ActiveTheme;
 
@@ -36,6 +38,11 @@ enum Shape {
     /// As large as its content, which scrolls if there is no room. In a narrow window it is a sheet
     /// with a title.
     Fitting(Fitting),
+    /// As a menu, which is as large as its content within these widths.
+    Menu {
+        least: Pixels,
+        most: Pixels,
+    },
 }
 
 struct Fitting {
@@ -44,6 +51,9 @@ struct Fitting {
     scroll: ScrollHandle,
     _moved: Subscription,
 }
+
+/// Between a menu and its button.
+const MENU_DISTANCE: Pixels = px(4.);
 
 /// Make it a child of its button, whose place it needs. The button has to be `relative`.
 pub struct Popover {
@@ -111,6 +121,17 @@ impl Popover {
         Self::shaped(name, opens, shape, make, cx)
     }
 
+    /// It looks as a menu does, for content that is more than a list of items.
+    pub fn like_menu<V: Render>(
+        name: Name,
+        opens: Opens,
+        (least, most): (Pixels, Pixels),
+        make: impl Fn(&mut Window, &mut Context<V>) -> V + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::shaped(name, opens, Shape::Menu { least, most }, make, cx)
+    }
+
     fn shaped<V: Render>(
         name: Name,
         opens: Opens,
@@ -142,7 +163,7 @@ impl Popover {
         self.opening.is_open()
     }
 
-    /// Its height is less if the window has no room for it.
+    /// From now on it has this size. Its height is less if the window has no room for it.
     pub fn set_size(&mut self, size: Size<Pixels>, cx: &mut Context<Self>) {
         self.shape = Shape::Sized(size);
         cx.notify();
@@ -171,7 +192,7 @@ impl Popover {
                     own.sheet.update(cx, Panel::hide);
                     self.content = None;
                 }
-                Shape::Sized(_) => self.content = None,
+                Shape::Sized(_) | Shape::Menu { .. } => self.content = None,
             }
             cx.emit(PopoverEvent::Closed);
             cx.notify();
@@ -201,17 +222,31 @@ impl Popover {
         anchor: Bounds<Pixels>,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let theme = cx.theme();
-        let room = self.opens.spot().room(anchor, window.viewport_size());
-        let whole = frame(self.name.clone(), theme.colors.surface0, theme)
-            .track_focus(self.opening.focus())
-            .on_key_down(cx.listener(Self::hear_key));
-        match &self.shape {
-            Shape::Sized(size) => whole.w(size.width).h(size.height.min(room)).child(content),
+    ) -> AnyElement {
+        let (name, theme) = (self.name.clone(), cx.theme());
+        let room = self.spot().room(anchor, window.viewport_size());
+        let hear = |whole: Stateful<Div>| {
+            whole
+                .track_focus(self.opening.focus())
+                .on_key_down(cx.listener(Self::hear_key))
+        };
+        let whole = || frame(name.clone(), theme.colors.surface0, theme);
+        let whole = match &self.shape {
+            Shape::Menu { least, most } => {
+                let room = most_of_menu(window);
+                let menu = menu_frame(name, div().child(content), theme)
+                    .max_h(room.height)
+                    .min_w((*least).min(room.width))
+                    .max_w((*most).min(room.width));
+                return coming(hear(menu)).into_any_element();
+            }
+            Shape::Sized(size) => whole()
+                .w(size.width)
+                .h(size.height.min(room))
+                .child(content),
             Shape::Fitting(own) => {
                 let least = anchor.size.width;
-                whole
+                whole()
                     .min_w(least)
                     .max_w(least.max(MOST_WIDTH))
                     .max_h(room.min(MOST_HEIGHT))
@@ -224,6 +259,14 @@ impl Popover {
                             .child(content),
                     )
             }
+        };
+        hear(whole).into_any_element()
+    }
+
+    fn spot(&self) -> Spot {
+        match self.shape {
+            Shape::Menu { .. } => menu_spot(self.opens, MENU_DISTANCE),
+            Shape::Sized(_) | Shape::Fitting(_) => self.opens.spot(),
         }
     }
 
@@ -306,10 +349,8 @@ impl Render for Popover {
             return Empty.into_any_element();
         }
         let behind = backdrop(named("backdrop"), close);
-        over(self.opens.spot(), behind, move |anchor, window, cx| {
-            own.update(cx, |own, cx| {
-                own.draw(content, anchor, window, cx).into_any_element()
-            })
+        over(self.spot(), behind, move |anchor, window, cx| {
+            own.update(cx, |own, cx| own.draw(content, anchor, window, cx))
         })
         .into_any_element()
     }

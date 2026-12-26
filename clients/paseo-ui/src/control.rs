@@ -295,6 +295,8 @@ impl State {
 #[derive(IntoElement)]
 pub struct Control {
     name: Name,
+    /// What it shares with the control that takes its place, or its own name.
+    place: Name,
     button: Stateful<Div>,
     ring: Ring,
     hint: Option<Hint>,
@@ -305,8 +307,9 @@ pub struct Control {
 }
 
 impl Control {
-    pub const fn new(name: Name, button: Stateful<Div>, ring: Ring) -> Self {
+    pub fn new(name: Name, button: Stateful<Div>, ring: Ring) -> Self {
         Self {
+            place: name.clone(),
             name,
             button,
             ring,
@@ -360,6 +363,13 @@ impl Control {
         self
     }
 
+    /// When a press puts another control of the same place here, that one keeps the focus, and its
+    /// tooltip waits until the mouse comes again.
+    pub fn in_place(mut self, place: Name) -> Self {
+        self.place = place;
+        self
+    }
+
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.hint = Some(Hint::Tooltip(tooltip));
         self
@@ -409,6 +419,7 @@ impl RenderOnce for Control {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             name,
+            place,
             button,
             ring,
             hint,
@@ -419,7 +430,7 @@ impl RenderOnce for Control {
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
-        let id = Name::of(name.as_str(), "control").shared();
+        let id = Name::of(place.as_str(), "control").shared();
         let state = window.use_keyed_state(id, cx, |window, cx| {
             State::new(focus, hint.is_some(), window, cx)
         });

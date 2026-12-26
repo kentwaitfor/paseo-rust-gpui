@@ -26,6 +26,12 @@ pub const TERMINAL_MENU: Name = Name::new("terminal-menu");
 pub const TERMINAL_COPY: Name = Name::new("terminal-menu-copy");
 pub const TERMINAL_PASTE: Name = Name::new("terminal-menu-paste");
 pub const TERMINAL_SELECT_ALL: Name = Name::new("terminal-menu-select-all");
+pub const TERMINAL_KEYS: Name = Name::new("terminal-virtual-keyboard");
+pub const TERMINAL_PASTE_KEY: Name = Name::new("terminal-paste");
+pub const TERMINAL_COPY_KEY: Name = Name::new("terminal-copy");
+pub const TERMINAL_KEYBOARD: Name = Name::new("terminal-keyboard-toggle");
+/// Not in Paseo, and neither are those of its parts.
+pub const TERMINAL_FIND: Name = Name::new("terminal-find");
 /// Not in Paseo either.
 pub const TERMINAL_PROBLEM: Name = Name::new("terminal-stream-error");
 
@@ -40,6 +46,11 @@ pub const SELECTION_EXIT: Name = Name::new("workspace-selection-exit");
 /// Tells that a workspace is archived, with a button to take that back.
 pub const ARCHIVED: Name = Name::new("workspace-archived-toast");
 pub const UNDO_WORKSPACE_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");
+
+/// Of a key below a terminal, such as `esc`.
+pub fn terminal_key(id: &str) -> Name {
+    Name::of("terminal-key", id)
+}
 
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)

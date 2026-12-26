@@ -39,8 +39,25 @@ pub const UNHEALTHY_SERVICE: Name = Name::new("workspace-service-unhealthy");
 
 pub const HEADER_TITLE: Name = Name::new("workspace-header-title");
 pub const HEADER_PROJECT: Name = Name::new("workspace-header-subtitle");
+pub const HEADER_MENU_BUTTON: Name = Name::new("workspace-header-menu-trigger");
+pub const HEADER_MENU: Name = Name::new("workspace-header-menu");
+pub const COPY_FOLDER: Name = Name::new("workspace-header-copy-path");
+pub const COPY_BRANCH: Name = Name::new("workspace-header-copy-branch-name");
 /// Not in Paseo, where it has no name.
 pub const HEADER_LOADING: Name = Name::new("workspace-header-skeleton");
+
+pub const SCRIPTS_BUTTON: Name = Name::new("workspace-scripts-button");
+pub const SCRIPTS_MENU: Name = Name::new("workspace-scripts-menu");
+
+pub fn script(name: &str) -> Name {
+    Name::of("workspace-scripts-item", name)
+}
+
+/// One of the buttons for a script, such as `start`.
+pub fn script_button(button: &str, script: &str) -> Name {
+    Name::of("workspace-scripts", format_args!("{button}-{script}"))
+}
+
 pub const TABS: Name = Name::new("workspace-tabs-row");
 pub const SWITCHER: Name = Name::new("workspace-tab-switcher");
 pub const SWITCHER_BUTTON: Name = Name::new("workspace-tab-switcher-trigger");
@@ -109,6 +126,10 @@ pub const NEW_TAB_MENU: Name = Name::new("workspace-new-tab-menu");
 pub const NEW_AGENT: Name = Name::new("workspace-new-tab-menu-agent");
 pub const NEW_TERMINAL: Name = Name::new("workspace-new-tab-menu-terminal");
 pub const REOPEN_CLOSED: Name = Name::new("workspace-new-tab-menu-reopen-closed");
+
+pub fn terminal_profile(id: &str) -> Name {
+    Name::of("workspace-new-tab-menu-terminal-profile", id)
+}
 
 /// The cross on it.
 pub fn close_tab(subject: &Subject) -> Name {

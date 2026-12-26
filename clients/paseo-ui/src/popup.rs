@@ -1,8 +1,13 @@
 //! What pickers and menus have in common: they open from a button over everything, take the
 //! keyboard, and give it back.
 
+use std::time::Duration;
+
 use gpui::prelude::*;
-use gpui::{App, Div, FocusHandle, MouseButton, Pixels, Stateful, Window, div, px};
+use gpui::{
+    Animation, AnimationExt, App, Div, FocusHandle, MouseButton, Pixels, Role, Size, Stateful,
+    Window, div, px,
+};
 
 use crate::color::Color;
 use crate::floating::{Align, Side, Spot};
@@ -115,6 +120,44 @@ impl Opens {
     }
 }
 
+/// Between a menu and the edges of the window.
+pub(crate) const MENU_MARGIN: Pixels = px(8.);
+/// How long a menu fades in.
+const COMING: Duration = Duration::from_millis(150);
+
+/// Where a menu goes that is this far from its button.
+pub(crate) fn menu_spot(opens: Opens, distance: Pixels) -> Spot {
+    Spot {
+        distance,
+        margin: MENU_MARGIN,
+        turns: true,
+        uncounted: MENU_LINE,
+        ..opens.spot_everywhere()
+    }
+}
+
+/// How large a menu can be in this window.
+pub(crate) fn most_of_menu(window: &Window) -> Size<Pixels> {
+    let window = window.viewport_size();
+    window.map(|side| (side - MENU_MARGIN * 2.).max(px(0.)))
+}
+
+/// The box of a menu, which scrolls what has no room in the window.
+pub(crate) fn menu_frame(name: Name, content: Div, theme: &Theme) -> Stateful<Div> {
+    let scrolling = div()
+        .named(Name::of(name.as_str(), "content"))
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(content.flex_none().py_1());
+    frame(name, theme.colors.surface1, theme)
+        .role(Role::Menu)
+        .child(scrolling)
+}
+
+pub(crate) fn coming(menu: Stateful<Div>) -> impl IntoElement {
+    menu.with_animation("coming", Animation::new(COMING), Styled::opacity)
+}
+
 /// Whether they come from the end of the window as a sheet.
 pub(crate) fn is_compact(window: &Window) -> bool {
     let area = window.viewport_size();
@@ -174,6 +217,9 @@ pub(crate) fn frame(name: Name, background: Color, theme: &Theme) -> Stateful<Di
         .bg(background)
         .shadow(vec![shadow.cast()])
 }
+
+/// The line around a menu.
+pub(crate) const MENU_LINE: Pixels = px(1.);
 
 /// The radius of what lies in a corner of the frame, inside its border.
 pub(crate) const INNER_RADIUS: Pixels = px(7.);
