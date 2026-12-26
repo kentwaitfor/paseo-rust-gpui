@@ -32,6 +32,21 @@ pub fn login_for(printed: &str, host: &str) -> Option<String> {
     logins.into_iter().find(is_there)?.name
 }
 
+/// The name of the login for exactly this address of Gitea.
+pub fn login_at(printed: &str, base: &str) -> Option<String> {
+    let logins: Vec<Login> = serde_json::from_str(printed).ok()?;
+    let is_there = |login: &Login| {
+        let url = login.url.as_deref().and_then(|url| Url::parse(url).ok());
+        let has_name = login.name.as_ref().is_some_and(|name| !name.is_empty());
+        has_name
+            && url.is_some_and(|url| {
+                let path = url.path().trim_end_matches('/');
+                format!("{}{path}", url.origin().ascii_serialization()) == base
+            })
+    };
+    logins.into_iter().find(is_there)?.name
+}
+
 /// The same address has many forms in IPv6, with brackets or without.
 fn comparable(host: &str) -> String {
     let host = plain_host(host);
