@@ -1,6 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
 mod folder;
+mod refused;
 pub(crate) mod report;
 
 use std::cell::{Cell, RefCell};
@@ -36,7 +37,7 @@ use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_composer::profiles::roster::Change;
 use paseo_hosts::{
-    Direct, Endpoint, Password, Reached, Refusal, ServerId, Target, describe_failure,
+    Direct, Endpoint, Password, Reached, Refusal, Refusals, ServerId, Target, describe_failure,
 };
 use paseo_hosts_view::names::ADD_HOST;
 use paseo_hosts_view::{AddHost, Connect};
@@ -62,7 +63,7 @@ use paseo_settings_view::{
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::download::Progress;
-use paseo_ui::shell::{Asked, ProjectSettingsWanted, Shell};
+use paseo_ui::shell::{Asked, ProjectSettingsWanted, RefusalWanted, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::{
     AgentId, ByHost, Folder as FolderId, HostId, OnHost, TerminalId, adding, importing,
@@ -146,6 +147,8 @@ pub(crate) struct Connected {
     kind: RefCell<Option<String>>,
     /// Whether it was reached since the app started.
     was_reached: Cell<bool>,
+    /// The user wants to try again, and the daemon has not refused the app since.
+    tried_again: Cell<bool>,
     connection: Direct,
     pub(crate) client: Client,
     directory: FollowedDirectory,
@@ -275,6 +278,7 @@ impl std::ops::Deref for Shared {
 
 impl Daemon for Shared {
     fn reach_again(&self) {
+        self.tried_again.set(true);
         self.client.came_to_front();
     }
 
@@ -1057,6 +1061,7 @@ fn follow_host(
         known: RefCell::new(known),
         kind: RefCell::default(),
         was_reached: Cell::default(),
+        tried_again: Cell::default(),
         connection: link.connection.clone(),
         client: client.clone(),
         directory: client.directory(),
@@ -1154,6 +1159,10 @@ pub(crate) struct Daemons {
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
     shown: Option<Shown>,
+    /// The hosts that refuse the app.
+    refusals: Refusals<Rejection>,
+    /// The sheet about one of them.
+    refused: Option<refused::Sheet>,
     /// The host whose settings the user asked for, in place of that of the open workspace.
     settings_of: Option<HostId>,
     /// Whose projects and own settings the settings show, and what follows them.
@@ -1188,6 +1197,24 @@ pub(crate) fn connect(
                 daemons.show_project(&shell, wanted, window, cx);
             });
         })
+        .detach();
+    let refused = daemons.clone();
+    window
+        .subscribe(shell, cx, move |_, wanted: &RefusalWanted, window, cx| {
+            refused.update(cx, |daemons, cx| daemons.want_refusal(wanted, window, cx));
+        })
+        .detach();
+    let looking = daemons.clone();
+    // The settings came or went, or show another host.
+    let look = move |window: &mut Window, cx: &mut App| {
+        looking.update(cx, |daemons, cx| daemons.show_refusal(window, cx));
+    };
+    let looked = look.clone();
+    window
+        .observe(shell, cx, move |_, window, cx| look(window, cx))
+        .detach();
+    window
+        .observe(&settings, cx, move |_, window, cx| looked(window, cx))
         .detach();
     let own = daemons.clone();
     // The shell keeps them.
@@ -1263,6 +1290,8 @@ impl Daemons {
             links: BTreeMap::new(),
             next: LinkId(0),
             shown: None,
+            refusals: Refusals::default(),
+            refused: None,
             settings_of: None,
             pages: None,
         };
@@ -1367,13 +1396,14 @@ impl Daemons {
             "Daemon {}: {state:?}",
             version.unwrap_or_default()
         ));
+        self.hear_refusal(id, state);
         match state {
             State::Connected => {
                 if let Some(link) = self.links.get_mut(&id) {
                     link.online = Some(crate::hosts::now());
                 }
                 self.arrive(id, window, cx);
-                return;
+                return self.show_refusal(window, cx);
             }
             // It goes on trying, and leaves the welcome behind when it connects.
             State::Disconnected { .. } if self.hosts.all().is_empty() => {
@@ -1385,6 +1415,7 @@ impl Daemons {
             State::Idle | State::Connecting { .. } | State::Closed => {}
         }
         self.tell_settings(cx);
+        self.show_refusal(window, cx);
     }
 
     /// The hosts that the app keeps, in its order.
@@ -1478,7 +1509,7 @@ impl Daemons {
 
     fn open_screens(shell: &Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Shown {
         let screens = open_screens(shell, window, cx);
-        let look = cx.observe(&screens, |daemons, screens, cx| {
+        let look = cx.observe_in(&screens, window, |daemons, screens, window, cx| {
             let host = screens.read(cx).open_host();
             if let Some(shown) = &mut daemons.shown
                 && shown.host != host
@@ -1486,6 +1517,7 @@ impl Daemons {
                 shown.host = host;
                 daemons.tell_settings(cx);
             }
+            daemons.show_refusal(window, cx);
         });
         Shown {
             screens,
@@ -1683,6 +1715,7 @@ impl Daemons {
             HostChange::Remove(id) => {
                 let gone = self.links_to(&id, |_| true);
                 self.hosts.change(|hosts, _| hosts.remove(&id));
+                self.refusals.forget(&id);
                 self.links.retain(|id, _| !gone.contains(id));
             }
             HostChange::RemoveWay(id, connection) => {
@@ -1994,7 +2027,15 @@ enum Unreached {
 }
 
 async fn reach(client: &Client, executor: &BackgroundExecutor) -> Result<(), Unreached> {
-    let reason = match client.connect().with_timeout(PATIENCE, executor).await {
+    reach_within(PATIENCE, client, executor).await
+}
+
+async fn reach_within(
+    patience: Duration,
+    client: &Client,
+    executor: &BackgroundExecutor,
+) -> Result<(), Unreached> {
+    let reason = match client.connect().with_timeout(patience, executor).await {
         Ok(Ok(())) if client.status().server.is_some() => return Ok(()),
         Ok(Ok(())) => "Missing server info message".into(),
         Ok(Err(Failure::Rejected(why))) => return Err(Unreached::Refused(why)),

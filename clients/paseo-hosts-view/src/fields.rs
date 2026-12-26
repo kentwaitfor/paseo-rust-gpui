@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Div, Entity, MouseDownEvent, Pixels, Role, SharedString, TextInputAction, Window, div, px,
+    App, Div, Entity, MouseDownEvent, Role, SharedString, TextInputAction, Window, div, px,
 };
 use paseo_hosts::{DirectConnection, DirectForm, DirectUri, Prompt};
 use paseo_ui::control::{Control, Press, Ring};
@@ -118,7 +118,7 @@ fn text_field(
     })
 }
 
-fn secret(
+pub(crate) fn secret(
     texts: (Name, &'static str, &'static str),
     text: &str,
     window: &mut Window,
@@ -261,7 +261,11 @@ impl Fields {
 #[derive(Clone, Copy)]
 pub(crate) struct Drawn {
     pub(crate) sizing: Sizing,
+    /// Whether they are lower than usual under a mouse.
+    pub(crate) is_small: bool,
     pub(crate) is_disabled: bool,
+    /// What was typed can't be taken.
+    pub(crate) is_wrong: bool,
 }
 
 type PressDown = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
@@ -379,7 +383,7 @@ fn text(window: &Window, cx: &App) -> Div {
 }
 
 /// A field with an eye that shows what it hides.
-fn draw_secret(
+pub(crate) fn draw_secret(
     (name, eye): (Name, Name),
     secret: &Secret,
     on_eye: Press,
@@ -389,9 +393,13 @@ fn draw_secret(
 ) -> impl IntoElement {
     let theme = cx.theme();
     let highlight = theme.colors.interaction_highlight;
-    let (size, edge): (Pixels, Pixels) = match drawn.sizing {
-        Sizing::Pointer => (px(24.), px(8.)),
-        Sizing::Touch => (px(44.), px(0.)),
+    let is_small = drawn.is_small && drawn.sizing == Sizing::Pointer;
+    // The eye, how far it goes beyond the line of text, and the room after it.
+    let (size, beyond, edge, drawing) = match drawn.sizing {
+        Sizing::Pointer if is_small => (px(20.), px(1.5), px(6.), icon::XS),
+        Sizing::Pointer => (px(24.), px(2.), px(8.), icon::SM),
+        // It is as high as the field with its line.
+        Sizing::Touch => (px(44.), px(2.), px(0.), icon::SM),
     };
     let (glyph, label) = if secret.is_revealed {
         (Icon::EyeOff, "Hide password")
@@ -404,8 +412,7 @@ fn draw_secret(
         .aria_label(label)
         .size(size)
         .flex_none()
-        // For a finger it is as high as the field with its line.
-        .my(px(-2.))
+        .my(-beyond)
         .flex()
         .items_center()
         .justify_center()
@@ -419,7 +426,7 @@ fn draw_secret(
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             glyph
-                .draw(icon::SM, drawn.sizing)
+                .draw(drawing, drawn.sizing)
                 .text_color(theme.colors.foreground_muted),
         );
     let mut eye = Control::new(eye, button, Ring::Around(radius::MD));
@@ -427,17 +434,19 @@ fn draw_secret(
         eye = eye.on_click(on_eye);
     }
     let frame = Name::of(name.as_str(), "container");
-    form::field(
-        frame,
-        &secret.field,
-        form::State::disabled(drawn.is_disabled),
-        drawn.sizing,
-        window,
-        cx,
-    )
-    .gap_2()
-    .pr(edge)
-    .child(eye)
+    let state = match drawn.is_wrong {
+        true => form::State::Wrong,
+        false => form::State::disabled(drawn.is_disabled),
+    };
+    let field = if is_small {
+        form::small_field
+    } else {
+        form::field
+    };
+    field(frame, &secret.field, state, drawn.sizing, window, cx)
+        .gap_2()
+        .pr(edge)
+        .child(eye)
 }
 
 fn tls(is_on: bool, on_press: Press, drawn: Drawn, window: &Window, cx: &App) -> Control {

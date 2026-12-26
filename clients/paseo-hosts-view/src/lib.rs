@@ -7,5 +7,7 @@ mod add_host;
 mod fields;
 pub mod names;
 mod refusal;
+mod refused_host;
 
 pub use add_host::{AddHost, Connect};
+pub use refused_host::{RefusedHost, Reply};

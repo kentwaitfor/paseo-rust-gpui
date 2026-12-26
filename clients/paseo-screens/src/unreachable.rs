@@ -13,7 +13,7 @@ use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::names::{Name, Named};
-use paseo_ui::shell::Asked;
+use paseo_ui::shell::{AboutRefusal, Asked, RefusalWanted};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::HostId;
@@ -35,6 +35,8 @@ pub enum Reach {
     /// The daemon doesn't take the app in.
     Refused(Refusal),
 }
+
+const ENTER_PASSWORD: &str = "Enter password";
 
 /// How wide the whole text of a problem can get.
 const PROBLEM: gpui::Pixels = px(420.);
@@ -103,14 +105,19 @@ impl Screens {
                 .gap_1()
                 .children(said),
         );
-        // There is no form for another password yet, but the user can add the host anew.
-        let retry = (!refusal.wants_password).then(|| Self::retry_button(host, None, window, cx));
+        let button = match refusal.wants_password {
+            true => TextButton::new(names::REACH_AGAIN, ENTER_PASSWORD, Look::Main)
+                .draw(sizing(window), window, cx)
+                .on_click(Self::show_refusal(host, cx))
+                .into_any_element(),
+            false => Self::retry_button(host, None, window, cx).into_any_element(),
+        };
         middle(window, cx)
             .gap_4()
             .child(texts)
             .child(
                 buttons()
-                    .children(retry)
+                    .child(button)
                     .child(Self::manage_button(window, cx)),
             )
             .named(names::REFUSED)
@@ -127,22 +134,37 @@ impl Screens {
         let names = (names::AGENT_REFUSED_WHY, names::AGENT_REFUSED_BY);
         let said = said_of(refusal, names, cx).map(|line| line.line_clamp(3));
         let said = div().flex().flex_col().gap_1().children(said);
-        // As on the page of a workspace.
-        let retry = (!refusal.wants_password).then(|| {
-            TextButton::new(names::AGENT_REACH_AGAIN, "Retry", Look::Main)
-                .small()
-                .draw(sizing(window), window, cx)
-                .on_click(Self::reach_again(host, cx))
-                .into_any_element()
-        });
+        let (label, press) = match refusal.wants_password {
+            true => (ENTER_PASSWORD, Self::show_refusal(host, cx)),
+            false => ("Retry", Self::reach_again(host, cx)),
+        };
+        let button = TextButton::new(names::AGENT_REACH_AGAIN, label, Look::Main)
+            .small()
+            .draw(sizing(window), window, cx)
+            .on_click(press);
         let kind = (Kind::Error, Size::Small);
         let alert = Alert::new(names::AGENT_REFUSED, kind, refusal.title.clone(), "")
             .body(said.into_any_element())
-            .actions(retry.into_iter().collect())
+            .actions(vec![button.into_any_element()])
             .draw(window, cx);
         middle(window, cx)
             .child(alert.max_w_full())
             .into_any_element()
+    }
+
+    /// Opens the sheet in which another password can be given.
+    fn show_refusal(host: &HostId, cx: &Context<Self>) -> Press {
+        let host = host.clone();
+        Box::new(cx.listener(move |screens, _, _, cx| screens.want_refusal(&host, cx)))
+    }
+
+    pub(crate) fn want_refusal(&self, host: &HostId, cx: &mut Context<Self>) {
+        let wanted = RefusalWanted {
+            host: host.0.clone(),
+            wish: AboutRefusal::Show,
+        };
+        // Without the shell there is nothing left to show it in.
+        let _ = self.shell.update(cx, |_, cx| cx.emit(wanted));
     }
 
     fn reach_again(host: &HostId, cx: &Context<Self>) -> Press {

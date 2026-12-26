@@ -30,6 +30,7 @@ pub const HOST_PAGE: Name = Name::new("client-host-detail-page");
 pub const HOST_TITLE: Name = Name::new("client-host-detail-title");
 pub const HOST_BACK: Name = Name::new("client-host-detail-back");
 pub const HOST_PROBLEM: Name = Name::new("host-connection-error");
+pub const HOST_PROBLEM_ACTION: Name = Name::new("host-connection-error-primary-action");
 pub const ADD_ROUTE: Name = Name::new("client-host-add-route");
 pub const ROUTES: Name = Name::new("host-page-connections-card");
 pub const REMOVE_HOST_CARD: Name = Name::new("host-page-remove-host-card");

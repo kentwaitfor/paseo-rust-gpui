@@ -130,6 +130,8 @@ pub struct Screens {
     pub(crate) chats: BTreeMap<AgentKey, Entity<ChatView>>,
     /// The terminals of each workspace that was open, as they were when it was last.
     pub(crate) lists: BTreeMap<WorkspaceKey, terminals::List>,
+    /// The workspaces of which the daemon has told everything once.
+    pub(crate) was_told: BTreeSet<WorkspaceKey>,
     /// Keeps the list of the open one up to date.
     listed: Option<((WorkspaceKey, terminals::Place), Task<()>)>,
     /// Those that are to see or were not long ago.
@@ -307,6 +309,7 @@ impl Screens {
                 layouts,
                 chats: BTreeMap::new(),
                 lists: BTreeMap::new(),
+                was_told: BTreeSet::new(),
                 listed: None,
                 terminals: BTreeMap::new(),
                 files: BTreeMap::new(),
@@ -673,6 +676,7 @@ impl Screens {
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
+        self.keep_told();
         self.open_failed_setup();
         self.follow_way_to_explorer(window, cx);
         self.keep_tabs(cx);
@@ -702,9 +706,14 @@ impl Screens {
         };
         let open = self.selected.as_ref().map(|key| &key.host);
         let badge = open.and_then(|host| Some((host.clone(), hosts.get(host)?.badge.clone()?)));
+        let refusal = open.and_then(|host| match &self.hosts.told(host).reach {
+            crate::Reach::Refused(refusal) => Some(refusal.in_short),
+            _ => None,
+        });
         self.header.update(cx, |view, cx| {
             view.show(heading, offers, cx);
             view.show_host(badge, cx);
+            view.show_refusal(refusal, cx);
         });
         let recent = self.switching.view.clone();
         recent.update(cx, |view, cx| view.show_hosts(&hosts, cx));
@@ -1370,6 +1379,12 @@ impl Screens {
             HeaderEvent::ShowSetup => return self.show_setup(cx),
             HeaderEvent::ImportSession => return self.import_here(window, cx),
             HeaderEvent::ToggleMaximized => return self.toggle_maximized(cx),
+            HeaderEvent::ShowRefusal => {
+                if let Some(key) = &self.selected {
+                    self.want_refusal(&key.host, cx);
+                }
+                return;
+            }
             HeaderEvent::Archive => {
                 if let Some(key) = self.selected.clone() {
                     self.archive_soon(key, cx);
@@ -1498,11 +1513,25 @@ impl Screens {
         });
     }
 
+    fn is_told(&self) -> bool {
+        self.is_here()
+            && self.told().directory.agents_progress == Progress::Ready
+            && self.knows_terminals()
+    }
+
+    /// It stays told when the daemon goes away.
+    fn keep_told(&mut self) {
+        if let Some(key) = self.selected.clone().filter(|_| self.is_told()) {
+            self.was_told.insert(key);
+        }
+    }
+
     /// The daemon has not yet told whether the open workspace has anything to show.
     pub(crate) fn is_waiting(&self) -> bool {
-        let is_known = self.is_here()
-            && self.told().directory.agents_progress == Progress::Ready
-            && self.knows_terminals();
+        let is_known = match &self.selected {
+            Some(key) => self.was_told.contains(key) || self.is_told(),
+            None => false,
+        };
         let is_new = |tab: &Subject| matches!(tab, Subject::New(_));
         !is_known
             && self

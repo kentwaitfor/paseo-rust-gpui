@@ -1,9 +1,12 @@
 //! A workspace whose host can't be reached.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use paseo_hosts::Refusal;
 use paseo_screens::Reach;
+use paseo_ui::names::EXPLORER_TOGGLE;
+use paseo_ui::shell::{AboutRefusal, RefusalWanted};
+use paseo_workspaces_view::names::HEADER_REFUSAL;
 
 use super::*;
 
@@ -52,6 +55,42 @@ fn it_says_that_the_host_cannot_be_reached_until_it_can() {
     assert!(app.is_there(&agent_tab("a")));
 }
 
+/// What the user wants of the sheet about a refusal, from now on.
+fn refusals_wanted(app: &mut App) -> Rc<RefCell<Vec<AboutRefusal>>> {
+    let wanted = Rc::new(RefCell::new(vec![]));
+    let own = wanted.clone();
+    app.driver.update(|window, cx| {
+        let shell = window.root::<Shell>().flatten().expect("the shell");
+        cx.subscribe(&shell, move |_, wanted: &RefusalWanted, _| {
+            own.borrow_mut().push(wanted.wish);
+        })
+        .detach();
+    });
+    wanted
+}
+
+#[test]
+fn the_header_says_that_the_host_refuses_the_app() {
+    for size in [WIDE, PHONE] {
+        let mut app = App::open(WIDE);
+        app.tell(agents());
+        app.driver.click(&row("one"));
+        app.driver.resize(size);
+        assert!(!app.is_there(&HEADER_REFUSAL));
+
+        let mut told = App::told(agents(), false);
+        let why = Refusal::new("incorrect_password", &[], None, "Desk");
+        told.reach = Reach::Refused(why);
+        app.follow(told);
+        let wanted = refusals_wanted(&mut app);
+        app.driver.click(&HEADER_REFUSAL);
+        assert_eq!(wanted.take(), [AboutRefusal::Show]);
+
+        app.tell(agents());
+        assert!(!app.is_there(&HEADER_REFUSAL));
+    }
+}
+
 #[test]
 fn a_host_that_refuses_the_app_says_why() {
     let mut app = started_again();
@@ -64,7 +103,11 @@ fn a_host_that_refuses_the_app_says_why() {
     // Trying again would not help.
     app.follow(away(refusal("incorrect_password")));
     assert!(app.is_there(&names::REFUSED_WHY));
-    assert!(!app.is_there(&names::REACH_AGAIN));
+    let wanted = refusals_wanted(&mut app);
+    app.asked.take();
+    app.driver.click(&names::REACH_AGAIN);
+    assert_eq!(wanted.take(), [AboutRefusal::Show]);
+    assert!(!app.asked.take().contains(&"reach again".to_owned()));
 
     let asked = Rc::new(Cell::new(false));
     let own = asked.clone();
@@ -80,6 +123,20 @@ fn a_host_that_refuses_the_app_says_why() {
 }
 
 #[test]
+fn a_new_tab_stays_while_the_host_is_away() {
+    let mut app = App::open(WIDE);
+    app.tell(vec![]);
+    app.driver.click(&row("two"));
+    app.list("two", &[]);
+    assert!(!app.is_there(&names::WORKSPACE_LOADING));
+    let mut told = App::told(vec![], false);
+    told.directory.agents_progress = Progress::Loading;
+    told.host = None;
+    app.follow(told);
+    assert!(!app.is_there(&names::WORKSPACE_LOADING));
+}
+
+#[test]
 fn a_workspace_that_is_known_stays_while_its_host_is_away() {
     let mut app = App::open(WIDE);
     app.tell(agents());
@@ -89,4 +146,16 @@ fn a_workspace_that_is_known_stays_while_its_host_is_away() {
     app.follow(told);
     assert!(!app.is_there(&names::UNREACHABLE));
     assert!(app.is_there(&agent_tab("a")));
+}
+
+#[test]
+fn a_host_that_was_connected_anew_has_the_right_side_too() {
+    let mut app = started_again();
+    app.follow(away(Reach::Offline));
+    assert!(!app.is_there(&EXPLORER_TOGGLE));
+    // Such as with another password.
+    app.add_host(&host());
+    app.tell(agents());
+    assert!(app.is_there(&agent_tab("a")));
+    assert!(app.is_there(&EXPLORER_TOGGLE));
 }

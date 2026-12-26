@@ -1,20 +1,20 @@
 //! The daemons that this device knows: the list of them, and the page of one.
-//!
-//! Not there yet: changing the password of a host that refuses the app.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, Role, SharedString, Window, div, px};
+use gpui::{App, Context, Div, Entity, Role, SharedString, WeakEntity, Window, div, px};
 use paseo_hosts::{
     Appearance, Badge, Color, Direct, Look, Machine, Refusal, Route, ServerId, address, latency,
 };
+use paseo_ui::alert::{Alert, Kind, Size};
 use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::dropdown::dropdown_with;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens, swatch};
 use paseo_ui::names::Named;
+use paseo_ui::shell::{AboutRefusal, RefusalWanted, Shell};
 use paseo_ui::text_button::{Look as ButtonLook, TextButton};
-use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
+use paseo_ui::theme::{ActiveTheme, icon, radius};
 
 use crate::heading::{Parent, Subject, heading};
 use crate::host::Reach;
@@ -140,6 +140,7 @@ enum Choice {
 pub(crate) struct Hosts {
     known: Vec<Known>,
     open: Option<ServerId>,
+    shell: WeakEntity<Shell>,
     menus: [(Choice, Entity<Menu<Look>>); 3],
     sizing: Sizing,
     is_compact: bool,
@@ -148,7 +149,7 @@ pub(crate) struct Hosts {
 impl gpui::EventEmitter<Wish> for Hosts {}
 
 impl Hosts {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(shell: &Entity<Shell>, cx: &mut Context<Self>) -> Self {
         let menus = [
             (Choice::Machine, names::HOST_LOOK_ICON, 220.),
             (Choice::Color, names::HOST_LOOK_COLOR, 200.),
@@ -168,6 +169,7 @@ impl Hosts {
         });
         Self {
             known: vec![],
+            shell: shell.downgrade(),
             open: None,
             menus,
             sizing: Sizing::Pointer,
@@ -309,10 +311,7 @@ impl Hosts {
                 .child("Host not found");
             return page.child(card(theme).p_4().flex().justify_center().child(nothing));
         };
-        let problem = host
-            .problem
-            .as_ref()
-            .map(|problem| draw_problem(problem, window, theme));
+        let problem = draw_problem(host, &self.shell, window, cx);
         page.children(problem)
             .child(self.ways(host, window, cx))
             .child(self.looks(host, window, cx))
@@ -619,63 +618,52 @@ fn badges(chosen: Badge) -> Vec<Entry<Look>> {
     all.into()
 }
 
+/// What the user can do about a refusal is told to the shell.
 pub(crate) fn draw_problem(
-    problem: &Problem,
+    host: &Known,
+    shell: &WeakEntity<Shell>,
     window: &Window,
-    theme: &Theme,
-) -> impl IntoElement + use<> {
-    let color = theme.colors.destructive;
-    let (title, more) = match problem {
-        Problem::Failed(why) => (why.clone(), vec![]),
+    cx: &App,
+) -> Option<Div> {
+    let kind = (Kind::Error, Size::Small);
+    let alert = match host.problem.as_ref()? {
+        Problem::Failed(why) => Alert::new(names::HOST_PROBLEM, kind, why.clone(), ""),
         Problem::Refused(refusal) => {
+            let theme = cx.theme();
+            let small = theme.font_sizes.sm;
             let described = refusal.description.map(SharedString::from);
             let said = refusal.from_host.clone().map(SharedString::from);
-            let more = described.into_iter().chain(said).collect();
-            (refusal.title.clone().into(), more)
+            let more = described.into_iter().chain(said).map(|text| {
+                div()
+                    .text_size(small)
+                    .line_height((small * 1.4).round())
+                    .text_color(theme.colors.foreground_muted)
+                    .line_clamp(3)
+                    .child(text)
+            });
+            let more = div().flex().flex_col().gap_1().children(more);
+            let (label, wish) = match refusal.wants_password {
+                true => ("Enter password", AboutRefusal::Show),
+                false => ("Retry", AboutRefusal::Retry),
+            };
+            let wanted = RefusalWanted {
+                host: host.id.as_str().to_owned(),
+                wish,
+            };
+            let shell = shell.clone();
+            let button = TextButton::new(names::HOST_PROBLEM_ACTION, label, ButtonLook::Main)
+                .small()
+                .draw(Sizing::Pointer, window, cx)
+                .on_click(Box::new(move |_, _, cx| {
+                    // Without the shell nobody is left to do it.
+                    let _ = shell.update(cx, |_, cx| cx.emit(wanted.clone()));
+                }));
+            Alert::new(names::HOST_PROBLEM, kind, refusal.title.clone(), "")
+                .body(more.into_any_element())
+                .actions(vec![button.into_any_element()])
         }
     };
-    let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
-    let more = more.into_iter().map(|text| {
-        div()
-            .ml(icon::SM + px(12.))
-            .text_size(small)
-            .line_height((small * 1.4).round())
-            .text_color(theme.colors.foreground_muted)
-            .child(text)
-    });
-    div()
-        .named(names::HOST_PROBLEM)
-        .role(Role::Alert)
-        .mb_6()
-        .px_4()
-        .py_3()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .rounded(radius::XL2)
-        .border_1()
-        .border_color(color.alpha(0.5))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    Icon::CircleX
-                        .draw(icon::SM, Sizing::Pointer)
-                        .text_color(color),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(base)
-                        .line_height(line(base, window))
-                        .text_color(color)
-                        .child(title),
-                ),
-        )
-        .children(more)
+    Some(div().mb_6().child(alert.draw(window, cx)))
 }
 
 impl Render for Hosts {

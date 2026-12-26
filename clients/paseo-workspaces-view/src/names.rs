@@ -42,6 +42,7 @@ pub const UNHEALTHY_SERVICE: Name = Name::new("workspace-service-unhealthy");
 
 pub const HEADER_TITLE: Name = Name::new("workspace-header-title");
 pub const HEADER_PROJECT: Name = Name::new("workspace-header-subtitle");
+pub const HEADER_REFUSAL: Name = Name::new("workspace-refusal-header-button");
 pub const HEADER_MENU_BUTTON: Name = Name::new("workspace-header-menu-trigger");
 pub const HEADER_MENU: Name = Name::new("workspace-header-menu");
 pub const COPY_FOLDER: Name = Name::new("workspace-header-copy-path");

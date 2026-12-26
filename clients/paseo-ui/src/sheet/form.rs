@@ -86,6 +86,17 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
         None
     }
 
+    /// The field that has the keyboard from the start, also on a phone.
+    fn first_field(&self) -> Option<Entity<TextField>> {
+        self.search().filter(|_| Self::STARTS_IN_SEARCH)
+    }
+
+    /// Whether what had the keyboard is gone, which this says once. In a dialog, its first button
+    /// gets it then.
+    fn lost_keyboard(&mut self) -> bool {
+        false
+    }
+
     /// Whether the dialog is as high as it can be now, and the body fills it and scrolls by itself.
     /// A sheet on a phone still scrolls all of it.
     fn is_long(&self) -> bool {
@@ -202,9 +213,8 @@ impl<F: Filling> Form<F> {
         let focus_before = window.focused(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = filling.read(cx).search();
-        if let Some(search) = search.filter(|_| F::STARTS_IN_SEARCH) {
-            window.focus(&search.focus_handle(cx), cx);
+        if let Some(field) = filling.read(cx).first_field() {
+            window.focus(&field.focus_handle(cx), cx);
         }
         let [low, high] = F::COVERS;
         let panel = cx.new(|cx| Panel::new(Stops::Two(low, high), cx).comes_back());
@@ -315,6 +325,16 @@ impl<F: Filling> Form<F> {
         )
         .absolute()
         .size_0()
+    }
+
+    fn follow_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .filling
+            .update(cx, |filling, _| filling.lost_keyboard())
+        {
+            window.focus(&self.focus, cx);
+            self.is_new = true;
+        }
     }
 
     /// A dialog puts the keyboard on its first button. On a phone it stays where it was.
@@ -518,6 +538,7 @@ impl<F: Filling> Form<F> {
 
 impl<F: Filling> Render for Form<F> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_keyboard(window, cx);
         let shape = self.move_on(window, cx);
         let content = match shape {
             Shape::Sheet => self.sheet(cx),

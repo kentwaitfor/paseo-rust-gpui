@@ -260,6 +260,7 @@ impl Screens {
         self.providers.retain(|key, _| key.host() != host);
         self.labels.retain(|key, _| key.host() != host);
         self.failed_setups.forget_host(host);
+        self.was_told.retain(|key| key.host != *host);
         self.icons
             .update(cx, |icons, cx| icons.forget_host(host, cx));
         let editor = self.profile_editor.as_ref();
@@ -313,6 +314,12 @@ impl Screens {
         let open = self.selected.as_ref().map(|key| &key.host);
         let open = open.filter(|host| self.hosts.at(host).is_some());
         open.cloned().or_else(|| self.host())
+    }
+
+    /// The host of the workspace that is to see, also while nothing is known of it.
+    pub fn host_to_see(&self) -> Option<&HostId> {
+        let open = self.selected.as_ref().filter(|_| self.page.is_none());
+        open.map(|key| &key.host)
     }
 
     /// What the daemon told that the user is at.

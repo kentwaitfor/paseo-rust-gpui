@@ -10,6 +10,7 @@ mod direct;
 mod javascript;
 mod offer;
 mod refusal;
+mod refusals;
 mod registry;
 mod route;
 
@@ -17,7 +18,8 @@ pub use address::{Endpoint, NotATcpUri};
 pub use appearance::{Appearance, Badge, Color, Look, Machine};
 pub use direct::{DirectConnection, DirectForm, DirectUri, Edit, Mode, Prompt, Target};
 pub use offer::{NotAnOffer, Offer, is_pairing_link};
-pub use refusal::{Refusal, describe_failure};
+pub use refusal::{CANNOT_CONNECT, Refusal, describe_failure};
+pub use refusals::Refusals;
 pub use registry::{
     Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, UNREADABLE_REGISTRY,
 };

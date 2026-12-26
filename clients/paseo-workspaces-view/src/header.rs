@@ -10,7 +10,8 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_ui::button::{Place, header_button};
-use paseo_ui::control::{Control, Ring};
+use paseo_ui::control::{Control, Ring, Tooltip};
+use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::host_badge::HostBadge;
 use paseo_ui::icon::Icon;
@@ -42,6 +43,8 @@ pub enum HeaderEvent {
     /// Hides the other panes, or brings them back.
     ToggleMaximized,
     Archive,
+    /// Tells more about why the daemon refuses the app.
+    ShowRefusal,
 }
 
 /// What the menu offers, besides what can be copied.
@@ -97,6 +100,8 @@ pub struct HeaderView {
     header: Header,
     /// Where the workspace is, for a narrow window.
     badge: Option<(HostId, HostBadge)>,
+    /// Its daemon refuses the app. This says why in short.
+    refusal: Option<&'static str>,
     /// Behind the title, in a narrow window.
     switcher: Entity<SwitcherView>,
     menu: Entity<Menu<Does>>,
@@ -146,6 +151,7 @@ impl HeaderView {
             on_phones: PhoneOffers::default(),
             header: Header::Full,
             badge: None,
+            refusal: None,
             switcher,
             menu,
             archived: None,
@@ -170,6 +176,14 @@ impl HeaderView {
     }
 
     /// What the menu has besides that in a narrow window.
+    /// Says in short why the daemon refuses the app, or that it does not.
+    pub fn show_refusal(&mut self, refusal: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.refusal != refusal {
+            self.refusal = refusal;
+            cx.notify();
+        }
+    }
+
     pub fn offer_on_phones(&mut self, offers: PhoneOffers, cx: &mut Context<Self>) {
         if self.on_phones != offers {
             self.on_phones = offers;
@@ -271,6 +285,28 @@ fn missing(width: Pixels, theme: &Theme) -> Stateful<Div> {
 }
 
 impl HeaderView {
+    /// Opens the sheet that tells more.
+    fn draw_refusal(&self, cx: &Context<Self>) -> Option<Control> {
+        let label = self.refusal?;
+        let theme = cx.theme();
+        let (sizing, round) = match self.header {
+            Header::Compact => (Sizing::Touch, radius::FULL),
+            Header::Full => (Sizing::Pointer, radius::MD),
+        };
+        let glyph = Icon::TriangleAlert.draw(Place::Header.glyph(sizing), sizing);
+        let button = header_button((names::HEADER_REFUSAL, label), sizing, theme)
+            .rounded(round)
+            .child(glyph.text_color(theme.colors.destructive));
+        let button = Control::new(names::HEADER_REFUSAL, button, Ring::Inside(round));
+        Some(
+            button
+                .tooltip(Tooltip::new(label, Side::Bottom))
+                .on_click(Box::new(cx.listener(|_, _, _, cx| {
+                    cx.emit(HeaderEvent::ShowRefusal);
+                }))),
+        )
+    }
+
     fn draw_menu(&self, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let color = theme.colors.foreground_extra_muted;
@@ -329,10 +365,17 @@ impl Render for HeaderView {
         };
         let switcher = (header == Header::Compact).then(|| self.switcher.clone());
         let menu = self.draw_menu(cx);
+        let refusal = self.draw_refusal(cx);
+        let (early, late) = match header {
+            Header::Compact => (refusal, None),
+            Header::Full => (None, refusal),
+        };
         let has_scripts = header == Header::Full && !self.scripts.read(cx).is_empty();
-        let scripts = has_scripts.then(|| {
-            let scripts = div().flex_none().ml_auto();
-            scripts.child(self.scripts.clone())
+        let at_end = (has_scripts || late.is_some()).then(|| {
+            let at_end = div().flex_none().ml_auto().flex().items_center().gap_2();
+            at_end
+                .children(late)
+                .children(has_scripts.then(|| self.scripts.clone()))
         });
         // The switcher is always at the end, whatever the title needs.
         let place = |title: Div| {
@@ -341,8 +384,15 @@ impl Render for HeaderView {
             place
                 .child(title.min_w_0())
                 // Their round highlights touch each other.
-                .child(div().flex_none().flex().children(switcher).child(menu))
-                .children(scripts)
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .children(early)
+                        .children(switcher)
+                        .child(menu),
+                )
+                .children(at_end)
         };
         let Some(heading) = &self.heading else {
             return place(div().child(missing(width, theme)));

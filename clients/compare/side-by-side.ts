@@ -33,8 +33,17 @@ export class SideBySide {
     this.#undo = undo;
   }
 
-  /** Opens a workspace in both, or none. Pictures go into the folder. */
-  static async open(world: World, workspace: string | null, folder: string, size: Size): Promise<SideBySide> {
+  /**
+   * Opens a workspace in both, or none. Pictures go into the folder. Ours finds the daemon by itself, unless it already
+   * `knows` it, as one that wants a password has to be.
+   */
+  static async open(
+    world: World,
+    workspace: string | null,
+    folder: string,
+    size: Size,
+    knows = false,
+  ): Promise<SideBySide> {
     await mkdir(folder, { recursive: true });
     const undo: (() => unknown)[] = [];
     try {
@@ -42,7 +51,7 @@ export class SideBySide {
       undo.push(() => browser.close());
       const page = await browser.newPage({ viewport: size, deviceScaleFactor: SCALE });
       const endpoint = `127.0.0.1:${world.daemon.port}`;
-      await page.addInitScript(remember, endpoint);
+      await page.addInitScript(remember, [JSON.stringify([knownHost(endpoint)]), CREATED]);
 
       // A screen that nobody sees, under a number that is free.
       const screen = `${size.width * SCALE}x${size.height * SCALE}x24`;
@@ -56,6 +65,9 @@ export class SideBySide {
       if (workspace !== null) {
         const last = JSON.stringify({ serverId: "srv_parity", workspaceId: workspace });
         await writeFile(path.join(data, "paseo:last-workspace-route-selection.json"), last);
+      }
+      if (knows) {
+        await writeFile(path.join(data, "@paseo:daemon-registry.json"), JSON.stringify([knownHost(endpoint)]));
       }
       const own = { PASEO_LOCAL_DAEMON: endpoint, PASEO_APP_DATA: data, GPUI_X11_SCALE_FACTOR: String(SCALE) };
       const env = { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: "", ...own };
@@ -182,18 +194,23 @@ function actAsDesktop(): void {
   Object.assign(window, { paseoDesktop: bridge });
 }
 
-/** Runs in the page before the app: it knows the daemon and has seen the introduction. */
-function remember(endpoint: string): void {
-  const time = "2026-01-01T00:00:00.000Z";
+const CREATED = "2026-01-01T00:00:00.000Z";
+
+/** How an app keeps the daemon that it knows. */
+function knownHost(endpoint: string) {
   const connection = { id: `direct:${endpoint}`, type: "directTcp", endpoint };
-  const host = {
+  return {
     serverId: "srv_parity",
     label: "parity-host",
     connections: [connection],
     preferredConnectionId: connection.id,
-    createdAt: time,
-    updatedAt: time,
+    createdAt: CREATED,
+    updatedAt: CREATED,
   };
-  localStorage.setItem("@paseo:daemon-registry", JSON.stringify([host]));
-  localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt: time }));
+}
+
+/** Runs in the page before the app: it knows the daemon and has seen the introduction. */
+function remember([hosts, completedAt]: [string, string]): void {
+  localStorage.setItem("@paseo:daemon-registry", hosts);
+  localStorage.setItem("@paseo:onboarding", JSON.stringify({ completedAt }));
 }

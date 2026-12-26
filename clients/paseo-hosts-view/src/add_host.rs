@@ -237,8 +237,10 @@ impl AddHost {
 
     fn fields(&self, sizing: Sizing, window: &Window, cx: &Context<Self>) -> AnyElement {
         let drawn = Drawn {
+            is_small: false,
             sizing,
             is_disabled: self.is_connecting,
+            is_wrong: false,
         };
         let on_eye = Box::new(cx.listener(|form, _, _, cx| {
             if let Some(secret) = form.fields.secret() {
