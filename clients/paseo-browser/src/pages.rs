@@ -327,8 +327,8 @@ impl Pages {
                     Some(_) => Heard::Nothing,
                 };
             }
-            // As in Paseo, this is the address also when the page then stays where it is.
-            PageTell::Leaves { address } => browser.goes_to(Address::meant_by(&address)),
+            // The page may still stay where it is. Its next address comes when it is there.
+            PageTell::Leaves { .. } => return Heard::Nothing,
             PageTell::Address { address } => {
                 page.state = State::Shown;
                 browser.goes_to(Address::meant_by(&address));
@@ -357,6 +357,9 @@ impl Pages {
             }
             PageTell::LoadFailed { address, reason } => {
                 page.state = State::Failed;
+                if !address.trim().is_empty() {
+                    browser.goes_to(Address::meant_by(&address));
+                }
                 browser.is_loading = false;
                 browser.error = Some(failure(reason.trim(), address.trim()));
             }

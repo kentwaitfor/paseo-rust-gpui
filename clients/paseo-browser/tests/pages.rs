@@ -164,10 +164,6 @@ fn the_button_stops_a_page_that_loads_and_loads_one_that_does_not() {
 fn a_page_tells_where_it_is() {
     let mut tab = Tab::at(None);
     tab.loading(true);
-    tab.told(PageTell::Leaves {
-        address: address("https://example.com/"),
-    });
-    assert_eq!(tab.now().address.as_str(), "https://example.com/");
     tab.told(PageTell::Address {
         address: address("https://example.com/a"),
     });
@@ -192,6 +188,47 @@ fn a_page_tells_where_it_is() {
         address: address("https://example.com/b"),
     });
     assert_eq!(tab.now().icon, None);
+}
+
+#[test]
+fn a_page_has_its_address_until_it_has_left() {
+    let mut tab = Tab::at(None);
+    tab.told(PageTell::Address {
+        address: address("https://example.com/a"),
+    });
+    tab.told(PageTell::Leaves {
+        address: address("https://example.org/file"),
+    });
+    tab.loading(true);
+    assert_eq!(tab.now().address.as_str(), "https://example.com/a");
+    // This time it does not leave.
+    tab.told(PageTell::LoadFailed {
+        address: "https://example.org/file".into(),
+        reason: "ERR_ABORTED".into(),
+    });
+    tab.loading(false);
+    assert_eq!(tab.now().address.as_str(), "https://example.com/a");
+    tab.told(PageTell::Leaves {
+        address: address("https://example.org/b"),
+    });
+    tab.told(PageTell::Address {
+        address: address("https://example.org/b"),
+    });
+    assert_eq!(tab.now().address.as_str(), "https://example.org/b");
+}
+
+#[test]
+fn a_page_that_failed_has_the_address_that_failed() {
+    let mut tab = Tab::at(None);
+    tab.told(PageTell::Address {
+        address: address("https://example.com/a"),
+    });
+    tab.told(PageTell::LoadFailed {
+        address: "https://example.org/b".into(),
+        reason: "ERR_CONNECTION_REFUSED".into(),
+    });
+    assert_eq!(tab.now().address.as_str(), "https://example.org/b");
+    assert!(tab.error().is_some());
 }
 
 #[test]
