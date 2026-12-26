@@ -2295,13 +2295,15 @@ impl State {
     }
 
     fn record(&mut self, item: Item, turn: Option<&str>) {
-        self.record_at(item, turn, now());
-    }
-
-    fn record_at(&mut self, item: Item, turn: Option<&str>, at: String) {
+        let at = now();
+        // Not for what the provider's own history adds.
         if matches!(item, Item::UserMessage { .. }) {
             self.agent.heard_user(&at);
         }
+        self.record_at(item, turn, at);
+    }
+
+    fn record_at(&mut self, item: Item, turn: Option<&str>, at: String) {
         let item = item.limited();
         let agent = self.agent.id.clone();
         let provider = self.agent.provider.clone();
