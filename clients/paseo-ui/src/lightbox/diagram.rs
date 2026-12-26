@@ -93,7 +93,7 @@ impl DiagramView {
         let source = div()
             .named(Name::new("mermaid-source"))
             .absolute()
-            .size_full()
+            .inset_0()
             .overflow_y_scroll()
             .bg(surface)
             .pt_12()

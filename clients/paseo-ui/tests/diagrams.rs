@@ -393,7 +393,8 @@ fn a_finger_opens_each_diagram_of_a_text_and_presses_the_buttons_over_it() {
         person.taps(at);
         assert!(person.driver.find(&names::MERMAID_WINDOW).is_some());
         person.taps_on(&names::MERMAID_SOURCE);
-        assert!(person.driver.find(&source).is_some());
+        let covered = person.driver.find(&names::MERMAID_WINDOW);
+        assert_eq!(person.driver.find(&source), covered);
         person.taps_on(&names::MERMAID_CLOSE);
         assert_eq!(person.driver.find(&names::MERMAID_WINDOW), None);
     }
