@@ -173,6 +173,8 @@ impl<'a> Look<'a> {
             .child(front)
             .child(
                 self.small(label)
+                    // Without an ID, GPUI does not color its letters under a mouse.
+                    .id("label")
                     .flex_none()
                     .font_weight(FontWeight::MEDIUM)
                     .when(!is_busy, |text| {

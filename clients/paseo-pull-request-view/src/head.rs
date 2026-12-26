@@ -50,6 +50,8 @@ impl Panel {
             )
             .child(
                 look.small("View")
+                    // Without an ID, GPUI does not color its letters under a mouse.
+                    .id("label")
                     .font_weight(FontWeight::MEDIUM)
                     .group_hover(name.as_str().to_owned(), move |text| {
                         text.text_color(bright)

@@ -120,7 +120,7 @@ pub fn label_button(
     let arrow = Icon::ChevronDown
         .draw(icon::XS, sizing)
         .text_color(theme.colors.foreground_extra_muted);
-    let parts = |words: Div| [words.into_any_element(), arrow.into_any_element()];
+    let parts = |words: Stateful<Div>| [words.into_any_element(), arrow.into_any_element()];
     words_button(named, text, is_open, parts, window, theme)
 }
 
@@ -132,7 +132,7 @@ pub fn link_button(
     window: &Window,
     theme: &Theme,
 ) -> Control {
-    let parts = |words: Div| [icon.into_any_element(), words.into_any_element()];
+    let parts = |words: Stateful<Div>| [icon.into_any_element(), words.into_any_element()];
     words_button(named, text, false, parts, window, theme)
 }
 
@@ -140,7 +140,7 @@ fn words_button(
     (name, label): (Name, impl Into<SharedString>),
     text: impl Into<SharedString>,
     is_open: bool,
-    parts: impl FnOnce(Div) -> [AnyElement; 2],
+    parts: impl FnOnce(Stateful<Div>) -> [AnyElement; 2],
     window: &Window,
     theme: &Theme,
 ) -> Control {
@@ -148,6 +148,8 @@ fn words_button(
     let (highlight, bright) = (theme.colors.interaction_highlight, theme.colors.foreground);
     let group = name.as_str().to_owned();
     let words = div()
+        // Without an ID, GPUI does not color its letters under a mouse.
+        .id("words")
         .min_w_0()
         .flex()
         .text_size(size)
