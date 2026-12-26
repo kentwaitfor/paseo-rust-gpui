@@ -47,6 +47,8 @@ relay for each daemon, and all other daemons have it off.
 - A home folder, a data folder and a port of its own, all temporary. Your own Paseo is not touched.
 - A `PATH` with stand-ins for the provider programs in front of the system's folders. Your own `codex` and `claude` are
   hidden, so no test can use a sign-in or a paid model. A provider without a stand-in is not installed for the daemon.
+- Proxy settings that lead to a closed port, in `support/closed-network.ts`. A real `codex`, `opencode` or `claude` of a test
+  uses them, so it reaches only this machine.
 
 | Provider | Program | Replies |
 | --- | --- | --- |
