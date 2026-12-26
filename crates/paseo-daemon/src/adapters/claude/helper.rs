@@ -1,14 +1,19 @@
 //! The process that runs Anthropic's Agent SDK, which only exists for Node and Python. The SDK
-//! starts the user's own `claude`. One helper has one conversation.
+//! starts the user's own `claude`, one for each conversation. The SDK is loaded once for all of them,
+//! as in Paseo.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use rustix::process::Pid;
 use serde_json::{Map, Value, json};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use crate::adapters::child::Refusal;
+use crate::adapters::child::{ProcessGroup, Refusal, lock};
 use crate::adapters::program::{self, Language, Launch, Line, Program};
 use crate::adapters::starting::output_of;
 use crate::providers::ProviderError;
@@ -19,15 +24,17 @@ const OPEN_LIMIT: Duration = Duration::from_secs(90);
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
 /// There can be many files.
 const REWIND_LIMIT: Duration = Duration::from_secs(300);
-/// After this the helper is ended instead, which stops Claude for sure.
+/// After this the conversation is closed instead, which stops Claude for sure.
 const INTERRUPT_LIMIT: Duration = Duration::from_secs(5);
 const END_LIMIT: Duration = Duration::from_secs(3);
+/// The helper says why Claude Code did not start before it refuses.
+const REASON_LIMIT: Duration = Duration::from_secs(1);
 
 /// What the daemon must not pass on: they are about the program that started the daemon, which may
 /// be Claude Code itself. The SDK sets its own.
 const INHERITED: [&str; 2] = ["CLAUDE_CODE_ENTRYPOINT", "CLAUDE_AGENT_SDK_VERSION"];
 
-/// What the helper says by itself.
+/// What the helper says by itself about one conversation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
     /// One of the SDK's messages.
@@ -49,18 +56,53 @@ pub enum Incoming {
     Stops {
         timers: Option<u64>,
     },
-    /// Claude Code ended, and the helper is about to.
+    /// Claude Code ended.
     Finished {
         error: Option<String>,
         /// The last lines that Claude Code wrote for people.
         words: String,
     },
-    /// The helper ended. Always the last message.
+    /// The helper ended, and all conversations with it. Always the last message.
     Ended(String),
 }
 
-/// Dropping it ends the helper, `claude` and everything that it started.
-pub struct Helper(Program);
+/// What the helper says, with the number of the conversation.
+enum Said {
+    /// Claude Code runs as this process, which leads a group of its own.
+    Started(u64, Pid),
+    /// Claude Code wrote this for people.
+    Wrote(u64, String),
+    News(u64, Incoming),
+    Ended(String),
+}
+
+/// The process with the SDK. It starts with the first conversation, and again if it ended.
+#[derive(Clone, Default)]
+pub struct SharedHelper(Arc<tokio::sync::Mutex<Option<Arc<Process>>>>);
+
+struct Process {
+    program: Program,
+    listeners: Arc<Mutex<Listeners>>,
+    /// The number of the last conversation.
+    last: AtomicU64,
+}
+
+/// Those who have a conversation, by its number.
+type Listeners = HashMap<u64, Listener>;
+
+struct Listener {
+    news: mpsc::UnboundedSender<Incoming>,
+    claude: Arc<OnceLock<ProcessGroup>>,
+}
+
+/// One conversation. Dropping it ends its `claude` and everything that this started.
+pub struct Helper {
+    process: Arc<Process>,
+    number: u64,
+    /// Not known until Claude Code runs.
+    claude: Arc<OnceLock<ProcessGroup>>,
+    is_closed: AtomicBool,
+}
 
 /// Where the helper is: with the daemon in its package, or in the source while the daemon is being
 /// developed.
@@ -134,71 +176,155 @@ impl From<ProviderError> for Unopened {
     }
 }
 
-impl Helper {
+impl SharedHelper {
+    async fn process(&self) -> Result<Arc<Process>, ProviderError> {
+        let mut shared = self.0.lock().await;
+        if let Some(process) = &*shared
+            && !process.program.has_ended()
+        {
+            return Ok(Arc::clone(process));
+        }
+        let process = Arc::new(Process::start()?);
+        *shared = Some(Arc::clone(&process));
+        Ok(process)
+    }
+
     /// Opens a conversation. `launch` is for `claude`. With the options for the SDK, and settings for Claude Code or `null`.
     pub async fn open(
-        cwd: &str,
+        &self,
         launch: &Launch,
         options: &Value,
         flags: &Value,
-    ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), Unopened> {
+    ) -> Result<(Helper, mpsc::UnboundedReceiver<Incoming>), Unopened> {
+        let (helper, mut incoming) = self.process().await?.enter();
+        let mut environment = launch.environment.clone();
+        environment.retain(|name, _| !INHERITED.contains(&name.as_str()));
+        let with = json!({
+            "options": options,
+            "flags": flags,
+            "arguments": launch.arguments,
+            "environment": environment,
+        });
+        let Err(refused) = helper.ask(OPEN_LIMIT, "open", with).await else {
+            return Ok((helper, incoming));
+        };
+        // The reason was sent before the answer, but it can still be on its way.
+        let reason = async {
+            while let Some(news) = incoming.recv().await {
+                if let Incoming::Finished { error, words } = news {
+                    let error = error.unwrap_or_default();
+                    return Some(Unopened::Ended { error, words });
+                }
+            }
+            None
+        };
+        let reason = tokio::time::timeout(REASON_LIMIT, reason).await;
+        Err(reason.ok().flatten().unwrap_or(refused.into()))
+    }
+}
+
+impl Process {
+    fn start() -> Result<Self, ProviderError> {
         let folder = folder().ok_or_else(|| ProviderError("Claude's helper is missing".into()))?;
         let mut command = node();
         for name in INHERITED {
             command.env_remove(name);
         }
         command
+            // They are for whoever writes such a program. Its last words are for the user.
+            .arg("--no-warnings")
             .arg(folder.join("helper.mjs"))
-            .current_dir(cwd)
+            // Each conversation has a folder of its own.
+            .current_dir("/")
             // Without this Claude Code does not say when a turn that nobody asked for is over.
             .env("CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS", "1");
         let language = Language {
             name: "Claude's helper",
             read,
-            ended: |end| Incoming::Ended(end.to_string()),
+            ended: |end| Said::Ended(end.to_string()),
             lost: |_| Refusal::Ended,
         };
-        let started = Program::start(command, language)?;
-        let (program, mut incoming) = started
+        let (program, said) = Program::start(command, language)?
             .ok_or_else(|| ProviderError("Claude needs Node.js, which is not installed".into()))?;
-        let helper = Self(program);
-        let mut environment = launch.environment.clone();
-        environment.retain(|name, _| !INHERITED.contains(&name.as_str()));
-        let opened = helper
-            .ask(
-                OPEN_LIMIT,
-                "open",
-                json!({
-                    "options": options,
-                    "flags": flags,
-                    "arguments": launch.arguments,
-                    "environment": environment,
-                }),
-            )
-            .await;
-        if let Err(refused) = opened {
-            while let Ok(news) = incoming.try_recv() {
-                if let Incoming::Finished { error, words } = news {
-                    let error = error.unwrap_or_default();
-                    return Err(Unopened::Ended { error, words });
+        let listeners = Arc::default();
+        tokio::spawn(hand_out(said, Arc::clone(&listeners)));
+        Ok(Self {
+            program,
+            listeners,
+            last: AtomicU64::new(0),
+        })
+    }
+
+    fn enter(self: Arc<Self>) -> (Helper, mpsc::UnboundedReceiver<Incoming>) {
+        let (news, incoming) = mpsc::unbounded_channel();
+        let number = self.last.fetch_add(1, Ordering::Relaxed) + 1;
+        let claude = Arc::default();
+        let listener = Listener {
+            news,
+            claude: Arc::clone(&claude),
+        };
+        lock(&self.listeners).insert(number, listener);
+        let helper = Helper {
+            process: self,
+            number,
+            claude,
+            is_closed: AtomicBool::new(false),
+        };
+        (helper, incoming)
+    }
+}
+
+/// Gives each conversation what is about it. None of them can hold up the others here.
+async fn hand_out(mut said: mpsc::UnboundedReceiver<Said>, listeners: Arc<Mutex<Listeners>>) {
+    while let Some(said) = said.recv().await {
+        match said {
+            Said::News(number, news) => {
+                if let Some(listener) = lock(&listeners).get(&number) {
+                    // Nobody listens any more if the agent closed.
+                    drop(listener.news.send(news));
                 }
             }
-            return Err(refused.into());
+            Said::Started(number, process) => {
+                let group = ProcessGroup::new(process);
+                let unwanted = match lock(&listeners).get(&number) {
+                    Some(listener) => listener.claude.set(group).err(),
+                    None => Some(group),
+                };
+                // It was closed before Claude Code ran.
+                if let Some(group) = unwanted {
+                    tokio::task::spawn_blocking(move || group.kill());
+                }
+            }
+            Said::Wrote(number, text) => {
+                tracing::debug!(conversation = number, text, "Claude Code wrote");
+            }
+            Said::Ended(why) => {
+                for (_, listener) in lock(&listeners).drain() {
+                    drop(listener.news.send(Incoming::Ended(why.clone())));
+                }
+            }
         }
-        Ok((helper, incoming))
+    }
+}
+
+impl Helper {
+    fn request(&self, id: u64, name: &str, with: Value) -> Value {
+        let mut request = json!({ "id": id, "conversation": self.number, "command": name });
+        if let (Some(request), Value::Object(with)) = (request.as_object_mut(), with) {
+            request.extend(with);
+        }
+        request
     }
 
     async fn ask(&self, limit: Duration, name: &str, with: Value) -> Result<Value, ProviderError> {
-        let request = |id| {
-            let mut request = json!({ "id": id, "command": name });
-            if let (Some(request), Value::Object(with)) = (request.as_object_mut(), with) {
-                request.extend(with);
-            }
-            request
-        };
-        let answer = self.0.ask(limit, request).await;
+        let request = |id| self.request(id, name, with);
+        let answer = self.process.program.ask(limit, request).await;
         answer.map_err(|refusal| {
             ProviderError(match refusal {
+                // The SDK has its own words for a conversation that was closed meanwhile.
+                Refusal::Refused { .. } if self.is_closed.load(Ordering::Acquire) => {
+                    "Claude ended".into()
+                }
                 Refusal::Refused { message, .. } => message,
                 Refusal::Ended | Refusal::Lost(_) => "Claude ended".into(),
                 Refusal::TimedOut => "Claude did not answer in time".into(),
@@ -276,13 +402,61 @@ impl Helper {
         }
     }
 
-    /// Ends the helper's input, which makes Claude Code save and end.
+    /// Nobody hears of the conversation any more. `false` if it was closed already.
+    fn leave(&self) -> bool {
+        lock(&self.process.listeners).remove(&self.number);
+        !self.is_closed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Makes Claude Code save and end. What is left after a while is ended by force.
     pub async fn close(&self) {
-        self.0.close(END_LIMIT).await;
+        let claude = Arc::clone(&self.claude);
+        // `ps` takes a moment.
+        let noted = tokio::task::spawn_blocking(move || {
+            if let Some(claude) = claude.get() {
+                claude.note_descendants();
+            }
+        });
+        if let Err(error) = noted.await {
+            tracing::error!(%error, "Claude's commands were not looked up");
+        }
+        if self.leave() {
+            let process = Arc::clone(&self.process);
+            let request = self.request(0, "close", Value::Null);
+            tokio::spawn(async move {
+                let request = |id: u64| {
+                    let mut request = request;
+                    request["id"] = id.into();
+                    request
+                };
+                let closed = process.program.ask(ANSWER_LIMIT, request).await;
+                if closed == Err(Refusal::TimedOut) {
+                    // It would hold up every other conversation too. They can all be opened again.
+                    tracing::error!("Claude's helper does not answer and is ended");
+                    tokio::task::spawn_blocking(move || process.program.kill());
+                }
+            });
+        }
+        if let Some(claude) = self.claude.get() {
+            claude.wait_until_gone(END_LIMIT).await;
+        }
     }
 }
 
-fn read(mut message: Value) -> Line<Incoming> {
+impl Drop for Helper {
+    fn drop(&mut self) {
+        if self.leave() {
+            // Nobody waits for an answer with this number, and the helper may be gone.
+            let request = self.request(0, "close", Value::Null);
+            drop(self.process.program.send(&request));
+        }
+        if let Some(claude) = self.claude.get() {
+            claude.kill();
+        }
+    }
+}
+
+fn read(mut message: Value) -> Line<Said> {
     if let Some(id) = message["reply"].as_u64() {
         let answer = match message["ok"] == true {
             true => Ok(message["result"].take()),
@@ -294,7 +468,20 @@ fn read(mut message: Value) -> Line<Incoming> {
         return Line::Reply(id, answer);
     }
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    Line::News(match message["event"].as_str() {
+    let Some(number) = message["conversation"].as_u64() else {
+        return Line::Unknown;
+    };
+    let news = match message["event"].as_str() {
+        Some("started") => {
+            let process = message["process"]
+                .as_i64()
+                .and_then(|id| id.try_into().ok());
+            return match process.and_then(Pid::from_raw) {
+                Some(process) => Line::News(Said::Started(number, process)),
+                None => Line::Unknown,
+            };
+        }
+        Some("wrote") => return Line::News(Said::Wrote(number, text(&message["text"]))),
         Some("message") => Incoming::Message(message["message"].take()),
         Some("asked") => Incoming::Asked {
             id: text(&message["request"]),
@@ -315,7 +502,8 @@ fn read(mut message: Value) -> Line<Incoming> {
             words: text(&message["words"]),
         },
         _ => return Line::Unknown,
-    })
+    };
+    Line::News(Said::News(number, news))
 }
 
 #[cfg(test)]

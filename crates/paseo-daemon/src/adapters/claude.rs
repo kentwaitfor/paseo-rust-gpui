@@ -42,6 +42,7 @@ use uuid::Uuid;
 
 use self::changes::Effect;
 use self::conversation::{Conversation, Start, written_by_user};
+pub use self::helper::SharedHelper;
 use self::helper::{Helper, Incoming, Unopened};
 use self::instructions::Instructions;
 use self::replay::Replayed;
@@ -92,6 +93,7 @@ pub struct Claude {
     pub disallowed_tools: Vec<String>,
     /// The user's own instructions for every agent. Empty if there are none.
     pub instructions: String,
+    pub helper: SharedHelper,
 }
 
 impl Provider for Claude {
@@ -426,6 +428,7 @@ impl Claude {
             program: installed.program,
             version,
             disallowed_tools: self.disallowed_tools.clone(),
+            shared: self.helper.clone(),
             state: Mutex::new(State {
                 config,
                 outdated: false,
@@ -473,6 +476,7 @@ struct Talk {
     version: Option<Version>,
     /// See [`Claude`].
     disallowed_tools: Vec<String>,
+    shared: SharedHelper,
     /// Events are sent while this is locked, so that they keep their order.
     state: Mutex<State>,
     /// Held while a message goes to Claude or a turn is stopped, so that neither overtakes the
@@ -706,7 +710,7 @@ impl Talk {
                 options[name] = session.into();
             }
         }
-        let opened = Helper::open(&self.cwd, &self.launch, &options, &flags).await;
+        let opened = self.shared.open(&self.launch, &options, &flags).await;
         let (helper, incoming) = match opened {
             Ok(opened) => opened,
             Err(Unopened::Ended { error, words }) => {
