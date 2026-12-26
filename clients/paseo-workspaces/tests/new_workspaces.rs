@@ -292,6 +292,7 @@ impl Page {
             Choice::Project(project) => project_id(project),
             Choice::NoProject => "no-project".into(),
             Choice::Nothing => String::new(),
+            Choice::Gone(_) => unreachable!("there is one daemon"),
         }
     }
 
@@ -305,6 +306,7 @@ impl Page {
             Choice::Nothing => return Value::Null,
             Choice::NoProject => return json!({ "kind": "managed_directory" }),
             Choice::Project(project) => project,
+            Choice::Gone(_) => unreachable!("there is one daemon"),
         };
         let at = match self.place() {
             Place::Local => At::Folder(project.folder.clone()),

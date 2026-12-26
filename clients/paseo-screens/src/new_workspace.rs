@@ -402,7 +402,12 @@ impl Screens {
         worktrees: &'a [CheckoutWorktree],
         choice: &Choice,
     ) -> Around<'a> {
-        let is_git = matches!(choice, Choice::Project(project) if project.is_git);
+        let is_git = match choice {
+            Choice::Project(project) => project.is_git,
+            // Nobody can tell.
+            Choice::Gone(_) => true,
+            Choice::NoProject | Choice::Nothing => false,
+        };
         Around {
             worktrees,
             makes_worktrees: is_git && self.told.adds_workspaces,
@@ -725,7 +730,7 @@ impl Screens {
             return;
         };
         let id = |choice: Choice| match choice {
-            Choice::Project(project) => Some(project.id),
+            Choice::Project(project) | Choice::Gone(project) => Some(project.id),
             Choice::NoProject | Choice::Nothing => None,
         };
         let before = id(self.choice(&page));
