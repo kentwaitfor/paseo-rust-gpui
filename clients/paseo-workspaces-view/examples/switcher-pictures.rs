@@ -12,15 +12,15 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{px, size};
-use paseo_ui::driver::picture;
-use paseo_ui::theme::{Preference, ThemeName};
+use paseo_ui::driver::{self, picture};
+use paseo_ui::theme::Preference;
 use sample::switched::{App, switched};
 
 fn main() {
     let folder: PathBuf = std::env::args().nth(1).expect("a folder").into();
     std::fs::create_dir_all(&folder).expect("a folder to write to");
     for look in switched().looks {
-        for theme in [ThemeName::Light, ThemeName::Dark] {
+        for theme in driver::themes() {
             let file = folder.join(format!("{}-{theme:?}.png", look.name).to_lowercase());
             let area = size(px(1200.), px(800.));
             picture(&file, area, Preference::Always(theme), |window, cx| {

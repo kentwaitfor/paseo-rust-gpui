@@ -9,8 +9,8 @@ use std::{env, fs};
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window, div, px, size};
 use paseo_ui::content::{Density, Markdown};
-use paseo_ui::driver::picture;
-use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+use paseo_ui::driver::{self, picture};
+use paseo_ui::theme::{ActiveTheme, Preference};
 
 mod samples;
 
@@ -44,7 +44,7 @@ fn main() {
         }
         let source = fs::read_to_string(&sample).expect("a text");
         for (wide, width) in [("wide", 804.), ("phone", 358.)] {
-            for theme in [ThemeName::Light, ThemeName::Dark] {
+            for theme in driver::themes() {
                 let file = folder.join(format!("{name}-{wide}-{theme:?}").to_lowercase());
                 let original = file.with_extension("json");
                 let height = fs::read_to_string(&original).ok().and_then(|original| {

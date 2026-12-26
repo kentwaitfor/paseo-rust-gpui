@@ -9,9 +9,9 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Context, Task, Window, point, px, size};
 use paseo_help_view::{Diagnostics, HelpButton, HostVersion, Stage, Version, names};
-use paseo_ui::driver::{Step, picture_after};
+use paseo_ui::driver::{self, Step, picture_after};
 use paseo_ui::shell::{Menus, Shell};
-use paseo_ui::theme::{Preference, ThemeName};
+use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 
 const WAIT: Step = Step::Wait(Duration::from_secs(1));
@@ -37,7 +37,7 @@ fn main() {
         ("report", Look::Report),
     ];
     for (wide, area) in [("wide", (1200., 800.)), ("phone", (390., 844.))] {
-        for theme in [ThemeName::Light, ThemeName::Dark] {
+        for theme in driver::themes() {
             for (state, look) in looks {
                 let file = folder.join(format!("{wide}-{theme:?}-{state}.png").to_lowercase());
                 let has_sheet = matches!(look, Look::Collecting | Look::Report);

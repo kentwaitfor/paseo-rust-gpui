@@ -7,6 +7,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { withChats } from "./original-chat.ts";
+import { THEMES } from "./picture-themes.ts";
 import { setups } from "./worktree-setups.ts";
 
 const PORT = 47_650;
@@ -66,7 +67,7 @@ function between(socket: any, { shows, isOld, runs }: Case & { shows: string }) 
 }
 
 await withChats({ one: "Hello" }, async (open) => {
-  for (const theme of ["light", "dark"]) {
+  for (const theme of THEMES) {
     for (const [name, one] of Object.entries(cases)) {
       if (!new RegExp(only).test(name)) continue;
       const size = one.isPhone ? { width: 390, height: 844 } : { width: 900, height: 800 };

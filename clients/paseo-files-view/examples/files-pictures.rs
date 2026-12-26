@@ -16,9 +16,10 @@ use daemon::Daemon;
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window, div, point, px, size};
 use paseo_files::{Entry, Found, Kind};
-use paseo_ui::driver::{Step, picture_after};
+use paseo_ui::driver::{self, Step, picture_after};
 use paseo_ui::file_menu::{FileAction, Offers};
-use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+use paseo_ui::font;
+use paseo_ui::theme::{ActiveTheme, Preference};
 use serde_json::Value;
 
 /// The pane where the original has it: in a sidebar, below its tabs.
@@ -36,7 +37,7 @@ impl Render for Page {
         div()
             .size_full()
             .bg(cx.theme().colors.surface0)
-            .font_family("Liberation Sans")
+            .font_family(font::interface(cx))
             .child(pane.child(self.0.clone()))
     }
 }
@@ -132,7 +133,7 @@ fn main() {
         ],
         ..Offers::default()
     };
-    for theme in [ThemeName::Light, ThemeName::Dark] {
+    for theme in driver::themes() {
         for (case, own) in cases() {
             if !case.contains(&only) {
                 continue;
@@ -151,6 +152,7 @@ fn main() {
                 area,
                 Preference::Always(theme),
                 |window, cx| {
+                    font::choose(&["Liberation Sans".into()], &["Liberation Mono".into()], cx);
                     Page(cx.new(|cx| {
                         let mut daemon = Daemon::new(disk.clone(), offers.clone(), window, cx);
                         if case != "nothing" {

@@ -24,12 +24,13 @@ use paseo_git_actions::{
 };
 use paseo_protocol::{CheckoutCommitsListResponsePayload, CheckoutDiffGetResponsePayloadFilesItem};
 use paseo_ui::content::Choices;
-use paseo_ui::driver::{Step, picture_after};
+use paseo_ui::driver::{self, Step, picture_after};
 use paseo_ui::file_menu::{FileAction, Offers};
+use paseo_ui::font;
 use paseo_ui::icon::Icon;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::storage::Memory;
-use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+use paseo_ui::theme::{ActiveTheme, Preference};
 
 const UI: &str = "Liberation Sans";
 
@@ -49,7 +50,7 @@ impl Render for Page {
         div()
             .size_full()
             .bg(cx.theme().colors.surface0)
-            .font_family(UI)
+            .font_family(font::interface(cx))
             .child(panel)
     }
 }
@@ -77,7 +78,7 @@ impl Render for Header {
         div()
             .size_full()
             .bg(cx.theme().colors.surface0)
-            .font_family(UI)
+            .font_family(font::interface(cx))
             .child(place.child(self.0.clone()))
     }
 }
@@ -339,7 +340,7 @@ fn main() {
         ],
         ..Offers::default()
     };
-    for theme in [ThemeName::Light, ThemeName::Dark] {
+    for theme in driver::themes() {
         for case in cases() {
             if !case.name.contains(&only) {
                 continue;
@@ -393,6 +394,7 @@ fn main() {
                 area,
                 Preference::Always(theme),
                 |window, cx| {
+                    font::choose(&["Liberation Sans".into()], &["Liberation Mono".into()], cx);
                     let panel = cx.new(|cx| {
                         let (look, offers) = (look.clone(), offers.clone());
                         let mut panel = Panel::new(case.shows, look, offers, window, cx);

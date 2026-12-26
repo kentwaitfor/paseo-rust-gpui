@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { change } from "./changed-repo.ts";
 import { withChats } from "./original-chat.ts";
+import { THEMES } from "./picture-themes.ts";
 
 const PORT = 47_630;
 const [folder, only = ""] = process.argv.slice(2);
@@ -147,7 +148,7 @@ const onPhone: typeof cases = {
 };
 
 async function take(open: any) {
-  for (const theme of ["light", "dark"]) {
+  for (const theme of THEMES) {
     for (const [name, act] of Object.entries({ ...cases, ...onPhone })) {
       if (!new RegExp(only).test(name)) continue;
       const isPhone = name in onPhone;

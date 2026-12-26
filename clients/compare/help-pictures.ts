@@ -11,6 +11,7 @@ import { originalDaemon } from "../../parity/src/daemon.ts";
 import { withoutProviders } from "../../parity/src/programs.ts";
 import { World } from "../../parity/src/world.ts";
 import { openBrowser, resize } from "./original-chat.ts";
+import { THEMES } from "./picture-themes.ts";
 
 const [folder] = parseArgs({ allowPositionals: true }).positionals;
 if (!folder) throw new Error("Usage: node help-pictures.ts <folder>");
@@ -22,8 +23,9 @@ const browser = await openBrowser();
 try {
   const measured: Record<string, unknown> = {};
   for (const [wide, size] of [["wide", { width: 1200, height: 800 }], ["phone", { width: 390, height: 844 }]] as const) {
-    for (const theme of ["light", "dark"] as const) {
-      const page = await browser.newPage({ viewport: null, colorScheme: theme });
+    for (const theme of THEMES) {
+      const page = await browser.newPage({ viewport: null });
+      await page.addInitScript((theme) => localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme })), theme);
       await resize(page, size);
       await page.goto(world.daemon.url.replace(/^ws/, "http").replace(/\/ws$/, ""));
       await page.getByRole("button", { name: "Skip setup" }).click();

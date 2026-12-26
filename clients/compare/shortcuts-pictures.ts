@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { withChats } from "./original-chat.ts";
+import { THEMES } from "./picture-themes.ts";
 
 const [folder] = process.argv.slice(2);
 if (!folder) throw new Error("Usage: node shortcuts-pictures.ts <folder>");
@@ -19,7 +20,7 @@ const SIZES = { wide: { width: 1200, height: 800 }, phone: { width: 390, height:
 const WANTED = { all: "", some: "pane", keys: "ctrl", nothing: "nothing like it" };
 
 await withChats({ chat: "Hello" }, async (open) => {
-  for (const theme of ["light", "dark"]) {
+  for (const theme of THEMES) {
     for (const [shape, size] of Object.entries(SIZES)) {
       const page = await open("chat", { theme, size });
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

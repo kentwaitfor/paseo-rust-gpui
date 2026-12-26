@@ -9,11 +9,11 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{Context, Window, px, size};
 use paseo_shortcuts::{Changes, Platform, Shortcuts};
-use paseo_ui::driver::picture;
+use paseo_ui::driver::{self, picture};
 use paseo_ui::sheet::Filling;
 use paseo_ui::shell::Shell;
 use paseo_ui::shortcuts::{DIALOG, ShortcutsDialog};
-use paseo_ui::theme::{Preference, ThemeName};
+use paseo_ui::theme::Preference;
 
 /// As in the browser that the original's pictures are from.
 const PLATFORM: Platform = Platform {
@@ -25,7 +25,7 @@ fn main() {
     let folder: PathBuf = std::env::args().nth(1).expect("a folder").into();
     std::fs::create_dir_all(&folder).expect("a folder to write to");
     for (shape, area) in [("wide", (1200., 800.)), ("phone", (390., 844.))] {
-        for theme in [ThemeName::Light, ThemeName::Dark] {
+        for theme in driver::themes() {
             for (name, wanted) in [
                 ("all", ""),
                 ("some", "pane"),

@@ -11,6 +11,7 @@ import { originalDaemon } from "../../parity/src/daemon.ts";
 import { withoutProviders } from "../../parity/src/programs.ts";
 import { World } from "../../parity/src/world.ts";
 import { FONTS, openBrowser, prepare, resize } from "./original-chat.ts";
+import { THEMES } from "./picture-themes.ts";
 
 const [folder] = process.argv.slice(2);
 if (!folder) throw new Error("Usage: node switcher-pictures.ts <folder>");
@@ -37,7 +38,7 @@ const world = await World.create(originalDaemon(), "switcher", settings);
 const browser = await openBrowser();
 try {
   const endpoint = `127.0.0.1:${world.daemon.port}`;
-  for (const theme of ["light", "dark"]) {
+  for (const theme of THEMES) {
     for (const { name, recent, stays, steps } of looks) {
       const context = await browser.newContext({ viewport: null, locale: "en-US" });
       await context.addInitScript(prepare, { endpoint, theme, fonts: FONTS });

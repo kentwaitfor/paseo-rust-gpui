@@ -9,8 +9,8 @@ use std::{env, fs};
 use gpui::{point, px, size};
 use paseo_content::diff::Arrangement;
 use paseo_ui::content::Diffs;
-use paseo_ui::driver::{Step, picture_after};
-use paseo_ui::theme::{Preference, ThemeName};
+use paseo_ui::driver::{self, Step, picture_after};
+use paseo_ui::theme::Preference;
 use serde_json::Value;
 
 #[path = "../tests/diffs/mod.rs"]
@@ -37,7 +37,7 @@ fn main() {
     let samples: Value =
         serde_json::from_str(include_str!("../tests/diffs/samples.json")).expect("samples");
     for (name, shown) in samples["shown"].as_object().expect("pages by name") {
-        for theme in [ThemeName::Light, ThemeName::Dark] {
+        for theme in driver::themes() {
             let name = format!("{name}-{theme:?}").to_lowercase();
             let file = folder.join(&name);
             let Ok(original) = fs::read_to_string(file.with_extension("json")) else {

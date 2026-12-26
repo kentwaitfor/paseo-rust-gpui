@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use paseo_shortcuts::Platform;
-use paseo_ui::driver::{Step, picture_after};
-use paseo_ui::theme::{Preference, ThemeName};
+use paseo_ui::driver::{self, Step, picture_after};
+use paseo_ui::theme::Preference;
 use sample::{App, shows};
 
 /// As the original in a browser on Linux.
@@ -29,7 +29,7 @@ fn main() {
         let keys: &str = look.keys().leak();
         let wait = Step::Wait(Duration::from_secs(1));
         let steps = [wait, Step::Press(keys), wait];
-        for theme in [ThemeName::Light, ThemeName::Dark] {
+        for theme in driver::themes() {
             let file = folder.join(format!("{}-{theme:?}.png", look.name).to_lowercase());
             let preference = Preference::Always(theme);
             picture_after(&steps, &file, look.size(), preference, |window, cx| {

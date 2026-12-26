@@ -17,7 +17,7 @@ use crate::device::Device;
 use crate::names::Name;
 use crate::question;
 use crate::shell;
-use crate::theme::Preference;
+use crate::theme::{Preference, ThemeName};
 
 /// An open view and the hands to use it. Text has made-up widths, the same on every machine.
 pub struct Driver {
@@ -457,6 +457,18 @@ impl Step {
             ],
         }
     }
+}
+
+/// The themes to draw pictures in: those that `PICTURE_THEMES` lists by Paseo's names for them, such
+/// as `zinc,pureBlack`, or else a light and a dark one. The scripts in `compare` read it too.
+pub fn themes() -> Vec<ThemeName> {
+    let wanted = std::env::var("PICTURE_THEMES").unwrap_or_else(|_| "light,dark".to_owned());
+    let find = |wanted: &str| {
+        let same = |name: &ThemeName| format!("{name:?}").eq_ignore_ascii_case(wanted);
+        let found = ThemeName::ALL.into_iter().find(same);
+        found.unwrap_or_else(|| panic!("{wanted} is no theme"))
+    };
+    wanted.split(',').map(find).collect()
 }
 
 /// Draws a view with the system's own fonts and graphics, and saves it as a PNG with two pixels to

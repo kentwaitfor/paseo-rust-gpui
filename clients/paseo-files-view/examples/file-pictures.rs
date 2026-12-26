@@ -16,8 +16,9 @@ use paseo_files::draft::{Contents, NotRead, NotWritten, Version, Write};
 use paseo_files::{Content, Reader};
 use paseo_files_view::{Bytes, Disk, FileEvent, FileState, FileView, Location};
 use paseo_ui::content::{Choices, Picture};
-use paseo_ui::driver::{Step, picture_after};
-use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+use paseo_ui::driver::{self, Step, picture_after};
+use paseo_ui::font;
+use paseo_ui::theme::{ActiveTheme, Preference};
 
 const WORKSPACE: &str = "/w";
 const VERSION: Version = Version {
@@ -134,7 +135,7 @@ impl Render for Page {
             .size_full()
             .track_focus(&self.around)
             .bg(cx.theme().colors.surface0)
-            .font_family("Liberation Sans")
+            .font_family(font::interface(cx))
             .child(pane.child(self.file.clone()))
     }
 }
@@ -304,7 +305,7 @@ fn main() {
     let mut arguments = env::args().skip(1);
     let folder: PathBuf = arguments.next().expect("a folder").into();
     let only = arguments.next().unwrap_or_default();
-    for theme in [ThemeName::Light, ThemeName::Dark] {
+    for theme in driver::themes() {
         for (case, name, own) in cases() {
             if !case.contains(&only) {
                 continue;
@@ -327,7 +328,10 @@ fn main() {
                 &folder.join(picture),
                 area,
                 Preference::Always(theme),
-                |_, cx| Page::new(repo.clone(), name, case.starts_with("vim"), cx),
+                |_, cx| {
+                    font::choose(&["Liberation Sans".into()], &["Liberation Mono".into()], cx);
+                    Page::new(repo.clone(), name, case.starts_with("vim"), cx)
+                },
             );
         }
     }

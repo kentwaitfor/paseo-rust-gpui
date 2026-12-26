@@ -10,8 +10,8 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Window, div, point, px, size};
 use paseo_content::changes;
 use paseo_ui::content::{Listing, Place, Rows, Selection, selectable};
-use paseo_ui::driver::{Step, picture_after};
-use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+use paseo_ui::driver::{self, Step, picture_after};
+use paseo_ui::theme::{ActiveTheme, Preference};
 use serde_json::Value;
 
 #[allow(dead_code, reason = "this one shows no Markdown")]
@@ -72,7 +72,7 @@ fn main() {
         if only.as_ref().is_some_and(|only| only != name) {
             continue;
         }
-        for theme in [ThemeName::Light, ThemeName::Dark] {
+        for theme in driver::themes() {
             let file = folder.join(format!("{name}-{theme:?}").to_lowercase());
             let original = fs::read_to_string(file.with_extension("json")).ok();
             let original = original.and_then(|text| serde_json::from_str::<Value>(&text).ok());

@@ -11,6 +11,7 @@ import { originalDaemon } from "../../parity/src/daemon.ts";
 import { withoutProviders } from "../../parity/src/programs.ts";
 import { World } from "../../parity/src/world.ts";
 import { FONTS, openBrowser, prepare, resize } from "./original-chat.ts";
+import { THEMES } from "./picture-themes.ts";
 
 const [folder] = process.argv.slice(2);
 if (!folder) throw new Error("Usage: node command-center-pictures.ts <folder>");
@@ -41,7 +42,7 @@ const browser = await openBrowser();
 const places: Record<string, Record<string, number[]>> = {};
 try {
   const endpoint = `127.0.0.1:${world.daemon.port}`;
-  for (const theme of ["light", "dark"]) {
+  for (const theme of THEMES) {
     for (const { name, on, tab, typed, enter, isLanding } of looks) {
       const context = await browser.newContext({ viewport: null, locale: "en-US" });
       await context.addInitScript(prepare, { endpoint, theme, fonts: FONTS });

@@ -10,10 +10,10 @@ use std::{env, fs};
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window, div, point, px, size};
 use paseo_protocol::WorkspaceSetupSnapshot;
-use paseo_ui::driver::{Step, picture_after};
+use paseo_ui::driver::{self, Step, picture_after};
 use paseo_ui::font;
 use paseo_ui::pointer::Pointer;
-use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
+use paseo_ui::theme::{ActiveTheme, Preference};
 use paseo_workspaces::worktree_setup::WorktreeSetup;
 use paseo_workspaces_view::{Observed, SetupPanel};
 use serde_json::{Map, Value};
@@ -74,7 +74,7 @@ fn main() {
     let only = arguments.next().unwrap_or_default();
     let setups = fs::read_to_string(folder.join("worktree-setups.json")).expect("setups");
     let setups: Map<String, Value> = serde_json::from_str(&setups).expect("JSON");
-    for theme in [ThemeName::Light, ThemeName::Dark] {
+    for theme in driver::themes() {
         for case in cases(&setups) {
             if !case.name.contains(&only) {
                 continue;
