@@ -83,12 +83,16 @@ impl Touch {
 }
 
 impl Selection {
-    fn rest(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let is_on_text = self.texts.values().any(|shown| {
+    fn is_on_text(&self, at: Point<Pixels>) -> bool {
+        self.texts.values().any(|shown| {
             let seen = shown.seen.as_ref();
             seen.is_some_and(|seen| seen.visible.contains(&at))
-        });
-        let Some(word) = self.at(at, Unit::Word).filter(|_| is_on_text) else {
+        })
+    }
+
+    fn rest(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let word = self.at(at, Unit::Word).filter(|_| self.is_on_text(at));
+        let Some(word) = word else {
             return false;
         };
         window.focus(&self.focus, cx);
@@ -114,12 +118,17 @@ impl Selection {
     }
 
     /// A tap on what is selected shows the bar again, or takes it away.
-    pub(super) fn tap(&mut self, at: &Range<Caret>, cx: &mut Context<Self>) -> bool {
+    pub(super) fn tap(
+        &mut self,
+        finger: Point<Pixels>,
+        at: &Range<Caret>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let range = self.held.as_ref().map(Held::range);
         let is_inside = range.is_some_and(|range| {
             !range.is_empty() && range.start <= at.start && at.end <= range.end
         });
-        if is_inside && self.touch.is_there {
+        if is_inside && self.touch.is_there && self.is_on_text(finger) {
             self.touch.hides_bar = !self.touch.hides_bar;
             cx.notify();
             return true;

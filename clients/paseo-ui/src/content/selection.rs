@@ -401,7 +401,7 @@ impl Selection {
             return;
         };
         let is_finger = Pointer::of(cx).is_finger();
-        if is_finger && event.click_count <= 1 && self.tap(&at, cx) {
+        if is_finger && event.click_count <= 1 && self.tap(event.position, &at, cx) {
             return;
         }
         self.touch = Touch::after_press(is_finger);

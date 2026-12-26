@@ -387,6 +387,12 @@ fn select_all_takes_the_whole_message() {
     person.chooses("select-all");
     assert!(person.has_bar(), "there is more to choose");
     assert_eq!(person.chooses("copy-markdown").as_deref(), Some(texts[0]));
+    // The end of the selection is the closest text, but the finger is not on it.
+    let below = person.find("three") + point(px(2.), px(100.));
+    person.driver.touch(below, &[], Duration::ZERO);
+    person.driver.lift(false);
+    assert_eq!(person.selection_now(), None);
+    person.driver.wait(Duration::from_secs(1));
     // A mouse has neither.
     person.driver.update(|_, cx| cx.set_global(Pointer::Mouse));
     person.clicks("two", 2);
