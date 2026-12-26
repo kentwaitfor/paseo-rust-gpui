@@ -17,6 +17,7 @@ mod installations;
 mod lifecycle;
 mod live_diffs;
 mod older_agents;
+mod open_files;
 mod passwords;
 mod program_updates;
 mod project_configs;
@@ -89,6 +90,7 @@ fn write_log(style: LogStyle) {
 }
 
 fn main() -> ExitCode {
+    open_files::allow_many();
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next().as_deref().and_then(OsStr::to_str) {
         Some(STARTER) => return paseo_terminals::become_program(arguments),
