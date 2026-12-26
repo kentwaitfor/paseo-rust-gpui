@@ -1715,7 +1715,9 @@ impl Live {
             let Some(asked) = asked else {
                 let provider = self.catalogs.provider(&state.agent.provider);
                 let gone = || AgentError::NoRequest(request.into());
-                return Ok(provider.ok_or_else(gone)?.answered_in_vain(request)?);
+                provider.ok_or_else(gone)?.answered_in_vain(request)?;
+                state.agent.updated_at = now();
+                return Ok(());
             };
             state.answering.insert(request.into(), asked);
         }

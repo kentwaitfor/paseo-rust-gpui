@@ -1,7 +1,8 @@
-// What a client gets that asks for an agent which is gone, and an older client that removes a project. This is our own
+// What a client gets that asks for an agent or a question which is gone, and an older client that removes a project. This is our own
 // test. It compares the port with Paseo 0.22.4.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 
@@ -16,6 +17,22 @@ afterEach(() => context.cleanup());
 test("an agent that is gone cannot be stopped", async () => {
   const agent = randomUUID();
   await expect(context.client.cancelAgent(agent)).rejects.toThrow(`Agent ${agent} not found`);
+}, 30_000);
+
+test("an answer to a question that is not there changes nothing", async () => {
+  const { client, daemon } = context;
+  const agents = [];
+  for (const prompt of ["Say one", "Say two"]) {
+    const { id } = await client.createAgent({ provider: "codex", cwd: daemon.workDir, initialPrompt: prompt });
+    await client.waitForFinish(id, 10_000);
+    agents.unshift(id);
+  }
+  const history = async () => (await client.fetchAgentHistory()).entries.map(({ agent }) => agent.id);
+  expect(await history()).toEqual(agents);
+  await client.respondToPermission(agents[1]!, "missing", { behavior: "allow" });
+  // Nobody says when it is over.
+  await delay(500);
+  expect(await history()).toEqual(agents);
 }, 30_000);
 
 test("a client without archive warnings gets the removed workspaces in their usual order", async () => {

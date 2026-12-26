@@ -601,8 +601,8 @@ impl Agent {
 
     /// Removes a request that has its answer, if it is still there.
     pub fn answered(&mut self, request: &str, now: &str) -> Option<Request> {
-        self.updated_at = now.into();
         let place = self.requests.iter().position(|known| known.id == request)?;
+        self.updated_at = now.into();
         self.note_thinking();
         Some(self.requests.remove(place))
     }
