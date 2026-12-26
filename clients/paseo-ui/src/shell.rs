@@ -35,6 +35,7 @@ use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
+use crate::system_view::{covers, shades};
 use crate::theme::{self, ActiveTheme, Preference};
 use crate::toast::{self, Toasts};
 use crate::welcome::welcome;
@@ -964,6 +965,7 @@ impl Shell {
                 .left(px((place - 1.) * width))
                 .w(px(width))
                 .occlude()
+                .child(covers(px(0.)))
                 .child(content),
         )
     }
@@ -982,6 +984,7 @@ impl Shell {
                     .absolute()
                     .size_full()
                     .bg(gpui::black().opacity(0.5 * place))
+                    .child(shades(0.5 * place))
                     .on_click(Self::press_close(cx.weak_entity())),
             )
     }

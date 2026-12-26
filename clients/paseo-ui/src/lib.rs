@@ -58,6 +58,7 @@ mod startup;
 pub mod storage;
 mod swipe;
 pub mod switch;
+pub mod system_view;
 pub mod task;
 pub mod text_button;
 pub mod text_field;

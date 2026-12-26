@@ -24,6 +24,7 @@ use crate::overlay::Overlay;
 use crate::pointer::Pointer;
 use crate::popup::{focus_beside, is_compact};
 use crate::shell::{FocusNext, FocusPrevious, ToggleSidebar};
+use crate::system_view::{covers, shades};
 use crate::text_button::{Look, TextButton};
 use crate::theme::{ActiveTheme, radius};
 
@@ -63,9 +64,11 @@ pub fn ask(question: Question, window: &mut Window, cx: &mut App) -> Task<bool> 
     let buttons = [PromptButton::ok(yes), PromptButton::cancel("Cancel")];
     let answer = window.prompt(PromptLevel::Warning, &title, Some(&text), &buttons, cx);
     let overlay = Overlay::new(cx);
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let is_yes = answer.await == Ok(0);
         drop(overlay);
+        // A view of the system below it gets input again.
+        cx.refresh();
         is_yes
     })
 }
@@ -171,6 +174,7 @@ impl Render for Dialog {
             .border_1()
             .border_color(colors.border_accent)
             .bg(colors.surface0)
+            .child(covers(radius::XL))
             .text_size(size)
             .line_height(line)
             .child(
@@ -200,6 +204,7 @@ impl Render for Dialog {
             }))
             .on_action(|_: &ToggleSidebar, _, _| {})
             .bg(gpui::black().opacity(0.55))
+            .child(shades(0.55))
             .p_6()
             .flex()
             .items_center()
