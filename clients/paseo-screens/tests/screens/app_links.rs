@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use paseo_hosts::Refusal;
 use paseo_screens::{Reach, Told, names};
 use paseo_ui::shell::{SettingsPage, SettingsWanted, Shell};
 
@@ -96,6 +97,31 @@ fn an_agent_waits_for_its_host() {
     *app.asked.works_in.borrow_mut() = Some("two".into());
     app.follow(App::told(agents(), true));
     assert!(app.is_there(&agent_tab("gone")));
+}
+
+#[test]
+fn the_tab_of_an_agent_that_is_not_known_says_why_its_host_refuses_the_app() {
+    let mut app = follow_unknown(|app| *app.asked.works_in.borrow_mut() = Some("two".into()));
+    assert!(app.is_there(&names::CHAT_LOADING));
+
+    let refused = |reason| {
+        let mut told = App::told(agents(), false);
+        told.reach = Reach::Refused(Refusal::new(reason, &[], Some("Not today"), "Desk"));
+        told
+    };
+    app.follow(refused("closed"));
+    assert!(app.is_there(&names::AGENT_REFUSED));
+    assert!(app.is_there(&names::AGENT_REFUSED_BY));
+    app.asked.take();
+    app.driver.click(&names::AGENT_REACH_AGAIN);
+    assert!(app.asked.take().contains(&"reach again".to_owned()));
+
+    app.follow(refused("incorrect_password"));
+    assert!(app.is_there(&names::AGENT_REFUSED_WHY));
+    assert!(!app.is_there(&names::AGENT_REACH_AGAIN));
+
+    app.tell(agents());
+    assert!(!app.is_there(&names::AGENT_REFUSED));
 }
 
 #[test]

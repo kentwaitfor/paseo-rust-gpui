@@ -3,13 +3,16 @@
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, FontWeight, Role, SharedString, Window, div, px};
+use gpui::{
+    AnyElement, App, Context, Div, FontWeight, Role, SharedString, Stateful, Window, div, px,
+};
 use paseo_hosts::Refusal;
+use paseo_ui::alert::{Alert, Kind, Size};
 use paseo_ui::control::{Control, Details, Press, Ring};
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
-use paseo_ui::names::Named;
+use paseo_ui::names::{Name, Named};
 use paseo_ui::shell::Asked;
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
@@ -85,25 +88,8 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let (large, small) = (theme.font_sizes.lg, theme.font_sizes.sm);
-        let line = |name, text: SharedString| {
-            muted(cx)
-                .text_size(small)
-                .line_height((small * 1.4).round())
-                .child(text)
-                .named(name)
-        };
-        let said = [
-            refusal
-                .description
-                .map(|text| line(names::REFUSED_WHY, text.into())),
-            refusal
-                .from_host
-                .clone()
-                .map(|text| line(names::REFUSED_BY, text.into())),
-        ];
-        let said = said.into_iter().flatten();
+        let large = cx.theme().font_sizes.lg;
+        let said = said_of(refusal, (names::REFUSED_WHY, names::REFUSED_BY), cx);
         let title = div()
             .text_size(large)
             .line_height(line_height(large, window))
@@ -131,18 +117,50 @@ impl Screens {
             .into_any_element()
     }
 
+    /// What there is in the tab of an agent that is not known, while its daemon refuses the app.
+    pub(crate) fn draw_refused_agent(
+        host: &HostId,
+        refusal: &Refusal,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let names = (names::AGENT_REFUSED_WHY, names::AGENT_REFUSED_BY);
+        let said = said_of(refusal, names, cx).map(|line| line.line_clamp(3));
+        let said = div().flex().flex_col().gap_1().children(said);
+        // As on the page of a workspace.
+        let retry = (!refusal.wants_password).then(|| {
+            TextButton::new(names::AGENT_REACH_AGAIN, "Retry", Look::Main)
+                .small()
+                .draw(sizing(window), window, cx)
+                .on_click(Self::reach_again(host, cx))
+                .into_any_element()
+        });
+        let kind = (Kind::Error, Size::Small);
+        let alert = Alert::new(names::AGENT_REFUSED, kind, refusal.title.clone(), "")
+            .body(said.into_any_element())
+            .actions(retry.into_iter().collect())
+            .draw(window, cx);
+        middle(window, cx)
+            .child(alert.max_w_full())
+            .into_any_element()
+    }
+
+    fn reach_again(host: &HostId, cx: &Context<Self>) -> Press {
+        let host = host.clone();
+        Box::new(cx.listener(move |screens, _, _, _| {
+            if let Some(daemon) = screens.hosts.daemon(&host) {
+                daemon.reach_again();
+            }
+        }))
+    }
+
     pub(crate) fn retry_button(
         host: &HostId,
         icon: Option<Icon>,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let host = host.clone();
-        let press: Press = Box::new(cx.listener(move |screens, _, _, _| {
-            if let Some(daemon) = screens.hosts.daemon(&host) {
-                daemon.reach_again();
-            }
-        }));
+        let press = Self::reach_again(host, cx);
         let button = TextButton::new(names::REACH_AGAIN, "Retry", Look::Main);
         let button = icon.into_iter().fold(button, TextButton::icon);
         button.draw(sizing(window), window, cx).on_click(press)
@@ -162,8 +180,28 @@ impl Screens {
     }
 }
 
+/// What the app and the daemon say of a refusal, each on lines of its own.
+fn said_of(
+    refusal: &Refusal,
+    (why, by): (Name, Name),
+    cx: &App,
+) -> impl Iterator<Item = Stateful<Div>> + use<> {
+    let small = cx.theme().font_sizes.sm;
+    let line = |name, text: SharedString| {
+        muted(cx)
+            .text_size(small)
+            .line_height((small * 1.4).round())
+            .child(text)
+            .named(name)
+    };
+    let own = refusal.description.map(|text| line(why, text.into()));
+    let from_host = refusal.from_host.clone();
+    let from_host = from_host.map(|text| line(by, text.into()));
+    own.into_iter().chain(from_host)
+}
+
 /// Three lines of it. A mouse that rests there shows all.
-fn cut_problem(why: &str, window: &Window, cx: &gpui::App) -> impl IntoElement {
+fn cut_problem(why: &str, window: &Window, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let base = theme.font_sizes.base;
     let whole = div()
