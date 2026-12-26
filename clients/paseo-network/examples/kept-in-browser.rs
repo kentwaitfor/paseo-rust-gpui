@@ -29,7 +29,11 @@ mod shelf;
 #[cfg(target_family = "wasm")]
 mod page {
     use std::collections::{BTreeMap, BTreeSet};
+    use std::future::poll_fn;
+    use std::pin::pin;
     use std::sync::Arc;
+    use std::task::{Context, Wake, Waker};
+    use std::time::Duration;
 
     use paseo_client::Settings;
     use paseo_client::cache::{Cache, Content, DirectoryNews, FORM, Key, Kind, LIMIT};
@@ -40,7 +44,9 @@ mod page {
     use paseo_protocol::WSClientType;
     use serde_json::json;
     use wasm_bindgen::prelude::*;
+    use wasm_bindgen_futures::spawn_local;
 
+    use crate::browser::sleep;
     use crate::indexed::Indexed;
     use crate::shelf::{Store, What};
 
@@ -202,6 +208,27 @@ mod page {
         assert_eq!(tab.read().await, "one");
     }
 
+    struct Later(Waker);
+
+    impl Wake for Later {
+        fn wake(self: Arc<Self>) {
+            spawn_local(async move {
+                sleep(Duration::ZERO).await;
+                self.0.wake_by_ref();
+            });
+        }
+    }
+
+    /// Goes on as late as GPUI does, after what the browser has to do until then.
+    async fn as_in_the_app<T>(what: impl Future<Output = T>) -> T {
+        let mut what = pin!(what);
+        poll_fn(|cx| {
+            let later = Waker::from(Arc::new(Later(cx.waker().clone())));
+            what.as_mut().poll(&mut Context::from_waker(&later))
+        })
+        .await
+    }
+
     /// They are in a database of their own, so the name is not needed.
     #[wasm_bindgen]
     pub async fn wanted_pictures_stay(_name: String) {
@@ -214,7 +241,7 @@ mod page {
         pictures.write("att_3", &[]);
 
         // It comes after all that was asked for before.
-        let (_, kept) = Pictures::open(failed).await.unwrap();
+        let (_, kept) = as_in_the_app(Pictures::open(failed)).await.unwrap();
         let wanted = [("att_2".into(), vec![2]), ("att_3".into(), vec![])];
         assert_eq!(kept, wanted.into());
     }

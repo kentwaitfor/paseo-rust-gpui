@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use js_sys::{Array, Uint8Array};
+use tokio::sync::oneshot;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{IdbDatabase, IdbFactory, IdbTransactionMode};
@@ -30,6 +31,20 @@ impl Pictures {
     ///
     /// The browser does not let the page keep anything.
     pub async fn open(
+        failed: fn(&StoreError),
+    ) -> Result<(Self, BTreeMap<String, Vec<u8>>), StoreError> {
+        // Whoever waits for this may be woken later than the database waits for the next request.
+        let (tell, opened) = oneshot::channel();
+        spawn_local(async move {
+            // Nobody may want it any more.
+            let _ = tell.send(Self::read(failed).await);
+        });
+        opened
+            .await
+            .unwrap_or_else(|_| Err(StoreError("the page ended".into())))
+    }
+
+    async fn read(
         failed: fn(&StoreError),
     ) -> Result<(Self, BTreeMap<String, Vec<u8>>), StoreError> {
         let factory: IdbFactory = get(&js_sys::global(), "indexedDB")
