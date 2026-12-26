@@ -1,7 +1,5 @@
 //! What a page of settings is made of: titles, cards and the rows in them.
 
-use std::time::Duration;
-
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, MouseButton, Pixels, Role, SharedString, Stateful, Toggled, Window, div,
@@ -9,8 +7,7 @@ use gpui::{
 };
 
 use crate::color::Color;
-use crate::control::{Control, Press, Ring, Tooltip};
-use crate::floating::Side;
+use crate::control::{Control, Press, Ring};
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
@@ -270,9 +267,13 @@ fn info_tip((name, text): (Name, &'static str), about: &str, theme: &Theme) -> C
                 .draw(icon::SM, Sizing::Pointer)
                 .text_color(theme.colors.foreground_muted),
         );
-    let mut tip = Tooltip::new(text, Side::Top);
-    tip.delay = Duration::ZERO;
-    Control::new(name, button, Ring::Around(radius::MD)).tooltip(tip)
+    let size = theme.font_sizes.base;
+    let text = div()
+        .text_size(size)
+        .line_height(size * 1.4)
+        .text_color(theme.colors.foreground)
+        .child(text);
+    Control::new(name, button, Ring::Around(radius::MD)).info(text)
 }
 
 fn beside(

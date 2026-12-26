@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, MouseButton, ScrollHandle,
-    Task, WeakEntity, Window, div, px,
+    AnyView, App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, MouseButton,
+    ScrollHandle, Task, WeakEntity, Window, div, px,
 };
 use paseo_client::providers::Catalog;
 use paseo_hosts::{Connection, Look, Route, ServerId, place};
@@ -38,7 +38,8 @@ use crate::names;
 use crate::notifications::Notifications;
 use crate::page::{AppPage, HostPage, Page};
 use crate::projects::{ProjectPages, ProjectStore, Projects};
-use crate::providers::ProvidersPage;
+use crate::provider_sheet::ProviderSheet;
+use crate::providers::{ProvidersPage, Surface, Wanted};
 use crate::shortcuts::ShortcutsPage;
 use crate::sidebar::Sidebar;
 use crate::terminals::TerminalsPage;
@@ -73,7 +74,11 @@ pub enum HostChange {
 
 /// The person is done with the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Leave;
+pub enum Leave {
+    ToWorkspace,
+    /// On a phone. The settings stay behind the list of workspaces.
+    ToList,
+}
 
 /// Fills the window, by [`Shell::show_in_front`].
 pub struct SettingsScreen {
@@ -90,6 +95,10 @@ pub struct SettingsScreen {
     tools: Entity<ToolsPage>,
     terminals: Entity<TerminalsPage>,
     providers: Entity<ProvidersPage>,
+    /// The same for the sheet over a list of models.
+    provider_in_sheet: Entity<ProvidersPage>,
+    /// The list for the first setup.
+    providers_in_setup: Entity<ProvidersPage>,
     profiles: Entity<ProfilesPage>,
     workspaces: Entity<WorkspacesPage>,
     daemon: Entity<DaemonPage>,
@@ -122,8 +131,17 @@ impl SettingsScreen {
         cx.subscribe_in(&hosts, window, Self::hear).detach();
         let projects = cx.new(|_| ProjectPages::new(shell));
         cx.observe(&projects, |_, _, cx| cx.notify()).detach();
-        let providers = cx.new(|_| ProvidersPage::new(shell));
+        let providers = cx.new(|_| ProvidersPage::new(shell, Surface::Page));
         cx.observe(&providers, |_, _, cx| cx.notify()).detach();
+        let providers_in_setup = cx.new(|_| ProvidersPage::new(shell, Surface::Setup));
+        cx.subscribe_in(
+            &providers_in_setup,
+            window,
+            |this, _, wanted: &Wanted, window, cx| {
+                this.show_in_sheet::<true>(wanted.0.clone(), window, cx);
+            },
+        )
+        .detach();
         let profiles = cx.new(|cx| ProfilesPage::new(shell, window, cx));
         cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
@@ -142,6 +160,8 @@ impl SettingsScreen {
             tools: cx.new(|cx| ToolsPage::new(shell, cx)),
             terminals: cx.new(|_| TerminalsPage::new(shell)),
             providers,
+            providers_in_setup,
+            provider_in_sheet: cx.new(|_| ProvidersPage::new(shell, Surface::Sheet)),
             profiles,
             workspaces: cx.new(|cx| WorkspacesPage::new(shell, cx)),
             daemon: cx.new(|_| DaemonPage::new(shell)),
@@ -165,8 +185,7 @@ impl SettingsScreen {
                 .update(cx, |tools, cx| tools.set_online(is_online, has_skills, cx));
             self.terminals
                 .update(cx, |page, cx| page.set_online(is_online, cx));
-            self.providers
-                .update(cx, |page, cx| page.set_online(is_online, cx));
+            self.tell_providers(cx, |page, cx| page.set_online(is_online, cx));
             let reach = match &host {
                 Some(host) if is_online && host.keeps_profiles => ProfilesReach::Ready,
                 Some(_) if is_online => ProfilesReach::Unsupported,
@@ -202,8 +221,7 @@ impl SettingsScreen {
             .update(cx, |tools, cx| tools.set_store(store.clone(), cx));
         self.terminals
             .update(cx, |page, cx| page.set_store(store.clone(), cx));
-        self.providers
-            .update(cx, |page, cx| page.set_store(store.clone(), cx));
+        self.tell_providers(cx, |page, cx| page.set_store(store.clone(), cx));
         self.workspaces
             .update(cx, |page, cx| page.set_store(store.clone(), cx));
         self.daemon.update(cx, |page, cx| page.set_store(store, cx));
@@ -214,8 +232,7 @@ impl SettingsScreen {
             .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.daemon
             .update(cx, |page, cx| page.set_settings(&settings, cx));
-        self.providers
-            .update(cx, |page, cx| page.set_settings(&settings, cx));
+        self.tell_providers(cx, |page, cx| page.set_settings(&settings, cx));
         self.workspaces
             .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.tools
@@ -232,8 +249,49 @@ impl SettingsScreen {
 
     /// How the providers of the host are, or why nobody can tell.
     pub fn set_providers(&mut self, told: Result<Vec<Provider>, String>, cx: &mut Context<Self>) {
-        self.providers
-            .update(cx, |page, cx| page.set_providers(told, cx));
+        self.tell_providers(cx, |page, cx| page.set_providers(told.clone(), cx));
+    }
+
+    fn tell_providers(
+        &self,
+        cx: &mut Context<Self>,
+        tell: impl Fn(&mut ProvidersPage, &mut Context<ProvidersPage>),
+    ) {
+        let all = [
+            &self.providers,
+            &self.provider_in_sheet,
+            &self.providers_in_setup,
+        ];
+        for page in all {
+            page.update(cx, &tell);
+        }
+    }
+
+    /// Opens the page of a provider in a sheet, over the list of models that the user chooses from.
+    pub fn show_provider(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_in_sheet::<false>(id, window, cx);
+    }
+
+    /// The list of the providers for the first setup.
+    pub fn providers_for_setup(&self) -> AnyView {
+        self.providers_in_setup.clone().into()
+    }
+
+    fn show_in_sheet<const IN_SETUP: bool>(
+        &self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let page = self.provider_in_sheet.clone();
+        page.update(cx, |page, cx| page.open(Some(id.clone()), cx));
+        let sheet = cx.new(|cx| ProviderSheet::<IN_SETUP>::new(shell.clone(), id, page, cx));
+        shell.update(cx, |shell, cx| {
+            shell.open_sheet(names::PROVIDER_SHEET, sheet, window, cx);
+        });
     }
 
     /// The page with the agent profiles, which is told by itself what the host keeps.
@@ -471,7 +529,7 @@ impl SettingsScreen {
             cx.notify();
         } else {
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
-            cx.emit(Leave);
+            cx.emit(Leave::ToWorkspace);
         }
     }
 
@@ -486,6 +544,22 @@ impl SettingsScreen {
         if is_escape && event.action.is_none() && covers {
             self.go_back(window, cx);
         }
+    }
+
+    /// Whether a phone shows the list of all pages.
+    pub const fn is_at_list(&self) -> bool {
+        self.page.is_none()
+    }
+
+    /// The button of a phone. The key for the settings goes to the workspace from the list, too.
+    fn press_compact_back(cx: &Context<Self>) -> Press {
+        Box::new(cx.listener(|this, _, window, cx| {
+            if this.is_at_list() {
+                cx.emit(Leave::ToList);
+            } else {
+                this.go_back(window, cx);
+            }
+        }))
     }
 
     fn press_back(cx: &Context<Self>) -> Press {
@@ -529,7 +603,7 @@ impl SettingsScreen {
                     .text_color(muted),
             );
         let back = Control::new(names::BACK, back, Ring::Inside(radius::FULL))
-            .on_click(Self::press_back(cx))
+            .on_click(Self::press_compact_back(cx))
             .tooltip(Tooltip::new("Back", Side::Right));
         let add = self.shows_profiles().then(|| {
             let page = &self.profiles;

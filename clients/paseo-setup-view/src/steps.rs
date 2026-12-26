@@ -23,6 +23,10 @@ const ADDED: Color = Color::hex(0x4ade80);
 pub(crate) fn heading(step: Step, window: &Window, cx: &App) -> Div {
     let (title, description) = match step {
         Step::Appearance => ("Welcome to Paseo", "Let's start by picking a look"),
+        Step::Providers => (
+            "Your providers",
+            "Paseo runs the agent CLIs already on this computer",
+        ),
         Step::Projects => (
             "Add your projects",
             "Where do you want your agents to work on",

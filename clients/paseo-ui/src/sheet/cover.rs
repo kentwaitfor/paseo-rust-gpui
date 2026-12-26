@@ -179,7 +179,7 @@ impl Render for Cover {
                 title: title.clone(),
                 ..Heading::default()
             };
-            let header = heading(words, None, close, sizing, window, cx);
+            let header = heading(words, None, Some(close), sizing, window, cx);
             div()
                 .id("cover")
                 .role(Role::Dialog)

@@ -386,9 +386,10 @@ impl Screens {
                     });
                 }
             }
-            ProfileAct::Create(seed) => self.create_profile(seed, window, cx),
-            // Nothing asks for these until there are settings for profiles.
-            ProfileAct::Edit(_) | ProfileAct::EditAll => {}
+            // They have nothing to do with the agent.
+            ProfileAct::Create(_) | ProfileAct::Edit(_) | ProfileAct::EditAll => {
+                self.hear_profile(draft, act, window, cx);
+            }
         }
     }
 
