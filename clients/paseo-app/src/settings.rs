@@ -6,8 +6,8 @@ use gpui::prelude::*;
 use gpui::{App, Entity, Window};
 use paseo_screens::{Beside, Display, Reading, SendBehavior, SendKey, Sending, Shows, Themes};
 use paseo_settings::{self as settings, Device, Settings};
-use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen, choose_theme};
-use paseo_ui::shell::{Asked, ProviderWanted, Shell};
+use paseo_settings_view::{AppPage, Choices, HostPage, Leave, Page, SettingsScreen, choose_theme};
+use paseo_ui::shell::{Asked, ProviderWanted, SettingsPage, SettingsWanted, Shell};
 use paseo_ui::storage::Storage;
 
 const DEVICE: Device = if cfg!(target_os = "ios") {
@@ -86,6 +86,19 @@ pub(crate) fn tell_screens(choices: &Entity<Choices>, cx: &mut App) {
         .detach();
 }
 
+const fn page_of(page: SettingsPage) -> AppPage {
+    match page {
+        SettingsPage::General => AppPage::General,
+        SettingsPage::Hosts => AppPage::Hosts,
+        SettingsPage::Appearance => AppPage::Appearance,
+        SettingsPage::Sidebar => AppPage::Sidebar,
+        SettingsPage::Chat => AppPage::Chat,
+        SettingsPage::Shortcuts => AppPage::Shortcuts,
+        SettingsPage::Notifications => AppPage::Notifications,
+        SettingsPage::About => AppPage::About,
+    }
+}
+
 /// Opens them when the user asks the shell for them. As in Paseo, the key for them also closes them.
 pub(crate) fn follow(
     shell: &Entity<Shell>,
@@ -138,6 +151,21 @@ pub(crate) fn follow(
                 _ => {}
             }
         })
+        .detach();
+    let settings = screen.clone();
+    window
+        .subscribe(
+            shell,
+            cx,
+            move |shell, wanted: &SettingsWanted, window, cx| {
+                settings.update(cx, |settings, cx| {
+                    settings.start_over(cx);
+                    settings.open(Page::App(page_of(wanted.0)), cx);
+                });
+                let settings = settings.clone().into();
+                shell.update(cx, |shell, cx| shell.show_in_front(settings, window, cx));
+            },
+        )
         .detach();
     let settings = screen.clone();
     window

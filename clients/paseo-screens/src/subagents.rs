@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Window};
+use gpui::{Context, Entity, SharedString, Window};
 use paseo_chat_view::ChatView;
 use paseo_client::Failure;
 use paseo_client::chat::Task;
@@ -11,6 +11,8 @@ use paseo_client::directory::{ArchiveWish, Wanted};
 use paseo_client::subagents::{self, SubagentKey};
 use paseo_composer::controls::facts;
 use paseo_protocol::AgentMessageSender;
+use paseo_ui::host_badge::HostBadge;
+use paseo_ui::icon::Icon;
 use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::changed_lines;
@@ -21,9 +23,11 @@ use paseo_workspaces::{
     AgentId, AgentKey, Elsewhere, HostId, OnHost, OpensIn, ParentKey, Retry, State, SubagentOnHost,
     Subject, TabKey, WorkspaceKey,
 };
+use paseo_workspaces_view::OtherHost;
 use paseo_workspaces_view::{OpenChanges, PageClosed};
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
 
+use crate::daemon::Told;
 use crate::screens::Screens;
 
 #[derive(Default)]
@@ -152,8 +156,12 @@ impl Screens {
         let Some(own) = self.hosts.at(parent.host()) else {
             return vec![];
         };
-        let agents = own.told.directory.agents.iter();
-        rows(parent.id(), parent.host(), agents, &own.subagents)
+        rows(
+            parent.id(),
+            parent.host(),
+            self.hosts.agents(),
+            &own.subagents,
+        )
     }
 
     fn track(&mut self, parent: &ParentKey) -> Track {
@@ -185,17 +193,21 @@ impl Screens {
 
     fn track_row(&self, parent: &ParentKey, row: Row) -> TrackRow {
         let facts = match &row.child {
-            Child::Agent(id) => self.facts_of(&parent.beside(AgentId::new(&**id))),
+            Child::Agent(key) => self.facts_of(key),
             Child::OfProvider(_) => None,
         };
-        let here = self.workspace();
-        let is_elsewhere = here.is_some_and(|here| row.is_elsewhere(&here.id));
+        let other = row.other_host(parent.host());
+        let open = self.selected.as_ref();
+        let is_elsewhere = open.is_some_and(|open| row.is_elsewhere(open));
         let there = row.workspace.as_deref().filter(|_| is_elsewhere);
-        let all = &self.hosts.told(parent.host()).directory.workspaces;
-        let there = there.and_then(|id| all.get(id));
+        let host = self.hosts.told(other.unwrap_or(parent.host()));
+        let there = there.and_then(|id| host.directory.workspaces.get(id));
+        // Projects of two daemons have nothing in common.
+        let here = self.workspace().filter(|_| other.is_none());
         TrackRow {
             facts: facts.or_else(|| row.subtitle.clone()),
             elsewhere: there.map(|there| Elsewhere::new(there, here)),
+            other_host: other.map(|id| badge_of(id, host)),
             row,
         }
     }
@@ -234,7 +246,6 @@ impl Screens {
         let Some(daemon) = self.hosts.daemon(agent.host()) else {
             return;
         };
-        let beside = |id: &String| agent.beside(AgentId::new(&**id));
         match event {
             TrackEvent::Background(wish) => {
                 daemon.act_on_background_work(agent.id(), wish.clone());
@@ -244,10 +255,13 @@ impl Screens {
                     self.open_agent(&starter, window, cx);
                 }
             }
-            TrackEvent::Open(Child::Agent(id)) => {
+            TrackEvent::Open(Child::Agent(key)) if key.host() != agent.host() => {
+                self.follow_agent(key.clone(), window, cx);
+            }
+            TrackEvent::Open(Child::Agent(key)) => {
                 let from = own_subject(parent);
                 let place = self.opens_in(|beside| beside.subagents);
-                self.open_agent_from(&beside(id), (place, Some(&from)), window, cx);
+                self.open_agent_from(key, (place, Some(&from)), window, cx);
             }
             TrackEvent::Open(Child::OfProvider(id)) => {
                 let (agent, id) = (agent.id().to_string(), id.clone());
@@ -258,8 +272,8 @@ impl Screens {
             }
             // Its provider can't let go of it.
             TrackEvent::Detach(Child::OfProvider(_)) => {}
-            TrackEvent::Detach(Child::Agent(id)) => self.ask_to_detach(&beside(id), window, cx),
-            TrackEvent::Archive(Child::Agent(id)) => self.ask_to_archive(&beside(id), window, cx),
+            TrackEvent::Detach(Child::Agent(key)) => self.ask_to_detach(key, window, cx),
+            TrackEvent::Archive(Child::Agent(key)) => self.ask_to_archive(key, window, cx),
             TrackEvent::Archive(Child::OfProvider(id)) => {
                 let answer = daemon.archive_subagents(agent.id(), vec![id.clone()], None);
                 cx.spawn_in(window, async move |_, cx| {
@@ -387,15 +401,27 @@ impl Screens {
             .filter(|row| row.is_finished)
         {
             match row.child {
-                Child::Agent(id) => agents.push(id),
+                Child::Agent(key) => agents.push(key),
                 Child::OfProvider(id) => subagents.push(id),
             }
         }
-        let wishes = agents.iter().map(|id| ArchiveWish {
-            at_once: true,
-            ..ArchiveWish::new(id, Wanted::Archived)
-        });
-        let archived = daemon.archive_all(wishes.collect());
+        let own = (parent.host().clone(), Vec::<AgentKey>::new());
+        let mut by_host = BTreeMap::from([own]);
+        for key in agents {
+            by_host.entry(key.host().clone()).or_default().push(key);
+        }
+        let mut archived = vec![];
+        for (host, keys) in by_host {
+            let Some(daemon) = self.hosts.daemon(&host) else {
+                continue;
+            };
+            let wishes = keys.iter().map(|key| ArchiveWish {
+                at_once: true,
+                ..ArchiveWish::new(key.id().as_str(), Wanted::Archived)
+            });
+            let answers = daemon.archive_all(wishes.collect());
+            archived.extend(keys.into_iter().zip(answers));
+        }
         let own = (!subagents.is_empty()).then(|| {
             let ids = subagents.clone();
             daemon.archive_subagents(parent.agent().id(), ids, parent.id().subagent())
@@ -407,9 +433,9 @@ impl Screens {
                 None => Ok(()),
             });
             let (mut stayed, mut first) = (BTreeSet::new(), None);
-            for (id, archived) in agents.into_iter().zip(archived) {
+            for (key, archived) in archived {
                 if let Err(why) = archived.await {
-                    stayed.insert(Child::Agent(id));
+                    stayed.insert(Child::Agent(key));
                     first.get_or_insert(why);
                 }
             }
@@ -446,6 +472,23 @@ impl Screens {
             None => self.subagents.retries.remove(&parent),
         };
         self.show_tracks(window, cx);
+    }
+}
+
+/// It always says which one it is, also if the user hides that in other places.
+fn badge_of(id: &HostId, told: &Told) -> OtherHost {
+    let machine = &told.machine;
+    let label = Some(&machine.label).filter(|label| !label.is_empty());
+    let label = SharedString::from(label.unwrap_or(&id.0).clone());
+    let badge = machine.badge.clone().unwrap_or_else(|| HostBadge {
+        machine: Icon::Server,
+        ink: None,
+        name: Some(label.clone()),
+    });
+    OtherHost {
+        id: id.clone(),
+        label,
+        badge,
     }
 }
 

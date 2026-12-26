@@ -48,7 +48,7 @@ mod tests {
 
     use super::*;
     use crate::subagents::{Parent, rows};
-    use crate::{HostId, testing};
+    use crate::{AgentId, AgentKey, HostId, testing};
 
     fn list(agents: &[(&str, &str)]) -> Vec<Row> {
         let agents: Vec<_> = agents
@@ -61,11 +61,14 @@ mod tests {
             .collect();
         let parent = Parent::Agent("parent".into());
         let host = HostId("host".into());
-        rows(&parent, &host, agents.iter(), &Shown::default())
+        let agents = agents.iter().map(|agent| (&host, agent));
+        rows(&parent, &host, agents, &Shown::default())
     }
 
     fn stayed(ids: &[&str]) -> BTreeSet<Child> {
-        ids.iter().map(|id| Child::Agent((*id).into())).collect()
+        ids.iter()
+            .map(|id| Child::Agent(AgentKey::new(HostId("host".into()), AgentId::new(*id))))
+            .collect()
     }
 
     #[test]

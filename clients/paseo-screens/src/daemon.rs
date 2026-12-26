@@ -136,6 +136,8 @@ pub trait Daemon:
     fn clear_attention(&self, agent: &AgentId) -> Answer<()>;
     /// Starts an agent with its first prompt, and tells its ID.
     fn start_agent(&self, new: NewAgent) -> Answer<String>;
+    /// The workspace where an agent works that is not in the list.
+    fn find_agent(&self, agent: &AgentId) -> Answer<Option<String>>;
     /// Gets what a new agent has to know to go on from a chat.
     fn fork_context(&self, agent: &AgentId, boundary: Boundary) -> Answer<AgentAttachmentText>;
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.

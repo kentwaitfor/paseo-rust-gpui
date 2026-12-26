@@ -13,6 +13,8 @@ use gpui::{
     WeakEntity, Window, actions, canvas, div, point, px,
 };
 
+pub use paseo_content::links::SettingsPage;
+
 use crate::content;
 use crate::control::Press;
 use crate::device::Device;
@@ -185,6 +187,10 @@ pub enum Asked {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderWanted(pub String);
 
+/// A link leads to this page of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsWanted(pub SettingsPage);
+
 /// The user wants the settings of a project, by the IDs of its host and of the project there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSettingsWanted {
@@ -199,6 +205,7 @@ pub struct WindowWanted(pub String);
 impl EventEmitter<Asked> for Shell {}
 impl EventEmitter<ProjectSettingsWanted> for Shell {}
 impl EventEmitter<WindowWanted> for Shell {}
+impl EventEmitter<SettingsWanted> for Shell {}
 impl EventEmitter<ProviderWanted> for Shell {}
 impl EventEmitter<ExplorerMoved> for Shell {}
 

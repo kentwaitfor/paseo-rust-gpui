@@ -46,8 +46,9 @@ use paseo_network::{
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
-    ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
+    FetchAgentRequestMessage, ListCommandsResponsePayloadCommandsItem, SessionInboundMessage,
+    SessionOutboundMessage, SubscribeTerminalRequest, TerminalDefaultColors,
+    UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::SetupAbilities;
 use paseo_screens::{
@@ -565,6 +566,28 @@ impl Daemon for Shared {
         const MOST: u32 = 50;
         let (folders, text) = (self.client.folders(folder), text.to_owned());
         Box::pin(async move { folders.search(&text, MOST).await })
+    }
+
+    fn find_agent(&self, agent: &AgentId) -> Answer<Option<String>> {
+        let (client, agent_id) = (self.client.clone(), agent.to_string());
+        Box::pin(async move {
+            let question = FetchAgentRequestMessage {
+                r#type: Default::default(),
+                request_id: String::new(),
+                agent_id,
+            };
+            let answer = client.ask(question).await?;
+            let said = &answer.payload;
+            match said.error.clone().filter(|why| !why.is_empty()) {
+                Some(why) => Err(Failure::Refused {
+                    error: why,
+                    code: None,
+                    request: Some("fetch_agent_request".into()),
+                    in_answer: true,
+                }),
+                None => Ok(said.agent.as_ref().and_then(|own| own.workspace_id.clone())),
+            }
+        })
     }
 
     fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>> {

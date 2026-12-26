@@ -348,7 +348,7 @@ impl Screens {
     fn sheet_of_child(&self, parent: &ParentKey, child: &Child) -> Option<TabSheet> {
         let key = self.selected.as_ref().filter(|_| self.is_compact)?;
         let subject = match child {
-            Child::Agent(id) => Subject::Agent(id.clone()),
+            Child::Agent(key) => Subject::Agent(key.id().to_string()),
             Child::OfProvider(id) => own_subject(&parent.beside(Parent::Subagent {
                 agent: parent.id().agent().to_owned(),
                 id: id.clone(),

@@ -59,6 +59,7 @@ use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
 use crate::keys::Switching;
 use crate::links::Links;
+use crate::looking::Looking;
 use crate::managing;
 use crate::new_agent::NewAgents;
 use crate::new_tabs::NewTabPages;
@@ -185,6 +186,7 @@ pub struct Screens {
     pub(crate) archives: Archives,
     /// The open workspace is not there.
     pub(crate) away: Option<Away>,
+    pub(crate) looking: Option<Looking>,
     pub(crate) removals: Removals,
 
     pub(crate) managing: managing::Open,
@@ -292,6 +294,7 @@ impl Screens {
                 open_project: None,
                 awaited: None,
                 away: None,
+                looking: None,
                 page: None,
                 ordered: vec![],
                 tabs: BTreeMap::new(),
@@ -530,6 +533,7 @@ impl Screens {
         self.last = Some(key.clone());
         self.selected = Some(key);
         self.page = None;
+        self.looking = None;
         self.attention.focus();
         self.make_explorer(cx);
     }
@@ -629,6 +633,7 @@ impl Screens {
         self.is_compact = is_compact(window);
         self.follow_width(window, cx);
         self.follow_away(window, cx);
+        self.follow_looking(window, cx);
         self.follow_arrival(cx);
         self.remember_project();
         self.show_page(window, cx);
@@ -1458,6 +1463,9 @@ impl Screens {
     fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         if let Some(page) = &self.page {
             return self.draw_page(page, window, cx);
+        }
+        if let Some(looking) = &self.looking {
+            return self.draw_looking(looking, window, cx);
         }
         if self.selected.is_none() {
             return div().into_any_element();

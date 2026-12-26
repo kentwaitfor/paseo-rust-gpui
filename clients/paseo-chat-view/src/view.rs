@@ -110,7 +110,7 @@ pub enum ChatEvent {
     OpenFound(FileSearch),
     /// The user may open this soon. Tell where it is with [`ChatView::found_file`].
     LookUp(FileSearch),
-    /// A page on the web.
+    /// A page on the web, or something in Paseo.
     OpenPage(String),
     /// A command such as `/review` goes into the message box.
     WriteCommand(String),
@@ -430,13 +430,14 @@ impl ChatView {
             Lead::File(file) => cx.emit(ChatEvent::OpenFile(file)),
             Lead::LookFor(search) => cx.emit(ChatEvent::OpenFound(search)),
             Lead::Outside => match Address::of(&followed.url) {
-                Address::Web(url) => cx.emit(ChatEvent::OpenPage(url)),
+                Address::Web(url) | Address::Internal { url, .. } => {
+                    cx.emit(ChatEvent::OpenPage(url))
+                }
                 Address::Program { url, .. } => {
                     // It never leads to a place in Paseo.
                     let _ = leaving::open(&url, cx);
                 }
-                // Links to something in Paseo are still to come.
-                Address::Internal { .. } | Address::Blocked | Address::None => {}
+                Address::Blocked | Address::None => {}
             },
             Lead::Nowhere => {}
         }

@@ -65,6 +65,10 @@ pub const REFUSED_WHY: Name = Name::new("workspace-refusal-description");
 pub const REFUSED_BY: Name = Name::new("workspace-refusal-host-message");
 pub const REACH_AGAIN: Name = Name::new("workspace-refusal-primary-action");
 pub const MANAGE_HOST: Name = Name::new("workspace-manage-host");
+/// The page for an agent that a link leads to, until its daemon has told where it works.
+pub const AGENT_LOOKED_UP: Name = Name::new("agent-route-fetching");
+pub const AGENT_FAILED: Name = Name::new("agent-route-lookup-error");
+pub const AGENT_WAITS: Name = Name::new("agent-route-waiting-for-host");
 pub const AWAY_BACK: Name = Name::new("workspace-away-back");
 pub const AWAY_RETRY: Name = Name::new("workspace-away-retry");
 pub const AWAY_NAME: Name = Name::new("workspace-archived-name");
