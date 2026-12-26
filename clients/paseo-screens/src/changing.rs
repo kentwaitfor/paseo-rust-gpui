@@ -38,8 +38,9 @@ impl Screens {
             Action::Rename => self.ask_for_title(key, window, cx),
             Action::Pin | Action::Unpin => self.pin(key, action == Action::Pin, cx),
             Action::MarkRead => {
-                let done = self.daemon.mark_workspace_read(&key.id);
-                Self::say_if_refused(done, cx);
+                if let Some(daemon) = self.hosts.daemon(&key.host) {
+                    Self::say_if_refused(daemon.mark_workspace_read(&key.id), cx);
+                }
             }
             Action::MarkUnread => self.mark_unread(key, window, cx),
             Action::OpenFolder => self.open_folder_of(key, cx),
@@ -50,9 +51,8 @@ impl Screens {
 
     /// What the daemon told of it. The list may not show it now.
     pub(crate) fn known_workspace(&self, key: &WorkspaceKey) -> Option<Workspace> {
-        let id = self.host()?;
-        let going = self.going(&id);
-        Workspace::find(&self.told_host(&id, &going), key)
+        let going = self.going(&key.host);
+        Workspace::find(&self.told_host(&key.host, &going)?, key)
     }
 
     /// False if its daemon has no pins.
@@ -90,10 +90,13 @@ impl Screens {
 
     /// One after the other, or two presses could end the wrong way round.
     pub(crate) fn pin(&mut self, key: &WorkspaceKey, is_pinned: bool, cx: &Context<Self>) {
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
         if !self.pinning.insert(key.clone()) {
             return;
         }
-        let (done, key) = (self.daemon.pin_workspace(&key.id, is_pinned), key.clone());
+        let (done, key) = (daemon.pin_workspace(&key.id, is_pinned), key.clone());
         cx.spawn(async move |screens, cx| {
             let done = done.await;
             let _ = screens.update(cx, |screens, cx| {
@@ -108,7 +111,10 @@ impl Screens {
 
     /// If it is open, it stays unread until the user does something in it.
     fn mark_unread(&mut self, key: &WorkspaceKey, window: &Window, cx: &Context<Self>) {
-        let done = self.daemon.mark_workspace_unread(&key.id);
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
+        let done = daemon.mark_workspace_unread(&key.id);
         cx.spawn_in(window, async move |screens, cx| {
             if let Err(why) = done.await {
                 let _ = screens.update(cx, |_, cx| {
@@ -121,11 +127,12 @@ impl Screens {
 
     /// In a sheet, where there is no room in the list.
     fn ask_for_title(&self, key: &WorkspaceKey, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(own) = self.known_workspace(key) else {
+        let own = self.known_workspace(key);
+        let Some((own, daemon)) = own.zip(self.hosts.daemon(&key.host)) else {
             return;
         };
         let now = own.own_title().to_owned();
-        let (daemon, id) = (self.daemon.clone(), key.id.clone());
+        let (daemon, id) = (daemon.clone(), key.id.clone());
         let save = move |title: String, cx: &mut gpui::App| {
             let saved = daemon.rename_workspace(&id, title);
             cx.spawn(async move |_| saved.await.map(drop).map_err(|why| why.to_string()))
@@ -151,7 +158,10 @@ impl Screens {
 
     /// The user wrote a title in the list.
     pub(crate) fn rename(&self, key: &WorkspaceKey, title: String, cx: &Context<Self>) {
-        let (saved, key) = (self.daemon.rename_workspace(&key.id, title), key.clone());
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
+        let (saved, key) = (daemon.rename_workspace(&key.id, title), key.clone());
         cx.spawn(async move |screens, cx| {
             let saved = saved.await;
             let _ = screens.update(cx, |screens, cx| {

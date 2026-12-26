@@ -6,9 +6,7 @@ use paseo_hosts::{Color as Chosen, Machine};
 use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
-use paseo_ui::theme::{Scheme, Theme, icon, radius};
-
-use crate::host::Reach;
+use paseo_ui::theme::{Scheme, Theme, icon};
 
 pub const fn icon_of(machine: Machine) -> Icon {
     match machine {
@@ -92,14 +90,6 @@ pub(crate) const fn machine_name(machine: Machine) -> &'static str {
     }
 }
 
-pub(crate) const fn reach_color(reach: Reach, theme: &Theme) -> Color {
-    match reach {
-        Reach::Online => theme.colors.signals.status_success,
-        Reach::Connecting => theme.colors.signals.status_warning,
-        Reach::Offline => theme.colors.signals.status_danger,
-    }
-}
-
 /// What the sidebar shows of a host beside a workspace.
 pub(crate) fn badge(
     (machine, color): (Machine, Chosen),
@@ -126,12 +116,4 @@ pub(crate) fn badge(
                 .text_color(color)
                 .child(label)
         }))
-}
-
-pub(crate) fn dot(reach: Reach, theme: &Theme) -> Div {
-    div()
-        .flex_none()
-        .size_2()
-        .rounded(radius::FULL)
-        .bg(reach_color(reach, theme))
 }

@@ -69,13 +69,16 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(daemon) = self.hosts.daemon(agent.host()).cloned() else {
+            return;
+        };
         if !self.rewinding.insert(agent.clone()) {
             return;
         }
         self.refresh_box(agent, window, cx);
         // With the files alone, the message stays in the chat.
         let back = (mode != AgentRewindMode::Files).then(|| prompt.clone());
-        let daemon = self.daemon.clone();
+
         let (agent, message) = (agent.clone(), message.to_owned());
         cx.spawn_in(window, async move |screens, cx| {
             // The daemon may not have them any more once it went back.

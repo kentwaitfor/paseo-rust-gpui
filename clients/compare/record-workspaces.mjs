@@ -134,7 +134,7 @@ function story(seed) {
   });
 
   const told = hosts.filter(({ hasTold }) => hasTold);
-  const sessions = told.map((host) => {
+  const allSessions = told.map((host) => {
     let activity;
     for (const agents of host.agents) {
       const own = new Map(agents.map((agent) => [agent.id, app.normalizeAgentSnapshot(agent, host.id)]));
@@ -146,7 +146,7 @@ function story(seed) {
       workspaces: new Map(host.workspaces.map((one) => [one.id, app.normalizeWorkspaceDescriptor(one)])),
     };
   });
-  const structured = (workspaceSort) => app.buildWorkspaceStructure({
+  const structured = (workspaceSort, sessions = allSessions) => app.buildWorkspaceStructure({
     sessions: sessions.map((one) => ({ ...one, workspaces: one.workspaces.values() })), workspaceSort,
   });
 
@@ -157,7 +157,13 @@ function story(seed) {
     projects: shuffled([...keysOfProjects, "gone"], pick([0, 0.6])), pinned: shuffled([...keys, "host-0:gone"], pick([0, 0.6])),
     workspaces: Object.fromEntries(some(keysOfProjects, 0.6).map((key) => [key, shuffled(keys, 0.5)])),
   };
-  let facts;
+  const facts = new Map();
+  // With numbers of its own, so that the rest of the story stays as it is.
+  const randomOfHosts = randomFrom(seed + 0x5eed);
+  const hostFilters = () => {
+    const chance = [0, 0, 0.5][Math.floor(randomOfHosts() * 3)];
+    return [...hosts.map(({ id }) => id), "gone"].filter(() => randomOfHosts() < chance);
+  };
   const looks = Array.from({ length: 5 }, () => {
     const groupMode = pick(["project", "project", "status", "none"]);
     const workspaceSort = pick(["manual", "created", "lastPrompt", "status", "statusChange"]);
@@ -171,16 +177,22 @@ function story(seed) {
     const projectFilter = some([...keysOfProjects, "gone"], pick([0, 0, 0.3, 0.6]));
     const labelFilter = [...new Set(some(LABELS, pick([0, 0, 0.2, 0.5])).map(app.workspaceLabelKey))];
 
+    const hostFilter = hostFilters();
+
     // What the app's own hooks do between the parts that are used here.
-    const hasTimes = told.every((host) => host.hasTimes);
+    const matched = hosts.filter(({ id }) => hostFilter.includes(id));
+    const seenHosts = matched.length > 0 ? matched : hosts;
+    const seen = seenHosts.filter(({ hasTold }) => hasTold);
+    const sessions = allSessions.filter(({ serverId }) => seen.some(({ id }) => id === serverId));
+    const hasTimes = seen.every((host) => host.hasTimes);
     const projectSort = app.resolveProjectSort(workspaceSort);
     const sort = groupMode === "project" && (projectSort === "manual" || hasTimes) ? projectSort : undefined;
     const place = () => app.createSidebarWorkspacePlacementSelector()({
       ...(({ projects, unownedWorkspaceKeys }) => ({ projects, unownedWorkspaceKeys }))(app.composeWorkspaceStructure({
-        structure: structured(sort), projectOrder: order.projects,
+        structure: structured(sort, sessions), projectOrder: order.projects,
         workspaceOrderByProject: sort === "manual" ? order.workspaces : undefined,
       })),
-      serverIds: told.map(({ id }) => id),
+      serverIds: seen.map(({ id }) => id),
     });
     const before = structuredClone(order);
     const updates = app.computeSidebarOrderUpdates({
@@ -224,8 +236,8 @@ function story(seed) {
       capabilities: new Map(hosts.map((host) => (
         [host.id, { workspaceMultiplicity: host.addsWorkspaces, projectlessWorkspaces: host.addsLoose }]
       ))),
-      hasActiveFilter: activeProjects.length > 0 || activeLabels.length > 0, sidebarFilterEmpty: hadSome && projects.length === 0 && unownedWorkspaces.length === 0,
-      isInitialLoad: !hadSome && told.length < hosts.length,
+      hasActiveFilter: hostFilter.length > 0 || activeProjects.length > 0 || activeLabels.length > 0, sidebarFilterEmpty: hadSome && projects.length === 0 && unownedWorkspaces.length === 0,
+      isInitialLoad: !hadSome && seen.length < seenHosts.length,
     });
 
     const target = (own) => own && `${own.serverId}:${own.workspaceId}`;
@@ -266,13 +278,13 @@ function story(seed) {
     };
     const shown = sections.map(describe);
     const sortChoice = app.resolveSidebarSort(groupMode, workspaceSort);
-    facts ??= [...all.values()].map((own) => ({
+    for (const own of all.values()) facts.set(own.workspaceKey, {
       key: own.workspaceKey, name: own.name, state: own.statusBucket, since: own.statusEnteredAt?.getTime() ?? null, branch: own.currentBranch,
       waits: own.waitingOn, heartbeats: own.heartbeatCount, service: service(own.scripts),
       change: own.prHint && { number: own.prHint.number, state: own.prHint.state, checks: checks(own.prHint) },
-    }));
+    });
     return {
-      groupMode, workspaceSort, showBackground, folded, whole, selected, projectFilter, labelFilter, display, order: before,
+      groupMode, workspaceSort, showBackground, folded, whole, selected, hostFilter, projectFilter, labelFilter, display, order: before,
       shown: {
         sections: shown, details, projects: order.projects, workspaces: order.workspaces,
         choices: {
@@ -283,7 +295,7 @@ function story(seed) {
       reached: { all: shortcuts.shortcutTargets.map(target), next: beside(1), previous: beside(-1) },
     };
   });
-  return { seed, hosts, facts, looks };
+  return { seed, hosts, facts: [...facts.values()], looks };
 }
 
 const stories = Array.from({ length: Number(values.lists) }, (_, index) => story(Number(values.seed) * 100_000 + index));

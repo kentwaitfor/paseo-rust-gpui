@@ -55,7 +55,8 @@ use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{
-    AgentId, Folder as FolderId, HostId, Layouts, Subject, TerminalId, WorkspaceKey,
+    AgentId, Folder as FolderId, FolderKey, HostId, Layouts, OnHost, Subject, TerminalId,
+    WorkspaceKey,
 };
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
@@ -269,18 +270,26 @@ const ALL: Abilities = Abilities {
 const WHILE: Duration = Duration::from_millis(100);
 
 /// Who wants to hear what, by the workspace or the terminal.
-type Heard<T> = Rc<RefCell<BTreeMap<String, Hear<T>>>>;
+/// Who listens, each with a mark of its own.
+type Heard<T> = Rc<RefCell<BTreeMap<String, (Rc<()>, Hear<T>)>>>;
 
-/// Listens until the task is dropped.
+/// Listens until the task is dropped, or until another listens to the same.
 fn listen<T: 'static>(all: &Heard<T>, id: String, hear: Hear<T>, cx: &mut gpui::App) -> Task<()> {
-    struct Listening<T>(Heard<T>, String);
+    struct Listening<T>(Heard<T>, String, Rc<()>);
     impl<T> Drop for Listening<T> {
         fn drop(&mut self) {
-            self.0.borrow_mut().remove(&self.1);
+            let mut all = self.0.borrow_mut();
+            if all
+                .get(&self.1)
+                .is_some_and(|own| Rc::ptr_eq(&own.0, &self.2))
+            {
+                all.remove(&self.1);
+            }
         }
     }
-    all.borrow_mut().insert(id.clone(), hear);
-    let listening = Listening(all.clone(), id);
+    let mark = Rc::new(());
+    all.borrow_mut().insert(id.clone(), (mark.clone(), hear));
+    let listening = Listening(all.clone(), id, mark);
     cx.spawn(async move |_| {
         let _listening = listening;
         std::future::pending().await
@@ -873,6 +882,8 @@ struct App {
     driver: Driver,
     screens: Entity<Screens>,
     asked: Rc<Asked>,
+    /// The daemon that tells the next.
+    host: HostId,
 }
 
 impl App {
@@ -914,17 +925,30 @@ impl App {
             let mut shell = Shell::new(window, cx);
             shell.set_window_buttons(WindowButtons::Outside, cx);
             let clock = |_: &gpui::App| Timestamp::UNIX_EPOCH.to_zoned(TimeZone::UTC);
-            let screens = Screens::open(&mut shell, daemon.clone(), daemon, clock, window, cx);
+            let screens = Screens::open(&mut shell, daemon, clock, window, cx);
             out.replace(Some(screens));
             shell.start(cx);
             shell
         }));
         let screens = handle.take().expect("it was opened");
-        Self {
+        let mut app = Self {
             driver,
             screens,
             asked,
-        }
+            host: host(),
+        };
+        app.add_host(&host());
+        app
+    }
+
+    /// All of them answer in the same way.
+    fn add_host(&mut self, host: &HostId) {
+        let (screens, daemon) = (self.screens.clone(), self.asked.clone());
+        self.driver.update(|_, cx| {
+            screens.update(cx, |screens, cx| {
+                screens.add_host(host.clone(), daemon, cx);
+            });
+        });
     }
 
     fn tell(&mut self, agents: Vec<Agent>) {
@@ -976,8 +1000,9 @@ impl App {
 
     fn follow(&mut self, told: Told) {
         let screens = self.screens.clone();
+        let host = self.host.clone();
         self.driver.update(|window, cx| {
-            screens.update(cx, |screens, cx| screens.follow(told, window, cx));
+            screens.update(cx, |screens, cx| screens.follow(&host, told, window, cx));
         });
     }
 
@@ -992,10 +1017,13 @@ impl App {
             status,
             open: Some(Arc::new(open)),
         };
+        let host = self.host.clone();
         let chats: chats::Shown = [(agent.to_owned(), chat)].into_iter().collect();
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
-            screens.update(cx, |screens, cx| screens.follow_chats(chats, window, cx));
+            screens.update(cx, |screens, cx| {
+                screens.follow_chats(&host, chats, window, cx)
+            });
         });
     }
 
@@ -1048,9 +1076,10 @@ impl App {
             ..synced::Shown::default()
         };
         let screens = self.screens.clone();
+        let agent = OnHost::new(self.host.clone(), AgentId::new(agent));
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| {
-                screens.follow_queue(agent, queue, window, cx)
+                screens.follow_queue(&agent, queue, window, cx)
             });
         });
     }
@@ -1079,13 +1108,24 @@ impl App {
     }
 }
 
+fn host() -> HostId {
+    HostId("host".into())
+}
+
+fn folder(path: &str) -> FolderKey {
+    OnHost::new(host(), FolderId::new(path))
+}
+
 fn tell<T>(all: &Heard<T>, id: &str, what: T, cx: &mut gpui::App) {
     // Who hears it may stop or begin to listen.
-    let mut hear = all.borrow_mut().remove(id).expect("somebody listens");
-    all.borrow_mut().insert(id.into(), Box::new(|_, _| {}));
+    let (mark, mut hear) = all.borrow_mut().remove(id).expect("somebody listens");
+    let nobody: Hear<T> = Box::new(|_, _| {});
+    all.borrow_mut().insert(id.into(), (mark.clone(), nobody));
     hear(what, cx);
-    if let Some(own) = all.borrow_mut().get_mut(id) {
-        *own = hear;
+    if let Some(own) = all.borrow_mut().get_mut(id)
+        && Rc::ptr_eq(&own.0, &mark)
+    {
+        own.1 = hear;
     }
 }
 
@@ -2111,7 +2151,9 @@ fn another_mode_is_chosen_for_the_agent_whose_chat_is_to_see() {
     let screens = app.screens.clone();
     app.driver.update(|window, cx| {
         let nothing = Vec::new().into();
-        screens.update(cx, |own, cx| own.follow_providers("/", nothing, window, cx));
+        screens.update(cx, |own, cx| {
+            own.follow_providers(folder("/"), nothing, window, cx)
+        });
     });
     assert_eq!(model(&mut app), "Select model (Select model)");
 
@@ -2140,7 +2182,9 @@ impl App {
         let screens = app.screens.clone();
         app.driver.update(|window, cx| {
             let all = vec![model("mock", "small"), model("other", "large")].into();
-            screens.update(cx, |own, cx| own.follow_providers("/", all, window, cx));
+            screens.update(cx, |own, cx| {
+                own.follow_providers(folder("/"), all, window, cx)
+            });
         });
         app.driver.click(&composer::MODEL);
         app.driver.click(&composer::provider("other"));

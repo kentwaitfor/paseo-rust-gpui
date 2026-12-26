@@ -80,7 +80,7 @@ impl Connected {
                 if let Some(screens) = own.screens.get() {
                     // There may be no window any more.
                     let _ = screens.update_in(cx, |screens, window, cx| {
-                        screens.follow_labels(labels.all(), told.is_err(), window, cx);
+                        screens.follow_labels(&own.host, labels.all(), told.is_err(), window, cx);
                     });
                 }
             }

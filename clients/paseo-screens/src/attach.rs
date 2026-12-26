@@ -10,6 +10,7 @@ use paseo_client::upload::File;
 use paseo_composer_view::{MessageBox, Wanted};
 use paseo_ui::drop_zone::DropZone;
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::HostId;
 
 use crate::screens::Screens;
 
@@ -50,6 +51,7 @@ fn read_files(paths: &[PathBuf]) -> io::Result<Vec<File>> {
 impl Screens {
     /// Lets the user choose files, which then go with the message in this box.
     pub(crate) fn choose_attachments(
+        host: Option<HostId>,
         own: Entity<MessageBox>,
         wanted: Wanted,
         window: &Window,
@@ -67,7 +69,9 @@ impl Screens {
             let Ok(chosen) = chosen.await else { return };
             let _ = screens.update_in(cx, |screens, window, cx| match (chosen, wanted) {
                 (Ok(None), _) => {}
-                (Ok(Some(paths)), Wanted::Files) => screens.attach_files(own, paths, window, cx),
+                (Ok(Some(paths)), Wanted::Files) => {
+                    screens.attach_files(host.as_ref(), own, paths, window, cx);
+                }
                 (Ok(Some(paths)), _) => {
                     Self::attach_pictures(own, paths, FAILED_TO_SELECT, window, cx);
                 }
@@ -105,18 +109,23 @@ impl Screens {
         .detach();
     }
 
+    /// The files go to this daemon, which keeps them for the agent.
     pub(crate) fn attach_files(
         &self,
+        host: Option<&HostId>,
         own: Entity<MessageBox>,
         paths: Vec<PathBuf>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(daemon) = host.and_then(|host| self.hosts.daemon(host)).cloned() else {
+            return;
+        };
         let names = paths.iter().map(|path| name_of(path)).collect();
         let upload = own.update(cx, |own, cx| own.uploads(names, cx));
         let executor = cx.background_executor();
         let read = executor.spawn(async move { read_files(&paths) });
-        let daemon = self.daemon.clone();
+
         cx.spawn_in(window, async move |_, cx| {
             let kept = match read.await {
                 Ok(files) => {
@@ -144,6 +153,7 @@ impl Screens {
     pub(crate) fn with_drops(
         &self,
         name: &str,
+        host: Option<HostId>,
         own: Option<Entity<MessageBox>>,
         chat: impl IntoElement,
         cx: &Context<Self>,
@@ -153,13 +163,16 @@ impl Screens {
         let zone = DropZone::new(format!("drop-{name}"), chat, move |paths, window, cx| {
             let Some(own) = own.clone() else { return };
             // The app is closing if they are gone.
-            let _ = screens.update(cx, |screens, cx| screens.take_drop(own, paths, window, cx));
+            let _ = screens.update(cx, |screens, cx| {
+                screens.take_drop(host.as_ref(), own, paths, window, cx);
+            });
         });
         zone.refusing(is_refusing)
     }
 
     fn take_drop(
         &self,
+        host: Option<&HostId>,
         own: Entity<MessageBox>,
         paths: Vec<PathBuf>,
         window: &mut Window,
@@ -179,7 +192,7 @@ impl Screens {
             return;
         }
         own.update(cx, |own, cx| own.focus(window, cx));
-        self.attach_files(own, files, window, cx);
+        self.attach_files(host, own, files, window, cx);
     }
 
     /// As in Paseo, nothing is said about those that can't be read.

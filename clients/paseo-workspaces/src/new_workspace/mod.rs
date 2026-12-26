@@ -5,6 +5,7 @@
 
 mod base;
 mod folder;
+mod host;
 mod moved;
 mod projects;
 mod setup;
@@ -20,8 +21,9 @@ pub use base::{
     Action, Base, BaseId, Bases, Branch, Checkout, Kind, branch_name, number_of, usual_base,
 };
 pub use folder::folder_name;
+pub use host::{HostChoice, Reach, Standing};
 pub use moved::moved;
-pub use projects::{Candidate, Candidates, Choice, Choosing, Offer, Wish};
+pub use projects::{Candidate, Candidates, Choice, Choosing, Offer, Usual, Wish};
 pub use setup::{Around, Existing, Held, Isolation, Place, Setup, existing, holder, without_home};
 pub use target::Target;
 

@@ -2,7 +2,7 @@
 
 use gpui::{Context, Window};
 use paseo_client::background_work::{Shown, Wish};
-use paseo_workspaces::{AgentId, AgentKey, State};
+use paseo_workspaces::{AgentId, AgentKey, HostId, State};
 use paseo_workspaces_view::Background;
 
 use crate::screens::Screens;
@@ -18,18 +18,22 @@ impl Screens {
     /// Takes over what the agents that are to see run in the background.
     pub fn follow_background_work(
         &mut self,
+        host: &HostId,
         shown: Shown,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.subagents.background = shown;
+        if let Some(own) = self.hosts.at_mut(host) {
+            own.background = shown;
+        }
         self.show_tracks(window, cx);
     }
 
     /// `None` if there is nothing.
     pub(crate) fn background(&self, agent: &AgentKey) -> Option<Background> {
         let said = self.agent(agent);
-        let work = self.subagents.background.get(agent.id().as_str());
+        let own = self.hosts.at(agent.host())?;
+        let work = own.background.get(agent.id().as_str());
         let summary = said.and_then(|agent| agent.said.background_work.as_ref());
         let count = work.count(summary);
         (count > 0).then(|| Background {

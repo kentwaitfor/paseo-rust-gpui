@@ -27,7 +27,8 @@ use paseo_ui::shortcuts::{Answers, ShortcutStore, platform, run};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::importing::Goal;
 use paseo_workspaces::{
-    Action as OfWorkspace, Closing, ExplorerView, FileSpot, HostId, Subject, WorkspaceKey,
+    Action as OfWorkspace, Closing, ExplorerView, FileSpot, Folder, FolderKey, HostId, Subject,
+    WorkspaceKey,
 };
 
 use crate::archiving::DIVERGED;
@@ -78,7 +79,7 @@ pub(crate) struct Finding {
 
 /// Whether the folder of the open workspace is without Git.
 struct Plainness {
-    folder: String,
+    folder: FolderKey,
     is_plain: bool,
     _follow: Task<()>,
 }
@@ -199,16 +200,17 @@ impl Screens {
 
     /// Asks what is to be asked, and shows what is found by now.
     fn show_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let asks = self.finding.finder.take_asks().into_iter().map(|ask| {
-            let answer = self.daemon.find(ask);
-            cx.spawn_in(window, async move |screens, cx| {
+        let asks = self.finding.finder.take_asks().into_iter();
+        let asks = asks.filter_map(|ask| {
+            let answer = self.hosts.daemon(ask.host())?.find(ask);
+            Some(cx.spawn_in(window, async move |screens, cx| {
                 let answer = answer.await;
                 // It may be gone by then, and here too.
                 let _ = screens.update_in(cx, |screens, window, cx| {
                     screens.finding.finder.answer(answer);
                     screens.show_found(window, cx);
                 });
-            })
+            }))
         });
         let mut wait: Vec<_> = asks.collect();
         wait.extend(
@@ -242,25 +244,30 @@ impl Screens {
 
     fn hosts(&self) -> Hosts {
         let host = self.host().map(|id| Host {
-            name: self.told.name.clone().unwrap_or_else(|| id.0.clone()),
-            id,
-            link: match self.told.is_connected {
+            name: self.told().name.clone().unwrap_or_else(|| id.0.clone()),
+            link: match self.told().is_connected {
                 true => Link::Connected,
                 false => Link::Away,
             },
-            can: self.told.archive,
-            directory: self.told.directory.clone(),
-            activities: self.activities.clone(),
+            can: self.told().archive,
+            directory: self.told().directory.clone(),
+            activities: self
+                .hosts
+                .at(&id)
+                .map(|own| own.activities.clone())
+                .unwrap_or_default(),
             latest_workspaces: self.finding.latest_workspaces.clone(),
             latest_agents: self.finding.latest_agents.clone(),
+            id,
         });
         Hosts(host.into_iter().collect())
     }
 
     /// Hears what the host archived last, and what the open workspace did.
     fn follow_archive(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let host = self.host().filter(|_| self.told.archive.tells_latest());
-        let Some(host) = host else { return };
+        let host = self.host().filter(|_| self.told().archive.tells_latest());
+        let own = host.and_then(|host| Some((self.hosts.daemon(&host)?.clone(), host)));
+        let Some((daemon, host)) = own else { return };
         let finding = &mut self.finding;
         if finding.follows_host.as_ref().map(|(of, _)| of) != Some(&host) {
             finding.latest_workspaces = None;
@@ -269,7 +276,7 @@ impl Screens {
             let hear = Self::hear_archive(window, cx, |finding, latest| {
                 finding.latest_workspaces = Some(latest);
             });
-            let task = self.daemon.follow_archive(hear, cx);
+            let task = daemon.follow_archive(hear, cx);
             self.finding.follows_host = Some((host, task));
         }
         let open = self.open_one(cx).cloned();
@@ -277,7 +284,8 @@ impl Screens {
         if follows.map(|(of, _)| of) == open.as_ref() {
             return;
         }
-        self.finding.follows_workspace = open.map(|key| {
+        self.finding.follows_workspace = open.and_then(|key| {
+            let daemon = self.hosts.daemon(&key.host)?;
             let place = Place {
                 host: key.host.clone(),
                 workspace: key.id.clone(),
@@ -286,29 +294,32 @@ impl Screens {
             let hear = Self::hear_archive(window, cx, move |finding, latest| {
                 finding.latest_agents.insert(id.clone(), latest);
             });
-            (key, self.daemon.follow_archived_agents(place, hear, cx))
+            let task = daemon.follow_archived_agents(place, hear, cx);
+            Some((key, task))
         });
     }
 
     /// Without Git, nothing else offers to archive the workspace.
     fn follow_plainness(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let own = self.open_one(cx).and_then(|key| self.known_workspace(key));
-        let folder = own.and_then(|own| own.folder);
+        let open = self.open_one(cx);
+        let own = open.and_then(|key| self.known_workspace(key));
+        let folder = own.and_then(|own| Some(own.key.beside(Folder::new(own.folder?))));
         let known = self.finding.plainness.as_ref().map(|own| &own.folder);
         if known == folder.as_ref() {
             return;
         }
-        self.finding.plainness = folder.map(|folder| {
+        self.finding.plainness = folder.and_then(|folder| {
+            let (daemon, path) = self.hosts.daemon_of(&folder)?;
             let hear = Self::hear_archive(window, cx, |finding, is_plain| {
                 if let Some(own) = &mut finding.plainness {
                     own.is_plain = is_plain;
                 }
             });
-            Plainness {
-                _follow: self.daemon.follow_plainness(&folder, hear, cx),
+            Some(Plainness {
+                _follow: daemon.follow_plainness(path.as_str(), hear, cx),
                 folder,
                 is_plain: false,
-            }
+            })
         });
     }
 
@@ -576,12 +587,19 @@ impl Screens {
         if self.finding.restoring.contains(&own) {
             return;
         }
+        let host = match archived {
+            Archived::Workspace(hit) => &hit.workspace.key.host,
+            Archived::Agent(agent) => &agent.workspace.host,
+        };
+        let Some(daemon) = self.hosts.daemon(host) else {
+            return;
+        };
         let restored = match archived {
             Archived::Workspace(hit) => {
-                let restored = self.daemon.restore_workspace(&hit.workspace.key.id);
+                let restored = daemon.restore_workspace(&hit.workspace.key.id);
                 Box::pin(async move { restored.await.map(|()| History::Same) })
             }
-            Archived::Agent(agent) => self.daemon.archive(ArchiveWish {
+            Archived::Agent(agent) => daemon.archive(ArchiveWish {
                 at_once: true,
                 shows: false,
                 ..ArchiveWish::new(&agent.id, Wanted::Active)

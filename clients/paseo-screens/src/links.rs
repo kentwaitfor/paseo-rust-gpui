@@ -84,7 +84,10 @@ impl Screens {
         if let Some(found) = self.links.found.get(&key) {
             return Task::ready(Some(found.clone()));
         }
-        let answer = self.daemon.find_file(folder, &search.ending);
+        let Some(daemon) = self.daemon_here() else {
+            return Task::ready(None);
+        };
+        let answer = daemon.find_file(folder, &search.ending);
         cx.spawn(async move |screens, cx| {
             let path = answer.await.ok().flatten()?;
             let _ = screens.update(cx, |screens, _| {
@@ -165,8 +168,11 @@ impl Screens {
             Text::File | Text::Terminal => None,
         };
         let moved = moved.zip(folder.map(String::from));
-        let daemon = self.daemon.clone();
+        let daemon = self.daemon_here().cloned();
         cx.spawn(async move |_, _| {
+            let Some(daemon) = daemon else {
+                return Some(Goal::File(file));
+            };
             if let Some(asked) = asked
                 && daemon
                     .list_folder(&asked.workspace, &asked.path)

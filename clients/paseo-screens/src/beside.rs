@@ -63,8 +63,8 @@ impl Screens {
         let around = Around {
             clock: &self.clock,
             folder: self.folder(),
-            can: self.told.can,
-            is_connected: self.told.is_connected,
+            can: self.told().can,
+            is_connected: self.told().is_connected,
             archiving: self.archiving(),
             tabs: self
                 .shown_tabs()
@@ -175,7 +175,11 @@ impl Screens {
             (Wanted::Request, _) => {
                 self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::PullRequest, cx), cx);
             }
-            (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
+            (Wanted::Download(file), _) => {
+                if let Some(daemon) = self.hosts.daemon(&key.host) {
+                    download(file.clone(), &**daemon, cx);
+                }
+            }
             // As in Paseo, on a phone the explorer still covers it.
             (Wanted::Commit(sha), _) => {
                 if let Some(tabs) = self.open_tabs() {

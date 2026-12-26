@@ -3,6 +3,10 @@
 // needs a clone of https://github.com/getpaseo/paseo at the tag v0.22.4.
 //
 //   node record-new-workspaces.mjs <clone> [--stories 80] [--seed 1] > ../paseo-workspaces/tests/original-new-workspaces.jsonl
+//
+// With --several-hosts it writes down only which project is chosen while the user goes from one daemon to another:
+//
+//   node record-new-workspaces.mjs <clone> --several-hosts > ../paseo-workspaces/tests/original-new-workspace-projects.jsonl
 
 import { createRequire, registerHooks } from "node:module";
 import { existsSync } from "node:fs";
@@ -14,7 +18,7 @@ import { randomFrom } from "./played.mjs";
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { stories: { type: "string", default: "80" }, seed: { type: "string", default: "1" } },
+  options: { stories: { type: "string", default: "80" }, seed: { type: "string", default: "1" }, "several-hosts": { type: "boolean", default: false } },
 });
 const app = path.join(path.resolve(positionals[0]), "packages/app/src");
 const parityURL = new URL("../../parity/package.json", import.meta.url).href;
@@ -88,7 +92,7 @@ registerHooks({
 });
 const load = (file) => import(pathToFileURL(path.join(app, file)).href);
 const { buildWorkspaceStructure } = await load("projects/workspace-structure.ts");
-const { hostProjectFromRoute, hostProjectFromWorkspace, getWorktreeSupportForHostProject, getHostProjectId } = await load("projects/host-projects.ts");
+const { hostProjectFromRoute, hostProjectFromWorkspace, resolveHostProjectCandidate, getWorktreeSupportForHostProject, getHostProjectId } = await load("projects/host-projects.ts");
 const { useNewWorkspaceProjectPicker } = await load("screens/new-workspace/project-picker.ts");
 const { createNewWorkspaceSetup, BranchInWorktreeError } = await load("screens/new-workspace/setup-model.ts");
 const { useExistingWorktrees } = await load("screens/new-workspace/existing-worktrees.ts");
@@ -305,6 +309,82 @@ function step(story) {
     () => ({ found: change(pick([4, 5])) }),
   ];
   return pick(steps)() || { isolation: "worktree" };
+}
+
+/** The choice of the project alone, with several daemons. */
+class Travel {
+  constructor(start) {
+    Object.assign(this, start);
+    react.slots = [];
+    this.settle();
+  }
+
+  settle() {
+    const { projects } = buildWorkspaceStructure({ sessions: this.hosts.map(({ id, projects }) => ({ serverId: id, projects, workspaces: [] })) });
+    const from = this.route && hostProjectFromRoute({ serverId: this.route.host, ...this.route });
+    const last = this.last && this.hosts.find(({ id }) => id === this.last.host).projects.find((own) => own.projectId === this.last.id);
+    const input = {
+      selectedServerId: this.host,
+      projects,
+      routeProject: from && (resolveHostProjectCandidate({ candidate: from, projects, serverId: this.route.host }) ?? from),
+      routeProjectContextViewKey: from?.viewKey ?? null,
+      lastActiveProject: last ? hostProjectFromWorkspace({ serverId: this.last.host, workspace: workspace(last) }) : null,
+      allowAllProjects: this.hosts.find(({ id }) => id === this.host).addsWorkspaces,
+      noProject: { supported: true, requested: false, projectsLoaded: true, label: "No project" },
+    };
+    this.picker = react.run(() => useNewWorkspaceProjectPicker(input));
+  }
+
+  sees() {
+    const { selectedProjectOptionId, selectedProject, selectedSourceDirectory, projectPickerOptions } = this.picker;
+    const id = selectedProject && getHostProjectId(selectedProject, this.host);
+    return { choice: selectedProjectOptionId, id, folder: selectedSourceDirectory, projects: projectPickerOptions.map(({ id, label }) => [id, label]) };
+  }
+
+  act(step) {
+    if (step.hosts) this.hosts = step.hosts;
+    if (step.host) this.host = step.host;
+    if (step.project) this.picker.handleSelectProjectOption(step.project);
+    this.settle();
+    return this.sees();
+  }
+}
+
+function travel() {
+  const ids = ["one", "two", "three"];
+  // Each daemon has its own projects behind the same ids.
+  const kindsOf = Object.fromEntries(ids.map((id) => [id, Object.fromEntries(["p1", "p2", "p3"].map((own) => [own, pick(["git", "git", "directory"])]))]));
+  const adds = Object.fromEntries(ids.map((id) => [id, chance(0.85)]));
+  const host = (id) => {
+    kinds = kindsOf[id];
+    const projects = some(["p1", "p2", "p3"], 0.7).map((own) => ({ ...project(own), projectRootPath: `/${id}/${own}` }));
+    return { id, addsWorkspaces: adds[id], projects };
+  };
+  const start = {
+    hosts: ids.map(host),
+    host: pick(ids),
+    last: chance(0.6) ? { host: pick(ids), id: pick(["p1", "p2", "p3"]) } : null,
+    route: chance(0.4) ? { host: pick(ids), projectId: pick(["p1", "p2", "p9"]), sourceDirectory: "/new", displayName: "New" } : null,
+  };
+  const story = new Travel(start);
+  const steps = [{ sees: story.sees() }];
+  for (let count = 0; count < 8; count++) {
+    const options = story.picker.projectPickerOptions;
+    const at = pick(ids);
+    const step = pick([
+      () => ({ host: at }),
+      () => ({ host: at }),
+      () => ({ project: pick(options).id }),
+      () => ({ hosts: story.hosts.map((own) => (own.id === at ? host(at) : own)) }),
+    ])();
+    steps.push({ ...step, sees: story.act(step) });
+  }
+  return { start, steps };
+}
+
+if (values["several-hosts"]) {
+  for (let at = 0; at < Number(values.stories); at++) console.log(JSON.stringify(travel()));
+  process.exit();
 }
 
 for (let at = 0; at < Number(values.stories); at++) {

@@ -26,6 +26,7 @@ mod file;
 mod files;
 mod finding;
 mod fork;
+mod hosts;
 mod importing;
 mod kept_tabs;
 mod key_bar;

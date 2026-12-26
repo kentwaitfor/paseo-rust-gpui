@@ -39,7 +39,7 @@ impl Screens {
         let scripts = self.selected.as_ref().map(|key| {
             let said = self.workspace().and_then(|said| said.scripts.as_deref());
             let terminals = self.lists.get(key).unwrap_or(&none);
-            let machine = self.told.url_host.as_deref();
+            let machine = self.told().url_host.as_deref();
             Scripts {
                 all: Script::all(said.unwrap_or_default(), terminals, machine),
                 is_starting: self.runs.starting.contains_key(key),
@@ -83,11 +83,10 @@ impl Screens {
 
     /// Starts those again that have stopped for it by now, also in workspaces that are not to see.
     pub(crate) fn restart_scripts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self.told.host.as_deref();
         let waiting = self.runs.restarts.workspaces();
-        let here = waiting.filter(|key| Some(&*key.host.0) == host);
+        let here = waiting.filter(|key| self.hosts.knows(&key.host));
         for key in here.cloned().collect::<Vec<_>>() {
-            let said = self.told.directory.workspaces.get(&key.id);
+            let said = self.hosts.workspace(&key);
             let scripts = said.and_then(|said| said.scripts.as_deref());
             let due = self.runs.restarts.due(&key, scripts.unwrap_or_default());
             for name in due {
@@ -103,8 +102,11 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
         one_more(&mut self.runs.starting, key);
-        let started = self.daemon.start_script(&key.id, name);
+        let started = daemon.start_script(&key.id, name);
         let key = key.clone();
         cx.spawn_in(window, async move |screens, cx| {
             let started = started.await;
@@ -132,7 +134,7 @@ impl Screens {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let said = self.told.directory.workspaces.get(&key.id);
+        let said = self.hosts.workspace(key);
         let mut scripts = said
             .into_iter()
             .flat_map(|said| said.scripts.iter().flatten());
@@ -143,8 +145,11 @@ impl Screens {
             toast::show(Toast::error(format!("Failed to stop {name}")), cx);
             return;
         };
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
         one_more(&mut self.runs.stopping, key);
-        let stopped = self.daemon.stop_script(name, &TerminalId::new(terminal));
+        let stopped = daemon.stop_script(name, &TerminalId::new(terminal));
         let (key, name) = (key.clone(), name.to_owned());
         cx.spawn_in(window, async move |screens, cx| {
             let stopped = stopped.await;

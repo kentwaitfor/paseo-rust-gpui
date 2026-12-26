@@ -18,11 +18,11 @@ use paseo_ui::font::lines;
 use paseo_ui::names::Named;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::subagents::{Parent, name_of};
-use paseo_workspaces::{Folder, ParentKey, State, SubagentOnHost, Subject, TabKey};
+use paseo_workspaces::{Folder, HostId, ParentKey, State, SubagentOnHost, Subject, TabKey};
 use paseo_workspaces_view::{Callout, callout, subtitle};
 
 use crate::names;
-use crate::screens::{Screens, ids};
+use crate::screens::Screens;
 
 impl Screens {
     pub(crate) fn open_subagents(&self) -> impl Iterator<Item = SubagentOnHost> {
@@ -46,8 +46,8 @@ impl Screens {
     }
 
     /// An older daemon has no history of them. As long as it is away, nobody knows.
-    fn lacks_subagents(&self) -> bool {
-        self.told.host.is_some() && !self.told.shows_subagents
+    fn lacks_subagents(&self, host: &HostId) -> bool {
+        self.hosts.knows(host) && !self.hosts.told(host).shows_subagents
     }
 
     /// The chats that are to see get what is new, and those without a tab go.
@@ -55,12 +55,14 @@ impl Screens {
         let open: Vec<_> = self.open_subagents().collect();
         self.subagents.chats.retain(|key, _| open.contains(key));
         let mut seen = self.seen_subagents();
-        seen.retain(|_| !self.lacks_subagents());
-        let viewed = seen.iter().filter(|key| self.told.is_of(key.host()));
+        seen.retain(|key| !self.lacks_subagents(key.host()));
+        let viewed = seen.iter().filter(|key| self.hosts.knows(key.host()));
         let viewed: BTreeSet<_> = viewed.cloned().collect();
         if self.subagents.viewed != viewed {
-            self.daemon.view_subagents(&ids(&viewed));
-            self.subagents.viewed = viewed;
+            let before = std::mem::replace(&mut self.subagents.viewed, viewed.clone());
+            self.hosts.tell_changed(&before, &viewed, |daemon, own| {
+                daemon.view_subagents(own);
+            });
         }
         for key in seen {
             self.show_subagent(key, window, cx);
@@ -78,7 +80,7 @@ impl Screens {
             return;
         }
         let clock = self.clock.clone();
-        let album = self.album.clone();
+        let album = self.album(Some(key.host()));
         let view = cx.new(|cx| {
             let mut view = ChatView::new(feed, album, move |cx| clock(cx), cx);
             view.set_bar(has_children, cx);
@@ -89,7 +91,11 @@ impl Screens {
             &view,
             window,
             move |screens, view, event, window, cx| match event {
-                ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(own.id()),
+                ChatEvent::LoadOlder => {
+                    if let Some((daemon, id)) = screens.hosts.daemon_of(&own) {
+                        daemon.load_older_of_subagent(id);
+                    }
+                }
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 ChatEvent::OpenFile(_) | ChatEvent::OpenFound(_) | ChatEvent::LookUp(_) => {
                     screens.hear_links(view, event, cx);
@@ -115,8 +121,8 @@ impl Screens {
     }
 
     fn said_of(&self, key: &SubagentOnHost) -> Option<&Said> {
-        let SubagentKey { agent, id } = self.told.own(key)?;
-        let subagent = self.subagents.shown.get(agent, id);
+        let SubagentKey { agent, id } = key.id();
+        let subagent = self.hosts.at(key.host())?.subagents.get(agent, id);
         subagent.map(|subagent| &subagent.said)
     }
 
@@ -125,8 +131,8 @@ impl Screens {
         let folder = said.and_then(|said| said.cwd.clone().flatten());
         let folder = folder.map(|folder| key.beside(Folder::new(folder)));
         let starter = || self.folder_of(&key.agent());
-        let open = self.told.own(key);
-        let open = open.and_then(|own| self.subagents.shown.chat(own)).cloned();
+        let open = self.hosts.at(key.host());
+        let open = open.and_then(|own| own.subagents.chat(key.id())).cloned();
         Feed {
             open: open.unwrap_or_else(nothing_yet),
             activity: Activity {
@@ -135,7 +141,7 @@ impl Screens {
             },
             waits_for_permission: false,
             approvals: Vec::new(),
-            known: self.known(folder.or_else(starter), Vec::new()),
+            known: self.known(key.host(), folder.or_else(starter), Vec::new()),
             has_outline: false,
             forks: Forks::Nowhere,
             rewinds: Rc::default(),
@@ -149,7 +155,7 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
-        if self.lacks_subagents() {
+        if self.lacks_subagents(key.host()) {
             return unsupported(window, cx);
         }
         let told = self.said_of(key).and_then(|said| said.subtitle.as_ref());

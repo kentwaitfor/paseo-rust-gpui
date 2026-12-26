@@ -62,7 +62,9 @@ use paseo_terminal::session::Abilities;
 use paseo_ui::download::Progress;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
-use paseo_workspaces::{AgentId, Folder as FolderId, TerminalId, adding, importing};
+use paseo_workspaces::{
+    AgentId, Folder as FolderId, HostId, OnHost, TerminalId, adding, importing,
+};
 
 use crate::background_work;
 use crate::download;
@@ -133,6 +135,7 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 
 /// The daemon as the screens see it.
 pub(crate) struct Connected {
+    pub(crate) host: HostId,
     pub(crate) client: Client,
     viewer: Viewer,
     pub(crate) cx: AsyncWindowContext,
@@ -159,7 +162,8 @@ impl Connected {
     /// Shows the prompts that wait for this agent.
     fn follow_queue(self: &Rc<Self>, agent: &AgentId) -> Waiting {
         let queue = self.client.queue(agent.as_str());
-        let (own, id, mut changes) = (Rc::downgrade(self), agent.clone(), queue.clone());
+        let (own, mut changes) = (Rc::downgrade(self), queue.clone());
+        let key = OnHost::new(self.host.clone(), agent.clone());
         let follow = self.cx.spawn(async move |cx| {
             let mut next = Some(changes.shown());
             while let Some(shown) = next {
@@ -167,7 +171,7 @@ impl Connected {
                 if let Some(screens) = own.screens.get() {
                     // There may be no window any more.
                     let _ = screens.update_in(cx, |screens, window, cx| {
-                        screens.follow_queue(id.as_str(), shown, window, cx);
+                        screens.follow_queue(&key, shown, window, cx);
                     });
                 }
                 drop(own);
@@ -181,11 +185,11 @@ impl Connected {
     }
 
     fn follow_providers(self: &Rc<Self>, folder: &FolderId) -> Task<()> {
-        let own = folder.clone();
+        let own = OnHost::new(self.host.clone(), folder.clone());
         self.follow_catalog(
             Some(folder.as_str()),
             move |screens, catalog, window, cx| {
-                screens.follow_providers(own.as_str(), catalog, window, cx);
+                screens.follow_providers(own.clone(), catalog, window, cx);
             },
         )
     }
@@ -903,6 +907,7 @@ fn told(
 /// tasks are kept.
 fn show_screens(
     shell: &Entity<Shell>,
+    host: HostId,
     client: &Client,
     is_near: bool,
     machine: paseo_screens::Machine,
@@ -911,6 +916,7 @@ fn show_screens(
 ) -> [Task<()>; 9] {
     let labels = client.workspace_labels();
     let connected = Rc::new(Connected {
+        host: host.clone(),
         client: client.clone(),
         viewer: client.viewer(),
         cx: window.to_async(cx),
@@ -923,7 +929,10 @@ fn show_screens(
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
-        Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
+        Screens::open(shell, Rc::new(Internet), now, window, cx)
+    });
+    screens.update(cx, |screens, cx| {
+        screens.add_host(host.clone(), daemon, cx);
     });
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     screens.update(cx, |screens, cx| {
@@ -934,24 +943,26 @@ fn show_screens(
 
     let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
     let (mut directory, config) = (client.directory(), client.daemon_config());
+    let id = host.clone();
     let directories = window.spawn(cx, async move |cx| {
         while directory.changed().await.is_some() {
             let told = told(&own, is_near, here.clone(), &directory, &config);
             // There may be no window any more.
-            let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+            let _ = view.update_in(cx, |view, window, cx| view.follow(&id, told, window, cx));
         }
     });
 
     let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
     let (directory, mut config) = (client.directory(), client.daemon_config());
+    let id = host.clone();
     let configs = window.spawn(cx, async move |cx| {
         while config.changed().await.is_some() {
             let told = told(&own, is_near, here.clone(), &directory, &config);
-            let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+            let _ = view.update_in(cx, |view, window, cx| view.follow(&id, told, window, cx));
         }
     });
 
-    let (own, view) = (client.clone(), screens.clone());
+    let (own, view, id) = (client.clone(), screens.clone(), host.clone());
     let (directory, config) = (client.directory(), client.daemon_config());
     let mut news = client.follow();
     let states = window.spawn(cx, async move |cx| {
@@ -960,7 +971,7 @@ fn show_screens(
         loop {
             if has_changed {
                 let told = told(&own, is_near, machine.clone(), &directory, &config);
-                let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+                let _ = view.update_in(cx, |view, window, cx| view.follow(&id, told, window, cx));
             }
             let Some(news) = news.recv().await else {
                 break;
@@ -969,14 +980,14 @@ fn show_screens(
         }
     });
 
-    let kept = profiles::follow(client, &screens, window, cx);
-    let providers = profiles::follow_providers(client, &screens, window, cx);
-    let background_work = background_work::follow(client, &screens, window, cx);
-    let (mut subagents, view) = (client.subagents(), screens.clone());
+    let kept = profiles::follow(&connected, &screens, window, cx);
+    let providers = profiles::follow_providers(&connected, &screens, window, cx);
+    let background_work = background_work::follow(&connected, &screens, window, cx);
+    let (mut subagents, view, id) = (client.subagents(), screens.clone(), host.clone());
     let subagents = window.spawn(cx, async move |cx| {
         while let Some(shown) = subagents.changed().await {
             let _ = view.update_in(cx, |view, window, cx| {
-                view.follow_subagents(shown, window, cx);
+                view.follow_subagents(&id, shown, window, cx);
             });
         }
     });
@@ -984,7 +995,9 @@ fn show_screens(
     let mut chats = client.chats();
     let chats = window.spawn(cx, async move |cx| {
         while let Some(shown) = chats.changed().await {
-            let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
+            let _ = screens.update_in(cx, |view, window, cx| {
+                view.follow_chats(&host, shown, window, cx);
+            });
         }
     });
     let labels = connected.follow_labels(labels);
@@ -1475,8 +1488,12 @@ impl Daemons {
             self.hosts.at(&link.connection),
             &link.connection,
         );
+        let Some(server) = link.client.status().server else {
+            return;
+        };
+        let host = HostId(server.server_id.clone());
         let is_near = is_near(&link.connection);
-        let screens = show_screens(&shell, &link.client, is_near, machine, window, cx);
+        let screens = show_screens(&shell, host, &link.client, is_near, machine, window, cx);
         self.shown = Some((id, screens));
         if !self.waits_for_setup(id, cx) {
             shell.update(cx, |shell, cx| shell.start(cx));

@@ -146,6 +146,7 @@ fn a_window_that_closes_keeps_what_was_just_written() {
         mut driver,
         screens,
         asked,
+        ..
     } = app;
     drop((screens, asked));
     driver.update(|window, _| window.remove_window());

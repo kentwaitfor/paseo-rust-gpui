@@ -12,12 +12,12 @@ use paseo_profiles_view::{
 };
 use paseo_protocol::AgentProfile;
 use paseo_ui::question::ask;
-use paseo_workspaces::Folder;
+use paseo_workspaces::{Folder, HostId};
 
 use crate::daemon::{Answer, Daemon};
 use crate::screens::Screens;
 
-/// The profiles of the daemon that the screens show.
+/// The profiles of a daemon.
 struct Store(Rc<dyn Daemon>);
 
 fn told<T: 'static>(answer: Answer<T>, cx: &App) -> Task<Result<T, String>> {
@@ -43,6 +43,8 @@ impl ProfileStore for Store {
 }
 
 pub(crate) struct Editor {
+    /// The daemon that keeps the profile.
+    pub(crate) host: HostId,
     profile: AgentProfile,
     pub(crate) form: Entity<ProfileForm>,
     sheet: Entity<ProfileSheet>,
@@ -53,12 +55,16 @@ impl Screens {
     /// Opens the form. As in Paseo, closing it loses what was written without a question.
     pub(crate) fn edit_profile(
         &mut self,
+        host: &HostId,
         profile: AgentProfile,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let store = Rc::new(Store(self.daemon.clone()));
-        let providers = self.profiles.providers.clone();
+        let Some(own) = self.hosts.at(host) else {
+            return;
+        };
+        let store = Rc::new(Store(own.daemon.clone()));
+        let providers = own.profiles.providers.clone();
         let form = cx.new(|cx| ProfileForm::new(Some(&profile), providers, store, window, cx));
         let sheet = cx.new(|cx| ProfileSheet::new(form.clone(), cx));
         let saved = cx.subscribe(&form, |screens, form, Saved, cx| {
@@ -70,7 +76,8 @@ impl Screens {
             shell.open_sheet(names::SHEET, shown, window, cx);
         });
         // Without the shell there is nothing to show it in.
-        self.profiles.editor = opened.is_ok().then_some(Editor {
+        self.profile_editor = opened.is_ok().then(|| Editor {
+            host: host.clone(),
             profile,
             form,
             sheet,
@@ -79,7 +86,7 @@ impl Screens {
     }
 
     fn close_profile(&mut self, form: &Entity<ProfileForm>, cx: &mut Context<Self>) {
-        let editor = &mut self.profiles.editor;
+        let editor = &mut self.profile_editor;
         if let Some(editor) = editor.take_if(|editor| editor.form == *form) {
             editor.sheet.update(cx, ProfileSheet::leave);
         }
@@ -92,7 +99,7 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let editor = self.profiles.editor.as_ref();
+        let editor = self.profile_editor.as_ref();
         let Some(editor) = editor.filter(|editor| editor.sheet == *sheet) else {
             return;
         };
@@ -100,26 +107,28 @@ impl Screens {
         match wish {
             SheetWish::Close | SheetWish::Left => self.close_profile(&form, cx),
             SheetWish::Remove => {
-                let profile = editor.profile.clone();
-                self.ask_to_remove(&profile, form, window, cx);
+                let (host, profile) = (editor.host.clone(), editor.profile.clone());
+                self.ask_to_remove(&host, &profile, form, window, cx);
             }
         }
     }
 
     fn ask_to_remove(
         &self,
+        host: &HostId,
         profile: &AgentProfile,
         form: Entity<ProfileForm>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         // Somebody may have renamed it since.
-        let mut kept = self.profiles.kept.iter().flatten();
-        let Some(profile) = kept.find(|kept| kept.id == profile.id) else {
+        let own = self.hosts.at(host);
+        let own = own.and_then(|own| Some((&own.daemon, own.profiles.get(&profile.id)?)));
+        let Some((daemon, profile)) = own else {
             return;
         };
         let answer = ask(remove_question(&profile.name), window, cx);
-        let (daemon, id) = (self.daemon.clone(), profile.id.clone());
+        let (daemon, id) = (daemon.clone(), profile.id.clone());
         cx.spawn(async move |screens, cx| {
             if !answer.await {
                 return;

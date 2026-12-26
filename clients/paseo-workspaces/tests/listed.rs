@@ -56,6 +56,7 @@ struct Look {
     folded: Folded,
     whole: Vec<String>,
     selected: Option<String>,
+    host_filter: Vec<String>,
     project_filter: Vec<String>,
     /// By the keys of the labels. The empty one is for workspaces without a label.
     label_filter: Vec<String>,
@@ -163,6 +164,7 @@ fn arrangement(look: &Look) -> Arrangement {
     };
     let projects = |order: &[String]| order.iter().cloned().map(ProjectKey).collect();
     own.filter = Filter {
+        hosts: look.host_filter.iter().cloned().map(HostId).collect(),
         projects: projects(&look.project_filter),
         labels: look.label_filter.iter().map(label).collect(),
     };

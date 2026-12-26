@@ -76,7 +76,7 @@ impl Screens {
 
     /// The open workspace is on this device.
     fn is_near(&self) -> bool {
-        self.told.workspaces.opens_folders && self.folder().is_some()
+        self.told().workspaces.opens_folders && self.folder().is_some()
     }
 
     /// What is known of the programs, also if somebody looks for them again now.
@@ -264,8 +264,9 @@ impl Screens {
 
     /// Of the open workspace.
     pub(crate) fn download_file(&self, path: &str, cx: &mut Context<Self>) {
-        if let Some(file) = ReadFile::named(path, self.folder()) {
-            download(file, &*self.daemon, cx);
+        let file = ReadFile::named(path, self.folder());
+        if let Some((file, daemon)) = file.zip(self.daemon_here()) {
+            download(file, &**daemon, cx);
         }
     }
 }

@@ -1,5 +1,6 @@
 //! Picking out several workspaces in the sidebar, to archive them together.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::{App, AsyncWindowContext, Context, Subscription, WeakEntity, Window};
@@ -7,7 +8,9 @@ use paseo_protocol::WorkspaceArchiveWarning;
 use paseo_ui::overlay;
 use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Bar, BarEvent, Toast, Use};
-use paseo_workspaces::{Selection, ToArchive, WorkspaceKey, question_before_archiving_some};
+use paseo_workspaces::{
+    HostId, Selection, ToArchive, WorkspaceKey, question_before_archiving_some,
+};
 
 use crate::names;
 use crate::screens::Screens;
@@ -149,7 +152,8 @@ impl Screens {
             self.stop_selecting(cx);
             return;
         }
-        if !self.told.is_connected {
+        let is_away = |own: &Planned| !self.hosts.told(&own.key.host).is_connected;
+        if picked.iter().any(is_away) {
             toast::show_in_sidebar(Toast::error("Host is not connected"), cx);
             return;
         }
@@ -238,24 +242,37 @@ async fn archive_all(
     screens.update(cx, |screens, cx| screens.tell_failures(number, &failed, cx))
 }
 
-/// The daemon has to look at all of them at once: a folder that two of them share is only deleted
-/// with the last one.
+/// Each daemon has to look at all of its own at once: a folder that two of them share is only
+/// deleted with the last one.
 async fn look_and_ask(
     mut picked: Vec<Planned>,
     screens: &WeakEntity<Screens>,
     cx: &mut AsyncWindowContext,
 ) -> gpui::Result<Next> {
-    let ids = picked.iter().map(|own| own.key.id.clone()).collect();
-    let inspected = screens.update(cx, |screens, _| screens.daemon.inspect_archive(ids))?;
-    let mut lost = match inspected.await {
-        Ok(lost) => lost,
-        Err(why) => {
-            cx.update(|_, cx| toast::show_in_sidebar(Toast::error(why.to_string()), cx))?;
-            return Ok(Next::Stay);
+    let mut ids = BTreeMap::<HostId, Vec<String>>::new();
+    for own in &picked {
+        let key = own.key.clone();
+        ids.entry(key.host).or_default().push(key.id);
+    }
+    let inspected: Vec<_> = screens.update(cx, |screens, _| {
+        let asked = ids.into_iter().filter_map(|(host, ids)| {
+            let answer = screens.hosts.daemon(&host)?.inspect_archive(ids);
+            Some((host, answer))
+        });
+        asked.collect()
+    })?;
+    // All of them run already, so it is enough to wait for one after the other.
+    for (host, answer) in inspected {
+        let mut lost = match answer.await {
+            Ok(lost) => lost,
+            Err(why) => {
+                cx.update(|_, cx| toast::show_in_sidebar(Toast::error(why.to_string()), cx))?;
+                return Ok(Next::Stay);
+            }
+        };
+        for own in picked.iter_mut().filter(|own| own.key.host == host) {
+            own.warnings = lost.remove(&own.key.id).unwrap_or_default();
         }
-    };
-    for own in &mut picked {
-        own.warnings = lost.remove(&own.key.id).unwrap_or_default();
     }
     Ok(match ask(&picked, cx).await? {
         true => Next::Archive(picked),

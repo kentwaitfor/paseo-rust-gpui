@@ -70,6 +70,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/tests/original-worktree-setups.jsonl` | What that panel of Paseo's app showed in 40 random stories, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-places.json` | Where Paseo's app draws made-up workspaces in 17 looks of its list, measured in its web app |
 | `clients/paseo-workspaces/tests/original-new-workspaces.jsonl` | What Paseo's app let the user choose for new workspaces in 80 random stories, and what it asked the daemon for, recorded from its source |
+| `clients/paseo-workspaces/tests/original-new-workspace-projects.jsonl` | Which project Paseo's app took for a new workspace on up to three daemons in 80 random stories, recorded from its source |
+| `clients/paseo-workspaces/tests/original-new-workspace-hosts.jsonl` | Which daemon Paseo's app took for a new workspace in 80 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-panes.jsonl` | How Paseo's app divided a workspace into panes in 60 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-paned-tabs.jsonl` | How Paseo's app moved tabs between panes and kept them in 120 random stories, recorded from its source |

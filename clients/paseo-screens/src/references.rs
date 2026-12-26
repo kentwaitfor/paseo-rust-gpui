@@ -37,13 +37,15 @@ impl Screens {
         let folder = folder.map(trimmed);
         let known = folder.as_ref();
         let known = known.and_then(|folder| self.boxes.repositories.get(folder));
-        let host = folder.as_ref().map(|folder| folder.host().0.clone());
+        let host = folder.as_ref().map(|folder| folder.host().clone());
+        let host = host.or_else(|| self.host());
+        let own = host.as_ref().and_then(|host| self.hosts.at(host));
         Repository {
-            host: host.or_else(|| self.told.host.clone()).unwrap_or_default(),
+            is_connected: own.is_some_and(|own| own.told.is_connected),
+            host: host.map(|host| host.0).unwrap_or_default(),
             folder: path_of(folder.as_ref()).into(),
             remote: known.and_then(|known| known.remote.clone()),
             forge: known.and_then(|known| known.forge.clone()),
-            is_connected: self.told.is_connected,
         }
     }
 
@@ -80,13 +82,16 @@ impl Screens {
         let mut known = std::mem::take(&mut self.boxes.repositories);
         known.retain(|folder, _| wanted.contains_key(folder));
         for (folder, wants_forge) in wanted {
-            let id = folder.id().as_str();
+            let Some((daemon, id)) = self.hosts.daemon_of(&folder) else {
+                continue;
+            };
+            let id = id.as_str();
             let own = known.entry(folder.clone()).or_insert_with(|| {
                 let hear = self.hear_repository(&folder, |known, remote| known.remote = remote, cx);
                 Followed {
                     remote: None,
                     forge: None,
-                    _remote: self.daemon.follow_remote(id, hear, cx),
+                    _remote: daemon.follow_remote(id, hear, cx),
                     follows_forge: None,
                 }
             });
@@ -94,7 +99,7 @@ impl Screens {
                 own.follows_forge = None;
             } else if own.follows_forge.is_none() {
                 let hear = self.hear_repository(&folder, |known, forge| known.forge = forge, cx);
-                own.follows_forge = Some(self.daemon.follow_forge(id, hear, cx));
+                own.follows_forge = Some(daemon.follow_forge(id, hear, cx));
             }
         }
         self.boxes.repositories = known;

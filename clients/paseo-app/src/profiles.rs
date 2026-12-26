@@ -8,7 +8,7 @@ use paseo_network::Client;
 use paseo_profiles_view::{ProfileStore, ProfilesPage};
 use paseo_screens::{Answer, Screens};
 
-use crate::daemon::{available, why};
+use crate::daemon::{Connected, available, why};
 use crate::project_config::Remote;
 use crate::say;
 
@@ -85,12 +85,13 @@ pub(crate) fn show(client: &Client, page: &Entity<ProfilesPage>, cx: &mut App) -
 
 /// Tells the screens which profiles there are, as long as the task is kept.
 pub(crate) fn follow(
-    client: &Client,
+    own: &Connected,
     screens: &WeakEntity<Screens>,
     window: &Window,
     cx: &App,
 ) -> Task<()> {
-    let (mut settings, screens) = (client.daemon_config(), screens.clone());
+    let (mut settings, screens) = (own.client.daemon_config(), screens.clone());
+    let host = own.host.clone();
     window.spawn(cx, async move |cx| {
         // They may be known already.
         let mut next = Some(settings.shown());
@@ -99,7 +100,7 @@ pub(crate) fn follow(
             let kept = kept.map(|config| config.agent_profiles.clone().unwrap_or_default());
             // There may be no window any more.
             let _ = screens.update_in(cx, |screens, window, cx| {
-                screens.follow_profiles(kept, window, cx);
+                screens.follow_profiles(&host, kept, window, cx);
             });
             next = settings.changed().await;
         }
@@ -108,19 +109,20 @@ pub(crate) fn follow(
 
 /// Tells the screens which providers the daemon has for no folder, as long as the task is kept.
 pub(crate) fn follow_providers(
-    client: &Client,
+    own: &Connected,
     screens: &WeakEntity<Screens>,
     window: &Window,
     cx: &App,
 ) -> Task<()> {
-    let (mut providers, screens) = (client.providers(None), screens.clone());
+    let (mut providers, screens) = (own.client.providers(None), screens.clone());
+    let host = own.host.clone();
     window.spawn(cx, async move |cx| {
         while let Some(told) = providers.changed().await {
             match told {
                 Ok(catalog) => {
                     // There may be no window any more.
                     let _ = screens.update_in(cx, |screens, window, cx| {
-                        screens.follow_host_providers(catalog, window, cx);
+                        screens.follow_host_providers(&host, catalog, window, cx);
                     });
                 }
                 Err(why) => say(&format!("The daemon did not tell its providers: {why}")),

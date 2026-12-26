@@ -171,9 +171,7 @@ impl Archives {
 
 impl Screens {
     pub(crate) fn listed(&self, key: &WorkspaceKey) -> Option<&CreationSnapshotWorkspace> {
-        let is_here = self.told.host.as_deref() == Some(&*key.host.0);
-        let own = self.told.directory.workspaces.get(&key.id);
-        own.filter(|_| is_here)
+        self.hosts.workspace(key)
     }
 
     /// Whether it can be archived as one without Git, unless that goes on already.
@@ -186,7 +184,8 @@ impl Screens {
             let git = said.git_runtime.as_ref().and_then(Option::as_ref);
             git.is_some_and(|git| git.is_dirty.is_some() && git.ahead_of_origin.is_some())
         };
-        is_known && self.told.workspaces.archives && !self.archives.attempts.contains_key(key)
+        let can = self.hosts.told(&key.host).workspaces;
+        is_known && can.archives && !self.archives.attempts.contains_key(key)
     }
 
     /// Whether the open workspace can be archived now.
@@ -202,7 +201,7 @@ impl Screens {
                 is_shown: is_slow || is_archiving(said),
             };
         }
-        match self.told.workspaces.archives {
+        match self.hosts.told(&key.host).workspaces.archives {
             true => Archiving::Possible,
             false => Archiving::Impossible,
         }
@@ -233,10 +232,14 @@ impl Screens {
         let Some(name) = said.map(|said| said.name.clone()) else {
             return;
         };
-        if !self.told.workspaces.archives || self.archives.attempts.contains_key(key) {
+        let told = self.hosts.told(&key.host);
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
+        if !told.workspaces.archives || self.archives.attempts.contains_key(key) {
             return;
         }
-        if !self.told.is_connected {
+        if !told.is_connected {
             toast::show_in_sidebar(Toast::error("Host is not connected"), cx);
             return;
         }
@@ -250,10 +253,7 @@ impl Screens {
         });
         let attempts = &mut self.archives.attempts;
         attempts.insert(key.clone(), Attempt::Checking(slow));
-        let (inspected, key) = (
-            self.daemon.inspect_archive(vec![key.id.clone()]),
-            key.clone(),
-        );
+        let (inspected, key) = (daemon.inspect_archive(vec![key.id.clone()]), key.clone());
         cx.spawn_in(window, async move |screens, cx| {
             let inspected = inspected.await;
             let _ = screens.update_in(cx, |screens, window, cx| {
@@ -352,8 +352,11 @@ impl Screens {
             let Some(before) = self.listed(&own.key).cloned().map(Box::new) else {
                 continue;
             };
+            let Some(daemon) = self.hosts.daemon(&own.key.host) else {
+                continue;
+            };
             let force = !own.warnings.is_empty();
-            let done = self.daemon.archive_workspace(&own.key.id, force);
+            let done = daemon.archive_workspace(&own.key.id, force);
             self.archives.count += 1;
             let number = self.archives.count;
             archived.push(Taken {
@@ -626,13 +629,17 @@ impl Screens {
         let undone: Vec<_> = archived
             .into_iter()
             .map(|Taken { key, before, .. }| {
-                let undone = self.daemon.undo_archive(&key.id, before);
+                let daemon = self.hosts.daemon(&key.host);
+                let undone = daemon.map(|daemon| daemon.undo_archive(&key.id, before));
                 self.archives.coming_back.insert(key.clone());
                 cx.spawn(async move |screens, cx| {
-                    let undone = undone.await;
+                    let undone = match undone {
+                        Some(undone) => undone.await.is_ok(),
+                        None => false,
+                    };
                     let _ =
                         screens.update(cx, |screens, _| screens.archives.coming_back.remove(&key));
-                    undone.is_ok()
+                    undone
                 })
             })
             .collect();
