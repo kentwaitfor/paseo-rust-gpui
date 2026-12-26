@@ -39,3 +39,16 @@ Only the maintainer decides to release.
    tags, and a published version is never changed. A mistake gets a new version.
 5. Make a GitHub release from the tag, with the same text as the changelog. Mark it as a pre-release while the version
    has a suffix.
+
+## Trying a package
+
+`node scripts/package.mjs` makes the packages of the desktop app for the machine that it runs on, in `target/package`: a
+disk image on a Mac with one of Apple's chips, and a `.deb` and a `.tar.gz` on Linux. On Linux it needs `dpkg-dev`. They
+are not signed, so they are for trying only. `node scripts/try-package.mjs <folder>` starts the daemon of one with a
+made-up home folder.
+
+A program needs at least the C library that it was built with. So the Linux packages that people get have to be made on
+Ubuntu 22.04, as Paseo's are, and the script warns on a newer system. GitHub has free runners for that, also with arm64.
+
+A crate that brings no license text stops the script. Take the text from the crate's own repository, at the commit that
+its package names, and add it to `licenses`.
