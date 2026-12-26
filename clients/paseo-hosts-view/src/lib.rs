@@ -9,6 +9,7 @@ mod fields;
 pub mod names;
 mod pair_link;
 mod refusal;
+mod refused_host;
 mod remote_ssh;
 mod trust;
 mod ways;
@@ -20,6 +21,7 @@ use paseo_ui::sheet::Filling;
 
 pub use add_host::AddHost;
 pub use pair_link::PairLink;
+pub use refused_host::{RefusedHost, Reply};
 pub use remote_ssh::AddRemoteSsh;
 pub use trust::{Trust, Trusted};
 pub use ways::{Way, Ways};

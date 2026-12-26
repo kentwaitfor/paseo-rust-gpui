@@ -6,6 +6,7 @@ mod finding_tests;
 mod folder;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod local;
+mod refused;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod relay_tests;
 pub(crate) mod report;
@@ -48,8 +49,8 @@ use paseo_client::upload::File;
 use paseo_composer::profiles::roster::Change;
 use paseo_hosts::way_finder::{Probe, WayFinder};
 use paseo_hosts::{
-    Connection, Direct, Endpoint, Offer, Password, Reached, Refusal, Registry, Relayed, ServerId,
-    Target, best_reason, describe_failure,
+    Connection, Direct, Endpoint, Offer, Password, Reached, Refusal, Refusals, Registry, Relayed,
+    ServerId, Target, best_reason, describe_failure,
 };
 use paseo_hosts_view::{AddHost, Connecting, Trust, Trusted, names::TRUST};
 use paseo_network::{
@@ -74,7 +75,7 @@ use paseo_settings_view::{
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::download::Progress;
-use paseo_ui::shell::{Asked, ProjectSettingsWanted, Shell};
+use paseo_ui::shell::{Asked, ProjectSettingsWanted, RefusalWanted, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::{
     AgentId, ByHost, Folder as FolderId, HostId, OnHost, TerminalId, adding, importing,
@@ -181,6 +182,8 @@ pub(crate) struct Connected {
     was_reached: Cell<bool>,
     /// How it is reached now.
     connection: RefCell<Connection>,
+    /// The user wants to try again, and the daemon has not refused the app since.
+    tried_again: Cell<bool>,
     pub(crate) client: Client,
     directory: FollowedDirectory,
     config: FollowedConfig,
@@ -310,6 +313,7 @@ impl std::ops::Deref for Shared {
 
 impl Daemon for Shared {
     fn reach_again(&self) {
+        self.tried_again.set(true);
         self.client.came_to_front();
     }
 
@@ -1145,6 +1149,7 @@ fn follow_host(
         kind: RefCell::default(),
         was_reached: Cell::default(),
         connection: RefCell::new(link.connection.clone()),
+        tried_again: Cell::default(),
         client: client.clone(),
         directory: client.directory(),
         config: client.daemon_config(),
@@ -1291,6 +1296,10 @@ pub(crate) struct Daemons {
     started: Instant,
     next: LinkId,
     shown: Option<Shown>,
+    /// The hosts that refuse the app.
+    refusals: Refusals<Rejection>,
+    /// The sheet about one of them.
+    refused: Option<refused::Sheet>,
     /// The host whose settings the user asked for, in place of that of the open workspace.
     settings_of: Option<HostId>,
     /// Whose projects and own settings the settings show, and what follows them.
@@ -1331,6 +1340,24 @@ pub(crate) fn connect(
                 daemons.show_project(&shell, wanted, window, cx);
             });
         })
+        .detach();
+    let refused = daemons.clone();
+    window
+        .subscribe(shell, cx, move |_, wanted: &RefusalWanted, window, cx| {
+            refused.update(cx, |daemons, cx| daemons.want_refusal(wanted, window, cx));
+        })
+        .detach();
+    let looking = daemons.clone();
+    // The settings came or went, or show another host.
+    let look = move |window: &mut Window, cx: &mut App| {
+        looking.update(cx, |daemons, cx| daemons.show_refusal(window, cx));
+    };
+    let looked = look.clone();
+    window
+        .observe(shell, cx, move |_, window, cx| look(window, cx))
+        .detach();
+    window
+        .observe(&settings, cx, move |_, window, cx| looked(window, cx))
         .detach();
     let own = daemons.clone();
     // The shell keeps them.
@@ -1419,6 +1446,8 @@ impl Daemons {
             started: cx.background_executor().now(),
             next: LinkId(0),
             shown: None,
+            refusals: Refusals::default(),
+            refused: None,
             settings_of: None,
             pages: None,
             wanted: None,
@@ -1560,6 +1589,7 @@ impl Daemons {
             "Daemon {}: {state:?}",
             version.unwrap_or_default()
         ));
+        self.hear_refusal(id, state, cx);
         match state {
             State::Connected => {
                 if let Some(link) = self.links.get_mut(&id) {
@@ -1580,6 +1610,7 @@ impl Daemons {
         }
         self.tell_finder(id, window, cx);
         self.tell_settings(cx);
+        self.show_refusal(window, cx);
     }
 
     /// The hosts that the app keeps, in its order.
@@ -1694,7 +1725,7 @@ impl Daemons {
 
     fn open_screens(shell: &Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Shown {
         let screens = open_screens(shell, window, cx);
-        let look = cx.observe(&screens, |daemons, screens, cx| {
+        let look = cx.observe_in(&screens, window, |daemons, screens, window, cx| {
             let host = screens.read(cx).open_host();
             if let Some(shown) = &mut daemons.shown
                 && shown.host != host
@@ -1702,6 +1733,7 @@ impl Daemons {
                 shown.host = host;
                 daemons.tell_settings(cx);
             }
+            daemons.show_refusal(window, cx);
         });
         Shown {
             screens,
@@ -1885,6 +1917,9 @@ impl Daemons {
     fn change(&mut self, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(change, HostChange::Add) {
             return self.ask_how(window, cx);
+        }
+        if let HostChange::Remove(host) = &change {
+            self.refusals.forget(host);
         }
         if let HostChange::Show(host) = change {
             self.wanted = Some(host);

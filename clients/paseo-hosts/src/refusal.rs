@@ -5,6 +5,10 @@ use crate::javascript::trim;
 const PASSWORD: &str = "Password required";
 const UPDATE: &str = "Update required";
 
+/// What there is to say when nothing is known.
+pub const CANNOT_CONNECT: &str =
+    "Unable to connect. Check the host/port and that the daemon is reachable.";
+
 /// Why a daemon does not take the app in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -138,7 +142,7 @@ fn meaning(details: &str) -> &'static str {
     } else if says(&["ehostunreach", "host is unreachable"]) {
         "Host is unreachable. Check your network and firewall."
     } else {
-        "Unable to connect. Check the host/port and that the daemon is reachable."
+        CANNOT_CONNECT
     }
 }
 

@@ -118,7 +118,12 @@ fn the_tab_of_an_agent_that_is_not_known_says_why_its_host_refuses_the_app() {
 
     app.follow(refused("incorrect_password"));
     assert!(app.is_there(&names::AGENT_REFUSED_WHY));
-    assert!(!app.is_there(&names::AGENT_REACH_AGAIN));
+    app.driver.click(&names::AGENT_REACH_AGAIN);
+    let asked = app.asked.take();
+    assert!(
+        !asked.contains(&"reach again".to_owned()),
+        "it would not help"
+    );
 
     app.tell(agents());
     assert!(!app.is_there(&names::AGENT_REFUSED));

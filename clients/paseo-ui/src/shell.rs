@@ -217,8 +217,24 @@ pub struct ProjectSettingsWanted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowWanted(pub String);
 
+/// What the user wants to do about a host whose daemon refuses the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AboutRefusal {
+    /// To see why, in the sheet where another password can be given.
+    Show,
+    Retry,
+}
+
+/// With the ID of the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusalWanted {
+    pub host: String,
+    pub wish: AboutRefusal,
+}
+
 impl EventEmitter<Active> for Shell {}
 impl EventEmitter<Asked> for Shell {}
+impl EventEmitter<RefusalWanted> for Shell {}
 impl EventEmitter<ProjectSettingsWanted> for Shell {}
 impl EventEmitter<WindowWanted> for Shell {}
 impl EventEmitter<SettingsWanted> for Shell {}
@@ -514,8 +530,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sheet = cx.new(|cx| Form::new(name, filling, window, cx));
         self.sheets.pop_if(|sheet| !sheet.stays_behind);
+        self.open_sheet_over(name, filling, window, cx);
+    }
+
+    /// The same, for one that the user did not ask for. What is open stays behind it.
+    pub fn open_sheet_over<F: Filling>(
+        &mut self,
+        name: Name,
+        filling: Entity<F>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sheet = cx.new(|cx| Form::new(name, filling, window, cx));
         self.sheets.push(OpenSheet {
             focus: sheet.read(cx).focus().clone(),
             _gone: cx.subscribe(&sheet, |shell, sheet, Gone, cx| {

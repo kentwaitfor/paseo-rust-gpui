@@ -181,6 +181,8 @@ impl Filling for PairLink {
                 cx.notify();
             }));
             let drawn = Drawn {
+                is_small: false,
+                is_wrong: false,
                 sizing,
                 is_disabled: false,
             };

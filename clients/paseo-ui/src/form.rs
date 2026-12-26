@@ -77,6 +77,27 @@ pub fn field(
     frame(name, field, state, sizing, window, cx).child(text)
 }
 
+/// Like [`field`], but lower under a mouse and with smaller text.
+pub fn small_field(
+    name: Name,
+    field: &Entity<TextField>,
+    state: State,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let full = self::field(name, field, state, sizing, window, cx);
+    let size = cx.theme().font_sizes.sm;
+    match sizing {
+        Sizing::Pointer => full
+            .min_h(px(28.))
+            .px_2()
+            .text_size(size)
+            .line_height((size * 1.4).round()),
+        Sizing::Touch => full,
+    }
+}
+
 /// Like [`field`], with a small picture before the text.
 pub fn field_with_icon(
     name: Name,

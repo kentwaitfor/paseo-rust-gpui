@@ -147,7 +147,7 @@ impl SettingsScreen {
             screen.open(Page::Host(HostPage::Daemon), cx);
         })
         .detach();
-        let hosts = cx.new(Hosts::new);
+        let hosts = cx.new(|cx| Hosts::new(shell, cx));
         cx.subscribe_in(&hosts, window, Self::hear).detach();
         let projects = cx.new(|_| ProjectPages::new(shell));
         cx.observe(&projects, |_, _, cx| cx.notify()).detach();
@@ -588,6 +588,15 @@ impl SettingsScreen {
             }
         })
         .detach();
+    }
+
+    /// The host whose page is open, among all or that of the daemon.
+    pub fn host_to_see<'a>(&self, cx: &'a App) -> Option<&'a ServerId> {
+        match self.page? {
+            Page::App(AppPage::Hosts) => self.hosts.read(cx).opened(),
+            Page::Host(HostPage::Daemon) => self.daemon.read(cx).about(),
+            _ => None,
+        }
     }
 
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
