@@ -122,6 +122,10 @@ impl Connecting for PairLink {
         cx.emit(Done);
     }
 
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.set_connecting(false, cx);
+    }
+
     fn fail(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.failure = Some(what.into());
         self.set_connecting(false, cx);
@@ -136,6 +140,9 @@ impl Connecting for PairLink {
 }
 
 impl Filling for PairLink {
+    /// It may first ask whether to trust a pairing link.
+    const STAYS_BEHIND: bool = true;
+
     fn title(&self) -> SharedString {
         "Paste pairing link".into()
     }

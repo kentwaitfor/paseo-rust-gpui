@@ -10,7 +10,6 @@ use axum::body::Bytes;
 use axum::extract::ws::Message;
 use flate2::Compression;
 use flate2::read::{DeflateDecoder, DeflateEncoder};
-use futures_util::{Sink, SinkExt};
 use paseo_protocol::WSHelloMessageCapabilities;
 
 use super::pieces::Pieces;
@@ -70,15 +69,12 @@ impl Wire {
         }
     }
 
-    /// Sends a message in the form that suits its size.
-    pub async fn send<S>(self, out: &mut S, message: Message) -> Result<(), axum::Error>
-    where
-        S: Sink<Message, Error = axum::Error> + Unpin,
-    {
+    /// Brings a message into the form that suits its size.
+    pub async fn pack(self, message: Message) -> Result<Parcel, axum::Error> {
         let (kind, bytes) = match &message {
             Message::Text(text) => (TEXT, Bytes::from(text.clone())),
             Message::Binary(bytes) => (BINARY, bytes.clone()),
-            _ => return out.send(message).await,
+            _ => return Ok(Parcel::whole(message)),
         };
         let frame = if self.over_relay { RELAY_FRAME } else { FRAME };
         if self.compressed && bytes.len() >= WORTHWHILE {
@@ -86,32 +82,34 @@ impl Wire {
             let small = small.map_err(axum::Error::new)?;
             if small.len() + HEADER < bytes.len() {
                 let largest = if self.chunks { frame } else { usize::MAX };
-                return chunks(out, &small, kind, COMPRESSED, largest).await;
+                return Ok(Parcel::chunks(small.into(), kind, COMPRESSED, largest));
             }
         }
         if self.chunks && bytes.len() > frame {
-            return chunks(out, &bytes, kind, 0, frame).await;
+            return Ok(Parcel::chunks(bytes, kind, 0, frame));
         }
-        out.send(message).await
+        Ok(Parcel::whole(message))
     }
 
-    /// Sends a text that can be long, without a copy of all of it if the client takes chunks.
-    pub async fn send_page<S>(self, out: &mut S, page: Pieces) -> Result<(), axum::Error>
-    where
-        S: Sink<Message, Error = axum::Error> + Unpin,
-    {
+    /// The same for a text that can be long, without a copy of all of it if the client takes chunks.
+    pub async fn pack_page(self, page: Pieces) -> Result<Parcel, axum::Error> {
         if !self.chunks || page.len() <= FRAME {
             let text = String::from_utf8(page.whole()).map_err(axum::Error::new)?;
-            return self.send(out, Message::Text(text.into())).await;
+            return self.pack(Message::Text(text.into())).await;
         }
         let page = if self.compressed {
             let work = move || compress_page(page);
             match tokio::task::spawn_blocking(work).await {
                 Ok(Ok(small)) => {
-                    for frame in small {
-                        out.send(Message::Binary(frame.into())).await?;
-                    }
-                    return Ok(());
+                    let left = small.iter().map(Vec::len).sum();
+                    let small = small
+                        .into_iter()
+                        .map(|frame| Ok(Message::Binary(frame.into())));
+                    return Ok(Parcel {
+                        is_chunked: small.len() > 1,
+                        left,
+                        frames: Box::new(small),
+                    });
                 }
                 Ok(Err(page)) => page,
                 Err(error) => return Err(axum::Error::new(error)),
@@ -119,11 +117,87 @@ impl Wire {
         } else {
             page
         };
-        for frame in frames(page.into_reader(), TEXT, 0) {
-            let frame = frame.map_err(axum::Error::new)?;
-            out.send(Message::Binary(frame.into())).await?;
+        let left = page.len();
+        let frames = frames(page.into_reader(), TEXT, 0);
+        Ok(Parcel {
+            is_chunked: true,
+            left,
+            frames: Box::new(frames.map(|frame| Ok(Message::Binary(frame?.into())))),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn in_chunks() -> Self {
+        Self {
+            chunks: true,
+            ..Self::default()
         }
-        Ok(())
+    }
+}
+
+/// A message in the form in which it goes out, as an iterator over its frames.
+pub struct Parcel {
+    frames: Box<dyn Iterator<Item = io::Result<Message>> + Send>,
+    /// How many bytes are left, about. The headers of the chunks may not count.
+    left: usize,
+    is_chunked: bool,
+}
+
+impl Parcel {
+    fn whole(message: Message) -> Self {
+        Self {
+            left: size(&message),
+            is_chunked: false,
+            frames: Box::new(std::iter::once(Ok(message))),
+        }
+    }
+
+    fn chunks(bytes: Bytes, kind: u8, flags: u8, largest: usize) -> Self {
+        let most = largest - HEADER;
+        let length = bytes.len();
+        let frames = (0..length).step_by(most).map(move |start| {
+            let end = length.min(start.saturating_add(most));
+            let first = if start == 0 { START } else { 0 };
+            let last = if end == length { END } else { 0 };
+            let mut frame = Vec::with_capacity(HEADER + end - start);
+            frame.extend([MARK, VERSION, kind, flags | first | last]);
+            frame.extend(&bytes[start..end]);
+            Ok(Message::Binary(frame.into()))
+        });
+        Self {
+            left: length,
+            is_chunked: length > most,
+            frames: Box::new(frames),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.left
+    }
+
+    /// Whether it goes out in several frames.
+    pub fn is_chunked(&self) -> bool {
+        self.is_chunked
+    }
+}
+
+impl Iterator for Parcel {
+    type Item = io::Result<Message>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let frame = self.frames.next()?;
+        if let Ok(frame) = &frame {
+            self.left = self.left.saturating_sub(size(frame));
+        }
+        Some(frame)
+    }
+}
+
+fn size(message: &Message) -> usize {
+    match message {
+        Message::Text(text) => text.len(),
+        Message::Binary(bytes) | Message::Ping(bytes) | Message::Pong(bytes) => bytes.len(),
+        Message::Close(_) => 0,
     }
 }
 
@@ -167,31 +241,6 @@ fn frames(mut bytes: impl Read, kind: u8, flags: u8) -> impl Iterator<Item = io:
         frame[HEADER - 1] |= std::mem::take(&mut place);
         Some(Ok(frame))
     })
-}
-
-async fn chunks<S>(
-    out: &mut S,
-    bytes: &[u8],
-    kind: u8,
-    flags: u8,
-    largest: usize,
-) -> Result<(), axum::Error>
-where
-    S: Sink<Message, Error = axum::Error> + Unpin,
-{
-    let mut pieces = bytes.chunks(largest - HEADER).peekable();
-    let mut place = START;
-    while let Some(piece) = pieces.next() {
-        if pieces.peek().is_none() {
-            place |= END;
-        }
-        let mut frame = Vec::with_capacity(HEADER + piece.len());
-        frame.extend([MARK, VERSION, kind, flags | place]);
-        frame.extend(piece);
-        out.send(Message::Binary(frame.into())).await?;
-        place = 0;
-    }
-    Ok(())
 }
 
 /// Puts the client's messages together again.
@@ -300,9 +349,6 @@ fn expand(bytes: &[u8], largest: usize) -> Result<Vec<u8>, Malformed> {
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-    use std::sync::Mutex;
-
     use super::*;
 
     const ALL: Wire = Wire {
@@ -317,15 +363,11 @@ mod tests {
     };
 
     async fn sent(wire: Wire, message: Message) -> Vec<Message> {
-        let frames = Mutex::new(vec![]);
-        {
-            let mut out = pin!(futures_util::sink::unfold((), async |(), frame| {
-                frames.lock().unwrap().push(frame);
-                Ok::<_, axum::Error>(())
-            }));
-            wire.send(&mut out, message).await.unwrap();
-        }
-        frames.into_inner().unwrap()
+        all_of(wire.pack(message).await.unwrap())
+    }
+
+    fn all_of(parcel: Parcel) -> Vec<Message> {
+        parcel.map(Result::unwrap).collect()
     }
 
     /// Different everywhere, so that it does not get smaller.
@@ -370,16 +412,9 @@ mod tests {
             for text in ["small", &"é".repeat(600_000), &noisy, &edge] {
                 let mut page = Pieces::default();
                 page.push(text);
-                let frames = Mutex::new(vec![]);
-                {
-                    let mut out = pin!(futures_util::sink::unfold((), async |(), frame| {
-                        frames.lock().unwrap().push(frame);
-                        Ok::<_, axum::Error>(())
-                    }));
-                    wire.send_page(&mut out, page).await.unwrap();
-                }
+                let frames = all_of(wire.pack_page(page).await.unwrap());
                 let expected = sent(wire, Message::Text(text.into())).await;
-                assert!(frames.into_inner().unwrap() == expected);
+                assert!(frames == expected);
             }
         }
     }

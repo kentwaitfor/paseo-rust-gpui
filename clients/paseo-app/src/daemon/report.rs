@@ -253,6 +253,7 @@ fn way_of(connection: &paseo_hosts::Connection) -> Way {
     match connection {
         paseo_hosts::Connection::Tcp(_) => Way::Direct,
         paseo_hosts::Connection::Socket(_) => Way::Socket,
+        paseo_hosts::Connection::Relay(_) => Way::Relay,
     }
 }
 

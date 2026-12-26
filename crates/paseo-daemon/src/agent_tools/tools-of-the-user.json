@@ -130,5 +130,63 @@
         "prompt"
       ]
     }
+  },
+  {
+    "name": "create_schedule",
+    "title": "Create schedule",
+    "description": "Create a recurring schedule that starts a new agent on a cron cadence.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cron": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timezone": {
+          "description": "IANA time zone for the cron cadence. For example: America/New_York.",
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string",
+          "description": "Provider, or provider/model (for example: codex or codex/gpt-5.4). Defaults to the caller's provider in an agent-scoped session."
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "isolation": {
+          "type": "string",
+          "enum": [
+            "local",
+            "worktree"
+          ]
+        },
+        "archiveOnFinish": {
+          "description": "Archive each run's workspace and agent when the run ends. Defaults to true; pass false to keep them active.",
+          "type": "boolean"
+        },
+        "maxRuns": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expiresIn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "prompt",
+        "cron",
+        "provider"
+      ]
+    }
   }
 ]

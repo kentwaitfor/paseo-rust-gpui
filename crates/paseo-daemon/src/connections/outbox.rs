@@ -14,6 +14,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
 use super::lists::List;
+use super::parcels::{Departures, Parcels};
 use super::pieces::Pieces;
 use super::provider_requests::{Form, Old};
 use super::server_info::session;
@@ -42,10 +43,6 @@ pub use agents::WantedAgents;
 pub use looks::Looks;
 pub use terminals::{NoSlot, TerminalFilter, WantedTerminals};
 
-/// Messages a slow client may be behind. After that it is cut off, and reads the conversation
-/// again when it comes back, so that it cannot fill the daemon's memory.
-const LIMIT: usize = 4096;
-
 /// What tells the user to look at something.
 const NOTICES: [Event; 2] = [
     Event::AgentAttentionRequired,
@@ -73,7 +70,7 @@ pub enum Outgoing {
     List(Box<List>, String),
 }
 
-/// A message that waits for its turn. It counts as waiting until this is dropped.
+/// A message that waits until the daemon gets to it. It counts as waiting until this is dropped.
 pub struct Waiting<T> {
     what: T,
     size: usize,
@@ -106,8 +103,10 @@ impl<T> Drop for Waiting<T> {
 
 #[derive(Clone)]
 pub struct Outbox {
-    /// How many bytes wait.
+    /// How many bytes wait here.
     waiting: Arc<AtomicUsize>,
+    /// How many are on their way.
+    leaving: Arc<AtomicUsize>,
     /// Told once if the client is too far behind.
     behind: Arc<Notify>,
     /// The name of this connection.
@@ -115,7 +114,7 @@ pub struct Outbox {
     pub session: Arc<Session>,
     /// How it wants lists of providers.
     pub form: Form,
-    queue: mpsc::Sender<Outgoing>,
+    queue: mpsc::UnboundedSender<Outgoing>,
     wanted: Arc<Mutex<Wanted>>,
     icons: Arc<Mutex<HashMap<String, icons::Told>>>,
     /// Told when the client may look at another workspace.
@@ -160,30 +159,22 @@ struct Wanted {
 }
 
 pub struct Inbox {
-    pub queue: mpsc::Receiver<Outgoing>,
+    pub queue: mpsc::UnboundedReceiver<Outgoing>,
     /// Told once if the client is too far behind.
     pub behind: Arc<Notify>,
 }
 
 impl Outbox {
     pub fn new(updates: &Updates, session: Arc<Session>, form: Form) -> (Self, Inbox) {
-        let (queue, receiver) = mpsc::channel(LIMIT);
+        let (queue, receiver) = mpsc::unbounded_channel();
         let behind = Arc::new(Notify::new());
-        let (listener, late) = (queue.downgrade(), Arc::clone(&behind));
+        let listener = queue.downgrade();
         updates.listen(move |update| {
             // The connection owns the queue. Without it there is nobody to tell.
             let Some(queue) = listener.upgrade() else {
                 return false;
             };
-            match queue.try_send(Outgoing::Update(Arc::clone(update))) {
-                Ok(()) => true,
-                Err(error) => {
-                    if matches!(error, mpsc::error::TrySendError::Full(_)) {
-                        late.notify_one();
-                    }
-                    false
-                }
-            }
+            queue.send(Outgoing::Update(Arc::clone(update))).is_ok()
         });
         let outbox = Self {
             id: Uuid::new_v4(),
@@ -191,6 +182,7 @@ impl Outbox {
             form,
             queue,
             waiting: Arc::default(),
+            leaving: Arc::default(),
             behind: Arc::clone(&behind),
             wanted: Arc::default(),
             icons: Arc::default(),
@@ -274,7 +266,7 @@ impl Outbox {
     async fn put(&self, message: Option<Outgoing>) {
         match message {
             Some(message) => {
-                let _ = self.queue.send(message).await;
+                let _ = self.queue.send(message);
             }
             None => self.behind.notify_one(),
         }
@@ -283,8 +275,13 @@ impl Outbox {
     /// Returns when the bytes are out, or `false` if the client is gone.
     pub async fn bytes(&self, bytes: Vec<u8>) -> bool {
         let (sender, out) = oneshot::channel();
-        let sent = self.queue.send(Outgoing::Bytes(bytes, sender)).await;
+        let sent = self.queue.send(Outgoing::Bytes(bytes, sender));
         sent.is_ok() && out.await.is_ok()
+    }
+
+    /// The way out for what is ready.
+    pub fn parcels(&self) -> (Parcels, Departures) {
+        Parcels::new(Arc::clone(&self.leaving), Arc::clone(&self.behind))
     }
 
     /// Waits until the client is gone.
@@ -293,7 +290,7 @@ impl Outbox {
     }
 
     pub async fn list(&self, list: List, text: String) {
-        let _ = self.queue.send(Outgoing::List(Box::new(list), text)).await;
+        let _ = self.queue.send(Outgoing::List(Box::new(list), text));
     }
 
     /// Old clients have one subscription of a kind, and change it by asking for another one.

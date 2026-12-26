@@ -48,7 +48,8 @@ pub async fn check(
         .and_then(|host| host.to_str().ok())
         .unwrap_or_default();
     let path = request.uri().path();
-    let is_allowed = daemon.host_names.allow(host);
+    let access = daemon.settings.access();
+    let is_allowed = access.host_names.allow(host);
     if path == "/ws" && !host.is_empty() && !is_allowed {
         tracing::warn!(host, "Rejected connection from disallowed host");
         return refuse(StatusCode::FORBIDDEN, "Host not allowed");
@@ -56,7 +57,7 @@ pub async fn check(
     if peer == Peer::Network && !is_allowed {
         return refuse(StatusCode::FORBIDDEN, "Invalid Host header");
     }
-    let known = is_known_origin(headers, host, &daemon.origins);
+    let known = is_known_origin(headers, host, &access.origins);
     if path == "/ws" && !known {
         let origin = headers.get(header::ORIGIN);
         tracing::warn!(host, ?origin, "Rejected connection from origin");

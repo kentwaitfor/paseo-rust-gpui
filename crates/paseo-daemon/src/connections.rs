@@ -30,6 +30,7 @@ mod new_worktrees;
 mod order;
 mod outbox;
 mod pairing;
+mod parcels;
 mod password_requests;
 mod pieces;
 mod program_requests;
@@ -47,6 +48,7 @@ mod retiring;
 mod rights;
 mod rows;
 pub mod schedule_runs;
+mod schedule_tools;
 mod screens;
 mod script_requests;
 mod server_info;
@@ -92,6 +94,7 @@ use paseo_protocol::{
 use tokio::sync::{mpsc, watch};
 
 use self::outbox::{Outbox, Outgoing};
+use self::parcels::Parcels;
 use self::provider_requests::{Form, Old, Rows, SubagentForm};
 use self::receiving::Receiving;
 use self::rights::Rights;
@@ -101,7 +104,7 @@ use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
 use crate::code_hosts::CodeHosts;
-use crate::config::{HostNames, Settings};
+use crate::config::Settings;
 use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -153,10 +156,6 @@ pub struct Daemon {
     pub passwords: Passwords,
     /// The secrets of the agents that have an open conversation.
     pub agent_keys: Arc<AgentKeys>,
-    /// Web pages that may use this daemon, besides its own. `*` stands for all.
-    pub origins: Vec<String>,
-    /// What clients may call this machine.
-    pub host_names: HostNames,
     /// What clients can see and change.
     pub settings: Settings,
     /// Makes the providers that the settings ask for.
@@ -310,7 +309,9 @@ impl CutOff {
             && cuts.changed().await.is_ok()
         {
             let cut = cuts.borrow_and_update().clone();
-            if let Some(cut) = cut.filter(|cut| Some(&*cut.except) != session) {
+            if let Some(cut) =
+                cut.filter(|cut| cut.except.is_none() || cut.except.as_deref() != session)
+            {
                 return handshake::goodbye(match cut.had_one {
                     true => Refusal::IncorrectPassword,
                     false => Refusal::PasswordRequired,
@@ -348,11 +349,6 @@ impl Goodbye {
     const SECOND_HELLO: Self = Self {
         code: 4002,
         reason: "Unexpected hello",
-    };
-    /// 1013 means "try again later".
-    const TOO_SLOW: Self = Self {
-        code: 1013,
-        reason: "Too many messages waiting",
     };
 }
 
@@ -545,7 +541,11 @@ async fn serve(
                     silence = Silence { until: silence.until + LAST_CHANCE, noticed: true };
                 }
                 goodbye = cut.comes(Some(&outbox.session.id)) => break Some(goodbye),
-                () = inbox.behind.notified() => break Some(Goodbye::TOO_SLOW),
+                // It would get a goodbye only after everything that it did not take.
+                () = inbox.behind.notified() => {
+                    tracing::warn!(client = &*outbox.session.client, "a slow client is cut off");
+                    return Ok(());
+                }
             }
         }
     };
@@ -560,42 +560,60 @@ async fn serve(
 async fn write(
     daemon: &Daemon,
     outbox: &Outbox,
-    queue: &mut mpsc::Receiver<Outgoing>,
+    queue: &mut mpsc::UnboundedReceiver<Outgoing>,
     out: &mut impl SendTo,
     wire: Wire,
     stop: impl Future<Output = ()>,
 ) -> Result<(), axum::Error> {
-    let mut stop = pin!(stop);
-    loop {
-        tokio::select! {
-            outgoing = queue.recv() => match outgoing {
-                Some(outgoing) => deliver(daemon, outbox, out, wire, outgoing).await?,
-                // The connection holds a sender, so the queue stays open.
-                None => return Ok(()),
-            },
-            () = &mut stop => break,
+    let (parcels, departures) = outbox.parcels();
+    // A client that takes nothing does not keep the daemon from getting its messages ready. So what
+    // waits is counted in bytes.
+    let ready = async {
+        // Dropped at the end, so that nothing more can come.
+        let parcels = parcels;
+        let mut stop = pin!(stop);
+        loop {
+            tokio::select! {
+                outgoing = queue.recv() => match outgoing {
+                    Some(outgoing) => deliver(daemon, outbox, &parcels, wire, outgoing).await?,
+                    // The connection holds a sender, so the queue stays open.
+                    None => return Ok(()),
+                },
+                () = &mut stop => break,
+            }
         }
+        // The client may still wait for an answer, which can come after news.
+        while let Ok(outgoing) = queue.try_recv() {
+            deliver(daemon, outbox, &parcels, wire, outgoing).await?;
+        }
+        Ok(())
+    };
+    let written = tokio::try_join!(ready, departures.go(out));
+    if written.is_err() {
+        // Nobody takes what still comes.
+        queue.close();
+        while queue.try_recv().is_ok() {}
     }
-    // The client may still wait for an answer, which can come after news.
-    while let Ok(outgoing) = queue.try_recv() {
-        deliver(daemon, outbox, out, wire, outgoing).await?;
-    }
-    Ok(())
+    written.map(drop)
 }
 
 async fn deliver(
     daemon: &Daemon,
     outbox: &Outbox,
-    out: &mut impl SendTo,
+    out: &Parcels,
     wire: Wire,
     outgoing: Outgoing,
 ) -> Result<(), axum::Error> {
     match outgoing {
         Outgoing::Frame(mut frame) => {
-            wire.send(out, Message::Binary(frame.take().into())).await?;
+            let frame = Message::Binary(frame.take().into());
+            out.put(wire.pack(frame).await?, None);
         }
-        Outgoing::Text(mut text) => wire.send(out, Message::Text(text.take().into())).await?,
-        Outgoing::Page(mut page) => wire.send_page(out, page.take()).await?,
+        Outgoing::Text(mut text) => {
+            let text = Message::Text(text.take().into());
+            out.put(wire.pack(text).await?, None);
+        }
+        Outgoing::Page(mut page) => out.put(wire.pack_page(page.take()).await?, None),
         Outgoing::List(list, text) => {
             if let Some(answer) = requests::list(daemon, *list, &text, outbox).await {
                 tell(out, wire, outbox, answer).await?;
@@ -607,8 +625,7 @@ async fn deliver(
             }
         }
         Outgoing::Bytes(bytes, sent) => {
-            wire.send(out, Message::Binary(bytes.into())).await?;
-            let _ = sent.send(());
+            out.put(wire.pack(Message::Binary(bytes.into())).await?, Some(sent));
         }
     }
     Ok(())
@@ -714,7 +731,7 @@ fn text_of(message: Message) -> Option<String> {
 
 /// Sends a message, unless the client has no right to hear it.
 async fn tell(
-    out: &mut impl SendTo,
+    out: &Parcels,
     wire: Wire,
     outbox: &Outbox,
     frame: DaemonFrame,
@@ -723,7 +740,8 @@ async fn tell(
         return Ok(());
     };
     let text = encode(&frame).map_err(axum::Error::new)?;
-    wire.send(out, Message::Text(text.into())).await
+    out.put(wire.pack(Message::Text(text.into())).await?, None);
+    Ok(())
 }
 
 async fn send(socket: &mut impl SendTo, message: &DaemonFrame) -> Result<(), axum::Error> {

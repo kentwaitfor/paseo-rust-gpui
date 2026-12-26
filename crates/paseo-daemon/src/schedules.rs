@@ -14,7 +14,7 @@ use paseo_core::agents::letters::{Letter, Sender};
 use paseo_core::agents::{Going, Heartbeat};
 use paseo_core::schedules::{
     Claim, Draft, Finished, Interrupted, Moment, NewAgent, Outcome, Run, Schedule, ScheduleError,
-    ScheduleId, Status, Target, Update,
+    ScheduleId, Status, Target, Update, same_name_and_target,
 };
 use tokio::sync::{Mutex, watch};
 use tokio::time::{MissedTickBehavior, interval};
@@ -431,6 +431,24 @@ impl Schedules {
         let id = ScheduleId::parse(&hex(rand::random()))?;
         let schedule = draft.create(id, now(), &Clocks)?;
         let mut desk = self.desk.lock().await;
+        self.save(&mut desk, schedule).await
+    }
+
+    /// Like `create`, but an agent that asks again for its schedule gets the one it has, with the new values.
+    pub async fn create_or_renew(&self, draft: Draft) -> Result<Schedule, Failure> {
+        let draft = draft.checked(&Clocks)?;
+        let mut desk = self.desk.lock().await;
+        let known = draft.name.as_deref().and_then(|name| {
+            let same = |one: &&Schedule| same_name_and_target(one, name, &draft.target);
+            let mut same: Vec<_> = desk.all.values().filter(same).collect();
+            // One that also does the same after a run comes first.
+            same.sort_by_key(|one| (one.target != draft.target, one.created_at, &one.id));
+            same.first().copied().cloned()
+        });
+        let schedule = match known {
+            Some(known) => draft.renew(&known, now(), &Clocks)?,
+            None => draft.create(ScheduleId::parse(&hex(rand::random()))?, now(), &Clocks)?,
+        };
         self.save(&mut desk, schedule).await
     }
 

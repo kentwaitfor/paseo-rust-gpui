@@ -1,6 +1,6 @@
 //! The daemons that the app knows, as Paseo's app keeps them.
 //!
-//! Only connections to an address or a local socket can be read so far. Whatever else is there, such
+//! Only connections to an address, a local socket or a relay can be read so far. Whatever else is there, such
 //! as a connection of another kind, is written back as it was.
 
 use std::fmt;
@@ -9,7 +9,9 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
 use crate::javascript::trim;
-use crate::{Appearance, Endpoint, Look, Password};
+use crate::{
+    About, Appearance, DaemonKey, Endpoint, Look, Offer, Password, Question, RelayRoute, Relayed,
+};
 
 /// Where Paseo keeps the list.
 pub const REGISTRY: &str = "@paseo:daemon-registry";
@@ -74,6 +76,13 @@ pub enum Connection {
     Tcp(Direct),
     /// Only its owner can use it, and the network has no part in it.
     Socket(SocketPath),
+    Relay(Relayed),
+}
+
+impl From<Relayed> for Connection {
+    fn from(relayed: Relayed) -> Self {
+        Self::Relay(relayed)
+    }
 }
 
 impl From<Direct> for Connection {
@@ -102,9 +111,25 @@ impl Connection {
         matches!(self, Self::Socket(_))
     }
 
+    /// Whether both lead to the same place in the same way.
+    pub fn is_same_way(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Relay(one), Self::Relay(other)) => one.is_same_way(other),
+            _ => self == other,
+        }
+    }
+
+    fn relay_key(&self) -> Option<&DaemonKey> {
+        match self {
+            Self::Relay(relayed) => Some(&relayed.key),
+            Self::Tcp(_) | Self::Socket(_) => None,
+        }
+    }
+
     fn id(&self) -> String {
         match self {
             Self::Tcp(direct) => direct.id(),
+            Self::Relay(relayed) => relayed.id(),
             Self::Socket(path) => format!("socket:{}", path.0),
         }
     }
@@ -112,6 +137,7 @@ impl Connection {
     fn to_value(&self) -> Value {
         match self {
             Self::Tcp(direct) => direct.to_value(),
+            Self::Relay(relayed) => relayed.to_value(),
             Self::Socket(path) => {
                 json!({ "id": self.id(), "type": "directSocket", "path": path.0 })
             }
@@ -121,6 +147,7 @@ impl Connection {
     fn place(&self) -> String {
         match self {
             Self::Tcp(direct) => direct.endpoint.to_string(),
+            Self::Relay(relayed) => relayed.endpoint.to_string(),
             Self::Socket(path) => path.0.clone(),
         }
     }
@@ -283,7 +310,16 @@ impl Registry {
         let known = self.hosts.iter().flat_map(|host| {
             let password = host.password.iter().map(|it| it.reveal().to_owned());
             let ways = host.connections.iter();
-            password.chain(ways.flat_map(|way| [way.id(), way.place()]))
+            let own = |way: &Connection| {
+                let key = way.relay_key().map(|key| key.as_str().to_owned());
+                let route = match way {
+                    Connection::Relay(relayed) => relayed.route.as_ref(),
+                    Connection::Tcp(_) | Connection::Socket(_) => None,
+                };
+                let route = route.map(|route| route.as_str().to_owned());
+                [Some(way.id()), Some(way.place()), key, route]
+            };
+            password.chain(ways.flat_map(own).flatten())
         });
         let unread_ways = self
             .unread_connections
@@ -304,9 +340,9 @@ impl Registry {
                 endpoint: it.endpoint.clone().with_loopback_named(),
                 use_tls: it.use_tls,
             }),
-            Connection::Socket(_) => it.clone(),
+            Connection::Socket(_) | Connection::Relay(_) => it.clone(),
         };
-        let is_it = |known: &Connection| named(known) == named(connection);
+        let is_it = |known: &Connection| named(known).is_same_way(&named(connection));
         let mut hosts = self.hosts.iter();
         hosts.find(|host| host.connections.iter().any(is_it))
     }
@@ -339,16 +375,52 @@ impl Registry {
         let Some(host) = self.hosts.iter().find(|host| host.server_id == *id) else {
             return;
         };
-        if host.connections.iter().all(|it| it == connection) {
+        if host.connections.iter().all(|it| it.is_same_way(connection)) {
             self.remove(id);
             return;
         }
         self.change(id, now, |host| {
-            host.connections.retain(|it| it != connection);
+            host.connections.retain(|it| !it.is_same_way(connection));
             if host.preferred == connection.id() {
                 host.preferred = host.connections[0].id();
             }
         });
+    }
+
+    /// What to ask before a pairing link is followed. Nothing if exactly this way is known.
+    pub fn question(&self, offer: &Offer) -> Option<Question> {
+        let way = Connection::Relay(offer.into());
+        let host = self.hosts.iter().find(|it| it.server_id == offer.server_id);
+        let about = match host {
+            None => About::NewHost,
+            Some(host) => {
+                let label = host.label.clone();
+                if let Some(key) = replaced_key(&host.connections, &way) {
+                    let fingerprint = key.fingerprint();
+                    About::KeyChanged { label, fingerprint }
+                } else if host.connections.iter().any(|it| it.is_same_way(&way)) {
+                    return None;
+                } else {
+                    About::ChangedConnection { label }
+                }
+            }
+        };
+        Some(Question {
+            server_id: offer.server_id.clone(),
+            fingerprint: offer.key.fingerprint(),
+            relay: offer.endpoint.clone(),
+            about,
+        })
+    }
+
+    /// The kept password for the daemon of a pairing link. Only the daemon that it was typed for gets
+    /// it, which its key proves.
+    pub fn password_for(&self, offer: &Offer) -> Option<&Password> {
+        let mut hosts = self.hosts.iter();
+        let host = hosts.find(|host| host.server_id == offer.server_id)?;
+        let mut keys = host.connections.iter().filter_map(Connection::relay_key);
+        let is_it = keys.next()? == &offer.key && keys.all(|key| *key == offer.key);
+        host.password.as_ref().filter(|_| is_it)
     }
 
     /// Keeps a daemon that was reached. If the app knows it already, or knows another one at that
@@ -373,8 +445,10 @@ impl Registry {
             .map(|label| trim(&label).to_owned())
             .filter(|label| !label.is_empty())
             .unwrap_or_else(|| server_id.0.clone());
-        let is_same =
-            |host: &Host| host.server_id == server_id || host.connections.contains(&connection);
+        let is_same = |host: &Host| {
+            let mut ways = host.connections.iter();
+            host.server_id == server_id || ways.any(|way| way.is_same_way(&connection))
+        };
         let Some(place) = self.hosts.iter().position(is_same) else {
             self.hosts.push(Host {
                 password,
@@ -392,14 +466,16 @@ impl Registry {
         let named = known.iter().find(|host| host.server_id == server_id);
         let before = named.unwrap_or(&known[0]).clone();
 
-        let preferred = if is_preferred {
-            connection.id()
-        } else {
-            before.preferred.clone()
-        };
+        // A host has one daemon. With another key it is another daemon, which must not get the
+        // password of the one before.
+        let ways = known.iter().flat_map(|host| &host.connections);
+        let is_other = replaced_key(ways, &connection).is_some();
+        let before_password = before.password.clone().filter(|_| !is_other);
         let mut connections: Vec<Connection> = vec![];
         let mut is_there = false;
-        for old in known.iter().flat_map(|host| &host.connections) {
+        let is_kept = |old: &&Connection| !is_other || old.relay_key().is_none();
+        let ways = known.iter().flat_map(|host| &host.connections);
+        for old in ways.clone().filter(is_kept) {
             if old.id() != connection.id() {
                 connections.push(old.clone());
             } else if !is_there {
@@ -407,13 +483,22 @@ impl Registry {
                 is_there = true;
             }
         }
+        let id = connection.id();
+        let protected = protected_keys(ways.filter(is_kept).chain([&connection]));
         if !is_there {
             connections.push(connection);
         }
+        protect(&mut connections, &protected);
+        let is_kept = |it: &Connection| it.id() == before.preferred;
+        let preferred = if !is_preferred && connections.iter().any(is_kept) {
+            before.preferred.clone()
+        } else {
+            id
+        };
         let is_named_by_id = before.label == before.server_id.0;
         let created_at = known.iter().map(|host| &host.created_at).min();
         let mut after = Host {
-            password: password.or_else(|| before.password.clone()),
+            password: password.or(before_password),
             label: if is_named_by_id {
                 label
             } else {
@@ -429,6 +514,34 @@ impl Registry {
             after.updated_at = now.into();
         }
         self.hosts.insert(place, after);
+    }
+}
+
+/// The key of another daemon, whose place this connection would take.
+fn replaced_key<'a>(
+    known: impl IntoIterator<Item = &'a Connection>,
+    new: &Connection,
+) -> Option<&'a DaemonKey> {
+    let new = new.relay_key()?;
+    let mut keys = known.into_iter().filter_map(Connection::relay_key);
+    keys.find(|key| *key != new)
+}
+
+/// The daemons that are known to have the newer encryption.
+fn protected_keys<'a>(ways: impl Iterator<Item = &'a Connection>) -> Vec<DaemonKey> {
+    let keys = ways.filter_map(|way| match way {
+        Connection::Relay(relayed) if relayed.is_protected => Some(relayed.key.clone()),
+        _ => None,
+    });
+    keys.collect()
+}
+
+/// What is known of a daemon holds over every relay.
+fn protect(ways: &mut [Connection], protected: &[DaemonKey]) {
+    for way in ways {
+        if let Connection::Relay(relayed) = way {
+            relayed.is_protected |= protected.contains(&relayed.key);
+        }
     }
 }
 
@@ -497,6 +610,56 @@ struct KeptSocket {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeptRelay {
+    #[serde(default, rename = "id", deserialize_with = "there")]
+    _id: Option<String>,
+    #[serde(rename = "type")]
+    _kind: RelayKind,
+    relay_endpoint: String,
+    #[serde(default, deserialize_with = "there")]
+    use_tls: Option<bool>,
+    daemon_public_key_b64: String,
+    #[serde(default, deserialize_with = "there")]
+    route_id: Option<String>,
+    #[serde(default, deserialize_with = "there")]
+    minimum_security_mode: Option<SecurityMode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum RelayKind {
+    Relay,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SecurityMode {
+    Protected,
+}
+
+impl KeptRelay {
+    /// `Err` if it is of a kind that isn't known, and `None` if it leads nowhere.
+    fn read(value: &Value) -> Result<Option<Relayed>, serde_json::Error> {
+        let kept = Self::deserialize(value)?;
+        let route = kept.route_id.map(|route| {
+            let route = RelayRoute::new(&route);
+            route.ok_or_else(|| serde::de::Error::custom("not a route"))
+        });
+        let route = route.transpose()?;
+        let endpoint = Endpoint::read(&kept.relay_endpoint);
+        let key = DaemonKey::new(&kept.daemon_public_key_b64);
+        Ok(endpoint.zip(key).map(|(endpoint, key)| Relayed {
+            endpoint,
+            use_tls: kept.use_tls,
+            key,
+            route,
+            is_protected: kept.minimum_security_mode.is_some(),
+        }))
+    }
+}
+
+#[derive(Deserialize)]
 enum DirectSocket {
     #[serde(rename = "directSocket")]
     DirectSocket,
@@ -526,6 +689,11 @@ fn read_host(entry: &Value, now: &str) -> Option<(Host, Vec<Unread>)> {
             .then(|| KeptSocket::deserialize(&connection));
         if let Some(Ok(socket)) = socket {
             connections.extend(SocketPath::new(&socket.path).map(Connection::Socket));
+            continue;
+        }
+        let relayed = connection.is_object().then(|| KeptRelay::read(&connection));
+        if let Some(Ok(relayed)) = relayed {
+            connections.extend(relayed.map(Connection::Relay));
             continue;
         }
         let read = connection

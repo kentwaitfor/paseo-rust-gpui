@@ -4034,6 +4034,8 @@ name = "paseo-app"
 version = "0.22.4-alpha.1"
 dependencies = [
  "ashpd 0.13.13",
+ "futures-util",
+ "getrandom 0.4.4",
  "gpui",
  "gpui_platform",
  "gpui_platform_ios",
@@ -4051,6 +4053,7 @@ dependencies = [
  "paseo-hosts-view",
  "paseo-network",
  "paseo-protocol",
+ "paseo-relay",
  "paseo-screens",
  "paseo-settings",
  "paseo-settings-view",
@@ -4061,6 +4064,7 @@ dependencies = [
  "paseo-workspaces",
  "serde_json",
  "tokio",
+ "tokio-tungstenite",
  "uuid",
  "web-sys",
 ]
@@ -4272,6 +4276,7 @@ version = "0.22.4-alpha.1"
 name = "paseo-hosts"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "base64",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

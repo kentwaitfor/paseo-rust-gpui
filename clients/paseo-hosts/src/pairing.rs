@@ -1,5 +1,5 @@
 use crate::javascript::trim;
-use crate::{Offer, Password, Target, is_pairing_link};
+use crate::{DaemonKey, Offer, Password, ServerId, Target, is_pairing_link};
 
 /// What the form for a pairing link holds.
 #[derive(Clone, Default)]
@@ -15,8 +15,8 @@ pub struct Pairing {
 /// Which daemon a link leads to.
 #[derive(Clone, PartialEq, Eq)]
 struct Daemon {
-    id: String,
-    key: String,
+    id: ServerId,
+    key: DaemonKey,
 }
 
 /// Why nothing can be done with the text.
@@ -50,7 +50,7 @@ impl Pairing {
         };
         let daemon = Daemon {
             id: offer.server_id,
-            key: offer.daemon_public_key,
+            key: offer.key,
         };
         let before = self.daemon.replace(daemon);
         let is_other = before.is_some() && before != self.daemon;
@@ -78,7 +78,10 @@ impl Pairing {
     /// What to call the daemon while its name is not known.
     pub fn host(&self) -> String {
         let offer = self.link.parse::<Offer>();
-        offer.map_or_else(|_| "host".into(), |offer| offer.server_id)
+        offer.map_or_else(
+            |_| "host".into(),
+            |offer| offer.server_id.as_str().to_owned(),
+        )
     }
 
     pub fn target(&self) -> Result<Target, NoLink> {
