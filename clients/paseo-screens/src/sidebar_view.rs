@@ -1,7 +1,9 @@
 //! How the user arranged the list of workspaces, in Paseo's name and shape.
 
 use paseo_ui::storage::Storage;
-use paseo_workspaces::{Arrange, Arrangement, Grouping, LabelName, Labelled, ProjectKey, Sort};
+use paseo_workspaces::{
+    Arrange, Arrangement, Grouping, HostId, LabelName, Labelled, ProjectKey, Sort,
+};
 use serde_json::{Map, Value, json};
 
 const NAME: &str = "sidebar-view";
@@ -9,17 +11,10 @@ const NAME: &str = "sidebar-view";
 const OLD_NAME: &str = "sidebar-group-mode";
 const VERSION: u64 = 8;
 
-/// What Paseo keeps with the arrangement and the port does not use yet.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Rest {
-    /// The daemons whose workspaces are to see. Empty for all.
-    hosts: Vec<String>,
-}
-
 /// Something that is not in the right shape counts as nothing, with all that is beside it.
 struct Broken;
 
-pub(crate) fn read(storage: &dyn Storage) -> (Arrangement, Rest) {
+pub(crate) fn read(storage: &dyn Storage) -> Arrangement {
     let text = storage.read(NAME).or_else(|| storage.read(OLD_NAME));
     let kept = text.and_then(|text| serde_json::from_str(&text).ok());
     let state = kept.as_ref().and_then(state);
@@ -37,7 +32,7 @@ fn state(kept: &Value) -> Option<&Map<String, Value>> {
     state.as_object().filter(|_| is_known && has_version)
 }
 
-fn arrangement(state: &Map<String, Value>) -> Result<(Arrangement, Rest), Broken> {
+fn arrangement(state: &Map<String, Value>) -> Result<Arrangement, Broken> {
     let mut own = Arrangement::default();
     let grouping = state.get("groupMode").map(grouping).transpose()?;
     let sort = state.get("workspaceSort").map(sort).transpose()?;
@@ -64,7 +59,7 @@ fn arrangement(state: &Map<String, Value>) -> Result<(Arrangement, Rest), Broken
                 true => Grouping::State,
                 false => Grouping::Project,
             });
-            return Ok((own, Rest::default()));
+            return Ok(own);
         }
     }
     own.group_by(grouping.unwrap_or_default());
@@ -80,7 +75,8 @@ fn arrangement(state: &Map<String, Value>) -> Result<(Arrangement, Rest), Broken
     }
     let old_host = old_host.filter(|host| !host.is_empty());
     let hosts = hosts.unwrap_or_else(|| old_host.map(str::to_owned).into_iter().collect());
-    Ok((own, Rest { hosts }))
+    own.filter.hosts = hosts.into_iter().map(HostId).collect();
+    Ok(own)
 }
 
 fn grouping(said: &Value) -> Result<Grouping, Broken> {
@@ -105,7 +101,8 @@ fn texts(said: &Value) -> Result<Vec<String>, Broken> {
         .collect()
 }
 
-pub(crate) fn write(storage: &dyn Storage, own: &Arrangement, rest: &Rest) {
+pub(crate) fn write(storage: &dyn Storage, own: &Arrangement) {
+    let hosts = own.filter.hosts.iter().map(|HostId(id)| id);
     let projects = own.filter.projects.iter().map(|ProjectKey(key)| key);
     let labels = own.filter.labels.iter().map(|label| match label {
         Labelled::Not => "",
@@ -116,7 +113,7 @@ pub(crate) fn write(storage: &dyn Storage, own: &Arrangement, rest: &Rest) {
             "showBackground": own.shows_background,
             "groupMode": own.grouping().word(),
             "workspaceSort": own.sort.word(),
-            "hostFilters": rest.hosts,
+            "hostFilters": hosts.collect::<Vec<_>>(),
             "projectFilters": projects.collect::<Vec<_>>(),
             "labelFilter": { "labels": labels.collect::<Vec<_>>() },
         },
@@ -137,8 +134,8 @@ mod tests {
         let storage = Memory::default();
         let text = json!({ "state": state, "version": 1 });
         storage.write(NAME, &text.to_string());
-        let (own, rest) = read(&storage);
-        write(&storage, &own, &rest);
+        let own = read(&storage);
+        write(&storage, &own);
         let text = storage.read(NAME).unwrap();
         serde_json::from_str(&text).unwrap()
     }
@@ -200,9 +197,9 @@ mod tests {
         let storage = Memory::default();
         let old = r#"{"state":{"groupModeByServerId":{"host-a":"status"}},"version":0}"#;
         storage.write(OLD_NAME, old);
-        assert_eq!(read(&storage).0.grouping(), Grouping::State);
+        assert_eq!(read(&storage).grouping(), Grouping::State);
         storage.write(NAME, r#"{"state":{"groupMode":"none"},"version":2}"#);
-        assert_eq!(read(&storage).0.grouping(), Grouping::None);
+        assert_eq!(read(&storage).grouping(), Grouping::None);
     }
 
     #[test]

@@ -36,6 +36,7 @@ use crate::content::thumbnail;
 use crate::control::{Tipped, Tooltip};
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::{self, lines};
+use crate::host_icon::host_icon;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
@@ -604,6 +605,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 Some(Front::Dot(color)) => {
                     let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
                     Some(dot.into_any_element())
+                }
+                Some(Front::Host(machine, reach)) => {
+                    let dot = reach.corner_dot(colors.surface1, theme);
+                    let icon = host_icon(machine, dot, icon::SM, sizing, theme);
+                    Some(icon.into_any_element())
                 }
                 None => item.has_room_for_icon.then(|| div().into_any_element()),
             },

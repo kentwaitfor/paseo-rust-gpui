@@ -1,8 +1,8 @@
 //! What a person sets for a new workspace: its project, the daemon, where its agents work, and what a
 //! new worktree starts from. In a narrow window the fields are below each other.
 
-mod field;
-mod hosts;
+pub(crate) mod field;
+pub(crate) mod hosts;
 mod launch;
 pub mod names;
 mod toolbar;
@@ -587,11 +587,11 @@ impl Render for AddProject {
 }
 
 /// The name of the group of a field.
-fn group(name: &Name) -> SharedString {
+pub(crate) fn group(name: &Name) -> SharedString {
     format!("{}-group", name.as_str()).into()
 }
 
-fn opened_by<T: Clone + PartialEq + 'static>(
+pub(crate) fn opened_by<T: Clone + PartialEq + 'static>(
     field: Control,
     picker: &Entity<Picker<T>>,
 ) -> Control {

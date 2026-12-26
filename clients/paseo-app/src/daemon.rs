@@ -946,7 +946,7 @@ impl Connected {
         let server = status.server.as_ref();
         let can = |feature: &str| server.is_some_and(|server| server.can(feature));
         Told {
-            machine: describe(kind.as_deref(), &known, &connection),
+            machine: describe(kind.as_deref(), &known, &connection, is_near),
             host: server.map(|server| server.server_id.clone()),
             is_connected: status.state == State::Connected,
             reach: self.reach(&status),
@@ -1306,8 +1306,7 @@ impl Daemons {
         let last = paseo_screens::last_host(&*kept.storage);
         let hosts = daemons.hosts.read(cx);
         let places = hosts.places(near, last.as_deref());
-        // As in Paseo, the workspace that was open last is there before its host is.
-        let shows_last = last.is_some_and(|last| hosts.find(&last).is_some());
+        let knows_last = last.is_some_and(|last| hosts.find(&last).is_some());
         if places.is_empty() {
             say("There is no daemon to connect to.");
         }
@@ -1315,10 +1314,20 @@ impl Daemons {
             daemons.reach_out(place, window, cx);
         }
         daemons.follow_hosts(window, cx);
-        if shows_last {
+        // As in Paseo, the workspace that was open last is there before its host is.
+        if knows_last {
             let _ = daemons.shell.update(cx, |shell, cx| shell.start(cx));
         }
+        daemons.start(cx);
         daemons
+    }
+
+    /// Leaves the logo for the page for a new workspace, as soon as there is a host to make one on.
+    /// As in Paseo, none of them has to be there for that.
+    fn start(&self, cx: &mut Context<Self>) {
+        if !self.hosts.read(cx).all().is_empty() && !self.waits_for_setup(cx) {
+            let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
+        }
     }
 
     fn follow(
@@ -1399,16 +1408,14 @@ impl Daemons {
                 }
                 self.arrive(id, window, cx);
             }
-            // The setup can't be decided then.
-            State::Disconnected { .. } if self.waits_for_setup(id, cx) => {
-                let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
-            }
             // It goes on trying, and leaves the welcome behind when it connects.
-            State::Disconnected { .. } if self.is_alone() => {
-                let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+            State::Disconnected { .. } if self.hosts.read(cx).all().is_empty() => {
+                if self.is_alone() {
+                    let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+                }
             }
-            State::Idle | State::Connecting { .. } | State::Disconnected { .. } | State::Closed => {
-            }
+            State::Disconnected { .. } => self.start(cx),
+            State::Idle | State::Connecting { .. } | State::Closed => {}
         }
         self.tell_finder(id, window, cx);
         self.tell_settings(cx);
@@ -1430,9 +1437,7 @@ impl Daemons {
         self.keep(id, cx);
         self.set_up(id, cx);
         self.follow_hosts(window, cx);
-        if !self.waits_for_setup(id, cx) {
-            let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
-        }
+        self.start(cx);
     }
 
     /// Makes that the screens know just the hosts that the app keeps, each one over one link.
@@ -1482,6 +1487,9 @@ impl Daemons {
                 screens.remove_host(&host, window, cx);
             });
         }
+        shown
+            .screens
+            .update(cx, |screens, cx| screens.forget_gone_hosts(cx));
         self.shown = Some(shown);
         self.describe_hosts(window, cx);
         self.tell_settings(cx);
@@ -1766,9 +1774,21 @@ impl Daemons {
         }
     }
 
-    /// Whether the logo stays until it is known if the setup opens.
-    fn waits_for_setup(&self, id: LinkId, cx: &App) -> bool {
-        self.set_up == Some(id) && self.guide.read(cx).is_deciding(cx)
+    /// Whether the logo stays until it is known if the setup opens. Nobody finds that out while its
+    /// host is away.
+    fn waits_for_setup(&self, cx: &App) -> bool {
+        let Some(host) = self.hosts.read(cx).all().first() else {
+            return false;
+        };
+        let is_away = |id: &LinkId| {
+            let link = self.links.get(id);
+            link.is_none_or(|link| {
+                let state = link.client.status().state;
+                matches!(state, State::Disconnected { .. } | State::Closed)
+            })
+        };
+        let links = self.links_to(host.server_id(), cx);
+        self.guide.read(cx).is_deciding(cx) && !links.iter().all(is_away)
     }
 
     /// Opens the form for a direct connection.

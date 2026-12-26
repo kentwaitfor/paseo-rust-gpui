@@ -1,7 +1,7 @@
 //! What there is to see, from top to bottom.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::arrangement::{Arrangement, Fold, Grouping, Sort, reorder};
@@ -21,6 +21,11 @@ pub struct List {
     pub pinned: Option<Pinned>,
     pub workspaces: Section,
     pub choices: Choices,
+    /// Nothing is there yet, and not even a header is to see. That is so only without a filter for
+    /// daemons.
+    pub is_starting: bool,
+    /// What is to see is on several daemons.
+    pub tells_hosts: bool,
 }
 
 /// What the user can choose for the list, beside what is in the arrangement.
@@ -162,6 +167,8 @@ pub fn list(
         Some(Empty::NoProjects)
     };
 
+    let is_starting = empty == Some(Empty::Loading) && arrangement.filter.hosts.is_empty();
+    let tells_hosts = all.hosts().len() > 1;
     let see = View {
         hosts,
         names,
@@ -175,6 +182,8 @@ pub fn list(
         pinned,
         workspaces: see.workspaces(all, empty),
         choices,
+        is_starting,
+        tells_hosts,
     }
 }
 
@@ -401,6 +410,13 @@ impl Everything {
     fn names(&self) -> BTreeMap<ProjectKey, String> {
         let name = |project: &Project| (project.key.clone(), project.name.clone());
         self.projects.iter().map(name).collect()
+    }
+
+    /// Those that its projects are on, and the workspaces without one.
+    fn hosts(&self) -> BTreeSet<&HostId> {
+        let projects = self.projects.iter().flat_map(|own| &own.homes);
+        let loose = self.loose.iter().map(|own| &own.key.host);
+        projects.map(|home| &home.host).chain(loose).collect()
     }
 
     fn narrow(&mut self, filter: &Filter, shows_background: bool) {

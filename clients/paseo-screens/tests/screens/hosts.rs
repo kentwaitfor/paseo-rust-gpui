@@ -6,7 +6,7 @@ use paseo_workspaces_view::new_workspace::names as form;
 use super::*;
 
 const FIRST: &str = "host";
-const SECOND: &str = "other";
+pub(crate) const SECOND: &str = "other";
 
 fn told_by(host: &str) -> Told {
     Told {
@@ -17,7 +17,7 @@ fn told_by(host: &str) -> Told {
 
 impl App {
     /// Adds a second host beside the one that is there.
-    fn add_second(&mut self) {
+    pub(crate) fn add_second(&mut self) {
         self.add_host(&HostId(SECOND.into()));
     }
 

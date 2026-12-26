@@ -28,8 +28,8 @@ use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast;
 use paseo_workspaces::{
     Action, Arrange, Assignment, Body, Catalog, Empty, Fold, Group, GroupKey, List, More, Outcome,
-    Pinned, ProjectHome, ProjectKey, Reordered, Row, Rows, Selection, Sequence, Show, Shown,
-    Trailing, Workspace, WorkspaceKey,
+    Pinned, ProjectHome, ProjectKey, Reordered, Row, RowItem, Rows, Selection, Sequence, Show,
+    Shown, Trailing, Workspace, WorkspaceKey,
 };
 
 use crate::ago::{ago, until};
@@ -37,6 +37,7 @@ use crate::card::Cards;
 use crate::display::{self, Display};
 use crate::empty::{ADD_PROJECT, CLEAR_FILTERS, IMPORT_SESSION, Offer, loading};
 use crate::group;
+use crate::hosts::{Badges, Hosts, badges};
 use crate::labels::{self, FormEvent, Labelling};
 use crate::lifted::{self, Spread};
 use crate::menu::{self, Kebab, MenuAction, ProjectAction};
@@ -121,6 +122,7 @@ pub struct ListView {
     menu: Entity<Menu<MenuAction>>,
     /// The labels that there are.
     catalog: Catalog,
+    hosts: Hosts,
     /// What the menu knows of them. `None` before the first time.
     labelling: Option<Labelling>,
     /// For a message over the end of the list.
@@ -205,6 +207,7 @@ impl ListView {
             _numbers: cx.observe(&Numbers::of(cx), |_, _, cx| cx.notify()),
             menu,
             catalog: Catalog::default(),
+            hosts: Hosts::default(),
             labelling: None,
             room: toast::room_in_sidebar(cx),
             hovered: None,
@@ -254,9 +257,23 @@ impl ListView {
         }
     }
 
+    pub fn show_hosts(&mut self, hosts: &Hosts, cx: &mut Context<Self>) {
+        if self.hosts != *hosts {
+            self.hosts.clone_from(hosts);
+            self.fill_display_menu(cx);
+            cx.notify();
+        }
+    }
+
     fn fill_display_menu(&self, cx: &mut Context<Self>) {
         let choices = &self.list.choices;
-        let entries = display::entries(&self.display, choices, &self.catalog, cx.theme());
+        let entries = display::entries(
+            &self.display,
+            choices,
+            &self.hosts,
+            &self.catalog,
+            cx.theme(),
+        );
         self.display_menu
             .update(cx, |menu, cx| menu.show(entries, cx));
     }
@@ -944,6 +961,10 @@ impl ListView {
         let sizes = look.sizes;
         let mut parts = Parts::default();
         parts.add(div().flex_none().mx(-LIST_PADDING).child(self.top.clone()));
+        if self.list.is_starting {
+            parts.add(loading(cx));
+            return parts;
+        }
         if !sizes.is_compact {
             // The line above it is higher for a finger.
             parts.space(px(if sizes.is_touch() { 4. } else { 10. }));
@@ -1025,6 +1046,8 @@ pub(crate) struct Look {
     pub(crate) sizes: Sizes,
     pub(crate) now: Zoned,
     pub(crate) shown: Shown,
+    /// Empty if the rows do not tell where they are.
+    pub(crate) badges: Badges,
 }
 
 fn column() -> Div {
@@ -1066,6 +1089,10 @@ impl Render for ListView {
             sizes: Sizes::new(window, cx),
             now: (self.clock)(cx),
             shown: self.display.shown.clone(),
+            badges: match self.list.tells_hosts && self.display.shown.items.has(RowItem::Host) {
+                true => badges(&self.hosts),
+                false => Badges::default(),
+            },
         };
         let has_times = look.shown.trailing == Trailing::Time;
         if !has_times || (look.sizes.shows_all() && self.selection.is_none()) {

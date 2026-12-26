@@ -7,6 +7,7 @@ use paseo_client::checkouts::branches::BranchDetail;
 use paseo_client::creation::NewWorkspace;
 use paseo_client::references::Found;
 use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
+use paseo_ui::host_badge::HostBadge;
 use paseo_ui::icon::Icon;
 
 use crate::daemon::{Answer, Hear};
@@ -32,10 +33,12 @@ pub trait Workspaces {
 }
 
 /// By what the user tells a daemon from others.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machine {
     pub label: String,
     pub icon: Option<Icon>,
     /// Where it is, such as `127.0.0.1:6869`.
     pub address: Option<String>,
+    /// How its workspaces tell that they are there. `None` if they do not.
+    pub badge: Option<HostBadge>,
 }

@@ -18,7 +18,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use crate::heading::{Parent, Subject, heading};
 use crate::host::Reach;
-use crate::host_look::{badge, color_name, disc, front, icon_of, machine_name};
+use crate::host_look::{badge_of, color_name, disc, front, icon_of, machine_name};
 use crate::names;
 use paseo_ui::card::{
     Beside, Density, Detail, Room, card, detail_row, line, opening_row, round, row, rows, section,
@@ -415,21 +415,13 @@ impl Hosts {
 
     fn looks(&self, host: &Known, window: &Window, cx: &mut Context<Self>) -> Div {
         let looks = &host.appearance;
-        let badge_shown = looks.badge(false);
         let name = self.name_row(host, window, cx);
         let choices = [Choice::Machine, Choice::Color, Choice::Badge]
             .map(|choice| self.choice(choice, host, window, cx));
         let theme = cx.theme();
         let size = theme.font_sizes.base;
-        let label = match badge_shown {
-            Badge::Name => Some(Some(host.label.clone())),
-            Badge::Icon => Some(None),
-            Badge::Hidden => None,
-        };
-        let shown = label.map(|label| {
-            badge((host.machine(), looks.color()), label, theme)
-                .named(names::host_badge(host.id.as_str()))
-        });
+        let badge = badge_of(looks, host.machine(), &host.label, false);
+        let shown = badge.map(|badge| badge.draw(theme).named(names::host_badge(host.id.as_str())));
         let preview = div()
             .flex()
             .flex_col()

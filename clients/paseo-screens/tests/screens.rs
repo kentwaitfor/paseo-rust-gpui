@@ -83,6 +83,8 @@ mod center;
 mod center_entries;
 #[path = "screens/changing.rs"]
 mod changing;
+#[path = "screens/choosing_host.rs"]
+mod choosing_host;
 #[path = "screens/commands.rs"]
 mod commands;
 #[path = "screens/comments.rs"]
@@ -93,6 +95,8 @@ mod content_width;
 mod explorer;
 #[path = "screens/files.rs"]
 mod files;
+#[path = "screens/filtering_hosts.rs"]
+mod filtering_hosts;
 #[path = "screens/find.rs"]
 mod find;
 #[path = "screens/forks.rs"]

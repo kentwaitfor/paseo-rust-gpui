@@ -8,6 +8,7 @@ use paseo_protocol::CheckoutWorktree;
 
 use super::base::{Action, Base, Checkout, Kind, branch_name};
 use super::projects::Choice;
+use crate::key::HostId;
 
 /// Where the agents of a workspace work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,24 +121,28 @@ pub struct Setup {
     existing: Option<String>,
     for_branch: Option<Action>,
     for_change: Option<Action>,
-    /// What the worktree was chosen for.
-    project: Option<Choice>,
+    /// What the worktree was chosen for: the daemon, and what that one calls the project.
+    project: Option<(Option<HostId>, Option<String>)>,
 }
 
 impl Setup {
     /// The worktrees of another project are not those of the one before.
     pub fn follow(&mut self, project: &Choice) {
-        let id = |choice: &Choice| match choice {
+        self.follow_at(None, project);
+    }
+
+    /// The same, where there are several daemons. Two of them can use the same id.
+    pub fn follow_at(&mut self, host: Option<&HostId>, project: &Choice) {
+        let id = match project {
             Choice::Project(project) | Choice::Gone(project) => Some(project.id.clone()),
-            Choice::NoProject | Choice::Nothing => None,
+            Choice::NoProject => None,
+            Choice::Nothing => return,
         };
-        if *project == Choice::Nothing {
-            return;
-        }
-        if (self.project.as_ref()).is_some_and(|before| id(before) != id(project)) {
+        let now = (host.cloned(), id);
+        if self.project.as_ref().is_some_and(|before| *before != now) {
             self.existing = None;
         }
-        self.project = Some(project.clone());
+        self.project = Some(now);
     }
 
     /// What the user picked, or a change request in the message.

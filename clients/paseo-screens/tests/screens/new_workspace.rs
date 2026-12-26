@@ -164,6 +164,14 @@ impl App {
         new.agent.as_ref().map(|agent| agent.prompt.text.clone())
     }
 
+    /// The model of the first agent, and how much goes with its message.
+    pub(crate) fn first_agent(&self) -> (Option<String>, usize) {
+        let order = self.asked.page.order.borrow();
+        let new = order.new.as_ref().expect("an order");
+        let agent = new.agent.as_ref().expect("an agent");
+        (agent.model.clone(), agent.prompt.attachments.len())
+    }
+
     /// The daemon has made it, and may still start the agent.
     pub(crate) fn make(&mut self, id: &str) {
         let made = json!({
@@ -439,7 +447,7 @@ fn on_a_phone_the_button_covers_nothing() {
 }
 
 /// Forks the chat of an agent in `/deep`, whose project is in `/`.
-fn fork_to_page(kept: &Rc<Memory>) -> App {
+pub(crate) fn fork_to_page(kept: &Rc<Memory>) -> App {
     let mut app = open_forkable(kept);
     let said = json!({ "cwd": "/deep", "model": "large", "currentModeId": "do" });
     let mut agent = agent("a", "one", &said);
@@ -463,7 +471,7 @@ fn fork_to_page(kept: &Rc<Memory>) -> App {
 }
 
 /// The names of the files and the like in the box begin with that of the box.
-fn said_before(app: &App) -> Name {
+pub(crate) fn said_before(app: &App) -> Name {
     let order = app.asked.page.order.borrow();
     let draft = &order.new.as_ref().expect("an order").draft;
     attached::chip(&format!("composer-{draft}"), "chat_history")

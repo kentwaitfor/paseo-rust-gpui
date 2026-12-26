@@ -6,6 +6,7 @@ use gpui::{AnyView, Pixels, SharedString};
 
 use crate::color::Color;
 use crate::content::Bitmap;
+use crate::host_icon::Reach;
 use crate::icon::Icon;
 use crate::menu::row::Row;
 use crate::names::Name;
@@ -89,6 +90,7 @@ pub(super) enum Front {
     /// As large as an icon.
     Picture(Arc<Bitmap>),
     Dot(Color),
+    Host(Icon, Reach),
 }
 
 /// Whether an item is chosen, for one that can be.
@@ -203,7 +205,6 @@ impl<A> Item<A> {
         self
     }
 
-    /// The icon has the color of the text, and not a paler one.
     /// In place of an icon, such as a logo in its own colors.
     #[must_use]
     pub fn picture(mut self, picture: Arc<Bitmap>) -> Self {
@@ -211,6 +212,14 @@ impl<A> Item<A> {
         self
     }
 
+    /// The machine of a daemon, with a dot that tells whether it can be reached.
+    #[must_use]
+    pub fn host(mut self, machine: Icon, reach: Reach) -> Self {
+        self.front = Some(Front::Host(machine, reach));
+        self
+    }
+
+    /// The icon has the color of the text, and not a paler one.
     #[must_use]
     pub const fn bright_icon(mut self) -> Self {
         self.has_bright_icon = true;

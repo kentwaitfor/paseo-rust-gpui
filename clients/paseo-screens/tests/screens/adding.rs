@@ -90,7 +90,7 @@ fn a_project_is_added() {
 }
 
 impl App {
-    fn add_beta(&mut self) {
+    pub(crate) fn add_beta(&mut self) {
         self.settle();
         self.driver.click(&list::ADDING_NEW_FOLDER);
         self.driver.type_text("beta");

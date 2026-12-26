@@ -16,10 +16,13 @@ use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::{background_work, subagents};
 use paseo_protocol::{AgentProfile, CreationSnapshotWorkspace};
+use paseo_ui::icon::Icon;
 use paseo_workspaces::{Activities, AgentKey, ByHost, HostId, OnHost, WorkspaceKey};
+use paseo_workspaces_view::{HostLook, Hosts as Looks};
 
 use crate::daemon::{Daemon, Told};
 use crate::labels::Labels;
+use crate::page_host::link_of;
 use crate::screens::Screens;
 use crate::web::Web;
 
@@ -61,6 +64,8 @@ impl Profiles {
 #[derive(Default)]
 pub(crate) struct Hosts {
     all: ByHost<HostState>,
+    /// As the app keeps them, which is how they came.
+    order: Vec<HostId>,
     nothing: Told,
 }
 
@@ -74,7 +79,44 @@ impl Hosts {
     }
 
     pub(crate) fn ids(&self) -> impl Iterator<Item = &HostId> {
-        self.all.iter().map(|(host, _)| host)
+        self.order.iter()
+    }
+
+    fn in_order(&self) -> impl Iterator<Item = (&HostId, &HostState)> {
+        let all = self.order.iter();
+        all.filter_map(|host| Some((host, self.at(host)?)))
+    }
+
+    /// Those of this machine come before all others.
+    pub(crate) fn nearest_first(&self) -> Vec<(&HostId, &HostState)> {
+        let mut all: Vec<_> = self.in_order().collect();
+        all.sort_by_key(|(_, own)| !own.told.projects.browses);
+        all
+    }
+
+    /// How they look in the lists of workspaces.
+    pub(crate) fn looks(&self) -> Looks {
+        let all = self.in_order().map(|(host, own)| {
+            let (told, machine) = (&own.told, &own.told.machine);
+            let look = HostLook {
+                machine: machine.icon.unwrap_or(Icon::Server),
+                reach: link_of(told),
+                badge: machine.badge.clone(),
+            };
+            (host.clone(), look)
+        });
+        all.collect()
+    }
+
+    fn insert(&mut self, host: HostId, own: HostState) {
+        if self.all.insert(host.clone(), own).is_none() {
+            self.order.push(host);
+        }
+    }
+
+    fn remove(&mut self, host: &HostId) {
+        self.all.remove(host);
+        self.order.retain(|own| own != host);
     }
 
     /// Whether the daemon is there and has said who it is.
@@ -84,8 +126,7 @@ impl Hosts {
 
     /// Those that have said who they are.
     pub(crate) fn known(&self) -> impl Iterator<Item = (&HostId, &HostState)> {
-        let all = self.all.iter();
-        all.filter(|(_, own)| own.told.host.is_some())
+        self.in_order().filter(|(_, own)| own.told.host.is_some())
     }
 
     pub(crate) fn told(&self, host: &HostId) -> &Told {
@@ -193,7 +234,7 @@ impl Screens {
             album,
         };
         let waits = self.selected.as_ref().is_some_and(|key| key.host == host);
-        self.hosts.all.insert(host, own);
+        self.hosts.insert(host, own);
         // The workspace that was open last has been waiting for its daemon.
         if waits && self.away.is_none() {
             self.make_explorer(cx);
@@ -205,7 +246,8 @@ impl Screens {
     /// written there stays kept, as in Paseo, for when it comes back.
     pub fn remove_host(&mut self, host: &HostId, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go(host);
-        self.hosts.all.remove(host);
+        self.hosts.remove(host);
+        self.forget_gone_hosts(cx);
         self.chats.retain(|key, _| key.host() != host);
         self.notices.retain(|key, _| key.host() != host);
         self.subagents.let_go(host);
@@ -223,6 +265,17 @@ impl Screens {
         }
     }
 
+    /// The filter of the list lets go of the daemons that the user does not have any more. All that
+    /// they have need to be there already.
+    pub fn forget_gone_hosts(&mut self, cx: &Context<Self>) {
+        let left: Vec<_> = self.hosts.ids().cloned().collect();
+        let before = self.arrangement.filter.hosts.len();
+        self.arrangement.filter.retain_hosts(&left);
+        if self.arrangement.filter.hosts.len() != before {
+            self.keep_arrangement(cx);
+        }
+    }
+
     /// Ends all that asks this daemon by itself.
     fn let_go(&mut self, host: &HostId) {
         self.forget_told(host);
@@ -236,12 +289,15 @@ impl Screens {
         self.finding.let_go();
     }
 
-    /// The daemon that the user is at: that of the open workspace, or else the first one.
+    /// The daemon that the user is at: that of the open workspace, the one that the page for a new
+    /// one is for, or else the first one.
     pub(crate) fn host(&self) -> Option<HostId> {
-        let open = self.selected.as_ref().map(|key| &key.host);
-        let open = open.filter(|host| self.hosts.knows(host));
+        let own = match &self.selected {
+            Some(open) => Some(&open.host).filter(|host| self.hosts.knows(host)),
+            None => (self.page_host.chosen()).filter(|host| self.hosts.at(host).is_some()),
+        };
         let first = || self.hosts.known().next().map(|(host, _)| host);
-        open.or_else(first).cloned()
+        own.or_else(first).cloned()
     }
 
     /// The daemon of the open workspace, also while nothing is known of it, or else the first one.
