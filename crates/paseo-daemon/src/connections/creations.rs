@@ -685,7 +685,7 @@ impl Run<'_, '_> {
                 agents.begin(&id, content, sender, &message).await
             }
             None => {
-                let sent = agents.give(&id, content, None, Some(&message), When::Instead);
+                let sent = agents.give(&id, content, None, Some(&message), When::Instead, None);
                 sent.await.map(drop)
             }
         };
