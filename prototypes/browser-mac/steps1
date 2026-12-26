@@ -1,0 +1,23 @@
+wait 3000
+picture out/1.ppm
+focus 1
+press 60 110 0 1 1
+release 60 110 0 1 1
+wait 400
+press 220 110 0 1 1
+release 220 110 0 1 1
+wait 200
+key down 4 104 104 0
+key char 4 104 104 0
+key up 4 104 104 0
+compose e381abe381bb 2
+wait 200
+commit e697a5e69cac
+wait 400
+picture out/2.ppm
+wheel 300 400 0 -300 0
+wait 1200
+picture out/3.ppm
+stats
+quit
+wait 1500

@@ -1,0 +1,27 @@
+[package]
+name = "browser-host-trial"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "browser-host"
+path = "src/main.rs"
+[[bin]]
+name = "browser-helper"
+path = "src/bin/helper.rs"
+[[bin]]
+name = "probe"
+path = "src/bin/probe.rs"
+
+[dependencies]
+cef = { version = "=156.7.0", default-features = false, features = ["sandbox"] }
+surfaces = { path = "../surfaces" }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSObject"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFBase", "CFDictionary", "CFNumber", "CFString"] }
+objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "bitflags", "libc", "IOSurfaceRef", "IOSurfaceTypes", "objc2-core-foundation"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "objc2-io-surface"] }
+
+[workspace]

@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>Trial page</title>
+<style>body{font:16px -apple-system;margin:24px;background:#fff;color:#222}#box{width:80px;height:80px;background:#06c;border-radius:12px}
+#moves.on #box{animation:m 2s linear infinite alternate}@keyframes m{to{transform:translateX(900px) rotate(360deg)}}button{padding:8px 14px}input{font:inherit;padding:6px;width:320px}li{height:28px}</style>
+<h1>Chromium in our window</h1>
+<p><button id=b onclick="this.textContent='Clicked '+(++n);console.log('clicked',n,event.clientX,event.clientY)">Click me</button>
+<input id=i placeholder="Type here"> <a href="#end">to the end</a></p>
+<div id=moves><div id=box></div></div>
+<p>Colors: <span style="background:#ff0000;padding:4px 20px"></span><span style="background:#00ff00;padding:4px 20px"></span><span style="background:#0000ff;padding:4px 20px"></span><span style="background:#808080;padding:4px 20px"></span></p>
+<ul id=l></ul><p id=end>The end</p>
+<script>let n=0;l.innerHTML=Array.from({length:60},(_,k)=>`<li>Line ${k+1}</li>`).join('');
+i.oninput=()=>console.log('typed',i.value);onscroll=()=>console.log('scrolled',Math.round(scrollY));
+i.addEventListener('compositionstart',()=>console.log('composing'));
+fetch('http://127.0.0.1:9/').catch(()=>{});console.log('scale',devicePixelRatio,'size',innerWidth,innerHeight,navigator.userAgent.match(/Chrome\S+/)[0])</script>
