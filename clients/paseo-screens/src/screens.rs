@@ -490,7 +490,8 @@ impl Screens {
         let told = &own.told;
         let directory = &told.directory;
         let has_told = directory.workspaces_progress == Progress::Ready
-            || directory.workspaces.iter().next().is_some();
+            || directory.workspaces.iter().next().is_some()
+            || directory.workspaces.projects().next().is_some();
         Some(Host {
             id,
             name: told.name.as_deref().unwrap_or(&id.0),
@@ -1224,7 +1225,8 @@ impl Screens {
 
     fn tell_daemons(&mut self) {
         let mut viewed = self.seen_agents();
-        viewed.retain(|agent| self.hosts.knows(agent.host()));
+        // Also before the daemon answers, for what it told before.
+        viewed.retain(|agent| self.hosts.at(agent.host()).is_some());
         if self.viewed != viewed {
             self.boxes.keep_queues(&viewed);
             let before = std::mem::replace(&mut self.viewed, viewed);

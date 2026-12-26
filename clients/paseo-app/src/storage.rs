@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use paseo_network::Shelf;
 use paseo_ui::storage::Storage;
 
 use crate::say;
@@ -76,8 +77,14 @@ impl Storage for Browser {
     }
 }
 
+/// Keeps what the daemons told, so that it is there before they answer the next time.
+#[cfg(target_family = "wasm")]
+pub(crate) fn shelf(hosts: impl IntoIterator<Item = String>) -> Option<Shelf> {
+    Some(Shelf::in_browser(hosts))
+}
+
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use files::storage;
+pub(crate) use files::{shelf, storage};
 
 #[cfg(not(target_family = "wasm"))]
 mod files {
@@ -87,7 +94,10 @@ mod files {
 
     use paseo_ui::storage::Memory;
 
-    use super::{BTreeSet, Rc, Storage, say};
+    use super::{BTreeSet, Rc, Shelf, Storage, say};
+
+    /// Beside the lists of the app, but in a form of its own, because it is large and changes often.
+    const KEPT: &str = "daemons.db";
 
     /// Beside other apps' files, and never in Paseo's folder. `PASEO_APP_DATA` names another
     /// folder, for tests.
@@ -99,6 +109,17 @@ mod files {
             },
             |folder| Rc::new(Files { folder }),
         )
+    }
+
+    /// Keeps what the daemons told, so that it is there before they answer the next time.
+    pub(crate) fn shelf(hosts: impl IntoIterator<Item = String>) -> Option<Shelf> {
+        let folder = folder()?;
+        let shelf =
+            fs::create_dir_all(&folder).and_then(|()| Shelf::in_file(folder.join(KEPT), hosts));
+        if let Err(error) = &shelf {
+            say(&format!("Can't keep what the daemons told: {error}"));
+        }
+        shelf.ok()
     }
 
     fn folder() -> Option<PathBuf> {
