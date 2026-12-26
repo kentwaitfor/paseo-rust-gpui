@@ -2142,7 +2142,8 @@ impl State {
         Ok(conversations.create(id, provider, &epoch)?)
     }
 
-    /// Calls `read` with the agent and its conversation, as they are at one moment.
+    /// Calls `read` with the agent and its conversation, as they are at one moment. That of an archived
+    /// agent does not stay in memory.
     pub fn look<T>(
         &mut self,
         read: impl FnOnce(&Agent, &Conversation) -> rusqlite::Result<T>,
@@ -2152,7 +2153,9 @@ impl State {
             Some(history) => history,
             None => self.load_history()?,
         });
-        Ok(read(&self.agent, history)?)
+        let found = read(&self.agent, history);
+        self.let_go();
+        Ok(found?)
     }
 
     /// What was said about a message that came before, if it did.
