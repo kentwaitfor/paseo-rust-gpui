@@ -238,6 +238,28 @@ impl Records {
         Ok(())
     }
 
+    /// How many files were read, with old copies of the same agent.
+    pub fn count_read(&self) -> usize {
+        self.known().values().map(|file| file.paths.len()).sum()
+    }
+
+    /// Gives an agent that was read here to another daemon, with the fields that this one does not know. It does not
+    /// go on there with a turn that was cut short here.
+    pub fn give(&self, agent: &Agent, to: &Self) -> io::Result<()> {
+        let mut fields = match self.known().get(&agent.id) {
+            Some(file) => file.fields.clone(),
+            None => return Err(io::ErrorKind::NotFound.into()),
+        };
+        fields.insert("resumeOnStartup".into(), json!(false));
+        if fields.get("lastStatus") == Some(&json!("running")) {
+            fields.insert("lastStatus".into(), json!("closed"));
+        }
+        let folder = to.folder.join(folder_name(&agent.cwd));
+        files::private_folder(&folder)?;
+        let path = folder.join(format!("{}.json", agent.id));
+        files::write_private(&path, serde_json::to_string_pretty(&fields)?)
+    }
+
     fn known(&self) -> std::sync::MutexGuard<'_, Known> {
         // Fields are only a copy of what the agent has, and the next save writes them all again.
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
