@@ -148,6 +148,8 @@ mod new_workspace_scenarios;
 mod outline;
 #[path = "screens/own_commands.rs"]
 mod own_commands;
+#[path = "screens/page_elements.rs"]
+mod page_elements;
 #[path = "screens/pane_commands.rs"]
 mod pane_commands;
 #[path = "screens/panels.rs"]

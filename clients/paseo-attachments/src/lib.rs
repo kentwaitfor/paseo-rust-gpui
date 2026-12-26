@@ -3,6 +3,7 @@
 
 mod basket;
 mod data;
+mod element;
 mod entry;
 mod files;
 mod sent;
@@ -10,6 +11,7 @@ mod workspace_file;
 
 pub use basket::{Basket, Body, Item, Part, Upload, split};
 pub use data::written_out;
+pub use element::{Area, Element, MadeBy, cut};
 pub use entry::{Entry, Glyph, Kind, Lead, Source, There, count, kinds, names};
 pub use files::{file_type, picture_type};
 pub use sent::sent;

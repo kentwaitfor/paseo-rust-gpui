@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gpui::Context;
-use paseo_attachments::{Body, Item, Part};
+use paseo_attachments::{Body, Element, Item, Part};
 use paseo_changes_view::Feedback;
 use paseo_client::prompts::{Draft, When};
 use paseo_composer::SendBehavior;
@@ -32,6 +32,23 @@ impl Attached {
         let others = there.parts.iter().filter(|other| other.key != part.key);
         there.parts = others.chain([part]).cloned().collect();
         there.told_by = None;
+    }
+
+    /// The user can choose the same one twice.
+    fn element(&mut self, workspace: &WorkspaceKey, element: Element) {
+        let there = self.0.entry(workspace.clone()).or_default();
+        let added = Part::element(element);
+        there.parts = there.parts.iter().cloned().chain([added]).collect();
+        there.told_by = None;
+    }
+
+    fn elements(&self, workspace: &WorkspaceKey) -> impl Iterator<Item = &Element> + use<'_> {
+        let there = self.0.get(workspace).into_iter();
+        let parts = there.flat_map(|there| there.parts.iter());
+        parts.filter_map(|part| match &part.body {
+            Body::Element(element) => Some(&**element),
+            Body::Text(_) | Body::Review(..) => None,
+        })
     }
 
     /// The comments on the changes that somebody sees are other ones now. As in Paseo, they take the
@@ -89,7 +106,33 @@ impl Screens {
         for part in parts {
             self.attached.add(workspace, part);
         }
+        self.parts_changed(cx);
+    }
+
+    fn parts_changed(&self, cx: &mut Context<Self>) {
         self.show_soon(cx);
+        // Pages in tabs mark what was chosen on them.
+        cx.notify();
+    }
+
+    /// Every chat of the workspace offers it, until one of them sends it or the user removes it.
+    pub fn attach_element(
+        &mut self,
+        workspace: &WorkspaceKey,
+        element: Element,
+        cx: &mut Context<Self>,
+    ) {
+        self.attached.element(workspace, element);
+        self.parts_changed(cx);
+    }
+
+    /// Those that wait to be sent, of all pages, in the order in which they were chosen. Observe this
+    /// to hear when they change.
+    pub fn elements_of(
+        &self,
+        workspace: &WorkspaceKey,
+    ) -> impl Iterator<Item = &Element> + use<'_> {
+        self.attached.elements(workspace)
     }
 
     pub(crate) fn attach_review(
@@ -100,7 +143,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.attached.review(workspace, by, review);
-        self.show_soon(cx);
+        self.parts_changed(cx);
     }
 
     pub(crate) fn leave_review(
@@ -110,12 +153,12 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.attached.leave(workspace, by);
-        self.show_soon(cx);
+        self.parts_changed(cx);
     }
 
     pub(crate) fn drop_part(&mut self, key: &str, cx: &mut Context<Self>) {
         self.attached.forget(|part| part.key == key);
-        self.show_soon(cx);
+        self.parts_changed(cx);
     }
 
     /// A message took them along.
@@ -126,7 +169,7 @@ impl Screens {
         // All comments of a comparison go, also those that were changed meanwhile. So does Paseo.
         let name = |part: &Part| match &part.body {
             Body::Review(_, name) => name.clone(),
-            Body::Text(_) => part.key.clone(),
+            Body::Text(_) | Body::Element(_) => part.key.clone(),
         };
         let names: Vec<_> = sent.iter().map(name).collect();
         self.attached.forget(|part| names.contains(&name(part)));
@@ -136,7 +179,7 @@ impl Screens {
                     .update(cx, |reviews, cx| reviews.clear(name, cx));
             }
         }
-        self.show_soon(cx);
+        self.parts_changed(cx);
     }
 
     /// Sends comments on changes without going to the chat.
@@ -203,6 +246,30 @@ mod tests {
         all.forget(|part| part.key == "a");
         assert_eq!(*all.0[&one].parts, [part("b", "")]);
         assert!(all.0[&two].parts.is_empty());
+    }
+
+    #[test]
+    fn an_element_can_be_there_twice() {
+        let one = WorkspaceKey {
+            host: HostId("host".into()),
+            id: "1".into(),
+        };
+        let element = |tag: &str| Element {
+            tag: tag.into(),
+            ..Element::default()
+        };
+        let mut all = Attached::default();
+        all.element(&one, element("a"));
+        all.add(&one, &part("b", ""));
+        all.element(&one, element("p"));
+        all.element(&one, element("a"));
+        let tags = |all: &Attached| -> Vec<String> {
+            all.elements(&one).map(|own| own.tag.clone()).collect()
+        };
+        assert_eq!(tags(&all), ["a", "p", "a"]);
+        let key = Part::element(element("a")).key;
+        all.forget(|part| part.key == key);
+        assert_eq!(tags(&all), ["p"]);
     }
 
     #[test]

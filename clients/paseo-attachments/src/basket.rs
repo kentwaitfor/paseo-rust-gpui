@@ -1,6 +1,7 @@
 //! What goes with a message that is not sent yet.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use paseo_client::chat::Picture;
 use paseo_client::references::{Found, Kind as Referred, Reference};
@@ -9,6 +10,7 @@ use paseo_protocol::{
     UploadedFileAttachmentRole,
 };
 
+use crate::element::Element;
 use crate::entry::{Entry, Glyph, Kind, Lead, Source, There};
 use crate::sent::{change_request, other};
 use crate::workspace_file::WorkspaceFile;
@@ -49,6 +51,8 @@ pub enum Body {
     Text(String),
     /// The comments on changes, and the name under which they are kept.
     Review(ReviewAttachment, String),
+    /// An element of a web page.
+    Element(Box<Element>),
 }
 
 impl Part {
@@ -68,16 +72,40 @@ impl Part {
         }
     }
 
+    pub fn element(element: Element) -> Self {
+        Self {
+            key: element.key(),
+            title: element.tag.clone(),
+            label: "Element".into(),
+            body: Body::Element(Box::new(element)),
+        }
+    }
+
+    /// How an element of a web page looks. It goes along as a picture of its own.
+    fn picture(&self) -> Option<Picture> {
+        let Body::Element(element) = &self.body else {
+            return None;
+        };
+        let name = format!("element-{}.png", element.tag);
+        let bytes = element.picture.clone()?;
+        Some(new_picture(name, "image/png".into(), bytes))
+    }
+
     fn attachment(self) -> AgentAttachment {
+        let mut title = self.title;
         let text = match self.body {
             Body::Text(text) => text,
+            Body::Element(element) => {
+                title = format!("Browser element · {title}");
+                element.for_agent()
+            }
             Body::Review(review, _) => return AgentAttachment::Review(Box::new(review)),
         };
         AgentAttachment::Text(Box::new(AgentAttachmentText {
             r#type: Default::default(),
             mime_type: Default::default(),
             context_kind: None,
-            title: Some(Some(self.title)),
+            title: Some(Some(title)),
             text,
             external_resource: None,
         }))
@@ -92,11 +120,24 @@ impl Part {
                 ..Entry::plain(self.key.clone(), Glyph::Review, &self.title, &self.label)
             };
         }
+        let (glyph, name) = match self.body {
+            Body::Element(_) => (Glyph::Page, "browser element"),
+            Body::Text(_) | Body::Review(..) => (Glyph::File, "context"),
+        };
         Entry {
-            open_label: "Open context attachment".into(),
-            remove_label: Some("Remove context attachment".into()),
-            ..Entry::plain(self.key.clone(), Glyph::File, &self.title, &self.label)
+            open_label: format!("Open {name} attachment"),
+            remove_label: Some(format!("Remove {name} attachment")),
+            ..Entry::plain(self.key.clone(), glyph, &self.title, &self.label)
         }
+    }
+}
+
+fn new_picture(name: String, mime: String, bytes: Arc<[u8]>) -> Picture {
+    Picture {
+        id: format!("att_{}", uuid::Uuid::new_v4().simple()),
+        name: Some(name),
+        mime,
+        bytes,
     }
 }
 
@@ -135,12 +176,7 @@ pub struct Basket {
 impl Item {
     /// A picture that the user has here. Each one is another one, also if they look the same.
     pub fn picture(name: impl Into<String>, mime: impl Into<String>, bytes: Vec<u8>) -> Self {
-        Self::Picture(Picture {
-            id: format!("att_{}", uuid::Uuid::new_v4().simple()),
-            name: Some(name.into()),
-            mime: mime.into(),
-            bytes: bytes.into(),
-        })
+        Self::Picture(new_picture(name.into(), mime.into(), bytes.into()))
     }
 
     fn key(&self, at: usize) -> String {
@@ -381,7 +417,10 @@ pub fn split(items: Vec<Item>) -> (Vec<Picture>, Vec<AgentAttachment>) {
             Item::Returned(attachment) => others.push(attachment),
             Item::Reference(found) => others.push(found.attachment()),
             Item::Chat(chat) => others.push(AgentAttachment::Text(Box::new(chat))),
-            Item::Part(part) => others.push(part.attachment()),
+            Item::Part(part) => {
+                pictures.extend(part.picture());
+                others.push(part.attachment());
+            }
         }
     }
     (pictures, others)
@@ -389,8 +428,6 @@ pub fn split(items: Vec<Item>) -> (Vec<Picture>, Vec<AgentAttachment>) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use serde_json::{Value, json};
 
     use super::*;
@@ -489,6 +526,29 @@ mod tests {
         basket.show_parts(Rc::from([part("one"), part("two"), part("three")]));
         basket.arrived(true);
         assert_eq!(titles(&basket), ["a.csv", "From three"]);
+    }
+
+    #[test]
+    fn an_element_of_a_page_brings_its_picture_along() {
+        let element = Element {
+            tag: "button".into(),
+            picture: Some(Arc::from([1])),
+            ..Element::default()
+        };
+        let mut basket = Basket::default();
+        basket.show_parts(Rc::from([Part::element(element.clone())]));
+        let entry = basket.entries().remove(0);
+        assert_eq!((&*entry.title, &*entry.label), ("button", "Element"));
+        assert_eq!(entry.open_label, "Open browser element attachment");
+        let remove = entry.remove_label.as_deref();
+        assert_eq!(remove, Some("Remove browser element attachment"));
+        let (pictures, others) = split(basket.take_parts());
+        assert_eq!(pictures[0].name.as_deref(), Some("element-button.png"));
+        let [AgentAttachment::Text(text)] = &others[..] else {
+            panic!("it is a text");
+        };
+        assert_eq!(text.title, Some(Some("Browser element · button".into())));
+        assert_eq!(text.text, element.for_agent());
     }
 
     #[test]
