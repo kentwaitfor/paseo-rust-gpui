@@ -102,7 +102,12 @@ impl MessageBox {
                     .flex_col()
                     .gap_3()
                     .children(error)
-                    .child(div().flex().justify_end().child(self.draw_disc(sizes, cx))),
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .child(self.draw_disc(sizes, window, cx)),
+                    ),
             )
     }
 

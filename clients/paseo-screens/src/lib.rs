@@ -31,6 +31,7 @@ mod key_bar;
 mod keys;
 mod labels;
 mod last;
+mod launching;
 mod links;
 mod live_choices;
 mod managing;

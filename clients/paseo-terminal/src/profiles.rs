@@ -2,6 +2,8 @@
 //!
 //! A profile can say where a prompt goes. Whoever starts one from a menu writes none.
 
+mod older;
+
 use paseo_protocol::TerminalProfile;
 
 /// Marks the place of a prompt in a command or in one of its arguments.
@@ -40,19 +42,35 @@ impl Profile {
     /// Those that the daemon has, or Paseo's own if the daemon does not say.
     pub fn all(told: Option<&[TerminalProfile]>) -> Vec<Self> {
         match told {
-            Some(told) => told.iter().map(Self::from).collect(),
+            Some(told) => told
+                .iter()
+                .map(Self::from)
+                .map(older::with_prompt)
+                .collect(),
             None => own(),
         }
     }
 
-    /// Without a prompt. Arguments that only carry one are left out, because an empty one says
-    /// something else to a program.
+    /// Whether there is a place for a prompt in it.
+    pub fn takes_prompt(&self) -> bool {
+        let mut all = self.args.iter().chain([&self.command]);
+        all.any(|part| part.contains(PROMPT))
+    }
+
+    /// Without a prompt.
     pub fn launch(&self) -> Launch {
-        let args = self.args.iter().filter(|arg| !only_carries_prompt(arg));
+        self.launch_with("")
+    }
+
+    /// Arguments that only carry a prompt are left out if there is none, because an empty one says
+    /// something else to a program.
+    pub fn launch_with(&self, prompt: &str) -> Launch {
+        let args = self.args.iter();
+        let args = args.filter(|arg| !prompt.is_empty() || !only_carries_prompt(arg));
         Launch {
             name: self.name.clone(),
-            command: self.command.replace(PROMPT, ""),
-            args: args.map(|arg| arg.replace(PROMPT, "")).collect(),
+            command: self.command.replace(PROMPT, prompt),
+            args: args.map(|arg| arg.replace(PROMPT, prompt)).collect(),
         }
     }
 
@@ -62,6 +80,15 @@ impl Profile {
             Some(icon) => Sign::Chosen(icon.into()),
             None => Sign::Guessed(program(&self.command)),
         }
+    }
+}
+
+impl Launch {
+    /// To read, and not for a shell.
+    pub fn written(&self) -> String {
+        let args = self.args.iter().map(String::as_str);
+        let all: Vec<_> = [&*self.command].into_iter().chain(args).collect();
+        all.join(" ")
     }
 }
 
@@ -177,5 +204,16 @@ mod tests {
         let chosen = profile("cursor-agent", &[], Some("claude"));
         assert_eq!(chosen.sign(), Sign::Chosen("claude".into()));
         assert_eq!(profile("claude", &[], Some("")).sign(), Sign::None);
+    }
+
+    #[test]
+    fn a_prompt_goes_to_its_place() {
+        let echo = profile("sh", &["-c", "echo $0", PROMPT], None);
+        assert!(echo.takes_prompt());
+        let launch = echo.launch_with("two words");
+        assert_eq!(launch.args, ["-c", "echo $0", "two words"]);
+        assert_eq!(echo.launch().written(), "sh -c echo $0");
+        assert!(profile("{{{prompt}}}", &[], None).takes_prompt());
+        assert!(!profile("sh", &["-c", "ls"], None).takes_prompt());
     }
 }

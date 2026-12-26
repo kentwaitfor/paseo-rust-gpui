@@ -302,6 +302,7 @@ fn new_workspace() -> NewWorkspace {
         draft: "draft_1".into(),
         source: serde_json::from_value(source).unwrap(),
         agent: Some(new_agent()),
+        about: String::new(),
     }
 }
 

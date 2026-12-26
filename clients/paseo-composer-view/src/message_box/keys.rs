@@ -12,7 +12,8 @@ impl Answers for MessageBox {
     fn can_run(&self, action: Action, _: &Window, cx: &App) -> bool {
         match action {
             // The button that it opens above is not there in the large box.
-            Action::ToggleModels => {
+            // Nor in a box for a terminal.
+            Action::ToggleModels if self.launching().is_none() => {
                 let row = self.row.read(cx);
                 let is_open = row.has_open_models(cx);
                 let can_open = row.is_folded() || !self.is_large && row.list_of_models().is_some();

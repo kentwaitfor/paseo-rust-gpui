@@ -3,6 +3,7 @@
 
 mod field;
 mod hosts;
+mod launch;
 pub mod names;
 mod toolbar;
 
@@ -21,18 +22,20 @@ use paseo_ui::control::{Control, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
+use paseo_ui::menu::{Menu, MenuEvent};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::picker::{self, Finds, Opens, Picker, PickerEvent, Searched, choice_button};
 use paseo_ui::pointer::sizing;
 use paseo_ui::theme::{ActiveTheme, Theme, icon};
 use paseo_workspaces::ProjectKey;
 use paseo_workspaces::new_workspace::{
-    Action, Base, BaseId, Bases, Candidate, Choice, Existing, Isolation, Kind, Place, branch_name,
-    existing, holder, number_of, without_home,
+    Action, Base, BaseId, Bases, Candidate, Choice, Existing, Isolation, Kind, Place, Target,
+    branch_name, existing, holder, number_of, without_home,
 };
 
 use self::field::Field;
 pub use self::hosts::{Daemon, Link, Way};
+pub use self::launch::{Launches, Program};
 use self::toolbar::Toolbar;
 use crate::ago::ago;
 use crate::mark;
@@ -60,6 +63,7 @@ pub struct Fields {
     pub worktrees: Vec<CheckoutWorktree>,
     /// `None` where nothing starts from it.
     pub base: Option<BaseField>,
+    pub launch: Launches,
     /// The workspace is on its way.
     pub is_locked: bool,
 }
@@ -108,6 +112,9 @@ pub enum FieldsEvent {
     Action(Kind, Action),
     /// Bases with this text are needed now. `None` as soon as nobody looks at them any more.
     Seek(Option<String>),
+    Launch(Target),
+    /// To change the profiles for terminals.
+    ManageProfiles,
     /// A list has closed, and the keyboard can go back to the message.
     Done,
 }
@@ -127,10 +134,11 @@ pub struct FieldsView {
     places: Entity<Picker<Spot>>,
     worktrees: Entity<Picker<String>>,
     bases: Entity<Picker<BaseId>>,
+    launches: Entity<Menu<launch::Pick>>,
     /// Which bases the list shows.
     kind: Kind,
     _seek: Option<Task<()>>,
-    _heard: [Subscription; 6],
+    _heard: [Subscription; 7],
 }
 
 impl EventEmitter<FieldsEvent> for FieldsView {}
@@ -203,6 +211,7 @@ impl FieldsView {
                     })
             })
         };
+        let launches = launch::menu(cx);
         let heard = [
             cx.subscribe(&projects, |own, _, event, cx| match event {
                 PickerEvent::Picked(Some(key)) => own.want(FieldsEvent::Project(key.clone()), cx),
@@ -235,6 +244,15 @@ impl FieldsView {
                     let _ = own.update(cx, ask);
                 }));
             }),
+            cx.subscribe(&launches, |own, _, event, cx| match event {
+                MenuEvent::Chosen(launch::Pick::Launch(target)) => {
+                    own.want(FieldsEvent::Launch(target.clone()), cx);
+                }
+                MenuEvent::Chosen(launch::Pick::Manage) => {
+                    own.want(FieldsEvent::ManageProfiles, cx);
+                }
+                MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
+            }),
         ];
         let own = Self {
             shown,
@@ -244,6 +262,7 @@ impl FieldsView {
             places,
             worktrees,
             bases,
+            launches,
             kind: Kind::Branch,
             _seek: None,
             _heard: heard,
@@ -339,6 +358,8 @@ impl FieldsView {
         self.fill_places(cx);
         self.fill_worktrees(cx);
         self.fill_bases(cx);
+        let launches = self.shown.launch.entries();
+        self.launches.update(cx, |menu, cx| menu.show(launches, cx));
     }
 
     fn fill_projects(&self, cx: &mut Context<Self>) {
@@ -586,6 +607,7 @@ struct Says {
     icon: AnyElement,
     before: Option<&'static str>,
     value: SharedString,
+    after: Option<SharedString>,
 }
 
 impl Says {
@@ -594,6 +616,7 @@ impl Says {
             icon,
             before: None,
             value: value.into(),
+            after: None,
         }
     }
 }
@@ -608,6 +631,7 @@ impl FieldsView {
             icon: says.icon,
             before: says.before,
             value: says.value,
+            after: says.after,
             is_disabled: self.shown.is_locked,
         }
     }
@@ -695,7 +719,7 @@ impl FieldsView {
         })
     }
 
-    /// The four of them. The last two are not always there.
+    /// All but the last one. Two of them are not always there.
     fn draw_fields(&self, is_compact: bool, window: &Window, cx: &App) -> [Option<Control>; 4] {
         let theme = cx.theme();
         let draw = |field: Field| {
@@ -722,6 +746,20 @@ impl FieldsView {
     }
 }
 
+impl FieldsView {
+    fn draw_launch(&self, is_compact: bool, window: &Window, cx: &App) -> Control {
+        let field = self.launch_field(cx.theme());
+        let group = group(&field.name);
+        let menu = self.launches.clone();
+        field
+            .draw(group, is_compact, window, cx)
+            .on_click(Box::new(move |_, window, cx| {
+                menu.update(cx, |menu, cx| menu.toggle(window, cx));
+            }))
+            .child(self.launches.clone())
+    }
+}
+
 fn kept_free() -> Div {
     div().h(field::HEIGHT).flex_none()
 }
@@ -731,6 +769,7 @@ impl Render for FieldsView {
         const BELOW: Pixels = px(16.);
         let is_compact = Sizes::new(window, cx).is_compact;
         let fields = self.draw_fields(is_compact, window, cx);
+        let launch = self.draw_launch(is_compact, window, cx);
         let row = div()
             .named(names::FIELDS)
             .w_full()
@@ -745,10 +784,13 @@ impl Render for FieldsView {
             return row
                 .flex_col()
                 .children(fields.into_iter().flatten())
+                .child(launch)
                 .children((0..missing).map(|_| kept_free()));
         }
         row.items_center()
             .min_h(field::row_height(window, cx))
             .children(fields.into_iter().flatten())
+            .child(div().flex_1())
+            .child(launch)
     }
 }

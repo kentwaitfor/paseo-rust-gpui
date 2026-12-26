@@ -106,11 +106,19 @@ pub(crate) fn follow(
                 Asked::OpenSettings if is_open && settings.read(cx).is_at_list() => {
                     shell.update(cx, |shell, cx| shell.uncover(cx));
                 }
-                Asked::ToggleSettings | Asked::OpenSettings | Asked::AgentProfiles => {
+                Asked::ToggleSettings
+                | Asked::OpenSettings
+                | Asked::AgentProfiles
+                | Asked::TerminalProfiles => {
                     settings.update(cx, |settings, cx| {
                         settings.start_over(cx);
-                        if matches!(asked, Asked::AgentProfiles) {
-                            settings.open(Page::Host(HostPage::AgentProfiles), cx);
+                        let page = match asked {
+                            Asked::AgentProfiles => Some(HostPage::AgentProfiles),
+                            Asked::TerminalProfiles => Some(HostPage::Terminals),
+                            _ => None,
+                        };
+                        if let Some(page) = page {
+                            settings.open(Page::Host(page), cx);
                         }
                     });
                     let settings = settings.clone().into();

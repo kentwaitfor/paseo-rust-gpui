@@ -57,6 +57,7 @@ pub enum Isolation {
     Worktree,
 }
 
+/// What a new workspace starts with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -64,9 +65,12 @@ pub enum Isolation {
     rename_all_fields = "camelCase"
 )]
 #[serde(deny_unknown_fields)]
-enum LaunchTarget {
+pub enum LaunchTarget {
     Chat {},
-    Terminal { profile_id: String },
+    /// In Paseo, a terminal without a profile has the profile "blank".
+    Terminal {
+        profile_id: String,
+    },
 }
 
 /// The shape that the first versions of Paseo wrote.
@@ -176,6 +180,14 @@ impl LastUsed {
 
     pub fn choose_isolation(&mut self, isolation: Isolation) {
         self.isolation = Some(isolation);
+    }
+
+    pub const fn launch_target(&self) -> Option<&LaunchTarget> {
+        self.launch_target.as_ref()
+    }
+
+    pub fn choose_launch_target(&mut self, target: LaunchTarget) {
+        self.launch_target = Some(target);
     }
 
     pub(crate) fn of(&self, provider: &str) -> Option<&Choices> {

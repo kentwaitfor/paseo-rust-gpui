@@ -52,6 +52,9 @@ impl MessageBox {
 
     /// What is written has links to them.
     pub(super) fn follow_links(&self, cx: &mut Context<Self>) {
+        if self.launching().is_some() {
+            return;
+        }
         let text = self.text(cx).to_owned();
         let attached: Vec<_> = self.items().iter().filter_map(Item::reference).collect();
         self.references
@@ -65,7 +68,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) {
         // A new workspace can start from a change request.
-        let creates = self.feed.purpose != Purpose::Send;
+        let creates = self.feed.purpose == Purpose::Create;
         match event {
             ReferenceEvent::Search(text) => cx.emit(BoxEvent::SearchReferences(text.clone())),
             ReferenceEvent::Attach(found) => {

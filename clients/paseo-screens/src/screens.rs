@@ -504,6 +504,7 @@ impl Screens {
         self.follow_arrival(cx);
         self.remember_project();
         self.show_page(window, cx);
+        self.show_launcher(window, cx);
         self.make_terminal(window, cx);
         self.restart_scripts(window, cx);
         self.list_terminals(cx);
