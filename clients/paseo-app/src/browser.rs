@@ -1,4 +1,4 @@
-//! The program with Chromium, which shows web pages in tabs. On a Mac it is still to come.
+//! The program with Chromium, which shows web pages in tabs.
 
 use std::env;
 use std::io;
@@ -9,7 +9,7 @@ use paseo_browser_program::{NAME, Program};
 
 use crate::storage;
 
-/// Where it is, unless it is in the folder `browser` beside the app.
+/// Where it is, unless it is with the app.
 const CHOSEN: &str = "PASEO_BROWSER_HOST";
 const FOLDER: &str = "browser";
 
@@ -31,5 +31,11 @@ fn place() -> io::Result<PathBuf> {
     if let Some(chosen) = chosen {
         return Ok(chosen.into());
     }
-    Ok(env::current_exe()?.with_file_name(FOLDER).join(NAME))
+    let own = env::current_exe()?;
+    // On a Mac both are app bundles, and this is where one has the programs of its own.
+    if cfg!(target_os = "macos") {
+        let place = format!("../Frameworks/{NAME}.app/Contents/MacOS/{NAME}");
+        return Ok(own.with_file_name(place));
+    }
+    Ok(own.with_file_name(FOLDER).join(NAME))
 }

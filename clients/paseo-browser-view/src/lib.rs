@@ -11,6 +11,8 @@
 //! ```
 
 mod bar;
+#[cfg(target_os = "macos")]
+mod layer;
 pub mod names;
 mod page;
 mod pane;

@@ -36,6 +36,8 @@ pub struct BrowserPane {
     pub(crate) held: Modifiers,
     pub(crate) composing: Option<Composing>,
     is_active: bool,
+    #[cfg(target_os = "macos")]
+    pub(crate) layer: Option<crate::layer::Layer>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -105,6 +107,8 @@ impl BrowserPane {
             held: Modifiers::default(),
             composing: None,
             is_active: false,
+            #[cfg(target_os = "macos")]
+            layer: crate::layer::Layer::new(window, cx),
             _subscriptions: subscriptions,
         };
         pane.follow(window, cx);
@@ -250,6 +254,10 @@ impl BrowserPane {
 
 impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "macos")]
+        if let Some(layer) = &self.layer {
+            layer.set_ground(cx.theme().colors.surface0.into(), cx);
+        }
         let tabs = self.tabs.read(cx);
         let browser = tabs.get(&self.id);
         let ground = div()
