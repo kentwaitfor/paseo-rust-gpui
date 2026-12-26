@@ -1,6 +1,6 @@
 //! Asks GitHub through the user's own `gh`. It handles the sign-in, and its tokens stay with it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use paseo_core::tickets::{Kind, Ticket, query};
 use super::host_program::{Call, HostProgram};
 use super::program::Launch;
 use crate::code_hosts::{
-    Answers, AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool, Wanted,
+    Answers, AskedCheck, CodeHost, Failure, Opened, Place, SearchRules, Tool, Wanted, Watching,
 };
 
 mod acting;
@@ -29,6 +29,7 @@ mod pictures;
 mod reading;
 mod repositories;
 mod tickets;
+mod watching;
 mod writing;
 
 use super::kept::Kept;
@@ -53,6 +54,8 @@ pub struct GitHub {
     /// When the sign-in on a host was last seen to work.
     signed_in: Mutex<HashMap<String, Instant>>,
     memory: batch::Memory,
+    /// The hosts of companies where the sign-in is known to work without the user's variables.
+    watched_hosts: Mutex<HashSet<String>>,
     logs: checks::Logs,
     // As in Paseo, these count for a while. The first part is the folder.
     timelines: Kept<(String, u64), Result<Timeline, NoTimeline>>,
@@ -80,6 +83,7 @@ impl GitHub {
             program,
             signed_in: Mutex::default(),
             memory: batch::Memory::default(),
+            watched_hosts: Mutex::default(),
             logs: checks::Logs::default(),
             timelines: Kept::lasting(FRESH),
             checks: Kept::lasting(FRESH),
@@ -268,6 +272,10 @@ impl CodeHost for GitHub {
             self.searches.get(key, ask).await
         }
         .boxed()
+    }
+
+    fn watching(&self) -> Option<&dyn Watching> {
+        Some(self)
     }
 
     fn search_rules(&self) -> SearchRules {

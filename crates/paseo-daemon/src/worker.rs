@@ -37,6 +37,7 @@ use crate::scripts::Scripts;
 use crate::terminal_worker;
 use crate::terminals::{self, Terminals};
 use crate::updates::Updates;
+use crate::watches::Watches;
 use crate::workspaces::Directory;
 
 /// How long the end may take. The supervisor is about to use force then.
@@ -110,6 +111,12 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     settings::shown(&config.settings).context("config.json has a wrong setting")?;
     let prompt = config.settings.resume_prompt();
     let active = workspaces.active().await;
+    let code_hosts = Arc::new(CodeHosts::default());
+    let audience = Arc::new(Arc::downgrade(&agents));
+    // Before the followers, for whom an agent that watches something is not done.
+    let sources = Arc::<CodeHosts>::clone(&code_hosts);
+    let watches = Watches::start(&config.home, sources, audience).await;
+    agents.forget_watches(&watches);
     // Before anything happens to the agents, so that their followers miss nothing.
     let followers = agents.tell_followers(server_id.clone()).await?;
     agents.go_on(prompt.as_deref(), &active).await;
@@ -142,7 +149,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         icons: Icons::new(&config.home),
         installations: Arc::new(Installations::new(Arc::clone(&updates))),
         home: config.home.clone(),
-        code_hosts: CodeHosts::default(),
+        code_hosts,
+        watches,
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         sessions: Sessions::new(Arc::clone(&updates)),
@@ -220,6 +228,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     begun(stopping.follow()).await;
     tracing::info!("stopping");
+    daemon.watches.close().await;
     daemon.followers.stop();
     daemon.agents.refuse_new();
     let end = async {

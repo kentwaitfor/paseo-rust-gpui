@@ -28,6 +28,7 @@ mod supervisor;
 mod terminal_worker;
 mod terminals;
 mod updates;
+mod watches;
 mod worker;
 mod workspaces;
 
