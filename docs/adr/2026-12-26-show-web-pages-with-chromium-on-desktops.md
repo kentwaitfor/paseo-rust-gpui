@@ -1,6 +1,6 @@
 # Show web pages with Chromium on desktops
 
-Status: proposed
+Status: accepted
 
 ## The question
 
