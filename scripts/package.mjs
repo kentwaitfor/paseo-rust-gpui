@@ -28,6 +28,8 @@ const SUMMARY = "Runs coding agents on your machines, in one app";
 const ICONS = path.join(ROOT, "assets/icon");
 /** The oldest one that Paseo's app runs on. */
 const OLDEST_MACOS = "13.0";
+/** The C library of Ubuntu 22.04, on which Paseo makes its packages. A program needs at least the one that it was built with. */
+const OLDEST_GLIBC = "2.35";
 
 /** Claude's helper runs in it. */
 const NODE = {
@@ -270,13 +272,26 @@ async function forMac({ version, options, into, work }) {
   return [file];
 }
 
-/** What the programs need from the system. The last ones are only looked for while the app runs. */
+/** Whether programs that are built with this C library may not start on the oldest system. */
+export const isTooNew = (glibc) => glibc.localeCompare(OLDEST_GLIBC, "en", { numeric: true }) > 0;
+
+function warnOfNewSystem() {
+  const { glibcVersionRuntime: glibc } = process.report.getReport().header;
+  if (!glibc || !isTooNew(glibc)) return;
+  console.warn(`These packages may not start on systems older than this one, which has glibc ${glibc}.`);
+  console.warn(`Packages for other people have to be made with glibc ${OLDEST_GLIBC}, such as on Ubuntu 22.04.`);
+}
+
+/**
+ * What the programs need from the system. The last ones are only looked for while the app runs. GPUI draws with Vulkan,
+ * and with OpenGL through libEGL where that is missing.
+ */
 function needs(work, programs) {
   const folder = path.join(work, "needs");
   run("mkdir", ["-p", path.join(folder, "debian")]);
   run("touch", [path.join(folder, "debian/control")]);
   const found = read("dpkg-shlibdeps", ["-O", ...programs], { cwd: folder });
-  return [found.trim().replace("shlibs:Depends=", ""), "libvulkan1", "libwayland-client0"].join(", ");
+  return [found.trim().replace("shlibs:Depends=", ""), "libegl1", "libvulkan1", "libwayland-client0"].join(", ");
 }
 
 /** Only the owner may change files, whatever the machine that makes the package allows for new ones. */
@@ -285,6 +300,7 @@ const readableForAll = (folder) => run("chmod", ["-R", "u=rwX,go=rX", folder]);
 const kilobytes = (folder) => Number(read("du", ["-sk", folder]).split("\t")[0]);
 
 async function forLinux({ version, options, into, work }) {
+  warnOfNewSystem();
   const root = path.join(work, "root");
   const app = path.join(root, "opt", PACKAGE);
   await rm(root, { recursive: true, force: true });

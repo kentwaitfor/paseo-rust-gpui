@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { control, debianVersion, desktopEntry, fileNames, holds, infoPlist, isClaudeCode, licenseEntry, remapped } from "./package.mjs";
+import { control, debianVersion, desktopEntry, fileNames, holds, infoPlist, isClaudeCode, isTooNew, licenseEntry, remapped } from "./package.mjs";
 
 test("packages are called as Paseo's are", () => {
   assert.deepEqual(fileNames("0.22.4-alpha.1", "arm64"), {
@@ -62,4 +62,11 @@ test("Claude Code is told apart from the SDK that starts it", () => {
   assert.ok(isClaudeCode("@anthropic-ai/claude-agent-sdk-darwin-arm64"));
   assert.ok(!isClaudeCode("@anthropic-ai/claude-agent-sdk"));
   assert.ok(!isClaudeCode("@anthropic-ai/sdk"));
+});
+
+test("a system with a newer C library than Paseo's is told apart", () => {
+  assert.ok(isTooNew("2.39"));
+  assert.ok(isTooNew("2.100"));
+  assert.ok(!isTooNew("2.35"));
+  assert.ok(!isTooNew("2.4"));
 });
