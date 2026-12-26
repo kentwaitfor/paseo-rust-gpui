@@ -21,6 +21,11 @@ fn pixel_area(area: &Rect) -> PixelArea {
     }
 }
 
+/// Whether a page may go there. Files of this machine and other programs are not for it.
+fn is_from_the_web(address: &str) -> bool {
+    address.starts_with("https:") || address.starts_with("http:") || address == "about:blank"
+}
+
 wrap_client! {
     pub struct Events {
         page: Rc<Page>,
@@ -228,6 +233,11 @@ wrap_display_handler! {
             }
         }
 
+        fn on_favicon_urlchange(&self, _browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let address = icon_urls.and_then(|icons| std::mem::take(icons).into_iter().next());
+            self.page.tell(PageTell::Icon { address });
+        }
+
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             self.page.tell(PageTell::Title { title: text(title) });
         }
@@ -294,6 +304,36 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: c_int,
+            is_redirect: c_int,
+        ) -> c_int {
+            let Some(request) = request else { return 0 };
+            let address = CefString::from(&request.url()).to_string();
+            let is_refused = !is_from_the_web(&address);
+            if is_redirect == 0 && frame.is_some_and(|frame| frame.is_main() == 1) {
+                self.page.tell(PageTell::Leaves { address });
+            }
+            is_refused.into()
+        }
+
+        /// A click that asks for another tab.
+        fn on_open_urlfrom_tab(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            target_url: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+        ) -> c_int {
+            self.page.tell(PageTell::WantsPage { address: text(target_url) });
+            1
+        }
+
         fn on_render_process_terminated(
             &self,
             _browser: Option<&mut Browser>,

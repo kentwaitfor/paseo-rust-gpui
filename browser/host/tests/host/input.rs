@@ -162,10 +162,10 @@ fn an_input_method_changes_its_text_until_it_is_done() {
 #[test]
 fn a_list_is_part_of_the_picture() {
     let mut program = start();
-    let white = |picture: &crate::program::Picture| picture.at(190, 146) == [255; 3];
-    program.see(ONE, "nothing below the choice", white);
+    let clear = |picture: &crate::program::Picture| picture.is_clear(190, 146);
+    program.see(ONE, "nothing below the choice", clear);
     click(&mut program, Button::Left, 20., 120.);
-    program.see(ONE, "the list", |picture| !white(picture));
+    program.see(ONE, "the list", |picture| !clear(picture));
     press(&mut program, "down", None, Held::default());
     press(&mut program, "enter", None, Held::default());
     program.becomes(ONE, "document.querySelector('select').value", "Two");

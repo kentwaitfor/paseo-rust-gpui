@@ -62,7 +62,12 @@ pub enum PageAsk {
     Load {
         address: String,
     },
-    Reload,
+    /// `anew` also gets what Chromium kept of the page once more.
+    Reload {
+        anew: bool,
+    },
+    /// Stop loading, and keep what is there.
+    Stop,
     Back,
     Forward,
     /// The app has read this picture, and its buffer is free again.
@@ -188,8 +193,17 @@ pub enum PageTell {
     Cursor {
         cursor: Cursor,
     },
+    /// The page wants to go there, but need not arrive. Only pages from the web may be in a page, so another address
+    /// goes nowhere.
+    Leaves {
+        address: String,
+    },
     Address {
         address: String,
+    },
+    /// Where the picture of the page is, if it has one.
+    Icon {
+        address: Option<String>,
     },
     Title {
         title: String,

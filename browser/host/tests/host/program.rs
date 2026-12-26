@@ -71,6 +71,11 @@ impl Picture {
             self.bytes[start],
         ]
     }
+
+    pub fn is_clear(&self, x: u32, y: u32) -> bool {
+        let start = (y * self.width + x) as usize * 4;
+        self.bytes[start..start + 4] == [0; 4]
+    }
 }
 
 impl Program {
@@ -173,6 +178,16 @@ impl Program {
             Tell::Page { page: of, tell } if *of == page => found(tell),
             _ => None,
         })
+    }
+
+    /// Whether such a message has come already.
+    pub fn now(&mut self, page: PageId, is_it: impl Fn(&PageTell) -> bool) -> bool {
+        while let Ok(tell) = self.told.try_recv() {
+            self.take(tell);
+        }
+        self.kept
+            .iter()
+            .any(|tell| matches!(tell, Tell::Page { page: of, tell } if *of == page && is_it(tell)))
     }
 
     /// Read pictures as the app does, and keep the rest.

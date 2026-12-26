@@ -52,7 +52,8 @@ impl Page {
         };
         let settings = BrowserSettings {
             windowless_frame_rate: 60,
-            background_color: 0xFFFF_FFFF,
+            // A page without a background lets the app shine through, as in Paseo.
+            background_color: 0,
             ..Default::default()
         };
         let mut client = Events::new(self.clone());
@@ -125,7 +126,9 @@ impl Page {
                     frame.load_url(Some(&address.as_str().into()));
                 }
             }
-            PageAsk::Reload => browser.reload(),
+            PageAsk::Reload { anew: false } => browser.reload(),
+            PageAsk::Reload { anew: true } => browser.reload_ignore_cache(),
+            PageAsk::Stop => browser.stop_load(),
             PageAsk::Back => browser.go_back(),
             PageAsk::Forward => browser.go_forward(),
             PageAsk::PictureRead { buffer } => {

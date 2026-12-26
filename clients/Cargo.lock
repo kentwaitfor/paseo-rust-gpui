@@ -4092,11 +4092,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-browser"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-browser-link",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
 name = "paseo-browser-link"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-browser-program"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "async-channel",
+ "memmap2",
+ "paseo-browser",
+ "paseo-browser-link",
 ]
 
 [[package]]
