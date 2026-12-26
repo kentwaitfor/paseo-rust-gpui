@@ -3,7 +3,7 @@
 mod folder;
 pub(crate) mod report;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -140,6 +140,8 @@ pub(crate) struct Connected {
     known: RefCell<paseo_hosts::Host>,
     /// The kind of machine that it runs on, as it said last.
     kind: RefCell<Option<String>>,
+    /// Whether it was reached since the app started.
+    was_reached: Cell<bool>,
     connection: Direct,
     pub(crate) client: Client,
     directory: FollowedDirectory,
@@ -268,6 +270,10 @@ impl std::ops::Deref for Shared {
 }
 
 impl Daemon for Shared {
+    fn reach_again(&self) {
+        self.client.came_to_front();
+    }
+
     fn view(&self, agents: &BTreeSet<AgentId>) {
         let ids = || agents.iter().map(ToString::to_string);
         self.viewer.show(ids());
@@ -848,6 +854,29 @@ impl Connected {
         });
     }
 
+    fn reach(&self, status: &Status) -> paseo_screens::Reach {
+        use paseo_screens::Reach;
+
+        if status.state == State::Connected {
+            self.was_reached.set(true);
+        }
+        if let Some(why) = &status.rejection {
+            let (known, message) = (self.known.borrow(), why.message.as_deref());
+            let refusal = Refusal::new(&why.reason, &why.accepts, message, known.label());
+            return Reach::Refused(refusal);
+        }
+        match &status.state {
+            State::Connected => Reach::Online,
+            State::Idle | State::Connecting { .. } => Reach::Connecting,
+            State::Closed => Reach::Offline,
+            State::Disconnected { .. } if !self.was_reached.get() => Reach::Connecting,
+            State::Disconnected { reason, .. } => {
+                let why = reason.clone().or_else(|| status.last_error.clone());
+                why.map_or(Reach::Offline, Reach::Failed)
+            }
+        }
+    }
+
     fn told(&self) -> Told {
         let config = self.config.shown().config;
         let profiles = config
@@ -866,6 +895,7 @@ impl Connected {
             machine: describe(kind.as_deref(), &known, &self.connection),
             host: server.map(|server| server.server_id.clone()),
             is_connected: status.state == State::Connected,
+            reach: self.reach(&status),
             name: Some(known.label().to_owned()),
             has_times: can("workspaceSortTimes"),
             has_queue: can("agentMessageQueue"),
@@ -997,6 +1027,7 @@ fn follow_host(
         host: host.clone(),
         known: RefCell::new(known),
         kind: RefCell::default(),
+        was_reached: Cell::default(),
         connection: link.connection.clone(),
         client: client.clone(),
         directory: client.directory(),
@@ -1132,6 +1163,7 @@ pub(crate) fn connect(
             | Asked::AgentProfiles
             | Asked::ToggleSettings
             | Asked::Diagnostics
+            | Asked::DaemonSettings
             | Asked::TerminalProfiles => {}
         })
         .detach();

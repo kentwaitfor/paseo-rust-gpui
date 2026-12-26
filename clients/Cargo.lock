@@ -4510,6 +4510,7 @@ dependencies = [
  "paseo-files",
  "paseo-files-view",
  "paseo-git-actions",
+ "paseo-hosts",
  "paseo-profiles-view",
  "paseo-protocol",
  "paseo-pull-request",

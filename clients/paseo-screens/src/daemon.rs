@@ -52,6 +52,7 @@ use crate::workspace_archives::ArchivesWorkspaces;
 use crate::background_work::BackgroundWork;
 use crate::center::SearchesArchive;
 use crate::setups::{PreparesWorktrees, SetupAbilities};
+use crate::unreachable::Reach;
 use crate::workspaces::{Machine, Workspaces};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
@@ -114,6 +115,8 @@ pub trait Daemon:
     + SearchesArchive
     + Workspaces
 {
+    /// Tries at once to reach it, also if it refused the app before.
+    fn reach_again(&self);
     /// The user looks at the chats with these agents, and at no others. What their providers started comes
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on, and what they run
     /// in the background to [`Screens::follow_background_work`](crate::Screens::follow_background_work).
@@ -383,7 +386,8 @@ pub struct Told {
     pub host: Option<String>,
     pub machine: Machine,
     pub is_connected: bool,
-    /// What its machine is called.
+    pub reach: Reach,
+    /// What the user calls it, or else what its machine is called.
     pub name: Option<String>,
     /// Whether it says when a workspace was made and last used.
     pub has_times: bool,

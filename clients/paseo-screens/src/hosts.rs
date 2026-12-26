@@ -244,9 +244,11 @@ impl Screens {
         open.or_else(first).cloned()
     }
 
-    /// The same for those who tell the screens about the daemons.
+    /// The daemon of the open workspace, also while nothing is known of it, or else the first one.
     pub fn open_host(&self) -> Option<HostId> {
-        self.host()
+        let open = self.selected.as_ref().map(|key| &key.host);
+        let open = open.filter(|host| self.hosts.at(host).is_some());
+        open.cloned().or_else(|| self.host())
     }
 
     /// What the daemon told that the user is at.
@@ -277,6 +279,7 @@ impl HostState {
             Some(_) => told,
             None => Told {
                 is_connected: told.is_connected,
+                reach: told.reach,
                 directory: told.directory,
                 machine: told.machine,
                 name: told.name,
