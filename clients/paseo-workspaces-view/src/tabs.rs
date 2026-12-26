@@ -587,10 +587,28 @@ impl TabsView {
         );
         frame.child(measure.absolute().size_full()).on_mouse_down(
             MouseButton::Left,
-            move |event, _, cx| {
-                let _ = holding.update(cx, |panes, _| panes.hold_tab(&own, event.position));
+            move |event, window, cx| {
+                let _ = holding.update(cx, |panes, _| panes.hold_tab(&own, event.position, window));
             },
         )
+    }
+
+    /// The keyboard takes hold of it too. While it has one, the keys press the tab as usual.
+    fn held_by_keys(&self, tab: &Tab, button: Control) -> Control {
+        let Some((_, panes)) = self.pane.clone() else {
+            return button;
+        };
+        let tab = tab.clone();
+        button.on_key(move |event, window, cx| {
+            if !matches!(event.keystroke.key.as_str(), "space" | "enter") {
+                return;
+            }
+            let holds = panes.update(cx, |panes, cx| panes.lift_tab(&tab, window, cx));
+            if holds.unwrap_or(false) {
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        })
     }
 
     fn draw(&self, room: Pixels, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -645,6 +663,7 @@ impl TabsView {
             let (menu, close) = (tab.subject.clone(), tab.subject.clone());
             let left = tab.subject.clone();
             let button = button.on_click(Self::on_press(TabsEvent::Select(menu.clone()), cx));
+            let button = self.held_by_keys(tab, button);
             let cross = self.draw_cross(tab, look, group.clone(), cx);
             let frame = div().named(Name::of(group.as_ref(), "frame"));
             self.measure(tab, frame)

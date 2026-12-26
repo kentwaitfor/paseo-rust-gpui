@@ -67,7 +67,7 @@ pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closed::{ClosedTab, ClosedTabs};
 pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
-pub use dragging::{Spot, TabDrop, TabPlaces, row_speed};
+pub use dragging::{Arrow, Scrolled, Spot, Step, TabDrop, TabPlaces, row_speed};
 pub use drops::{DropPlace, Insertion};
 pub use elsewhere::{Elsewhere, changed_lines};
 pub use everywhere::{Everywhere, Found};
