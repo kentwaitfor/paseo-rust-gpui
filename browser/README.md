@@ -1,6 +1,6 @@
 # The program that runs Chromium
 
-The browser pane of the app shows its pages with Chromium, on Linux and later on the Mac.
+The browser pane of the app shows its pages with Chromium, on Linux and on the Mac.
 [A decision](../docs/adr/2026-12-26-show-web-pages-with-chromium-on-desktops.md) says why. Chromium runs in this program and not in
 the app, so a crash of it does not end the app.
 
@@ -16,7 +16,8 @@ node browser/build.mjs --test     # also runs the tests with the real Chromium
 ```
 
 The program is then in `browser/target/paseo-browser-host`, with everything it needs beside it. The download is about
-260 MB, and the script checks it against a known SHA-256. The tests load pages only from your own machine.
+260 MB on Linux and 106 MB on a Mac, and the script checks it against a known SHA-256. The tests load pages only from
+your own machine.
 
 Ubuntu 23.10 and later allow Chromium's sandbox only to programs that a file in `/etc/apparmor.d` names:
 
@@ -25,13 +26,28 @@ node browser/build.mjs --apparmor | sudo tee /etc/apparmor.d/paseo-browser-host
 sudo apparmor_parser --replace /etc/apparmor.d/paseo-browser-host
 ```
 
+A Mac needs CMake and Ninja for the build. There the program is `paseo-browser-host.app`, because Chromium finds its library
+and its helpers only inside of an app bundle. Its signature is good for your own machine only. Keep the app and the folder
+for its data off external disks: the system asks before a program may use one, and Chromium's helpers wait for the answer
+without end.
+
+## How pictures get to the app
+
+On Linux, the program writes each picture into memory that both sides see. A Mac has a way without the processor: a picture
+stays with the graphics chip as a surface. The app opens a port with `clients/paseo-browser-surfaces` and passes its name with
+`--surfaces-to`. The program sends a few surfaces through it for each page and draws into those that the app does not show.
+The app takes surfaces only from the program that it started. Without `--surfaces-to`, a Mac works like Linux.
+
 ## Use it in the app
 
-The Linux app looks for `browser/paseo-browser-host` beside its own program. To use one from another place, name it:
+The app looks for its own copy: on Linux it is `browser/paseo-browser-host` beside the app's program, and on a Mac it is
+`Contents/Frameworks/paseo-browser-host.app` in the app's bundle. To use one from another place, name it. This is for Linux:
 
 ```sh
-PASEO_BROWSER_HOST="$PWD/browser/target/paseo-browser-host" cargo run --manifest-path clients/Cargo.toml -p paseo-app
+PASEO_BROWSER_HOST="$PWD/browser/target/paseo-browser-host/paseo-browser-host" cargo run --manifest-path clients/Cargo.toml -p paseo-app
 ```
+
+On a Mac, the end of the path is `paseo-browser-host.app/Contents/MacOS/paseo-browser-host`.
 
 Without it, the app works as usual, and a web page says that the browser is missing. Cookies and other data of the pages are in the
 folder `browser` of the app's own data.

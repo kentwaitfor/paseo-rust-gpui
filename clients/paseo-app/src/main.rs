@@ -3,7 +3,7 @@
 mod adding;
 mod archive;
 mod background_work;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod browser;
 mod changing;
 mod daemon;
@@ -75,7 +75,7 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
     shell::init(choices.read(cx).preference(), device, cx);
     choices.update(cx, |choices, cx| choices.set_look(cx));
     paseo_screens::init(cx);
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     browser::offer(cx);
     settings::tell_screens(&choices, cx);
     let options = window_options(cx);

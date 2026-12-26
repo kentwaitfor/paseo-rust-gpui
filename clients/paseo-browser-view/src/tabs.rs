@@ -2,10 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::Arc;
 
 use async_channel::Receiver;
-use gpui::{App, Context, EventEmitter, RenderImage, Task, Window};
+use gpui::{App, Context, EventEmitter, Task, Window};
 use paseo_browser::Viewport;
 use paseo_browser::{
     Address, Browser, BrowserId, Browsers, Drawing, Engine, Heard, Icons, Pages, Running, Told,
@@ -14,7 +13,7 @@ use paseo_browser::{
 use paseo_browser_link::{PageAsk, View};
 use paseo_ui::storage::storage;
 
-use crate::picture::Surface;
+use crate::picture::{Shown, Surface};
 
 /// The program, and what it tells. That ends when the program does.
 pub type Started = (Box<dyn Engine>, Receiver<Told>);
@@ -89,7 +88,8 @@ impl BrowserTabs {
 
     pub fn close(&mut self, id: &BrowserId, cx: &mut Context<Self>) {
         self.pages.remove(id);
-        if let Some(picture) = self.surfaces.remove(id).and_then(|surface| surface.shown) {
+        let shown = self.surfaces.remove(id).and_then(|surface| surface.shown);
+        if let Some(picture) = shown.and_then(Shown::image) {
             cx.drop_image(picture, None);
         }
         self.changed(id.clone(), cx);
@@ -179,7 +179,7 @@ impl BrowserTabs {
             Heard::Tab(id) => self.changed(id, cx),
             Heard::Program => {
                 for surface in std::mem::take(&mut self.surfaces).into_values() {
-                    if let Some(picture) = surface.shown {
+                    if let Some(picture) = surface.shown.and_then(Shown::image) {
                         cx.drop_image(picture, None);
                     }
                 }
@@ -225,7 +225,7 @@ impl BrowserTabs {
         id: &BrowserId,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<Shown> {
         let surface = self.surfaces.get_mut(id)?;
         let (before, free) = surface.read();
         let shown = surface.shown.clone();

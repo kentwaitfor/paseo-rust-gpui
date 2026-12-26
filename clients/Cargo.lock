@@ -3766,6 +3766,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]
@@ -4118,6 +4119,17 @@ dependencies = [
  "memmap2",
  "paseo-browser",
  "paseo-browser-link",
+ "paseo-browser-surfaces",
+]
+
+[[package]]
+name = "paseo-browser-surfaces"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "mach2",
+ "objc2-core-foundation",
+ "objc2-io-surface",
+ "paseo-browser-link",
 ]
 
 [[package]]
@@ -4128,8 +4140,13 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-quartz-core 0.3.2",
  "paseo-browser",
  "paseo-browser-link",
+ "paseo-browser-surfaces",
  "paseo-shortcuts",
  "paseo-ui",
 ]

@@ -15,7 +15,7 @@ mod viewport;
 pub use address::{Address, Refused};
 pub use browser::{Browser, BrowserId, Routing};
 pub use browsers::Browsers;
-pub use engine::{Engine, Pictures, Told};
+pub use engine::{Engine, Picture, Pictures, Told};
 pub use icons::Icons;
 pub use keys::PageKey;
 pub use pages::{Drawing, Heard, Pages, Running, Trouble};

@@ -33,12 +33,14 @@ fn nothing_switches_the_sandbox_off() {
 }
 
 /// The value of a line in the status of a program.
+#[cfg(target_os = "linux")]
 fn status(program: u32, name: &str) -> String {
     let status = fs::read_to_string(format!("/proc/{program}/status")).unwrap();
     let line = status.lines().find(|line| line.starts_with(name)).unwrap();
     line[name.len()..].trim().to_owned()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_programs_with_pages_are_confined() {
     let mut program = Program::start(&[]);
@@ -62,7 +64,75 @@ fn the_programs_with_pages_are_confined() {
     assert!(with_pages > 0, "no program with a page was found");
 }
 
+/// Whether the system keeps this program from an action, such as reading any file.
+#[cfg(target_os = "macos")]
+fn is_kept_from(program: u32, action: &std::ffi::CStr) -> bool {
+    use std::ffi::{c_char, c_int};
+
+    unsafe extern "C" {
+        fn sandbox_check(program: c_int, action: *const c_char, kind: c_int, ...) -> c_int;
+    }
+
+    // SAFETY: the action is a string that ends with a zero, and this kind takes nothing more.
+    unsafe { sandbox_check(program as c_int, action.as_ptr(), 0) == 1 }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_programs_of_chromium_are_confined() {
+    let mut program = Program::start(&[]);
+    program.open_fully(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
+    let first = program.child.id();
+    let mut kinds = Vec::new();
+    for number in program.programs() {
+        let listed = Command::new("ps")
+            .args(["-o", "command=", "-p", &number.to_string()])
+            .output()
+            .unwrap();
+        let command = String::from_utf8_lossy(&listed.stdout);
+        if command.trim().is_empty() {
+            // It has ended by now.
+            continue;
+        }
+        let Some((_, kind)) = command.split_once("--type=") else {
+            assert_eq!(number, first, "of an unknown kind: {command:?}");
+            continue;
+        };
+        kinds.push(kind.split_whitespace().next().unwrap().to_owned());
+        assert!(
+            is_kept_from(number, c"file-write-data"),
+            "it may write files: {command}"
+        );
+    }
+    assert!(kinds.iter().any(|kind| kind == "renderer"), "{kinds:?}");
+    assert!(kinds.iter().any(|kind| kind == "gpu-process"), "{kinds:?}");
+}
+
+/// A sandbox cannot be started inside of another one.
+#[cfg(target_os = "macos")]
+#[test]
+fn it_says_so_where_there_is_no_sandbox() {
+    let mut ended = Command::new("/usr/bin/sandbox-exec")
+        .args([
+            "-p",
+            "(version 1)(allow default)(deny file-write* (subpath \"/usr\"))",
+        ])
+        .arg(path())
+        .arg(folder())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let told = std::io::BufReader::new(ended.stdout.take().unwrap());
+    let told: Vec<Tell> = paseo_browser_link::receive(told)
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(told, [Tell::NoSandbox]);
+    assert_eq!(ended.wait().unwrap().code(), Some(3));
+}
+
 /// Ubuntu allows a sandbox only to programs that a file in `/etc/apparmor.d` names.
+#[cfg(target_os = "linux")]
 #[test]
 fn it_says_so_where_there_is_no_sandbox() {
     let rule = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
