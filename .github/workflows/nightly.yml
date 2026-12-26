@@ -78,8 +78,27 @@ jobs:
             clients/target
           key: ${{ steps.setup.outputs.cache-key }}
 
+  browser:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    name: Chromium on Linux x86-64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Allow Chromium's sandbox
+        # Ubuntu allows it only to programs that such a file names. The sandbox itself stays on.
+        run: |
+          node browser/build.mjs --apparmor | sudo tee /etc/apparmor.d/paseo-browser-host
+          sudo apparmor_parser --replace /etc/apparmor.d/paseo-browser-host
+      - name: Build and test the program that runs Chromium
+        run: node scripts/check.mjs all --only browser-test
+
   report:
-    needs: [plan, linux]
+    needs: [plan, linux, browser]
     if: always() && needs.linux.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -92,7 +111,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RESULT: ${{ needs.linux.result }}
+          RESULT: ${{ needs.linux.result == 'success' && needs.browser.result == 'success' && 'success' || 'failure' }}
           GOOD: ${{ needs.plan.outputs.good }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |

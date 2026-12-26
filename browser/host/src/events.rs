@@ -1,0 +1,385 @@
+//! What Chromium tells about a page.
+
+use std::os::raw::{c_int, c_ulong};
+use std::rc::Rc;
+
+use cef::*;
+use paseo_browser_link::{Area, Cursor, PageTell, PixelArea, ScriptId};
+
+use crate::page::Page;
+use crate::pages;
+use crate::pictures::Layer;
+use crate::tell::text;
+
+fn pixel_area(area: &Rect) -> PixelArea {
+    let unsigned = |value: c_int| value.max(0) as u32;
+    PixelArea {
+        x: unsigned(area.x),
+        y: unsigned(area.y),
+        width: unsigned(area.width),
+        height: unsigned(area.height),
+    }
+}
+
+wrap_client! {
+    pub struct Events {
+        page: Rc<Page>,
+    }
+
+    impl Client {
+        fn render_handler(&self) -> Option<RenderHandler> {
+            Some(Drawing::new(self.page.clone()))
+        }
+
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(Life::new(self.page.clone()))
+        }
+
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(Display::new(self.page.clone()))
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(Loading::new(self.page.clone()))
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(Requests::new(self.page.clone()))
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(NoDialogs::new())
+        }
+
+        fn dialog_handler(&self) -> Option<DialogHandler> {
+            Some(NoFiles::new())
+        }
+
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> {
+            Some(NoMenu::new())
+        }
+    }
+}
+
+wrap_render_handler! {
+    struct Drawing {
+        page: Rc<Page>,
+    }
+
+    impl RenderHandler {
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(rect) = rect {
+                let view = self.page.view.get();
+                *rect = Rect { x: 0, y: 0, width: view.width.max(1) as c_int, height: view.height.max(1) as c_int };
+            }
+        }
+
+        fn screen_info(&self, _browser: Option<&mut Browser>, screen_info: Option<&mut ScreenInfo>) -> c_int {
+            let Some(screen) = screen_info else { return 0 };
+            let view = self.page.view.get();
+            let rect = Rect { x: 0, y: 0, width: view.width as c_int, height: view.height as c_int };
+            screen.device_scale_factor = view.scale;
+            screen.depth = 24;
+            screen.depth_per_component = 8;
+            screen.rect = rect.clone();
+            screen.available_rect = rect;
+            1
+        }
+
+        fn on_popup_show(&self, browser: Option<&mut Browser>, show: c_int) {
+            if show == 0 {
+                self.page.list.take();
+                if let Some(host) = browser.and_then(|browser| browser.host()) {
+                    host.invalidate(PaintElementType::VIEW);
+                }
+            }
+        }
+
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            if let Some(rect) = rect {
+                self.page.list.replace(Some(Layer { area: self.page.pixels(rect), picture: Vec::new() }));
+            }
+        }
+
+        fn on_paint(
+            &self,
+            browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            dirty_rects: Option<&[Rect]>,
+            buffer: *const u8,
+            width: c_int,
+            height: c_int,
+        ) {
+            if buffer.is_null() || width <= 0 || height <= 0 {
+                return;
+            }
+            let (width, height) = (width as u32, height as u32);
+            // SAFETY: CEF gives four bytes for each pixel, and keeps them until this returns.
+            let picture = unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
+            if type_ == PaintElementType::POPUP {
+                if let Some(list) = self.page.list.borrow_mut().as_mut() {
+                    list.area.width = width;
+                    list.area.height = height;
+                    list.picture = picture.to_vec();
+                }
+                if let Some(host) = browser.and_then(|browser| browser.host()) {
+                    host.invalidate(PaintElementType::VIEW);
+                }
+                return;
+            }
+            let changed = dirty_rects.unwrap_or_default().iter().map(pixel_area).fold(PixelArea::default(), PixelArea::union);
+            self.page.paint(picture, width, height, changed);
+        }
+
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            let area = |rect: &Rect| Area {
+                x: rect.x as f32,
+                y: rect.y as f32,
+                width: rect.width as f32,
+                height: rect.height as f32,
+            };
+            self.page.tell(PageTell::Composition { letters: character_bounds.unwrap_or_default().iter().map(area).collect() });
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct Life {
+        page: Rc<Page>,
+    }
+
+    impl LifeSpanHandler {
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut c_int>,
+        ) -> c_int {
+            self.page.tell(PageTell::WantsPage { address: text(target_url) });
+            1
+        }
+
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            let (page, Some(browser)) = (&self.page, browser) else { return };
+            let Some(host) = browser.host() else { return };
+            let answers = host.add_dev_tools_message_observer(Some(&mut Answers::new(page.clone())));
+            page.opened(browser, answers);
+            // The view may have changed before Chromium listened to that.
+            host.notify_screen_info_changed();
+            host.was_resized();
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            self.page.closed();
+            pages::closed(self.page.id);
+        }
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    struct Answers {
+        page: Rc<Page>,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_method_result(
+            &self,
+            _browser: Option<&mut Browser>,
+            message_id: c_int,
+            success: c_int,
+            result: Option<&[u8]>,
+        ) {
+            let answer: serde_json::Value = serde_json::from_slice(result.unwrap_or_default()).unwrap_or_default();
+            let failure = answer.pointer("/exceptionDetails/exception/description");
+            let failure = failure.or_else(|| answer.pointer("/exceptionDetails/text")).or_else(|| answer.get("message"));
+            let result = match (success, failure) {
+                (1, None) => Ok(answer.pointer("/result/value").cloned().unwrap_or_default()),
+                (_, reason) => Err(reason.and_then(|reason| reason.as_str()).unwrap_or("The script failed.").into()),
+            };
+            self.page.tell(PageTell::Result { id: ScriptId(message_id as u32), result });
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct Display {
+        page: Rc<Page>,
+    }
+
+    impl DisplayHandler {
+        fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            if frame.is_some_and(|frame| frame.is_main() == 1) {
+                self.page.tell(PageTell::Address { address: text(url) });
+            }
+        }
+
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            self.page.tell(PageTell::Title { title: text(title) });
+        }
+
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: c_ulong,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> c_int {
+            let cursor = match type_ {
+                CursorType::HAND => Cursor::Hand,
+                CursorType::IBEAM => Cursor::Text,
+                CursorType::CROSS => Cursor::Cross,
+                CursorType::GRAB => Cursor::Grab,
+                CursorType::GRABBING => Cursor::Grabbing,
+                CursorType::NOTALLOWED => Cursor::NotAllowed,
+                CursorType::COLUMNRESIZE | CursorType::EASTWESTRESIZE => Cursor::ResizeColumn,
+                CursorType::ROWRESIZE | CursorType::NORTHSOUTHRESIZE => Cursor::ResizeRow,
+                CursorType::NONE => Cursor::Hidden,
+                _ => Cursor::Arrow,
+            };
+            self.page.tell(PageTell::Cursor { cursor });
+            1
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct Loading {
+        page: Rc<Page>,
+    }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            is_loading: c_int,
+            can_go_back: c_int,
+            can_go_forward: c_int,
+        ) {
+            self.page.tell(PageTell::Loading { loading: is_loading == 1, back: can_go_back == 1, forward: can_go_forward == 1 });
+        }
+
+        fn on_load_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            if frame.is_some_and(|frame| frame.is_main() == 1) {
+                self.page.tell(PageTell::LoadFailed { address: text(failed_url), reason: text(error_text) });
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct Requests {
+        page: Rc<Page>,
+    }
+
+    impl RequestHandler {
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            status: TerminationStatus,
+            error_code: c_int,
+            _error_string: Option<&CefString>,
+        ) {
+            self.page.tell(PageTell::PageCrashed { reason: format!("{status:?}, code {error_code}") });
+        }
+    }
+}
+
+// What the app cannot show yet. Without these, Chromium would try to open windows of its own.
+
+wrap_jsdialog_handler! {
+    struct NoDialogs {}
+
+    impl JsdialogHandler {
+        fn on_jsdialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _origin_url: Option<&CefString>,
+            _dialog_type: JsdialogType,
+            _message_text: Option<&CefString>,
+            _default_prompt_text: Option<&CefString>,
+            _callback: Option<&mut JsdialogCallback>,
+            suppress_message: Option<&mut c_int>,
+        ) -> c_int {
+            if let Some(suppress) = suppress_message {
+                *suppress = 1;
+            }
+            0
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            _is_reload: c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> c_int {
+            if let Some(callback) = callback {
+                callback.cont(1, None);
+            }
+            1
+        }
+    }
+}
+
+wrap_dialog_handler! {
+    struct NoFiles {}
+
+    impl DialogHandler {
+        fn on_file_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _mode: FileDialogMode,
+            _title: Option<&CefString>,
+            _default_file_path: Option<&CefString>,
+            _accept_filters: Option<&mut CefStringList>,
+            _accept_extensions: Option<&mut CefStringList>,
+            _accept_descriptions: Option<&mut CefStringList>,
+            callback: Option<&mut FileDialogCallback>,
+        ) -> c_int {
+            if let Some(callback) = callback {
+                callback.cancel();
+            }
+            1
+        }
+    }
+}
+
+wrap_context_menu_handler! {
+    struct NoMenu {}
+
+    impl ContextMenuHandler {
+        fn on_before_context_menu(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _params: Option<&mut ContextMenuParams>,
+            model: Option<&mut MenuModel>,
+        ) {
+            if let Some(model) = model {
+                model.clear();
+            }
+        }
+    }
+}

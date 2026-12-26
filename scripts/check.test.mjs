@@ -41,6 +41,17 @@ test("the clients have checks of their own", () => {
   assert.ok(names(["parity/package.json"]).includes("client-original"));
 });
 
+test("the program with Chromium has checks of its own, and shares its messages with the clients", () => {
+  const browser = ["browser-format", "browser-lint"];
+  assert.deepEqual(names(["browser/host/src/main.rs"]), browser);
+  assert.deepEqual(names(["clients/paseo-browser-link/src/lib.rs"]), [...CLIENT, ...browser]);
+});
+
+test("Chromium runs only when it is asked for by name", () => {
+  assert.ok(!names(null).includes("browser-test"));
+  assert.deepEqual(names(null, { only: ["browser-test"] }), ["browser-test"]);
+});
+
 test("new recordings test the crates and the comparison tool", () => {
   const changed = ["parity/captures/paseo-0.22.4/01-connect/expected.json"];
   assert.deepEqual(names(changed), ["test", "comparison-tool", "original-daemon"]);
