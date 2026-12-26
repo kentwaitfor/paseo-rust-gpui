@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Entity, Window};
-use paseo_screens::{Display, Reading, SendBehavior, SendKey, Sending, Shows, Themes};
+use paseo_screens::{Beside, Display, Reading, SendBehavior, SendKey, Sending, Shows, Themes};
 use paseo_settings::{self as settings, Device, Settings};
 use paseo_settings_view::{Choices, HostPage, Leave, Page, SettingsScreen, choose_theme};
 use paseo_ui::shell::{Asked, ProviderWanted, Shell};
@@ -52,6 +52,13 @@ fn reading(settings: &Settings) -> Reading {
         },
         has_outline: settings.has_outline,
         has_vim_keys: settings.has_vim_keys,
+        beside: Beside {
+            explorer_files: settings.side_pane.explorer_files,
+            changes: settings.side_pane.diffs,
+            chat_files: settings.side_pane.chat_files,
+            changed_files: settings.side_pane.diff_files,
+            subagents: settings.side_pane.subagents,
+        },
     }
 }
 

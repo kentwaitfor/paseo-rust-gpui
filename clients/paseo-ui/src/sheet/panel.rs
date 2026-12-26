@@ -11,6 +11,7 @@ use gpui::{
     ScrollHandle, ScrollSource, Style, TouchPhase, Window, black, div, point, px, relative, size,
 };
 
+use super::header::HEADER_HEIGHT;
 use super::motion::{Hold, Motion, stop_after};
 use crate::color::Color;
 use crate::names::{self, Name, Named};
@@ -53,6 +54,8 @@ pub(crate) enum Stops {
     Two(f32, f32),
     /// As high as what it holds, up to this.
     Content(f32),
+    /// Always this high. What is below its header scrolls by itself and never moves the sheet.
+    Tall(f32),
 }
 
 /// Nothing of the sheet is in the window any more.
@@ -482,6 +485,7 @@ impl Element for Drawing {
         let mut body = div().w_full().flex().flex_col().child(content);
         let (lowest, highest) = match stops {
             Stops::Two(lowest, highest) => (lowest * height, highest * height),
+            Stops::Tall(part) => (part * height, part * height),
             Stops::Content(most) => {
                 let room = (px(most * height) - HANDLE_HEIGHT).max(px(0.));
                 body = body.max_h(room);
@@ -649,8 +653,12 @@ impl Element for Held {
         cx: &mut App,
     ) {
         if let Some(sheet) = &self.sheet {
+            let holds_until = match sheet.read(cx).stops {
+                Stops::Tall(_) => bounds.top() + HANDLE_HEIGHT + HEADER_HEIGHT,
+                Stops::Two(..) | Stops::Content(_) => bounds.bottom(),
+            };
             let place = move |at: Point<Pixels>, hitbox: &Hitbox, window: &Window| {
-                let is_inside = hitbox.is_hovered_at(at, window);
+                let is_inside = at.y < holds_until && hitbox.is_hovered_at(at, window);
                 (is_inside, at.y < bounds.top() + HANDLE_HEIGHT)
             };
             let (own, area) = (sheet.clone(), hitbox.clone());

@@ -42,7 +42,8 @@ impl EventEmitter<ToArchive> for Repository {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Watcher {
     Explorer,
-    Tab,
+    /// Several tabs can show them.
+    Tab(usize),
     /// Only needs to know which commits there are.
     Commit,
     /// The panel of the pull request.
@@ -163,7 +164,8 @@ impl Repository {
     }
 
     fn look(&self, cx: &mut App) {
-        let shows_changes = |watcher: &Watcher| matches!(watcher, Watcher::Explorer | Watcher::Tab);
+        let shows_changes =
+            |watcher: &Watcher| matches!(watcher, Watcher::Explorer | Watcher::Tab(_));
         let lists_commits = |watcher: &Watcher| *watcher != Watcher::Request;
         let look = Look {
             comparison: self.comparison,

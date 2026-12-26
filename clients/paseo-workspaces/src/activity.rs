@@ -111,9 +111,18 @@ pub(crate) fn counts_for<'a>(
     host: &HostId,
 ) -> Option<&'a str> {
     let workspace = workspace_of(agent).filter(|_| agent.said.background != Some(true))?;
-    let is_first =
-        parent_of(agent, host).is_none_or(|parent| work_apart(agent, agents.get(parent).copied()));
+    let is_first = !is_started_here(agent, host, |parent| agents.get(parent).copied());
     is_first.then_some(workspace)
+}
+
+/// Whether another agent of the same workspace started it, as far as is known. Such an agent gets no
+/// tab by itself, and a narrow window shows it in a sheet.
+pub fn is_started_here<'a>(
+    agent: &Agent,
+    host: &HostId,
+    get: impl Fn(&str) -> Option<&'a Agent>,
+) -> bool {
+    parent_of(agent, host).is_some_and(|parent| !work_apart(agent, get(parent)))
 }
 
 /// Whether they are known to be in different workspaces.

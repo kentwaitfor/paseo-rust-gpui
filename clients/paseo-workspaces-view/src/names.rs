@@ -114,6 +114,7 @@ pub const CHANGED_LINES: Name = Name::new("composer-diff-stat-pill");
 pub const PARENT: Name = Name::new("parent-agent-callout");
 pub const OPEN_PARENT: Name = Name::new("parent-agent-callout-open");
 pub const PANE_SUBTITLE: Name = Name::new("provider-subagent-pane-subtitle");
+pub const AGENT_SUBTITLE: Name = Name::new("agent-pane-subtitle");
 pub const PLACE: Name = Name::new("sidebar-workspace-project");
 pub const LINES: Name = Name::new("workspace-meta-diff");
 
@@ -135,7 +136,7 @@ pub fn tab(subject: &Subject) -> Name {
         Subject::Subagent(key) => Name::of("workspace-tab", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab", id),
         Subject::File(path) => Name::of("workspace-tab", format_args!("file_{path}")),
-        Subject::Changes => Name::new("workspace-tab-working_diff"),
+        Subject::Changes(own) => Name::of("workspace-tab", own.name()),
         Subject::Setup(id) => Name::of("workspace-tab", format_args!("setup_{id}")),
         Subject::Commit(sha) => Name::of("workspace-tab", format_args!("commit_diff_{sha}")),
         Subject::New(number) => Name::of("workspace-tab", format_args!("tab_{number}")),
@@ -205,7 +206,7 @@ pub fn close_tab(subject: &Subject) -> Name {
         Subject::Draft(id) => Name::of("workspace-draft-close", id),
         // Paseo writes what follows in Base64.
         Subject::File(path) => Name::of("workspace-file-close", path),
-        Subject::Changes => Name::new("workspace-working-diff-close-working_diff"),
+        Subject::Changes(own) => Name::of("workspace-working-diff-close", own.name()),
         // Paseo writes what follows in Base64 here too.
         Subject::Setup(id) => Name::of("workspace-setup-close", id),
         Subject::Commit(sha) => Name::of("workspace-commit-diff-close", sha),
@@ -228,7 +229,7 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Subagent(key) => Name::of("workspace-tab-context", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab-context", id),
         Subject::File(path) => Name::of("workspace-tab-context", format_args!("file_{path}")),
-        Subject::Changes => Name::new("workspace-tab-context-working_diff"),
+        Subject::Changes(own) => Name::of("workspace-tab-context", own.name()),
         Subject::Setup(id) => Name::of("workspace-tab-context", format_args!("setup_{id}")),
         Subject::Commit(sha) => {
             Name::of("workspace-tab-context", format_args!("commit_diff_{sha}"))

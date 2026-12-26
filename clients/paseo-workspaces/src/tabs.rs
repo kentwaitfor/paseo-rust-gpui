@@ -13,7 +13,7 @@ use paseo_client::subagents::{self, SubagentKey};
 use paseo_client::terminals;
 use paseo_protocol::WorkspaceScriptPayload;
 
-use crate::activity::{Agents, counts_for, workspace_of};
+use crate::activity::{Agents, counts_for, is_started_here, workspace_of};
 use crate::closed::ClosedTab;
 use crate::draft_setup::DraftSetup;
 use crate::key::WorkspaceKey;
@@ -21,6 +21,7 @@ use crate::paned_tabs::PanedTabs;
 use crate::panes::{PaneId, Panes};
 use crate::state::State;
 use crate::subagents::Row;
+use crate::tab_sheets::TabSheet;
 use crate::worktree_setup::Status;
 
 /// What a tab is about: the daemon's ID of it, the path of a file, or the whole name of a commit.
@@ -35,7 +36,7 @@ pub enum Subject {
     /// In the folder of the workspace, or a full path. See [`FileSpot`].
     File(String),
     /// Everything that changed in the workspace.
-    Changes,
+    Changes(ChangesTab),
     Commit(String),
     /// How the worktree with this ID was prepared.
     Setup(String),
@@ -43,7 +44,31 @@ pub enum Subject {
     New(u64),
 }
 
+/// Which of the tabs with all changes. The user can open several, and each goes to a file of its own.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct ChangesTab(Option<String>);
+
+impl ChangesTab {
+    const FIRST: &str = "working_diff";
+
+    /// By the name that is kept.
+    pub(crate) fn named(name: &str) -> Self {
+        Self((name != Self::FIRST).then(|| name.into()))
+    }
+
+    pub fn name(&self) -> &str {
+        self.0.as_deref().unwrap_or(Self::FIRST)
+    }
+
+    pub const fn is_first(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
 impl Subject {
+    /// The tab with all changes, if there is only one.
+    pub const CHANGES: Self = Self::Changes(ChangesTab(None));
+
     /// Whether its tab is there after the next start.
     pub(crate) const fn lasts(&self) -> bool {
         !matches!(self, Self::Commit(_) | Self::New(_))
@@ -98,6 +123,8 @@ impl FileSpot {
 pub struct Tabs {
     workspace: WorkspaceKey,
     pub(crate) paned: PanedTabs,
+    /// What a narrow window shows over them. They are gone after the next start.
+    pub(crate) sheets: Vec<TabSheet>,
     /// The agents that the user asked for. They stay until the daemon knows better.
     asked: BTreeSet<String>,
     /// The agents that are about to be archived. They get no tab, although the daemon does not say it
@@ -112,7 +139,7 @@ pub struct Tabs {
     /// Where the user went last in the open files.
     lines: BTreeMap<String, Lines>,
     /// Where the user went last in the changes.
-    changed: Option<WantedFile>,
+    pub(crate) changed: BTreeMap<ChangesTab, WantedFile>,
 }
 
 /// What a tab shows.
@@ -138,13 +165,14 @@ impl Tabs {
         Self {
             workspace,
             paned: PanedTabs::default(),
+            sheets: vec![],
             asked: BTreeSet::new(),
             leaving: BTreeSet::new(),
             starting: BTreeMap::new(),
             setups: BTreeMap::new(),
             started: BTreeSet::new(),
             lines: BTreeMap::new(),
-            changed: None,
+            changed: BTreeMap::new(),
         }
     }
 
@@ -155,11 +183,12 @@ impl Tabs {
         asked: BTreeSet<String>,
         setups: BTreeMap<String, DraftSetup>,
         lines: BTreeMap<String, Lines>,
-        changed: Option<WantedFile>,
+        changed: BTreeMap<ChangesTab, WantedFile>,
     ) -> Self {
         Self {
             workspace,
             paned,
+            sheets: vec![],
             asked,
             leaving: BTreeSet::new(),
             starting: BTreeMap::new(),
@@ -205,12 +234,16 @@ impl Tabs {
         self.paned.pane_of(subject).is_some()
     }
 
-    /// The agents that have a tab.
+    /// The agents that have a tab or are in a sheet.
     pub fn agents(&self) -> impl Iterator<Item = &String> {
-        self.paned.all().filter_map(|open| match open {
-            Subject::Agent(id) => Some(id),
-            _ => None,
-        })
+        let sheets = self.sheets.iter().map(TabSheet::subject);
+        self.paned
+            .all()
+            .chain(sheets)
+            .filter_map(|open| match open {
+                Subject::Agent(id) => Some(id),
+                _ => None,
+            })
     }
 
     /// The agents that are not there yet.
@@ -221,14 +254,16 @@ impl Tabs {
         })
     }
 
-    /// The tabs that are to see and those that were before them. All others start anew when the user
-    /// comes back to them.
+    /// The tabs that are to see, those that were before them, and what is in sheets. All others start
+    /// anew when the user comes back to them.
     pub fn alive(&self) -> impl Iterator<Item = &Subject> {
-        self.paned.alive()
+        let sheets = self.sheets.iter().map(TabSheet::subject);
+        self.paned.alive().chain(sheets)
     }
 
     pub fn select(&mut self, subject: &Subject) {
         self.paned.select(subject);
+        self.uncover();
     }
 
     /// Goes to it. It gets a tab if it has none, whatever is known of it.
@@ -236,6 +271,7 @@ impl Tabs {
         self.want(&subject);
         self.paned.add(subject.clone());
         self.paned.select(&subject);
+        self.uncover();
     }
 
     /// The user asked for it.
@@ -280,34 +316,36 @@ impl Tabs {
     /// Goes to a file, which has one tab whatever lines of it the user wants to see.
     pub fn go_to_file(&mut self, file: &FileSpot) {
         self.go_to(Subject::File(file.path.clone()));
+        self.point_at(file);
+    }
+
+    pub(crate) fn point_at(&mut self, file: &FileSpot) {
         match file.lines {
             Some(lines) => self.lines.insert(file.path.clone(), lines),
             None => self.lines.remove(&file.path),
         };
     }
 
-    /// Goes to a file that the user picked in a list. It takes the place of the file that is to
-    /// see, so that a look through many files leaves one tab.
-    pub fn look_at_file(&mut self, file: &FileSpot) {
-        let subject = Subject::File(file.path.clone());
-        if let Some(Subject::File(shown)) = self.selected().cloned()
-            && !self.has(&subject)
-        {
-            self.lines.remove(&shown);
-            self.replace(&Subject::File(shown), &subject);
-        }
-        self.go_to_file(file);
+    /// The files that the user picked last to see their changes, by the tabs for that.
+    pub fn changed_files(&self) -> &BTreeMap<ChangesTab, WantedFile> {
+        &self.changed
     }
 
-    /// Goes to the changes, and there to a file if somebody picked one.
-    pub fn go_to_changes(&mut self, file: Option<WantedFile>) {
-        self.go_to(Subject::Changes);
-        self.changed = file;
+    /// The tab with all changes that somebody finds who looks for one.
+    pub(crate) fn changes(&self) -> Subject {
+        let mut all = self.paned.all();
+        let own = all.find(|own| matches!(own, Subject::Changes(_)));
+        own.cloned().unwrap_or(Subject::CHANGES)
     }
 
-    /// The file that the user picked last to see its changes.
-    pub fn changed_file(&self) -> Option<&WantedFile> {
-        self.changed.as_ref()
+    /// Another one of these, which is not open yet.
+    pub fn new_changes(&self) -> Subject {
+        let more = (2..).map(|number| format!("{}_{number}", ChangesTab::FIRST));
+        let mut all = [Subject::CHANGES]
+            .into_iter()
+            .chain(more.map(|name| Subject::Changes(ChangesTab(Some(name)))));
+        all.find(|own| !self.has(own))
+            .expect("there are fewer tabs than numbers")
     }
 
     /// Where the user went last in an open file.
@@ -413,6 +451,15 @@ impl Tabs {
                 // These stay until the user closes them, as in the original.
                 _ => true,
             });
+            let get = |id: &str| agents.get(id).copied();
+            let host = self.workspace.host.clone();
+            self.close_sheets_unless(|sheet| match sheet.subject() {
+                // It gets a tab if no other agent started it.
+                Subject::Agent(id) => {
+                    is_here(id) && get(id).is_some_and(|own| is_started_here(own, &host, get))
+                }
+                _ => true,
+            });
         }
         self.leaving.retain(|id| match agents.get(&**id) {
             Some(_) => is_here(id),
@@ -472,91 +519,107 @@ impl Tabs {
     ) -> Vec<Tab> {
         let selected = self.paned.selected_in(pane);
         let tab = |subject: &Subject| {
-            let is_selected = selected == Some(subject);
-            let plain = |title| Tab {
-                title: Some(title),
-                state: None,
-                provider: None,
-                is_unsaved: false,
-                setup: None,
-                last_activity: None,
-                is_selected,
-                subject: subject.clone(),
-            };
-            let subject = subject.clone();
-            match &subject {
-                Subject::Agent(id) => {
-                    let agent = agent(id);
-                    let said = agent.map(|agent| &agent.said);
-                    Tab {
-                        title: said.and_then(|said| own_title(said.title.as_deref()?)),
-                        state: agent.map(State::of),
-                        provider: said.map(|said| said.provider.clone()),
-                        last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
-                        is_selected,
-                        is_unsaved: false,
-                        setup: None,
-                        subject,
-                    }
-                }
-                Subject::Terminal(id) => {
-                    let terminal = terminals.get(id);
-                    let label = terminal.and_then(|terminal| terminal.label());
-                    let is_known = terminal.is_some() || terminals.progress == Progress::Ready;
-                    Tab {
-                        title: is_known.then(|| label.unwrap_or("Terminal").into()),
-                        state: terminal.and_then(|terminal| terminal.mark).map(State::from),
-                        provider: None,
-                        last_activity: None,
-                        is_selected,
-                        is_unsaved: false,
-                        setup: None,
-                        subject,
-                    }
-                }
-                Subject::Subagent(key) => {
-                    let known = subagents.get(&key.agent, &key.id);
-                    let row = known.map(Row::of_provider);
-                    // Until more is known, that of the agent is the best guess.
-                    let starter = agent(&key.agent).map(|agent| &agent.said.provider);
-                    let provider = row.as_ref().map(|row| &row.provider);
-                    Tab {
-                        provider: provider.or(starter).cloned(),
-                        state: row.as_ref().map(|row| row.state),
-                        title: known.map(|known| title_of(known).into()),
-                        last_activity: None,
-                        is_selected,
-                        is_unsaved: false,
-                        setup: None,
-                        subject,
-                    }
-                }
-                Subject::Draft(id) => {
-                    let prompt = self.starting.get(id);
-                    let named = prompt.filter(|prompt| !prompt.is_empty());
-                    Tab {
-                        provider: None,
-                        title: Some(named.map_or("New Agent", |prompt| prompt).into()),
-                        state: prompt.map(|_| State::Running),
-                        last_activity: None,
-                        is_selected,
-                        is_unsaved: false,
-                        setup: None,
-                        subject,
-                    }
-                }
-                Subject::File(path) => plain(file_name(path).into()),
-                Subject::Changes => plain("Diff".into()),
-                Subject::Commit(sha) => plain(sha.chars().take(7).collect()),
-                Subject::Setup(_) => Tab {
-                    setup,
-                    state: (setup == Some(Status::Running)).then_some(State::Running),
-                    ..plain("Setup".into())
-                },
-                Subject::New(_) => plain("New tab".into()),
+            let tab = self.tab_of(subject, &agent, terminals, subagents, setup);
+            Tab {
+                is_selected: selected == Some(subject),
+                ..tab
             }
         };
         self.paned.row(pane).iter().map(tab).collect()
+    }
+
+    /// What a tab of this would show, whether there is one or not. It is not selected.
+    pub fn tab_of<'a>(
+        &self,
+        subject: &Subject,
+        agent: impl Fn(&str) -> Option<&'a Agent>,
+        terminals: &terminals::List,
+        subagents: &subagents::Shown,
+        setup: Option<Status>,
+    ) -> Tab {
+        let is_selected = false;
+        let plain = |title| Tab {
+            title: Some(title),
+            state: None,
+            provider: None,
+            is_unsaved: false,
+            setup: None,
+            last_activity: None,
+            is_selected,
+            subject: subject.clone(),
+        };
+        let subject = subject.clone();
+        match &subject {
+            Subject::Agent(id) => {
+                let agent = agent(id);
+                let said = agent.map(|agent| &agent.said);
+                Tab {
+                    title: said.and_then(|said| own_title(said.title.as_deref()?)),
+                    state: agent.map(State::of),
+                    provider: said.map(|said| said.provider.clone()),
+                    last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
+                    is_selected,
+                    is_unsaved: false,
+                    setup: None,
+                    subject,
+                }
+            }
+            Subject::Terminal(id) => {
+                let terminal = terminals.get(id);
+                let label = terminal.and_then(|terminal| terminal.label());
+                let is_known = terminal.is_some() || terminals.progress == Progress::Ready;
+                Tab {
+                    title: is_known.then(|| label.unwrap_or("Terminal").into()),
+                    state: terminal.and_then(|terminal| terminal.mark).map(State::from),
+                    provider: None,
+                    last_activity: None,
+                    is_selected,
+                    is_unsaved: false,
+                    setup: None,
+                    subject,
+                }
+            }
+            Subject::Subagent(key) => {
+                let known = subagents.get(&key.agent, &key.id);
+                let row = known.map(Row::of_provider);
+                // Until more is known, that of the agent is the best guess.
+                let starter = agent(&key.agent).map(|agent| &agent.said.provider);
+                let provider = row.as_ref().map(|row| &row.provider);
+                Tab {
+                    provider: provider.or(starter).cloned(),
+                    state: row.as_ref().map(|row| row.state),
+                    title: known.map(|known| title_of(known).into()),
+                    last_activity: None,
+                    is_selected,
+                    is_unsaved: false,
+                    setup: None,
+                    subject,
+                }
+            }
+            Subject::Draft(id) => {
+                let prompt = self.starting.get(id);
+                let named = prompt.filter(|prompt| !prompt.is_empty());
+                Tab {
+                    provider: None,
+                    title: Some(named.map_or("New Agent", |prompt| prompt).into()),
+                    state: prompt.map(|_| State::Running),
+                    last_activity: None,
+                    is_selected,
+                    is_unsaved: false,
+                    setup: None,
+                    subject,
+                }
+            }
+            Subject::File(path) => plain(file_name(path).into()),
+            Subject::Changes(_) => plain("Diff".into()),
+            Subject::Commit(sha) => plain(sha.chars().take(7).collect()),
+            Subject::Setup(_) => Tab {
+                setup,
+                state: (setup == Some(Status::Running)).then_some(State::Running),
+                ..plain("Setup".into())
+            },
+            Subject::New(_) => plain("New tab".into()),
+        }
     }
 
     fn close_unless(&mut self, stays: impl Fn(&Subject) -> bool) {
@@ -569,6 +632,14 @@ impl Tabs {
 
     pub(crate) fn remove(&mut self, subject: &Subject) {
         self.paned.remove(subject);
+        self.forget(subject);
+    }
+
+    /// Forgets what is only known of something that is open.
+    pub(crate) fn forget(&mut self, subject: &Subject) {
+        if self.has(subject) || self.sheets.iter().any(|sheet| sheet.subject() == subject) {
+            return;
+        }
         match subject {
             Subject::Agent(id) => drop(self.asked.remove(id)),
             Subject::Draft(id) => {
@@ -576,7 +647,7 @@ impl Tabs {
                 self.setups.remove(id);
             }
             Subject::File(path) => drop(self.lines.remove(path)),
-            Subject::Changes => self.changed = None,
+            Subject::Changes(tab) => drop(self.changed.remove(tab)),
             _ => {}
         }
     }
@@ -651,6 +722,7 @@ mod tests {
 
     use super::*;
     use crate::key::HostId;
+    use crate::side_pane::{OpensIn, Wish};
     use crate::testing::agent;
 
     fn own(ids: &[&str]) -> Vec<Subject> {
@@ -997,13 +1069,13 @@ mod tests {
         tabs.go_to_file(&spot("a", Some(3)));
         tabs.go_to(Subject::Terminal("t".into()));
         // What is to see is no file.
-        tabs.look_at_file(&spot("b", None));
+        tabs.look_in(OpensIn::Main, &Wish::File(spot("b", None)), |_| true);
         let terminal = Subject::Terminal("t".into());
         assert_eq!(tabs.open(), [file("a"), terminal.clone(), file("b")]);
         // This one is open already.
-        tabs.look_at_file(&spot("a", None));
+        tabs.look_in(OpensIn::Main, &Wish::File(spot("a", None)), |_| true);
         assert_eq!(tabs.selected(), Some(&file("a")));
-        tabs.look_at_file(&spot("c", None));
+        tabs.look_in(OpensIn::Main, &Wish::File(spot("c", None)), |_| true);
         assert_eq!(tabs.open(), [file("c"), terminal, file("b")]);
         assert_eq!(tabs.selected(), Some(&file("c")));
         assert!(!alive(&tabs).contains(&file("a")));

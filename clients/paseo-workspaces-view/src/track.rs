@@ -12,8 +12,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle, SharedString,
-    Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, px, size,
+    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, Pixels, ScrollHandle,
+    SharedString, Stateful, Subscription, Window, div, linear_color_stop, linear_gradient, px,
+    size,
 };
 use jiff::Zoned;
 use paseo_client::background_work::Wish;
@@ -91,6 +92,11 @@ pub enum TrackEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenChanges;
 
+/// What was in the place of the list of subagents is not there any more, because the list closed or
+/// the subagent is gone. Nothing tells it after [`TrackView::show_page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageClosed(pub Child);
+
 pub struct TrackView {
     track: Track,
     /// How many lines are new and gone, if any are.
@@ -99,6 +105,10 @@ pub struct TrackView {
     background: Entity<Menu<TrackEvent>>,
     tasks: Entity<Menu<TrackEvent>>,
     subagents: Entity<Menu<TrackEvent>>,
+    /// Those that open in the place of their list on a phone.
+    in_place: Vec<Child>,
+    /// The one that is there now.
+    page: Option<Child>,
     scroll: ScrollHandle,
     _menus: [[Subscription; 2]; 3],
 }
@@ -106,6 +116,8 @@ pub struct TrackView {
 impl EventEmitter<TrackEvent> for TrackView {}
 
 impl EventEmitter<OpenChanges> for TrackView {}
+
+impl EventEmitter<PageClosed> for TrackView {}
 
 impl TrackView {
     pub fn new(clock: impl Fn(&App) -> Zoned + 'static, cx: &mut Context<Self>) -> Self {
@@ -115,11 +127,14 @@ impl TrackView {
         Self {
             _menus: [&background, &tasks, &subagents].map(|menu| {
                 [
-                    cx.subscribe(menu, |_, _, event: &MenuEvent<TrackEvent>, cx| {
-                        if let MenuEvent::Chosen(what) = event {
-                            cx.emit(what.clone());
-                        }
-                    }),
+                    cx.subscribe(
+                        menu,
+                        |view, _, event: &MenuEvent<TrackEvent>, cx| match event {
+                            MenuEvent::Chosen(what) => cx.emit(what.clone()),
+                            MenuEvent::Closed => view.page_closed(cx),
+                            MenuEvent::Opened => {}
+                        },
+                    ),
                     cx.observe(menu, |_, _, cx| cx.notify()),
                 ]
             }),
@@ -129,6 +144,8 @@ impl TrackView {
             background,
             tasks,
             subagents,
+            in_place: vec![],
+            page: None,
             scroll: ScrollHandle::new(),
         }
     }
@@ -145,10 +162,16 @@ impl TrackView {
             return;
         }
         self.track = track;
+        let is_gone = |page: &Child| !self.track.rows.iter().any(|row| row.row.child == *page);
+        if self.page.as_ref().is_some_and(is_gone) {
+            self.subagents
+                .update(cx, |menu, cx| menu.show_page(None, cx));
+            self.page_closed(cx);
+        }
         let background = self.track.background.as_ref();
         let background = background.map_or(vec![], |own| background::entries(own, &self.clock, cx));
         let tasks = tasks::entries(&self.track.tasks);
-        let subagents = rows::entries(&self.track, cx);
+        let subagents = rows::entries(&self.track, &self.in_place, cx);
         for (menu, entries) in [
             (&self.background, background),
             (&self.tasks, tasks),
@@ -163,6 +186,31 @@ impl TrackView {
             });
         }
         cx.notify();
+    }
+
+    /// These do not close the list when they are chosen, because their [`TrackEvent::Open`] is
+    /// answered with [`TrackView::show_page`]. Only a phone has them.
+    pub fn open_in_place(&mut self, children: Vec<Child>, cx: &mut Context<Self>) {
+        if self.in_place != children {
+            self.in_place = children;
+            let entries = rows::entries(&self.track, &self.in_place, cx);
+            self.subagents.update(cx, |menu, cx| menu.show(entries, cx));
+        }
+    }
+
+    /// Shows a subagent in the sheet of the list, or the list again. It closes with
+    /// [`TrackView::close`].
+    pub fn show_page(&mut self, page: Option<(Child, AnyView)>, cx: &mut Context<Self>) {
+        let (child, view) = page.unzip();
+        self.page = child;
+        self.subagents
+            .update(cx, |menu, cx| menu.show_page(view, cx));
+    }
+
+    fn page_closed(&mut self, cx: &mut Context<Self>) {
+        if let Some(child) = self.page.take() {
+            cx.emit(PageClosed(child));
+        }
     }
 
     /// How many lines are new and gone in the workspace. A press on them comes as [`OpenChanges`].

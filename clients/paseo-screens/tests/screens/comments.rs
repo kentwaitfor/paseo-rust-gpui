@@ -81,7 +81,7 @@ fn comments_go_with_the_next_message_of_a_chat() {
     // It is only hidden in this chat.
     app.driver.click(&remove);
     assert!(!app.is_there(&remove));
-    app.driver.click(&list::tab(&Subject::Changes));
+    app.driver.click(&list::tab(&Subject::CHANGES));
     app.driver.wait(Duration::from_secs(1));
     assert!(app.is_there(&changes::FEEDBACK));
     comment(&mut app, "And why?");
@@ -92,7 +92,7 @@ fn comments_go_with_the_next_message_of_a_chat() {
     app.driver.press("enter");
     app.driver.wait(Duration::from_millis(400));
     assert_eq!(app.asked.take(), ["send a:  + something"]);
-    app.driver.click(&list::tab(&Subject::Changes));
+    app.driver.click(&list::tab(&Subject::CHANGES));
     app.driver.wait(Duration::from_secs(1));
     assert!(!app.is_there(&changes::FEEDBACK), "the agent has them");
 }
