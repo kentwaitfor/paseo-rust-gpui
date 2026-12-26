@@ -10,6 +10,7 @@ mod directory;
 mod files;
 mod liveness;
 mod original;
+mod presence;
 mod prompts;
 mod questions;
 mod support;

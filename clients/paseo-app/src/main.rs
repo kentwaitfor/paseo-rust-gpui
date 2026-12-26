@@ -19,6 +19,7 @@ mod menus;
 mod motion;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod placement;
+mod presence;
 mod profiles;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod programs;

@@ -1,11 +1,12 @@
 //! The shell, used without a window. Places are the original's, measured in its web app.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{AnyView, Bounds, Context, Pixels, Size, Window, div, point, px, size};
+use paseo_ui::activity::Active;
 use paseo_ui::device::Device;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self, Name, Named, STARTUP_SPLASH};
@@ -980,4 +981,24 @@ fn the_buttons_for_a_new_workspace_ask_for_one() {
         driver.click(&names::SIDEBAR_NEW_WORKSPACE);
         assert_eq!(asked.take(), 1);
     }
+}
+
+#[test]
+fn it_tells_that_the_user_does_something() {
+    let mut driver = started(DESKTOP);
+    let times = Rc::new(Cell::new(0));
+    let heard = times.clone();
+    driver.update(|window, cx| {
+        let shell = window.root::<Shell>().flatten().expect("a shell");
+        cx.subscribe(&shell, move |_, _: &Active, _| heard.set(heard.get() + 1))
+            .detach();
+    });
+    driver.move_mouse(point(px(600.), px(400.)));
+    assert_eq!(times.take(), 0, "a mouse that only moves says nothing");
+    driver.click_at(point(px(600.), px(400.)));
+    assert_eq!(times.take(), 1);
+    driver.press("a");
+    assert_eq!(times.take(), 1);
+    driver.scroll(&names::SIDEBAR, 10.);
+    assert_eq!(times.take(), 1);
 }

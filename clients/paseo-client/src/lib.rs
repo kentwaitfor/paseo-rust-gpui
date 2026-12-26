@@ -19,6 +19,7 @@ pub mod frames;
 pub mod hello;
 pub mod labels;
 mod liveness;
+pub mod presence;
 pub mod projects;
 pub mod prompts;
 pub mod providers;

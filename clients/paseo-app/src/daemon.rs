@@ -34,6 +34,7 @@ use paseo_client::files::folders::{Folders, Found};
 use paseo_client::files::open::{News as FileNews, Trouble, Version};
 use paseo_client::files::{FileRead, Folder, Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
+use paseo_client::presence::Focus;
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::references::{Found as Reference, readable};
@@ -79,6 +80,7 @@ use web_time::Instant;
 use crate::download;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::{Destination, Hosts};
+use crate::presence;
 use crate::profiles;
 use crate::project_config::{Remote, projects};
 use crate::say;
@@ -306,6 +308,10 @@ impl Daemon for Shared {
                 self.0.follow_queue(agent)
             });
         }
+    }
+
+    fn set_focus(&self, focus: Focus) {
+        self.client.set_focus(focus);
     }
 
     fn keep_open(&self, agents: Vec<AgentId>) {
@@ -1290,6 +1296,7 @@ impl Daemons {
             }
         })
         .detach();
+        presence::follow(shell, window, cx);
         let mut daemons = Self {
             shell: shell.downgrade(),
             settings,
@@ -1322,6 +1329,10 @@ impl Daemons {
         daemons
     }
 
+    pub(crate) fn each(&self, tell: impl Fn(&Client)) {
+        self.links.values().for_each(|link| tell(&link.client));
+    }
+
     /// Leaves the logo for the page for a new workspace, as soon as there is a host to make one on.
     /// As in Paseo, none of them has to be there for that.
     fn start(&self, cx: &mut Context<Self>) {
@@ -1344,6 +1355,7 @@ impl Daemons {
         } = place;
         let id = self.next;
         self.next = LinkId(id.0 + 1);
+        presence::begin(&client, window);
         let mut news = client.follow();
         let listen = cx.spawn_in(window, async move |daemons, cx| {
             while let Some(news) = news.recv().await {

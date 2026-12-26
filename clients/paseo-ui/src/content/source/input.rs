@@ -11,6 +11,7 @@ use paseo_content::source::buffer::{Kind, Selection, Way};
 
 use super::Source;
 use super::editing::plain;
+use crate::activity;
 use crate::text_field::utf16;
 
 impl Source {
@@ -88,6 +89,7 @@ impl EntityInputHandler for Source {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        activity::wrote(window, cx);
         if self.write_vim(text, true, window, cx) {
             return;
         }
@@ -111,6 +113,7 @@ impl EntityInputHandler for Source {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        activity::wrote(window, cx);
         if self.write_vim(text, false, window, cx) {
             return;
         }

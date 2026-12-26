@@ -20,6 +20,7 @@ use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::folders::{Change as FileChange, Folders, Found, Listed, NotChanged};
 use paseo_client::files::open::{News, Trouble, Version};
 use paseo_client::files::{FileRead, Folder, Read, ReadFile};
+use paseo_client::presence::Focus;
 use paseo_client::prompts::{Draft, When};
 use paseo_client::references::Found as Reference;
 use paseo_client::resume::NoCommand;
@@ -122,6 +123,8 @@ pub trait Daemon:
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on, and what they run
     /// in the background to [`Screens::follow_background_work`](crate::Screens::follow_background_work).
     fn view(&self, agents: &BTreeSet<AgentId>);
+    /// What the user is with now, of what belongs to this daemon.
+    fn set_focus(&self, focus: Focus);
     /// These have a tab. The chats of all others can go.
     fn keep_open(&self, agents: Vec<AgentId>);
     fn load_older(&self, agent: &AgentId);
