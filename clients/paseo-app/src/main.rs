@@ -266,7 +266,7 @@ fn window_options(storage: &dyn Storage, cx: &App) -> WindowOptions {
             appears_transparent: true,
             traffic_light_position: Some(point(px(16.), px(14.))),
         }),
-        app_id: Some("paseo".into()),
+        app_id: Some("paseo-rs".into()),
         // On Linux, where the app draws its own buttons.
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()

@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { control, debianVersion, desktopEntry, fileNames, holds, infoPlist, isClaudeCode, licenseEntry, remapped } from "./package.mjs";
+
+test("packages are called as Paseo's are", () => {
+  assert.deepEqual(fileNames("0.22.4-alpha.1", "arm64"), {
+    dmg: "Paseo-RS-0.22.4-alpha.1-arm64.dmg",
+    deb: "Paseo-RS-0.22.4-alpha.1-arm64.deb",
+    tar: "Paseo-RS-0.22.4-alpha.1-arm64.tar.gz",
+  });
+  assert.equal(fileNames("0.22.4", "x64").deb, "Paseo-RS-0.22.4-amd64.deb");
+});
+
+test("Debian takes an alpha for older than its release", () => {
+  assert.equal(debianVersion("0.22.4-alpha.1"), "0.22.4~alpha.1");
+  assert.equal(debianVersion("0.22.4"), "0.22.4");
+});
+
+test("a Mac gets a version of numbers only, and only our links", () => {
+  const plist = infoPlist("0.22.4-alpha.1");
+  assert.match(plist, /<key>CFBundleShortVersionString<\/key><string>0\.22\.4<\/string>/);
+  assert.match(plist, /<key>CFBundleURLSchemes<\/key><array><string>paseo-rs<\/string><\/array>/);
+});
+
+test("Linux gets only our links", () => {
+  assert.match(desktopEntry(), /^MimeType=x-scheme-handler\/paseo-rs;$/m);
+});
+
+test("the file about a .deb has no empty line and ends with one line break", () => {
+  const text = control({ version: "0.22.4-alpha.1", architecture: "x64", kilobytes: 12, needs: "libc6 (>= 2.35)" });
+  assert.match(text, /^Architecture: amd64$/m);
+  assert.doesNotMatch(text, /\n\n/);
+  assert.ok(text.endsWith("\n"));
+});
+
+test("a package without the text of its license is refused", () => {
+  const nameless = { name: "a", version: "1.0.0", license: "MIT", texts: [] };
+  assert.throws(() => licenseEntry(nameless), /a@1\.0\.0 \(MIT\) has no license text/);
+  assert.match(licenseEntry({ ...nameless, texts: ["Do what you want."] }), /License: MIT\n\nDo what you want\.\n$/);
+});
+
+test("a text from the package's own repository is taken where the package has none", () => {
+  const entry = licenseEntry({ name: "taffy", version: "0.16.1", license: "MIT", texts: [] });
+  assert.match(entry, /Copyright \(c\) 2018 Visly Inc\./);
+});
+
+test("the folder of the builder is found in a program", () => {
+  const program = (text) => Buffer.from(`\0\x01${text}\0`, "latin1");
+  assert.ok(holds(program("/builds/me/src/main.rs"), "/builds/me"));
+  assert.ok(!holds(program("/builds/mean/src/main.rs"), "/builds/me"));
+});
+
+test("the more exact place counts when a path is replaced", () => {
+  const flags = remapped("/builds/me/port", "/builds/me");
+  const places = ["/builds/me", "/builds/me/.cargo", "/builds/me/port"];
+  assert.deepEqual(flags.map((flag) => flag.split("=")[1]), places);
+});
+
+test("Claude Code is told apart from the SDK that starts it", () => {
+  assert.ok(isClaudeCode("@anthropic-ai/claude-code"));
+  assert.ok(isClaudeCode("@anthropic-ai/claude-agent-sdk-darwin-arm64"));
+  assert.ok(!isClaudeCode("@anthropic-ai/claude-agent-sdk"));
+  assert.ok(!isClaudeCode("@anthropic-ai/sdk"));
+});

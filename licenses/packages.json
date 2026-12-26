@@ -1,0 +1,141 @@
+{
+  "accesskit@0.24.1": [
+    "accesskit-license-apache.txt",
+    "accesskit-license-mit.txt",
+    "accesskit-license.chromium.txt"
+  ],
+  "accesskit_atspi_common@0.19.1": [
+    "accesskit-license-apache.txt",
+    "accesskit-license-mit.txt",
+    "accesskit-license.chromium.txt"
+  ],
+  "accesskit_consumer@0.38.0": [
+    "accesskit-license-apache.txt",
+    "accesskit-license-mit.txt",
+    "accesskit-license.chromium.txt"
+  ],
+  "accesskit_macos@0.26.3": [
+    "accesskit-license-apache.txt",
+    "accesskit-license-mit.txt",
+    "accesskit-license.chromium.txt"
+  ],
+  "accesskit_unix@0.22.1": [
+    "accesskit-license-apache.txt",
+    "accesskit-license-mit.txt",
+    "accesskit-license.chromium.txt"
+  ],
+  "block2@0.6.2": [
+    "objc2-license.txt"
+  ],
+  "dispatch2@0.3.1": [
+    "objc2-license.txt"
+  ],
+  "harfrust@0.5.2": [
+    "harfrust-license.txt"
+  ],
+  "lyon_geom@1.0.20": [
+    "lyon-license-apache.txt",
+    "lyon-license-mit.txt"
+  ],
+  "lyon_path@1.0.19": [
+    "lyon-license-apache.txt",
+    "lyon-license-mit.txt"
+  ],
+  "objc-sys@0.3.5": [
+    "objc2-license-2.txt"
+  ],
+  "objc2-app-kit@0.2.2": [
+    "objc2-license-2.txt"
+  ],
+  "objc2-app-kit@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-core-foundation@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-core-graphics@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-core-services@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-core-text@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-core-video@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-encode@4.1.0": [
+    "objc2-license.txt"
+  ],
+  "objc2-foundation@0.2.2": [
+    "objc2-license-2.txt"
+  ],
+  "objc2-foundation@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-metal@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-quartz-core@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-security@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-uniform-type-identifiers@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2-user-notifications@0.3.2": [
+    "objc2-license.txt"
+  ],
+  "objc2@0.5.3": [
+    "objc2-license-2.txt"
+  ],
+  "objc2@0.6.5": [
+    "objc2-license.txt"
+  ],
+  "pathfinder_geometry@0.5.1": [
+    "pathfinder-license-apache.txt",
+    "pathfinder-license-mit.txt"
+  ],
+  "pathfinder_simd@0.5.7": [
+    "pathfinder-license-apache.txt",
+    "pathfinder-license-mit.txt"
+  ],
+  "profiling-procmacros@1.0.18": [
+    "profiling-license-apache.txt",
+    "profiling-license-mit.txt"
+  ],
+  "profiling@1.0.18": [
+    "profiling-license-apache.txt",
+    "profiling-license-mit.txt"
+  ],
+  "rio-graphics@0.5.32": [
+    "rio-license.txt"
+  ],
+  "rio-unicode@0.5.32": [
+    "rio-license.txt"
+  ],
+  "rio-vt@0.5.32": [
+    "rio-license.txt"
+  ],
+  "spirv@0.4.0+sdk-1.4.341.0": [
+    "rspirv-license.txt"
+  ],
+  "standardwebhooks@1.3.0": [
+    "standard-webhooks-license.txt"
+  ],
+  "svg_fmt@0.4.5": [
+    "rust_debug-license.txt"
+  ],
+  "taffy@0.16.1": [
+    "taffy-license.txt"
+  ],
+  "zed-xim-ctext@0.3.0": [
+    "xim-rs-license.txt"
+  ],
+  "zed-xim-parser@0.3.0": [
+    "xim-rs-license.txt"
+  ]
+}
