@@ -6,6 +6,8 @@ use std::rc::Rc;
 
 use gpui::{App, Global};
 
+pub use crate::popup::focus_beside;
+
 /// Each [`Overlay`] has a share of it.
 #[derive(Default)]
 struct Shares(Rc<()>);

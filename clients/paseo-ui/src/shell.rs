@@ -147,6 +147,8 @@ pub struct Shell {
     explorer: Option<Explorer>,
     /// From the one behind all others to the one in front.
     sheets: Vec<OpenSheet>,
+    /// Each covers all else while it has something to show.
+    over: Vec<AnyView>,
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
@@ -266,6 +268,7 @@ impl Shell {
             workspaces: None,
             explorer: None,
             sheets: vec![],
+            over: vec![],
             toasts: Toasts::of_app(cx),
             has_tabs: false,
             has_usage: true,
@@ -472,6 +475,13 @@ impl Shell {
         });
         // A finger that holds the sidebar has something else below it now.
         self.swipes.clear();
+        cx.notify();
+    }
+
+    /// Puts something over everything that covers the window by itself while it has something to show,
+    /// such as the list for switching between workspaces.
+    pub fn cover_with(&mut self, view: AnyView, cx: &mut Context<Self>) {
+        self.over.push(view);
         cx.notify();
     }
 
@@ -1397,6 +1407,7 @@ impl Render for Shell {
                 .child(Self::follow_pointer(cx))
         })
         .children(sheets)
+        .children(self.over.clone())
         .child(toasts)
         .children(quitting)
         .children(window_buttons)

@@ -10,6 +10,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
 use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
 
 const INSET: Pixels = px(2.);
 
@@ -43,6 +44,103 @@ impl Size {
             (Self::Small, Sizing::Touch) => px(32.),
         }
     }
+}
+
+/// A choice with only a label.
+pub struct Pill {
+    pub name: Name,
+    pub label: &'static str,
+    pub is_selected: bool,
+    pub on_choose: Press,
+}
+
+/// Choices without a track around them, each as wide as its label.
+pub fn pills(
+    choices: impl IntoIterator<Item = Pill>,
+    sizing: Sizing,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let height = match sizing {
+        Sizing::Pointer => px(28.),
+        Sizing::Touch => px(32.),
+    };
+    let choices = choices.into_iter();
+    div()
+        .h(height)
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(choices.map(|choice| pill(choice, height - INSET * 2., window, cx)))
+}
+
+/// Like [`pills`] on a touch screen, but a finger can also press above and below each of them.
+pub fn pills_in_line(choices: impl IntoIterator<Item = Pill>, window: &Window, cx: &App) -> Div {
+    let line = px(Sizing::Touch.bar());
+    let pressed = cx.theme().colors.surface3;
+    let pill = |choice: Pill| {
+        let group = SharedString::from(choice.name.as_str().to_owned());
+        let drawing = drawn(&choice, px(28.), window, cx).id("pill");
+        let drawing = match choice.is_selected {
+            true => drawing,
+            false => drawing.group_active(group.clone(), move |pill| pill.bg(pressed)),
+        };
+        let button = named(&choice, div().group(group))
+            .h(line)
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(drawing);
+        Control::new(choice.name, button, Ring::Missing).on_click(choice.on_choose)
+    };
+    let choices = choices.into_iter();
+    div()
+        .h(line)
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(choices.map(pill))
+}
+
+fn pill(choice: Pill, height: Pixels, window: &Window, cx: &App) -> Control {
+    let colors = &cx.theme().colors;
+    let (hovered, pressed) = (colors.interaction_highlight, colors.surface3);
+    let button = named(&choice, drawn(&choice, height, window, cx));
+    let button = match choice.is_selected {
+        true => button,
+        false => button
+            .hover(move |pill| pill.bg(hovered))
+            .active(move |pill| pill.bg(pressed)),
+    };
+    Control::new(choice.name, button, Ring::Around(radius::FULL)).on_click(choice.on_choose)
+}
+
+fn named(choice: &Pill, button: Div) -> Stateful<Div> {
+    button
+        .named(choice.name.clone())
+        .role(Role::Button)
+        .aria_label(choice.label)
+        .aria_selected(choice.is_selected)
+}
+
+fn drawn(choice: &Pill, height: Pixels, window: &Window, cx: &App) -> Div {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    let pill = div()
+        .h(height)
+        .flex_none()
+        // With the border, which nobody sees.
+        .px(px(9.))
+        .flex()
+        .items_center()
+        .rounded(radius::FULL)
+        .text_size(theme.font_sizes.sm)
+        .line_height(lines(window).1);
+    let pill = match choice.is_selected {
+        true => pill.bg(colors.surface3).text_color(colors.foreground),
+        false => pill.text_color(colors.foreground_muted),
+    };
+    pill.child(tight(choice.label))
 }
 
 /// They share the width equally.

@@ -14,8 +14,10 @@ pub enum Icon {
     Archive,
     ArchiveRestore,
     ArrowDown,
+    ArrowDownToLine,
     ArrowDownUp,
     ArrowLeft,
+    ArrowLeftRight,
     ArrowLeftToLine,
     ArrowRight,
     ArrowRightLeft,
@@ -77,11 +79,14 @@ pub enum Icon {
     File,
     FileDiff,
     FilePlus,
+    FileSearch,
     FileSymlink,
     FileText,
     FileWarning,
     Feather,
+    Files,
     FlaskConical,
+    Focus,
     Folder,
     FolderGit2,
     FolderMinus,
@@ -94,6 +99,7 @@ pub enum Icon {
     Gift,
     GitBranch,
     GitCommit,
+    GitCompareArrows,
     GitHub,
     GitLab,
     GitMerge,
@@ -107,6 +113,7 @@ pub enum Icon {
     Heart,
     HeartPulse,
     Hourglass,
+    House,
     Image,
     Import,
     Inbox,
@@ -116,6 +123,7 @@ pub enum Icon {
     Layers,
     Link,
     List,
+    ListChecks,
     ListChevronsDownUp,
     ListChevronsUpDown,
     ListFilter,
@@ -133,6 +141,7 @@ pub enum Icon {
     Minimize2,
     Monitor,
     MousePointer,
+    Move,
     Network,
     /// Paseo's own: a folder with gaps in its line.
     NoProject,
@@ -156,6 +165,7 @@ pub enum Icon {
     Rocket,
     RotateCcw,
     RotateCw,
+    Rows,
     Scissors,
     Scan,
     Search,
@@ -216,14 +226,19 @@ impl Icon {
     }
 
     /// The color of the mark of a host of repositories, if it has one. It is the same in every theme.
-    pub const fn own_color(self) -> Option<Color> {
+    pub const fn own_hex(self) -> Option<u32> {
         match self {
-            Self::GitLab => Some(Color::hex(0xfc_6d_26)),
-            Self::Gitea => Some(Color::hex(0x60_99_26)),
-            Self::Forgejo => Some(Color::hex(0xfb_92_3c)),
-            Self::Codeberg => Some(Color::hex(0x21_85_d0)),
+            Self::GitLab => Some(0xfc_6d_26),
+            Self::Gitea => Some(0x60_99_26),
+            Self::Forgejo => Some(0xfb_92_3c),
+            Self::Codeberg => Some(0x21_85_d0),
             _ => None,
         }
+    }
+
+    /// The same as [`Self::own_hex`].
+    pub fn own_color(self) -> Option<Color> {
+        self.own_hex().map(Color::hex)
     }
 
     const fn file(self) -> &'static str {
@@ -232,8 +247,12 @@ impl Icon {
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
             Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
+            Self::ArrowDownToLine => {
+                include_str!("../assets/icons/arrow-down-to-line.svg")
+            }
             Self::ArrowDownUp => include_str!("../assets/icons/arrow-down-up.svg"),
             Self::ArrowLeft => include_str!("../assets/icons/arrow-left.svg"),
+            Self::ArrowLeftRight => include_str!("../assets/icons/arrow-left-right.svg"),
             Self::ArrowRight => include_str!("../assets/icons/arrow-right.svg"),
             Self::ArrowRightLeft => include_str!("../assets/icons/arrow-right-left.svg"),
             Self::ArrowLeftToLine => include_str!("../assets/icons/arrow-left-to-line.svg"),
@@ -293,14 +312,17 @@ impl Icon {
             Self::Eye => include_str!("../assets/icons/eye.svg"),
             Self::EyeOff => include_str!("../assets/icons/eye-off.svg"),
             Self::File => include_str!("../assets/icons/file.svg"),
+            Self::FilePlus => include_str!("../assets/icons/file-plus.svg"),
+            Self::FileSearch => include_str!("../assets/icons/file-search.svg"),
             Self::Form => include_str!("../assets/icons/form.svg"),
             Self::FileDiff => include_str!("../assets/icons/file-diff.svg"),
-            Self::FilePlus => include_str!("../assets/icons/file-plus.svg"),
             Self::FileSymlink => include_str!("../assets/icons/file-symlink.svg"),
             Self::FileText => include_str!("../assets/icons/file-text.svg"),
             Self::FileWarning => include_str!("../assets/icons/file-warning.svg"),
             Self::Feather => include_str!("../assets/icons/feather.svg"),
+            Self::Files => include_str!("../assets/icons/files.svg"),
             Self::FlaskConical => include_str!("../assets/icons/flask-conical.svg"),
+            Self::Focus => include_str!("../assets/icons/focus.svg"),
             Self::Folder => include_str!("../assets/icons/folder.svg"),
             Self::FolderGit2 => include_str!("../assets/icons/folder-git-2.svg"),
             Self::FolderMinus => include_str!("../assets/icons/folder-minus.svg"),
@@ -312,6 +334,7 @@ impl Icon {
             Self::Gift => include_str!("../assets/icons/gift.svg"),
             Self::GitBranch => include_str!("../assets/icons/git-branch.svg"),
             Self::GitCommit => include_str!("../assets/icons/git-commit-horizontal.svg"),
+            Self::GitCompareArrows => include_str!("../assets/icons/git-compare-arrows.svg"),
             Self::GitHub => include_str!("../assets/icons/forges/github.svg"),
             Self::GitLab => include_str!("../assets/icons/forges/gitlab.svg"),
             Self::GitMerge => include_str!("../assets/icons/git-merge.svg"),
@@ -329,6 +352,7 @@ impl Icon {
             Self::Heart => include_str!("../assets/icons/heart.svg"),
             Self::HeartPulse => include_str!("../assets/icons/heart-pulse.svg"),
             Self::Hourglass => include_str!("../assets/icons/hourglass.svg"),
+            Self::House => include_str!("../assets/icons/house.svg"),
             Self::Image => include_str!("../assets/icons/image.svg"),
             Self::Import => include_str!("../assets/icons/import.svg"),
             Self::Inbox => include_str!("../assets/icons/inbox.svg"),
@@ -338,6 +362,7 @@ impl Icon {
             Self::Layers => include_str!("../assets/icons/layers.svg"),
             Self::Link => include_str!("../assets/icons/link-2.svg"),
             Self::List => include_str!("../assets/icons/list.svg"),
+            Self::ListChecks => include_str!("../assets/icons/list-checks.svg"),
             Self::ListChevronsDownUp => include_str!("../assets/icons/list-chevrons-down-up.svg"),
             Self::ListChevronsUpDown => include_str!("../assets/icons/list-chevrons-up-down.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
@@ -354,6 +379,7 @@ impl Icon {
             Self::Minimize2 => include_str!("../assets/icons/minimize-2.svg"),
             Self::Monitor => include_str!("../assets/icons/monitor.svg"),
             Self::MousePointer => include_str!("../assets/icons/mouse-pointer-2.svg"),
+            Self::Move => include_str!("../assets/icons/move.svg"),
             Self::Network => include_str!("../assets/icons/network.svg"),
             Self::NoProject => include_str!("../assets/no-project.svg"),
             Self::Package => include_str!("../assets/icons/package.svg"),
@@ -375,6 +401,7 @@ impl Icon {
             Self::Rocket => include_str!("../assets/icons/rocket.svg"),
             Self::RotateCcw => include_str!("../assets/icons/rotate-ccw.svg"),
             Self::RotateCw => include_str!("../assets/icons/rotate-cw.svg"),
+            Self::Rows => include_str!("../assets/icons/rows-2.svg"),
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
             Self::Scan => include_str!("../assets/icons/scan.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
@@ -419,20 +446,24 @@ impl Icon {
 
     /// Paseo's lines are thinner than Lucide's own, and a little less so for a finger.
     pub fn draw(self, size: Pixels, sizing: Sizing) -> Svg {
-        let stroke = match sizing {
-            Sizing::Touch => r#"stroke-width="1.75""#,
-            Sizing::Pointer => r#"stroke-width="1.5""#,
-        };
-        self.draw_lines(stroke, size)
+        self.draw_with(
+            match sizing {
+                Sizing::Touch => 1.75,
+                Sizing::Pointer => 1.5,
+            },
+            size,
+        )
     }
 
     /// With the thickest lines that Paseo has, for a small mark on a color.
     pub fn draw_thick(self, size: Pixels) -> Svg {
-        self.draw_lines(r#"stroke-width="3""#, size)
+        self.draw_with(3., size)
     }
 
-    fn draw_lines(self, stroke: &str, size: Pixels) -> Svg {
-        let file = self.file().replace(r#"stroke-width="2""#, stroke);
+    /// With lines as thick as this. An icon of Lucide is 24 wide.
+    pub fn draw_with(self, stroke: f32, size: Pixels) -> Svg {
+        let stroke = format!(r#"stroke-width="{stroke}""#);
+        let file = self.file().replace(r#"stroke-width="2""#, &stroke);
         svg().data(file.as_bytes()).size(size).flex_none()
     }
 }

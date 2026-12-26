@@ -24,6 +24,7 @@ const app = await buildApp(source, `
   export { selectMetaRowItems } from "@/components/sidebar/workspace-meta-row/meta-items";
   export { resolveSidebarWorkspacePrimaryLabel } from "@/components/sidebar/sidebar-workspace-title";
   export { normalizeWorkspaceLabelName, workspaceLabelKey } from "@getpaseo/protocol/workspace-labels";
+  export { getRelativeSidebarShortcutTarget } from "@/utils/sidebar-shortcuts";
   export { selectCheckSummary } from "@/components/sidebar/workspace-meta-row/check-summary";
   export { selectWorkspaceServiceSummary } from "@/components/sidebar/workspace-meta-row/service-summary";
   export {
@@ -209,7 +210,7 @@ function story(seed) {
     const placed = [...projects.flatMap((project) => project.workspaces), ...unownedWorkspaces];
     const pinned = placed.filter(({ workspaceKey }) => entries.get(workspaceKey).pinnedAt);
     const hadSome = list.projects.length > 0 || list.unownedWorkspaces.length > 0;
-    const { sections } = app.buildSidebarProjection({
+    const { sections, shortcuts } = app.buildSidebarProjection({
       projects, unownedWorkspaces, workspaceEntriesByKey: entries, projectNamesByViewKey: list.projectNamesByViewKey,
       pinnedKeys: {
         pinnedWorkspaceKeys: pinned.map(({ workspaceKey }) => workspaceKey),
@@ -227,6 +228,11 @@ function story(seed) {
       isInitialLoad: !hadSome && told.length < hosts.length,
     });
 
+    const target = (own) => own && `${own.serverId}:${own.workspaceId}`;
+    const [serverId, workspaceId] = selected?.split(":") ?? [];
+    const beside = (delta) => target(app.getRelativeSidebarShortcutTarget({
+      targets: shortcuts.shortcutTargets, currentTarget: selected && { serverId, workspaceId }, delta,
+    }));
     const row = (own) => own && { key: own.key, project: own.project?.name ?? null };
     const display = {
       items: some(ROW_ITEMS, 0.6), checks: pick(["iconAndText", "icon", "none"]), title: pick(["title", "branch"]),
@@ -274,6 +280,7 @@ function story(seed) {
           sort: sortChoice, sorts: app.offeredSidebarSorts(groupMode), needTimes: app.offeredSidebarSorts(groupMode).filter(app.sortNeedsHostSortTimes),
         },
       },
+      reached: { all: shortcuts.shortcutTargets.map(target), next: beside(1), previous: beside(-1) },
     };
   });
   return { seed, hosts, facts, looks };

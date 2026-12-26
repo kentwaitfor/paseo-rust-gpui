@@ -78,6 +78,12 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/tests/original-labels.jsonl` | Which labels Paseo's app had and offered in 30 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-selecting.jsonl` | Which workspaces were picked in Paseo's app after each press in 60 random stories, recorded from its source |
 | `clients/paseo-workspaces-view/tests/original-dragging.json` | Where the rows of Paseo's app are after each step of 12 drags, measured in its web app |
+| `clients/paseo-command-center-entries/src` | Written in Rust after the actions and choices in Paseo's command center, with their texts and what they are found by |
+| `clients/paseo-command-center-entries/tests/original-entries.jsonl` | Which of them Paseo's app has in 60 random situations, recorded from its source |
+| `clients/paseo-command-center-contents/src`, `clients/paseo-workspaces/src/everywhere.rs` | Written in Rust after the parts of Paseo's command center that turn workspaces, agents and archives into rows and search for files |
+| `clients/paseo-command-center-contents/tests/original-rows.jsonl` | The rows that Paseo's command center makes of 60 random sets of hosts, recorded from its source |
+| `clients/paseo-command-center-view/src` | Written in Rust after the command center of Paseo's app, on wide windows and on phones, with its texts, sizes and test IDs |
+| `clients/paseo-command-center-view/tests/original-places.json` | Where Paseo's app draws its command center with made-up workspaces in 18 looks, measured in its web app |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
 | `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-git-actions/src` | Written in Rust after the part of Paseo's app that decides which Git actions it offers, with its texts |
@@ -94,6 +100,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-shortcuts/tests/original-shortcuts.jsonl` | Which shortcuts Paseo's app ran for random keys and how it listed them, in 100 random stories recorded from its source |
 | `clients/paseo-completion/src` | Written in Rust after the way Paseo's message box offers commands and files, with its texts |
 | `clients/paseo-completion/tests/original-stories.jsonl` | What Paseo found and offered in 200 random texts, recorded from its source |
+| `clients/paseo-archive/src` | Written in Rust after the part of Paseo's app that searches in archived workspaces and agents |
+| `clients/paseo-archive/tests/original-searches.jsonl` | What Paseo's app found in the archives of random hosts and asked them, in 60 random stories recorded from its source |
 | `clients/paseo-text-match/src` | Written in Rust after the way Paseo searches in texts and marks what it found |
 | `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
 | `clients/paseo-command-center/src` | Written in Rust after the part of Paseo's app that decides what its command center lists and what its keys do, with its texts |

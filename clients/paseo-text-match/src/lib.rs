@@ -35,6 +35,12 @@ impl Leniency {
         scattered: true,
         mistakes: false,
     };
+
+    /// As the original searches in the archive.
+    pub const ALL: Self = Self {
+        scattered: true,
+        mistakes: true,
+    };
 }
 
 /// How a word is in a text, with the best first.
@@ -106,6 +112,11 @@ const fn is_space(letter: char) -> bool {
     letter == '\u{feff}' || letter.is_whitespace() && letter != '\u{85}'
 }
 
+/// Without the spaces around it, as JavaScript does it.
+pub fn trim(typed: &str) -> &str {
+    typed.trim_matches(is_space)
+}
+
 fn is_space_unit(unit: u16) -> bool {
     char::from_u32(unit.into()).is_some_and(is_space)
 }
@@ -122,7 +133,7 @@ fn lower(text: &str) -> Vec<u16> {
 impl Search {
     pub fn new(typed: &str) -> Self {
         // As a whole, because the letter Σ is another one at the end.
-        let typed = typed.trim_matches(is_space).to_lowercase();
+        let typed = trim(typed).to_lowercase();
         let words = typed.split(is_space).filter(|word| !word.is_empty());
         Self(
             words
