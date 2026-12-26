@@ -21,7 +21,7 @@ use paseo_chat::{
     Approval, Around, Asks, Display, Footer, Item, LiveTurn, Older, Placed, Reach, Seen, Shown,
     Status, show,
 };
-use paseo_client::chat::{Content, Place, Prompt as Written, Time};
+use paseo_client::chat::{Content, Place, Prompt as Written, Row, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
@@ -36,7 +36,7 @@ use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::names::Named;
 use paseo_ui::pill;
 use paseo_ui::scrollbar::{Bar, track};
-use paseo_ui::theme::{ActiveTheme, radius};
+use paseo_ui::theme::{self, ActiveTheme, FontSizes, radius};
 use paseo_ui::toast::{self, Toast};
 
 use crate::approval::{Card, Move, Progress};
@@ -85,6 +85,15 @@ pub struct Feed {
     /// Whether there is an outline beside the chat. The daemon has to know all prompts for it.
     pub has_outline: bool,
     pub forks: Forks,
+    pub shows: Shows,
+}
+
+/// What the user chose to see of the agent's work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Shows {
+    pub display: Display,
+    /// Thoughts stand for themselves then, and are open.
+    pub thoughts: bool,
 }
 
 /// What the user wants.
@@ -98,6 +107,8 @@ pub enum ChatEvent {
     OpenFile(String),
     /// A page on the web.
     OpenPage(String),
+    /// A command such as `/review` goes into the message box.
+    WriteCommand(String),
     /// The agent that wrote a message to this one.
     OpenAgent(AgentMessageSender),
     /// A picture, larger than it is in the chat.
@@ -136,7 +147,6 @@ pub struct ChatView {
     pub(crate) reveal: Option<Reveal>,
     pub(crate) outline: Outline,
     pub(crate) fork: Fork,
-    display: Display,
     pub(crate) sheets: CallSheets,
     pub(crate) opened: Opened,
     /// Long prompts that show all of their text.
@@ -165,6 +175,8 @@ pub struct ChatView {
     width: Pixels,
     /// What was beside them.
     sides: Sides,
+    /// What the heights of the rows depend on.
+    look: (FontSizes, Pixels),
     /// By the approvals.
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
@@ -243,6 +255,9 @@ impl ChatView {
         let opened = cx.background_executor().now();
         let texts = cx.new(|cx| Texts::new(album.clone(), cx));
         cx.subscribe(&texts, Self::hear_texts).detach();
+        theme::on_change(cx, Self::follow_look).detach();
+        let theme = cx.theme();
+        let look = (theme.font_sizes, theme.content_width);
         let rows = &feed.open.chat.rows;
         let has_rows = !rows.settled.is_empty() || !rows.live.is_empty();
         let mut view = Self {
@@ -253,7 +268,6 @@ impl ChatView {
             reveal: None,
             outline: Outline::new(cx),
             fork: Fork::new(cx),
-            display: Display::default(),
             sheets: CallSheets::new(cx),
             opened: Opened::default(),
             long: HashSet::new(),
@@ -271,7 +285,8 @@ impl ChatView {
             returns: None,
             is_compact: false,
             width: px(0.),
-            sides: Sides::of(px(0.), false, false),
+            sides: Sides::PLAIN,
+            look,
             progress: HashMap::new(),
             forms: HashMap::new(),
             texts,
@@ -284,6 +299,16 @@ impl ChatView {
         view.look_again();
         view.live = view.shown.live_turn.clone();
         view
+    }
+
+    /// Rows that are out of view have other heights now, too.
+    fn follow_look(&mut self, cx: &mut Context<Self>) {
+        let theme = cx.theme();
+        let look = (theme.font_sizes, theme.content_width);
+        if self.look != look {
+            self.look = look;
+            self.list.remeasure();
+        }
     }
 
     /// Leaves room for what floats over the end of the chat, as high as one [pill].
@@ -303,10 +328,15 @@ impl ChatView {
     /// Shows what is new.
     pub fn show(&mut self, feed: Feed, cx: &mut Context<Self>) {
         let had = self.reach().first;
+        let shows = self.feed.shows;
         self.feed = feed;
         self.forget_approvals();
         self.look_again();
         self.keep_open();
+        if self.feed.shows != shows {
+            // A thought that stays can have another height.
+            self.list.remeasure();
+        }
         let came = match (&self.feed.open.older, self.asked) {
             (_, Asked::Nothing) => None,
             (Load::Loading, _) => {
@@ -342,22 +372,30 @@ impl ChatView {
 
     /// Tells the texts which rows there are, each of them once.
     fn arrange_texts(&self, cx: &mut Context<Self>) {
+        fn of(row: &Row) -> (&str, Option<Time>) {
+            (&row.id, Some(row.time))
+        }
         let rows = self.rows().iter().flat_map(|row| match &row.item {
-            Item::Group(group) => group.calls.iter().map(|call| call.id.as_str()).collect(),
-            Item::Row(row) => vec![row.id.as_str()],
-            Item::Message(message) => vec![message.id.as_str()],
+            Item::Group(group) => group.calls.iter().map(|call| of(call)).collect(),
+            Item::Row(row) => vec![of(row)],
+            Item::Message(message) => vec![(message.id.as_str(), Some(message.time))],
             Item::Folded(_) => vec![],
         });
-        let approvals = self.feed.approvals.iter().map(|own| own.id.as_str());
+        let approvals = self
+            .feed
+            .approvals
+            .iter()
+            .map(|own| (own.id.as_str(), None));
         let mut seen = HashSet::new();
         let ids: Vec<_> = rows
             .chain(approvals)
-            .filter(|id| seen.insert(*id))
+            .filter(|(id, _)| seen.insert(*id))
             .collect();
-        let folder = self.feed.known.folder.as_deref();
+        let known = &self.feed.known;
         self.texts.update(cx, |texts, _| {
-            texts.set_folder(folder);
-            texts.arrange(ids.into_iter());
+            texts.set_folder(known.folder.as_deref());
+            texts.set_commands(&known.commands);
+            texts.arrange(&ids);
         });
     }
 
@@ -374,6 +412,7 @@ impl ChatView {
                 }
             }
             TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
+            TextsEvent::Command(command) => cx.emit(ChatEvent::WriteCommand(command.clone())),
             // There is no menu yet.
             TextsEvent::Followed(_, Press::Menu(_)) => {}
             TextsEvent::Enlarge(picture) => cx.emit(ChatEvent::Enlarge(picture.clone())),
@@ -498,6 +537,7 @@ impl ChatView {
     /// Opens the row with this ID, if it is closed.
     pub fn open(&mut self, id: &str, cx: &mut Context<Self>) {
         let own = |fold: &Fold| self.rows().iter().any(|row| holds(&row.item, fold));
+        let starts_open = self.starts_open(id);
         let id = || id.to_owned();
         let folds = [
             Fold::Group(id()),
@@ -505,6 +545,7 @@ impl ChatView {
             Fold::Call {
                 id: id(),
                 is_alone: true,
+                starts_open,
             },
             Fold::Row(id()),
         ];
@@ -512,6 +553,12 @@ impl ChatView {
         if let Some(fold) = fold.filter(|fold| !self.opened.has(fold)) {
             self.toggle(fold, cx);
         }
+    }
+
+    /// Whether this is a thought, and the user wants to see all of them.
+    fn starts_open(&self, id: &str) -> bool {
+        let is_it = |row: &Placed| matches!(&row.item, Item::Row(row) if row.id == id && matches!(row.content, Content::Thought(_)));
+        self.feed.shows.thoughts && self.rows().iter().any(is_it)
     }
 
     pub(crate) fn rows(&self) -> &[Placed] {
@@ -549,6 +596,13 @@ impl ChatView {
             let changed = new.iter().enumerate().filter(|(_, row)| !is_same(row));
             changed.map(|(at, _)| at + 1).collect()
         };
+        // The first row that stays. The ones before it can have become one with older rows.
+        let new_place = |id: &String| new_ids.iter().position(|new| new == id);
+        let mut old_places = old_ids.iter().enumerate();
+        let pushed = old_places
+            .find_map(|(at, id)| Some((at, new_place(id)?)))
+            .filter(|(_, new)| at_top.item_ix == 0 && *new > 0)
+            .map(|(old, new)| (new, self.below_top(old + 1, at_top.offset_in_item)));
         for edit in changes {
             self.list
                 .splice(edit.old.start + 1..edit.old.end + 1, edit.new.len());
@@ -565,15 +619,18 @@ impl ChatView {
             });
         }
         // The list itself would keep the space above the rows in view, and not the rows.
-        let first = |id: &String| new_ids.iter().position(|new| new == id);
-        let pushed = old_ids.iter().find_map(first).filter(|at| *at > 0);
-        if let Some(at) = pushed.filter(|_| at_top.item_ix == 0 && !self.list.is_following_tail()) {
-            self.kept_down = Some(KeptDown {
-                item: at + 1,
-                by: PADDING + START_SLOT - at_top.offset_in_item,
-            });
+        if let Some((at, by)) = pushed.filter(|_| !self.list.is_following_tail()) {
+            self.kept_down = Some(KeptDown { item: at + 1, by });
         }
         (self.shown, self.first) = (shown, start);
+    }
+
+    /// How far an item is below the top of the list, which shows the space above the rows from
+    /// `offset` on.
+    fn below_top(&self, item: usize, offset: Pixels) -> Pixels {
+        let top = self.list.viewport_bounds().top();
+        let bounds = self.list.bounds_for_item(item);
+        bounds.map_or(PADDING + START_SLOT - offset, |bounds| bounds.top() - top)
     }
 
     /// A turn that ends while somebody looks into one of its calls stays as it is.
@@ -592,8 +649,8 @@ impl ChatView {
 
     fn around<'a>(&'a self, turn: Option<&'a OpenTurn>) -> Around<'a> {
         Around {
-            display: self.display,
-            shows_thoughts: false,
+            display: self.feed.shows.display,
+            shows_thoughts: self.feed.shows.thoughts,
             turn,
             waits_for_permission: self.feed.waits_for_permission,
             opened: &self.opened.turns,
@@ -1008,6 +1065,7 @@ impl ChatView {
         Work {
             opened: &self.opened,
             known: &self.feed.known,
+            shows_thoughts: self.feed.shows.thoughts,
             wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
             texts: self.texts.clone(),
             is_compact,
@@ -1113,7 +1171,8 @@ impl ChatView {
             let footer = self.shown.footer.as_ref();
             footer.map(|footer| self.draw_footer(footer, view, cx))
         };
-        let footer = footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides));
+        let footer =
+            footer.map(|footer| row::place_plain(footer.into_any_element(), self.sides, cx));
         // The footer has some of the space below it already.
         let below = if footer.is_some() && self.feed.approvals.is_empty() {
             footer::SPACE_BELOW
@@ -1122,7 +1181,7 @@ impl ChatView {
         };
         let approvals = self.draw_approvals(view, is_compact, window, cx);
         let approvals =
-            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides));
+            approvals.map(|cards| row::place_plain(cards.into_any_element(), self.sides, cx));
         let above = if is_compact { px(24.) } else { px(20.) };
         let bar = above + pill::HEIGHT + pill::below(is_compact) - below;
         div()
@@ -1137,9 +1196,10 @@ impl ChatView {
 
     fn draw_list(view: Entity<Self>, is_compact: bool, state: ListState) -> impl IntoElement {
         container_query(move |size, window, cx| {
+            let widest = cx.theme().content_width;
             let kept_down = view.update(cx, |view, _| {
-                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact);
-                view.width = view.sides.content_width(size.width);
+                view.sides = Sides::of(size.width, view.feed.has_outline, is_compact, widest);
+                view.width = view.sides.content_width(size.width, widest);
                 view.kept_down.take()
             });
             if let Some(kept_down) = kept_down {

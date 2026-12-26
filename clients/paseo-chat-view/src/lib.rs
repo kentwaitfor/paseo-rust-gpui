@@ -40,4 +40,4 @@ pub use known::{Colleague, Known, Provider};
 pub use rewind::rewinds;
 pub use row::Sides;
 pub use stats::reported;
-pub use view::{ChatEvent, ChatView, Feed};
+pub use view::{ChatEvent, ChatView, Feed, Shows};
