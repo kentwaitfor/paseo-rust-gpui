@@ -55,6 +55,10 @@ impl Connecting for AddHost {
         cx.emit(Done);
     }
 
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.set_connecting(false, cx);
+    }
+
     fn fail(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.failure = Some(Failure::Said(what.into()));
         self.set_connecting(false, cx);
@@ -288,6 +292,9 @@ impl AddHost {
 }
 
 impl Filling for AddHost {
+    /// It may first ask whether to trust a pairing link.
+    const STAYS_BEHIND: bool = true;
+
     /// The usual 65% would cut off the password on a small phone.
     const COVERS: [f32; 2] = [0.8, 0.92];
 
