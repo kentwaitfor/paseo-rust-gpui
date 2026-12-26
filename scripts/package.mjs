@@ -279,6 +279,9 @@ function needs(work, programs) {
   return [found.trim().replace("shlibs:Depends=", ""), "libvulkan1", "libwayland-client0"].join(", ");
 }
 
+/** Only the owner may change files, whatever the machine that makes the package allows for new ones. */
+const readableForAll = (folder) => run("chmod", ["-R", "u=rwX,go=rX", folder]);
+
 const kilobytes = (folder) => Number(read("du", ["-sk", folder]).split("\t")[0]);
 
 async function forLinux({ version, options, into, work }) {
@@ -290,6 +293,7 @@ async function forLinux({ version, options, into, work }) {
   await copyFile(path.join(ICONS, "512.png"), path.join(app, "icon.png"));
   const names = fileNames(version, process.arch);
   const tar = path.join(into, names.tar);
+  readableForAll(root);
   run("tar", ["-czf", tar, "--owner=0", "--group=0", "-C", path.join(root, "opt"), PACKAGE]);
 
   const entries = path.join(root, "usr/share/applications");
@@ -304,6 +308,7 @@ async function forLinux({ version, options, into, work }) {
   const about = { version, architecture: process.arch, kilobytes: kilobytes(root), needs: needs(work, programs) };
   await mkdir(path.join(root, "DEBIAN"));
   await writeFile(path.join(root, "DEBIAN/control"), control(about));
+  readableForAll(root);
   const deb = path.join(into, names.deb);
   run("dpkg-deb", ["--root-owner-group", "--build", root, deb]);
   return [tar, deb];
