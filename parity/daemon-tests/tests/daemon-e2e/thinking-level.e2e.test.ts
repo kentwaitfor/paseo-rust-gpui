@@ -45,13 +45,14 @@ test("the level is gone, also after a restart", async () => {
   expect(await read()).toEqual(gone);
 }, 30_000);
 
-test("the saved details follow with the next mode", async () => {
+test("the saved details follow with the next mode or turn", async () => {
   await context.client.setAgentThinkingOption(agent, "low");
   expect(await read()).toEqual({ chosen: "low", used: "low", runtime: "low", saved: "high" });
   await context.client.setAgentMode(agent, "full-access");
   expect(await read()).toMatchObject({ saved: "low" });
   await context.client.setAgentThinkingOption(agent, null);
-  await context.client.setAgentMode(agent, "auto");
+  await context.client.sendMessage(agent, "Say hello");
+  await context.client.waitForFinish(agent, 10_000);
   expect(await read()).toEqual({ chosen: null, used: null, runtime: null, saved: null });
 }, 30_000);
 
