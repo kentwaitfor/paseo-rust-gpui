@@ -198,6 +198,8 @@ pub enum Asked {
     /// The last one, as long as that is offered.
     UndoArchive,
     OpenSettings,
+    /// The page about them in the settings.
+    AgentProfiles,
     /// By the key, which also leaves them.
     ToggleSettings,
     /// The report about the app.

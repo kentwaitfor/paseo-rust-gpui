@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Keystroke, Pixels, Role,
-    ScrollHandle, SharedString, Size, Stateful, Subscription, WeakEntity, Window, div, px, size,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, Window, div, px, size,
 };
 use paseo_composer::models::{
     Active, Entry, Focus, Fold, Item, List, Models, Move, Offer, Outcome, Pane, Railed,
@@ -26,7 +26,7 @@ use super::profiles::{
     Act, ModelRow, ProfileAct, draw_create, draw_heading, draw_pencil, draw_profile,
 };
 use super::rows::Rows;
-use super::{Row, RowEvent};
+use super::{Asked, Hear};
 use crate::names;
 use crate::sizes::is_compact;
 
@@ -76,7 +76,7 @@ pub(super) struct ModelList {
     field: Entity<TextField>,
     rail: ScrollHandle,
     rows: Rows,
-    row: WeakEntity<Row>,
+    hear: Hear,
     _changed: Subscription,
 }
 
@@ -84,7 +84,7 @@ impl ModelList {
     pub(super) fn new(
         offer: Offer,
         is_retrying: bool,
-        row: WeakEntity<Row>,
+        hear: Hear,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -116,7 +116,7 @@ impl ModelList {
             field,
             rail: ScrollHandle::new(),
             rows: Rows::default(),
-            row,
+            hear,
         };
         own.start_rows();
         own
@@ -196,22 +196,19 @@ impl ModelList {
     }
 
     fn choose(&self, provider: &str, model: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // The row has it, so it is there.
-        let _ = self
-            .row
-            .update(cx, |_, cx| Row::choose_model(provider, model, cx));
+        let (provider, model) = (provider.to_owned(), model.to_owned());
+        (self.hear)(Asked::Pick { provider, model }, window, cx);
         self.close(window, cx);
     }
 
     /// Every one of them ends with the list closed. Whoever makes a profile of a model wants the model
     /// too.
     fn act(&self, act: ProfileAct, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.row.update(cx, |_, cx| {
-            if let ProfileAct::Create(seed) = &act {
-                Row::choose_model(&seed.provider, &seed.model, cx);
-            }
-            cx.emit(RowEvent::Profile(act));
-        });
+        if let ProfileAct::Create(seed) = &act {
+            let (provider, model) = (seed.provider.clone(), seed.model.clone());
+            (self.hear)(Asked::Pick { provider, model }, window, cx);
+        }
+        (self.hear)(Asked::Profile(act), window, cx);
         self.close(window, cx);
     }
 
@@ -224,10 +221,7 @@ impl ModelList {
     }
 
     fn close(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let popover = self.row.read_with(cx, |row, _| row.models.clone());
-        if let Ok(popover) = popover {
-            popover.update(cx, |popover, cx| popover.close(window, cx));
-        }
+        (self.hear)(Asked::CloseList, window, cx);
     }
 
     fn click(&mut self, key: &Active, window: &mut Window, cx: &mut Context<Self>) {
@@ -419,11 +413,9 @@ impl ModelList {
 
     fn draw_retry(&self, provider: &str, window: &Window, cx: &Context<Self>) -> Control {
         let provider = provider.to_owned();
-        let press = cx.listener(move |own, _, _, cx| {
-            let ask = own
-                .row
-                .update(cx, |row, cx| row.retry_provider(&provider, cx));
-            own.is_retrying = ask.is_ok();
+        let press = cx.listener(move |own, _, window, cx| {
+            own.is_retrying = true;
+            (own.hear)(Asked::Retry(provider.clone()), window, cx);
             cx.notify();
         });
         retry_button(self.is_retrying, Box::new(press), window, cx)

@@ -259,6 +259,7 @@ impl Hosts {
             control: None,
             summary: host.summary(),
             summary_icon: None,
+            is_open: false,
         };
         detail_row(
             names::known_host(host.id.as_str()),

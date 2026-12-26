@@ -11,7 +11,7 @@ use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::logo::logo;
-use crate::names::{self, Name};
+use crate::names::{self, Name, Named};
 use crate::theme::{ActiveTheme, Theme, icon};
 
 /// The title, with the button that closes the sheet, and the one that goes `back` to what was in it
@@ -94,6 +94,7 @@ pub(super) fn heading(
     let has_subtitle = subtitle.is_some();
     let subtitle = subtitle.map(|subtitle| {
         div()
+            .named(names::SHEET_SUBTITLE)
             .truncate()
             .text_size(small)
             .line_height(lines(window).1)

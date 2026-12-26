@@ -172,6 +172,27 @@ pub(crate) fn model_label(id: &str) -> Name {
 pub(crate) fn model_id(id: &str) -> Name {
     Name::of("provider-model-id", id)
 }
+pub const ARCHIVE_MERGED_CARD: Name = Name::new("host-page-auto-archive-merged-workspaces-card");
+pub const ARCHIVE_MERGED: Name = Name::new("host-page-auto-archive-merged-workspaces-switch");
+pub const METADATA: Name = Name::new("metadata-generation-settings");
+/// Paseo has no name for it.
+pub const METADATA_DOCS: Name = Name::new("metadata-generation-docs");
+/// Paseo has no name for it.
+pub const METADATA_LOADING: Name = Name::new("metadata-generation-loading");
+pub const METADATA_MODE: Name = Name::new("metadata-generation-mode");
+
+/// Paseo has no name for it.
+pub fn metadata_mode(mode: &str) -> Name {
+    Name::of("metadata-generation-mode", mode)
+}
+
+pub const INSTRUCTIONS_ROW: Name = Name::new("metadata-generation-instructions-row");
+pub const INSTRUCTIONS_SHEET: Name = Name::new("metadata-generation-instructions-sheet");
+pub const INSTRUCTIONS: Name = Name::new("metadata-generation-instructions-input");
+pub const INSTRUCTIONS_PROBLEM: Name = Name::new("metadata-generation-instructions-error");
+/// Paseo has no name for it.
+pub const CANCEL_INSTRUCTIONS: Name = Name::new("metadata-generation-instructions-cancel");
+pub const SAVE_INSTRUCTIONS: Name = Name::new("metadata-generation-instructions-save");
 
 pub const TERMINAL_HOOKS_CARD: Name = Name::new("host-page-terminal-agent-hooks-card");
 pub const TERMINAL_HOOKS: Name = Name::new("host-page-terminal-agent-hooks-switch");

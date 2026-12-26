@@ -92,6 +92,12 @@ pub trait Filling: EventEmitter<Done> + Sized + 'static {
         true
     }
 
+    /// The user wants to close it. False if it stays, such as until a question about it is
+    /// answered.
+    fn close(&mut self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.may_close()
+    }
+
     /// What scrolls the page that is to see.
     fn scroll(&self) -> Option<ScrollHandle> {
         None
@@ -209,7 +215,8 @@ impl<F: Filling> Form<F> {
 
     /// The user wants to be done with it. False if it stays.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let may_close = self.filling.read(cx).may_close();
+        let filling = self.filling.clone();
+        let may_close = filling.update(cx, |filling, cx| filling.close(window, cx));
         if may_close {
             self.leave(window, cx);
         }
