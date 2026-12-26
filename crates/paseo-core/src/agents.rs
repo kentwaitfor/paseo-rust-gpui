@@ -203,7 +203,7 @@ pub struct Session {
     pub settled: Map<String, Value>,
     /// Facts that only this provider has.
     pub facts: Map<String, Value>,
-    /// Names whose account the usage counts against.
+    /// Names whose account the usage counts against, together with the model.
     pub usage_scope: Option<String>,
     /// The provider's own name for the conversation, if it is not `id`.
     pub native_handle: Option<Value>,
