@@ -4067,6 +4067,7 @@ dependencies = [
  "tokio-tungstenite",
  "uuid",
  "web-sys",
+ "web-time",
 ]
 
 [[package]]

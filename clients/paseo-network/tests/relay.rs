@@ -180,3 +180,34 @@ async fn it_greets_the_daemon_anew_after_the_relay_was_gone() {
     let connected = client.until(|status| status.state == State::Connected);
     tokio::time::timeout(PATIENCE, connected).await.unwrap();
 }
+
+#[tokio::test]
+async fn it_goes_through_the_relay_once_the_daemon_answers_there() {
+    let (listener, client) = relay().await;
+    let daemon = async {
+        let mut socket = accept(&listener).await;
+        let hello = text(&mut socket).await;
+        let mut channel = answer(&mut socket, hello).await;
+        welcome(&mut socket, &mut channel).await;
+        socket
+    };
+    let (connected, mut first) = tokio::join!(client.connect(), daemon);
+    connected.unwrap();
+    // The same relay will do as another way.
+    let relay = listener.local_addr().unwrap().to_string();
+    let address = Address::at_relay(&relay, false, "srv_test", *keys().public()).unwrap();
+    let daemon = async {
+        let mut socket = accept(&listener).await;
+        text(&mut socket).await;
+        assert_eq!(client.status().state, State::Connected);
+        let hello = text(&mut socket).await;
+        let mut channel = answer(&mut socket, hello).await;
+        welcome(&mut socket, &mut channel).await;
+        assert_eq!(close_code(&mut first).await, 1000);
+        socket
+    };
+    let (moved, _second) = tokio::join!(client.move_to(address), daemon);
+    moved.unwrap();
+    let connected = client.until(|status| status.state == State::Connected);
+    tokio::time::timeout(PATIENCE, connected).await.unwrap();
+}
