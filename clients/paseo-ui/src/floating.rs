@@ -236,6 +236,24 @@ impl Beside {
     }
 }
 
+/// Puts `content` beside a place in the window. Call it while elements are being placed.
+pub(crate) fn draw_beside(
+    spot: Spot,
+    anchor: Bounds<Pixels>,
+    mut content: AnyElement,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let any = AvailableSpace::MaxContent;
+    let natural = content.layout_as_root(gpui::size(any, any), window, cx);
+    // Texts that wrap because it can't get wider are only as high as they are if the width is
+    // known.
+    let width = AvailableSpace::Definite(natural.width);
+    let size = content.layout_as_root(gpui::size(width, any), window, cx);
+    let place = spot.place(anchor, size, window.viewport_size());
+    window.defer_draw(content, place, 1, None);
+}
+
 impl Element for Beside {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -291,15 +309,8 @@ impl Element for Beside {
             behind.layout_as_root(area.map(AvailableSpace::Definite), window, cx);
             window.defer_draw(behind, Point::default(), 1, None);
         }
-        let mut content = make(bounds, window, cx);
-        let any = AvailableSpace::MaxContent;
-        let natural = content.layout_as_root(gpui::size(any, any), window, cx);
-        // Texts that wrap because it can't get wider are only as high as they are if the width is
-        // known.
-        let width = AvailableSpace::Definite(natural.width);
-        let size = content.layout_as_root(gpui::size(width, any), window, cx);
-        let place = self.spot.place(bounds, size, area);
-        window.defer_draw(content, place, 1, None);
+        let content = make(bounds, window, cx);
+        draw_beside(self.spot, bounds, content, window, cx);
     }
 
     fn paint(

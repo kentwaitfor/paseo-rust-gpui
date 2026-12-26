@@ -223,6 +223,13 @@ pub(crate) enum Closest {
     Object { origin: Spot, is_after: bool },
 }
 
+/// Where a selection starts or ends: a line without a width, and the table that cuts it off.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Edge {
+    pub line: Area,
+    pub table: Option<Area>,
+}
+
 /// First how far up or down, and then how far to the side.
 type Distance = (f32, f32);
 
@@ -289,6 +296,42 @@ impl Page {
             let line = lines.find(|line| line.range.contains(&at))?;
             let stretch = passage.stretches_in(at..at + 1).next()?;
             Some(text.y + line.baseline - stretch.reach.above)
+        })
+    }
+
+    /// Where a selection starts or ends that does so at a spot. `None` if nothing after it, or before it, is in the page.
+    pub fn edge(&self, spot: Spot, is_end: bool, scrolls: &[f32]) -> Option<Edge> {
+        let texts = self.texts.iter().filter(|text| !text.item.is_marker);
+        let start = |text: &&Placed<SetText>| text.item.passage.origin(0);
+        let Placed { item, scrolled } = if is_end {
+            texts.filter(|text| start(text) < spot).max_by_key(start)?
+        } else {
+            let texts = texts.filter(|text| text.item.passage.end() > spot);
+            texts.min_by_key(start)?
+        };
+        let (passage, lines) = (&item.passage, &item.lines);
+        let at = passage.place_of(spot);
+        let (line, x) = if is_end {
+            let until = lines.partition_point(|line| line.range.start < at);
+            lines[..until].iter().rev().find_map(|line| {
+                let marked = passage.marked(line, &(0..at), false, 0.);
+                Some((line, marked.last()?.1))
+            })?
+        } else {
+            let from = lines.partition_point(|line| line.range.end <= at);
+            lines[from..].iter().find_map(|line| {
+                let marked = passage.marked(line, &(at..passage.text.len()), false, 0.);
+                Some((line, marked.first()?.0))
+            })?
+        };
+        Some(Edge {
+            line: Area {
+                x: item.x + x - Self::scroll(scrolls, *scrolled),
+                y: item.y + line.top,
+                width: 0.,
+                height: line.height,
+            },
+            table: scrolled.map(|at| self.scrolled[at].area),
         })
     }
 
