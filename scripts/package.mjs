@@ -20,9 +20,15 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 const ROOT = path.dirname(import.meta.dirname);
-const NAME = "Paseo RS";
-const PACKAGE = "paseo-rs";
-const ID = "io.github.kentwaitfor.paseo-rust-gpui";
+/** What the app calls itself. */
+const own = (constant) => {
+  const names = readFileSync(path.join(ROOT, "clients/paseo-content/src/own.rs"), "utf8");
+  return names.match(new RegExp(`^pub const ${constant}: &str = "(.+)";$`, "m"))[1];
+};
+export const NAME = own("NAME");
+export const PACKAGE = own("SHORT_NAME");
+export const SCHEME = own("SCHEME");
+const ID = `io.github.kentwaitfor.${PACKAGE}`;
 const HOME_PAGE = "https://github.com/kentwaitfor/paseo-rust-gpui";
 const SUMMARY = "Runs coding agents on your machines, in one app";
 const ICONS = path.join(ROOT, "assets/icon");
@@ -47,7 +53,7 @@ const read = (command, args, options) =>
 
 /** What the packages are called, in the way of Paseo's own. */
 export function fileNames(version, architecture) {
-  const start = `Paseo-RS-${version}`;
+  const start = `${NAME.replaceAll(" ", "-")}-${version}`;
   const debian = architecture === "x64" ? "amd64" : architecture;
   return {
     dmg: `${start}-${architecture}.dmg`,
@@ -66,7 +72,7 @@ export const infoPlist = (version) => `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleName</key><string>${NAME}</string>
   <key>CFBundleDisplayName</key><string>${NAME}</string>
   <key>CFBundleIdentifier</key><string>${ID}</string>
-  <key>CFBundleExecutable</key><string>paseo-app</string>
+  <key>CFBundleExecutable</key><string>${PACKAGE}</string>
   <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${version.split("-")[0]}</string>
@@ -77,7 +83,7 @@ export const infoPlist = (version) => `<?xml version="1.0" encoding="UTF-8"?>
   <array>
     <dict>
       <key>CFBundleURLName</key><string>${NAME}</string>
-      <key>CFBundleURLSchemes</key><array><string>${PACKAGE}</string></array>
+      <key>CFBundleURLSchemes</key><array><string>${SCHEME}</string></array>
     </dict>
   </array>
 </dict>
@@ -88,11 +94,11 @@ export const desktopEntry = () => `[Desktop Entry]
 Type=Application
 Name=${NAME}
 Comment=${SUMMARY}
-Exec=/opt/${PACKAGE}/paseo-app %U
+Exec=/opt/${PACKAGE}/${PACKAGE} %U
 Icon=${PACKAGE}
 Terminal=false
 Categories=Development;
-MimeType=x-scheme-handler/${PACKAGE};
+MimeType=x-scheme-handler/${SCHEME};
 StartupWMClass=${PACKAGE}
 `;
 
@@ -212,7 +218,7 @@ async function node(chosen, work) {
 /** Rust writes the places of the source into a program, and with them the name of the person who built it. */
 export function remapped(root, home, cargo = path.join(home, ".cargo")) {
   // The last one that fits is the one that counts.
-  const places = [[home, "/builder"], [cargo, "/cargo"], [root, "/paseo-rs"]];
+  const places = [[home, "/builder"], [cargo, "/cargo"], [root, "/source"]];
   return places.map(([from, to]) => `--remap-path-prefix=${from}=${to}`);
 }
 
@@ -233,7 +239,7 @@ async function fill({ programs, resources, options, work }) {
   await mkdir(resources, { recursive: true });
   const { program: ownNode, texts } = await node(options.node, work);
   const files = {
-    "paseo-app": path.join(ROOT, "clients/target/release/paseo-app"),
+    [PACKAGE]: path.join(ROOT, "clients/target/release/paseo-app"),
     "paseo-daemon": path.join(ROOT, "target/release/paseo-daemon"),
     node: ownNode,
   };
@@ -320,7 +326,7 @@ async function forLinux({ version, options, into, work }) {
     await mkdir(folder, { recursive: true });
     await copyFile(path.join(ICONS, `${size}.png`), path.join(folder, `${PACKAGE}.png`));
   }
-  const programs = ["paseo-app", "paseo-daemon", "node"].map((name) => path.join(app, name));
+  const programs = [PACKAGE, "paseo-daemon", "node"].map((name) => path.join(app, name));
   const about = { version, architecture: process.arch, kilobytes: kilobytes(root), needs: needs(work, programs) };
   await mkdir(path.join(root, "DEBIAN"));
   await writeFile(path.join(root, "DEBIAN/control"), control(about));

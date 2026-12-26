@@ -118,7 +118,7 @@ mod files {
                 .filter(|folder| folder.is_absolute())
                 .or_else(|| Some(home()?.join(".config")))?
         };
-        Some(apps.join("paseo-rs"))
+        Some(apps.join(paseo_content::own::SHORT_NAME))
     }
 
     /// One file for each name, and one for each picture in a folder of their own.

@@ -262,11 +262,11 @@ fn window_options(storage: &dyn Storage, cx: &App) -> WindowOptions {
         window_bounds: Some(bounds),
         display_id,
         titlebar: Some(TitlebarOptions {
-            title: Some("Paseo".into()),
+            title: Some(paseo_content::own::NAME.into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(16.), px(14.))),
         }),
-        app_id: Some("paseo-rs".into()),
+        app_id: Some(paseo_content::own::SHORT_NAME.into()),
         // On Linux, where the app draws its own buttons.
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()

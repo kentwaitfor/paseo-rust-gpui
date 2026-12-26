@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { control, debianVersion, desktopEntry, fileNames, holds, infoPlist, isClaudeCode, isTooNew, licenseEntry, remapped } from "./package.mjs";
+import { NAME, PACKAGE, SCHEME, control, debianVersion, desktopEntry, fileNames, holds, infoPlist, isClaudeCode, isTooNew, licenseEntry, remapped } from "./package.mjs";
 
 test("packages are called as Paseo's are", () => {
+  const start = NAME.replaceAll(" ", "-");
   assert.deepEqual(fileNames("0.22.4-alpha.1", "arm64"), {
-    dmg: "Paseo-RS-0.22.4-alpha.1-arm64.dmg",
-    deb: "Paseo-RS-0.22.4-alpha.1-arm64.deb",
-    tar: "Paseo-RS-0.22.4-alpha.1-arm64.tar.gz",
+    dmg: `${start}-0.22.4-alpha.1-arm64.dmg`,
+    deb: `${start}-0.22.4-alpha.1-arm64.deb`,
+    tar: `${start}-0.22.4-alpha.1-arm64.tar.gz`,
   });
-  assert.equal(fileNames("0.22.4", "x64").deb, "Paseo-RS-0.22.4-amd64.deb");
+  assert.equal(fileNames("0.22.4", "x64").deb, `${start}-0.22.4-amd64.deb`);
 });
 
 test("Debian takes an alpha for older than its release", () => {
@@ -20,11 +21,11 @@ test("Debian takes an alpha for older than its release", () => {
 test("a Mac gets a version of numbers only, and only our links", () => {
   const plist = infoPlist("0.22.4-alpha.1");
   assert.match(plist, /<key>CFBundleShortVersionString<\/key><string>0\.22\.4<\/string>/);
-  assert.match(plist, /<key>CFBundleURLSchemes<\/key><array><string>paseo-rs<\/string><\/array>/);
+  assert.ok(plist.includes(`<key>CFBundleURLSchemes</key><array><string>${SCHEME}</string></array>`));
 });
 
 test("Linux gets only our links", () => {
-  assert.match(desktopEntry(), /^MimeType=x-scheme-handler\/paseo-rs;$/m);
+  assert.ok(desktopEntry().includes(`\nMimeType=x-scheme-handler/${SCHEME};\n`));
 });
 
 test("the file about a .deb has no empty line and ends with one line break", () => {
@@ -69,4 +70,9 @@ test("a system with a newer C library than Paseo's is told apart", () => {
   assert.ok(isTooNew("2.100"));
   assert.ok(!isTooNew("2.35"));
   assert.ok(!isTooNew("2.4"));
+});
+
+test("the system can use the app's short name and its scheme", () => {
+  assert.match(PACKAGE, /^[a-z][a-z0-9-]+$/);
+  assert.match(SCHEME, /^[a-z][a-z0-9+.-]*$/);
 });
