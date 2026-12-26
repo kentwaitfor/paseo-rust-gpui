@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
-use super::{is_off, is_on, log};
+use super::{NO_TOOLS, NO_TOOLS_FOR_AGENTS, is_off, is_on, log};
 
 /// What the daemon takes over while it runs: where it is in the file, and in the settings that
 /// clients see. Who may reach the daemon is not here. That changes only with a restart.
@@ -188,6 +188,8 @@ fn fixed(variables: &Variables) -> Vec<&'static str> {
     let says = |name: &str| !variables.get(name).unwrap_or_default().trim().is_empty();
     let all = [
         ("daemon.listen", has("PASEO_LISTEN")),
+        ("daemon.mcp.enabled", has(NO_TOOLS)),
+        ("daemon.mcp.injectIntoAgents", has(NO_TOOLS_FOR_AGENTS)),
         ("daemon.trustedProxies", says("PASEO_TRUSTED_PROXIES")),
         (
             "daemon.git.maxProcessesPerSecond",
@@ -452,10 +454,10 @@ mod tests {
         let test = Test::new(&json!({}), &[]);
         let before = test.settings.chosen();
         for (text, why) in [
-            ("{ no", "not valid JSON"),
+            ("{ no", "[Config] Invalid JSON in"),
             (
                 r#"{"agents":{"idleRuntimeCleanup":false},"daemon":{"appendSystemPrompt":1}}"#,
-                "wrong setting",
+                "\n  - daemon.appendSystemPrompt: Invalid input: expected string, received number",
             ),
             (
                 r#"{"agents":{"providers":{"own":{"extends":"codex"}}}}"#,
@@ -463,7 +465,7 @@ mod tests {
             ),
             (
                 r#"{"daemon":{"git":{"maxProcessConcurrency":0}}}"#,
-                "daemon.git",
+                "daemon.git.maxProcessConcurrency: Too small",
             ),
         ] {
             write(&test.folder, text);

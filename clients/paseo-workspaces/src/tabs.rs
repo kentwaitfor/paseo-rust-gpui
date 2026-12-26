@@ -59,6 +59,8 @@ pub struct Tab {
     /// Of an agent or a subagent that is known.
     pub provider: Option<String>,
     pub is_selected: bool,
+    /// Holds something that the user wrote and that is lost with the tab.
+    pub is_unsaved: bool,
     /// Only of an agent.
     pub last_activity: Option<Time>,
 }
@@ -237,23 +239,36 @@ impl Tabs {
     pub fn started(&mut self, draft: &str, agent: &str) {
         self.starting.remove(draft);
         self.setups.remove(draft);
-        let (draft, agent) = (Subject::Draft(draft.into()), Subject::Agent(agent.into()));
-        if !self.open.contains(&draft) {
-            return;
+        let (draft, id) = (Subject::Draft(draft.into()), agent.to_owned());
+        if self.open.contains(&draft) {
+            self.turn_into(&draft, Subject::Agent(id.clone()));
+            self.asked.insert(id);
         }
+    }
+
+    /// A new agent takes over the tab of this one.
+    pub fn start_anew(&mut self, agent: &str, draft: &str, setup: Option<DraftSetup>) {
+        self.asked.remove(agent);
+        if let Some(setup) = setup {
+            self.setups.insert(draft.into(), setup);
+        }
+        let agent = Subject::Agent(agent.into());
+        if self.open.contains(&agent) {
+            self.turn_into(&agent, Subject::Draft(draft.into()));
+        }
+    }
+
+    fn turn_into(&mut self, before: &Subject, after: Subject) {
         // The user may have opened it from elsewhere.
-        self.open.retain(|open| *open != agent);
-        self.recent.retain(|recent| *recent != agent);
-        let was_selected = self.selected.as_ref() == Some(&agent);
+        self.open.retain(|open| *open != after);
+        self.recent.retain(|recent| *recent != after);
+        let was_selected = self.selected.as_ref() == Some(&after);
         let all = self.open.iter_mut().chain(&mut self.recent);
-        for subject in all.chain(&mut self.selected).filter(|own| **own == draft) {
-            *subject = agent.clone();
+        for subject in all.chain(&mut self.selected).filter(|own| *own == before) {
+            *subject = after.clone();
         }
         if was_selected {
-            self.show(Some(agent.clone()));
-        }
-        if let Subject::Agent(id) = agent {
-            self.asked.insert(id);
+            self.show(Some(after));
         }
     }
 
@@ -341,6 +356,7 @@ impl Tabs {
                         provider: said.map(|said| said.provider.clone()),
                         last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }
@@ -354,6 +370,7 @@ impl Tabs {
                         provider: None,
                         last_activity: None,
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }
@@ -369,6 +386,7 @@ impl Tabs {
                         title: known.map(|known| title_of(known).into()),
                         last_activity: None,
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }
@@ -381,6 +399,7 @@ impl Tabs {
                         state: prompt.map(|_| State::Running),
                         last_activity: None,
                         is_selected,
+                        is_unsaved: false,
                         subject,
                     }
                 }

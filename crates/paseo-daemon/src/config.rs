@@ -1,5 +1,6 @@
 //! Settings from the environment and `config.json`.
 
+mod file;
 mod log;
 mod profiles;
 mod providers;
@@ -7,6 +8,7 @@ mod proxies;
 mod relay;
 mod reload;
 mod settings;
+mod shape;
 
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,10 @@ pub use self::reload::Variables;
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
 
+/// The option that turns the tools of the daemon off.
+pub const NO_TOOLS: &str = "--no-mcp";
+/// The option that keeps them from agents.
+pub const NO_TOOLS_FOR_AGENTS: &str = "--no-inject-mcp";
 /// Paseo's web app. A new `config.json` lists it, so that the user can take it out.
 const WEB_APP: &str = "https://app.paseo.sh";
 /// What agents are told to go on with after a restart, unless the user chose other words.
@@ -162,7 +168,6 @@ impl Resolved {
         saved: &Value,
         variable: impl Fn(&str) -> Option<String>,
     ) -> anyhow::Result<Self> {
-        log::check(saved)?;
         providers::read(saved.pointer("/agents/providers"))
             .context("config.json: agents.providers")?;
         let app = variable("PASEO_APP_BASE_URL")
@@ -178,6 +183,10 @@ impl Resolved {
         let git = git_limits(saved, &variable).context("config.json: daemon.git")?;
         let settings = Settings::new(file, saved, app, origins.clone())
             .with_relay(relay.enabled, relay.is_fixed)
+            .without_tools(
+                variable(NO_TOOLS).is_some(),
+                variable(NO_TOOLS_FOR_AGENTS).is_some(),
+            )
             .with_git(git);
         Ok(Self {
             settings,
@@ -279,7 +288,7 @@ fn saved_password(saved: &Value) -> Password {
 
 /// Reads `config.json`, and writes one with the defaults if there is none.
 fn saved_settings(path: &Path) -> anyhow::Result<Value> {
-    if let Some(saved) = open_file(path)? {
+    if let Some(saved) = file::open(path)? {
         return Ok(saved);
     }
     let settings = json!({
@@ -292,15 +301,6 @@ fn saved_settings(path: &Path) -> anyhow::Result<Value> {
     });
     files::write_private(path, format!("{settings:#}\n"))?;
     Ok(settings)
-}
-
-/// `None` if there is no such file.
-fn open_file(path: &Path) -> anyhow::Result<Option<Value>> {
-    let text = files::read_optional(path);
-    let text = text.with_context(|| format!("cannot read {}", path.display()))?;
-    let read = |text: String| serde_json::from_str(text.trim_start_matches('\u{feff}'));
-    let read = text.map(read).transpose();
-    read.with_context(|| format!("{} is not valid JSON", path.display()))
 }
 
 #[cfg(test)]
