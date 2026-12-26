@@ -19,6 +19,7 @@ use crate::scrolling::{self, Extent, Reveal, Scroll, Slider};
 use crate::search::{Found, Mark, Search, Way, Zone};
 use crate::selection::{Begin, Point, Selection};
 use crate::size::Size;
+use crate::touching::{self, Handle, Touching};
 
 pub struct Terminal<E> {
     engine: E,
@@ -32,6 +33,8 @@ pub struct Terminal<E> {
     normal_row: Option<usize>,
     scrollbar: Reveal,
     selection: Selection,
+    /// What a finger selected. It takes the place of the other selection.
+    touching: Touching,
     pressed: Option<Pressed>,
     wheel: Wheel,
     reporter: Reporter,
@@ -173,6 +176,7 @@ impl<E: Engine> Terminal<E> {
             normal_row: None,
             scrollbar: Reveal::default(),
             selection: Selection::default(),
+            touching: Touching::default(),
             pressed: None,
             wheel: Wheel::default(),
             reporter: Reporter::default(),
@@ -209,6 +213,10 @@ impl<E: Engine> Terminal<E> {
             self.selection.forget(forgotten);
         }
         let was_reset = self.engine.resets() != resets;
+        if after.full_screen != modes.full_screen || was_reset {
+            self.touching.clear();
+        }
+        self.touching.forget(forgotten);
         if was_reset {
             self.selection.clear();
             self.scroll = Scroll::default();
@@ -255,6 +263,7 @@ impl<E: Engine> Terminal<E> {
     pub fn clear(&mut self, now: Duration) {
         self.tracker.reset();
         self.selection.clear();
+        self.touching.clear();
         self.wheel = Wheel::default();
         self.reporter = Reporter::default();
         self.scroll = Scroll::default();
@@ -292,6 +301,7 @@ impl<E: Engine> Terminal<E> {
         if size == earlier {
             return;
         }
+        self.touching.clear();
         // First the rows, then the columns, as in the original.
         for step in [Size::new(size.rows(), earlier.columns()), Some(size)] {
             let Some(step) = step.filter(|step| *step != self.engine.size()) else {
@@ -380,7 +390,10 @@ impl<E: Engine> Terminal<E> {
             link: self.link.link.as_ref().map_or(vec![], |link| {
                 link.in_view(view.clone(), self.engine.size().columns() as usize)
             }),
-            selected: self.selection.in_view(&self.engine, view),
+            selected: match self.touching.range() {
+                Some(_) => self.touching.in_view(&self.engine, view),
+                None => self.selection.in_view(&self.engine, view),
+            },
         }
     }
 
@@ -414,7 +427,8 @@ impl<E: Engine> Terminal<E> {
         let scrolls = self.selection.scrolls();
         let scroll = scrolls.map(|_| self.scrolls_at);
         let others = [self.scrollbar.wake_at(), self.search.wake_at()];
-        let times = [blink, scroll].into_iter().chain(others);
+        let times = [blink, scroll, self.touching.wake_at()];
+        let times = times.into_iter().chain(others);
         times.flatten().min()
     }
 
@@ -425,6 +439,10 @@ impl<E: Engine> Terminal<E> {
             let selected = self.selected();
             let chosen = self.search.refresh(&self.engine, selected);
             self.choose(chosen);
+        }
+        if let Some(rows) = self.touching.scrolls(&self.touched_view(), now) {
+            self.scroll_by(rows, now);
+            self.touching.scrolled(&self.touched_view(), now);
         }
         if now < self.scrolls_at {
             return;
@@ -505,6 +523,7 @@ impl<E: Engine> Terminal<E> {
     }
 
     pub fn select_all(&mut self) {
+        self.touching.clear();
         self.selection.select_all();
     }
 
@@ -546,7 +565,7 @@ impl<E: Engine> Terminal<E> {
     // Selection
 
     pub fn has_selection(&self) -> bool {
-        !self.selection.is_empty(&self.engine)
+        self.touching.range().is_some() || !self.selection.is_empty(&self.engine)
     }
 
     /// Where the selection begins and ends.
@@ -560,7 +579,57 @@ impl<E: Engine> Terminal<E> {
     }
 
     pub fn selected_text(&self) -> String {
-        self.selection.text(&self.engine)
+        match self.touching.range() {
+            Some(_) => self.touching.text(&self.engine),
+            None => self.selection.text(&self.engine),
+        }
+    }
+
+    // Fingers
+
+    fn touched_view(&self) -> touching::View {
+        let size = self.engine.size();
+        touching::View {
+            first_row: self.scroll.row(),
+            rows: size.rows() as usize,
+            columns: size.columns() as usize,
+            cell: self.cell,
+        }
+    }
+
+    /// Whether a finger selected something, which only a finger can change.
+    pub fn is_touched(&self) -> bool {
+        self.touching.range().is_some()
+    }
+
+    /// For the ends of what a finger selected.
+    pub fn handles(&self) -> Vec<Handle> {
+        self.touching.handles(&self.touched_view())
+    }
+
+    /// A finger came down. Whether it holds a handle now.
+    pub fn take_handle(&mut self, at: touching::Place) -> bool {
+        self.touching.take(at, &self.touched_view())
+    }
+
+    /// A finger rests, and selects the word under it.
+    pub fn rest_finger(&mut self, at: touching::Place) {
+        self.selection.clear();
+        let view = self.touched_view();
+        self.touching.rest(&self.engine, at, &view);
+    }
+
+    pub fn move_finger(&mut self, at: touching::Place, now: Duration) {
+        self.touching.go_on(at, &self.touched_view(), now);
+    }
+
+    pub fn lift_finger(&mut self) {
+        self.touching.lift();
+    }
+
+    pub fn deselect(&mut self) {
+        self.selection.clear();
+        self.touching.clear();
     }
 
     // Search
@@ -581,7 +650,7 @@ impl<E: Engine> Terminal<E> {
     }
 
     fn choose(&mut self, chosen: Option<(Point, usize)>) {
-        self.selection.clear();
+        self.deselect();
         if let Some((place, cells)) = chosen {
             self.selection.select(place, cells);
         }

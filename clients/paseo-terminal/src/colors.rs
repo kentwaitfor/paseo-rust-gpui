@@ -14,6 +14,9 @@ pub struct Palette {
     /// Behind selected text, already blended with the background.
     pub selection: Rgb,
     pub selected_text: Option<Rgb>,
+    /// Instead of all this, a color that lies over whatever a selected cell has, and how much of 255
+    /// it covers.
+    over: Option<(Rgb, u8)>,
     numbered: Box<[Rgb; 256]>,
 }
 
@@ -59,8 +62,16 @@ impl Palette {
                 (selection.alpha * 255.).round() / 255.,
             ),
             selected_text: selection.text,
+            over: None,
             numbered: Box::new(numbered),
         }
+    }
+
+    /// A selected cell keeps its colors, below this one. So it is in Paseo's app for phones.
+    #[must_use]
+    pub fn with_selection_over(mut self, color: Rgb, alpha: u8) -> Self {
+        self.over = Some((color, alpha));
+        self
     }
 
     pub fn numbered(&self, number: u8) -> Rgb {
@@ -121,7 +132,10 @@ pub fn look(style: &Style, first: Option<char>, selected: bool, palette: &Palett
             .underline_color
             .map(|color| palette.of_text(color, style.bold, text)),
     };
-    if selected {
+    if selected && let Some((color, alpha)) = palette.over {
+        let below = background.unwrap_or(palette.background);
+        look.background = Some(blend(below, color, f32::from(alpha) / 255.));
+    } else if selected {
         background = Some(match background {
             Some(own) => half(own, palette.selection),
             None => palette.selection,

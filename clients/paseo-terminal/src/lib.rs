@@ -28,3 +28,4 @@ pub mod shared;
 pub mod size;
 pub mod stream;
 pub mod terminal;
+pub mod touching;
