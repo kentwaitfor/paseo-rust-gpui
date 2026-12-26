@@ -85,6 +85,13 @@ struct Plainness {
 }
 
 impl Finding {
+    /// It asks the daemons anew. One of them is another one now, or gone.
+    pub(crate) fn let_go(&mut self) {
+        self.follows_host = None;
+        self.follows_workspace = None;
+        self.plainness = None;
+    }
+
     pub(crate) fn new(clock: Clock, window: &mut Window, cx: &mut Context<Screens>) -> Self {
         let shortcuts = ShortcutStore::of(cx).shortcuts().clone();
         let on = platform(cx);

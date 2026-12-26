@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity};
+use gpui::{Context, Entity, Window};
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Answered};
 use paseo_client::chats::{self, ShownChat};
@@ -71,6 +71,10 @@ impl Hosts {
 
     pub(crate) fn at_mut(&mut self, host: &HostId) -> Option<&mut HostState> {
         self.all.at_mut(host)
+    }
+
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &HostId> {
+        self.all.iter().map(|(host, _)| host)
     }
 
     /// Whether the daemon is there and has said who it is.
@@ -160,11 +164,23 @@ pub(crate) fn album(daemon: Option<Rc<dyn Daemon>>, web: Rc<dyn Web>) -> Album {
 }
 
 impl Screens {
-    /// From now on, what this daemon tells is shown too.
+    /// From now on, what this daemon tells is shown too. It takes the place of the one that was
+    /// there with this id.
     pub fn add_host(&mut self, host: HostId, daemon: Rc<dyn Daemon>, cx: &mut Context<Self>) {
-        self.forget_told(&host);
+        self.let_go(&host);
         let web = self.web.clone();
-        let album = cx.new(|_| album(Some(daemon.clone()), web));
+        let album = album(Some(daemon.clone()), web);
+        // The chats that are open go on with it.
+        let album = match self.hosts.at(&host) {
+            Some(before) => {
+                before.album.update(cx, |own, cx| {
+                    *own = album;
+                    cx.notify();
+                });
+                before.album.clone()
+            }
+            None => cx.new(|_| album),
+        };
         let own = HostState {
             daemon,
             told: Told::default(),
@@ -185,12 +201,52 @@ impl Screens {
         }
     }
 
+    /// The user does not want this daemon any more. How its workspaces were arranged and what is
+    /// written there stays kept, as in Paseo, for when it comes back.
+    pub fn remove_host(&mut self, host: &HostId, window: &mut Window, cx: &mut Context<Self>) {
+        self.let_go(host);
+        self.hosts.all.remove(host);
+        self.chats.retain(|key, _| key.host() != host);
+        self.notices.retain(|key, _| key.host() != host);
+        self.subagents.let_go(host);
+        self.providers.retain(|key, _| key.host() != host);
+        self.labels.retain(|key, _| key.host() != host);
+        self.failed_setups.forget_host(host);
+        let editor = self.profile_editor.as_ref();
+        if let Some(editor) = editor.filter(|editor| editor.host == *host) {
+            editor.form.update(cx, |form, _| form.disconnected());
+        }
+        if self.is_gone() {
+            self.replace_workspace(window, cx);
+        } else {
+            self.show(window, cx);
+        }
+    }
+
+    /// Ends all that asks this daemon by itself.
+    fn let_go(&mut self, host: &HostId) {
+        self.forget_told(host);
+        self.explorers.retain(|key, _| key.host != *host);
+        self.files.retain(|(key, _), _| key.host != *host);
+        self.setups.retain(|key, _| key.host != *host);
+        self.terminals.retain(|key, _| key.host() != host);
+        let repositories = &mut self.boxes.repositories;
+        repositories.retain(|key, _| key.host() != host);
+        self.forget_listed(host);
+        self.finding.let_go();
+    }
+
     /// The daemon that the user is at: that of the open workspace, or else the first one.
     pub(crate) fn host(&self) -> Option<HostId> {
         let open = self.selected.as_ref().map(|key| &key.host);
         let open = open.filter(|host| self.hosts.knows(host));
         let first = || self.hosts.known().next().map(|(host, _)| host);
         open.or_else(first).cloned()
+    }
+
+    /// The same for those who tell the screens about the daemons.
+    pub fn open_host(&self) -> Option<HostId> {
+        self.host()
     }
 
     /// What the daemon told that the user is at.
@@ -214,13 +270,16 @@ impl Screens {
 }
 
 impl HostState {
-    /// While the daemon is away, what it said about itself before still counts.
+    /// While the daemon is away, what it said about itself before still counts. What the user calls
+    /// it can change all the same.
     pub(crate) fn follow(&mut self, told: Told) {
         self.told = match told.host {
             Some(_) => told,
             None => Told {
                 is_connected: told.is_connected,
                 directory: told.directory,
+                machine: told.machine,
+                name: told.name,
                 ..std::mem::take(&mut self.told)
             },
         };

@@ -415,12 +415,12 @@ impl Screens {
     }
 
     /// The daemon does not have the open workspace.
-    fn is_gone(&self) -> bool {
+    pub(crate) fn is_gone(&self) -> bool {
         let Some(key) = &self.selected else {
             return false;
         };
-        if !self.hosts.knows(&key.host) {
-            return self.hosts.known().next().is_some();
+        if self.hosts.at(&key.host).is_none() {
+            return self.hosts.ids().next().is_some();
         }
         let is_missing = self.hosts.told(&key.host).directory.workspaces_progress
             == Progress::Ready
@@ -446,10 +446,8 @@ impl Screens {
 
     /// What goes on at each daemon.
     pub(crate) fn all_going(&self) -> Vec<(HostId, Going)> {
-        let known = self.hosts.known();
-        known
-            .map(|(host, _)| (host.clone(), self.going(host)))
-            .collect()
+        let all = self.hosts.ids();
+        all.map(|host| (host.clone(), self.going(host))).collect()
     }
 
     pub(crate) fn told_hosts<'a>(&'a self, going: &'a [(HostId, Going)]) -> Vec<Host<'a>> {
@@ -486,7 +484,8 @@ impl Screens {
             told: has_told.then(|| (&directory.workspaces).into()),
             activities: &own.activities,
             is_connected: told.is_connected,
-            has_times: told.has_times,
+            // One that has not said anything yet does not keep the others from being sorted.
+            has_times: told.has_times || told.host.is_none(),
             adds_workspaces: told.adds_workspaces,
             adds_loose_workspaces: told.adds_loose_workspaces,
             can: told.workspaces,
@@ -1173,6 +1172,12 @@ impl Screens {
     }
 
     /// What this daemon was told, a new one in its place does not know.
+    /// Its terminals are listed anew when somebody looks.
+    pub(crate) fn forget_listed(&mut self, host: &HostId) {
+        let listed = self.listed.take();
+        self.listed = listed.filter(|((key, _), _)| key.host != *host);
+    }
+
     pub(crate) fn forget_told(&mut self, host: &HostId) {
         self.viewed.retain(|key| key.host() != host);
         self.folders.retain(|key| key.host() != host);

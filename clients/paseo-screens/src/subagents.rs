@@ -37,6 +37,15 @@ pub(crate) struct Subagents {
     pub(crate) viewed: BTreeSet<SubagentOnHost>,
 }
 
+impl Subagents {
+    /// The user does not want this daemon any more.
+    pub(crate) fn let_go(&mut self, host: &HostId) {
+        self.tracks.retain(|key, _| key.host() != host);
+        self.retries.retain(|key, _| key.host() != host);
+        self.chats.retain(|key, _| key.host() != host);
+    }
+}
+
 impl Screens {
     /// Takes over what the providers started for the agents that were to see.
     pub fn follow_subagents(
