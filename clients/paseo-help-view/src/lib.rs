@@ -1,4 +1,5 @@
-//! Where a user finds help: the menu in the sidebar and the report about the app.
+//! Where a user finds help: the menu in the sidebar, the report about the app, and what the window
+//! shows when the app's own daemon did not start.
 //!
 //! ```ignore
 //! let help = cx.new(|cx| HelpButton::in_footer(cx));
@@ -12,8 +13,10 @@
 //! ```
 
 mod diagnostics;
+mod failed_start;
 mod help;
 pub mod names;
 
 pub use diagnostics::{Collect, Diagnostics, Stage};
+pub use failed_start::{FailedStart, Log, Retry};
 pub use help::{HelpButton, HostVersion, Version, Wish};
