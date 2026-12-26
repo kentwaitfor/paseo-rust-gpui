@@ -268,6 +268,17 @@ async fn welcome(
     let mut proof = (origin.peer == Peer::Owner).then_some(Proof::OwnerSocket);
     if let Some(password) = password.filter(|_| proof.is_none() && daemon.passwords.is_set()) {
         if let Err(refusal) = daemon.passwords.check(password).await {
+            let address = origin.address.map(tracing::field::display);
+            match refusal {
+                Refusal::Throttled => tracing::warn!(
+                    address,
+                    "Throttled WebSocket connection due to password verification load"
+                ),
+                _ => tracing::warn!(
+                    address,
+                    "Rejected WebSocket connection with invalid daemon password"
+                ),
+            }
             return close(socket, handshake::goodbye(refusal)).await;
         }
         proof = Some(Proof::Header);
@@ -378,12 +389,17 @@ async fn serve(
         Ok(Ok(Some(hello))) => hello,
     };
     if let Err(refusal) = handshake::check(&hello, &daemon.passwords, proof.is_some()).await {
+        if refusal == Refusal::IncompatibleProtocol {
+            let version = hello.protocol_version;
+            tracing::warn!(version, "Rejected hello due to protocol version mismatch");
+        }
         if let Some(notice) = handshake::notice(&hello, refusal) {
             send(&mut socket, &DaemonFrame::HelloRejected(Box::new(notice))).await?;
         }
         return close(socket, handshake::goodbye(refusal)).await;
     }
     if hello.client_id.trim().is_empty() {
+        tracing::warn!("Rejected hello with empty clientId");
         return close(socket, Goodbye::INVALID_HELLO).await;
     }
     let mut rights = Rights::owner();

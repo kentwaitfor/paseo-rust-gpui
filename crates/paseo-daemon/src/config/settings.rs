@@ -578,7 +578,7 @@ mod tests {
         let test = Test::new(&json!({
             "version": 1,
             "$schema": "own",
-            "daemon": { "listen": "127.0.0.1:1", "auth": { "password": "hash" } },
+            "daemon": { "listen": "127.0.0.1:1", "auth": { "password": file::HASH } },
         }));
         let patch = json!({ "autoArchiveAfterMerge": true, "resumeOnStartup": true, "new": 1 });
         assert_eq!(test.change(patch.clone()).await, Ok(true));
@@ -588,7 +588,7 @@ mod tests {
             "$schema": "own",
             "daemon": {
                 "listen": "127.0.0.1:1",
-                "auth": { "password": "hash" },
+                "auth": { "password": file::HASH },
                 "autoArchiveAfterMerge": true,
             },
             "agents": { "resumeOnStartup": true },

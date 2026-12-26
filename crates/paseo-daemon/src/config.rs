@@ -339,10 +339,13 @@ mod tests {
 
     #[test]
     fn the_environment_wins_over_the_saved_settings() {
-        let saved = r#"{"daemon":{"listen":"127.0.0.1:7000","auth":{"password":"hash"}}}"#;
+        let hash = file::HASH;
+        let saved =
+            json!({ "daemon": { "listen": "127.0.0.1:7000", "auth": { "password": hash } } });
+        let saved = &*saved.to_string();
         let config = load(&[], Some(saved)).unwrap();
         assert_eq!(config.listen.to_string(), "127.0.0.1:7000");
-        assert_eq!(config.password, Password::Saved("hash".into()));
+        assert_eq!(config.password, Password::Saved(hash.into()));
         let settings = [
             ("PASEO_LISTEN", "127.0.0.1:7001"),
             ("PASEO_PASSWORD", "secret"),
