@@ -35,6 +35,9 @@ fn a_command_in_a_reply_is_written_into_the_box() {
     };
     show_row(&mut app, Content::Reply(said_so));
     app.driver.wait(FRAME);
+    // The card of the workspace goes with the mouse.
+    app.driver.hover(&composer::TEXT);
+    app.driver.wait(Duration::from_secs(1));
     let reply = app.driver.find(&chat::reply(ROW)).expect("the reply");
     let command = reply.origin + point(px(20.), px(24.));
     app.driver.type_text("Now");
