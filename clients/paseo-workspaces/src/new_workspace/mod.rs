@@ -23,7 +23,7 @@ pub use base::{
 pub use folder::folder_name;
 pub use host::{HostChoice, Reach, Standing};
 pub use moved::moved;
-pub use projects::{Candidate, Candidates, Choice, Choosing, Offer, Wish};
+pub use projects::{Candidate, Candidates, Choice, Choosing, Offer, Usual, Wish};
 pub use setup::{Around, Existing, Held, Isolation, Place, Setup, existing, holder, without_home};
 pub use target::Target;
 

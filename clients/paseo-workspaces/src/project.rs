@@ -132,21 +132,7 @@ impl Everything {
             .iter()
             .filter_map(|host| Some((host, host.told.as_ref()?)));
         let known: Vec<_> = known.collect();
-        let mut keys = Keys::new(
-            known
-                .iter()
-                .flat_map(|(_, all)| all.projects.iter().copied()),
-        );
-        let mut projects = BTreeMap::new();
-        // Projects of later daemons can have the same key, so all of them come first.
-        let keys = known.iter().map(|(host, all)| {
-            let own = keys.of_host(host.id, all);
-            for project in &all.projects {
-                add(&mut projects, &own[&*project.project_id], project, host);
-            }
-            own
-        });
-        let keys: Vec<_> = keys.collect();
+        let (mut projects, keys) = merged(&known);
         let mut loose = vec![];
         for ((host, all), keys) in known.iter().zip(&keys) {
             for said in &all.workspaces {
@@ -192,6 +178,29 @@ impl Everything {
         });
         self.loose.retain(|workspace| wanted(workspace));
     }
+}
+
+/// Puts projects that are the same on several daemons together. The keys are for each daemon, by the
+/// ids that it uses.
+pub(crate) fn merged<'a>(
+    known: &[(&Host<'a>, &Told<'a>)],
+) -> (
+    BTreeMap<ProjectKey, Project>,
+    Vec<BTreeMap<&'a str, ProjectKey>>,
+) {
+    let all = known.iter().flat_map(|(_, all)| &all.projects);
+    let mut keys = Keys::new(all.copied());
+    let mut projects = BTreeMap::new();
+    // Projects of later daemons can have the same key, so all of them come first.
+    let keys = known.iter().map(|(host, all)| {
+        let own = keys.of_host(host.id, all);
+        for project in &all.projects {
+            add(&mut projects, &own[&*project.project_id], project, host);
+        }
+        own
+    });
+    let keys = keys.collect();
+    (projects, keys)
 }
 
 fn add(
