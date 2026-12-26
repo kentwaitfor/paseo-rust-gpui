@@ -25,7 +25,7 @@ use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::{Folders, Found};
 use paseo_client::files::open::{News as FileNews, Trouble};
-use paseo_client::files::{FileRead, Read, ReadFile};
+use paseo_client::files::{FileRead, Folder, Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
@@ -533,6 +533,17 @@ impl Daemon for Shared {
         const MOST: u32 = 50;
         let (folders, text) = (self.client.folders(folder), text.to_owned());
         Box::pin(async move { folders.search(&text, MOST).await })
+    }
+
+    fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>> {
+        let (folders, ending) = (self.client.folders(folder), ending.to_owned());
+        Box::pin(async move { folders.search_ending(&ending).await })
+    }
+
+    fn list_folder(&self, workspace: &str, path: &str) -> Answer<Folder> {
+        let (client, workspace, path) =
+            (self.client.clone(), workspace.to_owned(), path.to_owned());
+        Box::pin(async move { client.list_folder(&workspace, &path).await })
     }
 
     fn follow_remote(

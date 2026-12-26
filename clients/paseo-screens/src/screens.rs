@@ -19,7 +19,6 @@ use paseo_client::directory::{Agent, Progress};
 use paseo_client::files::ReadFile;
 use paseo_client::providers::Catalog;
 use paseo_client::terminals;
-use paseo_content::links::{Mentioned, mentioned};
 use paseo_protocol::CreationSnapshotWorkspace;
 use paseo_terminal::session::Place;
 use paseo_ui::content::Bitmap;
@@ -55,6 +54,7 @@ use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
 use crate::keys::Switching;
 use crate::labels::Labels;
+use crate::links::Links;
 use crate::managing;
 use crate::new_agent::NewAgents;
 use crate::new_workspace::{Origin, Page};
@@ -143,6 +143,7 @@ pub struct Screens {
     enlarged_in: Option<Subject>,
     /// The scripts that the user starts and stops.
     pub(crate) runs: Runs,
+    pub(crate) links: Links,
     pub(crate) boxes: Boxes,
     pub(crate) new_agents: NewAgents,
     /// By the folders. They stay for when the user comes back to one.
@@ -282,6 +283,7 @@ impl Screens {
                 closing: BTreeSet::new(),
                 rewinding: BTreeSet::new(),
                 runs: Runs::default(),
+                links: Links::default(),
                 window: window.window_handle(),
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
@@ -914,7 +916,9 @@ impl Screens {
     ) {
         match event {
             ChatEvent::LoadOlder => self.daemon.load_older(agent),
-            ChatEvent::OpenFile(path) => self.open_mentioned(path, cx),
+            ChatEvent::OpenFile(_) | ChatEvent::OpenFound(_) | ChatEvent::LookUp(_) => {
+                self.hear_links(view, event, cx);
+            }
             ChatEvent::Enlarge(picture) => {
                 let picture = picture.clone();
                 self.enlarge(picture, window, cx);
@@ -964,16 +968,6 @@ impl Screens {
                 })
                 .detach();
             }
-        }
-    }
-
-    /// Goes to a file that an agent wrote the path of. A folder has nowhere to be seen yet.
-    pub(crate) fn open_mentioned(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(Mentioned::File(path)) = mentioned(path, self.folder())
-            && let Some(file) = FileSpot::new(&path, None, None)
-            && let Some(key) = self.selected.clone()
-        {
-            self.open_file(key, file, cx);
         }
     }
 

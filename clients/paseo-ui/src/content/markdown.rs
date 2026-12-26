@@ -12,7 +12,7 @@ use gpui::{
     App, ClipboardItem, Context, Entity, EventEmitter, Modifiers, MouseButton, MouseUpEvent,
     Pixels, Point, Subscription, Task, Window, div, point, px,
 };
-use paseo_content::links::Tooltip as Said;
+use paseo_content::links::{Origin, Tooltip as Said};
 use paseo_content::markdown::copy::{self, Spot};
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
@@ -50,6 +50,16 @@ pub struct Followed {
     pub is_code: bool,
 }
 
+impl Followed {
+    pub fn origin(&self) -> Origin {
+        match (self.is_found, self.is_code) {
+            (false, _) => Origin::Written,
+            (true, false) => Origin::Text,
+            (true, true) => Origin::Code,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Press {
     Click {
@@ -59,6 +69,10 @@ pub enum Press {
     /// The right button or a finger that rests there, for a menu at this place in the window.
     Menu(Point<Pixels>),
 }
+
+/// A link that the mouse is over now. Its tooltip comes soon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hovered(pub Followed);
 
 /// A picture that somebody pressed to see it larger.
 #[derive(Debug, Clone)]
@@ -119,6 +133,7 @@ pub struct Markdown {
 
 impl EventEmitter<(Followed, Press)> for Markdown {}
 impl EventEmitter<Enlarged> for Markdown {}
+impl EventEmitter<Hovered> for Markdown {}
 
 impl Markdown {
     pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
@@ -382,6 +397,9 @@ impl Markdown {
                         stage
                     });
                     tooltip.update(cx, |stage, cx| stage.enter(LINK_DELAY, cx));
+                    if let Some(followed) = markdown.followed(link) {
+                        cx.emit(Hovered(followed));
+                    }
                 }
             }
             cx.notify();

@@ -17,7 +17,7 @@ use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
 use paseo_client::files::folders::{Change as FileChange, Folders, Found, Listed, NotChanged};
 use paseo_client::files::open::News;
-use paseo_client::files::{FileRead, Read, ReadFile};
+use paseo_client::files::{FileRead, Folder, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
@@ -214,6 +214,10 @@ pub trait Daemon:
     ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
     /// Files and folders in a folder that fit a text, best first.
     fn search_files(&self, folder: &str, text: &str) -> Answer<Vec<Found>>;
+    /// The path from a folder on of a file in it whose path ends with a text. `None` if there is none.
+    fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>>;
+    /// What is in a folder. It fails if the path does not lead to one.
+    fn list_folder(&self, workspace: &str, path: &str) -> Answer<Folder>;
     /// Tells the address that the repository of a folder comes from, now and after each change, until
     /// the task is dropped. `None` if there is none.
     fn follow_remote(&self, folder: &str, hear: Hear<Option<String>>, cx: &mut App) -> Task<()>;

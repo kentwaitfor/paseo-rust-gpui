@@ -21,7 +21,7 @@ use paseo_client::directory::{
     Workspaces,
 };
 use paseo_client::files::folders::Found;
-use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
+use paseo_client::files::{AboutFile, FileKind, FileRead, Folder, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::questions::Failure;
 use paseo_client::references::Found as Reference;
@@ -102,6 +102,8 @@ mod keys;
 mod labels;
 #[path = "screens/large_box.rs"]
 mod large_box;
+#[path = "screens/links.rs"]
+mod links;
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
 #[path = "screens/new_agents.rs"]
@@ -533,6 +535,16 @@ impl Daemon for Asked {
             { "path": "docs/best.md", "kind": "file" },
             { "path": "docs", "kind": "directory" },
         ])))
+    }
+
+    fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>> {
+        self.note(format!("find {ending} in {folder}"));
+        self.answer(self.files.find(ending))
+    }
+
+    fn list_folder(&self, workspace: &str, path: &str) -> Answer<Folder> {
+        self.note(format!("list {path} in {workspace}"));
+        self.files.list(path)
     }
 
     fn follow_remote(

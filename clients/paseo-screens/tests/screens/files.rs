@@ -1,5 +1,7 @@
 //! Files in the tabs of a workspace.
 
+use std::task::Waker;
+
 use paseo_client::chat::{Content, Row, Time, ToolCall, ToolStatus};
 use paseo_client::files::open::{self, News};
 use paseo_files_view::names as file;
@@ -14,9 +16,45 @@ pub struct Files {
     pub heard: Heard<News>,
     /// What is in each file. The daemon can read no other.
     texts: Rc<RefCell<BTreeMap<String, String>>>,
+    /// Where files are, by the ends of their paths.
+    pub places: RefCell<BTreeMap<String, String>>,
+    /// The paths that lead to folders.
+    pub folders: RefCell<BTreeSet<String>>,
+    /// Whether nobody hears yet what is a folder.
+    pub waits: Rc<Cell<bool>>,
+    waker: Rc<RefCell<Option<Waker>>>,
 }
 
 impl Files {
+    pub fn find(&self, ending: &str) -> Option<String> {
+        self.places.borrow().get(ending).cloned()
+    }
+
+    pub fn answer_now(&self) {
+        self.waits.set(false);
+        if let Some(waker) = self.waker.take() {
+            waker.wake();
+        }
+    }
+
+    pub fn list(&self, path: &str) -> Answer<Folder> {
+        let is_there = self.folders.borrow().contains(path);
+        let (waits, waker) = (self.waits.clone(), self.waker.clone());
+        Box::pin(async move {
+            poll_fn(|cx| match waits.get() {
+                true => {
+                    *waker.borrow_mut() = Some(cx.waker().clone());
+                    Poll::Pending
+                }
+                false => Poll::Ready(()),
+            })
+            .await;
+            is_there
+                .then(|| from(json!({ "path": "", "entries": [] })))
+                .ok_or_else(|| Failure::TimedOut("No such folder".into()))
+        })
+    }
+
     pub fn open(
         &self,
         asked: ReadFile,
@@ -85,7 +123,7 @@ impl App {
         });
     }
 
-    fn load_rows(&mut self, agent: &str, rows: Vec<Row>) {
+    pub fn load_rows(&mut self, agent: &str, rows: Vec<Row>) {
         let mut open = OpenChat::default();
         open.is_synced = true;
         open.chat.rows.settled = rows.into_iter().map(Arc::new).collect();
@@ -99,7 +137,7 @@ impl App {
     }
 
     /// The daemon finds an open file with this in it.
-    fn find_file(&mut self, path: &str, text: &str) {
+    pub fn find_file(&mut self, path: &str, text: &str) {
         let texts = &self.asked.files.texts;
         texts.borrow_mut().insert(path.into(), text.into());
         self.tell_file(path, News::Shown(open::Shown::Ready(about(path, text))));
@@ -134,7 +172,7 @@ pub fn with_files(files: &[Value]) -> App {
     app
 }
 
-fn of_files(app: &App) -> Vec<String> {
+pub fn of_files(app: &App) -> Vec<String> {
     let mut told = app.asked.take();
     told.retain(|told| !told.starts_with("view") && !told.starts_with("keep"));
     told
@@ -226,7 +264,8 @@ fn a_file_opens_at_its_line() {
 #[test]
 fn a_chat_and_a_text_lead_to_files() {
     let mut app = App::open(WIDE);
-    app.tell_files(agents(), true);
+    let own = agent("a", "one", &json!({ "cwd": "/repo" }));
+    app.tell_files(vec![own], true);
     app.driver.click(&row("one"));
     let detail = json!({ "type": "read", "filePath": "/repo/docs/a.md", "content": "x" });
     let call = ToolCall {
@@ -256,7 +295,11 @@ fn a_chat_and_a_text_lead_to_files() {
     app.driver.click(&chat::open_file(&own));
     assert_eq!(
         of_files(&app),
-        ["open docs/a.md in /repo", "look at docs/a.md"]
+        [
+            "list docs/a.md in /repo",
+            "open docs/a.md in /repo",
+            "look at docs/a.md"
+        ]
     );
     app.find_file("docs/a.md", "[there](b.rs#L2)\n\n![c](c.svg)");
     assert_eq!(

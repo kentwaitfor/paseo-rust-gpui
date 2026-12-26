@@ -25,7 +25,7 @@ use paseo_client::chat::{Content, Place, Prompt as Written, Row, Time};
 use paseo_client::chats::{Activity, Load, OpenChat};
 use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
-use paseo_content::links::{self, Address, Link};
+use paseo_content::links::{Address, FileTarget, Lead, Lines, Search as FileSearch};
 use paseo_content::markdown::prepare::Growth;
 use paseo_protocol::{AgentMessageSender, AgentPermissionResponse, AgentRewindMode};
 use paseo_ui::content::{Bitmap, Followed, Press, selectable};
@@ -103,8 +103,12 @@ pub enum ChatEvent {
     LoadOlder,
     /// The newest rows are needed, and not all pages before them.
     LoadEnd,
-    /// A file beside the chat. Its path is as the agent wrote it.
-    OpenFile(String),
+    /// A file or a folder. Its path is as the agent wrote it.
+    OpenFile(FileTarget),
+    /// As above, but the daemon has to look for the file first.
+    OpenFound(FileSearch),
+    /// The user may open this soon. Tell where it is with [`ChatView::found_file`].
+    LookUp(FileSearch),
     /// A page on the web.
     OpenPage(String),
     /// A command such as `/review` goes into the message box.
@@ -412,6 +416,7 @@ impl ChatView {
                 }
             }
             TextsEvent::Followed(followed, Press::Click { .. }) => self.follow(followed, cx),
+            TextsEvent::LookUp(search) => cx.emit(ChatEvent::LookUp(search.clone())),
             TextsEvent::Command(command) => cx.emit(ChatEvent::WriteCommand(command.clone())),
             // There is no menu yet.
             TextsEvent::Followed(_, Press::Menu(_)) => {}
@@ -420,24 +425,29 @@ impl ChatView {
     }
 
     fn follow(&self, followed: &Followed, cx: &mut Context<Self>) {
-        let around = links::Context {
-            workspace: self.feed.known.folder.as_deref(),
-            folder: None,
-            is_written_link: !followed.is_found,
-            is_address: !followed.is_found,
-        };
-        match links::classify(&followed.url, around) {
-            Some(Link::File(file) | Link::MaybeFile(file)) => {
-                cx.emit(ChatEvent::OpenFile(file.path));
-            }
+        match self.texts.read(cx).lead(followed) {
+            Lead::File(file) => cx.emit(ChatEvent::OpenFile(file)),
+            Lead::LookFor(search) => cx.emit(ChatEvent::OpenFound(search)),
             // Before another program opens something, the user has to be asked.
-            Some(Link::External) => {
+            Lead::Outside => {
                 if let Address::Web(url) = Address::of(&followed.url) {
                     cx.emit(ChatEvent::OpenPage(url));
                 }
             }
-            None => {}
+            Lead::Nowhere => {}
         }
+    }
+
+    /// Where the agent works. The paths that it writes start there.
+    pub fn folder(&self) -> Option<&str> {
+        self.feed.known.folder.as_deref()
+    }
+
+    /// The daemon has found what a [`ChatEvent::LookUp`] asked for, at this path of the folder.
+    pub fn found_file(&mut self, search: &FileSearch, path: String, cx: &mut Context<Self>) {
+        self.texts
+            .update(cx, |texts, _| texts.add_found(search, path));
+        cx.notify();
     }
 
     fn forget_approvals(&mut self) {
@@ -910,7 +920,11 @@ impl ChatView {
                 self.sheets.press(id, *told);
                 cx.notify();
             }
-            Wish::OpenFile(path) => cx.emit(ChatEvent::OpenFile(path)),
+            Wish::OpenFile(path) => cx.emit(ChatEvent::OpenFile(FileTarget {
+                raw: path.clone(),
+                path,
+                lines: Lines::default(),
+            })),
         }
     }
 
