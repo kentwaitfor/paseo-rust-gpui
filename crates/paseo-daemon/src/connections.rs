@@ -46,6 +46,7 @@ mod requests;
 mod retiring;
 mod rights;
 mod rows;
+pub mod schedule_runs;
 mod screens;
 mod script_requests;
 mod server_info;
@@ -108,6 +109,7 @@ use crate::lifecycle::{Stopping, TerminalFate, begun};
 use crate::live_diffs::LiveDiffs;
 use crate::passwords::{Cut, Passwords};
 use crate::pushes::Pushes;
+use crate::schedules::Schedules;
 use crate::scripts::Scripts;
 use crate::terminals::Terminals;
 use crate::updates::Updates;
@@ -164,6 +166,7 @@ pub struct Daemon {
     pub installations: Arc<Installations>,
     pub code_hosts: Arc<CodeHosts>,
     pub watches: Arc<Watches>,
+    pub schedules: Arc<Schedules>,
     pub creations: Creations,
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,

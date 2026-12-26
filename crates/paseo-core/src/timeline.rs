@@ -21,7 +21,7 @@ pub use history::{
     Appended, Entry, History, Metric, Page, Part, Places, Range, Retired, Retirement, epoch_for,
 };
 pub use reload::Difference;
-pub use retelling::{End, activity, items_until, retell};
+pub use retelling::{End, activity, items_until, retell, told};
 pub use rewind::{Cut, Intent, Verdict};
 pub use shelf::{Outline, Shelf, Unsaved};
 

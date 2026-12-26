@@ -818,6 +818,7 @@ async fn open(agents: &Agents, mut plan: Plan) -> Result<Agent, AgentError> {
         modes: &offer.modes,
         silencer: None,
         caller: None,
+        unattended: false,
     };
     plan.config.mode = beginner.begin(&mut Map::new())?;
     agents.create(plan).await
