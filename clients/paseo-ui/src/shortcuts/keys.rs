@@ -35,6 +35,9 @@ pub trait Answers: Sized + 'static {
         cx: &mut Context<Self>,
     ) -> bool;
 
+    /// The keys for this were pressed, and it is done.
+    fn pressed(&mut self, _: Action, _: &mut Context<Self>) {}
+
     /// Takes a key before all shortcuts, such as while something of its own is open. True if nobody
     /// else gets it.
     fn hear_first(&mut self, _: &Press, _: &mut Window, _: &mut Context<Self>) -> bool {
@@ -145,6 +148,7 @@ trait Answering {
     fn is_in(&self, window: AnyWindowHandle) -> bool;
     fn can_run(&self, action: Action, window: &Window, cx: &App) -> bool;
     fn run(&self, action: Action, digit: Option<Digit>, window: &mut Window, cx: &mut App) -> bool;
+    fn pressed(&self, action: Action, cx: &mut App);
     fn hear_first(&self, press: &Press, window: &mut Window, cx: &mut App) -> bool;
     fn hold(&self, now: Modifiers, window: &mut Window, cx: &mut App);
 }
@@ -173,6 +177,11 @@ impl<V: Answers> Answering for One<V> {
             view.can_run(action, window, cx) && view.run(action, digit, window, cx)
         };
         self.view.update(cx, run).unwrap_or(false)
+    }
+
+    fn pressed(&self, action: Action, cx: &mut App) {
+        // It may have gone.
+        let _ = self.view.update(cx, |view, cx| view.pressed(action, cx));
     }
 
     fn hear_first(&self, press: &Press, window: &mut Window, cx: &mut App) -> bool {
@@ -259,8 +268,13 @@ fn hear(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) -> bool {
 
 fn do_it(run: &Run, window: &mut Window, cx: &mut App) -> bool {
     let all = answering(window, cx);
-    all.iter()
-        .any(|own| own.run(run.action, run.digit, window, cx))
+    let is_done = all
+        .iter()
+        .any(|own| own.run(run.action, run.digit, window, cx));
+    if is_done {
+        all.iter().for_each(|own| own.pressed(run.action, cx));
+    }
+    is_done
 }
 
 /// For [`Answers::hear_first`]: does it if the key of now is not held already.

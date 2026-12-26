@@ -23,6 +23,7 @@ impl Answers for Shell {
                     && (self.sheets.is_empty() || self.lists_keys())
             }
             Action::ToggleExplorer => is_started && self.front.is_none() && self.explorer.is_some(),
+            Action::ToggleFocusMode => is_started && self.front.is_none() && self.has_workspace,
             _ => false,
         }
     }
@@ -41,9 +42,16 @@ impl Answers for Shell {
             Action::ToggleSidebars => self.toggle_sidebars(window, cx),
             Action::ToggleShortcuts => self.toggle_shortcuts(window, cx),
             Action::ToggleExplorer => self.toggle_explorer(window, cx),
+            Action::ToggleFocusMode => self.toggle_focus_mode(cx),
             _ => return false,
         }
         true
+    }
+
+    fn pressed(&mut self, action: Action, cx: &mut Context<Self>) {
+        if action.is_about_sidebars() && self.intent.focus {
+            self.toggle_focus_mode(cx);
+        }
     }
 }
 
