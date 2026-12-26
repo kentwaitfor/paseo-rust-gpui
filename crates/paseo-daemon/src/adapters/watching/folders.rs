@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use notify::EventKind;
+use notify::{ErrorKind, EventKind};
 
 use super::follower::Follower;
 use super::together::{Identity, Member};
@@ -35,6 +35,15 @@ type Changed = Option<(i64, i64)>;
 fn changed(file: &Path) -> Changed {
     let about = fs::symlink_metadata(file).ok()?;
     Some((about.ctime(), about.ctime_nsec()))
+}
+
+/// Whether the system found no folder to watch.
+fn was_missing(error: &notify::Error) -> bool {
+    match &error.kind {
+        ErrorKind::PathNotFound => true,
+        ErrorKind::Io(error) => is_missing(error),
+        _ => false,
+    }
 }
 
 pub struct Folders {
@@ -134,6 +143,10 @@ impl Folders {
             if let Err(error) = self.watcher.watch(folder, identity) {
                 if self.identity(folder)?.is_none() {
                     return Ok(None);
+                }
+                if was_missing(&error) {
+                    // It is there again.
+                    continue;
                 }
                 return Err(failed(&error));
             }
@@ -299,6 +312,7 @@ impl Follower for Folders {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
 
     use super::super::Precision;
@@ -314,6 +328,27 @@ mod tests {
         let mut folders = Folders::new(shared, member, limit);
         let is_done = folders.look(true).is_ok();
         (folders.watched.len(), is_done)
+    }
+
+    #[test]
+    fn a_folder_that_is_made_again_all_the_time_is_no_error() {
+        let base = TestFolder::new();
+        let shared = Arc::new(Shared::new(&base.0, Precision::Changes));
+        let member = Together::new().unwrap().join(mpsc::channel().0);
+        let mut folders = Folders::new(shared, member, LIMIT);
+        let folder = base.0.join("folder");
+        let is_over = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !is_over.load(Ordering::Relaxed) {
+                    fs::create_dir(&folder).unwrap();
+                    fs::remove_dir(&folder).unwrap();
+                }
+            });
+            let error = (0..500).find_map(|_| folders.attend(&folder).err());
+            is_over.store(true, Ordering::Relaxed);
+            assert_eq!(error, None);
+        });
     }
 
     #[test]
