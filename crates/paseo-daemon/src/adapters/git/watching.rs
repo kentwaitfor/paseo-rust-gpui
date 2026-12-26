@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use paseo_core::git::{Followed, SILENT};
+use paseo_core::git::Followed;
 use tokio::time::Instant;
 
-use super::looks::Looks;
+use super::shared::Notes;
 use super::{Places, ignored};
 use crate::adapters::watching::{self, Precision, Watch, WatchError};
 
@@ -35,13 +35,6 @@ pub struct Watched {
     quiet: Duration,
 }
 
-/// How to hear of what Git writes for itself.
-enum Notes {
-    Watched(Watch),
-    /// There are more folders than the system can watch, as with thousands of branches.
-    LookedAt(Looks),
-}
-
 /// What changed in a checkout. Each one says that the ones before it may have changed, too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Told {
@@ -65,15 +58,9 @@ pub async fn watch(folder: &str) -> Result<Watched, NotWatched> {
     // The system tells of changes with real paths.
     let real = |path: String| std::fs::canonicalize(&path).unwrap_or_else(|_| path.into());
     let (root, own, common) = (real(places.root), real(places.own), real(places.common));
-    let silent = SILENT.map(|name| common.join(name));
     let files = watching::watch(&root, left_out(&root).await, Precision::Changes);
-    let notes = watching::watch(&common, silent, Precision::Changes);
-    let (files, notes) = tokio::join!(files, notes);
+    let (files, notes) = tokio::join!(files, Notes::of(&own, &common));
     let files = files?;
-    let notes = match notes {
-        Ok(notes) => Notes::Watched(notes),
-        Err(error) => look(&own, &common, &error).await,
-    };
     Ok(Watched {
         root,
         own,
@@ -85,12 +72,6 @@ pub async fn watch(folder: &str) -> Result<Watched, NotWatched> {
         told: None,
         quiet: QUIET,
     })
-}
-
-async fn look(own: &Path, common: &Path, error: &WatchError) -> Notes {
-    let folder = common.display();
-    tracing::warn!(%folder, %error, "Git's own folder is not watched, but looked at now and then");
-    Notes::LookedAt(Looks::new(own, common).await)
 }
 
 /// What says nothing about the files of a checkout: Git's own folder and those that it ignores.
@@ -118,18 +99,7 @@ impl Watched {
                         self.note(Told::Files);
                     }
                 }
-                told = self.notes.next() => {
-                    let paths = match (told, &mut self.notes) {
-                        (Some(Ok(paths)), _) => paths,
-                        (None, Notes::LookedAt(looks)) => looks.look().await,
-                        (told, _) => {
-                            let error = told.and_then(Result::err).unwrap_or_else(ended);
-                            self.notes = look(&self.own, &self.common, &error).await;
-                            // Something can have changed in between.
-                            self.note(Told::Notes);
-                            continue;
-                        }
-                    };
+                paths = self.notes.next() => {
                     let told = paths.iter().filter(|path| self.is_told_by(followed, path));
                     let index = self.own.join("index");
                     let told = told.map(|path| if *path == index { Told::Index } else { Told::Notes });
@@ -183,22 +153,6 @@ impl Watched {
             }
             // The system lost count.
             _ => true,
-        }
-    }
-}
-
-impl Notes {
-    /// The paths that changed. `None` if it is time to look. Dropping the future loses nothing.
-    async fn next(&self) -> Option<Result<Vec<PathBuf>, WatchError>> {
-        match self {
-            Self::Watched(watch) => {
-                let told = watch.next().await.unwrap_or_else(|| Err(ended()));
-                Some(told.map(|told| told.into_iter().map(|one| one.path).collect()))
-            }
-            Self::LookedAt(looks) => {
-                looks.is_time().await;
-                None
-            }
         }
     }
 }
@@ -301,7 +255,7 @@ mod tests {
         let path = base.0.to_str().unwrap();
         commands(path, &["init -q -b main", "commit -q --allow-empty -m a"]).await;
         let mut watched = watch(path).await.unwrap().after(Duration::from_millis(100));
-        watched.notes = look(&watched.own, &watched.common, &ended()).await;
+        watched.notes = Notes::looked_at(&watched.own, &watched.common).await;
         settle(&mut watched, &Followed::All).await;
         std::fs::write(base.0.join("new"), "").unwrap();
         let soon = tokio::time::timeout(Duration::from_secs(3), watched.changed(&Followed::All));
