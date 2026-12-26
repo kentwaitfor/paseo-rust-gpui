@@ -122,11 +122,7 @@ impl Person {
         self.driver.update(|window, cx| {
             let (panes, main, explorer) = {
                 let page = page.read(cx);
-                (
-                    page.panes.clone(),
-                    page.main.clone(),
-                    page.explorer.clone(),
-                )
+                (page.panes.clone(), page.main.clone(), page.explorer.clone())
             };
             let docked = paned.panes().docked().expect("the explorer").clone();
             let first = paned.panes().focused().clone();
@@ -259,7 +255,10 @@ fn only_what_can_be_elsewhere_has_a_cross_and_a_phone_shows_none() {
     );
 
     let mut own = Person::come(590.);
-    assert_eq!((own.sees(&names::EXPLORER_TABS), own.sees(&names::TABS)), (true, false));
+    assert_eq!(
+        (own.sees(&names::EXPLORER_TABS), own.sees(&names::TABS)),
+        (true, false)
+    );
     own.driver.hover(&tab(&Subject::PULL_REQUEST));
     assert!(!own.sees(&close_tab(&Subject::PULL_REQUEST)));
 }

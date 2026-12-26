@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
 use jiff::Timestamp;
 use paseo_command_center::Tab as Of;
 use paseo_command_center_contents::Look;
@@ -12,9 +12,10 @@ use paseo_composer::new_draft;
 use paseo_new_tab_view::{Chosen, NewTabView, Offer, Profile};
 use paseo_shortcuts::Action;
 use paseo_ui::icon::Icon;
-use paseo_workspaces::{Dock, Launch, Subject, Surroundings, TabKey, Tabs};
-use paseo_workspaces_view::{Archived, ArchivedAgent, ArchivedEvent, MOST_ARCHIVED};
+use paseo_workspaces::{Dock, Launch, PaneId, Subject, Surroundings, TabKey, Tabs};
+use paseo_workspaces_view::{Archived, ArchivedAgent, ArchivedEvent, MOST_ARCHIVED, NewTab};
 
+use crate::explorer::ExplorerPane;
 use crate::screens::Screens;
 use crate::terminals::{Goal, icon_of};
 
@@ -54,7 +55,9 @@ impl Screens {
         let is_new = |tab: &TabKey| matches!(tab.subject, Subject::New(_));
         let seen = self.seen_tabs().into_iter().filter(is_new);
         for tab in seen.filter(|_| !self.is_waiting()).collect::<Vec<_>>() {
-            let offer = self.offer_of_new_tab(cx);
+            let paned = self.shown_tabs().map(Tabs::paned);
+            let pane = paned.and_then(|paned| Some(paned.dock_of(paned.pane_of(&tab.subject)?)));
+            let offer = self.offer_of_new_tab(pane.unwrap_or_default(), cx);
             let page = match self.new_tabs.of(&tab) {
                 Some(page) => page.clone(),
                 None => self.make_new_tab(tab, window, cx),
@@ -90,7 +93,65 @@ impl Screens {
         page
     }
 
-    fn offer_of_new_tab(&self, cx: &Context<Self>) -> Offer {
+    /// What there is in the open workspace that a new tab can show.
+    pub(crate) fn surroundings(&self, cx: &App) -> Surroundings {
+        let explorer = self.explorer().map(|pane| pane.read(cx));
+        Surroundings {
+            is_repository: self.git(cx).is_some(),
+            has_pull_request: explorer.is_some_and(ExplorerPane::has_request),
+            // There are no tabs for it yet.
+            has_browser: false,
+            is_compact: self.is_compact,
+        }
+    }
+
+    /// Opens a new tab in this pane.
+    pub(crate) fn open_new(
+        &mut self,
+        pane: &PaneId,
+        new: &NewTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let goal = Goal::In(pane.clone());
+        let launch = match new {
+            NewTab::Profile(id) => {
+                if let Some(launch) = self.launch_of(id) {
+                    self.new_terminal_for(goal, Some(launch), window, cx);
+                }
+                return;
+            }
+            NewTab::Launch(launch) => *launch,
+        };
+        if launch == Launch::Terminal {
+            return self.new_terminal_for(goal, None, window, cx);
+        }
+        if let (Some(subject), Some(tabs)) = (self.subject_of(launch), self.open_tabs()) {
+            tabs.go_to_in(pane, &subject);
+        }
+        self.show(window, cx);
+    }
+
+    /// What such a new tab shows. `None` for those that something else has to make first.
+    fn subject_of(&self, launch: Launch) -> Option<Subject> {
+        match launch {
+            Launch::Agent => {
+                let now = Timestamp::now().as_duration().unsigned_abs();
+                Some(Subject::Draft(new_draft(now)))
+            }
+            Launch::Diff => {
+                let changes = self.shown_tabs().map(Tabs::new_changes);
+                Some(changes.unwrap_or(Subject::CHANGES))
+            }
+            Launch::Changes => Some(Subject::CHANGES_TREE),
+            Launch::Files => Some(Subject::FILES),
+            Launch::PullRequest => Some(Subject::PULL_REQUEST),
+            // Nothing opens a browser yet.
+            Launch::Terminal | Launch::Browser => None,
+        }
+    }
+
+    fn offer_of_new_tab(&self, dock: Dock, cx: &Context<Self>) -> Offer {
         let profiles = self.told().profiles.iter().map(|profile| Profile {
             id: profile.id.clone(),
             name: profile.name.clone().into(),
@@ -102,14 +163,8 @@ impl Screens {
             _ => vec![],
         };
         Offer {
-            dock: Dock::Main,
-            around: Surroundings {
-                is_repository: self.git(cx).is_some(),
-                // There are no tabs for these yet.
-                has_pull_request: false,
-                has_browser: false,
-                is_compact: self.is_compact,
-            },
+            dock,
+            around: self.surroundings(cx),
             profiles: profiles.collect(),
             is_making_terminal: making.is_some(),
             archived,
@@ -136,10 +191,6 @@ impl Screens {
         }
         let goal = Goal::For(tab.subject.clone());
         let after = match chosen {
-            Chosen::Launch(Launch::Agent) => {
-                let now = Timestamp::now().as_duration().unsigned_abs();
-                Subject::Draft(new_draft(now))
-            }
             Chosen::Launch(Launch::Terminal) => {
                 return self.new_terminal_for(goal, None, window, cx);
             }
@@ -149,14 +200,10 @@ impl Screens {
                 }
                 return;
             }
-            Chosen::Launch(Launch::Diff) => {
-                let changes = self.shown_tabs().map(Tabs::new_changes);
-                changes.unwrap_or(Subject::CHANGES)
-            }
-            // Only the explorer offers the first two, and the others are not offered yet.
-            Chosen::Launch(
-                Launch::Changes | Launch::Files | Launch::Browser | Launch::PullRequest,
-            ) => return,
+            Chosen::Launch(launch) => match self.subject_of(*launch) {
+                Some(subject) => subject,
+                None => return,
+            },
             Chosen::Archived(id) => Subject::Agent(id.clone()),
             Chosen::AllArchived => return self.show_archived_agents(window, cx),
             Chosen::ProfileSettings => return self.edit_profiles(cx),

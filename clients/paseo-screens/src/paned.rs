@@ -10,6 +10,21 @@ use paseo_workspaces_view::{Extent, PanesEvent, PanesView, TabsEvent, TabsView};
 
 use crate::screens::{Clock, Screens};
 
+/// What the explorer shows. Its row is above it, in the bar of the window.
+struct Docked(WeakEntity<Screens>);
+
+impl Render for Docked {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self
+            .0
+            .update(cx, |screens, cx| screens.draw_docked(window, cx));
+        div()
+            .size_full()
+            .bg(cx.theme().colors.surface_sidebar)
+            .children(content.ok())
+    }
+}
+
 /// One pane. It draws after the screens have, so it can ask them for what is in it.
 struct PaneView {
     id: PaneId,
@@ -39,6 +54,12 @@ struct Pane {
     _heard: Subscription,
 }
 
+struct Explorer {
+    row: Entity<TabsView>,
+    body: Entity<Docked>,
+    _heard: Subscription,
+}
+
 /// Hears what the user wants of the tabs of a pane.
 type HearTabs = fn(&mut Screens, &PaneId, &TabsEvent, &mut Window, &mut Context<Screens>);
 
@@ -46,6 +67,9 @@ type HearTabs = fn(&mut Screens, &PaneId, &TabsEvent, &mut Window, &mut Context<
 pub(crate) struct Paned {
     view: Entity<PanesView>,
     panes: BTreeMap<PaneId, Pane>,
+    /// The pane beside them, if there is one.
+    docked: Option<PaneId>,
+    explorer: Explorer,
     clock: Clock,
     hear_tabs: HearTabs,
     _heard: Subscription,
@@ -63,9 +87,25 @@ impl Paned {
         let _heard = cx.subscribe_in(&view, window, move |screens, _, event, window, cx| {
             hear_panes(screens, event, window, cx);
         });
+        let row = clock.clone();
+        let row = cx.new(|cx| TabsView::new(move |cx: &App| row(cx), cx));
+        let explorer = Explorer {
+            _heard: cx.subscribe_in(&row, window, move |screens, _, event, window, cx| {
+                if let Some(pane) = screens.paned.docked.clone() {
+                    hear_tabs(screens, &pane, event, window, cx);
+                }
+            }),
+            row,
+            body: cx.new({
+                let screens = cx.weak_entity();
+                |_| Docked(screens)
+            }),
+        };
         Self {
             view,
             panes: BTreeMap::new(),
+            docked: None,
+            explorer,
             clock,
             hear_tabs,
             _heard,
@@ -76,9 +116,17 @@ impl Paned {
         self.view.clone().into()
     }
 
-    /// The rows of tabs of all panes that are to see.
+    /// The row and the content of the explorer.
+    pub(crate) fn explorer(&self) -> (AnyView, AnyView) {
+        let Explorer { row, body, .. } = &self.explorer;
+        (row.clone().into(), body.clone().into())
+    }
+
+    /// The rows of tabs of all panes that are to see, and that of the explorer.
     pub(crate) fn rows(&self) -> impl Iterator<Item = (&PaneId, &Entity<TabsView>)> {
-        self.panes.iter().map(|(id, pane)| (id, &pane.row))
+        let panes = self.panes.iter().map(|(id, pane)| (id, &pane.row));
+        let docked = self.docked.as_ref().map(|id| (id, &self.explorer.row));
+        panes.chain(docked)
     }
 
     /// Shows the panes of a workspace. A row stays as the user scrolled it for as long as its pane is to
@@ -100,6 +148,15 @@ impl Paned {
             if !self.panes.contains_key(id) {
                 let pane = self.make(id, window, cx);
                 self.panes.insert(id.clone(), pane);
+            }
+        }
+        if self.docked.as_ref() != panes.docked() {
+            self.docked = panes.docked().cloned();
+            if let Some(id) = self.docked.clone() {
+                let view = &self.view;
+                self.explorer
+                    .row
+                    .update(cx, |row, cx| row.in_explorer(id, view, cx));
             }
         }
         let contents = self.panes.iter();

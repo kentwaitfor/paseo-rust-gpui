@@ -116,6 +116,14 @@ impl Shell {
         }
     }
 
+    /// Whoever keeps it says whether it is open in a wide window, for when the user did not do that here.
+    pub fn follow_explorer(&mut self, is_open: bool, cx: &mut Context<Self>) {
+        if self.explorer.is_some() && self.intent.explorer_open != is_open {
+            self.intent.explorer_open = is_open;
+            cx.notify();
+        }
+    }
+
     /// Whether it is to see, beside the main area or over it.
     pub fn is_explorer_open(&self, window: &gpui::Window) -> bool {
         if super::viewport(window).is_compact() {

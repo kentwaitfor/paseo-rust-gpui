@@ -115,9 +115,11 @@ impl Screens {
                 Loss::Nothing
             }
             Subject::Terminal(_) => Loss::Terminal,
-            Subject::File(_) | Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) => {
-                Loss::Nothing
-            }
+            Subject::File(_)
+            | Subject::View(_)
+            | Subject::Changes(_)
+            | Subject::Commit(_)
+            | Subject::Setup(_) => Loss::Nothing,
             Subject::Agent(id) => {
                 let agent = self.agent(&key.agent(&**id));
                 let of = |id: &str| self.agent(&key.agent(id));

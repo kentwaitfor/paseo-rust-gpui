@@ -26,8 +26,6 @@ use paseo_ui::leaving;
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
 
-use paseo_workspaces_view::RequestTitle;
-
 use crate::daemon::{Can, Checkout, Daemon, FromCheckout, Look};
 
 /// How long it says why something can't be done.
@@ -271,12 +269,12 @@ impl Repository {
         self.progress.get(&kind).copied().unwrap_or_default()
     }
 
-    /// What the tab of the pull request says.
-    pub(crate) fn request_title(&self) -> RequestTitle {
+    /// What the tab of the pull request says. `None` before the first answer.
+    pub(crate) fn request_title(&self) -> Option<String> {
         match self.read_request(None, 0.) {
-            Some(request) => RequestTitle::Number(request.number.0),
-            None if self.request.is_first() => RequestTitle::Loading,
-            None => RequestTitle::None,
+            Some(request) => Some(request.number.0.to_string()),
+            None if self.request.is_first() => None,
+            None => Some("Pull request".into()),
         }
     }
 

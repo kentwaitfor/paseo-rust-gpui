@@ -32,17 +32,6 @@ impl Screens {
         self.show(window, cx);
     }
 
-    /// What changed in the open workspace, in the pane with the focus. As in the original, each time in
-    /// another tab.
-    pub(crate) fn show_changes_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(tabs) = self.open_tabs() {
-            let pane = tabs.paned().panes().focused().clone();
-            let changes = tabs.new_changes();
-            tabs.go_to_in(&pane, &changes);
-        }
-        self.show(window, cx);
-    }
-
     /// Opens the settings where the user changes the terminal profiles.
     pub(crate) fn edit_profiles(&self, cx: &mut Context<Self>) {
         // Without the shell there is nothing left to show them in.
