@@ -346,7 +346,7 @@ async fn a_refused_list_is_not_followed() {
     assert!(matches!(refused, Err(ListError::Invalid(_))));
     agent(&daemon, &folder, "a").await;
     let agent = daemon.agents.get("a").await.unwrap();
-    let update = crate::updates::Update::Agent(Box::new(agent));
+    let update = crate::updates::Update::Agent(agent.into());
     assert!(client.outbox.messages(&update, &daemon).await.is_empty());
 }
 

@@ -57,10 +57,14 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/archived.rs"]
+mod archived;
 #[path = "screens/archiving.rs"]
 mod archiving;
 #[path = "screens/arranging.rs"]
 mod arranging;
+#[path = "screens/attention.rs"]
+mod attention;
 #[path = "screens/background_work.rs"]
 mod background_work;
 #[path = "screens/changing.rs"]
@@ -89,6 +93,8 @@ mod new_agent_box;
 mod new_agents;
 #[path = "screens/new_workspace.rs"]
 mod new_workspace;
+#[path = "screens/new_workspace_scenarios.rs"]
+mod new_workspace_scenarios;
 #[path = "screens/outline.rs"]
 mod outline;
 #[path = "screens/own_commands.rs"]
@@ -314,8 +320,9 @@ impl Daemon for Asked {
         self.note(format!("retry {agent}"));
     }
 
-    fn clear_attention(&self, agent: &str) {
+    fn clear_attention(&self, agent: &str) -> Answer<()> {
         self.note(format!("seen {agent}"));
+        self.answer(())
     }
 
     fn list_terminals(&self, place: Place, hear: Hear<List>, cx: &mut gpui::App) -> Task<()> {
@@ -760,7 +767,11 @@ impl App {
     }
 
     fn tell_while(&mut self, agents: Vec<Agent>, is_connected: bool) {
-        self.follow(Told {
+        self.follow(Self::told(agents, is_connected));
+    }
+
+    fn told(agents: Vec<Agent>, is_connected: bool) -> Told {
+        Told {
             host: Some("host".into()),
             is_connected,
             has_times: true,
@@ -788,7 +799,7 @@ impl App {
             keeps_profiles: true,
             directory: directory(agents),
             ..Told::default()
-        });
+        }
     }
 
     fn follow(&mut self, told: Told) {

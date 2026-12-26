@@ -22,12 +22,14 @@ impl Agents {
         }
         let mut agents = self.all(true).await;
         agents.sort_by(|a, b| (&a.created_at, &a.id).cmp(&(&b.created_at, &b.id)));
-        meant(text, agents.into_iter().map(|agent| agent.id))
+        meant(text, agents.into_iter().map(|agent| agent.id.clone()))
     }
 
     async fn labels(&self) -> HashMap<String, Map<String, Value>> {
         let agents = self.also_internal().await.into_iter();
-        agents.map(|agent| (agent.id, agent.labels)).collect()
+        agents
+            .map(|agent| (agent.id.clone(), agent.labels.clone()))
+            .collect()
     }
 
     /// Whether the agent is in the middle of something, or messages go to it soon.

@@ -27,6 +27,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::import::each_letter;
+use super::snapshot::Snapshot;
 use super::subagents::{Subagents, keep_subagents};
 use super::{
     AgentError, Message, NotWaiting, Queued, When, check_enabled, check_folder, in_background,
@@ -113,7 +114,7 @@ type Pause = oneshot::Sender<oneshot::Receiver<()>>;
 type Refreshing = Shared<BoxFuture<'static, Result<Refreshed, AgentError>>>;
 
 pub struct State {
-    pub agent: Agent,
+    pub agent: Snapshot,
     /// Read when somebody needs it for the first time.
     history: Option<Conversation>,
     grouping: Grouping,
@@ -160,7 +161,7 @@ struct Starting {
 struct Save {
     /// Counts them.
     number: u64,
-    agent: Agent,
+    agent: Snapshot,
 }
 
 /// The last form that was written, and what went wrong with it.
@@ -204,7 +205,7 @@ enum Given {
 
 impl Live {
     pub fn new(
-        agent: Agent,
+        agent: Snapshot,
         history: Option<Conversation>,
         catalogs: Arc<Catalogs>,
         storage: Arc<Storage>,
@@ -333,7 +334,7 @@ impl Live {
 
     /// Opens the provider's conversation again. Only called with the lane held.
     async fn connect_again(self: &Arc<Self>, in_turn: bool) -> Result<Arc<dyn Handle>, AgentError> {
-        let mut agent = self.state.lock().await.agent.clone();
+        let mut agent: Agent = self.state.lock().await.agent.clone().into();
         let provider = self
             .catalogs
             .provider(&agent.provider)
@@ -600,7 +601,7 @@ impl Live {
             return Err(error);
         }
         let rows = state.history()?.len();
-        Ok((state.agent.clone(), rows))
+        Ok((state.agent.clone().into(), rows))
     }
 
     /// Ends the agent's work and puts it away. Returns since when it is away, which is earlier
@@ -645,6 +646,7 @@ impl Live {
             tracing::warn!(%error, "the provider did not archive a conversation");
         }
         self.put_former_away(true).await;
+        self.state.lock().await.let_go();
         at.into()
     }
 
@@ -673,15 +675,15 @@ impl Live {
             // The open conversation stays, because it could not be opened again.
             let provider = self.catalogs.provider(&agent.provider);
             if provider.is_none_or(|provider| provider.about().disabled) {
-                return Err(AgentError::NoClient(agent.provider));
+                return Err(AgentError::NoClient(agent.provider.clone()));
             }
         }
         if agent.provider_missing {
-            let (agent, provider) = (agent.id, agent.provider);
+            let (agent, provider) = (agent.id.clone(), agent.provider.clone());
             return Err(AgentError::ProviderGone { agent, provider });
         }
         if agent.session.id.is_empty() && self.handle().is_none() {
-            return Err(AgentError::NoSession(agent.id));
+            return Err(AgentError::NoSession(agent.id.clone()));
         }
         self.shut().await;
         self.open().await?;
@@ -701,7 +703,7 @@ impl Live {
         let repeated = self.handle().and_then(|handle| handle.repeated());
         let agent = self.state.lock().await.agent.clone();
         let provider = self.catalogs.provider(&agent.provider);
-        let provider = provider.ok_or(AgentError::NoClient(agent.provider))?;
+        let provider = provider.ok_or(AgentError::NoClient(agent.provider.clone()))?;
         let past = match repeated {
             Some(items) => Past {
                 rows: items
@@ -2109,9 +2111,21 @@ impl State {
         Ok(self.history.insert(history))
     }
 
+    /// Forgets the conversation until somebody reads it, because there can be thousands of archived agents.
+    fn let_go(&mut self) {
+        if self.agent.archived_at.is_some() {
+            self.history.take_if(|history| history.is_shelved());
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_read(&self) -> bool {
+        self.history.is_some()
+    }
+
     fn load_history(&self) -> Result<Conversation, AgentError> {
         let conversations = &self.storage.conversations;
-        let Agent { id, provider, .. } = &self.agent;
+        let Agent { id, provider, .. } = &*self.agent;
         if let Some(history) = conversations.load(id, provider)? {
             return Ok(history);
         }
@@ -2624,8 +2638,7 @@ impl State {
             save.number += 1;
             save.agent.clone_from(&self.agent);
         });
-        self.updates
-            .publish(Update::Agent(Box::new(self.agent.clone())));
+        self.updates.publish(Update::Agent(self.agent.clone()));
     }
 
     fn publish_background(&self) {

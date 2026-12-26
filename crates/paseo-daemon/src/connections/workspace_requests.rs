@@ -736,7 +736,7 @@ async fn see(daemon: &Daemon, workspace: &str) -> Result<Vec<String>, String> {
                 .is_some_and(|one| one.reason != Reason::Permission)
             && agent.requests().is_empty()
     });
-    let here: Vec<_> = here.map(|agent| agent.id).collect();
+    let here: Vec<_> = here.map(|agent| agent.id.clone()).collect();
     let seen = daemon.agents.seen(&here).await;
     seen.map_err(|error| error.to_string())?;
     let seen = daemon.terminals.seen_in(workspace).await;

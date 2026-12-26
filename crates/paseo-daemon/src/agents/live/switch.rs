@@ -189,7 +189,7 @@ impl Live {
                 let (agent, provider) = (state.agent.id.clone(), target.provider.clone());
                 return Err(SwitchError::SameProvider { agent, provider }.into());
             }
-            state.agent.clone()
+            super::Agent::from(state.agent.clone())
         };
         let provider = self.target_provider(&target.provider).await?;
         let mut config = agent.config_for(target);
