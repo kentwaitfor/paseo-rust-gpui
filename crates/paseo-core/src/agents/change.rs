@@ -76,7 +76,10 @@ impl Agent {
 
     /// Notes how hard the model thinks in [`super::Session::metadata`].
     pub(super) fn note_thinking(&mut self) {
-        self.note(&Change::Thinking(self.config.thinking.clone()));
+        // The provider may have chosen it.
+        let thinking = self.session.thinking.as_ref();
+        let thinking = thinking.or(self.config.thinking.as_ref()).cloned();
+        self.note(&Change::Thinking(thinking));
     }
 
     fn note(&mut self, change: &Change) {

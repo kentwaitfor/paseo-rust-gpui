@@ -54,3 +54,14 @@ test("the saved details follow with the next mode", async () => {
   await context.client.setAgentMode(agent, "auto");
   expect(await read()).toEqual({ chosen: null, used: null, runtime: null, saved: null });
 }, 30_000);
+
+test("a level that Codex chose stays in the saved details", async () => {
+  const { client, daemon } = context;
+  const config = { provider: "codex", cwd: daemon.workDir, modeId: "auto" };
+  agent = (await client.createAgent({ config, initialPrompt: "Say hello" })).id;
+  await client.waitForFinish(agent, 10_000);
+  const before = await read();
+  expect(before).toMatchObject({ chosen: null, saved: expect.any(String) });
+  await client.setAgentMode(agent, "full-access");
+  expect(await read()).toEqual(before);
+}, 30_000);
