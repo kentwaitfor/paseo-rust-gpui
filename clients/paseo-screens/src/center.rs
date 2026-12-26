@@ -25,6 +25,7 @@ use paseo_ui::shell::Asked;
 use paseo_ui::shortcut::Keyboard;
 use paseo_ui::shortcuts::{Answers, ShortcutStore, platform, run};
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::importing::Goal;
 use paseo_workspaces::{
     Action as OfWorkspace, Closing, ExplorerView, FileSpot, HostId, Subject, WorkspaceKey,
 };
@@ -459,7 +460,7 @@ impl Screens {
                 // Without the shell there is nothing left to show them in.
                 let _ = self.shell.update(cx, |_, cx| cx.emit(Asked::OpenSettings));
             }
-            Do::ImportSession => self.ask_for_session(None, window, cx),
+            Do::ImportSession => self.ask_for_session(Goal::Open, window, cx),
             Do::ShowHome => self.go_home(window, cx),
             Do::Theme(theme) => {
                 // Paseo draws the sidebar anew for it, and the focus is lost.

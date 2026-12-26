@@ -34,6 +34,17 @@ impl Wanted {
     }
 }
 
+/// Where the agent of a session goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Home {
+    /// The daemon finds or makes a workspace for the folder.
+    #[default]
+    OfFolder,
+    Workspace(String),
+    /// A workspace of its own, also if there is one for the folder.
+    New,
+}
+
 /// A session to go on with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Import {
@@ -41,12 +52,16 @@ pub struct Import {
     /// The provider's name for it.
     pub handle: String,
     pub folder: String,
-    /// `None` leaves it to the daemon, by the folder.
-    pub workspace: Option<String>,
+    pub home: Home,
 }
 
 impl Import {
     pub fn question(&self) -> ImportAgentRequestMessage {
+        let (workspace, is_new) = match &self.home {
+            Home::OfFolder => (None, None),
+            Home::Workspace(id) => (Some(id.clone()), None),
+            Home::New => (None, Some(true)),
+        };
         ImportAgentRequestMessage {
             r#type: Default::default(),
             provider: None,
@@ -54,8 +69,8 @@ impl Import {
             session_id: None,
             provider_handle_id: Some(self.handle.clone()),
             cwd: Some(self.folder.clone()),
-            workspace_id: self.workspace.clone(),
-            new_workspace: None,
+            workspace_id: workspace,
+            new_workspace: is_new,
             labels: None,
             request_id: String::new(),
         }
@@ -131,5 +146,23 @@ mod tests {
         ] {
             assert!(matches!(answer(broken), Failure::Broken(_)));
         }
+    }
+
+    #[test]
+    fn a_daemon_hears_where_the_agent_goes() {
+        let asked = |home| {
+            let import = Import {
+                provider: "mock".into(),
+                handle: "s".into(),
+                folder: "/repo".into(),
+                home,
+            };
+            let asked = import.question();
+            (asked.workspace_id, asked.new_workspace)
+        };
+        assert_eq!(asked(Home::OfFolder), (None, None));
+        let own = asked(Home::Workspace("one".into()));
+        assert_eq!(own, (Some("one".into()), None));
+        assert_eq!(asked(Home::New), (None, Some(true)));
     }
 }

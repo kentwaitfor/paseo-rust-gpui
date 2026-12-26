@@ -120,6 +120,8 @@ pub struct Shell {
     downloads: Entity<Downloads>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
+    /// At the end of the line at the top of a phone, for a screen without a header.
+    on_phones: Option<AnyView>,
     has_usage: bool,
     menus: Menus,
     /// The screen needs the place of the header.
@@ -240,6 +242,7 @@ impl Shell {
             toasts: Toasts::of_app(cx),
             downloads: Downloads::of(cx),
             has_tabs: false,
+            on_phones: None,
             has_usage: true,
             menus: Menus::default(),
             is_header_hidden: false,
@@ -339,6 +342,13 @@ impl Shell {
             self.has_tabs = has_tabs;
             cx.notify();
         }
+    }
+
+    /// Puts something at the end of the line at the top, in a window as narrow as a phone. A screen
+    /// with a header has its own things there.
+    pub fn show_on_phones(&mut self, view: Option<AnyView>, cx: &mut Context<Self>) {
+        self.on_phones = view;
+        cx.notify();
     }
 
     /// Fills the window, in place of the sidebar and the main area, until [`Self::leave_front`]. On
@@ -1105,6 +1115,7 @@ impl Shell {
         };
         let actions = self.screen.as_ref().and_then(|own| own.actions.clone());
         let actions = actions.filter(|_| !compact);
+        let on_phones = self.on_phones.clone().filter(|_| compact);
         let line = div()
             .h_full()
             .flex()
@@ -1118,6 +1129,7 @@ impl Shell {
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             )
             .children(actions)
+            .children(on_phones.map(|view| div().ml_auto().child(view)))
             .children(self.header_toggle(layout, buttons, cx));
         // A wide window without a header keeps its place.
         let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());

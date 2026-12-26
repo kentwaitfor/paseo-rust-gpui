@@ -42,8 +42,6 @@ use crate::screens::Screens;
 
 /// In a wide window, the page is this much above the middle.
 const BELOW: Pixels = px(60.);
-/// The button for sessions of other programs has its place below the box.
-const IMPORT: Pixels = px(48.);
 
 /// What tells a page from others.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -820,7 +818,7 @@ impl Screens {
                     .child(title)
                     .child(page.fields.clone())
                     .child(div().min_h_0().px(SPACE).flex().child(own.clone()))
-                    .child(div().flex_none().h(IMPORT)),
+                    .child(Self::draw_import(window, cx)),
             )
         };
         let whole = whole.named(names::NEW_WORKSPACE);

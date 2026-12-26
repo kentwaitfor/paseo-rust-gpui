@@ -24,7 +24,7 @@ use paseo_client::files::open::{News as FileEvent, Shown as ShownFile, Trouble};
 use paseo_client::files::{FileKind, Read, ReadFile};
 use paseo_client::hello::{ClientId, Introduction, Password};
 use paseo_client::prompts::Draft;
-use paseo_client::sessions::{Import, Wanted as WantedSessions};
+use paseo_client::sessions::{Home, Import, Wanted as WantedSessions};
 use paseo_client::synced::{Shown, Status, WorkspaceArchive};
 use paseo_client::terminals::{List, Place};
 use paseo_client::upload::File;
@@ -1914,7 +1914,7 @@ async fn a_session_becomes_an_agent() {
         provider: session.provider_id.clone(),
         handle: session.provider_handle_id.clone(),
         folder: session.cwd.clone(),
-        workspace: None,
+        home: Home::OfFolder,
     };
     let unknown = Import {
         provider: "nobody".into(),

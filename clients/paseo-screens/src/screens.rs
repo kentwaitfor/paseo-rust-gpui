@@ -32,6 +32,7 @@ use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
+use paseo_workspaces::importing::Goal;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
     Activities, Arrangement, ClosedTabs, FileSpot, Heading, Host, HostId, List, Subject, Tab, Tabs,
@@ -1079,7 +1080,7 @@ impl Screens {
                 self.new_workspace_in(project.as_ref(), window, cx);
                 return;
             }
-            ListEvent::ImportSession => self.ask_for_session(None, window, cx),
+            ListEvent::ImportSession => self.ask_for_session(Goal::Open, window, cx),
             ListEvent::Arrange(choice) => {
                 self.arrangement.apply(choice);
                 self.keep_arrangement(cx);
@@ -1163,8 +1164,11 @@ impl Screens {
         let body = cx.entity().into();
         let has_tabs = self.selected.is_some() && self.away.is_none();
         let (beside, actions) = (self.beside(cx), self.actions(cx));
+        // Only the page for a new workspace has no header.
+        let on_phones = header.is_none().then(|| Self::import_on_phones(cx));
         let _ = self.shell.update(cx, |shell, cx| {
             shell.show_tabs(has_tabs, cx);
+            shell.show_on_phones(on_phones, cx);
             let screen = Screen {
                 header,
                 actions,
