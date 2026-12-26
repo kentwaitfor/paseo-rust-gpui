@@ -8,7 +8,7 @@ Each place tests something the others don't.
 | Pull request, on Linux | The same script. Drafts wait until they are marked ready, and a new push cancels the old run |
 | Merge queue | The same script, on the pull request together with the latest `main` and everything ahead of it in the queue. Nothing, if exactly those files passed before |
 | `main`, after a merge | Nothing, if a run passed on exactly the same files, as the queue's does. Otherwise the same as a pull request |
-| Every night at 03:17 in Japan, if `main` changed since the last good run | Every check on Linux x86-64, and the Rust tests on Linux arm64 |
+| Every night at 03:17 in Japan, if `main` changed since the last good run | Every check on Linux x86-64, the Rust tests on Linux arm64, and the tests with Chromium on Linux x86-64 |
 
 Run the script yourself before opening a pull request. There is no Git hook, so unfinished work can be pushed
 without waiting.
@@ -38,6 +38,9 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   `crates/paseo-screen` runs both theirs and the daemon's. `client-lint` also builds them for the browser if Rust's `wasm32-unknown-unknown` target is
   installed. On GitHub's Linux machines it installs the libraries that GPUI needs, `libfontconfig-dev`,
   `libxkbcommon-dev` and `libxkbcommon-x11-dev`. `client-original` compares the clients with the original client and daemon.
+- The program that runs Chromium, in `browser`, has a lock file and checks too. `browser-lint` needs none of Chromium's
+  files. `browser-test` downloads about 260 MB and starts Chromium, so it runs only at night and when `--only` names it.
+  [browser/README.md](../browser/README.md) says what your machine needs for it.
 - `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 
