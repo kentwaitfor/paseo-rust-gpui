@@ -31,6 +31,7 @@ mod setups;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod signals;
 mod storage;
+mod usage;
 mod workspaces;
 
 use std::rc::Rc;
@@ -167,8 +168,16 @@ fn fill(
     let shell = cx.new(|cx| Shell::new(window, cx));
     let settings = settings::follow(&shell, choices.clone(), window, cx);
     let providers = settings.read(cx).providers_for_setup();
-    let guide = Guide::new(&shell, choices.clone(), providers, storage, window, cx);
-    let daemons = daemon::connect(&shell, settings, guide, kept, near, window, cx);
+    let guide = Guide::new(
+        &shell,
+        choices.clone(),
+        providers,
+        storage.clone(),
+        window,
+        cx,
+    );
+    let daemons = daemon::connect(&shell, settings.clone(), guide, kept, near, window, cx);
+    usage::follow(&shell, &choices, &daemons, &settings, &storage, window, cx);
     help::follow(&shell, &choices, &daemons, window, cx);
     (shell, daemons.downgrade())
 }

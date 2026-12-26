@@ -126,6 +126,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-diagnostics/src`, `clients/paseo-app/src/daemon/report.rs` | Written in Rust after the report of Paseo's app about itself, with its texts |
 | `clients/paseo-diagnostics/tests/original-reports.jsonl` | Written by Paseo's code from made-up hosts, with `clients/compare/record-diagnostics.mjs` |
 | `clients/paseo-help-view/src` | Written in Rust after the help menu, the phone's sheet beside it and the report of Paseo's app, with their texts |
+| `clients/paseo-usage/src`, `clients/paseo-usage/tests` | Written in Rust after the rules of Paseo's app for the usage of accounts and their tests, with their texts |
+| `clients/paseo-usage/icons` | The icons of accounts in Paseo's client package. See [Icons of AI providers](#icons-of-ai-providers) |
+| `clients/paseo-usage-view/src`, `clients/paseo-usage-view/tests`, `clients/paseo-app/src/usage.rs` | Written in Rust after the usage of accounts in Paseo's app and its tests, with their texts, sizes and test IDs |
 | `clients/paseo-hosts-view/src` | Written in Rust after what Paseo's app has for adding a host: the list of ways, and the forms for a direct connection and for a pairing link, with their texts |
 | `clients/paseo-setup/src`, `clients/paseo-setup/tests/setup.rs` | Written in Rust after the model of the first setup in Paseo's app and its tests |
 | `clients/paseo-new-tab-view/src`, `clients/paseo-workspaces/src/launching.rs` | Written in Rust after the page of a new tab in Paseo's app, with its texts, sizes and test IDs |
@@ -177,6 +180,10 @@ These parts of this repository are derived from Paseo. All of them were changed 
 The files in `clients/paseo-ui/assets/providers` are drawings from Paseo's app, version 0.22.4. The shapes are not
 changed. Nine of them (`antigravity`, `claude`, `codex`, `copilot`, `kiro`, `minimax`, `omp`, `opencode` and `pi`) were
 parts of its code and are SVG files here.
+
+The eight in `clients/paseo-usage/icons` were parts of the code of Paseo's client package, and are SVG files here, also
+with their shapes unchanged. All but `grok` and `zai` are the same drawings as those with their names above. For these two
+no source is known.
 
 They show names and logos of other companies and projects. These marks belong to their owners. They are used here only
 to name the provider that a person can choose. No owner has been asked for permission yet, and none of them endorses or

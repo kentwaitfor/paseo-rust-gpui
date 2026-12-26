@@ -1,0 +1,19 @@
+[package]
+name = "paseo-usage-view"
+description = "Draws how much of a plan is used, in a dialog, in the settings and in the sidebar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-ui = { path = "../paseo-ui" }
+paseo-usage = { path = "../paseo-usage" }
+web-time = "1.1"
+
+[dev-dependencies]
+paseo-ui = { path = "../paseo-ui", features = ["driver"] }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+serde_json = "1"

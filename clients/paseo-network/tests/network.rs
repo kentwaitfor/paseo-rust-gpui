@@ -15,6 +15,7 @@ use paseo_client::prompts::Draft;
 use paseo_client::{Failure, Settings};
 use paseo_network::{Client, FollowedSubagents, News};
 use paseo_protocol::{CreationSnapshotWorkspace, WSClientType};
+use paseo_usage::list::Wanted;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
@@ -830,4 +831,99 @@ async fn the_daemon_hears_where_the_user_is_with_each_connection() {
         assert_eq!(told["appVisible"], false);
         socket.close(None).await.unwrap();
     }
+}
+
+fn usage_report(id: &str) -> Value {
+    let report = json!({ "status": "available", "windows": [] });
+    json!({
+        "id": id, "sourceId": id, "sourceLabel": id, "account": {},
+        "fetchedAt": "2026-01-01T00:00:00.000Z", "report": report,
+    })
+}
+
+#[tokio::test]
+async fn usage_is_told_one_by_one_and_by_itself() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let features = json!({ "usageSources": true, "usageReportUpdates": true });
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome_with(&listener, features));
+    connected.unwrap();
+    let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let wanted = Wanted {
+        only: None,
+        is_forced: true,
+    };
+    let listed = client.list_usage(wanted, move |report| told.send(report.id.0).unwrap());
+    let answers = async {
+        const UPDATE: &str = "usage.list_reports.update";
+        let asked = hears(&mut socket, "usage.list_reports.request").await;
+        assert_eq!(asked["forceRefresh"], true);
+        assert!(asked.get("reportIds").is_none());
+        let update =
+            |request: &Value, id| json!({ "requestId": request, "report": usage_report(id) });
+        says(&mut socket, UPDATE, update(&asked["requestId"], "one")).await;
+        assert_eq!(heard.recv().await.unwrap(), "one");
+        says(&mut socket, UPDATE, update(&json!("another"), "stranger")).await;
+        says(&mut socket, UPDATE, update(&asked["requestId"], "two")).await;
+        let end = json!({ "requestId": asked["requestId"], "error": null });
+        says(&mut socket, "usage.list_reports.response", end).await;
+    };
+    let (listed, ()) = tokio::join!(listed, answers);
+    let ids: Vec<_> = listed.unwrap().into_iter().map(|own| own.id.0).collect();
+    assert_eq!(ids, ["one", "two"]);
+
+    let mut news = client.usage_news();
+    let asked = hears(&mut socket, "session.events.set_subscription.request").await;
+    assert_eq!(asked["events"], json!(["status.usage_report_changed"]));
+    let agreed = json!({ "requestId": asked["requestId"], "subscriptionId": "s" });
+    says(
+        &mut socket,
+        "session.events.set_subscription.response",
+        agreed,
+    )
+    .await;
+    let changed = json!({ "status": "usage_report_changed", "report": usage_report("three"), "subscriptionId": "s" });
+    says(&mut socket, "status", changed).await;
+    let report = tokio::time::timeout(PATIENCE, news.next()).await.unwrap();
+    assert_eq!(report.unwrap().id.0, "three");
+}
+
+#[tokio::test]
+async fn an_older_daemon_tells_the_usage_of_its_providers() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let features = json!({ "providerUsageList": true });
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome_with(&listener, features));
+    connected.unwrap();
+    let wanted = Wanted {
+        only: Some("codex".into()),
+        is_forced: false,
+    };
+    let listed = client.list_usage(wanted, |_| {});
+    let answer = async {
+        let asked = hears(&mut socket, "provider.usage.list.request").await;
+        let provider = |id: &str| json!({ "providerId": id, "displayName": id, "status": "available", "planLabel": null, "windows": [] });
+        let all = json!({
+            "requestId": asked["requestId"], "fetchedAt": "2026-01-01T00:00:00.000Z",
+            "providers": [provider("claude"), provider("codex")],
+        });
+        says(&mut socket, "provider.usage.list.response", all).await;
+    };
+    let (listed, ()) = tokio::join!(listed, answer);
+    let listed = listed.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].id.0 == "codex" && listed[0].icon.is_some());
+}
+
+#[tokio::test]
+async fn a_daemon_without_usage_is_not_asked() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let (connected, _socket) = tokio::join!(client.connect(), welcome(&listener));
+    connected.unwrap();
+    let listed = client.list_usage(Wanted::default(), |_| {}).await;
+    assert_eq!(
+        listed.unwrap_err().to_string(),
+        "Update the host to see usage."
+    );
 }

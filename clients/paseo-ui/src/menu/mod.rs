@@ -37,7 +37,7 @@ use crate::control::{Tipped, Tooltip};
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::{self, lines};
 use crate::host_icon::host_icon;
-use crate::icon::Icon;
+use crate::icon::{Icon, drawing};
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
@@ -49,7 +49,7 @@ use crate::popup::{
     menu_frame, menu_spot, most_of_menu,
 };
 use crate::project_tile::project_tile;
-use crate::sheet::{Gone, Leave, Panel, Stops, TALL, panel};
+use crate::sheet::{CloseSheet, Gone, Leave, Panel, Stops, TALL, panel};
 use crate::theme::{ActiveTheme, Theme, icon, radius};
 use crate::tight::tight;
 
@@ -582,6 +582,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         }
     }
 
+    /// The sheet that it is in would close instead.
+    fn hear_escape(&mut self, _: &CloseSheet, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
+    }
+
     fn draw_item(
         &self,
         item: &Item<A>,
@@ -609,15 +614,19 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .into_any_element(),
             ),
             Status::Idle => match item.front.clone() {
-                Some(Front::Icon(drawing, size, color)) => {
+                Some(Front::Icon(icon, size, color)) => {
                     let usual = if item.has_bright_icon {
                         colors.foreground
                     } else {
                         colors.foreground_muted
                     };
-                    let drawing = drawing.draw(size, sizing);
+                    let drawing = icon.draw(size, sizing);
                     let color = color.unwrap_or(usual);
                     Some(drawing.text_color(color).into_any_element())
+                }
+                Some(Front::Drawing(text, size)) => {
+                    let color = colors.foreground_muted;
+                    Some(drawing(&text, size).text_color(color).into_any_element())
                 }
                 Some(Front::Swatch(color)) => Some(swatch(color, theme).into_any_element()),
                 Some(Front::Picture(picture)) => {
@@ -950,6 +959,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 .named(self.name.clone())
                 .track_focus(self.opening.focus())
                 .on_key_down(cx.listener(Self::hear_key_down))
+                .on_action(cx.listener(Self::hear_escape))
                 .size_full()
                 .child(page.clone())
                 .into_any_element();
@@ -1010,6 +1020,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
             .role(Role::Menu)
             .track_focus(self.opening.focus())
             .on_key_down(cx.listener(Self::hear_key_down))
+            .on_action(cx.listener(Self::hear_escape))
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(self.sheet.read(cx).scroll())
@@ -1029,7 +1040,8 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         let menu = self
             .surface(name, sizes, content, window, cx)
             .track_focus(self.opening.focus())
-            .on_key_down(cx.listener(Self::hear_key_down));
+            .on_key_down(cx.listener(Self::hear_key_down))
+            .on_action(cx.listener(Self::hear_escape));
         coming(menu).into_any_element()
     }
 }
