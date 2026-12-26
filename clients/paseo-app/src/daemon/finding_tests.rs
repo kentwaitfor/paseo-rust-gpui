@@ -24,17 +24,23 @@ pub(super) struct Way {
     _serves: JoinSet<()>,
 }
 
-fn way(network: &Runtime, id: &'static str) -> Way {
-    serve_at(network, id, None)
+pub(super) fn way(network: &Runtime, id: &'static str) -> Way {
+    way_at(network, id, 0)
+}
+
+/// 0 stands for any port.
+pub(super) fn way_at(network: &Runtime, id: &'static str, port: u16) -> Way {
+    serve_at(network, id, port, None)
 }
 
 /// It takes only this password.
 pub(super) fn guarded_way(network: &Runtime, id: &'static str, password: &'static str) -> Way {
-    serve_at(network, id, Some(password))
+    serve_at(network, id, 0, Some(password))
 }
 
-fn serve_at(network: &Runtime, id: &'static str, password: Option<&'static str>) -> Way {
-    let listener = network.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+fn serve_at(network: &Runtime, id: &'static str, port: u16, password: Option<&'static str>) -> Way {
+    let listener = network.block_on(TcpListener::bind(("127.0.0.1", port)));
+    let listener = listener.unwrap();
     let port = listener.local_addr().unwrap().port();
     let mut serves = JoinSet::new();
     serves.spawn_on(serve(listener, id, password), network.handle());

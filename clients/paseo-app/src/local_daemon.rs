@@ -502,7 +502,7 @@ fn cover_windows(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Instant;
 
@@ -512,7 +512,7 @@ mod tests {
     use crate::tests as app_tests;
 
     /// It says where it can be reached, and ends after a signal. Nobody listens at that port.
-    const DAEMON: &str = r#"
+    pub(crate) const DAEMON: &str = r#"
 at=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
 echo "one" > "$PASEO_HOME/daemon.log"
 printf '{"pid":%s,"startedAt":"%s","hostname":"box","uid":1,"listen":"127.0.0.1:1","serverId":"srv"}' \
@@ -522,10 +522,10 @@ mv "$PASEO_HOME/new" "$PASEO_HOME/paseo.pid"
 while :; do sleep 0.1; done
 "#;
 
-    struct Folder(PathBuf);
+    pub(crate) struct Folder(pub(crate) PathBuf);
 
     impl Folder {
-        fn new(name: &str) -> Self {
+        pub(crate) fn new(name: &str) -> Self {
             let folder = std::env::temp_dir()
                 .join(format!("paseo-app-daemon-{name}-{}", std::process::id()));
             // One that was left over would hold another daemon's file.
@@ -534,7 +534,7 @@ while :; do sleep 0.1; done
             Self(folder)
         }
 
-        fn write(&self, script: &str) {
+        pub(crate) fn write(&self, script: &str) {
             let program = self.0.join("daemon");
             // A shell reads its script bit by bit, so the one of a running daemon must stay.
             let _ = fs::remove_file(&program);
@@ -546,12 +546,12 @@ while :; do sleep 0.1; done
             Home::find(Some(self.0.clone()), None).expect("a home")
         }
 
-        fn lock(&self) -> PathBuf {
+        pub(crate) fn lock(&self) -> PathBuf {
             self.home().path().join("paseo.pid")
         }
 
         /// An app with this daemon. It gets no variables of the user.
-        fn open(&self, app: &mut TestAppContext) -> (Kept, Entity<Local>) {
+        pub(crate) fn open(&self, app: &mut TestAppContext) -> (Kept, Entity<Local>) {
             let mut kept = app_tests::start(app);
             let home = self.home();
             let shell = [("PATH".into(), "/usr/bin:/bin".into())];
@@ -580,7 +580,7 @@ while :; do sleep 0.1; done
         }
     }
 
-    fn finish<T: 'static>(app: &mut TestAppContext, task: Task<T>) -> T {
+    pub(crate) fn finish<T: 'static>(app: &mut TestAppContext, task: Task<T>) -> T {
         let done = Rc::new(std::cell::RefCell::new(None));
         let result = done.clone();
         app.update(|cx| {
@@ -592,6 +592,10 @@ while :; do sleep 0.1; done
         });
         wait(app, "an answer", |_| done.borrow().is_some());
         done.take().expect("an answer")
+    }
+
+    pub(crate) fn is_busy(local: &Entity<Local>, app: &TestAppContext) -> bool {
+        local.read_with(app, |local, _| local.start == Start::Running)
     }
 
     fn is_over(local: &Entity<Local>, app: &TestAppContext) -> bool {

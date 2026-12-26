@@ -6,6 +6,8 @@ mod finding_tests;
 mod folder;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod local;
+#[cfg(all(test, unix))]
+mod local_tests;
 mod refused;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod refused_tests;
@@ -1281,11 +1283,22 @@ impl By {
     }
 }
 
+/// How long the logo stays for a daemon that is there but does not tell its projects. As in Paseo.
+const SETUP_WAIT: Duration = Duration::from_secs(3);
+
+/// The logo stays until it is known if the setup opens, but not for ever.
+#[derive(Default)]
+struct SetupWait {
+    ends: Option<Task<()>>,
+    is_over: bool,
+}
+
 /// Reaches the daemons that the app knows, and tells the screens about all of them.
 pub(crate) struct Daemons {
     shell: WeakEntity<Shell>,
     settings: Entity<SettingsScreen>,
     guide: Entity<Guide>,
+    setup_wait: SetupWait,
     /// The link to the daemon that the setup is for.
     set_up: Option<LinkId>,
     storage: Rc<dyn Storage>,
@@ -1441,6 +1454,7 @@ impl Daemons {
             shell: shell.downgrade(),
             settings,
             guide,
+            setup_wait: SetupWait::default(),
             set_up: None,
             shelf: kept.shelf.clone(),
             hosts: kept.hosts.clone(),
@@ -1500,11 +1514,26 @@ impl Daemons {
     /// Leaves the logo for the page for a new workspace, as soon as there is a host to make one on.
     /// As in Paseo, none of them has to be there for that, but the app's own daemon has its time to
     /// start.
-    fn start(&self, cx: &mut Context<Self>) {
-        let has_hosts = !self.hosts.read(cx).all().is_empty();
-        if has_hosts && !self.waits_for_local(cx) && !self.waits_for_setup(cx) {
-            let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
+    fn start(&mut self, cx: &mut Context<Self>) {
+        if self.hosts.read(cx).all().is_empty() || self.waits_for_local(cx) {
+            self.setup_wait.ends = None;
+            return;
         }
+        if self.waits_for_setup(cx) {
+            // It goes on while other hosts come and go.
+            self.setup_wait.ends.get_or_insert_with(|| {
+                cx.spawn(async move |daemons, cx| {
+                    cx.background_executor().timer(SETUP_WAIT).await;
+                    let _ = daemons.update(cx, |daemons, cx| {
+                        daemons.setup_wait.is_over = true;
+                        daemons.start(cx);
+                    });
+                })
+            });
+            return;
+        }
+        self.setup_wait.ends = None;
+        let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
     }
 
     /// Whether the logo, or why there is no daemon, has to stay until the app's own one is there.
@@ -2086,7 +2115,9 @@ impl Daemons {
             })
         };
         let links = self.links_to(host.server_id(), cx);
-        self.guide.read(cx).is_deciding(cx) && !links.iter().all(is_away)
+        !self.setup_wait.is_over
+            && self.guide.read(cx).is_deciding(cx)
+            && !links.iter().all(is_away)
     }
 
     /// Opens the form for a direct connection.

@@ -78,6 +78,9 @@ impl Daemons {
                     .update(cx, |shell, cx| shell.fail_start(view, cx));
             }
             Start::Over => {
+                // Such as after a failure, when the user wants no daemon of the app any more.
+                self.local.failed = None;
+                let _ = self.shell.update(cx, |shell, cx| shell.start_again(cx));
                 // Nobody needs to wait for the next try, because the daemon may be there now.
                 for link in self.links.values() {
                     if matches!(link.client.status().state, State::Disconnected { .. }) {
