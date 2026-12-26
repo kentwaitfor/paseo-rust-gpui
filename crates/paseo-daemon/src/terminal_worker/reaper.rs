@@ -144,10 +144,14 @@ async fn reap_one(home: &Path, found: Found, grace: Duration) -> io::Result<Vec<
     if no_list.is_none() {
         if tracked.worker == Worker::Owned && !grace.is_zero() {
             let until = Instant::now() + grace;
-            if let Err(error) = link::shut_down(record, grace).await {
+            let asked = link::shut_down(record, grace).await;
+            tracked.settle(until).await;
+            // One without terminals ends when its daemon leaves, so it can be gone before it hears this.
+            if let Err(error) = asked
+                && tracked.worker.is_open()
+            {
                 tracing::warn!(%error, worker = %record.pid, "a terminal worker does not answer");
             }
-            tracked.settle(until).await;
         }
         if tracked.is_open() {
             tracked.kill().await;

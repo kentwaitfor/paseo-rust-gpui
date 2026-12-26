@@ -168,7 +168,8 @@ impl Worker {
         let first = Instant::now() + FIRST_DAEMON;
         let mut look = interval(LOOK);
         loop {
-            let had_daemon = self.board.had_daemon.load(Ordering::Relaxed);
+            // The first daemon can say who it is at any time from here on.
+            let had_daemon = || self.board.had_daemon.load(Ordering::Relaxed);
             tokio::select! {
                 connection = self.listener.accept() => match connection {
                     Ok((connection, _)) => {
@@ -180,11 +181,11 @@ impl Worker {
                     }
                 },
                 () = self.board.changed.notified() => {
-                    if had_daemon && self.is_idle() {
+                    if had_daemon() && self.is_idle() {
                         return;
                     }
                 }
-                () = sleep_until(first), if !had_daemon => {
+                () = sleep_until(first), if !had_daemon() => {
                     if self.is_idle() {
                         return;
                     }
