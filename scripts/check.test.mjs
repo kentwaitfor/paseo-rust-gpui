@@ -118,9 +118,9 @@ test("on GitHub every check that builds the clients first gets the libraries tha
 test("a run loads only the build caches that its checks can use", () => {
   const caches = (changed) => cachesOf(choose(changed, { system: "linux" })).join(" ");
   assert.equal(caches(["docs/port-plan.md"]), "");
-  assert.equal(caches(["crates/paseo-daemon/src/main.rs"]), "daemon");
+  assert.equal(caches(["crates/paseo-daemon/src/main.rs"]), "daemon npm");
   assert.equal(caches(["clients/paseo-ui/src/lib.rs"]), "clients npm");
-  assert.equal(caches(["parity/src/rules.ts"]), "npm");
+  assert.equal(caches(["parity/src/rules.ts"]), "daemon npm");
   assert.equal(caches(null), "clients daemon npm");
 });
 
