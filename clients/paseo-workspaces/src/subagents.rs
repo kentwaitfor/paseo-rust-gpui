@@ -5,8 +5,9 @@ use paseo_client::directory::{Agent, Turn};
 use paseo_client::subagents::{Shown, Subagent};
 use paseo_protocol::{AgentStatus, ProviderSubagentDescriptorPayloadStatus as Status};
 
-use crate::activity::parent_of;
-use crate::key::HostId;
+use crate::activity::{parent_anywhere, parent_of};
+use crate::key::{HostId, WorkspaceKey};
+use crate::on_host::{AgentId, AgentKey};
 use crate::state::State;
 use crate::tabs::own_title;
 
@@ -41,7 +42,8 @@ impl Parent {
 /// With the ID from the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Child {
-    Agent(String),
+    /// It can be on another daemon than the one that started it.
+    Agent(AgentKey),
     /// Its provider runs it. The ID only means something together with that of the agent.
     OfProvider(String),
 }
@@ -49,7 +51,8 @@ pub enum Child {
 impl Child {
     pub fn id(&self) -> &str {
         match self {
-            Self::Agent(id) | Self::OfProvider(id) => id,
+            Self::Agent(key) => key.id().as_str(),
+            Self::OfProvider(id) => id,
         }
     }
 }
@@ -72,17 +75,21 @@ pub struct Row {
     created_at: Option<Time>,
 }
 
-/// The oldest comes first.
+/// The oldest comes first. `agents` are those of all daemons, `host` has the parent, and `subagents`
+/// are its own.
 pub fn rows<'a>(
     parent: &Parent,
     host: &HostId,
-    agents: impl Iterator<Item = &'a Agent>,
+    agents: impl Iterator<Item = (&'a HostId, &'a Agent)>,
     subagents: &Shown,
 ) -> Vec<Row> {
     let mut rows = match parent {
         Parent::Agent(id) => {
-            let own = agents.filter(|agent| is_listed(agent) && parent_of(agent, host) == Some(id));
-            let own = own.map(Row::of_agent);
+            let started = |(own, agent): &(&HostId, &Agent)| {
+                is_listed(agent) && parent_anywhere(agent, own) == Some((&host.0, id))
+            };
+            let own = agents.filter(started);
+            let own = own.map(|(own, agent)| Row::of_agent(own, agent));
             own.chain(subagents.started_by(id, None).map(Row::of_provider))
                 .collect()
         }
@@ -101,7 +108,7 @@ fn is_listed(agent: &Agent) -> bool {
 }
 
 impl Row {
-    fn of_agent(agent: &Agent) -> Self {
+    fn of_agent(host: &HostId, agent: &Agent) -> Self {
         let said = &agent.said;
         let work = said.background_work.as_ref();
         let is_at_rest = matches!(
@@ -111,7 +118,7 @@ impl Row {
         let waits_for_nothing =
             work.is_none_or(|work| work.count == 0) && said.waiting_on.unwrap_or(0) == 0;
         Self {
-            child: Child::Agent(said.id.clone()),
+            child: Child::Agent(AgentKey::new(host.clone(), AgentId::new(&*said.id))),
             provider: said.provider.clone(),
             label: said.title.as_deref().and_then(own_title),
             subtitle: None,
@@ -148,13 +155,22 @@ impl Row {
     }
 
     /// Whether opening it leaves the workspace that is to see.
-    pub fn is_elsewhere(&self, workspace: &str) -> bool {
-        self.workspace.as_ref().is_some_and(|own| own != workspace)
+    pub fn is_elsewhere(&self, here: &WorkspaceKey) -> bool {
+        let on_other_host = self.other_host(&here.host).is_some();
+        on_other_host || self.workspace.as_ref().is_some_and(|own| *own != here.id)
+    }
+
+    /// The daemon that has it, if that is not `host`.
+    pub fn other_host(&self, host: &HostId) -> Option<&HostId> {
+        match &self.child {
+            Child::Agent(key) => Some(key.host()).filter(|own| *own != host),
+            Child::OfProvider(_) => None,
+        }
     }
 }
 
 /// The agent of the same daemon that started this one.
-pub fn starter_of<'a>(agent: &'a Agent, host: &HostId) -> Option<&'a str> {
+pub fn starter_of<'a>(agent: &'a Agent, host: &'a HostId) -> Option<&'a str> {
     parent_of(agent, host)
 }
 
@@ -306,7 +322,9 @@ mod tests {
 
     fn all(agents: &[Agent], subagents: &Shown) -> Vec<Row> {
         let parent = Parent::Agent("parent".into());
-        rows(&parent, &HostId("host".into()), agents.iter(), subagents)
+        let host = HostId("host".into());
+        let agents = agents.iter().map(|agent| (&host, agent));
+        rows(&parent, &host, agents, subagents)
     }
 
     fn one(more: &Value) -> Row {
@@ -343,7 +361,12 @@ mod tests {
             id: "inside".into(),
         };
         let host = HostId("host".into());
-        let own = rows(&parent, &host, agents.iter(), &subagents);
+        let own = rows(
+            &parent,
+            &host,
+            agents.iter().map(|agent| (&host, agent)),
+            &subagents,
+        );
         assert_eq!(ids(&own), ["nested"]);
     }
 
@@ -398,7 +421,7 @@ mod tests {
             if agent.said.status == AgentStatus::Running {
                 agent.turn = Turn::Open(Default::default());
             }
-            let row = Row::of_agent(&agent);
+            let row = Row::of_agent(&HostId("host".into()), &agent);
             assert_eq!((row.state, row.is_finished), (state, is_finished), "{said}");
         }
         for (status, state) in [
@@ -454,9 +477,31 @@ mod tests {
     #[test]
     fn a_subagent_can_work_elsewhere() {
         let mut row = one(&json!({}));
-        assert!(!row.is_elsewhere("here"));
-        assert!(row.is_elsewhere("there"));
+        let at = |id: &str| WorkspaceKey {
+            host: HostId("host".into()),
+            id: id.into(),
+        };
+        assert!(!row.is_elsewhere(&at("here")));
+        assert!(row.is_elsewhere(&at("there")));
         row.workspace = None;
-        assert!(!row.is_elsewhere("there"));
+        assert!(!row.is_elsewhere(&at("there")));
+    }
+
+    #[test]
+    fn a_subagent_can_be_on_another_host() {
+        let [host, other] = ["host", "other"].map(|id| HostId(id.into()));
+        let ours = json!({ "labels": { LABEL: "parent", "paseo.parent-server-id": "host" } });
+        let (own, theirs) = (child("a", 1, &ours), child("a", 2, &json!({})));
+        let there = child("b", 0, &ours);
+        let agents = [(&host, &own), (&other, &theirs), (&other, &there)];
+        let parent = Parent::Agent("parent".into());
+        let rows = rows(&parent, &host, agents.into_iter(), &Shown::default());
+        let hosts: Vec<_> = rows.iter().map(|row| row.other_host(&host)).collect();
+        assert_eq!(hosts, [Some(&other), None]);
+        let here = WorkspaceKey {
+            host,
+            id: rows[0].workspace.clone().unwrap_or_default(),
+        };
+        assert!(rows[0].is_elsewhere(&here), "only its ID is the same");
     }
 }

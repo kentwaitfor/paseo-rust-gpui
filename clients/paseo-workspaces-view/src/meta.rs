@@ -1,7 +1,7 @@
 //! The line below the title of a workspace: what it has besides its name.
 
 use gpui::prelude::*;
-use gpui::{App, Div, MouseButton, Role, SharedString, Stateful, Window, div, px};
+use gpui::{AnyElement, App, Div, MouseButton, Role, SharedString, Stateful, Window, div, px};
 use paseo_content::diff::compact;
 use paseo_ui::color::Color;
 use paseo_ui::control::Press;
@@ -73,9 +73,10 @@ pub(crate) fn meta(row: &Row, look: &Look, open_change: Press, cx: &App) -> Opti
     Some(line)
 }
 
-/// Where a subagent works. On a phone, the pull request takes the place of the changed lines.
+/// Where a subagent works, after the `badge` of its host if that is another one. On a phone, the pull request takes the place of the changed lines.
 pub(crate) fn elsewhere(
     own: &Elsewhere,
+    badge: Option<AnyElement>,
     open_change: Press,
     sizes: Sizes,
     window: &Window,
@@ -121,6 +122,7 @@ pub(crate) fn elsewhere(
         .min_w_0()
         .text_size(theme.font_sizes.sm)
         .line_height(LINE)
+        .children(badge)
         .children(place)
         .children(change.map(|change| self::change(change, open_change, sizes, theme)))
         .children(checks.map(|checks| self::checks(checks, !is_touch, sizes, theme)))

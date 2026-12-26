@@ -94,6 +94,12 @@ impl Hosts {
         all
     }
 
+    /// The agents of all of them.
+    pub(crate) fn agents(&self) -> impl Iterator<Item = (&HostId, &Agent)> {
+        let all = self.in_order();
+        all.flat_map(|(host, own)| own.told.directory.agents.iter().map(move |own| (host, own)))
+    }
+
     /// How they look in the lists of workspaces.
     pub(crate) fn looks(&self) -> Looks {
         let all = self.in_order().map(|(host, own)| {

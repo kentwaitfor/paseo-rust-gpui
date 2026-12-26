@@ -103,6 +103,8 @@ mod find;
 mod forks;
 #[path = "screens/header_menu.rs"]
 mod header_menu;
+#[path = "screens/host_subagents.rs"]
+mod host_subagents;
 #[path = "screens/hosts.rs"]
 mod hosts;
 #[path = "screens/importing.rs"]
