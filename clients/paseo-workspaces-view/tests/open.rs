@@ -113,6 +113,7 @@ fn tab(id: &str, title: Option<&str>, state: State) -> Tab {
         setup: None,
         provider: None,
         last_activity: Some(Time(5 * MINUTE)),
+        address: None,
     }
 }
 
@@ -224,6 +225,7 @@ fn a_terminal_has_a_tab_as_an_agent_does() {
     let terminal = Tab {
         subject: subject.clone(),
         last_activity: None,
+        address: None,
         ..tab("", Some("zsh"), State::Running)
     };
     let (mut driver, views) = opened(WIDE, None, vec![terminal]);

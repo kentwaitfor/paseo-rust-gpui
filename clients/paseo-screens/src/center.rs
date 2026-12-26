@@ -380,6 +380,7 @@ impl Screens {
                     | Subject::New(_)
                     | Subject::Changes(_)
                     | Subject::Setup(_)
+                    | Subject::Browser(_)
                     | Subject::Commit(_) => TabKind::Other,
                 },
                 place,

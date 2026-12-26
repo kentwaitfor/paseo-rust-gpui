@@ -390,7 +390,7 @@ impl TabsView {
                     item("rename", "Rename", Icon::Pencil, rename).into(),
                 ]
             }
-            Subject::Subagent(_) => vec![],
+            Subject::Subagent(_) | Subject::Browser(_) => vec![],
             Subject::File(path) => self.entries_of_file(subject, path),
             Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) | Subject::New(_) => {
                 vec![]
@@ -786,6 +786,7 @@ fn title(tab: &Tab) -> &str {
         Subject::Terminal(_) => "Terminal",
         Subject::Draft(_) => "New Agent",
         Subject::New(_) => "New tab",
+        Subject::Browser(_) => "Browser",
         Subject::File(_) | Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
@@ -811,6 +812,7 @@ pub(crate) fn picture_of(
         Subject::New(_) => Icon::Plus,
         Subject::Changes(_) => Icon::FileDiff,
         Subject::Commit(_) => Icon::GitCommit,
+        Subject::Browser(_) => Icon::Globe,
         Subject::Setup(_) => match tab.setup {
             Some(Status::Completed) => Icon::CircleCheck,
             Some(Status::Failed | Status::Blocked) => Icon::CircleAlert,
@@ -925,6 +927,7 @@ fn draw_tab(
         Subject::File(path) => says(path.clone()),
         Subject::Changes(_) => says("Working tree diff".into()),
         Subject::Commit(sha) => says(sha.clone()),
+        Subject::Browser(_) => says(tab.address.clone().unwrap_or(whole)),
         Subject::Setup(_) => says(Status::title(tab.setup).into()),
     };
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {

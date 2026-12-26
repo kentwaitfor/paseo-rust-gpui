@@ -44,7 +44,7 @@ impl Subject {
     pub const fn fits(&self, dock: Dock) -> bool {
         match (self, dock) {
             (Self::View(view), Dock::Main) => !view.is_tree(),
-            (Self::Setup(_), Dock::Explorer) => false,
+            (Self::Setup(_) | Self::Browser(_), Dock::Explorer) => false,
             _ => true,
         }
     }

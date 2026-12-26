@@ -70,6 +70,7 @@ fn page(side: Option<Side>, extent: Extent, window: &mut Window, cx: &mut Contex
             is_unsaved: false,
             setup: None,
             last_activity: None,
+            address: None,
         });
         let shown = shown.collect();
         let row = cx.new(|cx| {

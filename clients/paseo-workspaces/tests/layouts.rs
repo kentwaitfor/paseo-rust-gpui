@@ -119,6 +119,7 @@ fn name(subject: &Subject) -> String {
         Subject::File(path) => format!("file_{path}"),
         Subject::Changes(own) => own.name().into(),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
+        Subject::Browser(id) => format!("browser_{id}"),
         Subject::Setup(id) => format!("setup_{id}"),
         Subject::View(view) => view.kind().into(),
         Subject::New(_) => "new".into(),
@@ -449,4 +450,21 @@ fn the_tab_of_a_providers_subagent_comes_back() {
     );
     let mut again = Layouts::read(Some(&layouts.text()));
     assert_eq!(again.tabs(&key()).open(), [subagent]);
+}
+
+#[test]
+fn web_pages_are_kept_under_their_own_names() {
+    let mut layouts = Layouts::read(None);
+    let mut tabs = layouts.tabs(&key());
+    tabs.go_to(Subject::Browser("page".into()));
+    assert!(layouts.keep(&tabs, 5));
+    let pane = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["group"]["children"]
+        [0]["pane"];
+    let tab = json!({
+        "tabId": "browser_page", "target": { "kind": "browser", "browserId": "page" }, "createdAt": 5,
+    });
+    assert_eq!(pane["tabs"], json!([tab]));
+    assert_eq!(pane["focusedTabId"], "browser_page");
+    let mut again = Layouts::read(Some(&layouts.text()));
+    assert_eq!(again.tabs(&key()).open(), tabs.open());
 }

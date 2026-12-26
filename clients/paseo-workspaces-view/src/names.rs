@@ -139,6 +139,7 @@ pub fn tab(subject: &Subject) -> Name {
         Subject::Changes(own) => Name::of("workspace-tab", own.name()),
         Subject::Setup(id) => Name::of("workspace-tab", format_args!("setup_{id}")),
         Subject::Commit(sha) => Name::of("workspace-tab", format_args!("commit_diff_{sha}")),
+        Subject::Browser(id) => Name::of("workspace-tab", format_args!("browser_{id}")),
         Subject::New(number) => Name::of("workspace-tab", format_args!("tab_{number}")),
     }
 }
@@ -211,6 +212,7 @@ pub fn close_tab(subject: &Subject) -> Name {
         // Paseo writes what follows in Base64 here too.
         Subject::Setup(id) => Name::of("workspace-setup-close", id),
         Subject::Commit(sha) => Name::of("workspace-commit-diff-close", sha),
+        Subject::Browser(id) => Name::of("workspace-browser-close", id),
         Subject::New(number) => Name::of("workspace-new-tab-close", format_args!("tab_{number}")),
     }
 }
@@ -235,6 +237,7 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Commit(sha) => {
             Name::of("workspace-tab-context", format_args!("commit_diff_{sha}"))
         }
+        Subject::Browser(id) => Name::of("workspace-tab-context", format_args!("browser_{id}")),
         Subject::New(number) => Name::of("workspace-tab-context", format_args!("tab_{number}")),
     }
 }
