@@ -2,6 +2,7 @@
 
 mod adding;
 mod background_work;
+mod changing;
 mod daemon;
 mod help;
 mod host_config;

@@ -721,6 +721,13 @@ fn told(
             searches_repositories: can("workspaceGithubRepositorySearch"),
             creates_folders: can("projectCreateDirectory"),
         },
+        workspaces: paseo_workspaces::Abilities {
+            pins: can("workspacePinning"),
+            marks_unread: can("workspaceMarkUnread"),
+            archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
+            tells_losses: can("workspaceArchiveWarnings"),
+            removes_projects: can("projectRemove"),
+        },
         directory,
     }
 }
@@ -888,6 +895,8 @@ pub(crate) fn connect(
             // The screens, the settings or the menu for help hear it.
             Asked::AddProject
             | Asked::NewWorkspace
+            | Asked::ArchiveWorkspace
+            | Asked::UndoArchive
             | Asked::OpenSettings
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}

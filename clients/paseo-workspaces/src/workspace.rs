@@ -6,9 +6,11 @@ use paseo_protocol::{
     WorkspaceScriptLifecycle, WorkspaceScriptPayload, WorkspaceScriptPayloadType,
 };
 
+use crate::actions::Abilities;
 use crate::activity::Activity;
 use crate::change::ChangeRequest;
-use crate::key::{HostId, ProjectKey, WorkspaceKey};
+use crate::key::{ProjectKey, WorkspaceKey};
+use crate::project::Host;
 use crate::state::State;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +20,9 @@ pub struct Workspace {
     pub project: Option<ProjectKey>,
     pub project_name: Option<String>,
     pub name: String,
+    /// The one that the user gave it. Its name is the same then.
+    pub title: Option<String>,
+    pub folder: Option<String>,
     pub kind: Kind,
     pub branch: Option<String>,
     pub state: State,
@@ -29,6 +34,7 @@ pub struct Workspace {
     pub change: Option<ChangeRequest>,
     pub service: Option<Service>,
     pub is_archiving: bool,
+    pub(crate) can: Abilities,
     pub(crate) is_background: bool,
     pub(crate) created: Option<Time>,
     pub(crate) last_prompt: Option<Time>,
@@ -113,7 +119,7 @@ pub struct Service {
 impl Workspace {
     pub(crate) fn new(
         said: &CreationSnapshotWorkspace,
-        host: &HostId,
+        host: &Host<'_>,
         project: Option<ProjectKey>,
         activity: Option<&Activity>,
     ) -> Self {
@@ -127,12 +133,17 @@ impl Workspace {
         };
         Self {
             key: WorkspaceKey {
-                host: host.clone(),
+                host: host.id.clone(),
                 id: said.id.clone(),
             },
             project,
             project_name: project_name(said),
             name: said.name.clone(),
+            title: flat(&said.title),
+            folder: said
+                .workspace_directory
+                .clone()
+                .filter(|folder| !folder.trim().is_empty()),
             kind: said.workspace_kind.into(),
             branch: branch(said),
             state,
@@ -141,12 +152,20 @@ impl Workspace {
             heartbeats: said.heartbeat_count.unwrap_or_default(),
             change: change(said),
             service: Service::of(said.scripts.as_deref().unwrap_or_default()),
-            is_archiving: flat(&said.archiving_at).is_some(),
+            is_archiving: flat(&said.archiving_at).is_some() || host.archiving.contains(&said.id),
+            can: host.can,
             is_background: said.background == Some(true),
             created: time(said.created_at.as_deref()),
             last_prompt: time(flat(&said.last_user_message_at).as_deref()),
             pinned: flat(&said.pinned_at).filter(|time| !time.is_empty()),
         }
+    }
+}
+
+impl Workspace {
+    /// What a person begins with who gives it another title.
+    pub fn own_title(&self) -> &str {
+        self.title.as_deref().unwrap_or(&self.name)
     }
 }
 
