@@ -2,8 +2,11 @@
 //
 //   node try.mjs <x11|wayland> <scale> <folder of the browser's program> <folder for its data and pictures> [element-selector.ts]
 //
-// It needs Xvfb, ImageMagick and xdotool, and weston for Wayland. The last file is Paseo's
-// packages/app/src/desktop/browser/pane/element-selector.electron.ts. With it, picking elements is tried too.
+// It needs Xvfb, ImageMagick and xdotool, and weston for Wayland. TRIAL_SCREEN=:1 uses an X server that runs already
+// instead of Xvfb, such as one that draws with a graphics card. It has to be at least 2640 by 1900 for scale 2.
+//
+// The last file is Paseo's packages/app/src/desktop/browser/pane/element-selector.electron.ts. With it, picking
+// elements is tried too.
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +17,7 @@ import { pathToFileURL } from "node:url";
 const [system, scaleText, programs, data, selectorFile] = process.argv.slice(2);
 const scale = Number(scaleText);
 const here = import.meta.dirname;
-const DISPLAY = ":79";
+const DISPLAY = process.env.TRIAL_SCREEN ?? ":79";
 const sleep = (time) => new Promise((done) => setTimeout(done, time));
 const started = [];
 function start(program, args, options = {}) {
@@ -30,8 +33,10 @@ function check(what, good, more = "") {
 const note = (what, value) => console.log(`     ${what}: ${typeof value === "string" ? value : JSON.stringify(value)}`);
 
 fs.mkdirSync(data, { recursive: true });
-start("Xvfb", [DISPLAY, "-screen", "0", "2800x2000x24", "-nolisten", "tcp"]);
+if (!process.env.TRIAL_SCREEN) start("Xvfb", [DISPLAY, "-screen", "0", "2800x2000x24", "-nolisten", "tcp"]);
 await sleep(1000);
+const [WIDTH, HEIGHT] = execFileSync("xdotool", ["getdisplaygeometry"], { env: { ...process.env, DISPLAY } })
+  .toString().trim().split(" ").map(Number);
 const env = { ...process.env, DISPLAY, WAYLAND_DISPLAY: "", GPUI_X11_SCALE_FACTOR: scaleText };
 if (system === "wayland") {
   // The path of its socket has to be short.
@@ -90,7 +95,7 @@ function look(name) {
   const file = path.join(data, `${system}-${scale}-${name}.png`);
   execFileSync("import", ["-window", "root", file], { env: { ...process.env, DISPLAY } });
   const pixels = execFileSync("convert", [file, "-depth", "8", "rgba:-"], { maxBuffer: 1 << 28 });
-  return (x, y) => [...pixels.subarray((y * 2800 + x) * 4, (y * 2800 + x) * 4 + 3)];
+  return (x, y) => [...pixels.subarray((y * WIDTH + x) * 4, (y * WIDTH + x) * 4 + 3)];
 }
 const heard = (type) => run(`heard.filter((one) => one.type === ${JSON.stringify(type)})`);
 const forget = () => run("heard.length = 0");
@@ -101,18 +106,19 @@ try {
   const beginning = Date.now();
   await until("the browser", () => toldOf("ready"));
   note("Chromium", toldOf("ready").version);
+  note("the window draws with", toldOf("graphics") ?? "unknown");
   await until("the page", () => told.some((tell) => tell.type === "title" && tell.title === "Trial"));
   note("from start to the title, ms", Date.now() - beginning);
   // There is no window manager to do this, and GPUI draws a window behind others only 20 times a second.
   if (system === "x11") {
-    xdo("mousemove", 1400, 1000);
+    xdo("mousemove", WIDTH / 2, HEIGHT / 2);
     xdo("windowfocus", String(xdo("getmouselocation", "--shell")).match(/WINDOW=(\d+)/)[1]);
   }
   await sleep(1500);
 
   const page = look("page");
   let origin;
-  for (let y = 0; y < 2000 && !origin; y++) for (let x = 0; x < 2800; x++) {
+  for (let y = 0; y < HEIGHT && !origin; y++) for (let x = 0; x < WIDTH; x++) {
     if (page(x, y).join() === "255,0,255") { origin = [x, y]; break; }
   }
   check("the page is seen", !!origin, origin);

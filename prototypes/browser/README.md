@@ -38,6 +38,42 @@ processor. `try/try.mjs` checks all of this and prints the numbers.
 | Size on disk, without debugging symbols | 368 MB, 50 MB of them languages |
 | H.264 and AAC | Missing. VP8, VP9, AV1, MP3 and Opus are there |
 
+## Trying it with a graphics card
+
+Whether the window reaches 60 pictures a second at scale 2 has to be seen on a Linux machine with a graphics card. It needs
+no monitor, but an X server that draws with the card:
+
+1. Allow the sandbox for the program, as above, and reload AppArmor.
+2. For NVIDIA, write this file, with the number that `nvidia-xconfig --query-gpu-info` shows for the card:
+
+   ```
+   Section "Device"
+     Identifier "card"
+     Driver "nvidia"
+     BusID "PCI:1:0:0"
+     Option "ConnectedMonitor" "DFP-0"
+     Option "AllowEmptyInitialConfiguration" "true"
+   EndSection
+   Section "Screen"
+     Identifier "screen"
+     Device "card"
+     DefaultDepth 24
+     Option "MetaModes" "3840x2160_60 +0+0"
+     Option "ModeValidation" "NoEdidModes,NoMaxPClkCheck,AllowNonEdidModes"
+     SubSection "Display"
+       Depth 24
+       Virtual 3840 2160
+     EndSubSection
+   EndSection
+   ```
+
+3. Start `Xorg :5 -config <file> -noreset`, and see with `DISPLAY=:5 xrandr` that it runs at 60 Hz with 3840 by 2160.
+4. Run `TRIAL_SCREEN=:5 node try/try.mjs x11 2 <folder of the browser's program> <folder for data>`, then the same with
+   `wayland`. That one starts Weston as a window of this X server.
+
+The line `the window draws with` has to name the card and `"software":false`. Only then the lines `moving page: pictures a
+second in the window` count. This was not tried yet.
+
 ## What to know for later
 
 - Where the system does not allow the sandbox, Chromium ends at once with "No usable sandbox".

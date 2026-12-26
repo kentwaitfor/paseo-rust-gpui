@@ -47,6 +47,13 @@ fn main() {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
+            if let Some(card) = window.gpu_specs() {
+                let json = serde_json::json!({
+                    "type": "graphics", "name": card.device_name, "driver": card.driver_info,
+                    "software": card.is_software_emulated,
+                });
+                println!("{json}");
+            }
             cx.new(|cx| PageView::new(program, profile, address, asks, window, cx))
         });
         cx.spawn(async move |cx| {
