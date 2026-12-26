@@ -96,7 +96,14 @@ impl Try {
             shell.set_window_buttons(WindowButtons::Outside, cx);
             shell.start(cx);
             let body = cx.new(|_| Place(own, width)).into();
-            shell.show(Screen { header: None, body }, cx);
+            shell.show(
+                Screen {
+                    header: None,
+                    actions: None,
+                    body,
+                },
+                cx,
+            );
             shell
         });
         let own = made.take().expect("it was opened");

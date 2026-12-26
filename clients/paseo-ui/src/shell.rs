@@ -15,6 +15,7 @@ use gpui::{
 use crate::content;
 use crate::control::Press;
 use crate::device::Device;
+use crate::download::{self, Downloads};
 use crate::floating::Side;
 use crate::font;
 use crate::grab::{follow_mouse, moves_window};
@@ -70,6 +71,7 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     theme::init(preference, cx);
     question::init(cx);
     toast::init(cx);
+    download::init(cx);
     content::init(keyboard, cx);
     let [sidebar, explorer, both, undo, settings] = match keyboard {
         Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-z", "cmd-,"],
@@ -115,6 +117,8 @@ const MOBILE_APP: bool = cfg!(target_os = "ios");
 pub struct Screen {
     /// Beside the button that opens the sidebar, and as high as the line at the top.
     pub header: Option<AnyView>,
+    /// At the end of that line, where there is room for it.
+    pub actions: Option<AnyView>,
     /// Everything below that line.
     pub body: AnyView,
 }
@@ -150,6 +154,7 @@ pub struct Shell {
     /// Each covers all else while it has something to show.
     over: Vec<AnyView>,
     toasts: Entity<Toasts>,
+    downloads: Entity<Downloads>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
     has_usage: bool,
@@ -270,6 +275,7 @@ impl Shell {
             sheets: vec![],
             over: vec![],
             toasts: Toasts::of_app(cx),
+            downloads: Downloads::of(cx),
             has_tabs: false,
             has_usage: true,
             menus: Menus::default(),
@@ -536,9 +542,9 @@ impl Shell {
         }
     }
 
-    /// On a phone, goes from the list of workspaces to what lies below it.
+    /// On a phone, goes from what is over the main area to what lies below it.
     pub fn uncover(&mut self, cx: &mut Context<Self>) {
-        if self.intent.overlay == Overlay::Sidebar {
+        if self.intent.overlay != Overlay::None {
             self.cover(Overlay::None, cx);
         }
     }
@@ -568,8 +574,10 @@ impl Shell {
 
     /// Slides the sidebar or the explorer over the main area, or what is there away from it.
     fn cover(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
-        if overlay == Overlay::Explorer && self.intent.overlay != overlay {
-            cx.emit(ExplorerMoved::Over);
+        if self.intent.overlay != overlay
+            && [self.intent.overlay, overlay].contains(&Overlay::Explorer)
+        {
+            cx.emit(ExplorerMoved::Over(overlay == Overlay::Explorer));
         }
         self.intent.overlay = overlay;
         self.looked_at = (self.clock)(cx);
@@ -1134,6 +1142,8 @@ impl Shell {
         } else {
             None
         };
+        let actions = self.screen.as_ref().and_then(|own| own.actions.clone());
+        let actions = actions.filter(|_| !compact);
         let line = div()
             .h_full()
             .flex()
@@ -1146,6 +1156,7 @@ impl Shell {
                     .and_then(|screen| screen.header.clone())
                     .map(|header| div().flex_1().min_w_0().h_full().child(header)),
             )
+            .children(actions)
             .children(self.header_toggle(layout, buttons, cx));
         // A wide window without a header keeps its place.
         let has_line = self.screen.as_ref().is_some_and(|own| own.header.is_some());
@@ -1298,6 +1309,7 @@ impl Render for Shell {
         let toasts =
             toast::place(&viewport(window), &layout, self.has_tabs).child(self.toasts.clone());
         let quitting = self.is_quitting.then(|| quitting(window, theme));
+        let downloads = download::place(&viewport(window)).child(self.downloads.clone());
         let window_buttons = drawn.then(|| window_buttons::draw(window, theme));
         let grips = has_grips.then(window_buttons::grips).into_iter().flatten();
         let front = match self.stage {
@@ -1330,6 +1342,7 @@ impl Render for Shell {
                 }))
                 .child(front)
                 .children(sheets)
+                .child(downloads)
                 .child(toasts)
                 .children(quitting)
                 .children(window_buttons)
@@ -1407,6 +1420,7 @@ impl Render for Shell {
                 .child(Self::follow_pointer(cx))
         })
         .children(sheets)
+        .child(downloads)
         .children(self.over.clone())
         .child(toasts)
         .children(quitting)

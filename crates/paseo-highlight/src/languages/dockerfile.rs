@@ -31,8 +31,10 @@ impl Mode for Dockerfile {
             State::Start => self.start(line),
             State::From => {
                 self.state = State::Start;
-                if !line.eat_pattern(regex!(r"\s*$")) && !line.eat_pattern(regex!(r"(\s*)(#.*)$")) {
-                    self.instruction(line, regex!(i r"(\s*\S+\s+)(as)"));
+                if !line.eat_pattern(regex!(r"\s*$"))
+                    && !self.parts(line, regex!(r"(\s*)(#.*)$"), Kind::Invalid)
+                {
+                    self.parts(line, regex!(i r"(\s*\S+\s+)(as)"), Kind::Keyword);
                 }
                 None
             }
@@ -76,20 +78,29 @@ macro_rules! instructions {
 }
 
 impl Dockerfile {
-    /// Splits what fits the pattern, which is something, the name of an instruction and something else.
-    fn instruction(&mut self, line: &mut Line, pattern: &Pattern) -> bool {
+    /// Splits what fits the pattern, which is something, the part of the given kind and something else. A comment
+    /// after that is an error.
+    fn parts(&mut self, line: &mut Line, pattern: &Pattern, kind: Kind) -> bool {
         let start = line.pos;
-        let Some([before, name]) = line.eat_groups(pattern) else {
+        let Some([before, part]) = line.eat_groups(pattern) else {
             return false;
         };
         let length = |text: Option<String>| text.map_or(0, |text| text.encode_utf16().count());
-        let (before, name) = (length(before), length(name));
-        let after = line.pos - start - before - name;
+        let (before, part) = (length(before), length(part));
+        let rest = &line.text[start + before + part..line.pos];
+        let space = rest
+            .iter()
+            .position(|c| *c == u16::from(b'#'))
+            .unwrap_or(rest.len());
+        let comment = rest.len() - space;
         line.pos = start + before;
-        if after > 0 {
-            self.pending.push((after, None));
+        if comment > 0 {
+            self.pending.push((comment, Some(Kind::Invalid)));
         }
-        self.pending.push((name, Some(Kind::Keyword)));
+        if space > 0 {
+            self.pending.push((space, None));
+        }
+        self.pending.push((part, Some(kind)));
         true
     }
 
@@ -112,7 +123,7 @@ impl Dockerfile {
             (instructions!(r"^(\s*)", r"(\s+)"), State::Arguments),
         ];
         for (pattern, next) in patterns {
-            if self.instruction(line, pattern) {
+            if self.parts(line, pattern, Kind::Keyword) {
                 self.state = next;
                 return None;
             }

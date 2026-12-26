@@ -39,8 +39,10 @@ const FADE: Duration = Duration::from_millis(160);
 pub struct Question {
     pub title: SharedString,
     pub text: SharedString,
-    /// What the button says that does it. The other one is always "Cancel".
+    /// What the button says that does it.
     pub yes: SharedString,
+    /// What the other one says, which is "Cancel" for most questions.
+    pub no: SharedString,
 }
 
 impl Question {
@@ -53,15 +55,27 @@ impl Question {
             title: title.into(),
             text: text.into(),
             yes: yes.into(),
+            no: "Cancel".into(),
         }
+    }
+
+    #[must_use]
+    pub fn no(mut self, no: impl Into<SharedString>) -> Self {
+        self.no = no.into();
+        self
     }
 }
 
 /// Ends with whether the answer is yes. Nothing else can be done in the window before.
 pub fn ask(question: Question, window: &mut Window, cx: &mut App) -> Task<bool> {
-    let Question { title, text, yes } = question;
+    let Question {
+        title,
+        text,
+        yes,
+        no,
+    } = question;
     // Return is for the first one.
-    let buttons = [PromptButton::ok(yes), PromptButton::cancel("Cancel")];
+    let buttons = [PromptButton::ok(yes), PromptButton::cancel(no)];
     let answer = window.prompt(PromptLevel::Warning, &title, Some(&text), &buttons, cx);
     let overlay = Overlay::new(cx);
     cx.spawn(async move |cx| {

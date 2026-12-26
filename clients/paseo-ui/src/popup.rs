@@ -80,6 +80,8 @@ impl Opening {
 pub enum Opens {
     /// Above it, and both begin at the left.
     Above,
+    /// Above its middle.
+    AboveCentered,
     /// Above it, and both end at the right.
     AboveAtEnd,
     /// Below it, and both begin at the left.
@@ -105,6 +107,7 @@ impl Opens {
     pub(crate) const fn spot_everywhere(self) -> Spot {
         let (side, align) = match self {
             Self::Above => (Side::Top, Align::Start),
+            Self::AboveCentered => (Side::Top, Align::Center),
             Self::Below => (Side::Bottom, Align::Start),
             Self::BelowAtEnd => (Side::Bottom, Align::End),
             Self::AboveAtEnd => (Side::Top, Align::End),

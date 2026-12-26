@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::slice;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,6 +37,7 @@ use paseo_workspaces::{Subject, WorkspaceKey};
 use crate::attach::FAILED_TO_PASTE;
 use crate::daemon::{Answer, Delivery, Switched, Waited, Withdrawn};
 use crate::offers::{Known, Whose};
+use crate::parts::keys;
 use crate::references::Followed;
 use crate::screens::Screens;
 
@@ -302,6 +304,7 @@ impl Screens {
             switch,
             sent: Rc::from(sent(rows)),
             offers: self.offers(id),
+            parts: self.parts(),
             repository: self.repository(agent.map_or("", |agent| &agent.said.cwd)),
         }
     }
@@ -388,7 +391,7 @@ impl Screens {
         }
         let own = match self.shown_tab()? {
             Subject::Agent(id) => self.boxes.all.get(id),
-            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+            _ => None,
         };
         own.cloned()
     }
@@ -456,6 +459,7 @@ impl Screens {
                 }
                 self.follow_repository(cx);
             }
+            BoxEvent::Dropped(part) => self.forget_parts(slice::from_ref(part), cx),
             BoxEvent::Attach(wanted) => {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
                     Self::choose_attachments(own, *wanted, window, cx);
@@ -470,6 +474,7 @@ impl Screens {
                 if *when != When::Later {
                     self.go_to_end(agent, cx);
                 }
+                let parts = keys(items);
                 let (pictures, attachments) = split(items.clone());
                 let draft = Draft {
                     text: text.clone(),
@@ -477,7 +482,7 @@ impl Screens {
                     attachments,
                     switch: None,
                 };
-                self.send(agent, draft, *when, window, cx);
+                self.send(agent, draft, parts, *when, window, cx);
             }
             BoxEvent::Stop => {
                 let answer = self.daemon.stop(agent);
@@ -635,6 +640,7 @@ impl Screens {
         &mut self,
         agent: &str,
         mut draft: Draft,
+        parts: Vec<String>,
         when: When,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -657,6 +663,9 @@ impl Screens {
             let Delivery { result, switched } = answer.await;
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, window, cx| {
+                if result.is_ok() {
+                    screens.forget_parts(&parts, cx);
+                }
                 if let Some(own) = screens.boxes.all.get(&agent).cloned() {
                     let result = result.map_err(|why| describe(&why));
                     own.update(cx, |own, cx| own.sent(result, window, cx));

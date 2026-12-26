@@ -4056,10 +4056,12 @@ dependencies = [
  "gpui_platform_ios",
  "gpui_platform_web",
  "jiff",
+ "js-sys",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "objc2-ui-kit",
+ "paseo-changes",
  "paseo-client",
  "paseo-composer",
  "paseo-diagnostics",
@@ -4068,6 +4070,7 @@ dependencies = [
  "paseo-hosts-view",
  "paseo-network",
  "paseo-protocol",
+ "paseo-pull-request",
  "paseo-relay",
  "paseo-screens",
  "paseo-settings",
@@ -4081,6 +4084,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+ "wasm-bindgen",
  "web-sys",
  "web-time",
 ]
@@ -4133,10 +4137,12 @@ dependencies = [
  "gpui_platform",
  "jiff",
  "paseo-changes",
+ "paseo-client",
  "paseo-content",
  "paseo-git-actions",
  "paseo-highlight",
  "paseo-protocol",
+ "paseo-review",
  "paseo-ui",
  "serde_json",
 ]
@@ -4180,6 +4186,10 @@ dependencies = [
  "thiserror 2.0.24",
  "url",
 ]
+
+[[package]]
+name = "paseo-collation"
+version = "0.22.4-alpha.1"
 
 [[package]]
 name = "paseo-command-center"
@@ -4293,7 +4303,9 @@ dependencies = [
 name = "paseo-content"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "icu_normalizer",
  "icu_segmenter",
+ "paseo-highlight",
  "serde_json",
  "url",
 ]
@@ -4335,9 +4347,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-files"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-collation",
+]
+
+[[package]]
+name = "paseo-files-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-files",
+ "paseo-highlight",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-git-actions"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "paseo-client",
  "paseo-protocol",
  "serde",
  "serde_json",
@@ -4409,6 +4442,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "js-sys",
+ "paseo-changes",
  "paseo-client",
  "paseo-protocol",
  "paseo-relay",
@@ -4507,6 +4541,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-review"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "jiff",
+ "paseo-content",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-screen"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4521,13 +4566,21 @@ dependencies = [
  "jiff",
  "paseo-attachments",
  "paseo-attachments-view",
+ "paseo-changes",
+ "paseo-changes-view",
  "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
  "paseo-completion",
  "paseo-composer",
  "paseo-composer-view",
+ "paseo-content",
+ "paseo-files",
+ "paseo-files-view",
+ "paseo-git-actions",
  "paseo-protocol",
+ "paseo-pull-request",
+ "paseo-pull-request-view",
  "paseo-terminal",
  "paseo-terminal-view",
  "paseo-ui",
@@ -4665,10 +4718,21 @@ dependencies = [
  "paseo-shortcuts",
  "paseo-text-match",
  "paseo-ui",
+ "paseo-vim",
  "serde",
  "serde_json",
  "unicode-segmentation",
  "web-time",
+]
+
+[[package]]
+name = "paseo-vim"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-content",
+ "regress",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5442,6 +5506,15 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "regress"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "renderdoc-sys"

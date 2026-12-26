@@ -1,24 +1,29 @@
 //! What a client makes of a network that misbehaves, over real sockets on this machine.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use paseo_client::address::Address;
 use paseo_client::connection::State;
 use paseo_client::creation::{NewAgent, NewWorkspace};
+use paseo_client::files::ReadFile;
+use paseo_client::files::download::NotDownloaded;
 use paseo_client::hello::{ClientId, Introduction};
 use paseo_client::prompts::Draft;
 use paseo_client::{Failure, Settings};
 use paseo_network::{Client, FollowedSubagents, News};
 use paseo_protocol::{CreationSnapshotWorkspace, WSClientType};
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{WebSocketStream, accept_async};
 
 const PATIENCE: Duration = Duration::from_secs(20);
+
+static NEXT_SOCKET: AtomicU32 = AtomicU32::new(0);
 
 fn client(port: u16) -> Client {
     let introduction = Introduction::new(ClientId::new("test").unwrap(), WSClientType::Cli);
@@ -626,4 +631,148 @@ async fn the_daemon_can_refuse_to_detach_an_agent() {
         let (detached, ()) = tokio::join!(client.detach_agent("child"), answer);
         assert_eq!(detached.is_ok(), accepted, "{detached:?}");
     }
+}
+
+/// Says that a file is there, and hands it out as `answer` says.
+async fn hands_out(answer: &'static [u8]) -> Result<Vec<u8>, String> {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    let (connected, mut socket) = tokio::join!(client.connect(), welcome(&listener));
+    connected.unwrap();
+    let daemon = tokio::spawn(async move {
+        let question = socket.next().await.unwrap().unwrap();
+        let question: Value = serde_json::from_str(question.to_text().unwrap()).unwrap();
+        let granted = json!({
+            "type": "session",
+            "message": {
+                "type": "file_download_token_response",
+                "payload": {
+                    "cwd": "/repo", "path": "a", "token": "t&1", "fileName": "a", "mimeType": null,
+                    "size": 5, "error": null, "requestId": question["message"]["requestId"],
+                },
+            },
+        });
+        socket
+            .send(Message::text(granted.to_string()))
+            .await
+            .unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut asked = vec![0; 1000];
+        let length = stream.read(&mut asked).await.unwrap();
+        let asked = String::from_utf8_lossy(&asked[..length]).into_owned();
+        stream.write_all(answer).await.unwrap();
+        asked
+    });
+    let file = ReadFile::new("/repo", "a");
+    let announced = client.announce(&file).await.unwrap();
+    let got = async {
+        let mut download = announced.fetch().await?;
+        let mut all = vec![];
+        while let Some(piece) = download.next().await? {
+            all.extend(piece);
+        }
+        Ok::<_, NotDownloaded>(all)
+    };
+    let got = tokio::time::timeout(PATIENCE, got).await.unwrap();
+    let asked = daemon.await.unwrap();
+    assert!(
+        asked.starts_with("GET /api/files/download?token=t%261 HTTP/1.1\r\n"),
+        "{asked}"
+    );
+    got.map_err(|why| why.to_string())
+}
+
+#[tokio::test]
+async fn only_the_file_itself_is_downloaded() {
+    let whole = hands_out(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello").await;
+    assert_eq!(whole.as_deref(), Ok(&b"hello"[..]));
+    let part = hands_out(b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhel").await;
+    assert_eq!(part.unwrap_err(), "Failed to download file.");
+    let page = b"HTTP/1.1 302 Found\r\nlocation: /login\r\ncontent-length: 0\r\n\r\n";
+    let elsewhere = hands_out(page).await;
+    assert_eq!(
+        elsewhere.unwrap_err(),
+        "Failed to download file (HTTP 302)."
+    );
+}
+
+/// Hands a file out over a local socket, where there is no HTTP.
+async fn hands_over(size: u64, content: Option<&str>) -> Result<Vec<u8>, String> {
+    let id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("paseo-file-{}-{id}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).unwrap();
+    let client = client_at(Address::at_socket(&path));
+    let daemon = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        welcomed(accept_async(stream).await.unwrap(), json!({})).await
+    };
+    let (connected, mut socket) = tokio::join!(client.connect(), daemon);
+    connected.unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let encoding = content.map_or("none", |_| "utf-8");
+    let content = content.map(String::from);
+    let daemon = tokio::spawn(async move {
+        while let Some(Ok(question)) = socket.next().await {
+            let Message::Text(question) = question else {
+                continue;
+            };
+            let question: Value = serde_json::from_str(&question).unwrap();
+            let question = &question["message"];
+            let id = &question["requestId"];
+            let (kind, payload) = match question["type"].as_str() {
+                Some("file_download_token_request") => (
+                    "file_download_token_response",
+                    json!({
+                        "cwd": "/repo", "path": "a", "token": "t", "fileName": "a b",
+                        "mimeType": null, "size": size, "error": null, "requestId": id,
+                    }),
+                ),
+                Some("file_explorer_request") => {
+                    let mut file = json!({
+                        "path": "a", "kind": "text", "encoding": encoding,
+                        "mimeType": "text/plain", "size": size,
+                        "modifiedAt": "2026-01-01T00:00:00.000Z",
+                    });
+                    if let Some(content) = &content {
+                        file["content"] = json!(content);
+                    }
+                    let payload = json!({
+                        "cwd": "/repo", "path": "a", "mode": "file", "directory": null,
+                        "file": file, "error": null, "requestId": id,
+                    });
+                    ("file_explorer_response", payload)
+                }
+                _ => continue,
+            };
+            let answer = json!({
+                "type": "session", "message": { "type": kind, "payload": payload },
+            });
+            let answer = Message::text(answer.to_string());
+            socket.send(answer).await.unwrap();
+        }
+    });
+    let got = async {
+        let announced = client.announce(&ReadFile::new("/repo", "a")).await?;
+        let mut download = announced.fetch().await?;
+        assert_eq!(download.size(), None);
+        let all = download.next().await?.unwrap();
+        assert_eq!(download.next().await?, None);
+        Ok::<_, NotDownloaded>(all)
+    };
+    let got = tokio::time::timeout(PATIENCE, got).await.unwrap();
+    daemon.abort();
+    got.map_err(|why| why.to_string())
+}
+
+#[tokio::test]
+async fn without_http_the_connection_brings_the_file() {
+    let whole = hands_over(5, Some("hello")).await;
+    assert_eq!(whole.as_deref(), Ok(&b"hello"[..]));
+    // Older daemons can't send a file that is no text.
+    let nothing = hands_over(5, None).await.unwrap_err();
+    let incomplete = "File transfer incomplete: expected 5 bytes, received 0.";
+    assert_eq!(nothing, incomplete);
+    let large = hands_over(64 * 1024 * 1024 + 1, None).await.unwrap_err();
+    assert_eq!(large, "a b is too large (max 64 MB)");
 }

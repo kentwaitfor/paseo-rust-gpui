@@ -39,8 +39,8 @@ pub enum ExplorerMoved {
     /// It was opened or closed in a wide window.
     Open(bool),
     Width(f32),
-    /// It came over the main area, which nothing keeps.
-    Over,
+    /// It came over the main area or went away from there, which nothing keeps.
+    Over(bool),
 }
 
 const fn label(open: bool) -> &'static str {
@@ -116,7 +116,8 @@ impl Shell {
         }
     }
 
-    pub(super) fn is_explorer_open(&self, window: &gpui::Window) -> bool {
+    /// Whether it is to see, beside the main area or over it.
+    pub fn is_explorer_open(&self, window: &gpui::Window) -> bool {
         if super::viewport(window).is_compact() {
             self.intent.overlay == Overlay::Explorer
         } else {

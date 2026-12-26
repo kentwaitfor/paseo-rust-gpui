@@ -148,6 +148,10 @@ impl Panel {
         self
     }
 
+    pub(crate) const fn set_stops(&mut self, stops: Stops) {
+        self.stops = stops;
+    }
+
     /// `scroll` is of the part of the content that scrolls. It does so only while the sheet is as
     /// high as it can be.
     pub(crate) fn open(&mut self, scroll: ScrollHandle, cx: &mut Context<Self>) {

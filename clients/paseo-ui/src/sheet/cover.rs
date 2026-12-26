@@ -1,4 +1,4 @@
-//! A sheet with something that scrolls by itself, such as a tree. It is only for narrow windows.
+//! A sheet with a view that fills it, such as a tree that scrolls by itself. It is only for narrow windows.
 
 use std::rc::Rc;
 
@@ -8,8 +8,8 @@ use gpui::{
     SharedString, Subscription, Window, div, px,
 };
 
-use super::header::{Heading, heading};
-use super::{Leave, Panel, Stops, panel};
+use super::header::{Heading, heading, small_lines};
+use super::{Gone, Leave, Panel, Stops, panel};
 use crate::control::Press;
 use crate::icon::Icon;
 use crate::names::{self, Name};
@@ -24,11 +24,16 @@ const RAISED_STOPS: Stops = Stops::Two(0.6, 0.95);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Closed;
 
+/// Somebody closed it, and it is out of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoverGone;
+
 /// Draw it anywhere in what opens it. It is over everything else.
 pub struct Cover {
     name: Name,
-    icon: Icon,
+    icon: Option<Icon>,
     title: SharedString,
+    subtitle: Option<SharedString>,
     content: AnyView,
     /// How far the content is scrolled. At its start, a finger drags the sheet instead.
     scroll: ScrollHandle,
@@ -36,15 +41,16 @@ pub struct Cover {
     raised: Option<Name>,
     opening: Opening,
     panel: Entity<Panel>,
-    _panel: Subscription,
+    _panel: [Subscription; 2],
 }
 
 impl EventEmitter<Closed> for Cover {}
+impl EventEmitter<CoverGone> for Cover {}
 
 impl Cover {
     pub fn new(
         name: Name,
-        (icon, title): (Icon, impl Into<SharedString>),
+        (icon, title): (impl Into<Option<Icon>>, impl Into<SharedString>),
         content: impl Into<AnyView>,
         scroll: ScrollHandle,
         cx: &mut Context<Self>,
@@ -52,7 +58,7 @@ impl Cover {
         Self::with(
             STOPS,
             (name, None),
-            (icon, title.into()),
+            (icon.into(), title.into()),
             content.into(),
             scroll,
             cx,
@@ -69,7 +75,7 @@ impl Cover {
         scroll: ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
-        let title = (icon, title.into());
+        let title = (Some(icon), title.into());
         Self::with(
             RAISED_STOPS,
             (name, Some(close)),
@@ -83,7 +89,7 @@ impl Cover {
     fn with(
         stops: Stops,
         (name, raised): (Name, Option<Name>),
-        (icon, title): (Icon, SharedString),
+        (icon, title): (Option<Icon>, SharedString),
         content: AnyView,
         scroll: ScrollHandle,
         cx: &mut Context<Self>,
@@ -93,11 +99,15 @@ impl Cover {
             name,
             icon,
             title,
+            subtitle: None,
             content,
             scroll,
             raised,
             opening: Opening::new(cx),
-            _panel: cx.observe(&panel, |_, _, cx| cx.notify()),
+            _panel: [
+                cx.observe(&panel, |_, _, cx| cx.notify()),
+                cx.subscribe(&panel, |_, _, _: &Gone, cx| cx.emit(CoverGone)),
+            ],
             panel,
         }
     }
@@ -113,11 +123,32 @@ impl Cover {
         title: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) {
-        let title = title.into();
+        let (icon, title) = (Some(icon), title.into());
         if self.icon != icon || self.title != title {
             (self.icon, self.title) = (icon, title);
             cx.notify();
         }
+    }
+
+    /// How much of the window it covers at first, and at most.
+    #[must_use]
+    pub fn covers(self, low: f32, high: f32, cx: &mut Context<Self>) -> Self {
+        self.panel
+            .update(cx, |panel, _| panel.set_stops(Stops::Two(low, high)));
+        self
+    }
+
+    /// What stands below the title. It can take several lines.
+    pub fn set_subtitle(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.subtitle = Some(text.into());
+        cx.notify();
+    }
+
+    /// Takes it away at once. Nobody is told.
+    pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening.close(window, cx);
+        self.panel.update(cx, Panel::hide);
+        cx.notify();
     }
 
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,6 +186,7 @@ impl Render for Cover {
             true
         });
         let (icon, title) = (self.icon, self.title.clone());
+        let subtitle = self.subtitle.clone();
         let (content, focus) = (self.content.clone(), self.opening.focus().clone());
         let from_button = leave.clone();
         let raised = self.raised.clone();
@@ -163,10 +195,9 @@ impl Render for Cover {
             let insets = window.insets();
             let below: Pixels = (insets.safe_area.bottom - insets.ime.bottom).max(px(0.));
             let colors = &cx.theme().colors;
-            let icon = if is_raised {
-                (icon, colors.foreground)
-            } else {
-                (icon, colors.foreground_muted)
+            let color = match is_raised {
+                true => colors.foreground,
+                false => colors.foreground_muted,
             };
             let (from_button, from_key) = (from_button.clone(), from_button.clone());
             let press: Press = Box::new(move |_, window, cx| {
@@ -175,8 +206,11 @@ impl Render for Cover {
             let close = (raised.clone().unwrap_or(names::SHEET_CLOSE), press);
             let sizing = sizing(window, cx);
             let words = Heading {
-                icon: Some(icon),
+                icon: icon.map(|icon| (icon, color)),
                 title: title.clone(),
+                subtitle: subtitle
+                    .clone()
+                    .map(|text| small_lines(text, window, cx).into_any_element()),
                 ..Heading::default()
             };
             let header = heading(words, None, close, sizing, window, cx);

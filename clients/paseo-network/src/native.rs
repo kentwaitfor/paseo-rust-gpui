@@ -20,8 +20,8 @@ use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
-use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, SEC_WEBSOCKET_PROTOCOL};
+use tokio_tungstenite::tungstenite::http::{HeaderValue, Uri};
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
@@ -180,12 +180,7 @@ async fn connect(request: Request, local: Option<PathBuf>) -> Result<WebSocket, 
         };
         return greeted.await.map_err(|why| Failure::Local(Box::new(why)));
     }
-    let host = request.uri().host().unwrap_or_default();
-    let host = host.trim_matches(['[', ']']).to_owned();
-    let is_secure = request.uri().scheme_str() == Some("wss");
-    let port = request.uri().port_u16();
-    let port = port.unwrap_or(if is_secure { 443 } else { 80 });
-    let stream = reach(host, port, is_secure).await?;
+    let stream = connect_to(request.uri()).await?;
     greet(request, stream).await
 }
 
@@ -195,6 +190,16 @@ async fn greet(request: Request, stream: Box<dyn Stream>) -> Result<WebSocket, F
         .max_frame_size(Some(LARGEST));
     let (socket, _) = client_async_with_config(request, stream, Some(limits)).await?;
     Ok(socket)
+}
+
+/// Connects to where the address says.
+pub(crate) async fn connect_to(address: &Uri) -> Result<Box<dyn Stream>, Failure> {
+    let host = address.host().unwrap_or_default();
+    let host = host.trim_matches(['[', ']']).to_owned();
+    let is_secure = matches!(address.scheme_str(), Some("wss" | "https"));
+    let port = address.port_u16();
+    let port = port.unwrap_or(if is_secure { 443 } else { 80 });
+    reach(host, port, is_secure).await
 }
 
 /// Connects to another computer. `host` has no brackets around it.

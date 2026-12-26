@@ -1,4 +1,4 @@
-// Records where Chromium breaks lines, for `paseo-ui/tests/original-breaks.jsonl`. Each line is a text and the places,
+// Records where Chromium breaks lines, for `paseo-content/tests/original-breaks.jsonl`. Each line is a text and the places,
 // in bytes of UTF-8, before which a new line starts if there is no room at all. Needs `npm ci` in parity.
 //
 //   node line-breaks.mjs [seed] [count]
@@ -61,5 +61,5 @@ await browser.close();
 const lines = texts.map((text, at) =>
   JSON.stringify([text, found[at].map((place) => Buffer.byteLength(text.slice(0, place)))]),
 );
-const file = new URL("../paseo-ui/tests/original-breaks.jsonl", import.meta.url);
+const file = new URL("../paseo-content/tests/original-breaks.jsonl", import.meta.url);
 writeFileSync(file, `${lines.join("\n")}\n`);

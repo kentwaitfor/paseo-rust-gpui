@@ -110,7 +110,8 @@ fn draw(
     let backdrop = Backdrop::of_panel(group.clone());
     let muted = theme.colors.foreground_muted;
     let sign = Icon::of_provider(&row.provider);
-    let icon = mark::tab((sign, icon::SM), Some(row.state), muted, &backdrop, theme);
+    let icon = mark::tab_icon((sign, icon::SM), muted, &backdrop, theme);
+    let icon = mark::tab(icon, Some(row.state), &backdrop, theme);
     let place = shown
         .elsewhere
         .as_ref()

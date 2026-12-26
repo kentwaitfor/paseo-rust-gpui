@@ -80,6 +80,8 @@ impl Search {
                 self.view.focus_handle(cx).focus(window, cx);
                 cx.notify();
             }
+            // Nothing in a terminal can be replaced.
+            FindEvent::ReplacementChanged | FindEvent::Replace | FindEvent::ReplaceAll => {}
         }
     }
 

@@ -1,6 +1,6 @@
 //! The commits that a branch has and its base does not have.
 
-use paseo_protocol::CheckoutCommitsListResponsePayload as Answered;
+use paseo_client::checkouts::{self, Fetched};
 
 use crate::checkout::short;
 
@@ -40,74 +40,81 @@ impl Commits {
     }
 }
 
-impl From<&Answered> for Commits {
-    fn from(payload: &Answered) -> Self {
-        if payload.error.is_some() {
-            return Self::Failed;
-        }
-        // Without this nobody knows whose commits these are.
-        if payload.commits.iter().any(|told| told.is_on_base.is_none()) {
-            return Self::Failed;
-        }
-        let own = payload
-            .commits
-            .iter()
-            .filter(|told| told.is_on_base != Some(true));
-        let base = payload.base_ref.as_deref().map(short);
+impl From<&checkouts::Commits> for Commits {
+    fn from(told: &checkouts::Commits) -> Self {
+        let base = told.base.as_deref().map(short);
+        let own = told.commits.iter().filter(|commit| !commit.is_on_base);
         Self::Known {
             base: base
                 .filter(|name| !matches!(*name, "" | "HEAD"))
                 .map(String::from),
             commits: own
-                .map(|told| Commit {
-                    sha: told.sha.clone(),
-                    short_sha: told.short_sha.clone(),
-                    subject: told.subject.clone(),
-                    written: told.author_date.clone(),
-                    is_on_remote: told.is_on_remote,
+                .map(|commit| Commit {
+                    sha: commit.about.sha.clone(),
+                    short_sha: commit.about.short_sha.clone(),
+                    subject: commit.about.subject.clone(),
+                    written: commit.about.author_date.clone(),
+                    is_on_remote: commit.about.is_on_remote,
                 })
                 .collect(),
         }
     }
 }
 
+/// Never [`Commits::Unsupported`], because only the daemon's features tell that.
+impl From<&Fetched<checkouts::Commits>> for Commits {
+    fn from(fetched: &Fetched<checkouts::Commits>) -> Self {
+        match (&fetched.value, &fetched.failure) {
+            (Some(told), _) => (&**told).into(),
+            (None, Some(_)) => Self::Failed,
+            (None, None) => Self::Loading,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use paseo_client::Failure;
     use serde_json::json;
 
     use super::*;
 
-    fn read(base: &str, error: bool, on_base: [Option<bool>; 2]) -> Commits {
-        let commits = on_base.map(|is_on_base| {
-            let mut commit = json!({
-                "sha": "abcdef", "shortSha": "abc", "subject": "Start", "authorName": "A",
+    fn known(base: &str) -> checkouts::Commits {
+        let commits = [("abcdef", false), ("012345", true)].map(|(sha, is_on_base)| {
+            let about = json!({
+                "sha": sha, "shortSha": &sha[..3], "subject": "Start", "authorName": "A",
                 "authorDate": "2026-01-01T00:00:00Z", "isOnRemote": true, "files": [],
+                "isOnBase": is_on_base,
             });
-            if let Some(is_on_base) = is_on_base {
-                commit["isOnBase"] = json!(is_on_base);
-            }
-            commit
+            let about = serde_json::from_value(about).expect("a commit");
+            checkouts::Commit { about, is_on_base }
         });
-        let payload = json!({
-            "cwd": "/a", "baseRef": base, "commits": commits, "requestId": "1",
-            "error": error.then(|| json!({"code": "UNKNOWN", "message": "no"})),
-        });
-        Commits::from(&serde_json::from_value::<Answered>(payload).expect("an answer"))
+        checkouts::Commits {
+            base: Some(base.into()),
+            commits: commits.into(),
+        }
     }
 
     #[test]
     fn it_has_only_the_commits_of_the_branch() {
-        let commits = read("refs/remotes/origin/main", false, [Some(false), Some(true)]);
-        assert_eq!(commits.count(), Some(1));
-        let Commits::Known { base, .. } = commits else {
+        let commits = Commits::from(&known("refs/remotes/origin/main"));
+        let Commits::Known { base, commits } = commits else {
             panic!("they are known");
         };
         assert_eq!(base.as_deref(), Some("main"));
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].sha, "abcdef");
     }
 
     #[test]
-    fn without_all_facts_it_has_none() {
-        assert_eq!(read("main", true, [Some(false); 2]), Commits::Failed);
-        assert_eq!(read("main", false, [Some(false), None]), Commits::Failed);
+    fn what_was_known_stays_after_a_failure() {
+        let mut fetched = Fetched::default();
+        assert_eq!(Commits::from(&fetched), Commits::Loading);
+        fetched.failure = Some(Failure::Closed);
+        assert_eq!(Commits::from(&fetched), Commits::Failed);
+        fetched.value = Some(Arc::new(known("main")));
+        assert_eq!(Commits::from(&fetched).count(), Some(1));
     }
 }

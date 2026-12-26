@@ -1,0 +1,179 @@
+//! The explorer of the open workspace, and its buttons in the header.
+
+use gpui::prelude::*;
+use gpui::{AnyView, App, Context, Entity, Window};
+use paseo_ui::layout::Viewport;
+use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
+use paseo_workspaces::{Subject, Tabs, WantedFile, WorkspaceKey};
+
+use crate::download::download;
+use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
+use crate::screens::Screens;
+
+/// What the header has at its end. The button comes with the folder of the workspace.
+struct Buttons(Entity<ExplorerPane>);
+
+impl Render for Buttons {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::div().children(self.0.read(cx).button(cx).cloned())
+    }
+}
+
+impl Screens {
+    pub(crate) fn explorer(&self) -> Option<&Entity<ExplorerPane>> {
+        self.explorers.get(self.selected.as_ref()?)
+    }
+
+    pub(crate) fn beside(&self, cx: &App) -> Option<Explorer> {
+        let pane = self.explorer()?;
+        let own = pane.read(cx);
+        Some(Explorer {
+            tabs: own.row().clone().into(),
+            body: pane.clone().into(),
+            is_open: own.left.is_open,
+            width: own.left.width,
+        })
+    }
+
+    pub(crate) fn actions(&self, cx: &mut App) -> Option<AnyView> {
+        let pane = self.explorer()?.clone();
+        Some(cx.new(|_| Buttons(pane)).into())
+    }
+
+    /// Only the open workspace has something to follow.
+    pub(crate) fn follow_explorers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let size = window.viewport_size();
+        let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
+        let around = Around {
+            clock: &self.clock,
+            folder: self.folder(),
+            can: self.told.can,
+            is_connected: self.told.is_connected,
+            archiving: self.archiving(),
+            tabs: self.shown_tabs().map(Tabs::alive).unwrap_or_default(),
+            changed: self.shown_tabs().and_then(Tabs::changed_file),
+        };
+        for (key, pane) in &self.explorers {
+            if self.selected.as_ref() != Some(key) || !self.is_here() {
+                pane.update(cx, |pane, cx| pane.rest(cx));
+                continue;
+            }
+            pane.update(cx, |pane, cx| {
+                let is_shown = match is_compact {
+                    true => self.explorer_covers,
+                    false => pane.left.is_open,
+                };
+                let can_be_seen = can_be_seen(window);
+                let seen = Seen {
+                    explorer: is_shown && can_be_seen,
+                    tab: can_be_seen,
+                    is_wide: !is_compact,
+                };
+                pane.follow(&around, seen, window, cx);
+            });
+        }
+    }
+
+    fn shown_tabs(&self) -> Option<&Tabs> {
+        self.tabs.get(self.selected.as_ref()?)
+    }
+
+    /// Something in the explorer or among the changes leads to another tab.
+    pub(crate) fn open_wanted(
+        &mut self,
+        key: &WorkspaceKey,
+        from: From,
+        wanted: &Wanted,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.as_ref() != Some(key) {
+            return;
+        }
+        match (wanted, from) {
+            (Wanted::File(file), From::Explorer) => self.look_at_file(key, file, cx),
+            (Wanted::File(file), From::Tab) => self.open_file(key.clone(), file.clone(), cx),
+            (Wanted::Changes(file), _) => {
+                let at = (self.clock)(cx).timestamp().as_millisecond();
+                let file = file.clone().map(|path| WantedFile { path, at });
+                if let Some(tabs) = self.open_tabs() {
+                    tabs.go_to_changes(file);
+                }
+                self.show_soon(cx);
+            }
+            (Wanted::Attach(parts), _) => self.attach_parts(key, parts, cx),
+            (Wanted::Request, _) => self.show_request_soon(cx),
+            (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
+            // As in Paseo, on a phone the explorer still covers it.
+            (Wanted::Commit(sha), _) => {
+                if let Some(tabs) = self.open_tabs() {
+                    tabs.go_to(Subject::Commit(sha.clone()));
+                }
+                self.show_soon(cx);
+            }
+        }
+    }
+
+    /// Opens the explorer at the pull request. The window is busy with what led here.
+    fn show_request_soon(&self, cx: &mut Context<Self>) {
+        let (window, screens) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            let show = |screens: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                let open = |shell: &mut Shell, cx: &mut Context<Shell>| {
+                    shell.open_explorer(window, cx);
+                };
+                // Without the shell there is nothing left to show it in.
+                let _ = screens.shell.update(cx, open);
+                if let Some(pane) = screens.explorer().cloned() {
+                    pane.update(cx, |pane, cx| pane.show_request(cx));
+                }
+                screens.show(window, cx);
+            };
+            let _ = window.update(cx, |_, window, cx| {
+                screens.update(cx, |screens, cx| show(screens, window, cx))
+            });
+        });
+    }
+
+    /// Opens the explorer at a file or folder of the workspace.
+    pub(crate) fn show_in_files(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Without the shell there is nothing left to show it in.
+        let _ = self
+            .shell
+            .update(cx, |shell, cx| shell.open_explorer(window, cx));
+        if let Some(pane) = self.explorer().cloned() {
+            pane.update(cx, |pane, cx| pane.reveal(path, window, cx));
+        }
+        self.show(window, cx);
+    }
+
+    pub(crate) fn hear_explorer(
+        &mut self,
+        _: &Entity<Shell>,
+        moved: &ExplorerMoved,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.explorer().cloned();
+        let change = |change: &dyn Fn(&mut paseo_workspaces::Explorer), cx: &mut App| {
+            if let Some(pane) = &pane {
+                pane.update(cx, |pane, _| change(&mut pane.left));
+            }
+        };
+        match *moved {
+            ExplorerMoved::Open(is_open) => change(&|left| left.is_open = is_open, cx),
+            ExplorerMoved::Width(width) => change(&|left| left.width = width, cx),
+            ExplorerMoved::Over(covers) => self.explorer_covers = covers,
+        }
+        self.show(window, cx);
+    }
+}
+
+/// A desktop shows a window also while the user works in another one. A phone shows only one app.
+fn can_be_seen(window: &Window) -> bool {
+    !cfg!(target_os = "ios") || window.is_window_active()
+}

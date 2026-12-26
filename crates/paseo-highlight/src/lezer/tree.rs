@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::grammar::{Grammar, Node};
@@ -28,6 +28,8 @@ pub struct Tree {
     pub(super) parts: Vec<Part>,
     /// Code in other languages that lies over parts, by the part.
     pub(super) overlays: HashMap<usize, Overlay>,
+    /// The parts in whose place code in another language is.
+    pub(super) mounted: HashSet<usize>,
 }
 
 /// Code in another language, in some places of a part.
@@ -98,6 +100,7 @@ impl Tree {
         let mut tree = Self {
             parts: builder.parts,
             overlays: HashMap::new(),
+            mounted: HashSet::new(),
         };
         tree.mistake_parents();
         tree
@@ -156,6 +159,7 @@ impl Tree {
             inner.parts[0].around = Some(host);
             self.overlays.insert(host, Overlay { ranges, top: first });
         } else {
+            self.mounted.insert(host);
             let Part { around, next, .. } = self.parts[host];
             self.parts[host] = Part {
                 around,

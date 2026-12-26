@@ -295,7 +295,16 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
         Subject::Terminal(id) => (id, "Terminal ID"),
         // Their menus do not offer that.
         Subject::Subagent(_) | Subject::Draft(_) => return,
+        // What it has in place of one is its path.
+        Subject::File(path) => (path, "Path"),
+        Subject::Commit(sha) => (sha, "Commit"),
+        // It has nothing like it.
+        Subject::Changes => return,
     };
-    cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
+    copy(id, what, cx);
+}
+
+pub(crate) fn copy(text: &str, what: &str, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
     toast::show(Toast::copied(Some(what)), cx);
 }

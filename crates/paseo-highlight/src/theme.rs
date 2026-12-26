@@ -29,11 +29,11 @@ pub enum Appearance {
 /// A set of colors for code, which people choose apart from the app's own theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Theme {
-    #[default]
     Github,
     Catppuccin,
     Dracula,
     TokyoNight,
+    #[default]
     One,
     Nord,
     Gruvbox,

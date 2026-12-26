@@ -5,6 +5,7 @@ mod file;
 mod find;
 mod look_up;
 mod picture;
+mod place;
 mod tooltip;
 
 pub use address::{Address, Place, SCHEME, SettingsPage};
@@ -14,4 +15,5 @@ pub use file::{
 pub use find::{Finder, https_only};
 pub use look_up::{Known, in_workspace};
 pub use picture::{PicturePlace, picture_place};
+pub use place::{Mentioned, full_path, mentioned, relative_path};
 pub use tooltip::{Tooltip, Written};
