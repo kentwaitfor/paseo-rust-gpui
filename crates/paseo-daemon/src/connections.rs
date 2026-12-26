@@ -101,7 +101,7 @@ use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
 use crate::code_hosts::CodeHosts;
-use crate::config::Settings;
+use crate::config::{HostNames, Settings};
 use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -155,6 +155,8 @@ pub struct Daemon {
     pub agent_keys: Arc<AgentKeys>,
     /// Web pages that may use this daemon, besides its own. `*` stands for all.
     pub origins: Vec<String>,
+    /// What clients may call this machine.
+    pub host_names: HostNames,
     /// What clients can see and change.
     pub settings: Settings,
     /// Makes the providers that the settings ask for.
