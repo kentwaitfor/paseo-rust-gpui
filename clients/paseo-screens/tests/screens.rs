@@ -109,6 +109,8 @@ mod header_menu;
 mod host_subagents;
 #[path = "screens/hosts.rs"]
 mod hosts;
+#[path = "screens/icons.rs"]
+mod icons;
 #[path = "screens/importing.rs"]
 mod importing;
 #[path = "screens/issues.rs"]
@@ -208,6 +210,7 @@ struct Asked {
     setup: Cell<Option<bool>>,
     /// How often it was read.
     setups_read: Cell<usize>,
+    icons: icons::Given,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
@@ -245,6 +248,7 @@ impl Default for Asked {
         Self {
             page: Default::default(),
             background_work: Default::default(),
+            icons: Default::default(),
             archive: Default::default(),
             notes: Rc::default(),
             explorer: Default::default(),

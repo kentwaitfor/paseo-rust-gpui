@@ -260,6 +260,8 @@ impl Screens {
         self.providers.retain(|key, _| key.host() != host);
         self.labels.retain(|key, _| key.host() != host);
         self.failed_setups.forget_host(host);
+        self.icons
+            .update(cx, |icons, cx| icons.forget_host(host, cx));
         let editor = self.profile_editor.as_ref();
         if let Some(editor) = editor.filter(|editor| editor.host == *host) {
             editor.form.update(cx, |form, _| form.disconnected());
