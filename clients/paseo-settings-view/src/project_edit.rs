@@ -12,6 +12,7 @@ use paseo_ui::card::line;
 use paseo_ui::content::Picture;
 use paseo_ui::form::{State, field, hint, labeled};
 use paseo_ui::layout::Sizing;
+use paseo_ui::names::Name;
 use paseo_ui::project_tile::{ProjectTile, project_tile};
 use paseo_ui::sheet::{Done, Filling};
 use paseo_ui::text_button::{Look, TextButton};
@@ -64,7 +65,10 @@ impl IconField {
         let address = cx.new(|cx| {
             let name = names::PROJECT_ICON_ADDRESS;
             let label = "Image or website URL";
-            TextField::new(name, label, Kind::Line, window, cx).clear_placeholder()
+            let field = TextField::new(name, label, Kind::Line, window, cx);
+            let mut field = field.clear_placeholder();
+            field.set_placeholder(label, cx);
+            field
         });
         let heard = cx.subscribe_in(&address, window, |this, field, event, window, cx| {
             if *event == TextFieldEvent::Changed
@@ -282,11 +286,7 @@ impl ProjectEdit {
         labeled("Icon", own, problem, window, cx).children(picked)
     }
 
-    fn problem_of(
-        &self,
-        part: Part,
-        name: &paseo_ui::names::Name,
-    ) -> Option<(paseo_ui::names::Name, SharedString)> {
+    fn problem_of(&self, part: Part, name: &Name) -> Option<(Name, SharedString)> {
         let (of, why) = self.problem.as_ref()?;
         (*of == part).then(|| (names::field_problem(name), why.clone()))
     }
