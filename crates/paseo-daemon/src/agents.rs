@@ -322,7 +322,13 @@ fn together(messages: &[Message]) -> (Prompt, Vec<Item>) {
         .filter(|message| !message.is_named_by_provider);
     let ids = named.map(|message| message.id.clone()).collect();
     let prompt = Prompt::joined(&prompts);
-    (Prompt { ids, ..prompt }, rows)
+    let needs_name = messages.iter().any(|message| message.is_named_by_provider);
+    let prompt = Prompt {
+        ids,
+        needs_name,
+        ..prompt
+    };
+    (prompt, rows)
 }
 
 /// The name of a message without one, as Paseo makes it.

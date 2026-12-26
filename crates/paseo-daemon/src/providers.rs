@@ -441,7 +441,7 @@ pub trait Provider: Send + Sync {
 }
 
 /// The names of the messages in a prompt for a provider that has none of its own: they keep those
-/// that the app gave them. One without a name gets a new one.
+/// that the app gave them. One that has none gets a new one.
 pub fn own_names(prompt: &Prompt) -> Vec<What> {
     let texts = prompt.blocks.iter().filter_map(|block| match block {
         Block::Typed(text) => Some(&**text),
@@ -457,7 +457,7 @@ pub fn own_names(prompt: &Prompt) -> Vec<What> {
         name: id.clone(),
         text: text.clone(),
     };
-    if prompt.ids.is_empty() {
+    if prompt.needs_name {
         return vec![What::Named {
             messages: vec![],
             name: Uuid::new_v4().to_string(),

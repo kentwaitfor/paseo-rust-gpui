@@ -354,18 +354,17 @@ pub fn sealed(prompt: Prompt, sender: Option<Sender>, id: &str) -> Prompt {
 
 /// A message with its mark. One of the user needs it when it goes to the provider together with
 /// others.
-pub fn enveloped(prompt: Prompt, sender: Option<Sender>, id: &str) -> Prompt {
+pub fn enveloped(mut prompt: Prompt, sender: Option<Sender>, id: &str) -> Prompt {
     let letter = Letter {
         id: id.into(),
         sender,
         text: prompt.text(),
     };
-    let Prompt { blocks, form, ids } = prompt;
-    let pictures = blocks.into_iter();
+    let pictures = std::mem::take(&mut prompt.blocks).into_iter();
     let pictures = pictures.filter(|block| matches!(block, Block::Picture(_)));
     let mut blocks = vec![Block::Typed(letter.marked())];
     blocks.extend(pictures);
-    Prompt { blocks, form, ids }
+    Prompt { blocks, ..prompt }
 }
 
 fn has_mark(text: &str) -> bool {
@@ -639,8 +638,8 @@ mod tests {
                 picture.clone(),
                 Block::Attached(attached),
             ],
-            form: None,
             ids: vec!["m".into()],
+            ..Prompt::default()
         };
         let sender = Some(Sender::Agent(from("b", None)));
         let text = letter("a", sender.clone(), "First\n\nnote").marked();

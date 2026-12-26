@@ -31,6 +31,8 @@ pub struct Prompt {
     pub form: Option<Value>,
     /// The ids of the user's messages in it.
     pub ids: Vec<String>,
+    /// Its message has no id, and is shown under the name that the provider gives it.
+    pub needs_name: bool,
 }
 
 impl From<&str> for Prompt {
