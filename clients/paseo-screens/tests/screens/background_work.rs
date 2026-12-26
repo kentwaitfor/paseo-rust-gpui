@@ -13,7 +13,8 @@ use super::*;
 pub(crate) type Wishes = RefCell<Vec<Wish>>;
 
 impl BackgroundWork for Asked {
-    fn act_on_background_work(&self, wish: Wish) {
+    fn act_on_background_work(&self, agent: &AgentId, wish: Wish) {
+        assert_eq!(agent.as_str(), "a");
         self.background_work.borrow_mut().push(wish);
     }
 }
@@ -62,8 +63,9 @@ impl App {
     }
 
     fn show_work(&mut self, work: Work) {
-        let agent = Some("a".to_owned());
-        let shown = Shown { agent, work };
+        let shown = Shown {
+            agents: BTreeMap::from([("a".to_owned(), work)]),
+        };
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| {

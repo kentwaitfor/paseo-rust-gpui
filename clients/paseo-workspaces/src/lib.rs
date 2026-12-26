@@ -15,9 +15,11 @@ mod closed;
 mod closing;
 mod collation;
 mod draft_setup;
+mod drops;
 mod elsewhere;
 mod everywhere;
 mod explorer;
+mod failed_setups;
 mod filter;
 pub mod importing;
 mod key;
@@ -27,6 +29,8 @@ mod list;
 mod managing;
 pub mod new_workspace;
 mod on_host;
+mod paned_tabs;
+mod panes;
 mod project;
 mod reached;
 mod recent;
@@ -43,6 +47,7 @@ pub mod switcher;
 mod tabs;
 #[cfg(test)]
 mod testing;
+mod tree;
 mod workspace;
 pub mod worktree_setup;
 
@@ -58,9 +63,11 @@ pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closed::{ClosedTab, ClosedTabs};
 pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
+pub use drops::{DropPlace, Insertion};
 pub use elsewhere::Elsewhere;
 pub use everywhere::{Everywhere, Found};
 pub use explorer::{Explorer, ExplorerView};
+pub use failed_setups::{FailedSetups, can_show_setup};
 pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
 pub use labels::{
@@ -76,6 +83,8 @@ pub use on_host::{
     AgentId, AgentKey, Folder, FolderKey, OnHost, ParentKey, SubagentOnHost, TabKey, TerminalId,
     TerminalKey,
 };
+pub use paned_tabs::{PanedTabs, TabPlace};
+pub use panes::{Direction, Group as PaneGroup, GroupId, Node, PaneId, Panes, Part, Side, moved};
 pub use project::{Host, Placed, Told, placed};
 pub use recent::{RECENT, Recent};
 pub use removing::{

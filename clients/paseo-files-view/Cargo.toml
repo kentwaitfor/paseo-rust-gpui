@@ -10,6 +10,7 @@ publish.workspace = true
 gpui = { version = "=0.3.0", default-features = false }
 paseo-content = { path = "../paseo-content" }
 paseo-files = { path = "../paseo-files" }
+paseo-html-preview = { path = "../paseo-html-preview" }
 paseo-ui = { path = "../paseo-ui" }
 
 [dev-dependencies]

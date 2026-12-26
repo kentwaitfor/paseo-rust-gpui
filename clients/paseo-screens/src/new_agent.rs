@@ -178,7 +178,7 @@ impl Screens {
         })
     }
 
-    /// Brings the box of the shown one up to date.
+    /// Brings the box of one that is to see up to date.
     pub(crate) fn show_new_agent(
         &mut self,
         draft: &str,
@@ -258,7 +258,7 @@ impl Screens {
         if let Some(setup) = question {
             self.ask_for_options(draft, setup, window, cx);
         }
-        self.follow_repository(cx);
+        self.follow_repositories(cx);
         let page = self.page_of(draft);
         if page.is_none_or(|page| page.terminal_box().is_none()) {
             self.greet(Writes::First(draft.into()), &own, window, cx);
@@ -284,7 +284,7 @@ impl Screens {
 
     /// Shows what is new in its box, if that is to see.
     fn refresh_new_agent(&mut self, draft: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.shown_draft() == Some(draft) {
+        if self.seen_drafts().contains(draft) {
             self.show_new_agent(draft, window, cx);
         }
     }
@@ -306,7 +306,7 @@ impl Screens {
                 let (host, whom) = whom(workspace.as_ref(), page.as_ref(), draft);
                 self.keep_draft(host, whom, &own, cx);
                 self.show_tabs(cx);
-                self.follow_repository(cx);
+                self.follow_repositories(cx);
             }
             BoxEvent::OpenChanges => self.open_changes(cx),
             BoxEvent::Dropped(part) => self.drop_part(part, cx),
@@ -357,7 +357,7 @@ impl Screens {
                 let folder = self.folder_of_new(draft);
                 self.search_references(&own, path_of(folder.as_ref()), text, cx);
             }
-            BoxEvent::ListedReferences => self.follow_repository(cx),
+            BoxEvent::ListedReferences => self.follow_repositories(cx),
             BoxEvent::LinkedChange => self.expect_change(),
             BoxEvent::FoundChange(change) => {
                 self.found_change((**change).clone(), window, cx);

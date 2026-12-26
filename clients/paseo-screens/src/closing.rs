@@ -1,5 +1,7 @@
 //! Closing the tabs of a workspace, whatever they are about.
 
+use std::collections::BTreeSet;
+
 use gpui::{Context, Entity, Window};
 use paseo_client::terminals::{List, Terminal};
 use paseo_protocol::AgentStatus;
@@ -29,7 +31,8 @@ impl Screens {
         let Some(key) = self.selected.clone() else {
             return;
         };
-        let row = self.tabs.get(&key).map(|tabs| tabs.open());
+        let paned = self.tabs.get(&key).map(|tabs| tabs.paned());
+        let row = paned.and_then(|paned| Some(paned.row(paned.pane_of(subject)?)));
         let tabs = closing.of(row.unwrap_or_default(), subject);
         if tabs.is_empty() {
             return;
@@ -83,7 +86,9 @@ impl Screens {
             Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
             Subject::Draft(_) | Subject::Subagent(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
-            Subject::File(_) | Subject::Changes | Subject::Commit(_) => Loss::Nothing,
+            Subject::File(_) | Subject::Changes | Subject::Commit(_) | Subject::Setup(_) => {
+                Loss::Nothing
+            }
             Subject::Agent(id) => {
                 let agent = self.agent(&key.agent(&**id));
                 let of = |id: &str| self.agent(&key.agent(id));
@@ -117,11 +122,13 @@ impl Screens {
         held
     }
 
-    fn show_closing(&self, cx: &mut Context<Self>) {
+    pub(crate) fn show_closing(&self, cx: &mut Context<Self>) {
         let own = |tab: &&TabKey| self.selected.as_ref() == Some(&tab.workspace);
         let closing = self.closing.iter().filter(own);
-        let closing = closing.map(|tab| tab.subject.clone()).collect();
-        self.row.update(cx, |row, cx| row.close_soon(closing, cx));
+        let closing: BTreeSet<_> = closing.map(|tab| tab.subject.clone()).collect();
+        for (_, row) in self.paned.rows() {
+            row.update(cx, |row, cx| row.close_soon(closing.clone(), cx));
+        }
     }
 
     /// The tabs go at once, whatever the daemon says later.

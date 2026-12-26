@@ -1,7 +1,9 @@
 //! The changes of a workspace, in the explorer or in a tab.
 
 use gpui::prelude::*;
-use gpui::{App, AsyncWindowContext, Context, Entity, EventEmitter, Subscription, Window};
+use gpui::{
+    App, AsyncWindowContext, Context, Entity, EventEmitter, SharedString, Subscription, Window,
+};
 use paseo_attachments::Part;
 use paseo_changes_view::asking::discard_changes;
 use paseo_changes_view::{
@@ -19,6 +21,7 @@ use paseo_workspaces::FileSpot;
 use serde_json::{Map, Value, json};
 
 use crate::explorer::Wanted;
+use crate::programs::Near;
 use crate::repository::{Repository, Watcher, complain, words};
 use crate::terminals::copy;
 
@@ -31,6 +34,8 @@ pub(crate) struct ChangesPane {
     preferences: Preferences,
     layout: paseo_changes_view::Layout,
     offers: Vec<FileAction>,
+    /// The program that shows files in their folders.
+    file_manager: Option<SharedString>,
     /// What is written about the changes, and where that belongs.
     reviews: (Entity<Reviews>, Place),
     agents: Vec<Recipient>,
@@ -69,6 +74,7 @@ impl ChangesPane {
             preferences,
             layout,
             offers: vec![],
+            file_manager: None,
             reviews,
             agents: vec![],
         };
@@ -137,6 +143,14 @@ impl ChangesPane {
         self.tell(cx);
     }
 
+    pub(crate) fn set_near(&mut self, near: &Near, cx: &mut Context<Self>) {
+        if self.file_manager != near.file_manager {
+            self.file_manager.clone_from(&near.file_manager);
+            self.offers.clear();
+            self.tell(cx);
+        }
+    }
+
     fn tell(&mut self, cx: &mut Context<Self>) {
         let repository = self.repository.read(cx);
         let can = repository.can();
@@ -151,6 +165,9 @@ impl ChangesPane {
             FileAction::CopyRelativePath,
             FileAction::Download,
         ];
+        if self.file_manager.is_some() {
+            offers.push(FileAction::Reveal);
+        }
         if can.duplicate_files {
             offers.push(FileAction::Duplicate);
         }
@@ -162,7 +179,8 @@ impl ChangesPane {
             if has_other_offers {
                 let offers = Offers {
                     actions: offers.clone(),
-                    ..Offers::default()
+                    file_manager: self.file_manager.clone(),
+                    editor: None,
                 };
                 panel.set_offers(offers, cx);
             }
@@ -277,6 +295,7 @@ impl ChangesPane {
                     cx.emit(Wanted::File(file));
                 }
             }
+            FileAction::Reveal => cx.emit(Wanted::Reveal(place.full(path))),
             FileAction::CopyPath => copy(&place.full(path), "Path", cx),
             FileAction::CopyRelativePath => {
                 let own = place.in_workspace(path);

@@ -4022,6 +4022,8 @@ dependencies = [
  "paseo-command-center-contents",
  "paseo-composer",
  "paseo-diagnostics",
+ "paseo-editor-launcher",
+ "paseo-editors",
  "paseo-help-view",
  "paseo-hosts",
  "paseo-hosts-view",
@@ -4275,6 +4277,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-editor-launcher"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-editors",
+]
+
+[[package]]
+name = "paseo-editors"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-editors-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-editors",
+ "paseo-git-actions",
+ "paseo-references",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-files"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4290,6 +4319,7 @@ dependencies = [
  "paseo-content",
  "paseo-files",
  "paseo-highlight",
+ "paseo-html-preview",
  "paseo-ui",
  "serde_json",
 ]
@@ -4334,6 +4364,19 @@ dependencies = [
  "gpui",
  "paseo-hosts",
  "paseo-ui",
+]
+
+[[package]]
+name = "paseo-html-preview"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-ui",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -4462,6 +4505,8 @@ dependencies = [
  "paseo-composer",
  "paseo-composer-view",
  "paseo-content",
+ "paseo-editors",
+ "paseo-editors-view",
  "paseo-files",
  "paseo-files-view",
  "paseo-git-actions",
@@ -4469,6 +4514,7 @@ dependencies = [
  "paseo-protocol",
  "paseo-pull-request",
  "paseo-pull-request-view",
+ "paseo-references",
  "paseo-settings",
  "paseo-shortcuts",
  "paseo-terminal",

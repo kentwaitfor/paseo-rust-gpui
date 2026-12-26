@@ -213,9 +213,10 @@ impl Screens {
         self.selected.as_ref().filter(|_| is_there)
     }
 
+    /// Of the pane that the user is with.
     fn tabs_of_open(&self) -> &[Subject] {
         let tabs = self.selected.as_ref().and_then(|key| self.tabs.get(key));
-        tabs.map_or(&[], Tabs::open)
+        tabs.map_or(&[], Tabs::row)
     }
 
     pub(crate) fn go_to_tab(&mut self, tab: &Subject, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,6 +1,6 @@
 //! What the screens need of a daemon.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -52,6 +52,7 @@ use crate::workspace_archives::ArchivesWorkspaces;
 
 use crate::background_work::BackgroundWork;
 use crate::center::SearchesArchive;
+use crate::setups::{PreparesWorktrees, SetupAbilities};
 use crate::workspaces::{Machine, Workspaces};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
@@ -109,20 +110,21 @@ pub trait Daemon:
     + ImportsSessions
     + KnowsArchived
     + LabelsWorkspaces
+    + PreparesWorktrees
     + RemovesProjects
     + SearchesArchive
     + Workspaces
 {
-    /// The user looks at the chat with this agent, and at no other. What its provider started comes
-    /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on, and what it runs
+    /// The user looks at the chats with these agents, and at no others. What their providers started comes
+    /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on, and what they run
     /// in the background to [`Screens::follow_background_work`](crate::Screens::follow_background_work).
-    fn view(&self, agent: Option<&AgentId>);
+    fn view(&self, agents: &BTreeSet<AgentId>);
     /// These have a tab. The chats of all others can go.
     fn keep_open(&self, agents: Vec<AgentId>);
     fn load_older(&self, agent: &AgentId);
-    /// The user looks at the chat of this subagent of a provider, and at no other. What is in it
+    /// The user looks at the chats of these subagents of providers, and at no others. What is in them
     /// comes to [`Screens::follow_subagents`](crate::Screens::follow_subagents).
-    fn view_subagent(&self, subagent: Option<&SubagentKey>);
+    fn view_subagents(&self, subagents: &BTreeSet<SubagentKey>);
     fn load_older_of_subagent(&self, subagent: &SubagentKey);
     /// Tries again to load a chat.
     fn retry(&self, agent: &AgentId);
@@ -227,8 +229,8 @@ pub trait Daemon:
     /// about it.
     fn choose(&self, agent: &AgentId, choice: Choice) -> Answer<Option<Notice>>;
     /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
-    /// providers there are for agents in this folder, and in no other.
-    fn follow_providers(&self, folder: Option<&FolderId>);
+    /// providers there are for agents in these folders, and in no others.
+    fn follow_providers(&self, folders: &BTreeSet<FolderId>);
     /// Looks again whether a provider works for agents in this folder.
     fn retry_provider(&self, folder: &FolderId, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
@@ -424,6 +426,7 @@ pub struct Told {
     pub archive: paseo_command_center_contents::Can,
     /// What it can do with folders.
     pub can: Can,
+    pub setups: SetupAbilities,
     pub directory: directory::Shown,
 }
 

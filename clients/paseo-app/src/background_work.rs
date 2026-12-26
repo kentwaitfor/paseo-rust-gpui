@@ -1,15 +1,16 @@
-//! What the agent that the user looks at runs in the background.
+//! What the agents that the user looks at run in the background.
 
 use gpui::{App, Task, WeakEntity, Window};
 use paseo_client::background_work::Wish;
 use paseo_network::Client;
 use paseo_screens::{BackgroundWork, Screens};
+use paseo_workspaces::AgentId;
 
 use crate::daemon::Shared;
 
 impl BackgroundWork for Shared {
-    fn act_on_background_work(&self, wish: Wish) {
-        self.client.act_on_background_work(wish);
+    fn act_on_background_work(&self, agent: &AgentId, wish: Wish) {
+        self.client.act_on_background_work(agent.as_str(), wish);
     }
 }
 

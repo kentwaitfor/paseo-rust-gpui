@@ -128,6 +128,8 @@ mod outline;
 mod own_commands;
 #[path = "screens/panels.rs"]
 mod panels;
+#[path = "screens/panes.rs"]
+mod panes;
 #[path = "screens/pictures.rs"]
 mod pictures;
 #[path = "screens/profiles.rs"]
@@ -148,6 +150,8 @@ mod senders;
 mod sending;
 #[path = "screens/settings.rs"]
 mod settings;
+#[path = "screens/setups.rs"]
+mod setups;
 #[path = "screens/subagents.rs"]
 mod subagents;
 #[path = "screens/syncing.rs"]
@@ -182,6 +186,7 @@ struct Asked {
     /// By the folders, who wants to know about their repositories.
     remotes: Heard<Option<String>>,
     forges: Heard<Option<String>>,
+    setups: Heard<paseo_screens::FromSetup>,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
@@ -226,6 +231,7 @@ impl Default for Asked {
             terminals: Heard::default(),
             remotes: Heard::default(),
             forges: Heard::default(),
+            setups: Rc::default(),
             is_broken: Cell::default(),
             notice: Cell::default(),
             profile: RefCell::default(),
@@ -340,9 +346,19 @@ impl Asked {
     }
 }
 
+/// These, or that there are none.
+fn all<'a>(ids: impl Iterator<Item = &'a str>) -> String {
+    let ids: Vec<_> = ids.collect();
+    if ids.is_empty() {
+        "nothing".into()
+    } else {
+        ids.join(" ")
+    }
+}
+
 impl Daemon for Asked {
-    fn view(&self, agent: Option<&AgentId>) {
-        self.note(format!("view {}", agent.map_or("nothing", AgentId::as_str)));
+    fn view(&self, agents: &BTreeSet<AgentId>) {
+        self.note(format!("view {}", all(agents.iter().map(AgentId::as_str))));
     }
 
     fn keep_open(&self, agents: Vec<AgentId>) {
@@ -354,9 +370,9 @@ impl Daemon for Asked {
         self.note(format!("older {agent}"));
     }
 
-    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
-        let id = subagent.map_or("nothing", |subagent| &subagent.id);
-        self.note(format!("view inside {id}"));
+    fn view_subagents(&self, subagents: &BTreeSet<SubagentKey>) {
+        let ids = subagents.iter().map(|subagent| &*subagent.id);
+        self.note(format!("view inside {}", all(ids)));
     }
 
     fn load_older_of_subagent(&self, subagent: &SubagentKey) {
@@ -784,10 +800,9 @@ impl Daemon for Asked {
         self.answer(self.notice.take())
     }
 
-    fn follow_providers(&self, folder: Option<&FolderId>) {
-        self.folders
-            .borrow_mut()
-            .push(folder.map(ToString::to_string));
+    fn follow_providers(&self, folders: &BTreeSet<FolderId>) {
+        let folder = (!folders.is_empty()).then(|| all(folders.iter().map(FolderId::as_str)));
+        self.folders.borrow_mut().push(folder);
     }
 
     fn retry_provider(&self, folder: &FolderId, provider: &str) -> Answer<()> {
@@ -2255,6 +2270,8 @@ fn a_box_that_sends_takes_no_files() {
     assert!(app.asked.take().is_empty());
 }
 
+#[path = "screens/programs.rs"]
+mod programs;
 #[path = "screens/request.rs"]
 mod request;
 #[path = "screens/sidebar.rs"]

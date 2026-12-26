@@ -14,9 +14,12 @@ mod importing;
 mod labels;
 mod motion;
 mod profiles;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod programs;
 mod project_config;
 mod settings;
 mod setup;
+mod setups;
 mod storage;
 mod workspaces;
 

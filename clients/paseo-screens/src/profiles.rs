@@ -51,7 +51,7 @@ impl Screens {
     ) {
         if self.profiles.kept != kept {
             self.profiles.kept = kept;
-            self.refresh_shown_box(window, cx);
+            self.refresh_boxes(window, cx);
         }
     }
 
@@ -69,13 +69,15 @@ impl Screens {
                 .update(cx, |form, cx| form.follow(providers, cx));
         }
         self.profiles.providers = Some(providers);
-        self.refresh_shown_box(window, cx);
+        self.refresh_boxes(window, cx);
     }
 
-    pub(crate) fn refresh_shown_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(agent) = self.shown_agent() {
+    /// Shows what is new in all boxes that are to see.
+    pub(crate) fn refresh_boxes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for agent in self.seen_agents() {
             self.refresh_box(&agent, window, cx);
-        } else if let Some(draft) = self.shown_draft().map(ToOwned::to_owned) {
+        }
+        for draft in self.seen_drafts() {
             self.show_new_agent(&draft, window, cx);
         }
     }

@@ -1,6 +1,7 @@
 //! The pane of a subagent that a provider runs inside of an agent. It shows what the subagent said
 //! and did, and nobody can write to it.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -17,16 +18,16 @@ use paseo_ui::font::lines;
 use paseo_ui::names::Named;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::subagents::{Parent, name_of};
-use paseo_workspaces::{Folder, OnHost, ParentKey, State, SubagentOnHost, Subject};
+use paseo_workspaces::{Folder, ParentKey, State, SubagentOnHost, Subject, TabKey};
 use paseo_workspaces_view::{Callout, callout, subtitle};
 
 use crate::names;
-use crate::screens::Screens;
+use crate::screens::{Screens, ids};
 
 impl Screens {
     pub(crate) fn open_subagents(&self) -> impl Iterator<Item = SubagentOnHost> {
         self.tabs.iter().flat_map(|(workspace, tabs)| {
-            let open = tabs.open().iter();
+            let open = tabs.paned().all();
             open.filter_map(|open| match open {
                 Subject::Subagent(key) => Some(workspace.beside(key.clone())),
                 _ => None,
@@ -38,26 +39,35 @@ impl Screens {
         self.shown_key()?.subagent()
     }
 
+    /// Those whose chats are to see.
+    pub(crate) fn seen_subagents(&self) -> BTreeSet<SubagentOnHost> {
+        let tabs = self.seen_tabs();
+        tabs.iter().filter_map(TabKey::subagent).collect()
+    }
+
     /// An older daemon has no history of them. As long as it is away, nobody knows.
     fn lacks_subagents(&self) -> bool {
         self.told.host.is_some() && !self.told.shows_subagents
     }
 
-    /// The chat that is to see gets what is new, and those without a tab go.
-    pub(crate) fn show_subagent(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// The chats that are to see get what is new, and those without a tab go.
+    pub(crate) fn show_subagent_chats(&mut self, window: &Window, cx: &mut Context<Self>) {
         let open: Vec<_> = self.open_subagents().collect();
         self.subagents.chats.retain(|key, _| open.contains(key));
-        let shown = self.shown_subagent();
-        let viewed = shown
-            .clone()
-            .filter(|_| self.is_here() && !self.lacks_subagents());
+        let mut seen = self.seen_subagents();
+        seen.retain(|_| !self.lacks_subagents());
+        let viewed = seen.iter().filter(|key| self.told.is_of(key.host()));
+        let viewed: BTreeSet<_> = viewed.cloned().collect();
         if self.subagents.viewed != viewed {
-            self.daemon.view_subagent(viewed.as_ref().map(OnHost::id));
+            self.daemon.view_subagents(&ids(&viewed));
             self.subagents.viewed = viewed;
         }
-        let Some(key) = shown.filter(|_| !self.lacks_subagents()) else {
-            return;
-        };
+        for key in seen {
+            self.show_subagent(key, window, cx);
+        }
+    }
+
+    fn show_subagent(&mut self, key: SubagentOnHost, window: &Window, cx: &mut Context<Self>) {
         let feed = self.feed_of_subagent(&key);
         let has_children = !self.rows_of(&parent_of(&key)).is_empty();
         if let Some(view) = self.subagents.chats.get(&key) {
@@ -169,7 +179,7 @@ impl Screens {
                     .flex_1()
                     .min_h_0()
                     .children(chat)
-                    .child(self.subagents.view.clone()),
+                    .children(self.track_of(&parent_of(key))),
             )
             .child(callout(own, open, window, cx))
             .into_any_element()

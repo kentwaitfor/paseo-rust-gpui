@@ -286,7 +286,7 @@ impl Screens {
         known.shown = Commands::Loading;
         known.since = None;
         self.ask_for_commands(whose, id, setup, window, cx);
-        self.refresh_shown_box(window, cx);
+        self.refresh_boxes(window, cx);
     }
 
     fn ask_for_commands(
@@ -324,7 +324,7 @@ impl Screens {
                 let known = screens.boxes.commands.get_mut(&whose);
                 if let Some(known) = known.filter(|own| own.round == round) {
                     known.told(result, now);
-                    screens.refresh_shown_box(window, cx);
+                    screens.refresh_boxes(window, cx);
                     // They are links in its chat.
                     screens.show_chats(window, cx);
                 }

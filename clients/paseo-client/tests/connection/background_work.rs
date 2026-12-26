@@ -1,5 +1,7 @@
 //! What an agent runs in the background, as a daemon tells it.
 
+use std::collections::BTreeSet;
+
 use paseo_client::background_work::{BackgroundWork, Progress, StopToken, Stopping, Wish};
 use serde_json::{Value, json};
 
@@ -26,7 +28,7 @@ impl Story {
         };
         own.connected(0, features);
         own.rig
-            .does(|connection, now| own.work.follow(now, connection, Some("a")));
+            .does(|connection, now| own.work.follow(now, connection, &these(&["a"])));
         own.hear();
         own
     }
@@ -52,9 +54,15 @@ impl Story {
         }
     }
 
+    fn follow(&mut self, agents: &[&str]) {
+        self.rig
+            .does(|connection, now| self.work.follow(now, connection, &these(agents)));
+        self.hear();
+    }
+
     fn act(&mut self, wish: Wish) {
         self.rig
-            .does(|connection, now| self.work.act(now, connection, wish));
+            .does(|connection, now| self.work.act(now, connection, "a", wish));
         self.hear();
     }
 
@@ -87,7 +95,11 @@ impl Story {
 
     /// How far it is, and the titles.
     fn shown(&self) -> (Progress, Vec<String>) {
-        let work = self.work.shown().get("a");
+        self.shown_of("a")
+    }
+
+    fn shown_of(&self, agent: &str) -> (Progress, Vec<String>) {
+        let work = self.work.shown().get(agent);
         let rows = work.rows();
         let titles = rows.iter().map(|row| row.item.title().to_owned());
         (work.progress, titles.collect())
@@ -97,6 +109,10 @@ impl Story {
         let rows = self.work.shown().get("a").rows();
         rows.iter().map(|row| (row.is_live, row.stopping)).collect()
     }
+}
+
+fn these(agents: &[&str]) -> BTreeSet<String> {
+    agents.iter().map(|&agent| agent.to_owned()).collect()
 }
 
 fn both() -> Value {
@@ -225,11 +241,48 @@ fn another_agent_starts_without_anything() {
     let mut story = Story::new(&both());
     story.grant(0);
     story.list(0, &items(&["one"]));
-    let Story { rig, work } = &mut story;
-    rig.does(|connection, now| work.follow(now, connection, Some("b")));
-    story.hear();
-    assert_eq!(story.work.shown().agent.as_deref(), Some("b"));
+    story.follow(&["b"]);
+    assert!(story.work.shown().agents.keys().eq(["b"]));
     assert_eq!(story.shown(), titles(Progress::Waiting, &[]));
     story.grant(0);
     assert_eq!(story.rig.asked(0)["agentId"], "b");
+}
+
+#[test]
+fn one_more_agent_changes_nothing_for_the_others() {
+    let mut story = Story::new(&both());
+    story.grant(0);
+    story.list(0, &items(&["one"]));
+    story.act(Wish::Stop(token("one")));
+
+    story.follow(&["a", "b"]);
+    assert_eq!(story.stopping(), [(true, Some(Stopping::Asked))]);
+    assert_eq!(story.shown_of("b"), titles(Progress::Waiting, &[]));
+    // The daemon tells of all agents already, so only the list of the new one is missing.
+    let asked = story.rig.asked(0);
+    assert_eq!(
+        (&asked["type"], &asked["agentId"]),
+        (&json!(LIST), &json!("b"))
+    );
+    story.update("b", &items(&["two"]));
+    story.update("a", &items(&["one", "three"]));
+    assert_eq!(story.shown_of("b"), titles(Progress::Ready, &["two"]));
+    assert_eq!(story.shown(), titles(Progress::Ready, &["one", "three"]));
+
+    story.follow(&["b"]);
+    assert_eq!(story.shown(), titles(Progress::Waiting, &[]));
+    assert_eq!(story.shown_of("b"), titles(Progress::Ready, &["two"]));
+    story.follow(&[]);
+    assert!(story.work.shown().agents.is_empty());
+}
+
+#[test]
+fn every_agent_is_asked_for_once_nothing_can_be_missed() {
+    let mut story = Story::new(&both());
+    story.follow(&["a", "b"]);
+    story.grant(0);
+    story.update("a", &items(&["one"]));
+    story.list(0, &items(&["two"]));
+    assert_eq!(story.shown(), titles(Progress::Ready, &["one"]));
+    assert_eq!(story.shown_of("b"), titles(Progress::Ready, &["two"]));
 }

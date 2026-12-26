@@ -4,7 +4,7 @@ mod folder;
 pub(crate) mod report;
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::time::Duration;
@@ -49,6 +49,7 @@ use paseo_protocol::{
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
+use paseo_screens::SetupAbilities;
 use paseo_screens::{
     Answer, Available, Can, Checkout, Daemon, Delivery, Fetched, FromCheckout, FromTerminal, Hear,
     History, OpenFile, Page, Prompts, Screens, Setup, Switched, Told, Tree, Waited, Web, Withdrawn,
@@ -137,28 +138,28 @@ pub(crate) struct Connected {
     pub(crate) cx: AsyncWindowContext,
     /// They come right after this.
     pub(crate) screens: OnceCell<WeakEntity<Screens>>,
-    waiting: RefCell<Option<Waiting>>,
-    /// Follows the providers for the agent whose chat is to see.
-    providers: RefCell<Option<Task<()>>>,
-    /// The one of a provider whose chat is to see.
-    subagent: RefCell<Option<SubagentKey>>,
+    /// By the agents whose chats are to see.
+    waiting: RefCell<BTreeMap<AgentId, Waiting>>,
+    /// Follow the providers for these agents, by their folders.
+    providers: RefCell<BTreeMap<FolderId, Task<()>>>,
+    /// Those of providers whose chats are to see.
+    subagents: RefCell<BTreeSet<SubagentKey>>,
     /// And those for the sheet for importing a session.
     importable: RefCell<Option<Task<()>>>,
     pub(crate) looks_again: LookAgain,
 }
 
-/// The prompts that wait for the agent whose chat is to see.
+/// The prompts that wait for an agent.
 struct Waiting {
-    agent: String,
     queue: Queue,
     _follow: Task<()>,
 }
 
 impl Connected {
-    /// Shows the prompts that wait for this agent, and no others.
-    fn follow_queue(self: &Rc<Self>, agent: &str) {
-        let queue = self.client.queue(agent);
-        let (own, id, mut changes) = (Rc::downgrade(self), agent.to_owned(), queue.clone());
+    /// Shows the prompts that wait for this agent.
+    fn follow_queue(self: &Rc<Self>, agent: &AgentId) -> Waiting {
+        let queue = self.client.queue(agent.as_str());
+        let (own, id, mut changes) = (Rc::downgrade(self), agent.clone(), queue.clone());
         let follow = self.cx.spawn(async move |cx| {
             let mut next = Some(changes.shown());
             while let Some(shown) = next {
@@ -166,26 +167,27 @@ impl Connected {
                 if let Some(screens) = own.screens.get() {
                     // There may be no window any more.
                     let _ = screens.update_in(cx, |screens, window, cx| {
-                        screens.follow_queue(&id, shown, window, cx);
+                        screens.follow_queue(id.as_str(), shown, window, cx);
                     });
                 }
                 drop(own);
                 next = changes.changed().await;
             }
         });
-        self.waiting.replace(Some(Waiting {
-            agent: agent.to_owned(),
+        Waiting {
             queue,
             _follow: follow,
-        }));
+        }
     }
 
-    fn follow_providers(self: &Rc<Self>, folder: &str) {
-        let own = folder.to_owned();
-        let follow = self.follow_catalog(Some(folder), move |screens, catalog, window, cx| {
-            screens.follow_providers(&own, catalog, window, cx);
-        });
-        self.providers.replace(Some(follow));
+    fn follow_providers(self: &Rc<Self>, folder: &FolderId) -> Task<()> {
+        let own = folder.clone();
+        self.follow_catalog(
+            Some(folder.as_str()),
+            move |screens, catalog, window, cx| {
+                screens.follow_providers(own.as_str(), catalog, window, cx);
+            },
+        )
     }
 
     pub(crate) fn follow_importable(self: &Rc<Self>, folder: Option<Option<&str>>) {
@@ -224,10 +226,9 @@ impl Connected {
         })
     }
 
-    fn queue(&self, agent: &str) -> Option<Queue> {
+    fn queue(&self, agent: &AgentId) -> Option<Queue> {
         let waiting = self.waiting.borrow();
-        let own = waiting.as_ref().filter(|own| own.agent == agent)?;
-        Some(own.queue.clone())
+        Some(waiting.get(agent)?.queue.clone())
     }
 }
 
@@ -261,16 +262,17 @@ impl std::ops::Deref for Shared {
 }
 
 impl Daemon for Shared {
-    fn view(&self, agent: Option<&AgentId>) {
-        let agent = agent.map(AgentId::as_str);
-        self.viewer.show(agent.map(Into::into));
-        self.client.follow_background_work(agent);
-        match agent {
-            Some(agent) => {
-                self.0.follow_queue(agent);
-                self.client.follow_subagents(agent);
-            }
-            None => drop(self.waiting.take()),
+    fn view(&self, agents: &BTreeSet<AgentId>) {
+        let ids = || agents.iter().map(ToString::to_string);
+        self.viewer.show(ids());
+        self.client.follow_background_work(ids().collect());
+        let mut waiting = self.waiting.borrow_mut();
+        waiting.retain(|agent, _| agents.contains(agent));
+        for agent in agents {
+            waiting.entry(agent.clone()).or_insert_with(|| {
+                self.client.follow_subagents(agent.as_str());
+                self.0.follow_queue(agent)
+            });
         }
     }
 
@@ -283,13 +285,13 @@ impl Daemon for Shared {
         self.client.load_older(agent.as_str());
     }
 
-    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
-        let left = self.subagent.replace(subagent.cloned());
-        if let Some(left) = left {
-            self.client.close_subagent(left);
+    fn view_subagents(&self, subagents: &BTreeSet<SubagentKey>) {
+        let before = self.subagents.replace(subagents.clone());
+        for left in before.difference(subagents) {
+            self.client.close_subagent(left.clone());
         }
-        if let Some(subagent) = subagent {
-            self.client.open_subagent(subagent.clone());
+        for new in subagents.difference(&before) {
+            self.client.open_subagent(new.clone());
         }
     }
 
@@ -466,7 +468,7 @@ impl Daemon for Shared {
     }
 
     fn withdraw(&self, agent: &AgentId, message: &str, at_once: bool) -> Answer<Withdrawn> {
-        let (queue, message) = (self.queue(agent.as_str()), message.to_owned());
+        let (queue, message) = (self.queue(agent), message.to_owned());
         let shows = if at_once {
             Shows::AtOnce
         } else {
@@ -496,7 +498,7 @@ impl Daemon for Shared {
         message: &str,
         if_working: ActiveTurnBehavior,
     ) -> Answer<bool> {
-        let (queue, message) = (self.queue(agent.as_str()), message.to_owned());
+        let (queue, message) = (self.queue(agent), message.to_owned());
         Box::pin(async move {
             let Some(queue) = queue else { return Ok(false) };
             let result = queue.promote(&message, if_working).await;
@@ -509,10 +511,12 @@ impl Daemon for Shared {
         Box::pin(async move { client.choose(&agent, choice).await })
     }
 
-    fn follow_providers(&self, folder: Option<&FolderId>) {
-        match folder {
-            Some(folder) => self.0.follow_providers(folder.as_str()),
-            None => drop(self.providers.take()),
+    fn follow_providers(&self, folders: &BTreeSet<FolderId>) {
+        let mut providers = self.providers.borrow_mut();
+        providers.retain(|folder, _| folders.contains(folder));
+        for folder in folders {
+            let own = providers.entry(folder.clone());
+            own.or_insert_with(|| self.0.follow_providers(folder));
         }
     }
 
@@ -604,7 +608,7 @@ impl Daemon for Shared {
     }
 
     fn retry_queue(&self, agent: &AgentId) {
-        if let Some(queue) = self.queue(agent.as_str()) {
+        if let Some(queue) = self.queue(agent) {
             queue.retry();
         }
     }
@@ -888,6 +892,10 @@ fn told(
             use_other_forges: can("forgeProviders"),
             tell_checks: server.map(|server| Telling::of(server)).unwrap_or_default(),
         },
+        setups: SetupAbilities {
+            observes: can("workspaceSetupObservation"),
+            runs: can("workspaceSetupRun"),
+        },
     }
 }
 
@@ -909,13 +917,17 @@ fn show_screens(
         screens: OnceCell::new(),
         waiting: RefCell::default(),
         providers: RefCell::default(),
-        subagent: RefCell::default(),
+        subagents: RefCell::default(),
         importable: RefCell::default(),
         looks_again: labels.looks_again(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
         Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
+    });
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    screens.update(cx, |screens, cx| {
+        screens.use_programs(Rc::new(crate::programs::Installed::default()), cx);
     });
     let screens = screens.downgrade();
     let _ = connected.screens.set(screens.clone());

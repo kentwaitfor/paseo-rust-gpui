@@ -9,6 +9,9 @@ use gpui::{
     LayoutId, Pixels, Point, Size, Style, Window, point, px, relative, size,
 };
 
+use crate::system_view::cover;
+use crate::theme::radius;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Top,
@@ -299,6 +302,7 @@ impl Element for Beside {
         let width = AvailableSpace::Definite(natural.width);
         let size = content.layout_as_root(gpui::size(width, any), window, cx);
         let place = self.spot.place(bounds, size, area);
+        cover(Bounds::new(place, size), radius::LG, cx);
         window.defer_draw(content, place, 1, None);
     }
 

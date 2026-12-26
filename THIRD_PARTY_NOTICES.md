@@ -62,6 +62,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/src` | Written in Rust after the parts of Paseo's app that decide what the lists of workspaces and subagents, the menu and the labels of a workspace, the card beside a row and the sheets for adding a project and importing a session show, and what a new workspace gets, with their texts |
 | `clients/paseo-screens/src` | Written in Rust after the way Paseo's app opens a workspace, shows that a chat or a terminal loads, adds a project, imports a session, changes a workspace, archives it, removes a project and shows a subagent, with its texts, sizes and test IDs |
 | `clients/paseo-workspaces-view/src` | Written in Rust after the list of workspaces in the sidebar of Paseo's app, its menu, the card beside a row, its sheets for adding a project and importing a session and its list of subagents, with their texts, sizes and test IDs |
+| `clients/paseo-references/src/pages.rs` and `paths.rs` | Written in Rust after the part of Paseo's app that finds the page of a branch or a file on the website of its host |
+| `clients/paseo-references/tests/original-pages.jsonl` | The pages that Paseo's app opens for 400 random branches and files, recorded from its source |
 | `clients/paseo-workspaces/tests/original-lists.jsonl` | What Paseo's app listed of 16 random sets of workspaces, recorded from its source |
 | `clients/paseo-workspaces/tests/original-adding.jsonl` | What Paseo's app showed and asked for in 40 random stories of adding a project, recorded from its source |
 | `clients/paseo-workspaces/src/worktree_setup.rs`, `clients/paseo-workspaces-view/src/setup_panel.rs` | Written in Rust after the panel of Paseo's app about the setup of a worktree, with its texts, sizes and test IDs |
@@ -71,6 +73,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-workspaces/tests/original-new-workspace-projects.jsonl` | Which project Paseo's app took for a new workspace on up to three daemons in 80 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-new-workspace-hosts.jsonl` | Which daemon Paseo's app took for a new workspace in 80 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-layouts.jsonl` | How Paseo's app kept the tabs of a workspace after 60 random stories, recorded from its source |
+| `clients/paseo-workspaces/tests/original-panes.jsonl` | How Paseo's app divided a workspace into panes in 60 random stories, recorded from its source |
+| `clients/paseo-workspaces/tests/original-paned-tabs.jsonl` | How Paseo's app moved tabs between panes and kept them in 80 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-importing.jsonl` | What Paseo's app showed and asked for in 24 random stories of importing a session, recorded from its source |
 | `clients/paseo-workspaces/tests/original-labels.jsonl` | Which labels Paseo's app had and offered in 30 random stories, recorded from its source |
 | `clients/paseo-workspaces/tests/original-selecting.jsonl` | Which workspaces were picked in Paseo's app after each press in 60 random stories, recorded from its source |
@@ -105,6 +109,11 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-text-match/tests/original-matches.jsonl` | How Paseo rated and marked random searches in random texts, in 150 random stories recorded from its source |
 | `clients/paseo-command-center/src` | Written in Rust after the part of Paseo's app that decides what its command center lists and what its keys do, with its texts |
 | `clients/paseo-command-center/tests/original-lists.jsonl` | What the command center of Paseo's app listed and marked in 25 random runs recorded from its source |
+| `clients/paseo-notifications/src` | Written in Rust after the parts of Paseo's app and its protocol package that decide what the app tells through the system and what a click opens, with their texts |
+| `clients/paseo-notifications/tests/original-stories.jsonl` | What Paseo's app showed and opened in 120 random stories with a made-up system, recorded from its source |
+| `clients/paseo-system-notifications/src` | Written in Rust after the parts of Paseo's app and desktop app that hand a notification to the system or the browser |
+| `clients/paseo-html-preview/src` | Written in Rust after the way Paseo's app shows HTML files, with its rules and texts. `storage.js` there is copied without changes |
+| `clients/paseo-html-preview/tests/original-pages.jsonl` | What Paseo's app made of made-up HTML files, recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-diagnostics/src`, `clients/paseo-app/src/daemon/report.rs` | Written in Rust after the report of Paseo's app about itself, with its texts |
@@ -117,6 +126,12 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, cards, sheets and the way it shows markdown |
+| `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
+| `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
+| `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
+| `clients/paseo-editors-view/src` | Written in Rust after the button of Paseo's app that opens a workspace in another program, with its texts, sizes and test IDs |
+| `clients/paseo-editors-view/assets` | The logos of editors and file managers in Paseo's desktop app, copied without changes. See [Logos of editors and file managers](#logos-of-editors-and-file-managers) |
+| `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
 | `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, and the icon of a job that somebody has to start, which Paseo made after the one of GitLab. Copied from its app without changes to the shapes |
@@ -162,6 +177,14 @@ where the same drawing is published, not where Paseo took it from, and the licen
 | `amp-acp`, `auggie`, `autohand`, `cline`, `codebuddy-code`, `cortex-code`, `corust-agent`, `crow-cli`, `cursor`, `deepagents`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qwen-code`, `sigit`, `stakpak`, `vtcode` | <https://github.com/agentclientprotocol/registry>, Apache License, Version 2.0. It says that the agents have licenses of their own |
 | `agy`, `claude`, `devin`, `hermes`, `kiro`, `minimax`, `minimax-code`, `traecli` | <https://github.com/lobehub/lobe-icons>, Copyright (c) 2023 LobeHub, MIT License, whose text is under [xterm.js](#xtermjs). `kiro` is only nearly the same |
 | `antigravity`, `codewhale`, `codex`, `copilot`, `fx`, `gjc`, `grok`, `hoplite`, `omp`, `opencode`, `pi`, `qoder` | None was found |
+
+## Logos of editors and file managers
+
+They show logos of other companies and projects: Android Studio and Antigravity of Google, Cursor of Anysphere, Finder
+and Xcode of Apple, Visual Studio Code of Microsoft, WebStorm of JetBrains, and Zed of Zed Industries. These marks
+belong to their owners. They are used here only to name the program that a person can open a workspace in. No owner has
+been asked for permission yet, and none of them endorses or sponsors this project. Paseo names neither a source nor a
+license for these pictures.
 
 ## xterm.js
 
