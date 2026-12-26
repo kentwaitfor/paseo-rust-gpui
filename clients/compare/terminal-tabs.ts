@@ -13,6 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { originalDaemon } from "../../parity/src/daemon.ts";
 import { withoutProviders } from "../../parity/src/programs.ts";
+import { BROWSER_KEEPS_AWAY } from "../../parity/src/sandbox.ts";
 import { World } from "../../parity/src/world.ts";
 
 const { chromium } = await import(import.meta.resolve("../../parity/node_modules/playwright/index.mjs"));
@@ -51,7 +52,7 @@ try {
     await terminal("A name that is longer than its tab", "trap 'stty size' WINCH; while :; do read -r line; echo \"got $line\"; done"),
   ];
 
-  const browser = await chromium.launch({ args: ["--disable-3d-apis"] });
+  const browser = await chromium.launch({ args: ["--disable-3d-apis", BROWSER_KEEPS_AWAY] });
   undo.push(() => browser.close());
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: SCALE });
   const endpoint = `127.0.0.1:${world.daemon.port}`;
