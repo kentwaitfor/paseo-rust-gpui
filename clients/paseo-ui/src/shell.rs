@@ -9,9 +9,9 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, AnyView, App, Bounds, Context, CursorStyle, Div, Entity, EventEmitter, FocusHandle,
-    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId, TouchPhase,
-    WeakEntity, Window, actions, canvas, div, point, px,
+    IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction,
+    Pixels, PlatformInput, ScrollEvent, ScrollSource, Subscription, Task, TouchEvent, TouchId,
+    TouchPhase, WeakEntity, Window, actions, canvas, div, point, px,
 };
 
 pub use paseo_content::links::SettingsPage;
@@ -69,6 +69,8 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", FocusNext, None),
         KeyBinding::new("shift-tab", FocusPrevious, None),
+        KeyBinding::new("tab", NoAction, Some(keys::WEB_PAGE)),
+        KeyBinding::new("shift-tab", NoAction, Some(keys::WEB_PAGE)),
     ]);
 }
 

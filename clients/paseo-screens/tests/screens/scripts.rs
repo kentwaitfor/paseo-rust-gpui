@@ -50,7 +50,7 @@ impl App {
         });
     }
 
-    fn press_script(&mut self, button: &str) {
+    pub fn press_script(&mut self, button: &str) {
         self.driver.click(&list::script_button(button, "web"));
         self.driver.wait(Duration::ZERO);
     }

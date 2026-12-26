@@ -27,7 +27,10 @@ pub fn values() -> [(&'static str, String); 3] {
         "AimEnabled",
         "AimServerEligibilityEnabled",
         "AutofillServerCommunication",
+        // For these, a Mac starts one more program that is not confined. Pages get no notifications.
+        "NativeNotifications",
         "NetworkTimeServiceQuerying",
+        "SystemNotifications",
     ];
     [
         ("disable-features", features.join(",")),
@@ -43,8 +46,13 @@ const OFF: &[&str] = &[
     "search.suggest_enabled",
 ];
 
-/// Settings of the profile that hold a number, with the one that means "never".
-const NEVER: &[(&str, i32)] = &[("net.network_prediction_options", 2)];
+/// Settings of the profile that hold a number.
+const NUMBERS: &[(&str, i32)] = &[
+    // Never look up addresses before somebody goes there.
+    ("net.network_prediction_options", 2),
+    // As in Paseo, a page may open windows at any time, and not only after a press.
+    ("profile.default_content_setting_values.popups", 1),
+];
 
 pub fn set_profile() {
     let Some(profile) = cef::request_context_get_global_context() else {
@@ -66,7 +74,7 @@ pub fn set_profile() {
             value.set_bool(0);
         });
     }
-    for (name, number) in NEVER {
+    for (name, number) in NUMBERS {
         set(name, &|value| {
             value.set_int(*number);
         });

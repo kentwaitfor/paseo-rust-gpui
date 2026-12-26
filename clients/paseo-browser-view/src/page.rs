@@ -1,5 +1,7 @@
 //! The page itself: its picture, and the pointer over it.
 
+#[cfg(target_os = "macos")]
+use gpui::div;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementInputHandler, Entity, Hitbox,
@@ -9,9 +11,21 @@ use gpui::{
 use paseo_browser_link::{Button, Cursor, Held, PageAsk, Point as PagePoint, View};
 
 use crate::pane::BrowserPane;
+use crate::picture::Shown;
 
-/// Chromium moves 53 for each step of the wheel on Linux, which is three lines in GPUI.
+/// How far Chromium moves for each line of the wheel. On Linux, GPUI has three lines for a step of 53.
+#[cfg(not(target_os = "macos"))]
 const LINE: Pixels = px(53. / 3.);
+
+#[cfg(target_os = "macos")]
+const LINE: Pixels = px(40.);
+
+/// On a Mac, the view with the picture takes the mouse unless something in front of it does.
+const HITS: HitboxBehavior = if cfg!(target_os = "macos") {
+    HitboxBehavior::BlockMouse
+} else {
+    HitboxBehavior::Normal
+};
 
 /// What the pointer does with the page.
 #[derive(Default)]
@@ -25,10 +39,10 @@ impl BrowserPane {
     pub(crate) fn page(&self, cx: &Context<Self>) -> impl IntoElement {
         let (measured, drawn) = (cx.entity(), cx.entity());
         let focus = self.focus.clone();
-        canvas(
+        let page = canvas(
             move |bounds, window, cx| {
                 measure(&measured, bounds, window, cx);
-                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                window.insert_hitbox(bounds, HITS)
             },
             move |bounds, hitbox, window, cx| {
                 window.handle_input(&focus, ElementInputHandler::new(bounds, drawn.clone()), cx);
@@ -42,7 +56,14 @@ impl BrowserPane {
                 hear_pointer(&drawn, &hitbox, window);
             },
         )
-        .size_full()
+        .size_full();
+        #[cfg(target_os = "macos")]
+        let page = {
+            let under = self.layer.as_ref().map(|layer| layer.view());
+            let under = under.map(|view| div().absolute().size_full().child(view));
+            div().relative().size_full().children(under).child(page)
+        };
+        page
     }
 
     fn press(
@@ -117,6 +138,7 @@ fn measure(pane: &Entity<BrowserPane>, bounds: Bounds<Pixels>, window: &Window, 
         height: units(bounds.size.height),
         scale: window.scale_factor(),
     };
+    pane.read(cx).origin.set(bounds.origin);
     if !pane.read(cx).has_room(view) {
         let pane = pane.clone();
         window.defer(cx, move |window, cx| {
@@ -127,7 +149,16 @@ fn measure(pane: &Entity<BrowserPane>, bounds: Bounds<Pixels>, window: &Window, 
 
 fn draw(pane: &Entity<BrowserPane>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let (tabs, id) = pane.read_with(cx, |pane, _| (pane.tabs.clone(), pane.id.clone()));
-    let Some(picture) = tabs.update(cx, |tabs, cx| tabs.picture(&id, window, cx)) else {
+    let shown = tabs.update(cx, |tabs, cx| tabs.picture(&id, window, cx));
+    #[cfg(target_os = "macos")]
+    if let Some(layer) = &pane.read(cx).layer {
+        let surface = match &shown {
+            Some(Shown::Surface(surface)) => Some(&**surface),
+            _ => None,
+        };
+        layer.show(surface, window.scale_factor());
+    }
+    let Some(picture) = shown.and_then(Shown::image) else {
         return;
     };
     // While the size changes, the last picture keeps its own.

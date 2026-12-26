@@ -4,6 +4,7 @@
 //   node browser/build.mjs
 //   --into <folder>    put it there and not in browser/target/paseo-browser-host
 //   --test             also run its tests, which start the real Chromium
+//   --clipboard        with --test on a Mac: also run those that replace what the person has copied
 //   --apparmor         only print the file that Ubuntu needs in /etc/apparmor.d to allow its sandbox
 
 import { execFileSync } from "node:child_process";
@@ -126,7 +127,8 @@ const infoPlist = (name, identifier) => `<?xml version="1.0" encoding="UTF-8"?>
 `;
 
 /** Chromium starts a helper of its own for each kind of work, and finds it by its name. */
-const HELPERS = ["", " (Alerts)", " (GPU)", " (Plugin)", " (Renderer)"];
+// Chromium has one more, for notifications. It is not confined, and pages get no notifications.
+const HELPERS = ["", " (GPU)", " (Plugin)", " (Renderer)"];
 
 /** The same as `assemble` for a Mac, which finds libraries and helpers only in the folders of an app bundle. */
 async function bundle(cef, folder) {
@@ -168,6 +170,7 @@ async function main() {
     options: {
       into: { type: "string", default: path.join(TARGET, PROGRAM) },
       test: { type: "boolean", default: false },
+      clipboard: { type: "boolean", default: false },
       apparmor: { type: "boolean", default: false },
     },
   });
@@ -189,6 +192,8 @@ async function main() {
   // Each test starts a Chromium of its own.
   if (options.test) {
     cargo(["test", "--locked", "--release", "--", "--test-threads=4"]);
+    // These share one clipboard, so they can't run side by side.
+    if (options.clipboard) cargo(["test", "--locked", "--release", "--", "--ignored", "--test-threads=1"]);
     const clients = path.join(import.meta.dirname, "..", "clients");
     cargo(["test", "--locked", "-p", "paseo-browser-program", "--test", "real", "--", "--ignored"], clients);
   }

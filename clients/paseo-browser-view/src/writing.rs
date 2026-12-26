@@ -6,6 +6,7 @@ use gpui::{
     Bounds, Context, EntityInputHandler, KeyDownEvent, KeyUpEvent, ModifiersChangedEvent, Pixels,
     Point, UTF16Selection, Window, point, px, size,
 };
+use paseo_browser::pastes;
 use paseo_browser_link::{Key, PageAsk};
 
 use crate::page::held;
@@ -24,7 +25,13 @@ impl BrowserPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        cx.stop_propagation();
         let stroke = &event.keystroke;
+        // As in browsers, no page can keep the person there.
+        if self.whole.is_some() && stroke.key == "escape" {
+            self.ask(PageAsk::LeaveFullscreen, cx);
+            return;
+        }
         // With Ctrl or Command a key does something and writes nothing.
         let writes = !stroke.modifiers.control && !stroke.modifiers.platform;
         let ask = PageAsk::KeyDown {
@@ -33,8 +40,10 @@ impl BrowserPane {
             repeated: event.is_held,
             held: held(stroke.modifiers, None),
         };
+        if pastes(&stroke.key, held(stroke.modifiers, None)) {
+            self.share_clipboard(cx);
+        }
         self.ask(ask, cx);
-        cx.stop_propagation();
     }
 
     pub(crate) fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {

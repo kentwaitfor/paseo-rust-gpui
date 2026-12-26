@@ -15,6 +15,9 @@ node browser/build.mjs            # downloads CEF, which is Chromium as a librar
 node browser/build.mjs --test     # also runs the tests with the real Chromium
 ```
 
+On a Mac, Chromium uses the clipboard of the system. Tests that copy or paste would replace what you have copied, so there
+they only run with `--test --clipboard`.
+
 The program is then in `browser/target/paseo-browser-host`, with everything it needs beside it. The download is about
 260 MB on Linux and 106 MB on a Mac, and the script checks it against a known SHA-256. The tests load pages only from
 your own machine.
@@ -40,11 +43,14 @@ The app takes surfaces only from the program that it started. Without `--surface
 
 ## Use it in the app
 
-The Linux app looks for `browser/paseo-browser-host` beside its own program. To use one from another place, name it:
+The app looks for its own copy: on Linux it is `browser/paseo-browser-host` beside the app's program, and on a Mac it is
+`Contents/Frameworks/paseo-browser-host.app` in the app's bundle. To use one from another place, name it. This is for Linux:
 
 ```sh
-PASEO_BROWSER_HOST="$PWD/browser/target/paseo-browser-host" cargo run --manifest-path clients/Cargo.toml -p paseo-app
+PASEO_BROWSER_HOST="$PWD/browser/target/paseo-browser-host/paseo-browser-host" cargo run --manifest-path clients/Cargo.toml -p paseo-app
 ```
+
+On a Mac, the end of the path is `paseo-browser-host.app/Contents/MacOS/paseo-browser-host`.
 
 Without it, the app works as usual, and a web page says that the browser is missing. Cookies and other data of the pages are in the
 folder `browser` of the app's own data.
@@ -52,14 +58,26 @@ folder `browser` of the app's own data.
 ## What it holds to
 
 - **The sandbox is always on.** Nothing switches it off. Where the system does not allow one, the program says so to the app
-  and ends. It refuses Chromium's own switches.
+  and ends. It refuses Chromium's own switches. On Linux, Chromium itself gives its helper for the network none. No page
+  runs in that one, and a test sees to it that no other helper is without.
 - **It contacts nobody by itself.** `host/src/quiet.rs` switches off what Chromium asks Google for, and leads the rest to an
   address where nobody listens. So there is no warning about dangerous pages. A test reads Chromium's own log of what it
   asks for. That log also shows an address of Google's name server: Chromium asks the system for a way there, to see
   whether there is IPv6, and sends nothing.
 - **It reads no keys of the user.** Cookies are kept without a key from the system's store of passwords.
-- **It has no windows.** Until the app can show them, a page's dialogs are answered with "no", and menus and choosers for files stay
-  closed.
+- **The person decides what a page may do.** As in Paseo, a page may fill the screen and write to the clipboard after a
+  press. It may show a message and open tabs and windows at any time. All else is refused, and Chromium tells pages so at
+  once: the camera, the microphone, the place, notifications, reading the clipboard, motion sensors, keeping the screen
+  on, and what `host/src/refused.rs` lists besides. A few of these have no setting. For them the program keeps a page
+  open that nobody sees. Files that a page reads or saves are chosen in the system's dialog, one by one. The app shows
+  all of these windows, because the program has none.
+- **Pages have no `showOpenFilePicker` and its like.** Chromium crashes when a page wants to change a file that it got
+  this way, because it has no window here to ask in.
+- **It opens no port.** The tools for developers are a page of Chromium's own. The program carries what they and the page say
+  to each other.
+
+On Linux, Chromium has a clipboard of its own. The app puts there what is on the system's clipboard right before
+somebody pastes, so a page never knows more of it. On a Mac, Chromium uses the clipboard of the system.
 
 It plays no H.264 and no AAC, because CEF's own builds leave them out.
 

@@ -125,6 +125,15 @@ impl Driver {
         self.click_with(MouseButton::Right, name);
     }
 
+    pub fn right_click_at(&mut self, place: Point<Pixels>) {
+        let none = Modifiers::default();
+        self.window.simulate_mouse_move(place, None, none);
+        self.window
+            .simulate_mouse_down(place, MouseButton::Right, none);
+        self.window
+            .simulate_mouse_up(place, MouseButton::Right, none);
+    }
+
     pub fn click_at(&mut self, place: Point<Pixels>) {
         self.click_at_holding(place, Modifiers::default());
     }
@@ -341,6 +350,12 @@ impl Driver {
     /// Chooses files in the system's dialog that is open, or closes it with `None`.
     pub fn choose_files(&mut self, paths: Option<Vec<PathBuf>>) {
         self.window.simulate_path_prompt_response(|_| paths);
+        self.window.run_until_parked();
+    }
+
+    /// Chooses the place for a new file in the system's dialog that is open, or closes it with `None`.
+    pub fn choose_place(&mut self, path: Option<PathBuf>) {
+        self.window.simulate_new_path_selection(|_| path);
         self.window.run_until_parked();
     }
 

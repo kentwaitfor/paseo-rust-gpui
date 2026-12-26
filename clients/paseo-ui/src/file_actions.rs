@@ -35,9 +35,18 @@ pub struct OpenFileOffers {
 impl OpenFileOffers {
     /// For the menu that is called `menu`. The path can always be copied.
     pub fn entries(&self, menu: &Name) -> Vec<Entry<OpenFileAction>> {
+        self.entries_among(menu, |action| action)
+    }
+
+    /// The same for a menu that has other actions, too.
+    pub fn entries_among<B>(
+        &self,
+        menu: &Name,
+        choose: impl Fn(OpenFileAction) -> B,
+    ) -> Vec<Entry<B>> {
         use OpenFileAction as A;
         let item = |action, name, label: SharedString, icon| {
-            Item::new(Name::of(menu.as_str(), name), label, action).icon_of(icon, SM)
+            Item::new(Name::of(menu.as_str(), name), label, choose(action)).icon_of(icon, SM)
         };
         let reveal = self.file_manager.as_ref().map(|program| {
             let label = format!("Reveal in {program}").into();

@@ -7,7 +7,7 @@ use std::rc::Rc;
 use async_channel::{Sender, unbounded};
 use gpui::prelude::*;
 use gpui::{Context, Entity, MouseButton, Pixels, Window, div, point, px, size};
-use paseo_browser::{BrowserId, Browsers, Engine, Pictures, Told, Viewport};
+use paseo_browser::{BrowserId, Browsers, Engine, Picture, Pictures, Told, Viewport};
 use paseo_browser_link::{Ask, Buffer, Button, PageAsk, PageId, PageTell, PixelArea, Point, Tell};
 use paseo_browser_view::{BrowserEvent, BrowserPane, BrowserTabs, Start, names};
 use paseo_shortcuts::Platform;
@@ -15,6 +15,9 @@ use paseo_ui::driver::Driver;
 use paseo_ui::shortcuts;
 use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
+
+#[path = "pane/wishes.rs"]
+mod wishes;
 
 /// The program that is not there.
 #[derive(Clone, Default)]
@@ -108,6 +111,15 @@ impl Person {
         }
     }
 
+    /// The keys are those of the other systems, wherever the test runs.
+    fn has_no_mac(&mut self) {
+        let platform = Platform {
+            is_mac: false,
+            is_desktop: true,
+        };
+        self.driver.update(|_, cx| shortcuts::pretend(platform, cx));
+    }
+
     /// What was asked since the last time.
     fn asked(&self) -> Vec<Ask> {
         self.program.asked.take()
@@ -192,6 +204,7 @@ fn a_tab_opens_its_page_in_the_room_below_the_bar() {
 #[test]
 fn somebody_types_an_address() {
     let mut person = Person::at(None);
+    person.has_no_mac();
     assert_eq!(person.address(), "");
     person.asked();
     person.driver.click(&names::ADDRESS);
@@ -321,15 +334,7 @@ fn the_right_button_and_the_wheel_go_to_the_page() {
 fn keys_go_to_the_page_except_those_of_the_tab() {
     let mut person = Person::at(None);
     let page = names::page(&person.id);
-    person.driver.update(|_, cx| {
-        shortcuts::pretend(
-            Platform {
-                is_mac: false,
-                is_desktop: true,
-            },
-            cx,
-        )
-    });
+    person.has_no_mac();
     person.driver.click(&page);
     person.asked();
     person.driver.press("a");
@@ -369,8 +374,8 @@ impl Pictures for Red {
         (2, 2)
     }
 
-    fn read(&self, _: Buffer) -> Option<Vec<u8>> {
-        Some([0, 0, self.0, 255].repeat(4))
+    fn read(&self, _: Buffer) -> Option<Picture> {
+        Some(Picture::Pixels([0, 0, self.0, 255].repeat(4)))
     }
 }
 

@@ -4711,6 +4711,7 @@ dependencies = [
  "memmap2",
  "paseo-browser",
  "paseo-browser-link",
+ "paseo-browser-surfaces",
 ]
 
 [[package]]
@@ -4728,11 +4729,17 @@ name = "paseo-browser-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "async-channel",
+ "base64",
  "gpui",
  "gpui_platform",
  "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-quartz-core 0.3.2",
  "paseo-browser",
  "paseo-browser-link",
+ "paseo-browser-surfaces",
  "paseo-shortcuts",
  "paseo-ui",
 ]

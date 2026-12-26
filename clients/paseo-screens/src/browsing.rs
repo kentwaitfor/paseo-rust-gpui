@@ -183,7 +183,11 @@ impl Screens {
     ) {
         match event {
             BrowserEvent::Changed(_) | BrowserEvent::Program => self.show_tabs(cx),
-            BrowserEvent::Drawn(_) => {}
+            // The page is with its pane or its own window then.
+            BrowserEvent::Drawn(_)
+            | BrowserEvent::Wants { .. }
+            | BrowserEvent::Window { .. }
+            | BrowserEvent::ToFront(_) => {}
             // As in Paseo, it opens where the user is.
             BrowserEvent::WantsTab { from, address } => {
                 let from = Subject::Browser(from.0.clone());

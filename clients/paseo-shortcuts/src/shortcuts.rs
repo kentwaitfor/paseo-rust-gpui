@@ -97,6 +97,12 @@ impl Shortcut {
             && !(press.repeats && self.is_once && is_last)
     }
 
+    /// Whether it works for keys that a web page has no use for. `writes` tells whether one writes in the page.
+    fn works_from_page(&self, writes: bool, is_mac: bool) -> bool {
+        !(writes && self.when.is_beside_text())
+            && self.combos().iter().all(|combo| combo.leaves_page(is_mac))
+    }
+
     fn meets(&self, other: &Self, platform: Platform) -> Option<Meeting> {
         let is_possible = self.id != other.id
             && self.is_on(platform)
@@ -272,6 +278,31 @@ impl Shortcuts {
         time: Duration,
         can_run: impl Fn(Action) -> bool,
     ) -> Found {
+        self.find_among(|_| true, press, now, time, can_run)
+    }
+
+    /// The same for a key that a web page got first and has no use for.
+    pub fn find_from_page(
+        &self,
+        press: &Press,
+        writes: bool,
+        now: &Situation,
+        time: Duration,
+        can_run: impl Fn(Action) -> bool,
+    ) -> Found {
+        let is_mac = now.platform.is_mac;
+        let works = |shortcut: &Shortcut| shortcut.works_from_page(writes, is_mac);
+        self.find_among(works, press, now, time, can_run)
+    }
+
+    fn find_among(
+        &self,
+        counts: impl Fn(&Shortcut) -> bool,
+        press: &Press,
+        now: &Situation,
+        time: Duration,
+        can_run: impl Fn(Action) -> bool,
+    ) -> Found {
         let begun = self.begun.as_ref().filter(|begun| time < begun.ends);
         let step = begun.map_or(0, |begun| begun.step);
         let is_mac = now.platform.is_mac;
@@ -280,7 +311,8 @@ impl Shortcuts {
             let is_begun = |begun: &Begun| begun.ids.contains(&shortcut.id);
             let is_next = begun.is_none_or(is_begun)
                 && shortcut.is_pressed(step, press, is_mac)
-                && shortcut.when.holds(now);
+                && shortcut.when.holds(now)
+                && counts(shortcut);
             if !is_next {
                 continue;
             }
@@ -389,4 +421,48 @@ fn conflict(one: &Shortcut, other: &Shortcut, platform: Platform) -> Option<Conf
         other: other.id,
         kind: one.meets(other, platform)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::when::Focus;
+
+    fn from_page(key: &str, place: &str, is_mac: bool, writes: bool) -> Vec<Action> {
+        let press = Press {
+            key: key.into(),
+            place: place.into(),
+            ctrl: !is_mac,
+            meta: is_mac,
+            ..Press::default()
+        };
+        let now = Situation {
+            platform: Platform {
+                is_mac,
+                is_desktop: true,
+            },
+            focus: Focus::Browser,
+            has_command_center: false,
+        };
+        let shortcuts = Shortcuts::new(Changes::default());
+        let found = shortcuts.find_from_page(&press, writes, &now, Duration::ZERO, |_| true);
+        found.runs.iter().map(|run| run.action).collect()
+    }
+
+    #[test]
+    fn browsers_on_a_mac_keep_the_keys_for_back_and_forward() {
+        assert_eq!(from_page("[", "BracketLeft", true, false), []);
+        let elsewhere = from_page("[", "BracketLeft", false, false);
+        assert_eq!(elsewhere, [Action::PreviousWorkspace]);
+    }
+
+    #[test]
+    fn some_keys_do_not_count_where_one_writes() {
+        for shortcut in &Shortcuts::new(Changes::default()).all {
+            let is_beside = shortcut.when.is_beside_text();
+            let leaves = shortcut.works_from_page(false, false);
+            assert_eq!(shortcut.works_from_page(true, false), leaves && !is_beside);
+        }
+        assert_eq!(from_page("b", "KeyB", false, true), [Action::ToggleSidebar]);
+    }
 }

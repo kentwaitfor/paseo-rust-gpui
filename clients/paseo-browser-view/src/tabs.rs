@@ -2,19 +2,20 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::Arc;
 
 use async_channel::Receiver;
-use gpui::{App, Context, EventEmitter, RenderImage, Task, Window};
+use gpui::{App, Context, EntityId, EventEmitter, Task, WeakEntity, Window};
 use paseo_browser::Viewport;
 use paseo_browser::{
     Address, Browser, BrowserId, Browsers, Drawing, Engine, Heard, Icons, Pages, Running, Told,
-    Trouble,
+    Trouble, Wish,
 };
-use paseo_browser_link::{PageAsk, View};
+use paseo_browser_link::{Ask, Copied, PageAsk, Place, View};
 use paseo_ui::storage::storage;
 
-use crate::picture::Surface;
+use crate::clipboard;
+use crate::pane::BrowserPane;
+use crate::picture::{Shown, Surface};
 
 /// The program, and what it tells. That ends when the program does.
 pub type Started = (Box<dyn Engine>, Receiver<Told>);
@@ -31,12 +32,26 @@ pub enum BrowserEvent {
     Program,
     /// The page of `from` asked for a tab beside it.
     WantsTab { from: BrowserId, address: Address },
+    /// Only this pane does what the page asks. There can be more of them, in other windows.
+    Wants { pane: EntityId, wish: Wish },
+    /// This pane opens the window that belongs to its page, or brings it to the front.
+    Window {
+        pane: EntityId,
+        id: BrowserId,
+        place: Place,
+    },
+    /// The window of this page has to be seen.
+    ToFront(BrowserId),
 }
 
 pub struct BrowserTabs {
     pages: Pages,
     start: Option<Start>,
     surfaces: BTreeMap<BrowserId, Surface>,
+    /// Those that show a page. The one that somebody used last is at the end.
+    panes: Vec<(BrowserId, WeakEntity<BrowserPane>)>,
+    /// What the pages have of the clipboard of the system.
+    shared: Option<Copied>,
     /// As it was written last.
     kept: Option<String>,
     kept_icons: Option<String>,
@@ -57,6 +72,8 @@ impl BrowserTabs {
             ),
             start,
             surfaces: BTreeMap::new(),
+            panes: Vec::new(),
+            shared: None,
             kept,
             kept_icons: icons,
             _hearing: Task::ready(()),
@@ -69,7 +86,12 @@ impl BrowserTabs {
     }
 
     pub fn get(&self, id: &BrowserId) -> Option<&Browser> {
-        self.pages.browsers().get(id)
+        self.pages.get(id)
+    }
+
+    /// Whether it is a window that a page opened, and not a tab.
+    pub(crate) fn is_window(&self, id: &BrowserId) -> bool {
+        self.pages.is_window(id)
     }
 
     /// The picture of its page, as a PNG in base64.
@@ -89,9 +111,6 @@ impl BrowserTabs {
 
     pub fn close(&mut self, id: &BrowserId, cx: &mut Context<Self>) {
         self.pages.remove(id);
-        if let Some(picture) = self.surfaces.remove(id).and_then(|surface| surface.shown) {
-            cx.drop_image(picture, None);
-        }
         self.changed(id.clone(), cx);
     }
 
@@ -126,6 +145,36 @@ impl BrowserTabs {
         self.pages.ask(id, ask);
     }
 
+    /// Somebody uses this pane now, so what its page asks is for it.
+    pub(crate) fn uses(&mut self, id: &BrowserId, pane: WeakEntity<BrowserPane>) {
+        self.panes
+            .retain(|(_, other)| *other != pane && other.upgrade().is_some());
+        self.panes.push((id.clone(), pane));
+    }
+
+    fn pane(&self, id: &BrowserId) -> Option<EntityId> {
+        let mut panes = self.panes.iter().rev();
+        let own = |(of, pane): &(BrowserId, WeakEntity<BrowserPane>)| {
+            let pane = pane.upgrade().filter(|_| of == id);
+            pane.map(|pane| pane.entity_id())
+        };
+        panes.find_map(own)
+    }
+
+    /// Call this before a page pastes.
+    pub(crate) fn share_clipboard(&mut self, cx: &App) {
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let Some(copied) = clipboard::read(cx) else {
+            return;
+        };
+        if self.shared.as_ref() != Some(&copied) {
+            let copied = self.shared.insert(copied).clone();
+            self.pages.ask_program(&Ask::Clipboard { copied });
+        }
+    }
+
     pub(crate) fn is_shown(&self, id: &BrowserId) -> bool {
         self.pages.is_shown(id)
     }
@@ -144,6 +193,7 @@ impl BrowserTabs {
         let Some(start) = &self.start else { return };
         match start() {
             Ok((engine, told)) => {
+                self.shared = None;
                 self.pages.runs(Running::Yes(engine));
                 self._hearing = cx.spawn(async move |tabs, cx| {
                     while let Ok(told) = told.recv().await {
@@ -178,11 +228,7 @@ impl BrowserTabs {
             Heard::Nothing => {}
             Heard::Tab(id) => self.changed(id, cx),
             Heard::Program => {
-                for surface in std::mem::take(&mut self.surfaces).into_values() {
-                    if let Some(picture) = surface.shown {
-                        cx.drop_image(picture, None);
-                    }
-                }
+                self.forget(|_, _| false, cx);
                 cx.emit(BrowserEvent::Program);
                 cx.notify();
             }
@@ -197,10 +243,43 @@ impl BrowserTabs {
                 cx.emit(BrowserEvent::Drawn(id));
             }
             Heard::WantsTab { from, address } => cx.emit(BrowserEvent::WantsTab { from, address }),
+            Heard::Window { from, id, place } => match self.pane(&from) {
+                Some(pane) => cx.emit(BrowserEvent::Window { pane, id, place }),
+                None => self.close(&id, cx),
+            },
+            Heard::ToFront(id) => cx.emit(BrowserEvent::ToFront(id)),
+            Heard::Wants(id, wish) => match (self.pane(&id), wish) {
+                (Some(pane), wish) => cx.emit(BrowserEvent::Wants { pane, wish }),
+                // The page waits for these.
+                (None, Wish::Message { question, .. }) => {
+                    let yes = false;
+                    self.ask(&id, PageAsk::Answer { question, yes });
+                }
+                (None, Wish::Files { question, .. }) => {
+                    let files = Vec::new();
+                    self.ask(&id, PageAsk::Files { question, files });
+                }
+                (None, Wish::Menu { .. } | Wish::Fullscreen(_) | Wish::Key(_)) => {}
+            },
+            Heard::Copied(copied) => {
+                clipboard::write(&copied, cx);
+                self.shared = Some(copied);
+            }
+        }
+    }
+
+    /// Lets go of the pictures of all pages but those that stay.
+    fn forget(&mut self, stays: impl Fn(&Pages, &BrowserId) -> bool, cx: &mut Context<Self>) {
+        let gone = |id: &BrowserId, _: &mut Surface| !stays(&self.pages, id);
+        for (_, surface) in self.surfaces.extract_if(.., gone) {
+            if let Some(picture) = surface.shown.and_then(Shown::image) {
+                cx.drop_image(picture, None);
+            }
         }
     }
 
     fn changed(&mut self, id: BrowserId, cx: &mut Context<Self>) {
+        self.forget(|pages, id| pages.get(id).is_some(), cx);
         let text = self.pages.browsers().text();
         if self.kept.as_ref() != Some(&text) {
             storage(cx).write(Browsers::NAME, &text);
@@ -225,7 +304,7 @@ impl BrowserTabs {
         id: &BrowserId,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<Shown> {
         let surface = self.surfaces.get_mut(id)?;
         let (before, free) = surface.read();
         let shown = surface.shown.clone();

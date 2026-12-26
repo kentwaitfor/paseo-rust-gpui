@@ -1,17 +1,20 @@
 //! One browser tab on the screen.
 
+use std::cell::Cell;
+
 use gpui::prelude::*;
 use gpui::{
-    App, BoxShadow, Context, Entity, FocusHandle, Focusable, Modifiers, Subscription, Window,
+    AnyElement, App, BoxShadow, Context, Entity, FocusHandle, Focusable, Modifiers, Pixels, Point,
+    Subscription, Window,
 };
-use gpui::{div, point, px, size};
-use paseo_browser::{Browser, BrowserId, Device, PageKey, Viewport};
+use gpui::{anchored, deferred, div, point, px, size};
+use paseo_browser::{Browser, BrowserId, Device, Does, PageKey, Viewport};
 use paseo_browser_link::{Held, PageAsk, View};
 use paseo_shortcuts::{Action, Digit, Press};
 use paseo_ui::color::Color;
 use paseo_ui::menu::{Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::Named;
-use paseo_ui::shortcuts::{Answers, TEXT_FIELD, answer, platform};
+use paseo_ui::shortcuts::{Answers, WEB_PAGE, answer, platform};
 use paseo_ui::text_field::{Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
 
@@ -19,6 +22,8 @@ use crate::bar::{device_items, error};
 use crate::names;
 use crate::page::Pointer;
 use crate::tabs::{BrowserEvent, BrowserTabs};
+use crate::window;
+use crate::wishes::Whole;
 use crate::writing::Composing;
 
 pub struct BrowserPane {
@@ -28,6 +33,10 @@ pub struct BrowserPane {
     /// What the field got last, unless somebody types in it.
     written: String,
     pub(crate) menu: Entity<Menu<Viewport>>,
+    pub(crate) page_menu: Entity<Menu<Does>>,
+    /// Where the page is in the window.
+    pub(crate) origin: Cell<Point<Pixels>>,
+    pub(crate) whole: Option<Whole>,
     /// Of the page.
     pub(crate) focus: FocusHandle,
     pub(crate) pointer: Pointer,
@@ -36,6 +45,8 @@ pub struct BrowserPane {
     pub(crate) held: Modifiers,
     pub(crate) composing: Option<Composing>,
     is_active: bool,
+    #[cfg(target_os = "macos")]
+    pub(crate) layer: Option<crate::layer::Layer>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -62,6 +73,7 @@ impl BrowserPane {
         let menu = cx.new(|cx| {
             Menu::new(names::DEVICE_MENU, Opens::BelowAtEnd, cx).most(size(px(f32::MAX), px(360.)))
         });
+        let page_menu = cx.new(|cx| Menu::new(names::PAGE_MENU, Opens::Below, cx).distance(px(0.)));
         // Else a click in the page would come after a move of the focus to nowhere.
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
@@ -88,6 +100,13 @@ impl BrowserPane {
                     MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
                 },
             ),
+            cx.subscribe_in(&page_menu, window, Self::hear_menu),
+            cx.observe_window_bounds(window, Self::follow_size),
+            cx.on_release_in(window, |pane, window, _| {
+                if let Some(whole) = pane.whole.take() {
+                    whole.give_back(window);
+                }
+            }),
             cx.on_focus(&focus, window, Self::tell_focus),
             cx.on_blur(&focus, window, Self::tell_focus),
             cx.observe_window_activation(window, Self::tell_focus),
@@ -99,15 +118,21 @@ impl BrowserPane {
             address,
             written: String::new(),
             menu,
+            page_menu,
+            origin: Cell::default(),
+            whole: None,
             focus,
             pointer: Pointer::default(),
             view: None,
             held: Modifiers::default(),
             composing: None,
             is_active: false,
+            #[cfg(target_os = "macos")]
+            layer: crate::layer::Layer::new(window, cx),
             _subscriptions: subscriptions,
         };
         pane.follow(window, cx);
+        pane.is_used(cx);
         pane
     }
 
@@ -133,14 +158,31 @@ impl BrowserPane {
                 // All pages are gone, so that the next one is a new one.
                 self.view = None;
                 self.composing = None;
+                self.leave_screen(window, cx);
                 cx.notify();
             }
-            BrowserEvent::Changed(_) | BrowserEvent::Drawn(_) | BrowserEvent::WantsTab { .. } => {}
+            BrowserEvent::Wants { pane, wish } if *pane == cx.entity_id() => {
+                self.grant(wish.clone(), window, cx);
+            }
+            BrowserEvent::Window { pane, id, place } if *pane == cx.entity_id() => {
+                let opener = window.window_handle();
+                window::open(self.tabs.clone(), id.clone(), *place, opener, cx);
+            }
+            BrowserEvent::Changed(_)
+            | BrowserEvent::Drawn(_)
+            | BrowserEvent::WantsTab { .. }
+            | BrowserEvent::Wants { .. }
+            | BrowserEvent::Window { .. }
+            | BrowserEvent::ToFront(_) => {}
         }
     }
 
     /// Writes the address and the sizes as they are now.
     fn follow(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if !self.tabs.read(cx).is_shown(&self.id) {
+            // It failed, and nobody gives the screen back.
+            self.leave_screen(window, cx);
+        }
         let Some(browser) = self.tabs.read(cx).get(&self.id) else {
             return;
         };
@@ -171,8 +213,19 @@ impl BrowserPane {
         self.tabs.update(cx, BrowserTabs::start_again);
     }
 
-    fn tell_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let focused = self.focus.is_focused(window) && window.is_window_active();
+    /// What the page asks from now on is for this window.
+    pub(crate) fn is_used(&self, cx: &mut Context<Self>) {
+        let own = cx.weak_entity();
+        self.tabs.update(cx, |tabs, _| tabs.uses(&self.id, own));
+    }
+
+    pub(crate) fn tell_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Its own menu is a part of it.
+        let is_with_page = self.focus.is_focused(window) || self.page_menu.read(cx).is_open();
+        let focused = is_with_page && window.is_window_active();
+        if focused {
+            self.is_used(cx);
+        }
         self.ask(PageAsk::Focus { focused }, cx);
     }
 
@@ -199,12 +252,12 @@ impl BrowserPane {
         });
     }
 
-    fn frame(&self, browser: &Browser, cx: &Context<Self>) -> impl IntoElement {
+    fn frame(&self, browser: &Browser, window: &Window, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let page = self.page(cx);
         let clip = div()
             .named(names::page(&self.id))
-            .key_context(TEXT_FIELD)
+            .key_context(WEB_PAGE)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
@@ -212,8 +265,16 @@ impl BrowserPane {
             .flex_1()
             .min_h_0()
             .overflow_hidden();
+        if self.whole.is_some() {
+            let (all, ground) = (window.viewport_size(), theme.colors.surface0);
+            let room = div().w(all.width).h(all.height).flex().flex_col();
+            let clip = room.bg(ground).child(clip.child(page));
+            // Over all else in the window but the menus.
+            let whole = anchored().position(Point::default()).child(clip);
+            return deferred(whole).into_any_element();
+        }
         match browser.viewport {
-            Viewport::Responsive => clip.child(page),
+            Viewport::Responsive => clip.child(page).into_any_element(),
             Viewport::Fixed { width, height } => {
                 let (width, height) = (px(width as f32), px(height as f32));
                 let shadow = BoxShadow {
@@ -243,6 +304,7 @@ impl BrowserPane {
                     .bg(theme.colors.surface1)
                     .p_3()
                     .child(device)
+                    .into_any_element()
             }
         }
     }
@@ -250,6 +312,10 @@ impl BrowserPane {
 
 impl Render for BrowserPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "macos")]
+        if let Some(layer) = &self.layer {
+            layer.set_ground(cx.theme().colors.surface0.into(), cx);
+        }
         let tabs = self.tabs.read(cx);
         let browser = tabs.get(&self.id);
         let ground = div()
@@ -260,15 +326,20 @@ impl Render for BrowserPane {
         if !tabs.is_possible() {
             return ground.child(self.notice(None, window, cx));
         }
+        if tabs.is_window(&self.id) {
+            let page = browser.map(|browser| self.frame(browser, window, cx));
+            return ground.children(page).child(self.page_menu.clone());
+        }
         let failure = browser.and_then(|browser| browser.error.as_deref());
         ground
             .child(self.bar(browser, cx))
             .children(failure.map(|text| error(text, window, cx.theme())))
             .map(|ground| match (tabs.trouble(), browser) {
                 (Some(trouble), _) => ground.child(self.notice(Some(trouble), window, cx)),
-                (None, Some(browser)) => ground.child(self.frame(browser, cx)),
+                (None, Some(browser)) => ground.child(self.frame(browser, window, cx)),
                 (None, None) => ground,
             })
+            .child(self.page_menu.clone())
     }
 }
 

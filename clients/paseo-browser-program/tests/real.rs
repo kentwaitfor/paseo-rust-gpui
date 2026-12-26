@@ -29,8 +29,13 @@ struct Tab {
 impl Tab {
     fn at(name: &str, address: &str) -> Self {
         let path = std::env::var_os("PASEO_BROWSER_HOST").expect("the path of the program");
-        let data =
-            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        // Chromium's programs wait for a folder on an external disk until the person has allowed it.
+        let all = if cfg!(target_os = "macos") {
+            std::env::temp_dir()
+        } else {
+            env!("CARGO_TARGET_TMPDIR").into()
+        };
+        let data = all.join(format!("{name}-{}", std::process::id()));
         std::fs::create_dir_all(&data).unwrap();
         let (program, told) = Program::start(Path::new(&path), &data).unwrap();
         let (mut pages, id) = (

@@ -1,22 +1,53 @@
 //! One page: what the app asks of it.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::os::raw::c_int;
 use std::rc::Rc;
 
 use cef::*;
 use paseo_browser_link::{
-    Ask, Button, Held, Memory, PageAsk, PageId, PageTell, PixelArea, Point, View,
+    Ask, Button, Copied, Edit, Held, Key, Memory, PageAsk, PageId, PageTell, PixelArea, Point,
+    Tell, View,
 };
 use serde_json::json;
 
-use crate::events::Events;
+use crate::events::{Events, hears};
 use crate::input;
+use crate::keys;
+use crate::pages;
 use crate::pictures::{Layer, Pictures};
 use crate::post;
+use crate::questions::Questions;
 #[cfg(target_os = "macos")]
 use crate::surfaces::{self, Drawn, Studio, Surfaces};
-use crate::tell::tell_of;
+use crate::tell::{png, tell, tell_of};
+use crate::tools::{self, ToTools};
+
+/// What a page is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Web,
+    /// The tools for developers, for the page with this number.
+    Tools(PageId),
+}
+
+/// A key that went down.
+pub struct Pressed {
+    pub key: Key,
+    pub repeated: bool,
+    pub held: Held,
+}
+
+/// Nothing of the system is made for a page.
+pub fn window_of_pages() -> WindowInfo {
+    WindowInfo {
+        windowless_rendering_enabled: 1,
+        #[cfg(target_os = "macos")]
+        shared_texture_enabled: Studio::is_open().into(),
+        ..Default::default()
+    }
+}
 
 pub struct Page {
     pub id: PageId,
@@ -24,6 +55,15 @@ pub struct Page {
     pictures: RefCell<Option<Pictures>>,
     /// The list of a choice, which Chromium draws apart from the page.
     pub list: RefCell<Option<Layer>>,
+    pub questions: Questions,
+    /// Keys that went down and that Chromium may still give back.
+    keys: RefCell<VecDeque<Pressed>>,
+    /// Whether what is typed goes into a text.
+    #[cfg(target_os = "macos")]
+    pub writes: Cell<bool>,
+    pub kind: Kind,
+    /// The page with the tools for this one.
+    tools: RefCell<Option<(Rc<Page>, Option<Registration>)>>,
     #[cfg(target_os = "macos")]
     surfaces: RefCell<Option<Surfaces>>,
     /// The same list, where pictures are surfaces.
@@ -38,18 +78,33 @@ enum State {
     Open {
         browser: Browser,
         /// Keeps the answers of scripts coming.
-        _answers: Option<Registration>,
+        answers: Option<Registration>,
     },
     Closed,
 }
 
+pub fn settings_of_pages() -> BrowserSettings {
+    BrowserSettings {
+        windowless_frame_rate: 60,
+        // A page without a background lets the app shine through, as in Paseo.
+        background_color: 0,
+        ..Default::default()
+    }
+}
+
 impl Page {
-    pub fn new(id: PageId, view: View) -> Self {
+    pub fn new(id: PageId, view: View, kind: Kind) -> Self {
         Self {
             id,
             view: Cell::new(view),
             pictures: RefCell::default(),
             list: RefCell::default(),
+            questions: Questions::default(),
+            keys: RefCell::default(),
+            #[cfg(target_os = "macos")]
+            writes: Cell::default(),
+            kind,
+            tools: RefCell::default(),
             #[cfg(target_os = "macos")]
             surfaces: RefCell::default(),
             #[cfg(target_os = "macos")]
@@ -59,34 +114,70 @@ impl Page {
     }
 
     pub fn open(self: &Rc<Self>, address: &str) -> bool {
-        let window = WindowInfo {
-            windowless_rendering_enabled: 1,
-            #[cfg(target_os = "macos")]
-            shared_texture_enabled: Studio::is_open().into(),
-            ..Default::default()
-        };
-        let settings = BrowserSettings {
-            windowless_frame_rate: 60,
-            // A page without a background lets the app shine through, as in Paseo.
-            background_color: 0,
-            ..Default::default()
-        };
         let mut client = Events::new(self.clone());
         browser_host_create_browser(
-            Some(&window),
+            Some(&window_of_pages()),
             Some(&mut client),
             Some(&address.into()),
-            Some(&settings),
+            Some(&settings_of_pages()),
             None,
             None,
         ) == 1
+    }
+
+    fn open_tools(&self, host: &BrowserHost) {
+        let known = self.tools.borrow().as_ref().map(|(tools, _)| tools.clone());
+        let tools = known.unwrap_or_else(|| {
+            let tools = pages::tools(self);
+            let hears = host.add_dev_tools_message_observer(Some(&mut ToTools::new(tools.clone())));
+            self.tools.replace(Some((tools.clone(), hears)));
+            if !tools.open("about:blank") {
+                pages::closed(tools.id);
+            }
+            tools
+        });
+        self.tell(PageTell::Tools { page: tools.id });
+    }
+
+    fn browser(&self) -> Option<Browser> {
+        match &*self.state.borrow() {
+            State::Open { browser, .. } => Some(browser.clone()),
+            State::Opening(_) | State::Closed => None,
+        }
+    }
+
+    /// The page with this number is closed. If it was the one with the tools, nothing they changed stays.
+    pub fn loses(&self, closed: PageId) {
+        let is_it = |(tools, _): &mut (Rc<Self>, _)| tools.id == closed;
+        if self.tools.borrow_mut().take_if(is_it).is_none() {
+            return;
+        }
+        if let State::Open { browser, answers } = &mut *self.state.borrow_mut() {
+            // Chromium forgets what a listener wanted once there is none.
+            answers.take();
+            *answers = browser.host().and_then(|host| hears(&host, self));
+        }
+    }
+
+    /// As the page with tools, passes on what the other page says.
+    pub fn hear_as_tools(&self, message: &str) {
+        if let Some(frame) = self.browser().and_then(|browser| browser.main_frame()) {
+            frame.execute_java_script(Some(&tools::script(message).as_str().into()), None, 0);
+        }
+    }
+
+    /// Passes on what the tools for this page say.
+    pub fn hear_from_tools(&self, message: &str) {
+        if let Some(host) = self.browser().and_then(|browser| browser.host()) {
+            host.send_dev_tools_message(Some(message.as_bytes()));
+        }
     }
 
     /// Chromium has opened it.
     pub fn opened(&self, browser: &Browser, answers: Option<Registration>) {
         let open = State::Open {
             browser: browser.clone(),
-            _answers: answers,
+            answers,
         };
         let State::Opening(waiting) = self.state.replace(open) else {
             return;
@@ -102,7 +193,24 @@ impl Page {
     }
 
     pub fn closed(&self) {
+        if let Some((tools, _)) = self.tools.take() {
+            // Chromium is still busy with this page.
+            post(Ask::Page {
+                page: tools.id,
+                ask: PageAsk::Close,
+            });
+        }
+        self.questions.close();
         self.state.replace(State::Closed);
+    }
+
+    /// The key with this number that went down, and what was held then. Those before it were used.
+    pub fn pressed(&self, number: c_int) -> Option<Pressed> {
+        let mut keys = self.keys.borrow_mut();
+        let at = keys
+            .iter()
+            .position(|pressed| keys::code(&pressed.key.name) == number)?;
+        keys.drain(..=at).next_back()
     }
 
     pub fn tell(&self, what: PageTell) {
@@ -200,7 +308,25 @@ impl Page {
                 text,
                 repeated,
                 held,
-            } => input::key_down(host, &key, text, repeated, held),
+            } => {
+                #[cfg(target_os = "macos")]
+                if self.writes.get() && input::edit(host, &key, repeated, held) {
+                    return;
+                }
+                {
+                    let mut keys = self.keys.borrow_mut();
+                    keys.push_back(Pressed {
+                        key: key.clone(),
+                        repeated,
+                        held,
+                    });
+                    // Nobody types that fast.
+                    if keys.len() > 32 {
+                        keys.pop_front();
+                    }
+                }
+                input::key_down(host, &key, text, repeated, held);
+            }
             PageAsk::KeyUp { key, held } => {
                 host.send_key_event(Some(&input::key_event(KeyEventType::KEYUP, &key, held)))
             }
@@ -232,7 +358,7 @@ impl Page {
                 let params = json!({
                     "expression": script, "awaitPromise": true, "returnByValue": true, "userGesture": true,
                 });
-                let message = json!({ "id": id.0, "method": "Runtime.evaluate", "params": params });
+                let message = json!({ "id": tools::SCRIPTS + id.0 as c_int, "method": "Runtime.evaluate", "params": params });
                 if host.send_dev_tools_message(Some(message.to_string().as_bytes())) != 1 {
                     self.tell(PageTell::Result {
                         id,
@@ -240,6 +366,34 @@ impl Page {
                     });
                 }
             }
+            PageAsk::Edit { edit } => {
+                if let Some(frame) = browser.focused_frame() {
+                    match edit {
+                        Edit::Undo => frame.undo(),
+                        Edit::Redo => frame.redo(),
+                        Edit::Cut => frame.cut(),
+                        Edit::Copy => frame.copy(),
+                        Edit::Paste => frame.paste(),
+                        Edit::SelectAll => frame.select_all(),
+                    }
+                }
+            }
+            PageAsk::CopyImage { address } => {
+                host.download_image(
+                    Some(&address.as_str().into()),
+                    0,
+                    0,
+                    0,
+                    Some(&mut ImageReady::new()),
+                );
+            }
+            PageAsk::Download { address } => host.start_download(Some(&address.as_str().into())),
+            PageAsk::ReplaceWord { word } => host.replace_misspelling(Some(&word.as_str().into())),
+            PageAsk::LearnWord { word } => host.add_word_to_dictionary(Some(&word.as_str().into())),
+            PageAsk::Answer { question, yes } => self.questions.answer(question, yes),
+            PageAsk::Files { question, files } => self.questions.give(question, &files),
+            PageAsk::LeaveFullscreen => host.exit_fullscreen(0),
+            PageAsk::OpenTools => self.open_tools(host),
             PageAsk::Close => host.close_browser(1),
         }
     }
@@ -324,6 +478,21 @@ impl Page {
             y: pixels(area.y),
             width: pixels(area.width),
             height: pixels(area.height),
+        }
+    }
+}
+
+// Copies a picture as soon as it is there.
+wrap_download_image_callback! {
+    struct ImageReady {}
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _address: Option<&CefString>, _status: c_int, image: Option<&mut Image>) {
+            let Some(png) = image.and_then(|image| png(image)) else { return };
+            let copied = Copied { text: None, png: Some(png) };
+            #[cfg(target_os = "linux")]
+            crate::clipboard::put(copied.clone());
+            tell(&Tell::Copied { copied });
         }
     }
 }
