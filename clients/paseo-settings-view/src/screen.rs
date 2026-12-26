@@ -4,10 +4,12 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, ScrollHandle, Task,
-    WeakEntity, Window, div, px,
+    AnyView, App, Context, Div, Entity, EventEmitter, FontWeight, KeystrokeEvent, MouseButton,
+    ScrollHandle, Task, WeakEntity, Window, div, px,
 };
+use paseo_client::providers::Catalog;
 use paseo_hosts::{Connection, Look, Route, ServerId, place};
+use paseo_profiles_view::{ProfilesPage, Reach as ProfilesReach};
 use paseo_settings::host::HostSettings;
 use paseo_settings::providers::Provider;
 use paseo_ui::button::header_button;
@@ -26,21 +28,24 @@ use crate::about::About;
 use crate::appearance::Appearance;
 use crate::chat::Chat;
 use crate::choices::Choices;
-use crate::confirm::Confirm;
+use crate::confirm::{Act, Confirm};
 use crate::daemon::DaemonPage;
 use crate::general::{General, SetupAgain};
 use crate::host::{Host, Reach};
-use crate::hosts::{Hosts, Known, Wish};
+use crate::hosts::{Hosts, Known, Local, Wish};
 use crate::list::{back, groups};
+use crate::local_daemon::{Enabled, LocalDaemon, LocalDaemonCard, LocalHost};
 use crate::names;
 use crate::notifications::Notifications;
 use crate::page::{AppPage, HostPage, Page};
 use crate::projects::{ProjectPages, ProjectStore, Projects};
-use crate::providers::ProvidersPage;
+use crate::provider_sheet::ProviderSheet;
+use crate::providers::{ProvidersPage, Surface, Wanted};
 use crate::shortcuts::ShortcutsPage;
 use crate::sidebar::Sidebar;
 use crate::terminals::TerminalsPage;
 use crate::tools::{HostStore, ToolsPage};
+use crate::workspaces::WorkspacesPage;
 use paseo_ui::card::line;
 
 /// A question before something goes.
@@ -62,6 +67,8 @@ const MOST: f32 = 720.;
 pub enum HostChange {
     /// Asks for the form that adds one, or another way to one.
     Add,
+    /// The settings are to show the pages of this one.
+    Show(ServerId),
     Rename(ServerId, String),
     Look(ServerId, Look),
     Remove(ServerId),
@@ -70,7 +77,11 @@ pub enum HostChange {
 
 /// The person is done with the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Leave;
+pub enum Leave {
+    ToWorkspace,
+    /// On a phone. The settings stay behind the list of workspaces.
+    ToList,
+}
 
 /// Fills the window, by [`Shell::show_in_front`].
 pub struct SettingsScreen {
@@ -87,7 +98,15 @@ pub struct SettingsScreen {
     tools: Entity<ToolsPage>,
     terminals: Entity<TerminalsPage>,
     providers: Entity<ProvidersPage>,
+    /// The same for the sheet over a list of models.
+    provider_in_sheet: Entity<ProvidersPage>,
+    /// The list for the first setup.
+    providers_in_setup: Entity<ProvidersPage>,
+    profiles: Entity<ProfilesPage>,
+    workspaces: Entity<WorkspacesPage>,
     daemon: Entity<DaemonPage>,
+    local: Entity<LocalDaemonCard>,
+    local_host: LocalHost,
     host: Option<Host>,
     /// None for the list alone, which only a narrow window shows.
     page: Option<Page>,
@@ -112,13 +131,32 @@ impl SettingsScreen {
         let appearance = cx.new(|cx| Appearance::new(choices.clone(), window, cx));
         let sidebar = cx.new(|cx| Sidebar::new(choices.clone(), cx));
         let chat = cx.new(|cx| Chat::new(choices.clone(), window, cx));
-        let notifications = cx.new(|cx| Notifications::new(choices, cx));
+        let notifications = cx.new(|cx| Notifications::new(choices.clone(), cx));
+        let local = cx.new(|cx| LocalDaemonCard::new(shell, choices, cx));
+        cx.observe(&local, |screen, _, cx| screen.tell_hosts(cx))
+            .detach();
+        cx.subscribe(&local, |screen, _, Enabled(id), cx| {
+            cx.emit(HostChange::Show(id.clone()));
+            screen.open(Page::Host(HostPage::Daemon), cx);
+        })
+        .detach();
         let hosts = cx.new(Hosts::new);
         cx.subscribe_in(&hosts, window, Self::hear).detach();
         let projects = cx.new(|_| ProjectPages::new(shell));
         cx.observe(&projects, |_, _, cx| cx.notify()).detach();
-        let providers = cx.new(|_| ProvidersPage::new(shell));
+        let providers = cx.new(|_| ProvidersPage::new(shell, Surface::Page));
         cx.observe(&providers, |_, _, cx| cx.notify()).detach();
+        let providers_in_setup = cx.new(|_| ProvidersPage::new(shell, Surface::Setup));
+        cx.subscribe_in(
+            &providers_in_setup,
+            window,
+            |this, _, wanted: &Wanted, window, cx| {
+                this.show_in_sheet::<true>(wanted.0.clone(), window, cx);
+            },
+        )
+        .detach();
+        let profiles = cx.new(|cx| ProfilesPage::new(shell, window, cx));
+        cx.observe(&profiles, |_, _, cx| cx.notify()).detach();
         cx.observe(shell, |_, _, cx| cx.notify()).detach();
         cx.observe_keystrokes(Self::hear_key).detach();
         Self {
@@ -135,7 +173,13 @@ impl SettingsScreen {
             tools: cx.new(|cx| ToolsPage::new(shell, cx)),
             terminals: cx.new(|_| TerminalsPage::new(shell)),
             providers,
-            daemon: cx.new(|_| DaemonPage::new(shell)),
+            providers_in_setup,
+            provider_in_sheet: cx.new(|_| ProvidersPage::new(shell, Surface::Sheet)),
+            profiles,
+            workspaces: cx.new(|cx| WorkspacesPage::new(shell, cx)),
+            daemon: cx.new(|cx| DaemonPage::new(shell, local.clone(), cx)),
+            local,
+            local_host: LocalHost::Unknown,
             host: None,
             page: None,
             list_at: ScrollHandle::new(),
@@ -156,7 +200,15 @@ impl SettingsScreen {
                 .update(cx, |tools, cx| tools.set_online(is_online, has_skills, cx));
             self.terminals
                 .update(cx, |page, cx| page.set_online(is_online, cx));
-            self.providers
+            self.tell_providers(cx, |page, cx| page.set_online(is_online, cx));
+            let reach = match &host {
+                Some(host) if is_online && host.keeps_profiles => ProfilesReach::Ready,
+                Some(_) if is_online => ProfilesReach::Unsupported,
+                _ => ProfilesReach::Offline,
+            };
+            self.profiles
+                .update(cx, |page, cx| page.set_reach(reach, cx));
+            self.workspaces
                 .update(cx, |page, cx| page.set_online(is_online, cx));
             self.host = host;
             self.tell_daemon(cx);
@@ -169,6 +221,49 @@ impl SettingsScreen {
         self.hosts
             .update(cx, |hosts, cx| hosts.set_known(known, cx));
         self.tell_daemon(cx);
+        self.tell_hosts(cx);
+    }
+
+    /// The daemon that the desktop app starts by itself, and which host it is.
+    pub fn set_local_daemon(
+        &mut self,
+        daemon: Option<Rc<dyn LocalDaemon>>,
+        host: LocalHost,
+        cx: &mut Context<Self>,
+    ) {
+        self.local_host = if daemon.is_some() {
+            host.clone()
+        } else {
+            LocalHost::Unknown
+        };
+        self.local
+            .update(cx, |local, cx| local.set_daemon(daemon, host, cx));
+        self.look_at_local(cx);
+    }
+
+    fn look_at_local(&self, cx: &mut Context<Self>) {
+        self.local.update(cx, LocalDaemonCard::look);
+    }
+
+    fn can_enable_daemon(&self, cx: &App) -> bool {
+        let known = self.hosts.read(cx).known().iter();
+        let known = known.map(|host| host.id.clone());
+        self.local.read(cx).can_enable(known)
+    }
+
+    fn tell_hosts(&self, cx: &mut Context<Self>) {
+        let id = match &self.local_host {
+            LocalHost::Is(id) => Some(id.clone()),
+            LocalHost::None | LocalHost::Unknown => None,
+        };
+        let local = Local {
+            id,
+            is_own: self.local.read(cx).is_own(),
+            can_enable: self.can_enable_daemon(cx),
+        };
+        self.hosts
+            .update(cx, |hosts, cx| hosts.set_local(local, cx));
+        cx.notify();
     }
 
     fn tell_daemon(&self, cx: &mut Context<Self>) {
@@ -184,7 +279,8 @@ impl SettingsScreen {
             .update(cx, |tools, cx| tools.set_store(store.clone(), cx));
         self.terminals
             .update(cx, |page, cx| page.set_store(store.clone(), cx));
-        self.providers
+        self.tell_providers(cx, |page, cx| page.set_store(store.clone(), cx));
+        self.workspaces
             .update(cx, |page, cx| page.set_store(store.clone(), cx));
         self.daemon.update(cx, |page, cx| page.set_store(store, cx));
     }
@@ -194,16 +290,71 @@ impl SettingsScreen {
             .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.daemon
             .update(cx, |page, cx| page.set_settings(&settings, cx));
-        self.providers
+        self.tell_providers(cx, |page, cx| page.set_settings(&settings, cx));
+        self.workspaces
             .update(cx, |page, cx| page.set_settings(&settings, cx));
         self.tools
             .update(cx, |tools, cx| tools.set_settings(settings, cx));
     }
 
+    /// All that the host tells about its providers. Whoever chooses a model does so from these.
+    pub fn set_catalog(&mut self, catalog: &Catalog, cx: &mut Context<Self>) {
+        self.profiles
+            .update(cx, |page, cx| page.set_providers(Some(catalog.clone()), cx));
+        self.workspaces
+            .update(cx, |page, cx| page.set_providers(catalog.clone(), cx));
+    }
+
     /// How the providers of the host are, or why nobody can tell.
     pub fn set_providers(&mut self, told: Result<Vec<Provider>, String>, cx: &mut Context<Self>) {
-        self.providers
-            .update(cx, |page, cx| page.set_providers(told, cx));
+        self.tell_providers(cx, |page, cx| page.set_providers(told.clone(), cx));
+    }
+
+    fn tell_providers(
+        &self,
+        cx: &mut Context<Self>,
+        tell: impl Fn(&mut ProvidersPage, &mut Context<ProvidersPage>),
+    ) {
+        let all = [
+            &self.providers,
+            &self.provider_in_sheet,
+            &self.providers_in_setup,
+        ];
+        for page in all {
+            page.update(cx, &tell);
+        }
+    }
+
+    /// Opens the page of a provider in a sheet, over the list of models that the user chooses from.
+    pub fn show_provider(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_in_sheet::<false>(id, window, cx);
+    }
+
+    /// The list of the providers for the first setup.
+    pub fn providers_for_setup(&self) -> AnyView {
+        self.providers_in_setup.clone().into()
+    }
+
+    fn show_in_sheet<const IN_SETUP: bool>(
+        &self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let page = self.provider_in_sheet.clone();
+        page.update(cx, |page, cx| page.open(Some(id.clone()), cx));
+        let sheet = cx.new(|cx| ProviderSheet::<IN_SETUP>::new(shell.clone(), id, page, cx));
+        shell.update(cx, |shell, cx| {
+            shell.open_sheet(names::PROVIDER_SHEET, sheet, window, cx);
+        });
+    }
+
+    /// The page with the agent profiles, which is told by itself what the host keeps.
+    pub fn profiles(&self) -> Entity<ProfilesPage> {
+        self.profiles.clone()
     }
 
     /// Whose projects the settings show.
@@ -239,6 +390,7 @@ impl SettingsScreen {
         match wish.clone() {
             Wish::Open(id) => self.open_host(id, cx),
             Wish::Add => cx.emit(HostChange::Add),
+            Wish::EnableDaemon => self.local.update(cx, |local, cx| local.enable(true, cx)),
             Wish::Look(id, look) => cx.emit(HostChange::Look(id, look)),
             Wish::Rename(id) => self.rename(id, window, cx),
             Wish::Remove(id) => {
@@ -246,11 +398,23 @@ impl SettingsScreen {
                     return;
                 };
                 let name = &host.label;
-                let text = format!("Remove {name}? This will delete its saved connections.");
+                let is_local = self.local.read(cx).is_host(&id);
+                let (title, text) = if is_local && self.local.read(cx).is_own() {
+                    let text = "This will remove the localhost connection, turn off built-in \
+                        daemon management, and stop the managed daemon. Remote hosts remain \
+                        connected.";
+                    (
+                        "Remove localhost connection and stop daemon?",
+                        text.to_owned(),
+                    )
+                } else {
+                    let text = format!("Remove {name}? This will delete its saved connections.");
+                    ("Remove host", text)
+                };
                 let ask = Ask {
                     sheet: names::REMOVE_HOST_SHEET,
                     button: names::REMOVE_HOST_CONFIRM,
-                    title: "Remove host",
+                    title,
                     text,
                 };
                 self.ask(ask, HostChange::Remove(id), window, cx);
@@ -282,6 +446,7 @@ impl SettingsScreen {
 
     fn open_host(&mut self, id: Option<ServerId>, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(id, cx));
+        self.look_at_local(cx);
         self.page_at = ScrollHandle::new();
         cx.notify();
     }
@@ -289,19 +454,34 @@ impl SettingsScreen {
     /// Asks before the change is made. The page of a host that goes leads back to the list.
     fn ask(&self, ask: Ask, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
         let screen = cx.weak_entity();
-        let act = move |cx: &mut App| {
-            let _ = screen.update(cx, |screen, cx| {
-                if matches!(change, HostChange::Remove(_)) {
-                    screen.open_host(None, cx);
+        let local = self.local.clone();
+        let act: Act = Box::new(move |cx| {
+            let may = match &change {
+                HostChange::Remove(id) if local.read(cx).is_host(id) => {
+                    local.update(cx, |local, cx| local.let_go(cx))
                 }
-                cx.emit(change);
-            });
-        };
+                _ => Task::ready(true),
+            };
+            let (screen, change) = (screen.clone(), change.clone());
+            cx.spawn(async move |cx| {
+                let may = may.await;
+                if may {
+                    let _ = screen.update(cx, |screen, cx| {
+                        if matches!(change, HostChange::Remove(_)) {
+                            screen.open_host(None, cx);
+                        }
+                        cx.emit(change);
+                    });
+                }
+                may
+            })
+        });
         let confirm = cx.new(|_| Confirm {
             title: ask.title.into(),
             text: ask.text.into(),
             name: ask.button,
-            act: Some(Box::new(act)),
+            act,
+            is_busy: false,
         });
         let _ = self.shell.update(cx, |shell, cx| {
             shell.open_sheet(ask.sheet, confirm, window, cx);
@@ -351,13 +531,42 @@ impl SettingsScreen {
         self.page == Some(Page::Host(HostPage::Providers)) && self.providers.read(cx).is_open()
     }
 
+    fn shows_profiles(&self) -> bool {
+        self.page == Some(Page::Host(HostPage::AgentProfiles))
+    }
+
+    /// Goes on with `then`, but asks first if a profile would lose what was written.
+    fn leaving(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.shows_profiles() || !self.profiles.read(cx).is_changed(cx) {
+            then(self, window, cx);
+            return;
+        }
+        let may_leave = self
+            .profiles
+            .update(cx, |page, cx| page.may_leave(window, cx));
+        cx.spawn_in(window, async move |screen, cx| {
+            if may_leave.await {
+                // There may be no window any more.
+                let _ = screen.update_in(cx, |screen, window, cx| then(screen, window, cx));
+            }
+        })
+        .detach();
+    }
+
     pub fn open(&mut self, page: Page, cx: &mut Context<Self>) {
         self.hosts.update(cx, |hosts, cx| hosts.open(None, cx));
         self.projects
             .update(cx, |projects, cx| projects.open(None, cx));
         self.providers.update(cx, |page, cx| page.open(None, cx));
         if self.page != Some(page) {
+            self.profiles.update(cx, ProfilesPage::start_over);
             self.show_tools(page == Page::Host(HostPage::Tools), cx);
+            self.look_at_local(cx);
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
             self.page = Some(page);
             self.page_at = ScrollHandle::new();
@@ -374,6 +583,8 @@ impl SettingsScreen {
     /// As the settings open: with the list, or in a wide window with the first page.
     pub fn start_over(&mut self, cx: &mut Context<Self>) {
         self.show_tools(false, cx);
+        self.look_at_local(cx);
+        self.profiles.update(cx, ProfilesPage::start_over);
         self.shortcuts.update(cx, |page, cx| page.stop(cx));
         self.page = None;
         self.list_at = ScrollHandle::new();
@@ -382,7 +593,13 @@ impl SettingsScreen {
     }
 
     /// Back from a page to the list, or from the list to the workspace.
-    pub fn go_back(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leaving(window, cx, |screen, window, cx| {
+            screen.step_back(window, cx)
+        });
+    }
+
+    fn step_back(&mut self, window: &Window, cx: &mut Context<Self>) {
         let is_compact = self
             .shell
             .upgrade()
@@ -395,12 +612,13 @@ impl SettingsScreen {
         } else if is_compact && self.shows_provider(cx) {
             self.providers.update(cx, |page, cx| page.open(None, cx));
         } else if is_compact && self.page.take().is_some() {
+            self.profiles.update(cx, ProfilesPage::start_over);
             self.show_tools(false, cx);
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
             cx.notify();
         } else {
             self.shortcuts.update(cx, |page, cx| page.stop(cx));
-            cx.emit(Leave);
+            cx.emit(Leave::ToWorkspace);
         }
     }
 
@@ -417,14 +635,39 @@ impl SettingsScreen {
         }
     }
 
+    /// Whether a phone shows the list of all pages.
+    pub const fn is_at_list(&self) -> bool {
+        self.page.is_none()
+    }
+
+    /// The button of a phone. The key for the settings goes to the workspace from the list, too.
+    fn press_compact_back(cx: &Context<Self>) -> Press {
+        Box::new(cx.listener(|this, _, window, cx| {
+            if this.is_at_list() {
+                cx.emit(Leave::ToList);
+            } else {
+                this.go_back(window, cx);
+            }
+        }))
+    }
+
     fn press_back(cx: &Context<Self>) -> Press {
         Box::new(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
     }
 
     fn list(&self, page: Option<Page>, room: &Room, window: &Window, cx: &Context<Self>) -> Div {
-        let open =
-            |page| -> Press { Box::new(cx.listener(move |this, _, _, cx| this.open(page, cx))) };
+        let open = |page| -> Press {
+            Box::new(cx.listener(move |this, _, window, cx| {
+                this.leaving(window, cx, move |this, _, cx| this.open(page, cx));
+            }))
+        };
         let host = self.host.as_ref();
+        let enable = self.can_enable_daemon(cx).then(|| -> Press {
+            Box::new(cx.listener(|this, _, _, cx| {
+                this.local.update(cx, |local, cx| local.enable(true, cx));
+            }))
+        });
+        let host = host.ok_or(enable);
         let groups = groups(page, host, open, has_keyboard(cx), room, cx.theme(), window);
         div().children(groups)
     }
@@ -455,8 +698,12 @@ impl SettingsScreen {
                     .text_color(muted),
             );
         let back = Control::new(names::BACK, back, Ring::Inside(radius::FULL))
-            .on_click(Self::press_back(cx))
+            .on_click(Self::press_compact_back(cx))
             .tooltip(Tooltip::new("Back", Side::Right));
+        let add = self.shows_profiles().then(|| {
+            let page = &self.profiles;
+            ProfilesPage::add_button(page, room.sizing, window, cx)
+        });
         let (left, right) = room.buttons_beside;
         let insets = room.insets;
         let header = moves_window(div())
@@ -481,7 +728,12 @@ impl SettingsScreen {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(title),
                         ),
-                    ),
+                    )
+                    .children(add.flatten().map(|add| {
+                        // The header moves the window.
+                        let stop = |_: &_, _: &mut _, cx: &mut App| cx.stop_propagation();
+                        div().on_mouse_down(MouseButton::Left, stop).child(add)
+                    })),
             );
         let body = div()
             .id("settings-compact-body")
@@ -527,6 +779,16 @@ impl SettingsScreen {
                     .track_scroll(&self.list_at)
                     .child(self.list(Some(page), room, window, cx)),
             );
+        if self.shows_profiles() {
+            // It has a title and a drawer of its own.
+            let detail = div()
+                .named(names::DETAIL)
+                .flex_1()
+                .min_w(px(LEAST_BESIDE_LIST))
+                .h_full()
+                .child(self.profiles.clone());
+            return div().size_full().flex().child(list).child(detail);
+        }
         let size = theme.font_sizes.xl4;
         // The pages of one host, one project and one provider have titles of their own.
         let has_own = self.shows_host(cx) || self.shows_project(cx) || self.shows_provider(cx);
@@ -576,6 +838,8 @@ impl SettingsScreen {
             Page::Host(HostPage::Projects) => Some(div().child(self.projects.clone())),
             Page::Host(HostPage::Tools) => Some(div().child(self.tools.clone())),
             Page::Host(HostPage::Providers) => Some(div().child(self.providers.clone())),
+            Page::Host(HostPage::AgentProfiles) => Some(div().child(self.profiles.clone())),
+            Page::Host(HostPage::Workspaces) => Some(div().child(self.workspaces.clone())),
             Page::Host(HostPage::Terminals) => Some(div().child(self.terminals.clone())),
             Page::Host(HostPage::Daemon) => Some(div().child(self.daemon.clone())),
             Page::Host(_) => None,
@@ -623,6 +887,8 @@ impl Render for SettingsScreen {
         self.terminals.update(cx, |page, _| page.fit(room.sizing));
         self.providers
             .update(cx, |page, _| page.fit(room.is_compact, room.sizing));
+        self.profiles.update(cx, |page, _| page.fit(room));
+        self.workspaces.update(cx, |page, _| page.fit(room.sizing));
         self.daemon.update(cx, |page, _| page.fit(room.sizing));
         let content = if room.is_compact {
             self.compact(&room, window, cx)

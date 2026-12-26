@@ -23,6 +23,19 @@ pub(crate) fn decode_uri_component(text: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// `encodeURIComponent`.
+pub(crate) fn encode_uri_component(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            encoded.push(byte.into());
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 fn hex(digit: u8) -> Option<u8> {
     char::from(digit).to_digit(16).map(|value| value as u8)
 }

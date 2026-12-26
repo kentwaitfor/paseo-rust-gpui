@@ -1,0 +1,14 @@
+# The program that runs Chromium for the desktop apps. It has a workspace of its own, so that nothing else needs
+# Chromium's files.
+[workspace]
+resolver = "3"
+members = ["host"]
+
+[workspace.package]
+version = "0.22.4-alpha.1"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[profile.release]
+strip = true

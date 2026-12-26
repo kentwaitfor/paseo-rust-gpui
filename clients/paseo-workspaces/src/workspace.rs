@@ -1,5 +1,7 @@
 //! What a row tells of a workspace.
 
+use std::collections::BTreeSet;
+
 use paseo_client::chat::Time;
 use paseo_protocol::{
     CreationSnapshotWorkspace, CreationSnapshotWorkspaceWorkspaceKind, WorkspaceScriptHealth,
@@ -10,6 +12,7 @@ use crate::actions::Abilities;
 use crate::activity::Activity;
 use crate::change::ChangeRequest;
 use crate::key::{ProjectKey, WorkspaceKey};
+use crate::labels::{Label, LabelKey, LabelName};
 use crate::project::Host;
 use crate::state::State;
 
@@ -25,6 +28,8 @@ pub struct Workspace {
     pub folder: Option<String>,
     /// Its folder in few words.
     pub folder_label: Option<String>,
+    /// The folder, or that of its project, if this machine can show it.
+    pub near_folder: Option<String>,
     /// What its daemon is called.
     pub host_name: String,
     /// How many lines are new and gone since the last commit.
@@ -39,9 +44,15 @@ pub struct Workspace {
     pub heartbeats: i64,
     pub change: Option<ChangeRequest>,
     pub service: Option<Service>,
+    /// In the order in which it got them.
+    pub labels: Vec<Label>,
+    /// Of all that the daemon says it has, also those without a color.
+    pub(crate) label_keys: BTreeSet<LabelKey>,
     pub is_archiving: bool,
     pub(crate) can: Abilities,
     pub(crate) is_background: bool,
+    /// Since when the daemon has it in its state, whatever its agents do.
+    pub(crate) entered: Option<Time>,
     pub(crate) created: Option<Time>,
     pub(crate) last_prompt: Option<Time>,
     /// As the daemon writes it.
@@ -153,6 +164,11 @@ impl Workspace {
                 .workspace_directory
                 .clone()
                 .filter(|folder| !folder.trim().is_empty()),
+            near_folder: said
+                .workspace_directory
+                .as_ref()
+                .or(said.project_root_path.as_ref())
+                .and_then(|folder| host.near_folder(folder)),
             folder_label: said
                 .worktree_slug
                 .clone()
@@ -175,9 +191,19 @@ impl Workspace {
             heartbeats: said.heartbeat_count.unwrap_or_default(),
             change: change(said),
             service: Service::of(said.scripts.as_deref().unwrap_or_default()),
+            labels: host
+                .labels
+                .named(said.labels.as_deref().unwrap_or_default()),
+            label_keys: said
+                .labels
+                .iter()
+                .flatten()
+                .filter_map(|name| Some(LabelName::new(name)?.key()))
+                .collect(),
             is_archiving: flat(&said.archiving_at).is_some() || host.archiving.contains(&said.id),
             can: host.can,
             is_background: said.background == Some(true),
+            entered: time(flat(&said.status_entered_at).as_deref()),
             created: time(said.created_at.as_deref()),
             last_prompt: time(flat(&said.last_user_message_at).as_deref()),
             pinned: flat(&said.pinned_at).filter(|time| !time.is_empty()),

@@ -85,6 +85,10 @@ The tests that need the real OpenCode 2 are skipped too, unless `PARITY_OPENCODE
 never looks for one. Use version 2.4.2, which Paseo's own tests name: `npm install @opencode/cli@2.4.2` in an empty folder,
 then `node_modules/@opencode/cli-<system>-<processor>/bin/opencode`. With 2.6.7, one of these tests fails on Paseo as well.
 
+The test of a slow relay connection, `relay-transport.latency.e2e.test.ts`, only runs on Linux and with
+`PARITY_RELAY_LATENCY=1`. It needs `sudo` without a password, to make a network of its own with a delay. The machine's own
+network and files stay as they are, and the daemon does not run as root.
+
 With `timelinePlugin`, the daemon gets the plugin in `stand-ins/timeline-plugin`. It is a provider that puts any entry in
 a timeline.
 

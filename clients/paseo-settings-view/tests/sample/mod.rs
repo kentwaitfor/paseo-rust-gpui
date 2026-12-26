@@ -1,5 +1,7 @@
 //! What the original showed when it was measured, and a window with the settings.
 
+pub mod local;
+
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -8,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, Task, Window};
 use paseo_hosts::{Appearance, Connection, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
-use paseo_settings::host::{Change, HostSettings, RESUME_PROMPT, Resume, Runtime, Tools};
+use paseo_settings::host::{Change, HostSettings, Metadata, RESUME_PROMPT, Resume, Runtime, Tools};
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
 use paseo_settings::providers::{Chosen, Model, Provider, Status};
 use paseo_settings::skills::{Saved, Selection, Skills, State};
@@ -150,6 +152,9 @@ impl HostStore for Settings {
         agreed: Vec<String>,
         _: &gpui::App,
     ) -> Task<Result<Saved, String>> {
+        if let Some(why) = self.refusal.take() {
+            return Task::ready(Err(why.into()));
+        }
         let mut skills = self.skills.borrow_mut();
         let gone = skills.available.iter().filter(|name| !selection.has(name));
         let gone: Vec<_> = gone.cloned().collect();
@@ -167,7 +172,8 @@ pub struct App {
     pub screen: Entity<SettingsScreen>,
     pub choices: Entity<Choices>,
     pub storage: Rc<Memory>,
-    pub has_left: Rc<Cell<bool>>,
+    /// Once the settings were done with.
+    pub left: Rc<Cell<Option<Leave>>>,
     pub files: Rc<Files>,
     pub settings: Rc<Settings>,
 }
@@ -373,6 +379,7 @@ pub fn way(look: &str) -> Vec<Name> {
         "script" => vec![project("shop"), names::text("dev")],
         "tool-groups" => vec![names::TOOLS_ROW],
         "prompt" => vec![names::EDIT_PROMPT],
+        "instructions" => vec![names::INSTRUCTIONS_ROW],
         "skills" => vec![names::CHOOSE_SKILLS],
         "resume" => vec![names::EDIT_RESUME],
         "shortcut-menu" => vec![names::shortcut_actions(SHORTCUT)],
@@ -391,7 +398,7 @@ pub fn way(look: &str) -> Vec<Name> {
 /// A window as in a browser, where the original was measured, with the settings in it.
 pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
     let storage = Rc::new(Memory::default());
-    let has_left = Rc::new(Cell::new(false));
+    let left = Rc::new(Cell::new(None));
     let files = files();
     let settings = Rc::new(Settings::default());
     // Also where the tests run on something else.
@@ -434,6 +441,10 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
             runtime,
             tools,
             terminal_profiles: Some(profiles()),
+            metadata: Some(Metadata {
+                model: None,
+                instructions: Some(String::new()),
+            }),
             ..HostSettings::default()
         };
         screen.set_host_settings(own, cx);
@@ -442,8 +453,8 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         screen.set_projects(projects(), cx);
         screen
     });
-    let left = has_left.clone();
-    cx.subscribe(&screen, move |_, _, _: &Leave, _| left.set(true))
+    let own = left.clone();
+    cx.subscribe(&screen, move |_, _, leave: &Leave, _| own.set(Some(*leave)))
         .detach();
     shell.start(cx);
     shell.show_in_front(screen.clone().into(), window, cx);
@@ -451,7 +462,7 @@ pub fn shell(window: &mut Window, cx: &mut Context<Shell>) -> (Shell, App) {
         screen,
         choices,
         storage,
-        has_left,
+        left,
         files,
         settings,
     };
@@ -466,6 +477,7 @@ pub fn host(has_mcp_server: bool) -> Host {
         reach: Reach::Online,
         has_mcp_server,
         has_skills: true,
+        keeps_profiles: true,
         keeps_terminals: true,
         updates: Updates::No,
     }

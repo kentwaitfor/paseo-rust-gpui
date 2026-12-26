@@ -34,6 +34,8 @@ const MISSING: &[&str] = &[
     "script-edit-modal",
     "script-edit-modal-layer",
     "host-page-append-system-prompt-sheet",
+    "metadata-generation-instructions-sheet",
+    "metadata-generation-instructions-sheet-layer",
     "host-page-append-system-prompt-sheet-layer",
     "skill-selection-sheet-layer",
     "host-page-restart-recovery-sheet",
@@ -177,6 +179,9 @@ const WIDE_AS_TEXT: &[&str] = &[
     "provider-detail-title",
     "provider-shown-models-reset",
     "provider-refresh",
+    "metadata-generation-settings-info",
+    "metadata-generation-mode",
+    "metadata-generation-instructions-save",
 ];
 
 const WIDE: [f32; 2] = [1200., 900.];
@@ -239,6 +244,9 @@ fn beside(text: &str) -> Vec<Name> {
         "Show" => vec![names::SETUP_AGAIN],
         "Run" => vec![names::RUN_DIAGNOSTIC],
         "Play test" => vec![names::TEST_AUDIO],
+        "Automatic" => vec![names::metadata_mode("automatic")],
+        "Manual" => vec![names::metadata_mode("preferred")],
+        "Applied to all generated metadata on this host" => vec![paseo_ui::names::SHEET_SUBTITLE],
         "Star" => vec![names::STAR],
         "Sponsor" => vec![names::SPONSOR],
         "Community" => vec![names::COMMUNITY],
@@ -261,11 +269,24 @@ fn has_own_width(look: &Look) -> bool {
                 | "hosts/terminals"
                 | "hosts/daemon"
                 | "hosts/providers"
+                | "hosts/workspaces"
                 | "about"
                 | "general"
                 | "shortcuts"
         )
     )
+}
+
+/// How much less high the line below the title of a sheet is here. The browser that measured this
+/// sheet gave it 15 pixels. The one that measured the first setup on a phone gave it 14, as here.
+fn below_subtitle(look: &Look, id: &str) -> f32 {
+    let below = ["input-container", "input", "save"];
+    let part = id.strip_prefix("metadata-generation-instructions-");
+    if look.name == "instructions" && part.is_some_and(|part| below.contains(&part)) {
+        1.
+    } else {
+        0.
+    }
 }
 
 fn is_level(ours: Place, theirs: Place) -> bool {
@@ -283,6 +304,7 @@ fn too_long(look: &Look) -> Option<Range<f32>> {
         "When the agent",
         "When a terminal command is waiting",
         "Collect connection",
+        "Automatically archive clean",
         "Any connected host can run plugin code",
         "Free up memory",
         "Switch recent workspace (reverse)",
@@ -337,7 +359,8 @@ fn wrong(look: &Look) -> Vec<String> {
         if MISSING.contains(&&**id) {
             continue;
         }
-        let theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
+        let mut theirs: Place = serde_json::from_value(theirs.clone()).expect("four numbers");
+        theirs[1] -= below_subtitle(look, id);
         let (kind, rest) = id.split_once('-').expect("a longer name");
         let is_below = too_long(look)
             .is_some_and(|long| theirs[1] + theirs[3] > long.start && theirs[1] < long.end);
@@ -378,6 +401,7 @@ fn wrong(look: &Look) -> Vec<String> {
                 | "hosts/terminals"
                 | "hosts/daemon"
                 | "hosts/providers"
+                | "hosts/workspaces"
                 | "about"
         )
     );
@@ -411,6 +435,8 @@ fn wrong(look: &Look) -> Vec<String> {
             || look.page.as_deref() == Some("shortcuts") && is_beside_shortcut(text);
         // The page says it once more, and only one of both can be found.
         let is_title = look.page.as_deref() == Some("about") && text == "This device";
+        // The same for the row and its sheet.
+        let is_title = is_title || look.name == "instructions" && text == "Instructions";
         if is_unnamed || is_title || text.starts_with("When the agent is running") {
             continue;
         }
@@ -456,16 +482,20 @@ fn a_wide_window_leaves_from_any_page() {
     driver.click(&names::app_page(AppPage::Appearance));
     assert!(driver.find(&names::theme("dark")).is_some());
     driver.click(&names::BACK_TO_WORKSPACE);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
-fn type_text(driver: &mut Driver, field: &Name, text: &str) {
-    driver.click(field);
+fn select_all(driver: &mut Driver) {
     driver.press(if cfg!(target_os = "macos") {
         "cmd-a"
     } else {
         "ctrl-a"
     });
+}
+
+fn type_text(driver: &mut Driver, field: &Name, text: &str) {
+    driver.click(field);
+    select_all(driver);
     for letter in text.chars() {
         driver.press(&letter.to_string());
     }
@@ -591,9 +621,9 @@ fn a_phone_goes_back_to_the_list_first() {
     assert!(driver.find(&names::LIST).is_none());
     driver.click(&names::BACK);
     assert!(driver.find(&names::LIST).is_some());
-    assert!(!app.has_left.get());
+    assert_eq!(app.left.get(), None);
     driver.click(&names::BACK);
-    assert!(app.has_left.get());
+    assert!(app.left.get().is_some());
 }
 
 #[test]
@@ -676,4 +706,76 @@ fn the_first_setup_can_be_seen_again_once_there_is_a_host() {
     });
     driver.click(&names::SETUP_AGAIN);
     assert_eq!(asked.take(), 1);
+}
+
+#[test]
+fn a_font_with_an_open_quote_is_not_taken() {
+    let (mut driver, app) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Appearance));
+    for field in [names::INTERFACE_FONT, names::CODE_FONT] {
+        let kept = |driver: &mut Driver| {
+            driver.update(|_, cx| {
+                let settings = app.choices.read(cx).settings();
+                let font = if field == names::INTERFACE_FONT {
+                    settings.interface_font.as_str()
+                } else {
+                    settings.code_font.as_str()
+                };
+                font.to_owned()
+            })
+        };
+        driver.click(&field);
+        driver.type_text("'Fira Code', monospace");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace");
+        type_text(&mut driver, &field, "'foo");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace");
+        // The field shows what is kept: its end is typed on.
+        driver.click(&field);
+        select_all(&mut driver);
+        driver.press("right");
+        driver.type_text(", serif");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "'Fira Code', monospace, serif");
+        // Nothing means the font of the app.
+        type_text(&mut driver, &field, "x");
+        driver.press("backspace");
+        driver.press("enter");
+        assert_eq!(kept(&mut driver), "");
+    }
+}
+
+#[test]
+fn the_size_of_the_interface_counts_for_the_settings_too() {
+    let (mut driver, _) = started([1200., 1500.]);
+    driver.click(&names::app_page(AppPage::Appearance));
+    let title = |driver: &mut Driver| {
+        let title = names::text("Theme");
+        place(driver, &title).expect("a title")[3]
+    };
+    let before = title(&mut driver);
+    let mut heights = Vec::new();
+    for size in ["21", "10"] {
+        type_text(&mut driver, &names::INTERFACE_SIZE, size);
+        driver.press("tab");
+        heights.push(title(&mut driver));
+    }
+    assert!(
+        heights[0] > before && before > heights[1],
+        "{before} {heights:?}"
+    );
+}
+
+/// As in Paseo, a phone has other places in its sidebar. Without plugins there are none to choose.
+#[test]
+fn the_places_of_the_sidebar_follow_the_width_of_the_window() {
+    let (mut driver, _) = started(WIDE);
+    driver.click(&names::app_page(AppPage::Sidebar));
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_some());
+    driver.resize(size(px(354.), px(760.)));
+    assert!(driver.find(&names::text("Sidebar view")).is_some());
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_none());
+    driver.resize(size(px(1280.), px(900.)));
+    assert!(driver.find(&names::SIDEBAR_FOOTER).is_some());
 }

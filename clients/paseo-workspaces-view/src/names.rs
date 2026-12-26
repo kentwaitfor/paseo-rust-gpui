@@ -4,7 +4,7 @@ use paseo_client::subagents::SubagentKey;
 use paseo_ui::names::Name;
 use paseo_workspaces::importing::SessionKey;
 use paseo_workspaces::worktree_setup::Number;
-use paseo_workspaces::{GroupKey, ProjectKey, State, Subject, WorkspaceKey};
+use paseo_workspaces::{GroupKey, LabelColor, LabelName, ProjectKey, State, Subject, WorkspaceKey};
 
 /// Not Paseo's. There, the grouping decides what it is called.
 pub const LIST: Name = Name::new("sidebar-workspace-list-scroll");
@@ -156,6 +156,10 @@ pub fn project_menu(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-context-menu", project)
 }
 
+pub fn open_project_folder(project: &ProjectKey) -> Name {
+    Name::of("sidebar-project-menu-open-folder", project)
+}
+
 pub fn remove_project(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-menu-remove", project)
 }
@@ -178,6 +182,27 @@ pub fn archive_button(key: &WorkspaceKey) -> Name {
 /// `what` is one of the things to do, as Paseo calls it.
 pub fn menu_item(what: &str, key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-menu", format_args!("{what}-{key}"))
+}
+
+pub fn label_chip(name: &LabelName) -> Name {
+    Name::of("workspace-label-chip", name.as_str())
+}
+
+/// In the menu that chooses the labels of a workspace.
+pub fn label_choice(name: &LabelName) -> Name {
+    Name::of("workspace-label-picker-row", name.as_str())
+}
+
+/// Opens the menu that makes a label.
+pub const CREATE_LABEL: Name = Name::new("workspace-label-picker-create");
+/// Why the last change to the labels did not work.
+pub const LABEL_PROBLEM: Name = Name::new("workspace-label-picker-error");
+pub const NEW_LABEL: Name = Name::new("workspace-label-picker-create-name");
+pub const NEW_LABEL_COLORS: Name = Name::new("workspace-label-picker-create-colors");
+pub const SUBMIT_LABEL: Name = Name::new("workspace-label-picker-create-submit");
+
+pub fn label_swatch(color: LabelColor) -> Name {
+    Name::of("workspace-label-swatch", color.label().to_lowercase())
 }
 
 /// Not in Paseo, where the menu behind the three dots has no name.
@@ -324,6 +349,21 @@ pub fn setup_problem(number: Number) -> Name {
     Name::of(SETUP_PROBLEM.as_str(), number.0)
 }
 
+pub const RECENT: Name = Name::new("workspace-switcher-hud");
+pub const RECENT_BACKDROP: Name = Name::new("workspace-switcher-backdrop");
+pub const RECENT_LIST: Name = Name::new("workspace-switcher-list");
+pub const RECENT_FOOTER: Name = Name::new("workspace-switcher-footer");
+pub const RECENT_NO_PROJECT: Name = Name::new("workspace-switcher-no-project-icon");
+
+pub fn recent_row(key: &WorkspaceKey) -> Name {
+    Name::of("workspace-switcher-row", key)
+}
+
+/// `number` is the key that opens the workspace.
+pub fn recent_key(number: usize) -> Name {
+    Name::of("workspace-switcher-keycap", number)
+}
+
 pub const ADDING: Name = Name::new("add-project-flow");
 pub const ADDING_WAYS: Name = Name::new("add-project-flow-tabs");
 pub const ADDING_EXISTING: Name = Name::new("add-project-flow-tab-existing");
@@ -357,6 +397,11 @@ pub const IMPORTING_PROBLEMS: Name = Name::new("import-session-provider-errors")
 pub const IMPORTING_LIST: Name = Name::new("import-session-list");
 pub const IMPORTING_MORE: Name = Name::new("import-session-load-more");
 pub const IMPORTING_NOTHING: Name = Name::new("import-session-empty-state");
+
+/// While the user picks out several workspaces.
+pub fn checkbox(key: &WorkspaceKey) -> Name {
+    Name::of("sidebar-workspace-checkbox", key)
+}
 
 /// Asks a provider again that did not tell its sessions.
 pub fn importing_retry(provider: &str) -> Name {
@@ -401,4 +446,76 @@ fn encoded(text: &str) -> String {
         }
         all
     })
+}
+
+/// The menu for what the list shows, and how.
+pub const DISPLAY: Name = Name::new("sidebar-display-preferences-content");
+pub const DISPLAY_GROUPING: Name = Name::new("sidebar-display-grouping");
+pub const DISPLAY_SORT: Name = Name::new("sidebar-display-sort");
+/// In place of the orders that a daemon is too old for.
+pub const DISPLAY_OLD_DAEMON: Name = Name::new("sidebar-sort-update-host");
+pub const DISPLAY_TITLE: Name = Name::new("sidebar-display-title-source");
+pub const DISPLAY_SHOW: Name = Name::new("sidebar-display-show");
+pub const DISPLAY_CHECKS: Name = Name::new("sidebar-display-checks");
+pub const DISPLAY_PROJECTS: Name = Name::new("sidebar-display-project-filter");
+pub const ALL_PROJECTS: Name = Name::new("sidebar-project-filter-all");
+pub const DISPLAY_LABELS: Name = Name::new("sidebar-display-label-filter");
+pub const UNLABELLED: Name = Name::new("sidebar-label-filter-option-unlabelled");
+pub const CLEAR_LABELS: Name = Name::new("sidebar-label-filter-clear");
+pub const MANAGE_LABELS: Name = Name::new("sidebar-label-manage");
+/// The sheet "Manage labels".
+pub const MANAGER: Name = Name::new("workspace-label-manager");
+pub const MANAGER_SEARCH: Name = Name::new("workspace-label-manager-search");
+pub const MANAGER_NAME: Name = Name::new("workspace-label-manager-name");
+/// The frame of the field. Not in Paseo.
+pub const MANAGER_NAME_FIELD: Name = Name::new("workspace-label-manager-name-field");
+pub const MANAGER_COLORS: Name = Name::new("workspace-label-manager-colors");
+pub const MANAGER_DELETE: Name = Name::new("workspace-label-manager-delete");
+pub const MANAGER_SAVE: Name = Name::new("workspace-label-manager-save");
+pub const MANAGER_PROBLEM: Name = Name::new("workspace-label-manager-error");
+
+pub fn managed_label(name: &LabelName) -> Name {
+    Name::of("workspace-label-manager-label", name.as_str())
+}
+
+pub fn edit_label(name: &LabelName) -> Name {
+    Name::of("workspace-label-manager-edit", name.as_str())
+}
+
+pub const DISPLAY_BACKGROUND: Name = Name::new("sidebar-display-background");
+/// In the row of a workspace.
+pub const BRANCH: Name = Name::new("sidebar-workspace-branch");
+pub const PROJECT: Name = Name::new("sidebar-workspace-project");
+pub const DIFF: Name = Name::new("sidebar-workspace-diff-stat");
+
+pub fn grouping(word: &str) -> Name {
+    Name::of("sidebar-grouping", word)
+}
+
+pub fn sort(word: &str) -> Name {
+    Name::of("sidebar-sort", word)
+}
+
+pub fn title_source(word: &str) -> Name {
+    Name::of("sidebar-workspace-title-source", word)
+}
+
+pub fn row_item(word: &str) -> Name {
+    Name::of("sidebar-row-item", word)
+}
+
+pub fn checks_display(word: &str) -> Name {
+    Name::of("sidebar-checks-display", word)
+}
+
+pub fn trailing(word: &str) -> Name {
+    Name::of("sidebar-workspace-trailing", word)
+}
+
+pub fn project_choice(key: &ProjectKey) -> Name {
+    Name::of("sidebar-project-filter", &key.0)
+}
+
+pub fn label_filter(name: &str) -> Name {
+    Name::of("sidebar-label-filter-option", name)
 }

@@ -17,6 +17,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::agents::Snapshot;
+
 /// Something that a client can put in an order.
 pub trait Row {
     type Key: Copy + PartialEq + Serialize + DeserializeOwned;
@@ -287,7 +289,7 @@ fn time(text: &str) -> i64 {
     time.map_or(0, |time| time.as_millisecond())
 }
 
-impl Row for Agent {
+impl Row for Snapshot {
     type Key = AgentKey;
     const LIST: &'static str = "fetch_agents";
 
@@ -386,18 +388,15 @@ mod tests {
 
     use super::*;
 
-    fn agents() -> Vec<Agent> {
+    fn agents() -> Vec<Snapshot> {
         let agent = |id: &str, title: &str, minute: u8| {
             let plan = Plan {
                 id: id.into(),
                 title: Some(title.into()),
                 ..Plan::default()
             };
-            Agent::new(
-                plan,
-                Session::default(),
-                &format!("2026-01-01T00:0{minute}:00Z"),
-            )
+            let at = format!("2026-01-01T00:0{minute}:00Z");
+            Agent::new(plan, Session::default(), &at).into()
         };
         vec![
             agent("a", "Two", 2),

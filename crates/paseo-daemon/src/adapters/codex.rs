@@ -500,7 +500,7 @@ impl Codex {
             settings: offer.settings(Some(&model)),
             settled,
             facts: offer.facts(&turn.options),
-            usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
+            usage_scope: Some(Uuid::new_v4().to_string()),
             model: Some(model),
             thinking: effort,
             metadata_in_full: true,
@@ -1251,6 +1251,10 @@ impl Handle for Talk {
             self.look_back().await?;
             Ok(lock(&self.conversation).messages().names())
         })
+    }
+
+    fn can_stop_work(&self) -> bool {
+        true
     }
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

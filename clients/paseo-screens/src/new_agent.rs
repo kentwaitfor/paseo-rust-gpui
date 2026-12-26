@@ -351,8 +351,10 @@ impl Screens {
                 self.make_room(window, cx);
                 cx.notify();
             }
+            // There is nothing to see yet.
+            BoxEvent::Focused
             // Its box has no commands of Paseo.
-            BoxEvent::Run(_)
+            | BoxEvent::Run(_)
             // Nothing works or waits yet.
             | BoxEvent::Stop
             | BoxEvent::CancelSwitch
@@ -384,9 +386,10 @@ impl Screens {
                     });
                 }
             }
-            ProfileAct::Create(seed) => self.create_profile(seed, window, cx),
-            // Nothing asks for these until there are settings for profiles.
-            ProfileAct::Edit(_) | ProfileAct::EditAll => {}
+            // They have nothing to do with the agent.
+            ProfileAct::Create(_) | ProfileAct::Edit(_) | ProfileAct::EditAll => {
+                self.hear_profile(draft, act, window, cx);
+            }
         }
     }
 

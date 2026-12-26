@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, Entity, MouseButton, Role, SharedString, Window, div, px};
-use paseo_composer::models::{Heading, Offer, Row as Model};
+use paseo_composer::models::{Heading, Offer, Provider, Row as Model};
 use paseo_composer::profiles::{Profile, Seed};
 use paseo_ui::card;
 use paseo_ui::control::{Control, Press, Ring, Tooltip};
@@ -15,9 +15,10 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
+use paseo_ui::shell::{ProviderWanted, Shell};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
-use super::look::draw_look;
+use super::look::draw_look_of;
 use super::models::{Line, sign};
 use super::rows::HEADING;
 use crate::names;
@@ -46,7 +47,7 @@ pub(super) fn draw_profile(profile: &Profile, theme: &Theme) -> Line {
         is_muted: false,
         tag: None,
         description: Some(profile.summary.clone().into()),
-        sign: draw_look(profile, icon::SM, theme).into_any_element(),
+        sign: draw_look_of(profile, icon::SM, theme).into_any_element(),
         after: None,
         is_chosen: None,
     }
@@ -67,12 +68,40 @@ pub(super) fn draw_create(theme: &Theme) -> Line {
 
 /// Leads to where all profiles are.
 pub(super) fn draw_pencil(act: &Act, window: &Window, cx: &App) -> Control {
+    let act = act.clone();
+    let press = Box::new(move |_: &_, window: &mut Window, cx: &mut App| {
+        act(ProfileAct::EditAll, window, cx);
+    });
+    let named = (names::EDIT_PROFILES, "Edit agent profiles".into());
+    pencil_button(named, press, window, cx)
+}
+
+/// Opens the settings of a provider over the list, which stays.
+pub(super) fn draw_provider_pencil(id: &str, label: &str, window: &Window, cx: &App) -> Control {
+    let named = (
+        names::provider_settings(id),
+        format!("Open {label} settings").into(),
+    );
+    let id = id.to_owned();
+    let press = Box::new(move |_: &_, window: &mut Window, cx: &mut App| {
+        if let Some(shell) = window.root::<Shell>().flatten() {
+            shell.update(cx, |_, cx| cx.emit(ProviderWanted(id.clone())));
+        }
+    });
+    pencil_button(named, press, window, cx)
+}
+
+fn pencil_button(
+    (name, label): (Name, SharedString),
+    press: Press,
+    window: &Window,
+    cx: &App,
+) -> Control {
     let theme = cx.theme();
     let size = match is_compact(window) {
         true => px(32.),
         false => px(28.),
     };
-    let name = names::EDIT_PROFILES;
     let bright = theme.colors.foreground;
     let pencil = Icon::Pencil.draw(icon::XS, Sizing::Pointer);
     let pencil = pencil
@@ -84,7 +113,7 @@ pub(super) fn draw_pencil(act: &Act, window: &Window, cx: &App) -> Control {
         .group(name.as_str().to_owned())
         .named(name.clone())
         .role(Role::Button)
-        .aria_label("Edit agent profiles")
+        .aria_label(label)
         .flex_none()
         .size(size)
         .rounded(radius::FULL)
@@ -95,19 +124,20 @@ pub(super) fn draw_pencil(act: &Act, window: &Window, cx: &App) -> Control {
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .active(|button| button.opacity(0.85))
         .child(pencil);
-    let act = act.clone();
     Control::new(name, button, Ring::Around(radius::FULL)).on_click(Box::new(
-        move |_, window, cx| {
+        move |event, window, cx| {
             cx.stop_propagation();
-            act(ProfileAct::EditAll, window, cx);
+            press(event, window, cx);
         },
     ))
 }
 
-/// With `act`, the user can go from here to all profiles.
+/// With `act`, the user can go from here to all profiles, and with `own` to the settings of that
+/// provider.
 pub(super) fn draw_heading(
     heading: &Heading,
     act: Option<&Act>,
+    own: Option<&Provider>,
     window: &Window,
     cx: &App,
 ) -> AnyElement {
@@ -118,7 +148,10 @@ pub(super) fn draw_heading(
             let pencil = act.map(|act| draw_pencil(act, window, cx));
             ("Profiles".into(), pencil)
         }
-        Heading::Models(Some(provider)) => (provider.clone().into(), None),
+        Heading::Models(Some(provider)) => {
+            let pencil = own.map(|own| draw_provider_pencil(&own.id, &own.label, window, cx));
+            (provider.clone().into(), pencil)
+        }
         Heading::Models(None) => ("Models".into(), None),
     };
     let title = div()
@@ -186,7 +219,7 @@ impl Button {
         Some(Self {
             name,
             label,
-            sign: draw_look(last, icon::XS, theme).into_any_element(),
+            sign: draw_look_of(last, icon::XS, theme).into_any_element(),
             act,
         })
     }

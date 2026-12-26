@@ -2,7 +2,7 @@
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg};
-use paseo_composer::profiles::{Glyph, Hue, Profile};
+use paseo_composer::profiles::{Glyph, Hue, Look, Profile};
 use paseo_ui::color::Color;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
@@ -42,7 +42,8 @@ const fn icon_of(glyph: Glyph) -> Icon {
     }
 }
 
-const fn color_of(hue: Hue, scheme: Scheme) -> Color {
+/// How a hue looks in a theme.
+pub const fn color_of(hue: Hue, scheme: Scheme) -> Color {
     let (light, dark) = match hue {
         Hue::Violet => (0x6d49b5, 0xa392d5),
         Hue::Sky => (0x3d6985, 0x6aa6ce),
@@ -61,11 +62,16 @@ const fn color_of(hue: Hue, scheme: Scheme) -> Color {
     })
 }
 
-pub(super) fn draw_look(profile: &Profile, size: Pixels, theme: &Theme) -> Svg {
-    let of_provider = || Icon::of_provider(&profile.provider);
-    let icon = profile.look.glyph.map_or_else(of_provider, icon_of);
+pub(super) fn draw_look_of(profile: &Profile, size: Pixels, theme: &Theme) -> Svg {
+    draw_look(profile.look, &profile.provider, size, theme)
+}
+
+/// Without a glyph of its own, a profile has the one of its provider.
+pub fn draw_look(look: Look, provider: &str, size: Pixels, theme: &Theme) -> Svg {
+    let icon = look
+        .glyph
+        .map_or_else(|| Icon::of_provider(provider), icon_of);
     let muted = theme.colors.foreground_muted;
-    let color = profile.look.hue;
-    let color = color.map_or(muted, |hue| color_of(hue, theme.scheme));
+    let color = look.hue.map_or(muted, |hue| color_of(hue, theme.scheme));
     icon.draw(size, Sizing::Pointer).text_color(color)
 }

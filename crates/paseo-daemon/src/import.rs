@@ -63,6 +63,8 @@ fn copy(
     answers: &mut impl BufRead,
     out: &mut impl Write,
 ) -> anyhow::Result<bool> {
+    // Paseo saved its paths as it was told its folder.
+    let named = &std::path::absolute(from)?;
     let from = &fs::canonicalize(from)
         .with_context(|| format!("there is no Paseo data in {}", from.display()))?;
     ensure!(
@@ -93,7 +95,7 @@ fn copy(
     drafts.fill(from)?;
     // It could have changed something meanwhile.
     check_stopped(from, "Paseo")?;
-    let copied = take(from, &drafts, to)?;
+    let copied = take([from, named], &drafts, to)?;
     writeln!(out, "\n{copied}")?;
     Ok(true)
 }
@@ -230,8 +232,8 @@ impl std::fmt::Display for Copied {
     }
 }
 
-/// Adds what is new. The projects and workspaces come last, so that an import that stops in between can be done again.
-fn take(from: &Path, drafts: &Drafts, to: &Path) -> anyhow::Result<Copied> {
+/// Adds what is new. `from` is the same folder without links and as the user named it. The projects and workspaces come last, so that an import that stops in between can be done again.
+fn take(from: [&Path; 2], drafts: &Drafts, to: &Path) -> anyhow::Result<Copied> {
     let storage = Storage::open(to)?;
     let known = storage
         .records
@@ -248,11 +250,12 @@ fn take(from: &Path, drafts: &Drafts, to: &Path) -> anyhow::Result<Copied> {
     let ours = Registry::new(to);
     let (mut next, labels) = read(&ours)?;
 
+    let places = from.map(|from| from.join("uploads"));
     let uploads = Moved {
-        from: &from.join("uploads"),
+        from: places.each_ref().map(PathBuf::as_path),
         to: &to.join("uploads"),
     };
-    add_new(uploads.from, uploads.to, &drafts.0).context("cannot copy the uploads")?;
+    add_new(uploads.from[0], uploads.to, &drafts.0).context("cannot copy the uploads")?;
     let ids: Vec<_> = agents.iter().map(|agent| &*agent.id).collect();
     let database = drafts.0.join(DATABASE);
     storage
@@ -423,6 +426,32 @@ mod tests {
         drop(storage);
         let again = give(&from, &to, "yes").unwrap();
         assert!(again.contains("New chats: 0") && again.contains("New projects: 0"));
+    }
+
+    #[test]
+    fn finds_the_pictures_when_the_folder_is_a_link() {
+        let folder = TestFolder::new();
+        let real = folder.0.join("real");
+        let linked = folder.0.join("linked");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+        let (linked, real) = (
+            TestFolder(linked),
+            TestFolder(fs::canonicalize(&real).unwrap()),
+        );
+        home(&linked, "one", "one", "idle");
+        home(&real, "two", "two", "idle");
+        // Both were given through the link, but Paseo knew only the first one like that.
+        for name in ["one", "two"] {
+            let to = folder.0.join(format!("port-{name}"));
+            give(&linked.0.join(name), &to, "yes").unwrap();
+            let storage = Storage::open(&to).unwrap();
+            let history = storage.conversations.load(name, "p").unwrap().unwrap();
+            let entries: Vec<Entry> = history.latest(10).unwrap();
+            let picture = to.join("uploads").join(name).join("a.png");
+            assert_eq!(json!(entries[0].item)["images"][0]["path"], json!(picture));
+            assert!(picture.exists());
+        }
     }
 
     #[test]

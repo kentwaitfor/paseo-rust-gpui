@@ -1,7 +1,5 @@
 //! What a page of settings is made of: titles, cards and the rows in them.
 
-use std::time::Duration;
-
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Div, MouseButton, Pixels, Role, SharedString, Stateful, Toggled, Window, div,
@@ -9,8 +7,7 @@ use gpui::{
 };
 
 use crate::color::Color;
-use crate::control::{Control, Press, Ring, Tooltip};
-use crate::floating::Side;
+use crate::control::{Control, Press, Ring};
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
@@ -270,9 +267,13 @@ fn info_tip((name, text): (Name, &'static str), about: &str, theme: &Theme) -> C
                 .draw(icon::SM, Sizing::Pointer)
                 .text_color(theme.colors.foreground_muted),
         );
-    let mut tip = Tooltip::new(text, Side::Top);
-    tip.delay = Duration::ZERO;
-    Control::new(name, button, Ring::Around(radius::MD)).tooltip(tip)
+    let size = theme.font_sizes.base;
+    let text = div()
+        .text_size(size)
+        .line_height(size * 1.4)
+        .text_color(theme.colors.foreground)
+        .child(text);
+    Control::new(name, button, Ring::Around(radius::MD)).info(text)
 }
 
 fn beside(
@@ -579,6 +580,8 @@ pub struct Detail {
     pub summary_icon: Option<AnyElement>,
     /// What a screen reader says, if that is not the label with the summary.
     pub spoken: Option<SharedString>,
+    /// The detail is below it, and the arrow points there.
+    pub is_open: bool,
 }
 
 /// A row that opens a detail. Without `open` it has no arrow.
@@ -600,6 +603,7 @@ pub fn detail_row(
         summary,
         summary_icon,
         spoken,
+        is_open,
     } = detail;
     let spoken = spoken.unwrap_or_else(|| match &summary {
         Some(summary) => format!("{label}, {summary}").into(),
@@ -630,9 +634,14 @@ pub fn detail_row(
             .text_color(muted)
             .child(summary)
     });
+    let arrow = if is_open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
     let arrow = open.is_some().then(|| {
         div().flex_none().mr(px(-4.)).child(
-            Icon::ChevronRight
+            arrow
                 .draw(icon::SM, Sizing::Pointer)
                 .text_color(muted)
                 .group_hover(OPENING, move |icon| icon.text_color(foreground)),

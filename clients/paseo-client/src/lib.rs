@@ -17,6 +17,7 @@ pub mod directory;
 pub mod files;
 pub mod frames;
 pub mod hello;
+pub mod labels;
 mod liveness;
 pub mod projects;
 pub mod prompts;

@@ -18,6 +18,8 @@ mod waiting;
 pub use attach::Wanted;
 pub use completion::{Commands, Offers};
 pub use controls::ProfileAct;
+pub use controls::look::{color_of, draw_look};
+pub use controls::{ModelPicked, ModelPicker, mode_icon, option_icon};
 pub use message_box::{BoxEvent, Enlarge, FOCUS_KEY, Feed, MessageBox, Purpose};
 pub use references::{ReferenceEvent, References, Repository};
 pub use sizes::BESIDE_BOX;

@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::live::{Away, Live};
 use super::subagents::keep_subagents;
-use super::{Agent, AgentError, Agents, Plan, check_folder, text_digest};
+use super::{Agent, AgentError, Agents, Plan, Snapshot, check_folder, text_digest};
 use crate::adapters::files::same_folder;
 use crate::providers::{Past, Row, Search};
 
@@ -61,14 +61,13 @@ impl Agents {
     /// Makes an agent that goes on with a conversation, also if another agent has it. That one
     /// comes back if it is archived. Returns the new one with the number of its rows.
     pub async fn resume(&self, asked: Resumption) -> Result<(Agent, usize), AgentError> {
-        self.provider(&asked.provider)?;
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
-        let mut owner: Option<(Arc<Live>, Agent)> = None;
+        let mut owner: Option<(Arc<Live>, Snapshot)> = None;
         for live in live {
             let agent = live.state.lock().await.agent.clone();
             let handle = agent.session.native_handle.as_ref().and_then(Value::as_str);
             let same = [Some(&*agent.session.id), handle].contains(&Some(&*asked.session.id));
-            let newer = |(_, other): &(_, Agent)| agent.updated_at > other.updated_at;
+            let newer = |(_, other): &(_, Snapshot)| agent.updated_at > other.updated_at;
             if same && agent.provider == asked.provider && owner.as_ref().is_none_or(newer) {
                 owner = Some((live, agent));
             }
@@ -76,7 +75,7 @@ impl Agents {
         if let Some((live, _)) = &owner {
             live.unarchive().await?;
         }
-        let made = self.take_over(asked, owner.as_ref().map(|(_, agent)| agent));
+        let made = self.take_over(asked, owner.as_ref().map(|(_, agent)| &**agent));
         let made = made.await;
         if made.is_err()
             && let Some((live, agent)) = &owner
@@ -119,8 +118,16 @@ impl Agents {
             tool_policy: (asked.config.tool_policy.or(before.tool_policy)).or(policy),
         };
         let cwd = asked.cwd.or_else(|| owner.map(|agent| agent.cwd.clone()));
-        let cwd = cwd.or_else(|| saved("cwd")).unwrap_or_default();
-        check_folder(&cwd).await?;
+        let cwd = cwd.or_else(|| saved("cwd")).filter(|cwd| !cwd.is_empty());
+        if let Some(cwd) = &cwd {
+            check_folder(cwd).await?;
+        }
+        self.provider(&asked.provider)
+            .map_err(|error| match error {
+                AgentError::NoProvider(id) => AgentError::NoClient(id),
+                error => error,
+            })?;
+        let cwd = cwd.ok_or(AgentError::NoPlace)?;
         let plan = Plan {
             id: Uuid::new_v4().to_string(),
             provider: asked.provider,
@@ -137,7 +144,7 @@ impl Agents {
         let live = self.open(plan, Some((asked.session, None))).await?;
         let mut state = live.state.lock().await;
         let rows = state.history()?.len();
-        Ok((state.agent.clone(), rows))
+        Ok((state.agent.clone().into(), rows))
     }
 
     /// The conversations of these providers, or of all, that no agent has yet.
@@ -275,8 +282,8 @@ impl Agents {
                 provider: provider.into(),
                 session: session.into(),
                 past: Past::default(),
-                title: agent.title,
-                archived: Some(agent.id),
+                title: agent.title.clone(),
+                archived: Some(agent.id.clone()),
                 _importing: importing,
             });
         }
@@ -341,7 +348,7 @@ impl Agents {
             state.publish_subagent(id, news);
         }
         let rows = state.history()?.len();
-        Ok((state.agent.clone(), rows))
+        Ok((state.agent.clone().into(), rows))
     }
 }
 

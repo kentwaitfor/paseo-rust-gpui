@@ -1,5 +1,8 @@
 //! The made-up workspaces that the original showed when it was measured, and an app around the list.
 
+#[allow(dead_code, reason = "only some use it")]
+pub mod switched;
+
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -7,17 +10,19 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Pixels, Size, Window, px, size};
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::{Timestamp, Zoned, tz::TimeZone};
 use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceProjectDescriptorPayload};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{MENU_BUTTON, Name};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::{
-    Abilities, Activities, Arrangement, Grouping, Host, HostId, List, Told, WorkspaceKey, list,
+    Abilities, Activities, Arrangement, Catalog, Grouping, Host, HostId, List, Shown, Told,
+    WorkspaceKey, list,
 };
-use paseo_workspaces_view::{ListEvent, ListView};
+use paseo_workspaces_view::{Display, ListEvent, ListView};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -42,6 +47,9 @@ pub struct Look {
     pub hover: Option<String>,
     pub grouping: String,
     pub is_empty: bool,
+    /// It is wide, but a finger is the main way to point there.
+    #[serde(default)]
+    pub is_touch: bool,
     /// From the name of an element to its x, y, width and height.
     pub places: Map<String, Value>,
 }
@@ -75,27 +83,33 @@ pub fn named(id: &str) -> Name {
 /// Does with the list what the app does.
 pub struct App {
     measured: Measured,
-    arrangement: Arrangement,
+    pub arrangement: Arrangement,
+    pub shown: Shown,
+    /// The daemon can tell when a workspace was made and last used.
+    pub has_times: bool,
     selected: Option<WorkspaceKey>,
     is_empty: bool,
-    view: Entity<ListView>,
+    pub view: Entity<ListView>,
     /// What the user wanted.
     pub events: Vec<ListEvent>,
+    pub labels: Catalog,
     pub archiving: BTreeSet<String>,
     pub removing: BTreeSet<String>,
+    pub is_near: bool,
 }
 
 impl App {
     pub fn list(&mut self) -> List {
         let id = HostId("srv_parity".into());
+        let measured = &self.measured;
         let told = match self.is_empty {
             true => Told {
                 projects: vec![],
                 workspaces: vec![],
             },
             false => Told {
-                projects: self.measured.projects.iter().collect(),
-                workspaces: self.measured.workspaces.iter().collect(),
+                projects: measured.projects.iter().collect(),
+                workspaces: measured.workspaces.iter().collect(),
             },
         };
         let host = Host {
@@ -104,7 +118,7 @@ impl App {
             told: Some(told),
             activities: &Activities::default(),
             is_connected: true,
-            has_times: true,
+            has_times: self.has_times,
             adds_workspaces: true,
             adds_loose_workspaces: true,
             can: Abilities {
@@ -113,7 +127,9 @@ impl App {
                 archives: true,
                 tells_losses: true,
                 removes_projects: true,
+                opens_folders: self.is_near,
             },
+            labels: &self.labels,
             archiving: &self.archiving,
             removing: &self.removing,
         };
@@ -126,6 +142,9 @@ impl App {
             ListEvent::Open(key) => self.selected = Some(key.clone()),
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
+            ListEvent::Arrange(choice) => self.arrangement.apply(choice),
+            ListEvent::Reorder(new) => self.arrangement.reorder(new.clone()),
+            ListEvent::Show(choice) => self.shown.apply(*choice),
             _ => return,
         }
         self.show(cx);
@@ -137,10 +156,84 @@ impl App {
         self.show(cx);
     }
 
+    /// Copies of a project, each with a workspace, until there are so many.
+    pub fn fill(&mut self, count: usize, cx: &mut Context<Self>) {
+        let told = &mut self.measured;
+        for number in told.projects.len()..count {
+            let id = format!("many-{number}");
+            let mut project = told.projects[0].clone();
+            project.project_id.clone_from(&id);
+            project.project_display_name.clone_from(&id);
+            let mut own = told.workspaces[0].clone();
+            (own.id, own.project_id) = (id.clone(), Some(id));
+            own.pinned_at = None;
+            told.projects.push(project);
+            told.workspaces.push(own);
+        }
+        self.show(cx);
+    }
+
+    /// The daemon tells that somebody gave a workspace this title.
+    pub fn entitle(&mut self, id: &str, title: &str, cx: &mut Context<Self>) {
+        let mut all = self.measured.workspaces.iter_mut();
+        let own = all.find(|own| own.id == id).expect(id);
+        own.name = title.into();
+        own.title = Some(Some(title.into()));
+        self.show(cx);
+    }
+
+    /// The daemon tells that a workspace has these labels.
+    pub fn label(&mut self, id: &str, names: &[&str], cx: &mut Context<Self>) {
+        let mut all = self.measured.workspaces.iter_mut();
+        let own = all.find(|own| own.id == id).expect(id);
+        own.labels = Some(names.iter().map(|name| (*name).to_owned()).collect());
+        self.show(cx);
+    }
+
     pub fn show(&mut self, cx: &mut Context<Self>) {
         let (list, selected) = (self.list(), self.selected.clone());
-        self.view
-            .update(cx, |view, cx| view.show(list, selected, cx));
+        self.view.update(cx, |view, cx| {
+            view.show_labels(&self.labels, cx);
+            view.show_display(Display::new(&self.arrangement, &self.shown), cx);
+            view.show(list, selected, cx);
+        });
+    }
+}
+
+/// Does something with the only daemon.
+pub fn with_host<R>(
+    (projects, workspaces): (
+        &[WorkspaceProjectDescriptorPayload],
+        &[CreationSnapshotWorkspace],
+    ),
+    act: impl FnOnce(Host<'_>) -> R,
+) -> R {
+    act(Host {
+        id: &HostId("srv_parity".into()),
+        name: "parity-host",
+        labels: &Catalog::default(),
+        archiving: &BTreeSet::new(),
+        removing: &BTreeSet::new(),
+        told: Some(Told {
+            projects: projects.iter().collect(),
+            workspaces: workspaces.iter().collect(),
+        }),
+        activities: &Activities::default(),
+        is_connected: true,
+        has_times: true,
+        adds_workspaces: true,
+        adds_loose_workspaces: true,
+        can: Abilities::default(),
+    })
+}
+
+/// It starts at `now`, in milliseconds since 1970, and goes on with the time of the app.
+pub fn clock(now: i64, cx: &gpui::App) -> impl Fn(&gpui::App) -> Zoned + 'static {
+    let start = cx.background_executor().now();
+    move |cx| {
+        let since = cx.background_executor().now() - start;
+        let time = Timestamp::from_millisecond(now).expect("a time") + since;
+        time.to_zoned(TimeZone::UTC)
     }
 }
 
@@ -171,6 +264,9 @@ pub fn shell(
 ) -> impl FnOnce(&mut Window, &mut Context<Shell>) -> Shell {
     let look = look.clone();
     move |window, cx| {
+        if look.is_touch {
+            cx.set_global(Pointer::Finger);
+        }
         let measured = measured();
         let mut arrangement = Arrangement::default();
         arrangement.group_by(match &*look.grouping {
@@ -178,15 +274,7 @@ pub fn shell(
             "status" => Grouping::State,
             _ => Grouping::None,
         });
-        let now = measured.now;
-        let clock = {
-            let start = cx.background_executor().now();
-            move |cx: &gpui::App| {
-                let since = cx.background_executor().now() - start;
-                let time = Timestamp::from_millisecond(now).expect("a time") + since;
-                time.to_zoned(TimeZone::UTC)
-            }
-        };
+        let clock = clock(measured.now, cx);
         let top = Shell::top_of_list(cx);
         let app = cx.new(|cx| {
             let nothing = list(&[], &mut Arrangement::default(), None);
@@ -196,9 +284,13 @@ pub fn shell(
             let mut app = App {
                 measured,
                 arrangement,
+                shown: Shown::default(),
+                has_times: true,
                 selected: None,
+                labels: Catalog::default(),
                 archiving: BTreeSet::new(),
                 removing: BTreeSet::new(),
+                is_near: false,
                 is_empty: look.is_empty,
                 view,
                 events: vec![],

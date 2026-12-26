@@ -94,6 +94,24 @@ pub struct Runtime {
     pub releases_idle: Option<bool>,
 }
 
+/// The model that somebody chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnModel {
+    pub provider: String,
+    /// Empty for the usual one of the provider.
+    pub model: String,
+}
+
+/// How a daemon writes the names of workspaces and branches, and the texts of commits and pull
+/// requests.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Metadata {
+    /// None if the daemon chooses.
+    pub model: Option<OwnModel>,
+    /// What is said about them in addition. None if the daemon is older than 0.18.
+    pub instructions: Option<String>,
+}
+
 /// How far the update of a daemon is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -113,6 +131,10 @@ pub struct HostSettings {
     pub has_terminal_hooks: bool,
     pub runtime: Runtime,
     pub providers: Choices,
+    /// Whether a workspace is archived once its pull request is merged.
+    pub archives_merged: bool,
+    /// None until the daemon told its settings.
+    pub metadata: Option<Metadata>,
     /// None until the daemon told its settings.
     pub terminal_profiles: Option<Vec<Profile>>,
 }
@@ -126,6 +148,9 @@ pub enum Change {
     Resume(bool),
     ResumePrompt(String),
     ReleaseIdle(bool),
+    ArchiveMerged(bool),
+    MetadataModel(Option<OwnModel>),
+    MetadataInstructions(String),
     TerminalHooks(bool),
     TerminalProfile(ProfileChange),
     /// Of the provider with this ID.

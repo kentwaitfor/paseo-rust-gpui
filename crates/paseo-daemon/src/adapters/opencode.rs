@@ -621,7 +621,6 @@ fn saved(id: &str, cwd: &str, title: Option<&str>, config: &Config, own: &str) -
 fn describe(state: &State, modes: Vec<Mode>) -> Session {
     let native = &state.session;
     let model = native.model.as_ref().map(wire::ModelRef::name);
-    let scope = model.as_deref().unwrap_or_default();
     let saved = state.saved.clone();
     Session {
         id: saved.id,
@@ -631,7 +630,7 @@ fn describe(state: &State, modes: Vec<Mode>) -> Session {
         modes,
         capabilities: CAPABILITIES,
         settings: options::settings(),
-        usage_scope: Some(format!("{}:{scope}", Uuid::new_v4())),
+        usage_scope: Some(Uuid::new_v4().to_string()),
         thinking: native
             .model
             .as_ref()
@@ -874,6 +873,10 @@ impl Handle for Conversation {
 
     fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
         Box::pin(self.talk.messages())
+    }
+
+    fn can_stop_work(&self) -> bool {
+        true
     }
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

@@ -17,7 +17,8 @@ const PARTS: [&str; 5] = [
 
 /// Where the uploads were, and where they are now.
 pub struct Moved<'a> {
-    pub from: &'a Path,
+    /// The same folder in two ways, because a path can go through a link.
+    pub from: [&'a Path; 2],
     pub to: &'a Path,
 }
 
@@ -72,21 +73,21 @@ fn copy(sql: &Transaction, agent: &str, shift: i64, uploads: &Moved) -> rusqlite
         // Without the last quotation mark, because the name of the file follows.
         format!("\"path\":{}", text.trim_end_matches('"'))
     };
-    let (from, to) = (in_json(uploads.from), in_json(uploads.to));
+    let ([from, also_from], to) = (uploads.from.map(in_json), in_json(uploads.to));
     for table in PARTS {
         let columns = self::columns(sql, table)?;
         let mut moved = columns.replacen("scope_id", "scope_id + ?1", 1);
         let is_rows = table == "timeline_rows";
         if is_rows {
             // Quotation marks inside a text have a backslash, so only real paths match.
-            moved = moved.replace(", row", ", REPLACE(row, ?3, ?4)");
+            moved = moved.replace(", row", ", REPLACE(REPLACE(row, ?3, ?5), ?4, ?5)");
         }
         let text = format!(
             "INSERT INTO main.{table} ({columns}) SELECT {moved} FROM other.{table} \
              WHERE scope_id IN (SELECT id FROM other.timeline_scopes WHERE agent_id = ?2)"
         );
         match is_rows {
-            true => sql.execute(&text, (shift, agent, &from, &to))?,
+            true => sql.execute(&text, (shift, agent, &from, &also_from, &to))?,
             false => sql.execute(&text, (shift, agent))?,
         };
     }

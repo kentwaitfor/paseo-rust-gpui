@@ -1,0 +1,25 @@
+[package]
+name = "paseo-command-center-entries"
+description = "The actions and choices in the command center of the clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+paseo-changes-view = { path = "../paseo-changes-view" }
+paseo-client = { path = "../paseo-client" }
+paseo-command-center = { path = "../paseo-command-center" }
+paseo-command-center-view = { path = "../paseo-command-center-view" }
+paseo-composer = { path = "../paseo-composer" }
+paseo-composer-view = { path = "../paseo-composer-view" }
+paseo-git-actions = { path = "../paseo-git-actions" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-settings = { path = "../paseo-settings" }
+paseo-shortcuts = { path = "../paseo-shortcuts" }
+paseo-ui = { path = "../paseo-ui" }
+paseo-workspaces = { path = "../paseo-workspaces" }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -25,6 +25,7 @@ use paseo_ui::card::{
     section_with,
 };
 
+pub(crate) const ENABLE_DAEMON: &str = "Enable built-in daemon";
 const ROUTES: &str = "How this device connects";
 
 /// A daemon that this device knows.
@@ -126,7 +127,17 @@ pub(crate) enum Wish {
     Rename(ServerId),
     Look(ServerId, Look),
     Remove(ServerId),
+    EnableDaemon,
     RemoveWay(ServerId, Connection),
+}
+
+/// What these pages show of the daemon that the desktop app starts by itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Local {
+    pub(crate) id: Option<ServerId>,
+    /// Whether this app started it.
+    pub(crate) is_own: bool,
+    pub(crate) can_enable: bool,
 }
 
 /// Whose menu it is.
@@ -140,6 +151,7 @@ enum Choice {
 pub(crate) struct Hosts {
     known: Vec<Known>,
     open: Option<ServerId>,
+    local: Local,
     menus: [(Choice, Entity<Menu<Look>>); 3],
     sizing: Sizing,
     is_compact: bool,
@@ -169,6 +181,7 @@ impl Hosts {
         Self {
             known: vec![],
             open: None,
+            local: Local::default(),
             menus,
             sizing: Sizing::Pointer,
             is_compact: false,
@@ -182,6 +195,13 @@ impl Hosts {
     pub(crate) fn set_known(&mut self, known: Vec<Known>, cx: &mut Context<Self>) {
         if self.known != known {
             self.known = known;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_local(&mut self, local: Local, cx: &mut Context<Self>) {
+        if self.local != local {
+            self.local = local;
             cx.notify();
         }
     }
@@ -210,26 +230,35 @@ impl Hosts {
         let hosts = self.known.iter().enumerate();
         let hosts = hosts
             .map(|(at, host)| div().child(round(self.host(host, window, cx), (at == 0, false))));
-        let plus = Icon::Plus
-            .draw(icon::MD, self.sizing)
-            .text_color(theme.colors.foreground_muted);
-        let add = opening_row(
-            names::HOSTS_ADD,
-            "Add host".into(),
-            Some(plus.into_any_element()),
-            Some(Self::wish(Wish::Add, cx)),
-            Density::Page(self.sizing),
-            theme,
-        );
-        let size = theme.font_sizes.base;
-        let label = div()
-            .text_size(size)
-            .line_height(line(size, window))
-            .text_color(theme.colors.foreground_muted)
-            .child("Add host");
-        let add = add(vec![label.into_any_element()]);
-        let add = div().child(round(add, (self.known.is_empty(), true)));
-        let card = rows(hosts.chain([add]), theme).named(names::HOSTS_CARD);
+        let action = |name, text: &'static str, icon: Icon, wish| {
+            let icon = icon
+                .draw(icon::MD, self.sizing)
+                .text_color(theme.colors.foreground_muted);
+            let row = opening_row(
+                name,
+                text.into(),
+                Some(icon.into_any_element()),
+                Some(Self::wish(wish, cx)),
+                Density::Page(self.sizing),
+                theme,
+            );
+            let size = theme.font_sizes.base;
+            let label = div()
+                .text_size(size)
+                .line_height(line(size, window))
+                .text_color(theme.colors.foreground_muted)
+                .child(text);
+            row(vec![label.into_any_element()])
+        };
+        let can_enable = self.local.can_enable;
+        let add = action(names::HOSTS_ADD, "Add host", Icon::Plus, Wish::Add);
+        let add = div().child(round(add, (self.known.is_empty(), !can_enable)));
+        let enable = can_enable.then(|| {
+            let name = names::HOSTS_ENABLE_DAEMON;
+            let row = action(name, ENABLE_DAEMON, Icon::Server, Wish::EnableDaemon);
+            div().child(round(row, (false, true)))
+        });
+        let card = rows(hosts.chain([add]).chain(enable), theme).named(names::HOSTS_CARD);
         let beside = Beside {
             info: Some((
                 names::HOSTS_INFO,
@@ -259,6 +288,7 @@ impl Hosts {
             control: None,
             summary: host.summary(),
             summary_icon: None,
+            is_open: false,
         };
         detail_row(
             names::known_host(host.id.as_str()),
@@ -560,9 +590,19 @@ impl Hosts {
             .color(theme.colors.destructive)
             .draw(self.sizing, window, cx)
             .on_click(Self::wish(Wish::Remove(host.id.clone()), cx));
-        let hint = "Removes this host and its saved connections from this device";
+        let is_local = self.local.id.as_ref() == Some(&host.id);
+        let title = if is_local {
+            "Remove localhost connection"
+        } else {
+            "Remove host"
+        };
+        let hint = if is_local && self.local.is_own {
+            "Removes localhost from this device and stops the built-in daemon"
+        } else {
+            "Removes this host and its saved connections from this device"
+        };
         let row = row(
-            ("Remove host".into(), Some(hint.into())),
+            (title.into(), Some(hint.into())),
             (remove.into_any_element(), Room::Own),
             self.sizing,
             theme,

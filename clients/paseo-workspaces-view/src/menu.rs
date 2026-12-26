@@ -9,14 +9,16 @@ use paseo_ui::menu::{Entry, Item, Menu};
 use paseo_ui::names::Named;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::{Theme, icon, radius};
-use paseo_workspaces::{Action, Group, ProjectKey, Workspace, WorkspaceKey};
+use paseo_workspaces::{Action, Catalog, Choice, Group, ProjectKey, Workspace, WorkspaceKey};
 
+use crate::labels::{self, Labelling};
 use crate::mark::Backdrop;
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
 
 const ARCHIVE_KEYS: Shortcut = Shortcut::same("⌫").shifted();
 pub(crate) const PROJECT_WIDTH: Pixels = px(220.);
+const OPEN_FOLDER: &str = "Open in file manager";
 pub(crate) const TITLE: &str = "Workspace actions";
 pub(crate) const WIDTH: Pixels = px(260.);
 /// What is below the dots fades towards them.
@@ -28,8 +30,24 @@ const ARCHIVE_GAP: Pixels = px(8.);
 /// The time ends this far beyond its place.
 pub(crate) const TIME_BEYOND: Pixels = px(2.);
 
+/// What the user can choose in the menu of a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MenuAction {
+    Act(Action),
+    /// Gives the workspace this label, or takes it away.
+    Label(Choice),
+    /// Makes the label that is written there.
+    CreateLabel,
+}
+
 /// The keys work for the open workspace only, so no other shows them.
-pub(crate) fn entries(own: &Workspace, is_open: bool) -> Vec<Entry<Action>> {
+pub(crate) fn entries(
+    own: &Workspace,
+    is_open: bool,
+    labelling: Option<&Labelling>,
+    catalog: &Catalog,
+    cx: &App,
+) -> Vec<Entry<MenuAction>> {
     let entry = |action| {
         let (name, label, drawing) = match action {
             Action::CopyPath => ("copy-path", "Copy path", Icon::Copy),
@@ -39,16 +57,31 @@ pub(crate) fn entries(own: &Workspace, is_open: bool) -> Vec<Entry<Action>> {
             Action::MarkUnread => ("mark-as-unread", "Mark as unread", Icon::Circle),
             Action::Pin => ("pin", "Pin to top", Icon::Pin),
             Action::Unpin => ("pin", "Unpin", Icon::PinOff),
+            Action::OpenFolder => ("open-folder", OPEN_FOLDER, Icon::FolderOpen),
+            Action::Select => ("select", "Select", Icon::SquareCheckBig),
             Action::Archive => ("archive", "Archive", Icon::Archive),
         };
-        let item = Item::new(names::menu_item(name, &own.key), label, action);
+        let item = Item::new(
+            names::menu_item(name, &own.key),
+            label,
+            MenuAction::Act(action),
+        );
         let item = item.icon_of(drawing, icon::SM);
         match action == Action::Archive && is_open {
             true => item.shortcut(ARCHIVE_KEYS).into(),
             false => item.into(),
         }
     };
-    own.actions().into_iter().map(entry).collect()
+    let is_last = |action: &Action| {
+        matches!(
+            action,
+            Action::OpenFolder | Action::Select | Action::Archive
+        )
+    };
+    let (last, first): (Vec<_>, Vec<_>) = own.actions().into_iter().partition(is_last);
+    let labels = labels::entry(own, labelling, catalog, cx);
+    let first = first.into_iter().map(entry).chain([labels]);
+    first.chain(last.into_iter().map(entry)).collect()
 }
 
 /// The three dots.
@@ -57,7 +90,7 @@ pub(crate) struct Kebab {
     pub(crate) archive: Option<Press>,
     pub(crate) press: Press,
     /// The menu, if it belongs to this row now.
-    pub(crate) menu: Option<Entity<Menu<Action>>>,
+    pub(crate) menu: Option<Entity<Menu<MenuAction>>>,
 }
 
 impl Kebab {
@@ -174,7 +207,7 @@ pub(crate) fn scrim(backdrop: &Backdrop, has_button: bool, theme: &Theme) -> imp
         })
 }
 
-pub(crate) fn new(cx: &mut App) -> Entity<Menu<Action>> {
+pub(crate) fn new(cx: &mut App) -> Entity<Menu<MenuAction>> {
     cx.new(|cx| {
         Menu::new(names::ACTIONS, paseo_ui::menu::Opens::BelowAtEnd, cx)
             .width(WIDTH)
@@ -185,17 +218,24 @@ pub(crate) fn new(cx: &mut App) -> Entity<Menu<Action>> {
 /// What the user can do with a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProjectAction {
+    OpenFolder,
     Remove,
 }
 
 pub(crate) fn project_entries(key: &ProjectKey, group: &Group) -> Vec<Entry<ProjectAction>> {
+    let open = group.near_folder.as_ref().map(|_| {
+        let name = names::open_project_folder(key);
+        let item = Item::new(name, OPEN_FOLDER, ProjectAction::OpenFolder);
+        item.icon_of(Icon::FolderOpen, icon::SM).into()
+    });
     let name = names::remove_project(key);
     let item = Item::new(name, "Remove project", ProjectAction::Remove);
     let item = item.icon_of(Icon::Trash, icon::SM);
-    vec![match group.is_removing {
+    let remove = match group.is_removing {
         true => item.pending("Removing...").into(),
         false => item.into(),
-    }]
+    };
+    open.into_iter().chain([remove]).collect()
 }
 
 /// Only at the mouse.

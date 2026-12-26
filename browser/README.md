@@ -1,0 +1,58 @@
+# The program that runs Chromium
+
+The browser pane of the app shows its pages with Chromium, on Linux and on the Mac.
+[A decision](../docs/adr/2026-12-26-show-web-pages-with-chromium-on-desktops.md) says why. Chromium runs in this program and not in
+the app, so a crash of it does not end the app.
+
+`paseo-browser-host` opens no window. It takes messages from its standard input, writes its answers to the standard output,
+and puts the pictures of the pages into shared memory. `clients/paseo-browser-link` has the messages. When the app is gone,
+its input ends, and it leaves.
+
+## Build and test it
+
+```sh
+node browser/build.mjs            # downloads CEF, which is Chromium as a library, and builds the program
+node browser/build.mjs --test     # also runs the tests with the real Chromium
+```
+
+The program is then in `browser/target/paseo-browser-host`, with everything it needs beside it. The download is about
+260 MB on Linux and 106 MB on a Mac, and the script checks it against a known SHA-256. The tests load pages only from
+your own machine.
+
+Ubuntu 23.10 and later allow Chromium's sandbox only to programs that a file in `/etc/apparmor.d` names:
+
+```sh
+node browser/build.mjs --apparmor | sudo tee /etc/apparmor.d/paseo-browser-host
+sudo apparmor_parser --replace /etc/apparmor.d/paseo-browser-host
+```
+
+A Mac needs CMake and Ninja for the build. There the program is `paseo-browser-host.app`, because Chromium finds its library
+and its helpers only inside of an app bundle. Its signature is good for your own machine only. Keep the app and the folder
+for its data off external disks: the system asks before a program may use one, and Chromium's helpers wait for the answer
+without end.
+
+## How pictures get to the app
+
+On Linux, the program writes each picture into memory that both sides see. A Mac has a way without the processor: a picture
+stays with the graphics chip as a surface. The app opens a port with `clients/paseo-browser-surfaces` and passes its name with
+`--surfaces-to`. The program sends a few surfaces through it for each page and draws into those that the app does not show.
+The app takes surfaces only from the program that it started. Without `--surfaces-to`, a Mac works like Linux.
+
+## What it holds to
+
+- **The sandbox is always on.** Nothing switches it off. Where the system does not allow one, the program says so to the app
+  and ends. It refuses Chromium's own switches.
+- **It contacts nobody by itself.** `host/src/quiet.rs` switches off what Chromium asks Google for, and leads the rest to an
+  address where nobody listens. So there is no warning about dangerous pages. A test reads Chromium's own log of what it
+  asks for. That log also shows an address of Google's name server: Chromium asks the system for a way there, to see
+  whether there is IPv6, and sends nothing.
+- **It reads no keys of the user.** Cookies are kept without a key from the system's store of passwords.
+- **It has no windows.** Until the app can show them, a page's dialogs are answered with "no", and menus and choosers for files stay
+  closed.
+
+It plays no H.264 and no AAC, because CEF's own builds leave them out.
+
+## A new version of Chromium
+
+Change the version and both sums at the top of `build.mjs`, and run the tests. CEF keeps its versions compatible within one
+number of Chromium, so only a new number, such as 157, needs a new version of the `cef` crate.

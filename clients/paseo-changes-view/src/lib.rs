@@ -16,5 +16,5 @@ mod panel;
 mod toolbar;
 
 pub use branches::BranchEvent;
-pub use git_button::{GitButton, GitButtonStyle, GitEvent};
+pub use git_button::{GitButton, GitButtonStyle, GitEvent, drawing as git_icon};
 pub use panel::{Layout, Panel, PanelEvent, Preferences, Shows, Status, Told};

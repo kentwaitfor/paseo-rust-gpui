@@ -23,6 +23,7 @@ use crate::layout::{
     explorer_width, sidebar_width,
 };
 use crate::names::{self, Name, Named};
+use crate::overlay;
 use crate::pointer::Pointer;
 use crate::question;
 use crate::quitting::quitting;
@@ -143,10 +144,14 @@ pub struct Shell {
     screen: Option<Screen>,
     /// In place of the sidebar and the main area.
     front: Option<AnyView>,
+    /// A finger can pull the sidebar over it.
+    is_front_at_start: bool,
     workspaces: Option<AnyView>,
     explorer: Option<Explorer>,
     /// From the one behind all others to the one in front.
     sheets: Vec<OpenSheet>,
+    /// Each covers all else while it has something to show.
+    over: Vec<AnyView>,
     toasts: Entity<Toasts>,
     /// Below the header there is a row of tabs.
     has_tabs: bool,
@@ -154,6 +159,7 @@ pub struct Shell {
     menus: Menus,
     /// The screen needs the place of the header.
     is_header_hidden: bool,
+    is_display_open: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -189,6 +195,7 @@ pub enum Asked {
     /// To type where a daemon is.
     DirectConnection,
     /// To paste a link that pairs the app with a daemon.
+    RemoteSsh,
     PairingLink,
     AddProject,
     /// Not in a certain project.
@@ -197,14 +204,23 @@ pub enum Asked {
     ArchiveWorkspace,
     /// The last one, as long as that is offered.
     UndoArchive,
+    /// Of the list of workspaces, on a phone.
+    DisplayPreferences,
     OpenSettings,
+    /// The page about them in the settings.
+    AgentProfiles,
     /// By the key, which also leaves them.
     ToggleSettings,
     /// The report about the app.
     Diagnostics,
 }
 
+/// The user wants the settings of the provider with this ID, over what is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderWanted(pub String);
+
 impl EventEmitter<Asked> for Shell {}
+impl EventEmitter<ProviderWanted> for Shell {}
 impl EventEmitter<ExplorerMoved> for Shell {}
 
 /// How far the start got.
@@ -260,14 +276,17 @@ impl Shell {
             is_quitting: false,
             screen: None,
             front: None,
+            is_front_at_start: false,
             workspaces: None,
             explorer: None,
             sheets: vec![],
+            over: vec![],
             toasts: Toasts::of_app(cx),
             has_tabs: false,
             has_usage: true,
             menus: Menus::default(),
             is_header_hidden: false,
+            is_display_open: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -389,20 +408,51 @@ impl Shell {
         }
     }
 
-    /// Fills the window, in place of the sidebar and the main area, until [`Self::leave_front`].
+    /// Fills the window, in place of the sidebar and the main area, until [`Self::leave_front`]. On
+    /// a phone the sidebar can still come over it, and goes away as it opens.
     /// It has to keep clear of what [`Self::room`] says.
     pub fn show_in_front(&mut self, view: AnyView, window: &mut Window, cx: &mut Context<Self>) {
         self.front = Some(view);
+        overlay::cover(cx);
         // Whatever had it can't be seen any more.
         window.focus(&self.focus, cx);
+        self.is_front_at_start = false;
         self.swipes.clear();
+        self.uncover(cx);
         cx.notify();
+    }
+
+    /// Whether a finger can pull the sidebar over what is in front, as on the first page there.
+    pub fn set_front_at_start(&mut self, is_at_start: bool, cx: &mut Context<Self>) {
+        if self.is_front_at_start != is_at_start {
+            self.is_front_at_start = is_at_start;
+            cx.notify();
+        }
+    }
+
+    /// On a phone, slides the list of workspaces over what is in front. Before there is a list, what
+    /// is in front goes.
+    pub fn go_to_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.stage == Stage::Started {
+            self.cover(Overlay::Sidebar, cx);
+        } else {
+            self.leave_front(window, cx);
+        }
     }
 
     /// Shows the sidebar and the main area again, as they were.
     pub fn leave_front(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.front.take().is_some() {
             window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    /// Tells whether the menu that [`Asked::DisplayPreferences`] asks for is open, which its button shows
+    /// on a phone.
+    pub fn show_display_open(&mut self, is_open: bool, cx: &mut Context<Self>) {
+        if self.is_display_open != is_open {
+            self.is_display_open = is_open;
             cx.notify();
         }
     }
@@ -433,6 +483,10 @@ impl Shell {
         }
     }
 
+    pub const fn is_display_open(&self) -> bool {
+        self.is_display_open
+    }
+
     /// Shows something over everything else, until the user or `filling` itself is done with it.
     pub fn open_sheet<F: Filling>(
         &mut self,
@@ -455,6 +509,13 @@ impl Shell {
         });
         // A finger that holds the sidebar has something else below it now.
         self.swipes.clear();
+        cx.notify();
+    }
+
+    /// Puts something over everything that covers the window by itself while it has something to show,
+    /// such as the list for switching between workspaces.
+    pub fn cover_with(&mut self, view: AnyView, cx: &mut Context<Self>) {
+        self.over.push(view);
         cx.notify();
     }
 
@@ -516,7 +577,7 @@ impl Shell {
         }
     }
 
-    fn is_sidebar_open(&self, window: &Window) -> bool {
+    pub fn is_sidebar_open(&self, window: &Window) -> bool {
         if viewport(window).is_compact() {
             self.intent.overlay == Overlay::Sidebar
         } else {
@@ -574,8 +635,9 @@ impl Shell {
         if layout.sidebar.region.placement == Placement::Over && (!from_edge || x <= swipe::EDGE) {
             swipes.push(Swipe::opening(Overlay::Sidebar));
         }
-        let can_explore =
-            self.explorer.is_some() && layout.explorer.region.placement == Placement::Over;
+        let can_explore = self.front.is_none()
+            && self.explorer.is_some()
+            && layout.explorer.region.placement == Placement::Over;
         if can_explore && (!from_edge || x >= viewport.width - swipe::EDGE) {
             swipes.push(Swipe::opening(Overlay::Explorer));
         }
@@ -850,6 +912,13 @@ impl Shell {
         }
     }
 
+    fn press_display(shell: WeakEntity<Self>) -> Press {
+        Box::new(move |_, _, cx| {
+            // Without the shell nobody could hear it.
+            let _ = shell.update(cx, |_, cx| cx.emit(Asked::DisplayPreferences));
+        })
+    }
+
     fn docked_sidebar(&self, layout: &Layout, cx: &Context<Self>) -> impl IntoElement {
         let content = sidebar::wide(
             layout,
@@ -1007,7 +1076,15 @@ impl Shell {
                 above,
                 || {
                     let close = Self::press_close(cx.weak_entity());
-                    sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
+                    sidebar::top_of_list(
+                        layout,
+                        self.has_usage,
+                        !self.intent.touch,
+                        close,
+                        Self::press_display(cx.weak_entity()),
+                        self.is_display_open,
+                        theme,
+                    )
                 },
                 Self::sidebar_presses(cx),
                 cx,
@@ -1183,19 +1260,21 @@ struct TopOfList {
 impl Render for TopOfList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell = self.shell.upgrade();
-        let known = shell.map(|shell| {
-            let shell = shell.read(cx);
-            (shell.intent.clone(), shell.has_usage)
-        });
+        let shell = shell.as_ref().map(|shell| shell.read(cx));
+        let is_display_open = shell.is_some_and(|shell| shell.is_display_open);
+        let known = shell.map(|shell| (shell.intent.clone(), shell.has_usage));
         let (intent, has_usage) = known.unwrap_or_default();
         let layout = arrange(&viewport(window), &intent);
         div().w_full().flex_none().when(layout.compact, |top| {
             let close = Shell::press_close(self.shell.clone());
+            let display = Shell::press_display(self.shell.clone());
             top.child(sidebar::top_of_list(
                 &layout,
                 has_usage,
                 !intent.touch,
                 close,
+                display,
+                is_display_open,
                 cx.theme(),
             ))
         })
@@ -1277,14 +1356,27 @@ impl Render for Shell {
             }
             Stage::Started => None,
         };
+        // A finger on a sheet moves that.
+        let can_swipe =
+            self.sheets.is_empty() && layout.sidebar.region.placement == Placement::Over;
+        let covering = layout.sidebar.region.placement != Placement::Docked
+            && self.slide.how_far(Overlay::Sidebar) > 0.;
         if let Some(front) = front {
+            let is_over = layout.compact && self.stage == Stage::Started;
+            let is_reached = self.is_front_at_start || self.intent.overlay == Overlay::Sidebar;
             return root
+                .when(is_over && can_swipe && is_reached, |root| {
+                    root.child(Self::follow_finger(cx))
+                })
                 .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
                 .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
                 .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| {
                     cx.emit(Asked::ToggleSettings);
                 }))
                 .child(front)
+                .when(is_over && covering, |root| {
+                    root.child(self.covering_sidebar(&layout, buttons, cx))
+                })
                 .children(sheets)
                 .child(toasts)
                 .children(quitting)
@@ -1293,10 +1385,6 @@ impl Render for Shell {
                 .into_any_element();
         }
         let docked = layout.sidebar.region.placement == Placement::Docked;
-        // A finger on a sheet moves that.
-        let can_swipe =
-            self.sheets.is_empty() && layout.sidebar.region.placement == Placement::Over;
-        let covering = !docked && self.slide.how_far(Overlay::Sidebar) > 0.;
         let explorer = self.covering_explorer(&layout, buttons, cx);
         let corner_toggle = Self::keeps_toggle_at_corner(&layout, buttons)
             .then(|| self.corner_toggle(&layout, cx))
@@ -1363,6 +1451,7 @@ impl Render for Shell {
                 .child(Self::follow_pointer(cx))
         })
         .children(sheets)
+        .children(self.over.clone())
         .child(toasts)
         .children(quitting)
         .children(window_buttons)

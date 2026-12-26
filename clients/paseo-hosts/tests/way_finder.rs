@@ -17,7 +17,7 @@ fn id(way: &Connection) -> String {
     match way {
         Connection::Tcp(direct) => format!("direct:{}", direct.endpoint),
         Connection::Socket(path) => format!("socket:{}", path.as_str()),
-        Connection::Relay(_) => unreachable!("there is none"),
+        Connection::Relay(_) | Connection::Ssh(_) => unreachable!("there is none"),
     }
 }
 

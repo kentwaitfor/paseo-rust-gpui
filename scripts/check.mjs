@@ -23,12 +23,14 @@ const EVERY_CRATE = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|parit
 const CHECKS = /^(scripts\/.*|\.github\/(workflows|actions)\/.*)$/;
 /** The clients have a workspace of their own, and share only these crates with the daemon. */
 const CLIENTS = /^(clients\/.*|crates\/paseo-(highlight|protocol|screen)\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
+/** The program that runs Chromium has one too, and shares its messages and pictures with the clients. */
+const BROWSER = /^(browser\/.*|clients\/paseo-browser-(link|surfaces)\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
 const WEB = "wasm32-unknown-unknown";
 const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
 
 /**
  * Each check names the folder or file it needs, the changed files that call for it, and its
- * commands. `system` limits a check to one operating system.
+ * commands. `system` limits a check to one operating system. One with `onlyNamed` runs when `--only` names it.
  */
 export const CHECKS_IN_ORDER = [
   {
@@ -167,6 +169,32 @@ export const CHECKS_IN_ORDER = [
       ["node", "../clients/compare/check.mjs", ...(seed ? ["--seed", seed] : [])],
     ],
   },
+  {
+    name: "browser-format",
+    needs: "browser/Cargo.toml",
+    when: BROWSER,
+    folder: "browser",
+    commands: () => [["cargo", "fmt", "--all", "--check"]],
+  },
+  {
+    // Without Chromium's files, so nothing is linked or run.
+    name: "browser-lint",
+    needs: "browser/Cargo.toml",
+    when: BROWSER,
+    folder: "browser",
+    commands: () => [
+      ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--features", "without-chromium", "--", "-D", "warnings"],
+    ],
+  },
+  {
+    // Downloads Chromium and starts it. Ubuntu has to allow its sandbox first, as browser/README.md describes.
+    name: "browser-test",
+    needs: "browser/build.mjs",
+    when: BROWSER,
+    onlyNamed: true,
+    folder: "browser",
+    commands: () => [["node", "build.mjs", "--test"]],
+  },
 ];
 
 const matches = (when, file) => (typeof when === "function" ? when(file) : when.test(file));
@@ -178,7 +206,7 @@ export function choose(changed, { system = process.platform, exists = () => true
     (check) =>
       exists(check.needs) &&
       (!check.system || check.system === system) &&
-      (!only || only.includes(check.name)) &&
+      (only ? only.includes(check.name) : !check.onlyNamed) &&
       (everything || changed.some((file) => matches(check.when, file))),
   );
 }
@@ -298,7 +326,7 @@ async function main() {
 
   // Checks in one lane share a build or an install, so they take turns. A small machine runs one
   // lane at a time, because the daemon checks have time limits.
-  const lane = ({ folder }) => (folder === "parity" || folder === "clients" ? folder : "rust");
+  const lane = ({ folder }) => (["parity", "clients", "browser"].includes(folder) ? folder : "rust");
   const lanes = Object.values(Object.groupBy(chosen, lane));
   const sideBySide = lanes.length > 1 && availableParallelism() >= 8;
   const results = [];

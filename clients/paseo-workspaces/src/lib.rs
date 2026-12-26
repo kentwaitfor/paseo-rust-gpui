@@ -15,17 +15,27 @@ mod closing;
 mod collation;
 mod draft_setup;
 mod elsewhere;
+mod everywhere;
+mod filter;
 pub mod importing;
 mod key;
+mod labels;
 mod layouts;
 mod list;
+mod managing;
 pub mod new_workspace;
 mod project;
+mod reached;
+mod recent;
 mod removing;
 mod renaming;
+mod reordering;
 mod retry;
+mod selecting;
+mod shown;
 mod state;
 pub mod subagents;
+pub mod switcher;
 mod tabs;
 #[cfg(test)]
 mod testing;
@@ -34,22 +44,39 @@ pub mod worktree_setup;
 
 pub use actions::{Abilities, Action};
 pub use activity::{Activities, Activity, archives_with_tab};
-pub use archiving::{describe_loss, question_before_archiving};
-pub use arrangement::{Arrangement, Fold, Grouping, Order, Sort};
+pub use archiving::{
+    ToArchive, deeper_first, describe_loss, question_before_archiving,
+    question_before_archiving_some,
+};
+pub use arrangement::{Arrange, Arrangement, Fold, Grouping, Order, Sort};
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closed::{ClosedTab, ClosedTabs};
 pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
 pub use elsewhere::Elsewhere;
+pub use everywhere::{Everywhere, Found};
+pub use filter::{Filter, Labelled};
 pub use key::{HostId, ProjectHome, ProjectKey, WorkspaceKey};
+pub use labels::{
+    Access, Assignment, Catalog, Choice, Choosing, Label, LabelColor, LabelKey, LabelName,
+    NewLabel, Outcome,
+};
 pub use layouts::Layouts;
-pub use list::{Body, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list};
+pub use list::{
+    Body, Choices, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list,
+};
+pub use managing::{Draft, End, LabelChange, Managing, question_before_deleting};
 pub use project::{Host, Placed, Told, placed};
+pub use recent::{RECENT, Recent};
 pub use removing::{
     Impact, REMOVE_TITLE, WorkspaceLoss, active_workspaces, question_before_removing,
 };
 pub use renaming::{Renaming, Written};
+pub use reordering::{Reordered, Sequence};
 pub use retry::Retry;
+pub use selecting::Selection;
+pub use shown::{ChecksDisplay, Detail, RowItem, RowItems, Show, Shown, TitleSource, Trailing};
 pub use state::State;
+pub use tabs::own_title;
 pub use tabs::{Subject, Tab, Tabs, row_scrolls, tab_widths};
 pub use workspace::{Heading, Kind, Service, Workspace};

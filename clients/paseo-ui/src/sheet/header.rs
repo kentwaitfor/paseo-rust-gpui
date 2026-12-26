@@ -12,7 +12,7 @@ use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::logo::logo;
-use crate::names::{self, Name};
+use crate::names::{self, Name, Named};
 use crate::pointer::sizing;
 use crate::text_field::TextField;
 use crate::theme::{ActiveTheme, Theme, icon};
@@ -68,7 +68,9 @@ pub(crate) fn header(
         title,
         ..Heading::default()
     };
-    heading(words, back, (names::SHEET_CLOSE, close), sizing, window, cx)
+    let back = back.map(|back| ("Back", back));
+    let close = Some((names::SHEET_CLOSE, close));
+    heading(words, back, close, sizing, window, cx)
 }
 
 /// A field to search in, below the title.
@@ -141,6 +143,7 @@ pub(super) fn close_button((name, close): (Name, Press), sizing: Sizing, theme: 
 pub fn subtitle(text: impl Into<SharedString>, window: &Window, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
+        .named(names::SHEET_SUBTITLE)
         .truncate()
         .text_size(theme.font_sizes.sm)
         .line_height(lines(window).1)
@@ -151,8 +154,8 @@ pub fn subtitle(text: impl Into<SharedString>, window: &Window, cx: &App) -> Any
 
 pub(super) fn heading(
     words: Heading,
-    back: Option<Press>,
-    close: (Name, Press),
+    back: Option<(&'static str, Press)>,
+    close: Option<(Name, Press)>,
     sizing: Sizing,
     window: &Window,
     cx: &App,
@@ -166,11 +169,11 @@ pub(super) fn heading(
         actions,
     } = words;
     let (hang, muted) = (hang(sizing), theme.colors.foreground_muted);
-    let close = close_button(close, sizing, theme);
-    let back = back.map(|back| {
-        let named = (names::SHEET_BACK, "Back");
+    let close = close.map(|close| close_button(close, sizing, theme));
+    let back = back.map(|(label, back)| {
+        let named = (names::SHEET_BACK, label);
         let button = icon_button(named, Icon::ArrowLeft, muted, Place::Sheet, sizing, theme);
-        let button = button.tooltip(Tooltip::new("Back", Side::Bottom));
+        let button = button.tooltip(Tooltip::new(label, Side::Bottom));
         let button = button.on_click(back);
         div().flex_none().my(hang).ml(hang).child(button)
     });
@@ -197,7 +200,7 @@ pub(super) fn heading(
         .items_center()
         .gap_2()
         .children(actions)
-        .child(close);
+        .children(close);
     let row = div()
         .min_h(px(64.))
         .px_6()
@@ -205,9 +208,9 @@ pub(super) fn heading(
         .flex()
         .items_center()
         .gap_2()
+        .children(back)
         .children(icon.map(|(icon, color)| icon.draw(icon::MD, sizing).text_color(color)))
         .children(has_logo.then(|| logo(px(20.), theme)))
-        .children(back)
         .child(title)
         .child(buttons);
     div()

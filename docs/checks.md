@@ -8,7 +8,7 @@ Each place tests something the others don't.
 | Pull request, on Linux | The same script. Drafts wait until they are marked ready, and a new push cancels the old run |
 | Merge queue | The same script, on the pull request together with the latest `main` and everything ahead of it in the queue. Nothing, if exactly those files passed before |
 | `main`, after a merge | Nothing, if a run passed on exactly the same files, as the queue's does. Otherwise the same as a pull request |
-| Every night at 03:17 in Japan, if `main` changed since the last good run | Every check on Linux x86-64, and the Rust tests on Linux arm64 |
+| Every night at 03:17 in Japan, if `main` changed since the last good run | Every check on Linux x86-64, the Rust tests on Linux arm64, and the tests with Chromium on Linux x86-64 |
 
 Run the script yourself before opening a pull request. There is no Git hook, so unfinished work can be pushed
 without waiting.
@@ -40,6 +40,9 @@ It needs Node 22.18 or later and Rust. `git fetch origin main` first, so that it
   `libxkbcommon-dev` and `libxkbcommon-x11-dev`. `client-original` compares the clients with the original client and daemon.
 - `daemon-random` plays the same made-up actions on the original daemon and on ours, and compares what a client can read.
   It always makes up the same 24 series. For a longer run by hand, see [the daemon tests](../parity/daemon-tests/README.md).
+- The program that runs Chromium, in `browser`, has a lock file and checks too. `browser-lint` needs none of Chromium's
+  files. `browser-test` downloads up to 320 MB and starts Chromium, so it runs only at night and when `--only` names it.
+  [browser/README.md](../browser/README.md) says what your machine needs for it.
 - `decisions` checks the form of [the decision records](adr/README.md): the name, the status, the headings and the links.
 - The comparison tool's own tests run on Linux only, because they read both systems' recordings anyway.
 

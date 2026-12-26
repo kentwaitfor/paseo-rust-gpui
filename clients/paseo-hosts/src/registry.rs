@@ -1,7 +1,7 @@
 //! The daemons that the app knows, as Paseo's app keeps them.
 //!
-//! Only connections to an address, a local socket or a relay can be read so far. Whatever else is there, such
-//! as a connection of another kind, is written back as it was.
+//! Only connections to an address, a local socket or a relay, and those through SSH, can be read so
+//! far. Whatever else is there, such as a connection of another kind, is written back as it was.
 
 use std::fmt;
 
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::javascript::trim;
 use crate::{
     About, Appearance, DaemonKey, Endpoint, Look, Offer, Password, Question, RelayRoute, Relayed,
+    RemoteSsh,
 };
 
 /// Where Paseo keeps the list.
@@ -77,6 +78,14 @@ pub enum Connection {
     /// Only its owner can use it, and the network has no part in it.
     Socket(SocketPath),
     Relay(Relayed),
+    /// SSH leads to the machine, and the daemon listens only there.
+    Ssh(RemoteSsh),
+}
+
+impl From<RemoteSsh> for Connection {
+    fn from(way: RemoteSsh) -> Self {
+        Self::Ssh(way)
+    }
 }
 
 impl From<Relayed> for Connection {
@@ -119,7 +128,7 @@ impl Connection {
                 is_protected: false,
                 ..relayed.clone()
             }),
-            Self::Tcp(_) | Self::Socket(_) => self.clone(),
+            Self::Tcp(_) | Self::Socket(_) | Self::Ssh(_) => self.clone(),
         }
     }
 
@@ -133,7 +142,7 @@ impl Connection {
     fn relay_key(&self) -> Option<&DaemonKey> {
         match self {
             Self::Relay(relayed) => Some(&relayed.key),
-            Self::Tcp(_) | Self::Socket(_) => None,
+            Self::Tcp(_) | Self::Socket(_) | Self::Ssh(_) => None,
         }
     }
 
@@ -141,6 +150,7 @@ impl Connection {
         match self {
             Self::Tcp(direct) => direct.id(),
             Self::Relay(relayed) => relayed.id(),
+            Self::Ssh(way) => way.id(),
             Self::Socket(path) => format!("socket:{}", path.0),
         }
     }
@@ -149,17 +159,21 @@ impl Connection {
         match self {
             Self::Tcp(direct) => direct.to_value(),
             Self::Relay(relayed) => relayed.to_value(),
+            Self::Ssh(way) => way.to_value(),
             Self::Socket(path) => {
                 json!({ "id": self.id(), "type": "directSocket", "path": path.0 })
             }
         }
     }
 
-    fn place(&self) -> String {
+    /// What the report about the app hides beside the id. As in Paseo, that isn't the name of a
+    /// machine that SSH leads to.
+    fn hidden_place(&self) -> Option<String> {
         match self {
-            Self::Tcp(direct) => direct.endpoint.to_string(),
-            Self::Relay(relayed) => relayed.endpoint.to_string(),
-            Self::Socket(path) => path.0.clone(),
+            Self::Tcp(direct) => Some(direct.endpoint.to_string()),
+            Self::Relay(relayed) => Some(relayed.endpoint.to_string()),
+            Self::Socket(path) => Some(path.0.clone()),
+            Self::Ssh(_) => None,
         }
     }
 }
@@ -331,10 +345,10 @@ impl Registry {
                 let key = way.relay_key().map(|key| key.as_str().to_owned());
                 let route = match way {
                     Connection::Relay(relayed) => relayed.route.as_ref(),
-                    Connection::Tcp(_) | Connection::Socket(_) => None,
+                    Connection::Tcp(_) | Connection::Socket(_) | Connection::Ssh(_) => None,
                 };
                 let route = route.map(|route| route.as_str().to_owned());
-                [Some(way.id()), Some(way.place()), key, route]
+                [Some(way.id()), way.hidden_place(), key, route]
             };
             password.chain(ways.flat_map(own).flatten())
         });
@@ -357,7 +371,7 @@ impl Registry {
                 endpoint: it.endpoint.clone().with_loopback_named(),
                 use_tls: it.use_tls,
             }),
-            Connection::Socket(_) | Connection::Relay(_) => it.clone(),
+            Connection::Socket(_) | Connection::Relay(_) | Connection::Ssh(_) => it.clone(),
         };
         let is_it = |known: &Connection| named(known).is_same_way(&named(connection));
         let mut hosts = self.hosts.iter();
@@ -677,6 +691,26 @@ impl KeptRelay {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct KeptSsh {
+    #[serde(default, rename = "id", deserialize_with = "there")]
+    _id: Option<String>,
+    #[serde(rename = "type")]
+    _kind: SshKind,
+    host: String,
+    #[serde(default, deserialize_with = "there")]
+    ssh_port: Option<f64>,
+    #[serde(default, deserialize_with = "there")]
+    daemon_port: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SshKind {
+    RemoteSsh,
+}
+
+#[derive(Deserialize)]
 enum DirectSocket {
     #[serde(rename = "directSocket")]
     DirectSocket,
@@ -711,6 +745,14 @@ fn read_host(entry: &Value, now: &str) -> Option<(Host, Vec<Unread>)> {
         let relayed = connection.is_object().then(|| KeptRelay::read(&connection));
         if let Some(Ok(relayed)) = relayed {
             connections.extend(relayed.map(Connection::Relay));
+            continue;
+        }
+        let ssh = connection
+            .is_object()
+            .then(|| KeptSsh::deserialize(&connection));
+        if let Some(Ok(kept)) = ssh {
+            let way = RemoteSsh::kept(&kept.host, kept.ssh_port, kept.daemon_port);
+            connections.extend(way.map(Connection::Ssh));
             continue;
         }
         let read = connection

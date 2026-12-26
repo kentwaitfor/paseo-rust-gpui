@@ -12,6 +12,7 @@ mod keeping;
 mod live;
 mod post;
 mod restart;
+mod snapshot;
 mod subagents;
 
 use std::collections::HashMap;
@@ -27,7 +28,7 @@ use paseo_core::agents::mailbox::{Haste, Mail};
 use paseo_core::agents::news::End;
 use paseo_core::agents::{
     Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
-    Target, ToolPolicy, Visibility, parent_in,
+    Target, ToolPolicy, Visibility, is_full_id, parent_in,
 };
 use paseo_core::timeline::{Entry, Item, Part, Retirement};
 use serde_json::json;
@@ -47,6 +48,7 @@ use crate::updates::{Departure, Update, Updates};
 pub use asking::Question;
 pub use idling::stop_idle;
 pub use import::Resumption;
+pub use snapshot::Snapshot;
 pub use subagents::SubagentReading;
 
 /// How long whoever sent a message waits until the turn begins. Codex alone may take 90 seconds.
@@ -62,6 +64,8 @@ pub enum AgentError {
     Unnamed(#[from] NoAgent),
     #[error("archiveAgent: agentId must be a UUID")]
     NoId,
+    #[error("requireAgent: agentId must be a UUID")]
+    NoAgentId,
     #[error("Provider subagent not found")]
     NoSubagent,
     #[error("Background work cannot be stopped")]
@@ -80,6 +84,9 @@ pub enum AgentError {
     NoClient(String),
     #[error("Provider '{0}' is disabled")]
     Disabled(String),
+    /// Nobody said where a conversation should go on. The words are those of Paseo's runtime.
+    #[error("The \"path\" argument must be of type string. Received undefined")]
+    NoPlace,
     #[error("Working directory does not exist: {0}")]
     NoFolder(String),
     #[error("Working directory is not a directory: {0}")]
@@ -520,10 +527,10 @@ impl Agents {
         Ok(self.storage.conversations.set_moving(&agent.id, None)?)
     }
 
-    fn watch(&self, agent: Agent, history: Option<Conversation>) -> Arc<Live> {
+    fn watch(&self, agent: impl Into<Snapshot>, history: Option<Conversation>) -> Arc<Live> {
         let catalogs = Arc::clone(&self.catalogs);
         let (storage, updates) = (Arc::clone(&self.storage), Arc::clone(&self.updates));
-        Arc::new(Live::new(agent, history, catalogs, storage, updates))
+        Arc::new(Live::new(agent.into(), history, catalogs, storage, updates))
     }
 
     /// What a provider offers for new agents in a folder. An error if there can be none.
@@ -543,7 +550,7 @@ impl Agents {
     pub async fn create(&self, plan: Plan) -> Result<Agent, AgentError> {
         let live = self.open(plan, None).await?;
         let agent = live.state.lock().await.agent.clone();
-        Ok(agent)
+        Ok(agent.into())
     }
 
     /// Tells clients about an agent as it is now.
@@ -551,7 +558,7 @@ impl Agents {
         let live = self.find(id).await?;
         let state = live.state.lock().await;
         state.publish_agent();
-        Ok(state.agent.clone())
+        Ok(state.agent.clone().into())
     }
 
     /// `past` is an earlier conversation to go on with, and what was said in it.
@@ -616,7 +623,7 @@ impl Agents {
         }
         let (storage, first) = (Arc::clone(&self.storage), agent.clone());
         in_background(move || storage.records.save(&first)).await?;
-        self.updates.publish(Update::Agent(Box::new(agent.clone())));
+        self.updates.publish(Update::Agent(agent.clone().into()));
         agent.ready(&now());
         let live = self.watch(agent, Some(history));
         live.connect(handle, events);
@@ -833,7 +840,7 @@ impl Agents {
         extent: Extent,
         by: Option<Uuid>,
     ) -> Result<(), AgentError> {
-        let live = self.find(id).await?;
+        let live = self.known(id).await?;
         if live.state.lock().await.history()?.is_from_before(message)? {
             return Err(SwitchError::EarlierProvider.into());
         }
@@ -849,7 +856,7 @@ impl Agents {
 
     /// Answers something that the agent asked.
     pub async fn answer(&self, id: &str, request: &str, answer: &Answer) -> Result<(), AgentError> {
-        self.find(id).await?.answer(request, answer).await
+        self.known(id).await?.answer(request, answer).await
     }
 
     /// Changes an agent, which opens its conversation if it is closed. `expected` is the provider
@@ -911,19 +918,20 @@ impl Agents {
             }
         };
         let mut state = live.state.lock().await;
+        let last_message = state.look(|_, history| history.last_message())?;
         Ok(Finish {
-            agent: state.agent.clone(),
-            last_message: state.history()?.last_message()?,
+            agent: state.agent.clone().into(),
+            last_message,
             timed_out,
         })
     }
 
     pub async fn get(&self, id: &str) -> Result<Agent, AgentError> {
-        Ok(self.find(id).await?.state.lock().await.agent.clone())
+        Ok(self.find(id).await?.state.lock().await.agent.clone().into())
     }
 
     /// Every agent that is not internal, the last changed first.
-    pub async fn all(&self, archived: bool) -> Vec<Agent> {
+    pub async fn all(&self, archived: bool) -> Vec<Snapshot> {
         let mut agents = self.also_internal().await;
         agents.retain(|agent| {
             agent.visibility != Visibility::Internal && (archived || agent.archived_at.is_none())
@@ -933,7 +941,7 @@ impl Agents {
     }
 
     /// Every agent, in no order.
-    pub async fn also_internal(&self) -> Vec<Agent> {
+    pub async fn also_internal(&self) -> Vec<Snapshot> {
         let live: Vec<_> = self.live.read().await.values().cloned().collect();
         let mut agents = Vec::with_capacity(live.len());
         for live in live {
@@ -943,7 +951,7 @@ impl Agents {
     }
 
     /// The user has seen what these agents did. Fails without a change if there is no such agent.
-    pub async fn seen(&self, ids: &[String]) -> Result<Vec<Agent>, AgentError> {
+    pub async fn seen(&self, ids: &[String]) -> Result<Vec<Snapshot>, AgentError> {
         let mut found = vec![];
         for id in ids {
             found.push(self.find(id).await?);
@@ -951,7 +959,8 @@ impl Agents {
         let mut agents = vec![];
         for live in found {
             let mut state = live.state.lock().await;
-            if state.agent.seen() {
+            // As in Paseo, an archived agent stays as it is.
+            if state.agent.archived_at.is_none() && state.agent.seen() {
                 state.publish_agent();
             }
             agents.push(state.agent.clone());
@@ -1007,11 +1016,11 @@ impl Agents {
         take: impl FnMut(Entry) -> ControlFlow<()>,
     ) -> Result<Reading, AgentError> {
         let live = self.find(id).await?;
-        let mut state = live.state.lock().await;
-        let agent = state.agent.clone();
-        let history = state.history()?;
-        let page = Page::read_out(history, part, epoch, limit, whole_turns, rewinds, take)?;
-        Ok(Reading { agent, page })
+        live.state.lock().await.look(|agent, history| {
+            let page = Page::read_out(history, part, epoch, limit, whole_turns, rewinds, take)?;
+            let agent = agent.clone();
+            Ok(Reading { agent, page })
+        })
     }
 
     /// The same with all entries in the page.
@@ -1042,6 +1051,14 @@ impl Agents {
             return Err(AgentError::UnknownAgent(id.into()));
         }
         Ok(live)
+    }
+
+    /// Like [`Agents::find`], for the requests that Paseo refuses in other words.
+    async fn known(&self, id: &str) -> Result<Arc<Live>, AgentError> {
+        self.find(id).await.map_err(|_| match is_full_id(id) {
+            true => AgentError::UnknownAgent(id.into()),
+            false => AgentError::NoAgentId,
+        })
     }
 
     async fn find(&self, id: &str) -> Result<Arc<Live>, AgentError> {
@@ -2488,6 +2505,45 @@ mod tests {
 
         agents.unarchive("k").await.unwrap();
         assert_eq!(agents.restart().await.all(false).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_conversation_of_an_archived_agent_is_only_in_memory_until_everything_is_saved() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        agents.send("k", "hi", None, When::Instead).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        let before = texts(&agents, "k").await;
+        let live = agents.find("k").await.unwrap();
+        assert!(live.state.lock().await.is_read());
+
+        agents.archive("k").await.unwrap();
+        assert!(!live.state.lock().await.is_read());
+        assert_eq!(texts(&agents, "k").await, before);
+        assert!(!live.state.lock().await.is_read(), "somebody only read it");
+    }
+
+    #[tokio::test]
+    async fn the_conversation_of_an_archived_agent_stays_in_memory_if_the_disk_refuses_it() {
+        let agents = agents().await;
+        create(&agents, "k", "fake").await.unwrap();
+        let database = rusqlite::Connection::open(agents.1.0.join("paseo.db")).unwrap();
+        for change in ["INSERT", "UPDATE"] {
+            let refuse = format!(
+                "CREATE TRIGGER refuse_{change} BEFORE {change} ON timeline_rows \
+                 BEGIN SELECT RAISE(ABORT, 'refused'); END"
+            );
+            database.execute_batch(&refuse).unwrap();
+        }
+        agents.send("k", "hi", None, When::Instead).await.unwrap();
+        agents.finish("k", None).await.unwrap();
+        let before = texts(&agents, "k").await;
+        assert!(!before.is_empty());
+
+        agents.archive("k").await.unwrap();
+        for _ in 0..2 {
+            assert_eq!(texts(&agents, "k").await, before);
+        }
     }
 
     #[tokio::test]

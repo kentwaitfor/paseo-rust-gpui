@@ -731,7 +731,7 @@ fn kept_free() -> Div {
 impl Render for FieldsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         const BELOW: Pixels = px(16.);
-        let is_compact = Sizes::new(window, cx).is_touch();
+        let is_compact = Sizes::new(window, cx).is_compact;
         let fields = self.draw_fields(is_compact, window, cx);
         let row = div()
             .named(names::FIELDS)

@@ -48,8 +48,8 @@ describe("what an ACP agent needs to be opened again", () => {
   });
 });
 
-describe("a tool call from outside Paseo that has no result", () => {
-  test("counts as canceled once Claude's conversation is opened again", async () => {
+describe("what was said outside Paseo", () => {
+  test("comes with a refresh: an unfinished tool call ends, and the user's last message here stays the last", async () => {
     const id = await create("claude");
     await say(id, "hello");
     await vi.waitFor(() => expect(saved(id)?.sessionId).toBeTruthy());
@@ -70,8 +70,12 @@ describe("a tool call from outside Paseo that has no result", () => {
       const timeline = await ctx.client.fetchAgentTimeline(id, { direction: "tail", limit: 0 });
       return timeline.entries.flatMap(({ item }) => (item.type === "tool_call" ? [item.status] : []));
     };
+    const lastMessage = async () => (await ctx.client.fetchAgent({ agentId: id }))!.agent.lastUserMessageAt;
+    const before = await lastMessage();
+    expect(before).toBeTruthy();
     await ctx.client.refreshAgent(id);
     await vi.waitFor(async () => expect(await status()).toEqual(["running"]));
+    expect(await lastMessage()).toBe(before);
     await ctx.client.refreshAgent(id);
     await vi.waitFor(async () => expect(await status()).toEqual(["canceled"]));
   });

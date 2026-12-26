@@ -145,6 +145,7 @@ fn milliseconds(time: Duration) -> f64 {
 /// How far the app came with a daemon, and what went wrong.
 fn reach(status: &Status) -> (Reach, Option<&str>) {
     match &status.state {
+        _ if status.is_awaited() => (Reach::Connecting, None),
         State::Connected => (Reach::Online, None),
         State::Idle | State::Connecting { .. } => (Reach::Connecting, None),
         State::Closed => (Reach::Offline, None),
@@ -161,6 +162,7 @@ fn reach(status: &Status) -> (Reach, Option<&str>) {
 fn probe(status: &Status) -> Probe {
     match (reach(status).0, status.round_trip) {
         (Reach::Online, Some(trip)) => Probe::Available(milliseconds(trip)),
+        (Reach::Connecting, _) if status.is_awaited() => Probe::Unavailable,
         (Reach::Online | Reach::Connecting, _) => Probe::Pending,
         (Reach::Offline | Reach::Error, _) => Probe::Unavailable,
     }
@@ -254,11 +256,17 @@ fn way_of(connection: &paseo_hosts::Connection) -> Way {
         paseo_hosts::Connection::Tcp(_) => Way::Direct,
         paseo_hosts::Connection::Socket(_) => Way::Socket,
         paseo_hosts::Connection::Relay(_) => Way::Relay,
+        // As in Paseo, whose report has no word for it.
+        paseo_hosts::Connection::Ssh(_) => Way::Unknown,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use paseo_client::hello::Rejection;
+    use paseo_settings_view::Reach as Known;
+
+    use super::super::reach_of;
     use super::*;
 
     fn status(state: State, last_error: Option<&str>) -> Status {
@@ -268,6 +276,7 @@ mod tests {
             last_error: last_error.map(str::to_owned),
             rejection: None,
             round_trip: None,
+            was_reached: true,
         }
     }
 
@@ -289,5 +298,24 @@ mod tests {
         // What went wrong before no longer matters.
         let back = status(State::Connected, Some("Refused"));
         assert_eq!(reach(&back), (Reach::Online, None));
+    }
+
+    #[test]
+    fn a_daemon_that_never_answered_is_awaited() {
+        let mut status = Status {
+            was_reached: false,
+            ..status(down(None), Some("Refused"))
+        };
+        assert_eq!(reach(&status), (Reach::Connecting, None));
+        assert_eq!(probe(&status), Probe::Unavailable);
+        assert_eq!(reach_of(&status), Known::Connecting);
+        // One that answered and wants another version of the app is not.
+        status.rejection = Some(Rejection {
+            reason: "protocol_version".into(),
+            message: None,
+            accepts: vec![],
+        });
+        assert_eq!(reach(&status), (Reach::Error, Some("Refused")));
+        assert_eq!(reach_of(&status), Known::Offline);
     }
 }

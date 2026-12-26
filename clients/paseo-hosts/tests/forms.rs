@@ -43,6 +43,7 @@ fn target(input: &DirectConnection) -> Value {
         Ok(Target::Relay { link, password }) => {
             (json!({ "kind": "relay", "link": link }), password)
         }
+        Ok(Target::Ssh { .. }) => unreachable!("the form has none"),
     };
     if let Some(password) = password {
         target["password"] = password.reveal().into();

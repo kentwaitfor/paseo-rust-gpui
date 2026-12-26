@@ -364,14 +364,13 @@ impl Claude {
         setup::options(&cwd, &config, version)?;
 
         let model_name = config.model.clone().unwrap_or_default();
-        let scope = format!("{}:{model_name}", Uuid::new_v4());
         let mut session = Session {
             mode: Some(mode.clone()),
             modes: setup::modes().into_iter().map(plain).collect(),
             capabilities: CAPABILITIES,
             settings: setup::settings(&model_name, version),
             settled,
-            usage_scope: Some(scope),
+            usage_scope: Some(Uuid::new_v4().to_string()),
             model: config.model.clone(),
             thinking_left_out: true,
             ..Session::default()
@@ -1045,6 +1044,10 @@ impl Handle for Talk {
 
     fn messages(&self) -> BoxFuture<'_, Result<Vec<String>, ProviderError>> {
         Box::pin(self.saved_messages())
+    }
+
+    fn can_stop_work(&self) -> bool {
+        true
     }
 
     fn stop_work<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<(), ProviderError>> {

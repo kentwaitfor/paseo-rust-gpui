@@ -3,6 +3,8 @@
 mod finding;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod finding_tests;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod local;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod relay_tests;
 pub(crate) mod report;
@@ -21,7 +23,7 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_client::Failure;
-use paseo_client::address::{Address, PublicKey};
+use paseo_client::address::{Address, PublicKey, Ssh};
 use paseo_client::chat::Place;
 use paseo_client::checkouts::branches::lists_worktrees;
 use paseo_client::connection::State;
@@ -36,6 +38,7 @@ use paseo_client::references::{Found as Reference, readable};
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
+use paseo_composer::profiles::roster::Change;
 use paseo_hosts::way_finder::{Probe, WayFinder};
 use paseo_hosts::{
     Connection, Direct, Endpoint, Offer, Password, Reached, Refusal, Registry, Relayed, ServerId,
@@ -43,11 +46,10 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::{AddHost, Connecting, Trust, Trusted, names::TRUST};
 use paseo_network::{
-    Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
+    Archiving, Client, Delivered, Event, LookAgain, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
-    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentProfile,
-    AgentRewindMode, ClearAgentAttentionMessage, ClearAgentAttentionMessageAgentId,
+    ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
     ListCommandsResponsePayloadCommandsItem, SessionInboundMessage, SessionOutboundMessage,
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
@@ -75,7 +77,7 @@ use crate::{Kept, background_work};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
-pub(crate) fn nearest() -> Option<Connection> {
+pub(crate) fn nearest(_: &Kept) -> Option<Connection> {
     let page = web_sys::window()?.location();
     let use_tls = page.protocol().ok()? == "https:";
     let port = page.port().ok().filter(|port| !port.is_empty());
@@ -85,9 +87,14 @@ pub(crate) fn nearest() -> Option<Connection> {
 }
 
 /// The port's own daemon on this machine, or what `PASEO_LOCAL_DAEMON` names, such as
-/// `127.0.0.1:6869`.
+/// `127.0.0.1:6869`. As in Paseo, an app that starts a daemon looks for no other one.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn nearest() -> Option<Connection> {
+#[cfg_attr(target_os = "ios", expect(unused_variables, reason = "it starts none"))]
+pub(crate) fn nearest(kept: &Kept) -> Option<Connection> {
+    #[cfg(not(target_os = "ios"))]
+    if kept.local.is_some() {
+        return None;
+    }
     let place = std::env::var("PASEO_LOCAL_DAEMON").unwrap_or_else(|_| "127.0.0.1:6869".into());
     let endpoint = Endpoint::read(&place)?;
     let use_tls = false;
@@ -95,10 +102,16 @@ pub(crate) fn nearest() -> Option<Connection> {
 }
 
 /// `server` is who is there, if that is known.
-fn address(connection: &Connection, server: Option<&ServerId>) -> Option<Address> {
+pub(crate) fn address(connection: &Connection, server: Option<&ServerId>) -> Option<Address> {
     let connection = match connection {
         Connection::Tcp(direct) => direct,
         Connection::Socket(path) => return Some(Address::at_socket(path.as_str())),
+        // Browsers and phones can't start a program.
+        Connection::Ssh(_) if cfg!(any(target_family = "wasm", target_os = "ios")) => return None,
+        Connection::Ssh(way) => {
+            let ssh = Ssh::new(way.host.as_str(), way.ssh_port, way.daemon_port).ok()?;
+            return Some(Address::through_ssh(ssh));
+        }
         Connection::Relay(relayed) => {
             let relay = relayed.endpoint.to_string();
             let key = PublicKey::read(relayed.key.as_str()).ok()?;
@@ -142,9 +155,9 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 pub(crate) struct Connected {
     pub(crate) client: Client,
     viewer: Viewer,
-    cx: AsyncWindowContext,
+    pub(crate) cx: AsyncWindowContext,
     /// They come right after this.
-    screens: OnceCell<WeakEntity<Screens>>,
+    pub(crate) screens: OnceCell<WeakEntity<Screens>>,
     waiting: RefCell<Option<Waiting>>,
     /// Follows the providers for the agent whose chat is to see.
     providers: RefCell<Option<Task<()>>>,
@@ -152,6 +165,7 @@ pub(crate) struct Connected {
     subagent: RefCell<Option<SubagentKey>>,
     /// And those for the sheet for importing a session.
     importable: RefCell<Option<Task<()>>>,
+    pub(crate) looks_again: LookAgain,
 }
 
 /// The prompts that wait for the agent whose chat is to see.
@@ -306,21 +320,9 @@ impl Daemon for Shared {
         self.client.retry_chat(agent);
     }
 
-    fn clear_attention(&self, agent: &str) {
-        let client = self.client.clone();
-        let seen = ClearAgentAttentionMessage {
-            r#type: Default::default(),
-            agent_id: ClearAgentAttentionMessageAgentId::Text(agent.into()),
-            request_id: None,
-        };
-        let message = SessionInboundMessage::ClearAgentAttention(Box::new(seen));
-        self.cx
-            .spawn(async move |_| {
-                if let Err(why) = client.tell(message).await {
-                    say(&format!("The daemon was not told what was seen: {why}"));
-                }
-            })
-            .detach();
+    fn clear_attention(&self, agent: &str) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_owned());
+        Box::pin(async move { client.clear_attention(&agent).await })
     }
 
     fn list_terminals(
@@ -531,13 +533,7 @@ impl Daemon for Shared {
 
     fn options(&self, setup: Setup) -> Answer<Available> {
         let client = self.client.clone();
-        Box::pin(async move {
-            let said = client.provider_controls(setup).await?;
-            Ok(Available {
-                controls: said.controls.unwrap_or_default(),
-                options: said.options.into_iter().flatten().collect(),
-            })
-        })
+        Box::pin(async move { available(&client, setup).await })
     }
 
     fn keep_files(&self, files: Vec<File>) -> Answer<Vec<UploadedFileAttachment>> {
@@ -615,12 +611,8 @@ impl Daemon for Shared {
         profiles::new_id()
     }
 
-    fn add_profile(&self, profile: AgentProfile) -> Answer<bool> {
-        profiles::add(&self.client, profile)
-    }
-
-    fn remove_profile(&self, id: &str) -> Answer<bool> {
-        profiles::remove(&self.client, id)
+    fn change_profiles(&self, change: Change) -> Answer<bool> {
+        profiles::change(&self.client, change)
     }
 
     fn create_terminal(
@@ -681,6 +673,15 @@ impl Connected {
     }
 }
 
+/// The options of an agent, and what is chosen for them.
+pub(crate) async fn available(client: &Client, setup: Setup) -> Result<Available, Failure> {
+    let said = client.provider_controls(setup).await?;
+    Ok(Available {
+        controls: said.controls.unwrap_or_default(),
+        options: said.options.into_iter().flatten().collect(),
+    })
+}
+
 /// What the user reads. The daemon's own words are enough.
 pub(crate) fn why(failure: Failure) -> String {
     match failure {
@@ -710,7 +711,7 @@ fn is_near(connection: &Connection) -> bool {
         && match connection {
             Connection::Tcp(direct) => direct.endpoint.is_loopback(),
             Connection::Socket(_) => true,
-            Connection::Relay(_) => false,
+            Connection::Relay(_) | Connection::Ssh(_) => false,
         }
 }
 
@@ -779,7 +780,9 @@ fn told(
             archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
             tells_losses: can("workspaceArchiveWarnings"),
             removes_projects: can("projectRemove"),
+            opens_folders: is_near,
         },
+        has_labels: can("workspaceLabels"),
         directory,
     }
 }
@@ -793,7 +796,8 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 7] {
+) -> [Task<()>; 8] {
+    let labels = client.workspace_labels();
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -803,6 +807,7 @@ fn show_screens(
         providers: RefCell::default(),
         subagent: RefCell::default(),
         importable: RefCell::default(),
+        looks_again: labels.looks_again(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
@@ -856,6 +861,7 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
+    let labels = connected.follow_labels(labels);
     [
         directories,
         states,
@@ -864,6 +870,7 @@ fn show_screens(
         background_work,
         subagents,
         chats,
+        labels,
     ]
 }
 
@@ -896,10 +903,12 @@ struct LinkId(usize);
 /// How long a daemon has to answer.
 const PATIENCE: Duration = Duration::from_secs(6);
 const RELAY_PATIENCE: Duration = Duration::from_secs(10);
+const SSH_PATIENCE: Duration = Duration::from_secs(15);
 
 fn patience_for(way: &Connection) -> Duration {
     match way {
         Connection::Relay(_) => RELAY_PATIENCE,
+        Connection::Ssh(_) => SSH_PATIENCE,
         Connection::Tcp(_) | Connection::Socket(_) => PATIENCE,
     }
 }
@@ -911,9 +920,34 @@ type Agreed = Rc<RefCell<Option<(ServerId, Relayed)>>>;
 struct Attempt {
     /// What to call the daemon while its own name isn't known.
     name: String,
-    /// Of a direct connection, to show it.
-    uri: Option<String>,
+    by: By,
     place: Destination,
+}
+
+/// How the user said where the daemon is, which decides how a failure is told.
+enum By {
+    /// An address, without the password.
+    Uri(String),
+    Link,
+    Ssh,
+}
+
+impl By {
+    /// Without a `reason`, there was nothing to even try.
+    fn describe(&self, reason: Option<&str>, last: Option<&str>) -> String {
+        let best = || reason.map(|reason| best_reason(reason, last));
+        match self {
+            Self::Uri(uri) => {
+                let reasons: Vec<_> = reason.into_iter().chain(last).collect();
+                describe_failure(uri, &reasons)
+            }
+            Self::Link => best().unwrap_or_else(|| "Invalid pairing link".into()),
+            Self::Ssh => match best() {
+                Some(detail) => format!("Unable to connect over SSH. {detail}"),
+                None => "Unable to save".into(),
+            },
+        }
+    }
 }
 
 /// Reaches the daemons that the app knows. The screens show the first one that answers, and one that
@@ -933,9 +967,13 @@ pub(crate) struct Daemons {
     /// When this window opened.
     started: Instant,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 7])>,
+    shown: Option<(LinkId, [Task<()>; 8])>,
     /// Whose projects and own settings the settings show, and what follows them.
-    pages: Option<(LinkId, [Task<()>; 3])>,
+    pages: Option<(LinkId, [Task<()>; 4])>,
+    /// The page of this host opens in the settings as soon as it is connected.
+    wanted: Option<ServerId>,
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    local: local::Follows,
 }
 
 /// Connects, and stays connected while the app runs. The shell shows the logo until the first time.
@@ -968,6 +1006,9 @@ pub(crate) fn connect(
             Asked::DirectConnection => daemons.update(cx, |daemons, cx| {
                 daemons.ask_where(window, cx);
             }),
+            Asked::RemoteSsh => daemons.update(cx, |daemons, cx| {
+                daemons.ask_for_ssh(window, cx);
+            }),
             Asked::PairingLink => daemons.update(cx, |daemons, cx| {
                 daemons.ask_for_link(window, cx);
             }),
@@ -976,7 +1017,9 @@ pub(crate) fn connect(
             | Asked::NewWorkspace
             | Asked::ArchiveWorkspace
             | Asked::UndoArchive
+            | Asked::DisplayPreferences
             | Asked::OpenSettings
+            | Asked::AgentProfiles
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}
         })
@@ -1029,6 +1072,9 @@ impl Daemons {
             shown: None,
             pages: None,
             last: None,
+            wanted: None,
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            local: local::Follows::new(kept.local.clone(), window, cx),
         };
         let last = paseo_screens::last_host(&*kept.storage);
         let hosts = daemons.hosts.read(cx);
@@ -1036,13 +1082,27 @@ impl Daemons {
         let last = last.and_then(|last| hosts.find(&last));
         daemons.last = last.map(|host| host.server_id().clone());
         if places.is_empty() {
-            say("There is no daemon to connect to.");
+            say("There is no daemon to connect to yet.");
         }
         for place in places {
             daemons.reach_out(place, window, cx);
         }
         daemons.tell_settings(cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        daemons.follow_local(cx);
         daemons
+    }
+
+    /// Whether the logo, or why there is no daemon, has to stay until the app's own one is there.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    fn waits_for_local(&self, cx: &App) -> bool {
+        self.local.waits(cx)
+    }
+
+    #[cfg(any(target_family = "wasm", target_os = "ios"))]
+    #[expect(clippy::unused_self, reason = "the desktop app has one")]
+    const fn waits_for_local(&self, _: &App) -> bool {
+        false
     }
 
     fn follow(
@@ -1127,9 +1187,10 @@ impl Daemons {
                 if may_show {
                     self.show(id, window, cx);
                 }
+                self.show_wanted(window, cx);
             }
             // It goes on trying, and leaves the welcome behind when it connects.
-            State::Disconnected { .. } if may_show => {
+            State::Disconnected { .. } if may_show && !self.waits_for_local(cx) => {
                 let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
             }
             // The setup can't be decided then.
@@ -1177,13 +1238,16 @@ impl Daemons {
             self.pages = of.map(|(id, client, server, name)| {
                 let config = self.follow_config(client.clone(), cx);
                 let providers = self.follow_own_providers(&client, cx);
+                let kept = profiles::show(&client, &self.settings.read(cx).profiles(), cx);
                 let projects = self.follow_projects(client, server, name, cx);
-                (id, [config, providers, projects])
+                (id, [config, providers, kept, projects])
             });
             if self.pages.is_none() {
                 self.settings.update(cx, |settings, cx| {
                     settings.set_host_store(None, cx);
                     settings.set_project_store(None, cx);
+                    let page = settings.profiles();
+                    page.update(cx, |page, cx| page.set_store(None, cx));
                 });
             }
         }
@@ -1220,8 +1284,13 @@ impl Daemons {
         let settings = self.settings.downgrade();
         cx.spawn(async move |_, cx| {
             while let Some(told) = providers.changed().await {
-                let told = told.map(|told| host_providers(&told)).map_err(why);
-                let told = settings.update(cx, |settings, cx| settings.set_providers(told, cx));
+                let told = settings.update(cx, |settings, cx| {
+                    if let Ok(told) = &told {
+                        settings.set_catalog(told, cx);
+                    }
+                    let told = told.map(|told| host_providers(&told)).map_err(why);
+                    settings.set_providers(told, cx);
+                });
                 if told.is_err() {
                     break;
                 }
@@ -1269,8 +1338,12 @@ impl Daemons {
         if matches!(change, HostChange::Add) {
             return self.ask_how(window, cx);
         }
+        if let HostChange::Show(host) = change {
+            self.wanted = Some(host);
+            return self.show_wanted(window, cx);
+        }
         let edit = |hosts: &mut Registry, now: &str| match change {
-            HostChange::Add => {}
+            HostChange::Add | HostChange::Show(_) => {}
             HostChange::Rename(id, name) => hosts.rename(&id, &name, now),
             HostChange::Look(id, look) => hosts.change_look(&id, look, now),
             HostChange::Remove(id) => hosts.remove(&id),
@@ -1410,6 +1483,24 @@ impl Daemons {
         }
     }
 
+    /// Goes to the host that the user turned on, once it is connected.
+    fn show_wanted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_it = |link: &Link| {
+            let at = self.hosts.read(cx).at(&link.connection);
+            let is_there = link.client.status().state == State::Connected;
+            is_there && at.map(paseo_hosts::Host::server_id) == self.wanted.as_ref()
+        };
+        let mut links = self.links.iter();
+        let Some(id) = links.find(|(_, link)| is_it(link)).map(|(id, _)| *id) else {
+            return;
+        };
+        self.wanted = None;
+        if self.shown.as_ref().is_none_or(|(shown, _)| *shown != id) {
+            self.show(id, window, cx);
+        }
+        self.show_in_settings(id, cx);
+    }
+
     /// The setup is for the first known host.
     fn set_up(&mut self, id: LinkId, cx: &mut Context<Self>) {
         let Some(link) = self.links.get(&id) else {
@@ -1455,10 +1546,21 @@ impl Daemons {
                 let password = password.and_then(|password| password.trimmed());
                 let attempt = Attempt {
                     name: endpoint.to_string(),
-                    uri: Some(uri),
+                    by: By::Uri(uri),
                     place: Destination {
                         password,
                         ..Connection::Tcp(Direct { endpoint, use_tls }).into()
+                    },
+                };
+                self.dial(form, attempt, window, cx);
+            }
+            Target::Ssh { way, password } => {
+                let attempt = Attempt {
+                    name: way.host.as_str().to_owned(),
+                    by: By::Ssh,
+                    place: Destination {
+                        password,
+                        ..Connection::Ssh(way).into()
                     },
                 };
                 self.dial(form, attempt, window, cx);
@@ -1488,7 +1590,7 @@ impl Daemons {
         let way = (offer.server_id.clone(), Relayed::from(offer));
         let attempt = Attempt {
             name: offer.server_id.as_str().to_owned(),
-            uri: None,
+            by: By::Link,
             place: Destination {
                 server: Some(way.0.clone()),
                 connection: way.1.clone().into(),
@@ -1537,12 +1639,9 @@ impl Daemons {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Attempt { name, uri, place } = attempt;
+        let Attempt { name, by, place } = attempt;
         let Some(address) = address(&place.connection, place.server.as_ref()) else {
-            let why = match &uri {
-                Some(uri) => describe_failure(uri, &[]),
-                None => "Invalid pairing link".into(),
-            };
+            let why = by.describe(None, None);
             form.update(cx, |form, cx| form.fail(why, cx));
             return;
         };
@@ -1572,16 +1671,7 @@ impl Daemons {
                             form.refuse(refusal, window, cx);
                         }
                         Unreached::Failed { reason, last } => {
-                            let last = last.as_deref();
-                            let why = match &uri {
-                                Some(uri) => {
-                                    let reasons: Vec<_> =
-                                        [&*reason].into_iter().chain(last).collect();
-                                    describe_failure(uri, &reasons)
-                                }
-                                None => best_reason(&reason, last),
-                            };
-                            form.fail(why, cx);
+                            form.fail(by.describe(Some(&reason), last.as_deref()), cx);
                         }
                     });
                 }
@@ -1591,8 +1681,9 @@ impl Daemons {
     }
 }
 
-const fn reach_of(state: &State) -> Reach {
-    match state {
+fn reach_of(status: &Status) -> Reach {
+    match &status.state {
+        _ if status.is_awaited() => Reach::Connecting,
         State::Connected => Reach::Online,
         State::Idle | State::Connecting { .. } => Reach::Connecting,
         State::Disconnected { .. } | State::Closed => Reach::Offline,
@@ -1608,9 +1699,7 @@ pub(crate) fn machine(status: &Status) -> Option<&str> {
 /// A host for the settings, with what is known of the daemon from its link.
 fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
     let status = link.map(|link| link.client.status());
-    let reach = status
-        .as_ref()
-        .map_or(Reach::Offline, |status| reach_of(&status.state));
+    let reach = status.as_ref().map_or(Reach::Offline, reach_of);
     let label = host.label();
     let problem = status.as_ref().filter(|_| reach == Reach::Offline);
     let problem = problem.and_then(|status| match (&status.rejection, &status.last_error) {
@@ -1646,6 +1735,9 @@ fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
             },
             (true, Reach::Online, Some(trip)) => {
                 Speed::Microseconds(trip.as_micros().try_into().unwrap_or(u64::MAX))
+            }
+            (true, Reach::Connecting, _) if status.as_ref().is_some_and(Status::is_awaited) => {
+                Speed::TimedOut
             }
             (true, Reach::Online | Reach::Connecting, _) => Speed::Measuring,
             // Paseo doesn't call it a timeout when the daemon refuses the app.
@@ -1690,9 +1782,10 @@ fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
         id: known.server_id().clone(),
         label: known.label().to_owned().into(),
         machine: known.appearance().machine_or(machine(&status)),
-        reach: reach_of(&status.state),
+        reach: reach_of(&status),
         has_mcp_server: has("mcpServer"),
         has_skills: has("skillManagement"),
+        keeps_profiles: has("agentProfiles") && has("agentConfigApply"),
         keeps_terminals: has("terminalsSurviveRestart"),
         updates,
     }
@@ -1753,6 +1846,14 @@ mod tests {
             }),
             password: None,
         }
+    }
+
+    #[test]
+    fn a_failure_over_ssh_says_what_the_program_said() {
+        let why = "Failed to connect to Remote SSH host box: socket hang up: Permission denied";
+        let told = By::Ssh.describe(Some(why), None);
+        assert_eq!(told, format!("Unable to connect over SSH. {why}"));
+        assert_eq!(By::Ssh.describe(None, None), "Unable to save");
     }
 
     #[test]

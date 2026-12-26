@@ -15,6 +15,7 @@ use paseo_protocol::{
 
 use super::Daemon;
 use super::outbox::Outbox;
+use crate::agents::Snapshot;
 
 /// How many agents that fit a search come with a workspace, besides the last one that was used.
 const FITTING: usize = 4;
@@ -31,8 +32,8 @@ fn key(workspace: &Workspace) -> (&str, &str) {
 }
 
 /// The agents of each workspace, the last used first. Archiving is no use.
-pub fn by_workspace(agents: Vec<Agent>) -> HashMap<String, Vec<Agent>> {
-    let mut found: HashMap<String, Vec<Agent>> = HashMap::new();
+pub fn by_workspace(agents: Vec<Snapshot>) -> HashMap<String, Vec<Snapshot>> {
+    let mut found: HashMap<String, Vec<Snapshot>> = HashMap::new();
     for agent in agents {
         if let Some(id) = &agent.workspace_id {
             found.entry(id.clone()).or_default().push(agent);
@@ -102,7 +103,7 @@ pub async fn list(
 
 /// The agents that make a workspace fit a search, the best first. None are needed if its own names
 /// do. `None` if it does not fit at all.
-fn fitting(search: Option<&Search>, names: &[&str; 3], agents: &[Agent]) -> Option<Vec<usize>> {
+fn fitting(search: Option<&Search>, names: &[&str; 3], agents: &[Snapshot]) -> Option<Vec<usize>> {
     let Some(search) = search.filter(|search| search.about(names).is_none()) else {
         return Some(vec![]);
     };

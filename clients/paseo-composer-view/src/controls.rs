@@ -3,13 +3,15 @@
 
 mod button;
 mod gathered;
-mod look;
+pub(crate) mod look;
+mod model_picker;
 mod models;
 mod profiles;
 mod rows;
 mod sheet;
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -32,9 +34,11 @@ use paseo_ui::shell::Shell;
 use paseo_ui::shortcut::Shortcut;
 use paseo_ui::theme::ActiveTheme;
 
+use self::button::Button;
 pub(crate) use self::button::tooltip;
-use self::button::{Button, mode_icon, option_icon};
+pub use self::button::{mode_icon, option_icon};
 use self::gathered::Gathered;
+pub use self::model_picker::{ModelPicked, ModelPicker};
 pub(crate) use self::models::is_toggle;
 use self::models::{ModelList, size_for};
 pub use self::profiles::ProfileAct;
@@ -61,6 +65,24 @@ pub(crate) enum RowEvent {
     /// The user is done here, and goes on writing.
     Done,
 }
+
+/// What a list or a sheet asks of the one that opened it.
+pub(crate) enum Asked {
+    Pick {
+        provider: String,
+        model: String,
+    },
+    Choose(Choice),
+    Profile(ProfileAct),
+    /// Look again whether this provider works.
+    Retry(String),
+    CloseList,
+    /// The sheet begins to leave.
+    SheetLeft,
+}
+
+/// It does nothing once that one is gone.
+pub(crate) type Hear = Rc<dyn Fn(Asked, &mut Window, &mut App)>;
 
 /// By the IDs of what can be picked.
 type List = Entity<Picker<String>>;
@@ -143,7 +165,7 @@ impl Row {
     fn models(cx: &mut Context<Self>) -> Entity<Popover> {
         let row = cx.weak_entity();
         let make = move |window: &mut Window, cx: &mut Context<ModelList>| {
-            let (own, list) = (row.clone(), cx.weak_entity());
+            let list = cx.weak_entity();
             let now = row.update(cx, |row, _| {
                 row.model_list = list;
                 let offer = row
@@ -154,7 +176,7 @@ impl Row {
             });
             // The row has the box that it is in.
             let (offer, is_retrying) = now.unwrap_or_default();
-            ModelList::new(offer, is_retrying, own, window, cx)
+            ModelList::new(offer, is_retrying, Self::hears(row.clone()), window, cx)
         };
         let size = size_for(&Offer::default());
         let models = cx.new(|cx| Popover::new(names::MODEL_BOX, Opens::Above, size, make, cx));
@@ -212,7 +234,8 @@ impl Row {
             window.blur(cx);
         }
         let (row, is_retrying) = (cx.entity(), self.is_retrying);
-        let sheet = cx.new(|cx| Sheet::new(controls, is_retrying, &row, cx));
+        let hear = Self::hears(row.downgrade());
+        let sheet = cx.new(|cx| Sheet::new(controls, is_retrying, &row, hear, cx));
         self.sheet = Some(sheet.downgrade());
         shell.update(cx, |shell, cx| {
             shell.open_sheet(names::SHEET, sheet, window, cx);
@@ -264,16 +287,26 @@ impl Row {
         cx.notify();
     }
 
-    fn choose_model(provider: &str, model: &str, cx: &mut Context<Self>) {
-        cx.emit(RowEvent::Pick {
-            provider: provider.into(),
-            model: model.into(),
-        });
+    fn hears(row: WeakEntity<Self>) -> Hear {
+        Rc::new(move |asked, window, cx| {
+            let _ = row.update(cx, |row, cx| row.hear(asked, window, cx));
+        })
     }
 
-    fn retry_provider(&mut self, provider: &str, cx: &mut Context<Self>) {
-        self.is_retrying = true;
-        cx.emit(RowEvent::Retry(provider.into()));
+    fn hear(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
+        match asked {
+            Asked::Pick { provider, model } => cx.emit(RowEvent::Pick { provider, model }),
+            Asked::Choose(choice) => cx.emit(RowEvent::Choose(choice)),
+            Asked::Profile(act) => cx.emit(RowEvent::Profile(act)),
+            Asked::Retry(provider) => {
+                self.is_retrying = true;
+                cx.emit(RowEvent::Retry(provider));
+            }
+            Asked::CloseList => self
+                .models
+                .update(cx, |models, cx| models.close(window, cx)),
+            Asked::SheetLeft => self.sheet_left(cx),
+        }
     }
 
     /// The daemon has looked again.

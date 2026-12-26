@@ -1,0 +1,390 @@
+//! What the app and the program that runs Chromium say to each other.
+//!
+//! Each message is one line of JSON. The app writes to the standard input of the program and reads from its standard
+//! output. Pictures are too large for that: the program puts them into memory that both sides see, and a message says
+//! which one is ready.
+//!
+//! All places and sizes are in the page's own units, unless a name says `pixels`.
+
+mod shapes;
+
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+pub use shapes::{Area, PixelArea, Point, View};
+
+/// The app gives each page a number, and never the same one twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PageId(pub u32);
+
+/// Tells the answers of scripts in one page apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ScriptId(pub u32);
+
+/// What the app asks of the program.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Ask {
+    /// Open a page. What is asked of it before it is there waits.
+    Open {
+        page: PageId,
+        address: String,
+        view: View,
+    },
+    Page {
+        page: PageId,
+        ask: PageAsk,
+    },
+    /// Close all pages and leave. The end of the input means the same.
+    Quit,
+}
+
+/// What the app asks of one page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PageAsk {
+    /// The view got another size or moved to a screen with another scale.
+    Resize {
+        view: View,
+    },
+    Load {
+        address: String,
+    },
+    Reload,
+    Back,
+    Forward,
+    /// The app has read this picture, and its buffer is free again.
+    PictureRead {
+        buffer: Buffer,
+    },
+    /// Whether keys go to the page.
+    Focus {
+        focused: bool,
+    },
+    PointerMoved {
+        at: Point,
+        held: Held,
+    },
+    /// The pointer left the view.
+    PointerLeft,
+    Button {
+        at: Point,
+        button: Button,
+        pressed: bool,
+        clicks: u8,
+        held: Held,
+    },
+    /// A positive number shows what is further up or left.
+    Wheel {
+        at: Point,
+        by: Point,
+        held: Held,
+    },
+    /// A key went down. `text` is what it writes, if anything.
+    KeyDown {
+        key: Key,
+        text: Option<String>,
+        repeated: bool,
+        held: Held,
+    },
+    KeyUp {
+        key: Key,
+        held: Held,
+    },
+    /// Text that an input method still changes. `selected` counts in UTF-16 units.
+    Compose {
+        text: String,
+        selected: (u32, u32),
+    },
+    /// The text that an input method is done with, or that replaces the one it was changing.
+    Commit {
+        text: String,
+    },
+    CancelComposition,
+    /// Run a script in the page. [`PageTell::Result`] brings what it gives, and waits for a promise.
+    Run {
+        id: ScriptId,
+        script: String,
+    },
+    /// Close it. [`PageTell::Closed`] is the last that comes from it.
+    Close,
+}
+
+/// A key, as both a page and Chromium have to know it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Key {
+    /// GPUI's name for it, such as `a` or `enter`.
+    pub name: String,
+    /// The system's own number of the key, where the window gets to know it. Chromium on a Mac needs it.
+    pub number: Option<u32>,
+    /// What the key writes without Ctrl, Alt or Command. Chromium on a Mac needs it, also when the key goes up:
+    /// without it, that counts as another press.
+    pub plain: Option<String>,
+}
+
+impl Key {
+    /// A key of which only the name is known.
+    pub fn named(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            number: None,
+            plain: None,
+        }
+    }
+}
+
+/// What the program tells the app.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Tell {
+    /// Chromium runs, in this version.
+    Ready {
+        version: String,
+    },
+    /// This system does not let Chromium confine its programs, so it does not start.
+    NoSandbox,
+    Page {
+        page: PageId,
+        tell: PageTell,
+    },
+}
+
+/// What the program tells about one page.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PageTell {
+    /// Buffers for pictures were made. Those from before are gone once the app has let go of them.
+    Buffers {
+        memory: Memory,
+        width_pixels: u32,
+        height_pixels: u32,
+    },
+    /// A picture is ready: BGRA, line after line. `changed` is what differs from the last one.
+    Picture {
+        buffer: Buffer,
+        changed: PixelArea,
+    },
+    Cursor {
+        cursor: Cursor,
+    },
+    Address {
+        address: String,
+    },
+    Title {
+        title: String,
+    },
+    Loading {
+        loading: bool,
+        back: bool,
+        forward: bool,
+    },
+    LoadFailed {
+        address: String,
+        reason: String,
+    },
+    /// Where the letters of the text are that an input method changes.
+    Composition {
+        letters: Vec<Area>,
+    },
+    /// What a script gave, as JSON, or why it failed.
+    Result {
+        id: ScriptId,
+        result: Result<serde_json::Value, String>,
+    },
+    /// The program that draws the page ended. The other pages go on, and `Reload` starts a new one.
+    PageCrashed {
+        reason: String,
+    },
+    /// The page asked for a window of its own.
+    WantsPage {
+        address: String,
+    },
+    /// The page could not be opened, or is closed. Nothing more comes from it.
+    Closed,
+}
+
+/// Where the buffers for pictures are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Memory {
+    /// Files that both sides map into their memory, in the order of [`Buffer::index`]. Lines have no gaps.
+    Files { files: Vec<PathBuf> },
+    /// Only on a Mac: so many surfaces of the graphics chip. They were sent to the app's port before this is told.
+    Surfaces { count: u8 },
+}
+
+/// The number of a buffer for pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Buffer {
+    /// Goes up each time the buffers are made anew, so that a late answer does not free a new one.
+    pub set: u32,
+    pub index: u8,
+}
+
+/// Keys and buttons that are held while something else happens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Held {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    /// Command on a Mac.
+    pub platform: bool,
+    pub button: Option<Button>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Hand,
+    Text,
+    Cross,
+    Grab,
+    Grabbing,
+    NotAllowed,
+    ResizeColumn,
+    ResizeRow,
+    Hidden,
+}
+
+/// Write one message and send it off.
+pub fn send(to: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
+    let mut line = serde_json::to_vec(message)?;
+    line.push(b'\n');
+    to.write_all(&line)?;
+    to.flush()
+}
+
+/// The messages that come in, until the other side is gone. A line that is no message is an error, and the ones after
+/// it still come.
+pub fn receive<T: DeserializeOwned>(from: impl BufRead) -> impl Iterator<Item = io::Result<T>> {
+    from.lines().map(|line| Ok(serde_json::from_str(&line?)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_arrive_as_they_were_sent() {
+        let asks = [
+            Ask::Open {
+                page: PageId(7),
+                address: "file:///page.html".into(),
+                view: View {
+                    width: 800,
+                    height: 600,
+                    scale: 2.,
+                },
+            },
+            Ask::Page {
+                page: PageId(7),
+                ask: PageAsk::Compose {
+                    text: "に\nほ".into(),
+                    selected: (1, 2),
+                },
+            },
+            Ask::Page {
+                page: PageId(7),
+                ask: PageAsk::PictureRead {
+                    buffer: Buffer { set: 3, index: 1 },
+                },
+            },
+            Ask::Quit,
+        ];
+        let mut sent = Vec::new();
+        for ask in &asks {
+            send(&mut sent, ask).unwrap();
+        }
+        assert_eq!(
+            sent.iter().filter(|byte| **byte == b'\n').count(),
+            asks.len()
+        );
+        let received: Vec<Ask> = receive(sent.as_slice()).map(Result::unwrap).collect();
+        assert_eq!(received, asks);
+    }
+
+    #[test]
+    fn a_broken_line_does_not_stop_the_next_one() {
+        let received: Vec<_> = receive::<Tell>(&b"noise\n{\"type\":\"noSandbox\"}\n"[..]).collect();
+        assert!(received[0].is_err());
+        assert_eq!(received[1].as_ref().unwrap(), &Tell::NoSandbox);
+    }
+
+    #[test]
+    fn the_kind_of_memory_is_told() {
+        for memory in [
+            Memory::Files {
+                files: vec!["/memory/one".into()],
+            },
+            Memory::Surfaces { count: 4 },
+        ] {
+            let told = Tell::Page {
+                page: PageId(1),
+                tell: PageTell::Buffers {
+                    memory,
+                    width_pixels: 20,
+                    height_pixels: 10,
+                },
+            };
+            let mut sent = Vec::new();
+            send(&mut sent, &told).unwrap();
+            assert_eq!(
+                receive::<Tell>(sent.as_slice()).next().unwrap().unwrap(),
+                told
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_script_keeps_its_reason() {
+        let told = Tell::Page {
+            page: PageId(2),
+            tell: PageTell::Result {
+                id: ScriptId(4),
+                result: Err("no such name".into()),
+            },
+        };
+        let mut sent = Vec::new();
+        send(&mut sent, &told).unwrap();
+        assert_eq!(
+            receive::<Tell>(sent.as_slice()).next().unwrap().unwrap(),
+            told
+        );
+    }
+}

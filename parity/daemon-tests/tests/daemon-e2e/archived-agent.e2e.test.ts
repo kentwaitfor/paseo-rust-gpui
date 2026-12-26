@@ -84,6 +84,27 @@ test("an agent that is archived with its workspace still asks for attention", as
   expect(await read()).toMatchObject({ ...CLOSED, requiresAttention: true, attentionReason: "finished" });
 }, 30_000);
 
+test("nobody can mark an archived agent as read", async () => {
+  await context.client.archiveWorkspace(workspace);
+  await expect.poll(async () => (await read())?.status).toBe("closed");
+  const before = await read();
+  expect(before).toMatchObject({ requiresAttention: true });
+  await context.client.clearAgentAttention(agent);
+  expect(await read()).toEqual(before);
+}, 30_000);
+
+test("the turn of an agent that is archived with its workspace has no end", async () => {
+  const { client } = context;
+  await client.sendMessage(agent, "run: sleep 600");
+  const last = async () => (await client.fetchAgentTimeline(agent, { direction: "tail", limit: 0 })).entries.at(-1)?.item;
+  await expect.poll(last).toMatchObject({ type: "tool_call", status: "running" });
+  await client.archiveWorkspace(workspace, undefined, { force: true });
+  await expect.poll(async () => (await read())?.status).toBe("closed");
+  expect(await read()).toMatchObject({ requiresAttention: false, attentionReason: null });
+  expect((await read())?.lastError).toBeUndefined();
+  expect(await last()).toMatchObject({ type: "tool_call", status: "running" });
+}, 30_000);
+
 test("an agent that was not opened since the daemon started does not", async () => {
   await context.cleanup();
   context = await start();

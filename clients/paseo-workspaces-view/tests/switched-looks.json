@@ -1,0 +1,8 @@
+{
+  "branches": { "w1": "feature/pull-request", "w3": "main", "w6": "works-on-something-with-a-name-that-is-much-too-long-for-the-switcher", "w19": "main" },
+  "looks": [
+    { "name": "held", "recent": ["w6", "w1", "w4", "w7", "w3"], "stays": "whileHeld", "steps": 0 },
+    { "name": "stepped", "recent": ["w8", "w19", "w10", "w2", "w5"], "stays": "whileHeld", "steps": 2 },
+    { "name": "chosen", "recent": ["w3", "w2"], "stays": "untilChosen", "steps": 0 }
+  ]
+}

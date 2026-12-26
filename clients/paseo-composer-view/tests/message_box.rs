@@ -87,7 +87,10 @@ impl Writer {
             let own = cx.new(|cx| MessageBox::new("a", feed, ("", vec![]), album, window, cx));
             cx.subscribe(&own, move |_, _, event: &BoxEvent, _| {
                 // These only say that something may be another one.
-                if !matches!(event, BoxEvent::Changed | BoxEvent::ListedReferences) {
+                if !matches!(
+                    event,
+                    BoxEvent::Changed | BoxEvent::Focused | BoxEvent::ListedReferences
+                ) {
                     events.borrow_mut().push(event.clone());
                 }
             })
@@ -413,6 +416,7 @@ fn controls() -> Controls {
         description: None,
         sign: ModeSign::Check,
         is_unattended: false,
+        only_plans: false,
     };
     Controls {
         has_provider: true,
@@ -429,6 +433,7 @@ fn controls() -> Controls {
         },
         modes: ["Build", "Plan"].map(mode).into(),
         mode: Some("Build".into()),
+        usual_mode: None,
         options: vec![Shape::Toggle(ToggleOption {
             key: "fast_mode".into(),
             label: "Fast".into(),

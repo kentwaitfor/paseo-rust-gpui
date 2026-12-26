@@ -115,8 +115,9 @@ pub(crate) fn compact(
         .pt(px(insets.top + above))
         .bg(theme.colors.surface_sidebar)
         .child(div().size_full().overflow_hidden().child(content))
-        .child(floating_bar(insets.bottom, presses, menus, theme))
         .child(toast::over_list(FLOATING_BUTTONS + insets.bottom, cx))
+        // The list fades below its buttons, and so does a message over the end of the list.
+        .child(floating_bar(insets.bottom, presses, menus, theme))
 }
 
 /// What a phone has over the list of workspaces. It scrolls away with it.
@@ -125,18 +126,21 @@ pub(crate) fn top_of_list(
     has_usage: bool,
     has_mouse: bool,
     close: Press,
+    display: Press,
+    is_display_open: bool,
     theme: &Theme,
 ) -> Div {
     let inset = layout.sidebar.region.insets.right;
     div()
         .w_full()
         .flex_none()
-        .child(
-            div()
-                .pt_2()
-                .mb(px(2.))
-                .child(logo_line(inset, has_mouse, close, theme)),
-        )
+        .child(div().pt_2().mb(px(2.)).child(logo_line(
+            (inset, has_mouse),
+            close,
+            display,
+            is_display_open,
+            theme,
+        )))
         .when(has_usage, |top| {
             let usage = usage(Sizing::Touch, theme);
             top.child(div().px_2().pt_1().pb(px(2.)).child(usage))
@@ -216,7 +220,7 @@ fn top_line(layout: &Layout, press: Press, new: Press, theme: &Theme) -> Div {
     // The middles of the last icons of all rows are on one line.
     let to_edge = px(22.) - Place::Header.size(sizing) / 2.;
     moves_window(div())
-        .h(px(36.))
+        .h(px(sizing.bar()))
         .flex_none()
         .flex()
         .items_center()
@@ -381,7 +385,13 @@ fn footer(layout: &Layout, menus: &Menus, has_usage: bool, settings: Press, them
     )
 }
 
-fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
+fn logo_line(
+    (inset, has_mouse): (f32, bool),
+    close: Press,
+    display: Press,
+    is_display_open: bool,
+    theme: &Theme,
+) -> Div {
     let button = |named, icon| floating_button(named, icon, theme);
     div()
         .h(px(48.))
@@ -406,10 +416,14 @@ fn logo_line(inset: f32, has_mouse: bool, close: Press, theme: &Theme) -> Div {
         .child(
             capsule(theme)
                 .named(names::SIDEBAR_TOP_CAPSULE)
-                .child(button(
-                    (names::SIDEBAR_DISPLAY, "Display preferences"),
-                    Icon::ListFilter,
-                ))
+                .child(
+                    button(
+                        (names::SIDEBAR_DISPLAY, "Display preferences"),
+                        Icon::ListFilter,
+                    )
+                    .highlighted(is_display_open, theme)
+                    .on_click(display),
+                )
                 .child(button((names::SIDEBAR_HOSTS, "Hosts"), Icon::Server))
                 .when(has_mouse, |capsule| {
                     capsule.child(
