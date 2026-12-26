@@ -5,15 +5,14 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Context, Div, Entity, Focusable, FontWeight, Keystroke, Pixels, Role,
-    ScrollHandle, ScrollStrategy, SharedString, Size, Stateful, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, div, px, size, uniform_list,
+    ScrollHandle, SharedString, Size, Stateful, Subscription, WeakEntity, Window, div, px, size,
 };
 use paseo_composer::models::{
-    Active, Focus, Fold, Item, List, Models, Move, Offer, Outcome, Pane, Railed, Row as Model,
-    State,
+    Active, Entry, Focus, Fold, Item, List, Models, Move, Offer, Outcome, Pane, Railed,
+    Row as Model, State,
 };
 use paseo_ui::color::Color;
-use paseo_ui::control::{Control, Ring};
+use paseo_ui::control::{Control, Press, Ring};
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
@@ -23,13 +22,18 @@ use paseo_ui::shortcut::Keyboard;
 use paseo_ui::text_field::{Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
-use super::Row;
+use super::profiles::{
+    Act, ModelRow, ProfileAct, draw_create, draw_heading, draw_pencil, draw_profile,
+};
+use super::rows::Rows;
+use super::{Row, RowEvent};
 use crate::names;
+use crate::sizes::is_compact;
 
 const WIDE: Pixels = px(560.);
 const NARROW: Pixels = px(360.);
 const RAIL: Pixels = px(192.);
-const ROW: Pixels = if cfg!(target_os = "ios") {
+pub(super) const ROW: Pixels = if cfg!(target_os = "ios") {
     px(44.)
 } else {
     px(36.)
@@ -38,6 +42,13 @@ const ROW: Pixels = if cfg!(target_os = "ios") {
 /// fit.
 const SEARCH: Pixels = px(56.);
 const TITLE: Pixels = px(36.);
+
+const fn hint(offer_has_profiles: bool) -> &'static str {
+    match offer_has_profiles {
+        true => "Search models and profiles...",
+        false => "Search models...",
+    }
+}
 
 /// How large the box around it has to be.
 pub(super) fn size_for(offer: &Offer) -> Size<Pixels> {
@@ -64,7 +75,7 @@ pub(super) struct ModelList {
     list: Rc<List>,
     field: Entity<TextField>,
     rail: ScrollHandle,
-    rows: UniformListScrollHandle,
+    rows: Rows,
     row: WeakEntity<Row>,
     _changed: Subscription,
 }
@@ -78,11 +89,11 @@ impl ModelList {
         cx: &mut Context<Self>,
     ) -> Self {
         let own = cx.weak_entity();
+        let hint = hint(offer.has_profiles());
         let field = cx.new(|cx| {
-            const HINT: &str = "Search models...";
-            let field = TextField::new(names::MODEL_SEARCH, HINT, Kind::Line, window, cx);
+            let field = TextField::new(names::MODEL_SEARCH, hint, Kind::Line, window, cx);
             let mut field = field.clear_placeholder();
-            field.set_placeholder(HINT, cx);
+            field.set_placeholder(hint, cx);
             field.on_key(move |key, window, cx| {
                 let hear = own.update(cx, |own, cx| own.hear_key(key, window, cx));
                 hear.unwrap_or(false)
@@ -91,7 +102,7 @@ impl ModelList {
         field.read(cx).focus_handle(cx).focus(window, cx);
         let state = State::new(&offer);
         let list = Rc::new(state.list(&offer));
-        let own = Self {
+        let mut own = Self {
             _changed: cx.subscribe(&field, |own, field, event, cx| {
                 if *event == TextFieldEvent::Changed {
                     own.state.search(field.read(cx).text());
@@ -104,7 +115,7 @@ impl ModelList {
             list,
             field,
             rail: ScrollHandle::new(),
-            rows: UniformListScrollHandle::new(),
+            rows: Rows::default(),
             row,
         };
         own.start_rows();
@@ -112,6 +123,9 @@ impl ModelList {
     }
 
     pub(super) fn show(&mut self, offer: Offer, is_retrying: bool, cx: &mut Context<Self>) {
+        let hint = hint(offer.has_profiles());
+        self.field
+            .update(cx, |field, cx| field.set_placeholder(hint, cx));
         self.offer = offer;
         self.is_retrying = is_retrying;
         self.changed(cx);
@@ -123,22 +137,14 @@ impl ModelList {
         let before = std::mem::replace(&mut self.list, list);
         let place = |list: &List| {
             let kind = std::mem::discriminant(&list.pane);
-            (
-                kind,
-                list.rail.get(list.open).map(|railed| railed.id.clone()),
-            )
+            (kind, list.rail.get(list.open).map(Entry::place))
         };
         if place(&before) != place(&self.list) {
-            self.rows = UniformListScrollHandle::new();
             self.start_rows();
         } else if let Some(active) = self.list.active
             && before.active != self.list.active
         {
-            let strategy = match active {
-                0 => ScrollStrategy::Top,
-                _ => ScrollStrategy::Nearest,
-            };
-            self.rows.scroll_to_item(active, strategy);
+            self.rows.follow(&self.list.pane, active);
         }
         if before.open != self.list.open {
             self.rail.scroll_to_item(self.list.open);
@@ -147,14 +153,15 @@ impl ModelList {
     }
 
     /// What is active is in the middle if it does not fit on the first page.
-    fn start_rows(&self) {
-        let height = px(self.offer.height().into()) - SEARCH - TITLE;
-        let fit = (height / ROW).floor().max(1.) as usize;
-        let count = self.list.pane.items().len();
-        if let Some(active) = self.list.active.filter(|active| *active >= fit) {
-            let first = active.saturating_sub(fit / 2).min(count - fit);
-            self.rows.scroll_to_item_strict(first, ScrollStrategy::Top);
-        }
+    fn start_rows(&mut self) {
+        let pane = &self.list.pane;
+        let title = if pane.title().is_some() {
+            TITLE
+        } else {
+            px(0.)
+        };
+        let height = px(self.offer.height().into()) - SEARCH - title;
+        self.rows = Rows::open(pane, self.list.active, height);
     }
 
     /// True if the key was for the list.
@@ -182,6 +189,8 @@ impl ModelList {
             Outcome::NotHeard => return false,
             Outcome::Moved => self.changed(cx),
             Outcome::Chosen { provider, model } => self.choose(&provider, &model, window, cx),
+            Outcome::Applied(id) => self.act(ProfileAct::Apply(id), window, cx),
+            Outcome::CreateProfile => self.act(ProfileAct::EditAll, window, cx),
         }
         true
     }
@@ -194,6 +203,26 @@ impl ModelList {
         self.close(window, cx);
     }
 
+    /// Every one of them ends with the list closed. Whoever makes a profile of a model wants the model
+    /// too.
+    fn act(&self, act: ProfileAct, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.row.update(cx, |_, cx| {
+            if let ProfileAct::Create(seed) = &act {
+                Row::choose_model(&seed.provider, &seed.model, cx);
+            }
+            cx.emit(RowEvent::Profile(act));
+        });
+        self.close(window, cx);
+    }
+
+    fn acts(cx: &Context<Self>) -> Act {
+        let own = cx.weak_entity();
+        Rc::new(move |act, window, cx| {
+            // It is there for as long as somebody can press something in it.
+            let _ = own.update(cx, |own, cx| own.act(act, window, cx));
+        })
+    }
+
     fn close(&self, window: &mut Window, cx: &mut Context<Self>) {
         let popover = self.row.read_with(cx, |row, _| row.models.clone());
         if let Ok(popover) = popover {
@@ -204,6 +233,8 @@ impl ModelList {
     fn click(&mut self, key: &Active, window: &mut Window, cx: &mut Context<Self>) {
         match key {
             Active::Model { provider, model } => self.choose(provider, model, window, cx),
+            Active::Profile(id) => self.act(ProfileAct::Apply(id.clone()), window, cx),
+            Active::CreateProfile => self.act(ProfileAct::EditAll, window, cx),
             Active::Fold(provider) => {
                 let is_open = self.list.pane.items().iter().any(|item| match item {
                     Item::Fold {
@@ -211,7 +242,7 @@ impl ModelList {
                         is_open,
                         ..
                     } => own == provider && *is_open,
-                    Item::Model { .. } => false,
+                    _ => false,
                 });
                 self.state.toggle(provider, is_open);
                 self.go_on(window, cx);
@@ -252,15 +283,22 @@ impl ModelList {
 
     fn draw_rail(&self, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let theme = cx.theme();
-        let rows = self.list.rail.iter().enumerate().map(|(at, railed)| {
+        let divider = || {
+            let line = div().flex_none().h(px(1.)).my_1().mx_3();
+            line.bg(theme.colors.border)
+        };
+        let rows = self.list.rail.iter().enumerate().map(|(at, entry)| {
             let is_open = at == self.list.open;
-            let divider = railed.begins_failed.then(|| {
-                let line = div().flex_none().h(px(1.)).my_1().mx_3();
-                line.bg(theme.colors.border)
-            });
-            let provider = railed.id.clone();
+            let (line, above, below) = match entry {
+                Entry::Profiles => (draw_railed_profiles(theme), None, Some(divider())),
+                Entry::Provider(railed) => {
+                    let above = railed.begins_failed.then(divider);
+                    (draw_railed(railed, theme), above, None)
+                }
+            };
+            let place = entry.place();
             let press = cx.listener(move |own, _, window, cx| {
-                own.state.open(&provider);
+                own.state.open(place.clone());
                 own.go_on(window, cx);
             });
             // The open one stays highlighted while the list has the keys.
@@ -268,9 +306,8 @@ impl ModelList {
                 Focus::Rail => theme.colors.surface2,
                 Focus::List => theme.colors.surface_selected,
             };
-            let row = draw_railed(railed, theme);
-            let row = row.draw(is_open, highlight, window, cx).on_click(press);
-            div().flex_none().children(divider).child(row)
+            let row = line.draw(is_open, highlight, window, cx).on_click(press);
+            div().flex_none().children(above).child(row).children(below)
         });
         div()
             .named(names::MODEL_RAIL)
@@ -286,84 +323,81 @@ impl ModelList {
             .children(rows)
     }
 
-    fn draw_rows(
-        &self,
-        range: std::ops::Range<usize>,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn draw_row(&self, at: usize, act: &Act, window: &Window, cx: &Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let items = self.list.pane.items().get(range.clone());
-        let is_search = matches!(self.list.pane, Pane::Found(_));
-        let rows = items.into_iter().flatten().zip(range).map(|(item, at)| {
-            let is_active = self.list.active == Some(at);
-            let line = match item {
-                Item::Model { row, fold } => {
-                    let is_chosen = self.offer.is_chosen(row);
-                    draw_model(row, *fold, is_search, is_chosen, theme)
-                }
-                Item::Fold {
-                    provider,
-                    why,
-                    count,
-                    is_open,
-                } => draw_fold(provider, *why, *count, *is_open, theme),
-            };
-            let key = item.key();
-            let highlight = theme.colors.surface_selected;
-            let row = line.draw(is_active, highlight, window, cx);
-            let press = cx.listener(move |own, _, window, cx| own.click(&key, window, cx));
-            row.on_click(press).into_any_element()
-        });
-        rows.collect()
+        let item = &self.list.pane.items()[at];
+        let is_active = self.list.active == Some(at);
+        let key = item.key();
+        let press = cx.listener(move |own, _, window, cx| own.click(&key, window, cx));
+        let line = match item {
+            Item::Model { row, fold } => {
+                let is_search = matches!(self.list.pane, Pane::Found(_));
+                let is_chosen = self.offer.is_chosen(row);
+                let line = draw_model(row, *fold, is_search, is_chosen, theme);
+                let row = ModelRow::new(line, row, &self.offer, act, theme, Box::new(press));
+                return row.active(is_active).into_any_element();
+            }
+            Item::Fold {
+                provider,
+                why,
+                count,
+                is_open,
+            } => draw_fold(provider, *why, *count, *is_open, theme),
+            Item::Profile(profile) => draw_profile(profile, theme),
+            Item::CreateProfile => draw_create(theme),
+        };
+        let row = line.draw(is_active, theme.colors.surface_selected, window, cx);
+        row.on_click(press).into_any_element()
+    }
+
+    /// What there is instead of models.
+    fn draw_state(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        Some(match &self.list.pane {
+            Pane::Models(..) | Pane::Profiles(_) | Pane::Found(_) => return None,
+            Pane::Loading { .. } => loading(window, cx).into_any_element(),
+            Pane::Failed { provider, why, .. } => {
+                let sign = sign(Icon::TriangleAlert, icon::MD, cx.theme());
+                let content = nothing(why.clone().into(), sign, window, cx);
+                let retry = self.draw_retry(provider, window, cx);
+                content.child(retry).into_any_element()
+            }
+            Pane::NothingFound(text) => nothing_found(text, window, cx).into_any_element(),
+        })
     }
 
     fn draw_pane(&self, window: &Window, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
-        let (title, content) = match &self.list.pane {
-            Pane::Models(label, _) => (Some(label), self.draw_list(cx)),
-            Pane::Found(_) => (None, self.draw_list(cx)),
-            Pane::Loading(label) => {
-                let spinner = spinner(
-                    names::MODELS_LOADING,
-                    SpinnerSize::Tiniest,
-                    theme.colors.foreground_muted,
+        let pane = &self.list.pane;
+        let act = Self::acts(cx);
+        let state = self.draw_state(window, cx);
+        let content = match state {
+            Some(state) if pane.items().is_empty() => state,
+            state => {
+                // A search has only what it found.
+                let has_pencil = self.offer.can_edit_profiles && !matches!(pane, Pane::Found(_));
+                let edits = has_pencil.then_some(&act);
+                let rows = self.rows.draw(
+                    names::MODEL_ROWS,
+                    pane,
+                    |at| self.draw_row(at, &act, window, cx),
+                    |heading| draw_heading(heading, edits, window, cx),
+                    div().pb_2().children(state),
+                    window,
                 );
-                let spinner = div()
-                    .size(icon::SM)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(spinner);
-                let content = nothing("Loading".into(), spinner, window, cx);
-                (Some(label), content.into_any_element())
-            }
-            Pane::Failed {
-                label,
-                provider,
-                why,
-            } => {
-                let sign = sign(Icon::TriangleAlert, icon::MD, theme);
-                let content = nothing(why.clone().into(), sign, window, cx);
-                let content = content.child(self.draw_retry(provider, window, cx));
-                (Some(label), content.into_any_element())
-            }
-            Pane::NothingFound(text) => {
-                let sign = sign(Icon::Search, icon::MD, theme);
-                let text = format!("No models match \"{text}\"");
-                let content = nothing(text.into(), sign, window, cx);
-                let content = content.named(names::NO_MODELS_FOUND);
-                (None, content.into_any_element())
+                rows.flex_1().min_h_0().into_any_element()
             }
         };
         let size = theme.font_sizes.sm;
-        let title = title.map(|title| {
-            let title = div().flex_1().min_w_0().truncate().child(title.clone());
+        let title = pane.title().map(|title| {
+            let has_pencil = self.offer.can_edit_profiles && matches!(pane, Pane::Profiles(_));
+            let pencil = has_pencil.then(|| draw_pencil(&act, window, cx));
+            let title = div().flex_1().min_w_0().truncate().child(title.to_owned());
             div()
                 .flex_none()
                 .h(TITLE)
                 .flex()
                 .items_center()
+                .gap_2()
                 .pl_3()
                 .pr_1()
                 .text_size(size)
@@ -371,6 +405,7 @@ impl ModelList {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.colors.foreground)
                 .child(title)
+                .children(pencil)
         });
         div()
             .flex_1()
@@ -382,41 +417,7 @@ impl ModelList {
             .child(content)
     }
 
-    fn draw_list(&self, cx: &Context<Self>) -> AnyElement {
-        let count = self.list.pane.items().len();
-        let rows = cx.processor(|own, range, window, cx| own.draw_rows(range, window, cx));
-        uniform_list(names::MODEL_ROWS.as_str().to_owned(), count, rows)
-            .flex_1()
-            .min_h_0()
-            .pb_2()
-            .track_scroll(&self.rows)
-            .into_any_element()
-    }
-
     fn draw_retry(&self, provider: &str, window: &Window, cx: &Context<Self>) -> Control {
-        let theme = cx.theme();
-        let size = theme.font_sizes.base;
-        let label = match self.is_retrying {
-            true => "Retrying...",
-            false => "Retry",
-        };
-        let button = div()
-            .named(names::MODELS_RETRY)
-            .role(Role::Button)
-            .aria_label(label)
-            .flex_none()
-            .min_h_8()
-            .px_4()
-            .rounded(radius::FULL)
-            .flex()
-            .items_center()
-            .bg(theme.colors.accent)
-            .text_size(size)
-            .line_height(line_height(size, window))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(theme.colors.accent_foreground)
-            .active(|style| style.opacity(0.85))
-            .child(label);
         let provider = provider.to_owned();
         let press = cx.listener(move |own, _, _, cx| {
             let ask = own
@@ -425,9 +426,7 @@ impl ModelList {
             own.is_retrying = ask.is_ok();
             cx.notify();
         });
-        Control::new(names::MODELS_RETRY, button, Ring::Around(radius::FULL))
-            .disabled(self.is_retrying)
-            .on_click(Box::new(press))
+        retry_button(self.is_retrying, Box::new(press), window, cx)
     }
 }
 
@@ -452,13 +451,47 @@ impl Render for ModelList {
     }
 }
 
-fn sign(drawing: Icon, size: Pixels, theme: &Theme) -> gpui::Svg {
+pub(super) fn sign(drawing: Icon, size: Pixels, theme: &Theme) -> gpui::Svg {
     let drawing = drawing.draw(size, Sizing::Pointer);
     drawing.text_color(theme.colors.foreground_muted)
 }
 
+pub(super) fn retry_button(is_retrying: bool, press: Press, window: &Window, cx: &App) -> Control {
+    let theme = cx.theme();
+    let size = theme.font_sizes.base;
+    let label = match is_retrying {
+        true => "Retrying...",
+        false => "Retry",
+    };
+    let button = div()
+        .named(names::MODELS_RETRY)
+        .role(Role::Button)
+        .aria_label(label)
+        .flex_none()
+        .min_h_8()
+        .px_4()
+        .rounded(radius::FULL)
+        .flex()
+        .items_center()
+        .bg(theme.colors.accent)
+        .text_size(size)
+        .line_height(line_height(size, window))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.colors.accent_foreground)
+        .active(|style| style.opacity(0.85))
+        .child(label);
+    Control::new(names::MODELS_RETRY, button, Ring::Around(radius::FULL))
+        .disabled(is_retrying)
+        .on_click(press)
+}
+
 /// Says why there are no rows.
-fn nothing(text: SharedString, sign: impl IntoElement, window: &Window, cx: &App) -> Div {
+pub(super) fn nothing(
+    text: SharedString,
+    sign: impl IntoElement,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let theme = cx.theme();
     let size = theme.font_sizes.base;
     let text = div()
@@ -477,22 +510,58 @@ fn nothing(text: SharedString, sign: impl IntoElement, window: &Window, cx: &App
         .child(text)
 }
 
+pub(super) fn loading(window: &Window, cx: &App) -> Div {
+    let color = cx.theme().colors.foreground_muted;
+    let spinner = spinner(names::MODELS_LOADING, SpinnerSize::Tiniest, color);
+    let spinner = div()
+        .size(icon::SM)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(spinner);
+    nothing("Loading".into(), spinner, window, cx)
+}
+
+pub(super) fn nothing_found(search: &str, window: &Window, cx: &App) -> Stateful<Div> {
+    let sign = sign(Icon::Search, icon::MD, cx.theme());
+    let text = format!("No models match \"{search}\"");
+    nothing(text.into(), sign, window, cx).named(names::NO_MODELS_FOUND)
+}
+
 /// One row, of the rail or of the models.
-struct Line {
-    name: Name,
-    label: SharedString,
+pub(super) struct Line {
+    pub(super) name: Name,
+    pub(super) label: SharedString,
     /// It is something to do and not something to pick.
-    is_muted: bool,
-    tag: Option<&'static str>,
-    description: Option<SharedString>,
-    sign: AnyElement,
-    after: Option<AnyElement>,
+    pub(super) is_muted: bool,
+    pub(super) tag: Option<&'static str>,
+    pub(super) description: Option<SharedString>,
+    pub(super) sign: AnyElement,
+    pub(super) after: Option<AnyElement>,
     /// Only for what can be chosen.
-    is_chosen: Option<bool>,
+    pub(super) is_chosen: Option<bool>,
 }
 
 impl Line {
-    fn draw(self, is_active: bool, highlight: Color, window: &Window, cx: &App) -> Stateful<Div> {
+    pub(super) fn draw(
+        self,
+        is_active: bool,
+        highlight: Color,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
+        self.draw_with(is_active, true, highlight, window, cx)
+    }
+
+    /// Without `hovers`, it looks the same under a mouse.
+    pub(super) fn draw_with(
+        self,
+        is_active: bool,
+        hovers: bool,
+        highlight: Color,
+        window: &Window,
+        cx: &App,
+    ) -> Stateful<Div> {
         let theme = cx.theme();
         let colors = &theme.colors;
         let (base, small) = (theme.font_sizes.base, theme.font_sizes.sm);
@@ -553,17 +622,31 @@ impl Line {
             .flex_none()
             .h(ROW)
             .px_3()
+            .when(is_compact(window), Styled::px_4)
             .flex()
             .items_center()
             .gap_2()
             .cursor_pointer()
             .when(is_active, |row| row.bg(highlight))
-            .hover(move |row| row.bg(highlight))
+            .when(hovers, |row| row.hover(move |row| row.bg(highlight)))
             .active(move |row| row.bg(highlight))
             .child(slot().child(self.sign))
             .child(text)
             .children(check)
             .children(self.after)
+    }
+}
+
+fn draw_railed_profiles(theme: &Theme) -> Line {
+    Line {
+        name: names::RAIL_PROFILES,
+        label: "Profiles".into(),
+        is_muted: false,
+        tag: None,
+        description: None,
+        sign: sign(Icon::Layers, icon::SM, theme).into_any_element(),
+        after: None,
+        is_chosen: None,
     }
 }
 
@@ -585,14 +668,13 @@ fn draw_railed(railed: &Railed, theme: &Theme) -> Line {
         is_muted: matches!(railed.state, Models::Failed(_)),
         tag: None,
         description: None,
-        // The marks of the providers are not drawn yet.
-        sign: sign(Icon::Bot, icon::SM, theme).into_any_element(),
+        sign: sign(Icon::of_provider(&railed.id), icon::SM, theme).into_any_element(),
         after,
         is_chosen: None,
     }
 }
 
-fn draw_model(
+pub(super) fn draw_model(
     model: &Model,
     fold: Option<Fold>,
     is_search: bool,
@@ -614,13 +696,19 @@ fn draw_model(
             Fold::All => "All models",
         }),
         description: description.map(Into::into),
-        sign: sign(Icon::Bot, icon::SM, theme).into_any_element(),
+        sign: sign(Icon::of_provider(&model.provider), icon::SM, theme).into_any_element(),
         after: None,
         is_chosen: Some(is_chosen),
     }
 }
 
-fn draw_fold(provider: &str, why: Fold, count: usize, is_open: bool, theme: &Theme) -> Line {
+pub(super) fn draw_fold(
+    provider: &str,
+    why: Fold,
+    count: usize,
+    is_open: bool,
+    theme: &Theme,
+) -> Line {
     let label = match why {
         Fold::Older => format!("Older models ({count})"),
         Fold::All => format!("All models ({count})"),

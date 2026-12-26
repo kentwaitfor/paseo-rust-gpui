@@ -1,6 +1,6 @@
 [package]
 name = "paseo-workspaces"
-description = "The list of workspaces, as people see it"
+description = "The list of workspaces as people see it, and what a new one gets"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,6 +10,8 @@ publish.workspace = true
 paseo-client = { path = "../paseo-client" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 serde_json = "1"
+thiserror = "2"
+url = "2"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

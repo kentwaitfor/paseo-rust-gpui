@@ -17,9 +17,10 @@ use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, sleep, sleep_until};
 
 use super::Daemon;
+use super::outbox::{Looks, Outbox};
 use crate::adapters::git;
 use crate::updates::Update;
-use crate::workspaces::{Filter, Kept, Reading};
+use crate::workspaces::{Entry, Filter, Kept, Reading};
 
 /// News that comes this close together makes one plan.
 const TOGETHER: Duration = Duration::from_millis(150);
@@ -202,13 +203,39 @@ fn is_settled(daemon: &Daemon, folder: &str) -> bool {
 /// `left` are the folders that nobody watches any more. Something may have happened there just before.
 async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
     let looks = daemon.screens.looks();
+    let entries = everything(daemon).await;
+    let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
+    daemon.workspaces.forget_others(&folders.collect());
+    let recent = daemon.workspaces.looks().into_keys().collect();
+    planned(daemon, &entries, &looks, &recent, left).await
+}
+
+/// How many folders are watched for a client, and at how many the code host is asked only for it.
+pub async fn observed(daemon: &Daemon, client: &Outbox) -> (usize, usize) {
+    let mut looks = Looks::default();
+    client.add_looks(&mut looks);
+    let recent = daemon.workspaces.looks_of(client.looker());
+    let entries = everything(daemon).await;
+    let plan = planned(daemon, &entries, &looks, &recent, &HashSet::new()).await;
+    (plan.watch.len(), plan.ask.len())
+}
+
+async fn everything(daemon: &Daemon) -> Vec<Entry> {
     let everything = Filter {
         background: true,
         ..Filter::default()
     };
-    let entries = daemon.workspaces.list(&everything).await;
-    let folders = entries.iter().map(|entry| entry.workspace.cwd.as_str());
-    daemon.workspaces.forget_others(&folders.collect());
+    daemon.workspaces.list(&everything).await
+}
+
+/// `recent` are folders where somebody did something a moment ago.
+async fn planned(
+    daemon: &Daemon,
+    entries: &[Entry],
+    looks: &Looks,
+    recent: &HashSet<String>,
+    left: &HashSet<String>,
+) -> Plan {
     if looks.is_empty() {
         return Plan::default();
     }
@@ -223,7 +250,12 @@ async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
             None => folders.insert(agent.cwd.as_str()),
         };
     }
-    let recent = daemon.workspaces.looks();
+    let terminals = daemon.terminals.all();
+    for terminal in &terminals {
+        if looks.terminals.contains(terminal.opened.id.as_str()) {
+            workspaces.insert(&terminal.opened.workspace);
+        }
+    }
     let mut own: HashMap<&str, Vec<&Agent>> = HashMap::new();
     for agent in &agents {
         if let Some(workspace) = &agent.workspace_id {
@@ -247,7 +279,7 @@ async fn plan(daemon: &Daemon, left: &HashSet<String>) -> Plan {
             background: workspace.background,
             looked_at: workspaces.contains(id)
                 || folders.contains(folder)
-                || recent.contains_key(folder),
+                || recent.contains(folder),
             is_working: own.iter().any(|agent| works(agent)),
             urgency: open.filter_map(|agent| urgency(agent.standing())).min(),
             pinned: workspace.pinned_at.is_some(),
@@ -330,7 +362,8 @@ async fn follow(
                     .base
                     .as_ref()
                     .and_then(|base| base.reference.as_deref());
-                Followed::new(state.branch.as_deref(), base, &state.upstream)
+                let bases = base.into_iter().chain(state.main.as_deref());
+                Followed::new(state.branch.as_deref(), bases, &state.upstream)
             }
             None => Followed::default(),
         };
@@ -370,6 +403,7 @@ mod tests {
     use crate::connections::outbox::Outbox;
     use crate::connections::provider_requests::Form;
     use crate::connections::sessions::Session;
+    use crate::workspaces::Looker;
 
     const LONG: Duration = Duration::from_secs(20);
 
@@ -436,7 +470,7 @@ mod tests {
         }
         daemon
             .workspaces
-            .look(base.0.join("used").to_str().unwrap());
+            .look(base.0.join("used").to_str().unwrap(), Looker::Daemon);
         for folder in ["quiet", "used"] {
             git(folder, "switch -q -c next");
         }

@@ -7,7 +7,7 @@ import { createServer, type Server } from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
-import { withoutProviders } from "./programs.ts";
+import { refuseRealOnes, systemPrograms } from "./programs.ts";
 
 /** How to launch a daemon. Any program that honours the PASEO_* variables below fits. */
 export interface DaemonProgram {
@@ -53,6 +53,8 @@ export interface DaemonOptions {
   env?: Record<string, string>;
   /** Fixed only where the port is visible, as in screenshots. */
   port?: number;
+  /** Listen on all interfaces, not only for this machine. */
+  everywhere?: boolean;
   /** How long a start may take. */
   startLimitMs?: number;
 }
@@ -95,36 +97,44 @@ export class Daemon {
 
   async #launch(): Promise<void> {
     const { userHome, logFile, env, startLimitMs = 30_000 } = this.#options;
-    const log = openSync(logFile, "a");
     // Only these variables reach the daemon, so nothing from the host leaks into a recording.
+    const all = {
+      PATH: systemPrograms(),
+      HOME: userHome,
+      SHELL: "/bin/sh",
+      LANG: "C.UTF-8",
+      TZ: "UTC",
+      PS1: "$ ",
+      NODE_ENV: "development",
+      PASEO_NODE_ENV: "development",
+      PASEO_HOME: path.join(userHome, ".paseo"),
+      PASEO_LISTEN: `${this.#options.everywhere ? "0.0.0.0" : "127.0.0.1"}:${this.port}`,
+      PASEO_SERVER_ID: "srv_parity",
+      PASEO_RELAY_ENABLED: "0",
+      ...SPEECH_OFF,
+      ...env,
+    };
+    refuseRealOnes(all);
+    const log = openSync(logFile, "a");
     const child = spawn(this.#program.command, this.#program.args, {
       cwd: this.#program.cwd,
       detached: true,
       stdio: ["ignore", log, log],
-      env: {
-        PATH: withoutProviders(process.env.PATH ?? ""),
-        HOME: userHome,
-        SHELL: "/bin/sh",
-        LANG: "C.UTF-8",
-        TZ: "UTC",
-        PS1: "$ ",
-        NODE_ENV: "development",
-        PASEO_NODE_ENV: "development",
-        PASEO_HOME: path.join(userHome, ".paseo"),
-        PASEO_LISTEN: `127.0.0.1:${this.port}`,
-        PASEO_SERVER_ID: "srv_parity",
-        PASEO_RELAY_ENABLED: "0",
-        ...SPEECH_OFF,
-        ...env,
-      },
+      env: all,
     });
     closeSync(log);
     this.#child = child;
     const deadline = Date.now() + startLimitMs;
-    while (!(await this.#answers())) {
-      if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
-      if (Date.now() > deadline) throw new Error(`Daemon not ready after ${startLimitMs / 1000} s. See ${logFile}`);
-      await delay(10);
+    try {
+      while (!(await this.#answers())) {
+        if (child.exitCode !== null) throw new Error(`Daemon exited at startup. See ${logFile}`);
+        if (Date.now() > deadline) throw new Error(`Daemon not ready after ${startLimitMs / 1000} s. See ${logFile}`);
+        await delay(10);
+      }
+    } catch (error) {
+      // Nobody else knows of it, so it would run on forever.
+      await this.stop().catch(() => killGroup(child.pid!));
+      throw error;
     }
   }
 

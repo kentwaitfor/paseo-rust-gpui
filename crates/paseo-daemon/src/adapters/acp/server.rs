@@ -63,10 +63,10 @@ pub enum Errors {
 
 impl Server {
     /// Starts the program and introduces the port to it. Gives how the program introduces itself,
-    /// too.
+    /// too. Without `cwd`, the program runs in the daemon's own folder.
     pub async fn start(
         launch: &Launch,
-        cwd: &str,
+        cwd: Option<&str>,
         capabilities: Value,
         errors: Errors,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>, Value), ProviderError> {
@@ -78,11 +78,13 @@ impl Server {
     /// Only starts the program.
     pub fn spawn(
         launch: &Launch,
-        cwd: &str,
+        cwd: Option<&str>,
         errors: Errors,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), ProviderError> {
         let mut command = launch.command();
-        command.current_dir(cwd);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         let language = Language {
             name: "ACP agent",
             read: match errors {
@@ -91,7 +93,7 @@ impl Server {
             },
             ended: Incoming::Ended,
         };
-        // The folder is there, so what is missing is the program.
+        // A folder that is gone looks the same.
         let started = Program::start(command, language)?;
         let missing = || ProviderError(format!("acp command '{}' not found", launch.name()));
         let (program, incoming) = started.ok_or_else(missing)?;

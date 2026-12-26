@@ -2554,6 +2554,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-body-util"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23169fe34a5fbcdd3f3862e78fb9b6fccd5f02a6dc6f732547005d45631ce71c"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2567,6 +2580,39 @@ checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
  "typenum",
  "zeroize",
+]
+
+[[package]]
+name = "hyper"
+version = "1.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
+dependencies = [
+ "atomic-waker",
+ "bytes",
+ "futures-core",
+ "http",
+ "http-body",
+ "httparse",
+ "itoa",
+ "pin-project-lite",
+ "smallvec",
+ "tokio",
+ "want",
+]
+
+[[package]]
+name = "hyper-util"
+version = "0.1.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body",
+ "hyper",
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
@@ -3933,22 +3979,56 @@ dependencies = [
 name = "paseo-app"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "ashpd 0.13.13",
  "gpui",
  "gpui_platform",
  "gpui_platform_ios",
  "gpui_platform_web",
  "jiff",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
  "paseo-client",
+ "paseo-composer",
+ "paseo-diagnostics",
+ "paseo-help-view",
  "paseo-hosts",
  "paseo-hosts-view",
  "paseo-network",
  "paseo-protocol",
  "paseo-screens",
+ "paseo-settings",
+ "paseo-settings-view",
+ "paseo-setup",
+ "paseo-setup-view",
  "paseo-terminal",
  "paseo-ui",
+ "paseo-workspaces",
+ "serde_json",
  "tokio",
  "uuid",
  "web-sys",
+]
+
+[[package]]
+name = "paseo-attachments"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "paseo-attachments-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "paseo-attachments",
+ "paseo-client",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -3995,6 +4075,8 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-attachments",
+ "paseo-attachments-view",
  "paseo-chat",
  "paseo-client",
  "paseo-content",
@@ -4016,13 +4098,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-command-center"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-completion"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-text-match",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-composer"
 version = "0.22.4-alpha.1"
 dependencies = [
+ "paseo-attachments",
  "paseo-client",
  "paseo-protocol",
- "paseo-search",
+ "paseo-text-match",
+ "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -4030,10 +4133,17 @@ name = "paseo-composer-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "paseo-attachments",
+ "paseo-attachments-view",
  "paseo-client",
+ "paseo-completion",
  "paseo-composer",
+ "paseo-git-actions",
  "paseo-protocol",
+ "paseo-references",
  "paseo-ui",
+ "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -4046,12 +4156,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-diagnostics"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-editor-launcher"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-editors",
+]
+
+[[package]]
+name = "paseo-editors"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-git-actions"
 version = "0.22.4-alpha.1"
 dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-help-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4073,6 +4215,7 @@ name = "paseo-hosts-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "gpui_platform",
  "paseo-hosts",
  "paseo-ui",
 ]
@@ -4082,6 +4225,9 @@ name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
  "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "js-sys",
  "paseo-client",
  "paseo-protocol",
@@ -4094,11 +4240,23 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "url",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "paseo-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
+ "paseo-protocol",
+ "paseo-settings",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4108,6 +4266,39 @@ dependencies = [
  "indexmap",
  "regex",
  "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "paseo-pull-request"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-git-actions",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-pull-request-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-pull-request",
+ "paseo-ui",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-references"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-client",
  "serde_json",
  "url",
 ]
@@ -4125,9 +4316,12 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
  "jiff",
+ "paseo-attachments",
+ "paseo-attachments-view",
  "paseo-chat",
  "paseo-chat-view",
  "paseo-client",
+ "paseo-completion",
  "paseo-composer",
  "paseo-composer-view",
  "paseo-protocol",
@@ -4138,10 +4332,11 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
-name = "paseo-search"
+name = "paseo-second-start"
 version = "0.22.4-alpha.1"
 
 [[package]]
@@ -4149,6 +4344,42 @@ name = "paseo-settings"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "paseo-settings-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "jiff",
+ "paseo-highlight",
+ "paseo-hosts",
+ "paseo-settings",
+ "paseo-shortcuts",
+ "paseo-text-match",
+ "paseo-ui",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-setup"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-setup-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-settings",
+ "paseo-settings-view",
+ "paseo-setup",
+ "paseo-ui",
 ]
 
 [[package]]
@@ -4165,6 +4396,7 @@ dependencies = [
  "paseo-protocol",
  "paseo-screen",
  "serde_json",
+ "url",
 ]
 
 [[package]]
@@ -4179,6 +4411,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-text-match"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-ui"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4186,13 +4426,16 @@ dependencies = [
  "gpui_platform",
  "icu_segmenter",
  "image",
+ "jiff",
  "paseo-content",
  "paseo-highlight",
- "paseo-search",
+ "paseo-shortcuts",
+ "paseo-text-match",
  "paseo-ui",
  "serde",
  "serde_json",
  "unicode-segmentation",
+ "web-time",
 ]
 
 [[package]]
@@ -4203,6 +4446,8 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
+ "url",
 ]
 
 [[package]]
@@ -4210,8 +4455,10 @@ name = "paseo-workspaces-view"
 version = "0.22.4-alpha.1"
 dependencies = [
  "gpui",
+ "gpui_platform",
  "jiff",
  "paseo-client",
+ "paseo-content",
  "paseo-protocol",
  "paseo-ui",
  "paseo-workspaces",
@@ -6141,6 +6388,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
+name = "try-lock"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
 name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6392,6 +6645,15 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "want"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+dependencies = [
+ "try-lock",
 ]
 
 [[package]]

@@ -73,6 +73,10 @@ impl Engine for SharedEngine {
         })
     }
 
+    fn link(&self, row: usize, column: usize) -> Option<String> {
+        self.0.lines().link(row, column).map(str::to_owned)
+    }
+
     fn cursor(&self) -> Cursor {
         let cursor = self.0.cursor();
         Cursor {

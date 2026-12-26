@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use paseo_protocol::SessionEventSubscription as Event;
 
 use super::Outbox;
+use crate::workspaces::Looker;
 
 /// What some clients show.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -15,6 +16,8 @@ pub struct Looks {
     pub all_checkouts: bool,
     /// The agents that somebody follows or has on the screen.
     pub agents: HashSet<String>,
+    /// The terminals that somebody has on the screen.
+    pub terminals: HashSet<String>,
 }
 
 impl Looks {
@@ -27,6 +30,11 @@ impl Outbox {
     /// This client may look at other workspaces than before.
     pub fn looks_elsewhere(&self) {
         self.looks.notify_one();
+    }
+
+    /// The user of this connection, as one who looks at folders.
+    pub fn looker(&self) -> Looker {
+        Looker::Client(self.id)
     }
 
     /// Adds what this client shows. One that wants no news of workspaces shows none.
@@ -45,8 +53,12 @@ impl Outbox {
             looks.agents.extend(agents.iter().cloned());
         }
         let focused = wanted.presence.as_ref();
-        let focused = focused.and_then(|presence| presence.agent.clone());
-        looks.agents.extend(focused);
+        looks
+            .agents
+            .extend(focused.and_then(|presence| presence.agent.clone()));
+        looks
+            .terminals
+            .extend(focused.and_then(|presence| presence.terminal.clone()));
     }
 }
 

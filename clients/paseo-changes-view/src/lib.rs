@@ -3,7 +3,6 @@
 //! [`Panel`] is given what the daemon tells, and says with a [`PanelEvent`] what somebody wants. It
 //! asks for nothing by itself.
 
-mod ago;
 mod below;
 mod body;
 mod branches;

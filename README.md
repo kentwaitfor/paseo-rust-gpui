@@ -21,7 +21,9 @@ Early. There is nothing to install or use yet. So far the repository holds:
 | `clients/paseo-hosts` | What a person types to reach a daemon, and the daemons that the app knows, without any interface |
 | `clients/paseo-hosts-view` | The form for a direct connection to a daemon |
 | `clients/paseo-network` | The same connection over real WebSockets, on Mac, Linux, iOS and in the browser |
-| `clients/paseo-settings` | What a person chose for the app, as Paseo keeps it, without any interface. Nothing uses it yet |
+| `clients/paseo-second-start` | What happens when the desktop app is started while it runs. The app does not use it yet |
+| `clients/paseo-settings` | What a person chose for the app, as Paseo keeps it, without any interface |
+| `clients/paseo-settings-view` | The settings, drawn. Only the choice of a theme works yet |
 | `clients/paseo-ui` | The interface, drawn with GPUI: themes, names for elements, screens, chat text, and a driver for its tests |
 | `clients/paseo-app` | The app for Mac, Linux, iOS and the browser |
 | `clients/paseo-terminal` | What a terminal of the clients does: keys, mouse reports, its size, following the daemon, and what to draw where |

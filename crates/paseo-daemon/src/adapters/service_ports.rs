@@ -205,8 +205,16 @@ mod tests {
         // The folder has another name each time.
         let source = PortSource::Program("./port".into());
         let unavailable = unavailable.iter().map(|port| Port(*port)).collect();
-        let found = find(&source, place, &unavailable).await;
-        found.map_err(|error| error.to_string().replace(place.folder, "FOLDER"))
+        loop {
+            let found = find(&source, place, &unavailable).await;
+            let found = found.map_err(|error| error.to_string().replace(place.folder, "FOLDER"));
+            // A program that another test starts can hold the new file open for a moment, and Linux then refuses to run
+            // it. Nobody writes to it any more, so this ends.
+            match found {
+                Err(why) if why.contains("(os error 26)") => tokio::task::yield_now().await,
+                found => return found,
+            }
+        }
     }
 
     #[tokio::test]

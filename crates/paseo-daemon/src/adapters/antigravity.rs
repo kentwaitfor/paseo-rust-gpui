@@ -137,6 +137,13 @@ impl Antigravity {
             return Ok(None);
         };
         setup::check_version(&launch).await?;
+        // The answer counts for all folders, so one that is gone must not spoil it.
+        let home = launch.variable("HOME").unwrap_or_default();
+        let home = home.to_string_lossy();
+        let is_there = tokio::fs::metadata(cwd)
+            .await
+            .is_ok_and(|about| about.is_dir());
+        let cwd = if is_there { cwd } else { &*home };
         let mut asked = Asked::start(&launch, cwd).await?;
         let catalog = asked.catalog(cwd).await;
         asked.close().await;
@@ -196,7 +203,7 @@ impl Antigravity {
             None => None,
         };
         let tool_servers = config.tool_servers.unwrap_or_default();
-        let started = Server::start(&launch, &cwd, can(), Errors::AsTold);
+        let started = Server::start(&launch, Some(&cwd), can(), Errors::AsTold);
         let (server, incoming, about) = in_time(started).await?;
 
         let mut params =
@@ -278,7 +285,7 @@ impl Antigravity {
 
 impl Asked {
     async fn start(launch: &Launch, cwd: &str) -> Result<Self, ProviderError> {
-        let started = Server::start(launch, cwd, can(), Errors::AsTold);
+        let started = Server::start(launch, Some(cwd), can(), Errors::AsTold);
         let (server, incoming, about) = in_time(started).await?;
         Ok(Self {
             server,
@@ -492,6 +499,15 @@ impl Provider for Antigravity {
 
     fn program(&self) -> Option<PathBuf> {
         self.launch.find()
+    }
+
+    fn is_there(&self) -> BoxFuture<'_, Result<bool, ProviderError>> {
+        Box::pin(async {
+            Ok(match self.installed() {
+                Some(launch) => setup::check_version(&launch).await.is_ok(),
+                None => false,
+            })
+        })
     }
 
     fn open(&self, opening: Opening) -> BoxFuture<'_, Result<Opened, ProviderError>> {

@@ -10,13 +10,16 @@ mod creation;
 mod files;
 mod folders;
 mod network;
+mod projects;
 mod prompts;
 mod providers;
+mod references;
 mod shelf;
 #[cfg(not(target_family = "wasm"))]
 mod sqlite;
 mod subagents;
 mod terminals;
+mod web;
 
 #[cfg(target_family = "wasm")]
 mod browser;
@@ -38,3 +41,4 @@ pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};
 pub use subagents::FollowedSubagents;
 pub use terminals::{NewTerminal, WorkspaceTerminals};
+pub use web::{LoadError, load};

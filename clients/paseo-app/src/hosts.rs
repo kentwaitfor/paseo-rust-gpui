@@ -1,9 +1,10 @@
-//! The daemons that the app knows, kept as Paseo keeps them.
+//! The daemons that the app knows, kept as Paseo keeps them. All windows share one list.
 
 use std::rc::Rc;
 
+use gpui::Context;
 use jiff::Timestamp;
-use paseo_hosts::{Direct, Password, REGISTRY, Reached, Registry, UNREADABLE_REGISTRY};
+use paseo_hosts::{Direct, Host, Password, REGISTRY, Registry, ServerId, UNREADABLE_REGISTRY};
 use paseo_ui::storage::Storage;
 
 use crate::say;
@@ -29,34 +30,72 @@ impl Hosts {
         }
     }
 
-    /// Where to look for a daemon at the start: only at the host of the workspace that was open
-    /// last, or else at every known one and at the nearest.
+    pub(crate) fn all(&self) -> &[Host] {
+        self.registry.hosts()
+    }
+
+    pub(crate) fn find(&self, server_id: &str) -> Option<&Host> {
+        let mut hosts = self.all().iter();
+        hosts.find(|host| host.server_id().as_str() == server_id)
+    }
+
+    /// The host that was reached at this address before.
+    pub(crate) fn at(&self, connection: &Direct) -> Option<&Host> {
+        self.registry.host_at(connection)
+    }
+
+    /// Where to look for daemons at the start: at every known host, and at the nearest if it is not
+    /// known that `last` was used last.
     pub(crate) fn places(
         &self,
         nearest: Option<Direct>,
         last: Option<&str>,
     ) -> Vec<(Direct, Option<Password>)> {
-        let hosts = self.registry.hosts();
-        let last = hosts
+        let last = last.and_then(|last| self.find(last));
+        let known = self
+            .all()
             .iter()
-            .find(|host| Some(host.server_id().as_str()) == last);
-        let known = last.map_or(hosts, std::slice::from_ref).iter();
-        let known = known.map(|host| (host.preferred().clone(), host.password().cloned()));
-        let nearest = nearest.filter(|place| last.is_none() && !self.registry.knows(place));
+            .map(|host| (host.preferred().clone(), host.password().cloned()));
+        let nearest =
+            nearest.filter(|place| last.is_none() && self.registry.host_at(place).is_none());
         known.chain(nearest.map(|place| (place, None))).collect()
     }
 
-    pub(crate) fn keep(&mut self, reached: Reached) {
+    /// The kinds of the ways to a host that this app can't use.
+    pub(crate) fn unread_ways(&self, id: &ServerId) -> impl Iterator<Item = &str> {
+        self.registry.unread_ways(id)
+    }
+
+    /// What nobody else should read.
+    pub(crate) fn secrets(&self) -> Vec<String> {
+        self.registry.secrets()
+    }
+
+    /// Every window hears of it.
+    pub(crate) fn change(
+        &mut self,
+        change: impl FnOnce(&mut Registry, &str),
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit(change) {
+            cx.notify();
+        }
+    }
+
+    /// Whether there is something new.
+    fn edit(&mut self, change: impl FnOnce(&mut Registry, &str)) -> bool {
         let before = self.registry.clone();
-        self.registry.keep(reached, &now());
-        if self.registry != before {
+        change(&mut self.registry, &now());
+        let is_new = self.registry != before;
+        if is_new {
             self.storage.write(REGISTRY, &self.registry.to_text());
         }
+        is_new
     }
 }
 
 /// As JavaScript writes it.
-fn now() -> String {
+pub(crate) fn now() -> String {
     Timestamp::now()
         .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
@@ -64,7 +103,7 @@ fn now() -> String {
 
 #[cfg(test)]
 mod tests {
-    use paseo_hosts::{Endpoint, ServerId};
+    use paseo_hosts::{Endpoint, Reached};
     use paseo_ui::storage::Memory;
 
     use super::*;
@@ -90,8 +129,8 @@ mod tests {
         let storage: Rc<dyn Storage> = Rc::new(Memory::default());
         let mut hosts = Hosts::open(storage.clone());
         assert_eq!(hosts.places(Some(at("box:1")), None), [(at("box:1"), None)]);
-        hosts.keep(reached("one", "box:1", Some("made up")));
-        hosts.keep(reached("two", "127.0.0.1:2", None));
+        hosts.edit(|hosts, now| hosts.keep(reached("one", "box:1", Some("made up")), now));
+        hosts.edit(|hosts, now| hosts.keep(reached("two", "127.0.0.1:2", None), now));
 
         let hosts = Hosts::open(storage);
         let one = (at("box:1"), Password::new("made up"));
@@ -104,7 +143,7 @@ mod tests {
         let near = Some(at("127.0.0.1:3"));
         assert_eq!(
             hosts.places(near.clone(), Some("one")),
-            std::slice::from_ref(&one)
+            [one.clone(), two.clone()]
         );
         let all = [one, two, (at("127.0.0.1:3"), None)];
         assert_eq!(hosts.places(near, Some("gone")), all);
@@ -115,7 +154,7 @@ mod tests {
         let storage: Rc<dyn Storage> = Rc::new(Memory::default());
         storage.write(REGISTRY, "{");
         let mut hosts = Hosts::open(storage.clone());
-        hosts.keep(reached("one", "box:1", None));
+        hosts.edit(|hosts, now| hosts.keep(reached("one", "box:1", None), now));
         assert_eq!(storage.read(UNREADABLE_REGISTRY).as_deref(), Some("{"));
         let kept = storage.read(REGISTRY).unwrap();
         assert!(Registry::read(&kept, &now()).is_ok());

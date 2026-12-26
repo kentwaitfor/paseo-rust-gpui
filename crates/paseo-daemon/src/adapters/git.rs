@@ -49,7 +49,7 @@ pub use making::{
 };
 pub use merging::{Merge, merge_from, merge_into};
 pub use notes::{UnreadNote, change as change_note, noted};
-pub use removing::{Loss, NotRemoved, branch_or_folder, head, loss, note_of, remove};
+pub use removing::{Loss, NotRemoved, branch_or_folder, head, loss, note_of, remove, shown_branch};
 pub use report::{Report, Unreadable, report};
 pub use sending::{pull, send, send_for_request};
 pub use turns::{limit, with_urgency};

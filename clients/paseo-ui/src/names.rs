@@ -38,6 +38,16 @@ pub const WELCOME_SETTINGS: Name = Name::new("welcome-open-settings");
 /// Not in Paseo, where it has no name.
 pub const WELCOME_SITE: Name = Name::new("welcome-site");
 
+/// A picture that covers the window.
+pub const LIGHTBOX: Name = Name::new("attachment-lightbox-backdrop");
+pub const LIGHTBOX_PICTURE: Name = Name::new("attachment-lightbox");
+pub const LIGHTBOX_CLOSE: Name = Name::new("attachment-lightbox-close");
+pub const LIGHTBOX_TOOLBAR: Name = Name::new("zoomable-viewport-toolbar");
+// Not in Paseo, where they have no names.
+pub const LIGHTBOX_LARGER: Name = Name::new("lightbox-larger");
+pub const LIGHTBOX_SMALLER: Name = Name::new("lightbox-smaller");
+pub const LIGHTBOX_RESET: Name = Name::new("lightbox-reset");
+
 pub const COMPACT_SHELL: Name = Name::new("compact-shell");
 pub const WIDE_SHELL: Name = Name::new("wide-shell");
 pub const MENU_BUTTON: Name = Name::new("menu-button");
@@ -63,11 +73,13 @@ pub const SIDEBAR_WORKSPACES: Name = Name::new("sidebar-workspaces-section-heade
 pub const SIDEBAR_FOOTER: Name = Name::new("sidebar-footer");
 pub const SIDEBAR_FOOTER_LINE: Name = Name::new("sidebar-footer-bottom-line");
 pub const SIDEBAR_USAGE: Name = Name::new("sidebar-usage");
+pub const SIDEBAR_USAGE_ICON: Name = Name::new("sidebar-usage-icon");
 pub const SIDEBAR_ADD_PROJECT: Name = Name::new("sidebar-add-project");
 pub const SIDEBAR_HOSTS: Name = Name::new("sidebar-hosts-trigger");
 pub const SIDEBAR_SCHEDULES: Name = Name::new("sidebar-schedules");
 pub const SIDEBAR_ARCHIVED: Name = Name::new("sidebar-archived");
 pub const SIDEBAR_HELP: Name = Name::new("sidebar-help");
+pub const SIDEBAR_FOOTER_OVERFLOW: Name = Name::new("sidebar-footer-overflow");
 pub const SIDEBAR_SETTINGS: Name = Name::new("sidebar-settings");
 pub const SIDEBAR_MORE: Name = Name::new("sidebar-more");
 pub const SIDEBAR_FLOATING_BAR: Name = Name::new("sidebar-floating-bar");
@@ -87,8 +99,10 @@ pub const DIFFS: Name = Name::new("git-diff-scroll");
 pub fn diff_header(file: usize) -> Name {
     Name(format!("diff-file-{file}-toggle").into())
 }
+pub const DROP_BACKDROP: Name = Name::new("file-drop-backdrop");
 
 /// Not in Paseo, where it has only a label.
+pub const SHEET_BACK: Name = Name::new("sheet-header-back");
 pub const SHEET_CLOSE: Name = Name::new("sheet-close");
 /// The bar by which a finger moves a sheet. Not in Paseo either.
 pub const SHEET_HANDLE: Name = Name::new("sheet-handle");

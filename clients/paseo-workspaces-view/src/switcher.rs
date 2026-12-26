@@ -9,15 +9,15 @@ use paseo_ui::button::header_button;
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
-use paseo_ui::layout::Sizing;
+use paseo_ui::layout::{Header, Sizing};
 use paseo_ui::picker::{Choice, Look, Opens, Picker, PickerEvent};
+use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 use paseo_workspaces::Tab;
 
 use crate::mark::{self, Backdrop};
 use crate::names;
-use crate::sizes::Sizes;
-use crate::tabs::{TabsEvent, icon_of, one_line};
+use crate::tabs::{TabsEvent, draw_unsaved, icon_of, one_line};
 
 pub struct SwitcherView {
     count: usize,
@@ -62,7 +62,7 @@ impl SwitcherView {
 
 impl Render for SwitcherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !Sizes::new(window, cx).is_touch() {
+        if header_in(window, cx) == Header::Full {
             return div().into_any_element();
         }
         let theme = cx.theme();
@@ -124,7 +124,7 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         true => colors.foreground,
         false => colors.foreground_muted,
     };
-    let icon = icon_of(&tab.subject);
+    let icon = icon_of(tab);
     let backdrop = Backdrop::of_choice(group.clone(), look.is_active);
     let slot = || {
         div()
@@ -153,7 +153,13 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         .id("tab")
         .hover(move |row| row.bg(highlight))
         .active(move |row| row.bg(highlight))
-        .child(slot().child(mark::tab(icon, tab.state, color, &backdrop, theme)))
+        .child(slot().child(mark::tab(
+            (icon, icon::SM),
+            tab.state,
+            color,
+            &backdrop,
+            theme,
+        )))
         .child(label);
     let check = look.is_chosen.then(|| {
         let check = Icon::Check.draw(icon::MD, Sizing::Touch);
@@ -169,6 +175,7 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         .mb_1()
         .when(look.is_active, |row| row.bg(highlight))
         .child(main)
+        .children(tab.is_unsaved.then(|| draw_unsaved(tab, theme)))
         .children(check)
         .into_any_element()
 }

@@ -1,0 +1,13 @@
+[package]
+name = "paseo-diagnostics"
+description = "Writes the report about the app and its hosts, without secrets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+
+[dev-dependencies]
+serde_json = "1"

@@ -24,6 +24,7 @@ mod keeping_requests;
 mod label_requests;
 mod lanes;
 mod lists;
+pub mod merge_archives;
 mod naming;
 mod new_worktrees;
 mod order;
@@ -35,6 +36,7 @@ mod project_requests;
 mod projectless;
 mod provider_requests;
 mod provider_tools;
+pub mod pushing;
 mod queue_requests;
 mod receiving;
 mod recoveries;
@@ -105,6 +107,7 @@ use crate::installations::Installations;
 use crate::lifecycle::{Stopping, TerminalFate, begun};
 use crate::live_diffs::LiveDiffs;
 use crate::passwords::{Cut, Passwords};
+use crate::pushes::Pushes;
 use crate::scripts::Scripts;
 use crate::skills::Skills;
 use crate::terminals::Terminals;
@@ -169,6 +172,7 @@ pub struct Daemon {
     pub scripts: Scripts,
     pub updates: Arc<Updates>,
     pub screens: Screens,
+    pub pushes: Pushes,
     pub downloads: Downloads,
     pub lanes: Lanes,
     pub sessions: Sessions,

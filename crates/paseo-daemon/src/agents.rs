@@ -47,6 +47,9 @@ pub use idling::stop_idle;
 pub use import::Resumption;
 pub use subagents::SubagentReading;
 
+/// How long whoever sent a message waits until the turn begins. Codex alone may take 90 seconds.
+const START_LIMIT: Duration = Duration::from_secs(120);
+
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum AgentError {
     #[error("Agent not found: {0}")]
@@ -99,6 +102,11 @@ pub enum AgentError {
     /// The daemon stopped while a provider was given this message.
     #[error("agent_request_outcome_unknown")]
     Unknown,
+    #[error(
+        "{0} run did not start within {limit} seconds (phase: run start)",
+        limit = START_LIMIT.as_secs()
+    )]
+    NotBegun(String),
     #[error("Agent {agent} already has {limit} queued messages")]
     TooMany { agent: String, limit: usize },
     #[error(
@@ -132,6 +140,8 @@ pub enum AgentError {
         "Cannot {action} agent {agent} because its active run cancellation was not acknowledged"
     )]
     StillRunning { agent: String, action: &'static str },
+    #[error("Agent {0} run was canceled before its turn started; its prompt was not delivered")]
+    NotDelivered(String),
     #[error(
         "toolPolicy preapproval '{server}.{tool}' requires MCP server '{server}' in the same agent request"
     )]
@@ -314,11 +324,19 @@ impl Message {
 }
 
 /// Tells a message from another one, as Paseo does.
-fn fingerprint(content: &Content, sender: Option<&Sender>, when: When) -> String {
+fn fingerprint(
+    content: &Content,
+    sender: Option<&Sender>,
+    when: When,
+    mode: Option<&str>,
+) -> String {
     let mut message = json!({
         "prompt": content.prompt.plain(),
         "activeTurnBehavior": when.name(),
     });
+    if let Some(mode) = mode {
+        message["sessionMode"] = mode.into();
+    }
     let uploaded = &content.pictures[content.inline..];
     if !uploaded.is_empty() {
         message["uploadedImages"] = uploaded.into();
@@ -550,8 +568,10 @@ impl Agents {
             workspace: plan.workspace_id.clone(),
             cwd: plan.cwd.clone(),
             config: plan.config.clone(),
+            variables: plan.variables.clone(),
             title: plan.title.clone(),
             resume,
+            waiting: vec![],
             passing: false,
         };
         let Opened {
@@ -665,18 +685,19 @@ impl Agents {
     }
 
     /// Takes a message, once for each message id. `Some` if it waits in the queue. Without a sender,
-    /// the user wrote it.
-    pub async fn send_from(
+    /// the user wrote it. The agent changes to the mode, if there is one, right before the message.
+    pub async fn send_in_mode(
         &self,
         id: &str,
         words: impl Into<Words>,
         sender: Option<Sender>,
         message: Option<&str>,
         when: When,
+        mode: Option<String>,
     ) -> Result<Option<Queued>, AgentError> {
         self.find(id).await?;
         let content = self.read_words(words.into()).await?;
-        self.give(id, content, sender, message, when).await
+        self.give(id, content, sender, message, when, mode).await
     }
 
     /// How an agent of this daemon introduces itself to others.
@@ -690,7 +711,7 @@ impl Agents {
         })
     }
 
-    /// Like [`Agents::send_from`], for a message whose pictures are read.
+    /// Like [`Agents::send_in_mode`], for a message whose pictures are read.
     pub async fn give(
         &self,
         id: &str,
@@ -698,39 +719,21 @@ impl Agents {
         sender: Option<Sender>,
         message: Option<&str>,
         when: When,
-    ) -> Result<Option<Queued>, AgentError> {
-        let message = Message {
-            id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
-            fingerprint: message.map(|_| fingerprint(&content, sender.as_ref(), when)),
-            content: Arc::new(content),
-            sender,
-            mode: None,
-            target: None,
-            answer: None,
-        };
-        self.find(id).await?.send(message, when).await
-    }
-
-    /// Like [`Agents::send_from`], and the agent changes to a mode for it.
-    pub async fn send_in_mode(
-        &self,
-        id: &str,
-        text: &str,
-        sender: Option<Sender>,
-        when: When,
         mode: Option<String>,
     ) -> Result<Option<Queued>, AgentError> {
-        let live = self.find(id).await?;
+        let fingerprint =
+            message.map(|_| fingerprint(&content, sender.as_ref(), when, mode.as_deref()));
         let message = Message {
-            id: Uuid::new_v4().to_string(),
-            content: Arc::new(self.read_words(Words::from(text)).await?),
-            fingerprint: None,
+            id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
+            fingerprint,
+            content: Arc::new(content),
             sender,
             mode: mode.filter(|mode| !mode.is_empty()),
             target: None,
             answer: None,
         };
-        live.send(message, when).await
+        let live = self.find(id).await?;
+        in_time(&live, send(&live, message, when)).await
     }
 
     /// Starts a new agent on the first message of the one that made it.
@@ -745,7 +748,7 @@ impl Agents {
         // The provider's name for a message of the user is found by its id.
         let fingerprint = sender
             .is_none()
-            .then(|| fingerprint(&content, None, When::Next));
+            .then(|| fingerprint(&content, None, When::Next, None));
         let message = Message {
             id: message.into(),
             fingerprint,
@@ -755,7 +758,9 @@ impl Agents {
             target: None,
             answer: None,
         };
-        self.find(id).await?.begin(message).await
+        let live = self.find(id).await?;
+        let own = Arc::clone(&live);
+        in_time(&live, async move { own.begin(message).await }).await
     }
 
     /// Moves an agent to another provider with a message of the user. `Some` if it waits in the
@@ -779,7 +784,7 @@ impl Agents {
             target: Some(target),
             answer: None,
         };
-        live.send(message, when).await
+        in_time(&live, send(&live, message, when)).await
     }
 
     /// Takes a waiting message back, so that the user can change it.
@@ -804,7 +809,7 @@ impl Agents {
 
     /// Stops the running turn, if there is one.
     pub async fn cancel(&self, id: &str) -> Result<(), AgentError> {
-        self.find(id).await?.cancel("stop").await
+        self.find(id).await?.cancel().await
     }
 
     /// Goes back to before a message. `by` is the client that asked for it.
@@ -1066,6 +1071,31 @@ pub fn failure(agent: &Agent) -> Option<String> {
     })
 }
 
+fn send(
+    live: &Arc<Live>,
+    message: Message,
+    when: When,
+) -> impl Future<Output = Result<Option<Queued>, AgentError>> + Send + use<> {
+    let live = Arc::clone(live);
+    async move { live.send(message, when).await }
+}
+
+/// Waits for a turn to begin, but not forever. The work goes on if nobody waits any more, because
+/// the provider may still take the message.
+async fn in_time<T: Send + 'static>(
+    live: &Live,
+    work: impl Future<Output = Result<T, AgentError>> + Send + 'static,
+) -> Result<T, AgentError> {
+    match tokio::time::timeout(START_LIMIT, tokio::spawn(work)).await {
+        Ok(Ok(done)) => done,
+        Ok(Err(error)) => std::panic::resume_unwind(error.into_panic()),
+        Err(_) => {
+            let provider = live.state.lock().await.agent.provider.clone();
+            Err(AgentError::NotBegun(provider))
+        }
+    }
+}
+
 pub fn now() -> String {
     format!("{:.3}", jiff::Timestamp::now())
 }
@@ -1169,6 +1199,19 @@ mod tests {
         ) -> Result<Option<Queued>, AgentError> {
             self.send_from(id, words, None, message, when).await
         }
+
+        /// Takes a message of the user or of an agent.
+        async fn send_from(
+            &self,
+            id: &str,
+            words: impl Into<Words>,
+            sender: Option<Sender>,
+            message: Option<&str>,
+            when: When,
+        ) -> Result<Option<Queued>, AgentError> {
+            self.send_in_mode(id, words, sender, message, when, None)
+                .await
+        }
     }
 
     /// Answers "stop" by closing, "no" with an error, "work" only when it is interrupted, "deaf"
@@ -1271,6 +1314,10 @@ mod tests {
                 let sender = match text {
                     "work" | "last" | "deaf" | "stubborn" | "late" => return Ok(()),
                     "no" => return Err(ProviderError("refused".into())),
+                    "slow" => {
+                        tokio::time::sleep(START_LIMIT + Duration::from_secs(1)).await;
+                        self.0.lock().unwrap().clone().unwrap()
+                    }
                     "ask" => {
                         let sender = self.0.lock().unwrap().clone().unwrap();
                         for name in ["fine", "broken"] {
@@ -1415,7 +1462,7 @@ mod tests {
             &'a self,
             request: &'a str,
             answer: &'a Answer,
-        ) -> BoxFuture<'a, Result<(), ProviderError>> {
+        ) -> BoxFuture<'a, Result<Option<Prompt>, ProviderError>> {
             Box::pin(async move {
                 if request != "fine" {
                     return Err(ProviderError("refused".into()));
@@ -1427,7 +1474,7 @@ mod tests {
                 };
                 let turn = String::new();
                 sender.send(Event { turn, what }).await.unwrap();
-                Ok(())
+                Ok(None)
             })
         }
 
@@ -2337,6 +2384,20 @@ mod tests {
         );
         assert!(agents.get(&id).await.unwrap().turn().is_some());
         assert_eq!(texts(&agents, &id).await, ["> stubborn"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nobody_waits_forever_for_a_turn_to_begin() {
+        let agents = agents().await;
+        let id = create(&agents, "k", "fake").await.unwrap().id;
+        let sent = agents.send(&id, "slow", None, When::Instead).await;
+        let why = "fake run did not start within 120 seconds (phase: run start)";
+        assert_eq!(sent.unwrap_err().to_string(), why);
+        // The provider takes the message after all.
+        assert!(agents.get(&id).await.unwrap().turn().is_some());
+        let agent = agents.finish(&id, None).await.unwrap().agent;
+        assert_eq!(failure(&agent), None);
+        assert_eq!(texts(&agents, &id).await, ["> slow", "slow"]);
     }
 
     #[tokio::test]

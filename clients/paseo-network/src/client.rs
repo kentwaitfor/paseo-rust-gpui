@@ -16,6 +16,7 @@ use paseo_client::daemon_config::{self, DaemonConfig};
 use paseo_client::directory::{self, Directory, Intent, IntentId, StopId, WishId, WishNews};
 use paseo_client::files::open::OpenFiles;
 use paseo_client::files::{self, Folder, Read, ReadFile};
+use paseo_client::hello::Rejection;
 use paseo_client::hello::{Introduction, ServerInfo};
 use paseo_client::prompts::{Draft, check_size};
 use paseo_client::subagents::{self, Subagents};
@@ -25,9 +26,9 @@ use paseo_client::time::Moment;
 use paseo_client::upload::File;
 use paseo_client::{Ask, Connection, Failure, Question, Settings, State};
 use paseo_protocol::{
-    AgentSnapshotPayload, FileUploadRequest, FileUploadResponsePayload, MutableDaemonConfig,
-    MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
-    SubscribeTerminalResponsePayload, UploadedFileAttachment,
+    AgentSnapshotPayload, CreationSnapshotWorkspace, FileUploadRequest, FileUploadResponsePayload,
+    MutableDaemonConfig, MutableDaemonConfigPatch, SessionInboundMessage, SessionOutboundMessage,
+    SubscribeTerminalResponsePayload, UploadedFileAttachment, WorkspaceProjectDescriptorPayload,
 };
 use tokio::sync::mpsc::{
     UnboundedReceiver, UnboundedSender, WeakUnboundedSender, unbounded_channel,
@@ -67,6 +68,8 @@ pub struct Status {
     /// What the daemon said about itself, while connected.
     pub server: Option<Arc<ServerInfo>>,
     pub last_error: Option<String>,
+    /// Why the daemon does not take the app in.
+    pub rejection: Option<Rejection>,
     /// How long the daemon took to answer the last regular check.
     pub round_trip: Option<Duration>,
 }
@@ -301,6 +304,11 @@ impl Client {
         }
     }
 
+    /// What is known of the directory right now. It does not ask for it.
+    pub fn known_directory(&self) -> directory::Shown {
+        self.directory.borrow().clone()
+    }
+
     /// Shows what the user wants of a workspace, before the daemon follows.
     pub fn intend(&self, workspace: &str, intent: Intent) -> Intended {
         let (tell_id, id) = oneshot::channel();
@@ -392,6 +400,12 @@ impl Client {
         self.with_chats(move |chats, around| chats.jump(around, &agent, to));
     }
 
+    /// Asks for the newest rows, which take the place of the pages in between.
+    pub fn return_to_end(&self, agent: &str) {
+        let agent = agent.to_owned();
+        self.with_chats(move |chats, around| chats.return_to_end(around, &agent));
+    }
+
     /// Shows a prompt before the daemon has it. This sends nothing.
     pub(crate) fn show_prompt(&self, agent: &str, id: &str, draft: Draft) {
         let (agent, id) = (agent.to_owned(), id.to_owned());
@@ -418,12 +432,20 @@ impl Client {
         }
     }
 
+    pub(crate) fn accept_project(&self, said: WorkspaceProjectDescriptorPayload) {
+        self.with_directory(move |directory| directory.accept_project(said));
+    }
+
     pub(crate) fn accept_agent(&self, said: AgentSnapshotPayload) {
         self.with_directory(move |directory| directory.accept_agent(said));
     }
 
-    /// Sends a file, which the daemon keeps for a prompt. Fails if it is too large.
-    pub(crate) async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
+    pub(crate) fn accept_workspace(&self, said: CreationSnapshotWorkspace, will_work: bool) {
+        self.with_directory(move |directory| directory.accept_workspace(said, will_work));
+    }
+
+    /// Sends a file, which the daemon keeps. Fails if it is too large.
+    pub async fn send_file(&self, file: File) -> Result<UploadedFileAttachment, Failure> {
         check_size(&file)?;
         let answer = self.order(|answered| Order::Upload(file, answered)).await;
         let answer = Reply::<FileUploadRequest>::new(answer?);
@@ -872,6 +894,7 @@ impl<N: Network> Driver<N> {
             state: State::Idle,
             server: None,
             last_error: None,
+            rejection: None,
             round_trip: None,
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
@@ -1286,6 +1309,7 @@ impl<N: Network> Driver<N> {
                 state: connection.state().clone(),
                 server,
                 last_error: connection.last_error().map(String::from),
+                rejection: connection.rejection().cloned(),
                 round_trip: connection.round_trip(),
             };
             let changed = *status != new;

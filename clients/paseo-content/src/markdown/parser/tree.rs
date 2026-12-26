@@ -199,6 +199,14 @@ impl Node {
         )
     }
 
+    /// The children that leaves can be in. Pictures and formulas are leaves as a whole.
+    pub fn holding_leaves(&self) -> &[Self] {
+        match self.kind {
+            Kind::Image(_) | Kind::InlineMath | Kind::DisplayMath => &[],
+            _ => &self.children,
+        }
+    }
+
     /// One of the leaves in and below this node.
     pub fn leaf(&self, number: usize) -> Option<&Self> {
         fn find<'n>(node: &'n Node, left: &mut usize) -> Option<&'n Node> {
@@ -208,7 +216,9 @@ impl Node {
                 }
                 *left -= 1;
             }
-            node.children.iter().find_map(|child| find(child, left))
+            node.holding_leaves()
+                .iter()
+                .find_map(|child| find(child, left))
         }
         find(self, &mut { number })
     }
