@@ -46,7 +46,8 @@ static LOOKS: LazyLock<Looks> = LazyLock::new(|| {
         Regex::new(&text).expect("it is tested")
     };
     Looks {
-        link: regex(r"(?i-u:paseo)://[^SPACE]+"),
+        // The links of this app have a scheme of their own.
+        link: regex(r"(?i-u:paseo(?:-rs)?)://[^SPACE]+"),
         route: regex(r"(?-u:\b)rt-[a-z2-7]{52}(?-u:\b)"),
         grant: regex(r#"(?-u:\b)(?i-u:preimage|grant)\.(?i-u:v)1\.[^SPACE"']+"#),
         parameter: regex(
@@ -70,5 +71,17 @@ impl Secrets {
         let keep_name = |found: &Captures| format!("{}{REMOVED}", &found[1]);
         let text = looks.parameter.replace_all(&text, keep_name);
         looks.field.replace_all(&text, keep_name).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_of_this_app_go_too() {
+        let report = "opened paseo-rs://pair#offer=made-up, then PASEO-RS://x";
+        let shown = Secrets::default().remove_from(report);
+        assert_eq!(shown, "opened paseo://[redacted] then paseo://[redacted]");
     }
 }
