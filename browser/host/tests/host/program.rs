@@ -35,8 +35,13 @@ pub fn path() -> PathBuf {
 pub fn folder() -> PathBuf {
     static NUMBER: AtomicU32 = AtomicU32::new(0);
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("host-{}-{number}", std::process::id()));
+    // Chromium's programs wait forever for a folder on an external disk, because a Mac asks the person first.
+    let all = if cfg!(target_os = "macos") {
+        std::env::temp_dir()
+    } else {
+        env!("CARGO_TARGET_TMPDIR").into()
+    };
+    let folder = all.join(format!("host-{}-{number}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
     folder
 }
@@ -282,11 +287,7 @@ impl Program {
     /// The numbers of the program and all that it started, those of Chromium's own starter included.
     pub fn programs(&self) -> BTreeSet<u32> {
         let mut found = BTreeSet::from([self.child.id()]);
-        let all: Vec<(u32, u32)> = fs::read_dir("/proc")
-            .unwrap()
-            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
-            .filter_map(|number: u32| Some((number, parent(number)?)))
-            .collect();
+        let all = all_programs();
         loop {
             let more: Vec<u32> = all
                 .iter()
@@ -314,12 +315,21 @@ impl Program {
             assert!(Instant::now() < end, "it did not leave");
             sleep(Duration::from_millis(20));
         };
-        while let Some(left) = programs.iter().find(|number| parent(**number).is_some()) {
+        while let Some(left) = all_programs()
+            .into_iter()
+            .map(|(number, _)| number)
+            .find(|number| programs.contains(number))
+        {
             assert!(Instant::now() < end, "program {left} is still there");
             sleep(Duration::from_millis(20));
         }
         let name = format!("paseo-browser-{}-", self.child.id());
-        let left: Vec<_> = fs::read_dir("/dev/shm")
+        let memory = if cfg!(target_os = "linux") {
+            "/dev/shm".into()
+        } else {
+            std::env::temp_dir()
+        };
+        let left: Vec<_> = fs::read_dir(memory)
             .unwrap()
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
             .filter(|file| file.starts_with(&name))
@@ -329,17 +339,20 @@ impl Program {
     }
 }
 
-/// None once the program has ended.
-fn parent(number: u32) -> Option<u32> {
-    let status = fs::read_to_string(format!("/proc/{number}/status")).ok()?;
-    let value = |name: &str| {
-        let line = status.lines().find(|line| line.starts_with(name))?;
-        line.split_whitespace().nth(1)
-    };
-    if value("State:")? == "Z" {
-        return None;
-    }
-    value("PPid:")?.parse().ok()
+/// The number of each program that runs, and of the one that started it. Those that have ended are left out.
+fn all_programs() -> Vec<(u32, u32)> {
+    let listed = Command::new("ps")
+        .args(["-A", "-o", "pid=,ppid=,stat="])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let numbers = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            (!parts.next()?.starts_with('Z')).then_some(numbers)
+        })
+        .collect()
 }
 
 impl Drop for Program {

@@ -746,6 +746,7 @@ version = "0.22.4-alpha.1"
 dependencies = [
  "cef",
  "memmap2",
+ "objc2",
  "paseo-browser-link",
  "rustix",
  "serde_json",
