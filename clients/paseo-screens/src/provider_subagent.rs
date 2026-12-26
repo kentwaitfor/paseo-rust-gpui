@@ -17,26 +17,25 @@ use paseo_ui::font::lines;
 use paseo_ui::names::Named;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::subagents::{Parent, name_of};
-use paseo_workspaces::{State, Subject};
+use paseo_workspaces::{Folder, OnHost, ParentKey, State, SubagentOnHost, Subject};
 use paseo_workspaces_view::{Callout, callout, subtitle};
 
 use crate::names;
 use crate::screens::Screens;
 
 impl Screens {
-    pub(crate) fn open_subagents(&self) -> impl Iterator<Item = &SubagentKey> {
-        let open = self.tabs.values().flat_map(|tabs| tabs.open());
-        open.filter_map(|open| match open {
-            Subject::Subagent(key) => Some(key),
-            _ => None,
+    pub(crate) fn open_subagents(&self) -> impl Iterator<Item = SubagentOnHost> {
+        self.tabs.iter().flat_map(|(workspace, tabs)| {
+            let open = tabs.open().iter();
+            open.filter_map(|open| match open {
+                Subject::Subagent(key) => Some(workspace.beside(key.clone())),
+                _ => None,
+            })
         })
     }
 
-    pub(crate) fn shown_subagent(&self) -> Option<SubagentKey> {
-        match self.shown_tab()? {
-            Subject::Subagent(key) => Some(key.clone()),
-            _ => None,
-        }
+    pub(crate) fn shown_subagent(&self) -> Option<SubagentOnHost> {
+        self.shown_key()?.subagent()
     }
 
     /// An older daemon has no history of them. As long as it is away, nobody knows.
@@ -46,14 +45,14 @@ impl Screens {
 
     /// The chat that is to see gets what is new, and those without a tab go.
     pub(crate) fn show_subagent(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let open: Vec<_> = self.open_subagents().cloned().collect();
+        let open: Vec<_> = self.open_subagents().collect();
         self.subagents.chats.retain(|key, _| open.contains(key));
         let shown = self.shown_subagent();
         let viewed = shown
             .clone()
             .filter(|_| self.is_here() && !self.lacks_subagents());
         if self.subagents.viewed != viewed {
-            self.daemon.view_subagent(viewed.as_ref());
+            self.daemon.view_subagent(viewed.as_ref().map(OnHost::id));
             self.subagents.viewed = viewed;
         }
         let Some(key) = shown.filter(|_| !self.lacks_subagents()) else {
@@ -80,7 +79,7 @@ impl Screens {
             &view,
             window,
             move |screens, view, event, window, cx| match event {
-                ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
+                ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(own.id()),
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
                 ChatEvent::OpenFile(_) | ChatEvent::OpenFound(_) | ChatEvent::LookUp(_) => {
                     screens.hear_links(view, event, cx);
@@ -98,23 +97,26 @@ impl Screens {
                     view.update(cx, |view, cx| view.found(*run, None, cx));
                 }
                 ChatEvent::OpenPage(url) => cx.open_url(url),
-                ChatEvent::OpenAgent(sender) => screens.open_sender(sender, window, cx),
+                ChatEvent::OpenAgent(sender) => screens.open_sender(sender, own.host(), window, cx),
             },
         )
         .detach();
         self.subagents.chats.insert(key, view);
     }
 
-    fn said_of(&self, key: &SubagentKey) -> Option<&Said> {
-        let subagent = self.subagents.shown.get(&key.agent, &key.id);
+    fn said_of(&self, key: &SubagentOnHost) -> Option<&Said> {
+        let SubagentKey { agent, id } = self.told.own(key)?;
+        let subagent = self.subagents.shown.get(agent, id);
         subagent.map(|subagent| &subagent.said)
     }
 
-    fn feed_of_subagent(&self, key: &SubagentKey) -> Feed {
+    fn feed_of_subagent(&self, key: &SubagentOnHost) -> Feed {
         let said = self.said_of(key);
         let folder = said.and_then(|said| said.cwd.clone().flatten());
-        let starter = || Some(self.agent(&key.agent)?.said.cwd.clone());
-        let open = self.subagents.shown.chat(key).cloned();
+        let folder = folder.map(|folder| key.beside(Folder::new(folder)));
+        let starter = || self.folder_of(&key.agent());
+        let open = self.told.own(key);
+        let open = open.and_then(|own| self.subagents.shown.chat(own)).cloned();
         Feed {
             open: open.unwrap_or_else(nothing_yet),
             activity: Activity {
@@ -133,7 +135,7 @@ impl Screens {
 
     pub(crate) fn draw_subagent(
         &self,
-        key: &SubagentKey,
+        key: &SubagentOnHost,
         window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -143,13 +145,13 @@ impl Screens {
         let told = self.said_of(key).and_then(|said| said.subtitle.as_ref());
         let told = told.and_then(Option::as_deref).map(str::trim);
         let told = told.filter(|told| !told.is_empty());
-        let agent = self.agent(&key.agent);
+        let agent = self.agent(&key.agent());
         let own = Callout {
             label: name_of(agent),
             provider: agent.map(|agent| agent.said.provider.clone()),
             state: agent.map(State::of),
         };
-        let (screens, id) = (cx.weak_entity(), key.agent.clone());
+        let (screens, id) = (cx.weak_entity(), key.agent());
         let open: Press = Box::new(move |_, window, cx| {
             // It is there, because somebody pressed something in it.
             let _ = screens.update(cx, |screens, cx| screens.open_agent(&id, window, cx));
@@ -174,9 +176,9 @@ impl Screens {
     }
 }
 
-fn parent_of(SubagentKey { agent, id }: &SubagentKey) -> Parent {
-    let (agent, id) = (agent.clone(), id.clone());
-    Parent::Subagent { agent, id }
+fn parent_of(key: &SubagentOnHost) -> ParentKey {
+    let SubagentKey { agent, id } = key.id().clone();
+    key.beside(Parent::Subagent { agent, id })
 }
 
 /// The original shows the pane at once, and what is in it when it comes.

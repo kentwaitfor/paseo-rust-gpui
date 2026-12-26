@@ -12,6 +12,7 @@ use paseo_profiles_view::{
 };
 use paseo_protocol::AgentProfile;
 use paseo_ui::question::ask;
+use paseo_workspaces::Folder;
 
 use crate::daemon::{Answer, Daemon};
 use crate::screens::Screens;
@@ -37,7 +38,7 @@ impl ProfileStore for Store {
     }
 
     fn look_again(&self, provider: &str, cx: &App) -> Task<Result<(), String>> {
-        told(self.0.retry_provider("", provider), cx)
+        told(self.0.retry_provider(&Folder::new(""), provider), cx)
     }
 }
 

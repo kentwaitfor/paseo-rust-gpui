@@ -13,6 +13,7 @@ use paseo_composer_view::ProfileAct;
 use paseo_protocol::AgentProfile;
 use paseo_ui::shell::Asked;
 use paseo_ui::toast::{self, Button, Toast};
+use paseo_workspaces::{AgentKey, Folder};
 
 use crate::daemon::Answer;
 use crate::names;
@@ -91,13 +92,26 @@ impl Screens {
 
     pub(crate) fn hear_profile(
         &mut self,
-        agent: &str,
+        agent: &AgentKey,
         act: &ProfileAct,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match act {
             ProfileAct::Apply(id) => self.apply_profile(agent, id, window, cx),
+            act => self.manage_profile(act, window, cx),
+        }
+    }
+
+    /// What has nothing to do with the agent.
+    pub(crate) fn manage_profile(
+        &mut self,
+        act: &ProfileAct,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match act {
+            ProfileAct::Apply(_) => {}
             ProfileAct::Create(seed) => self.create_profile(seed, window, cx),
             ProfileAct::Edit(id) => {
                 let mut kept = self.profiles.kept.iter().flatten();
@@ -114,7 +128,7 @@ impl Screens {
 
     fn apply_profile(
         &mut self,
-        agent: &str,
+        agent: &AgentKey,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -122,12 +136,12 @@ impl Screens {
         let Some(profile) = self.profiles.get(id) else {
             return;
         };
-        let agents = &self.told.directory.agents;
-        let Some(said) = agents.get(agent).map(|agent| &agent.said) else {
+        let Some(said) = self.told.agent(agent).map(|agent| &agent.said) else {
             return;
         };
         let wanted = self.told.directory.wanted.of(said);
-        let providers = self.providers.get(&said.cwd).map(|all| &**all);
+        let folder = agent.beside(Folder::new(&*said.cwd));
+        let providers = self.providers.get(&folder).map(|all| &**all);
         let own = self.boxes.switching(agent);
         if let Some(choice) = own.pick_profile(&wanted, providers, profile) {
             self.choose_and_keep(agent, choice, window, cx);

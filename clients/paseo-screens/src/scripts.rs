@@ -6,7 +6,7 @@ use gpui::{ClipboardItem, Context, Entity, Window};
 use paseo_client::Failure;
 use paseo_client::terminals;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Restarts, Script, Subject, WorkspaceKey};
+use paseo_workspaces::{Restarts, Script, Subject, TerminalId, WorkspaceKey};
 use paseo_workspaces_view::{Scripts, ScriptsEvent, ScriptsView};
 
 use crate::screens::Screens;
@@ -144,7 +144,7 @@ impl Screens {
             return;
         };
         one_more(&mut self.runs.stopping, key);
-        let stopped = self.daemon.stop_script(name, &terminal);
+        let stopped = self.daemon.stop_script(name, &TerminalId::new(terminal));
         let (key, name) = (key.clone(), name.to_owned());
         cx.spawn_in(window, async move |screens, cx| {
             let stopped = stopped.await;

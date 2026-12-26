@@ -11,7 +11,7 @@ use paseo_protocol::{CreationSnapshotWorkspace, WorkspaceArchiveWarning};
 use paseo_shortcuts::Action;
 use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Button, Gone, Toast};
-use paseo_workspaces::{Kind, WorkspaceKey, deeper_first, question_before_archiving};
+use paseo_workspaces::{HostId, Kind, WorkspaceKey, deeper_first, question_before_archiving};
 
 use crate::daemon::Answer;
 use crate::names;
@@ -144,10 +144,11 @@ enum Request {
 
 impl Archives {
     /// Those whose daemon takes its time to look at what would be lost, by their ids.
-    pub(crate) fn slow(&self) -> BTreeSet<String> {
+    pub(crate) fn slow(&self, host: &HostId) -> BTreeSet<String> {
         let attempts = self.attempts.iter();
         let slow = attempts.filter(|(_, attempt)| matches!(attempt, Attempt::Slow));
-        slow.map(|(key, _)| key.id.clone()).collect()
+        let own = slow.filter(|(key, _)| key.host == *host);
+        own.map(|(key, _)| key.id.clone()).collect()
     }
 
     /// Whether the user may take it back, or did and its agents may still be archived.

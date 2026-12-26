@@ -5,6 +5,7 @@ use paseo_client::directory::Choice;
 use paseo_composer::LastUsed;
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::AgentKey;
 
 use crate::boxes::toast_of;
 use crate::screens::Screens;
@@ -14,7 +15,7 @@ impl Screens {
     /// everything else at once.
     pub(crate) fn choose_and_keep(
         &mut self,
-        agent: &str,
+        agent: &AgentKey,
         choice: Choice,
         window: &Window,
         cx: &mut Context<Self>,
@@ -24,8 +25,8 @@ impl Screens {
             self.choose(agent, choice, window, cx);
             return;
         }
-        let answer = self.daemon.choose(agent, choice.clone());
-        let agent = agent.to_owned();
+        let answer = self.daemon.choose(agent.id(), choice.clone());
+        let agent = agent.clone();
         cx.spawn_in(window, async move |screens, cx| {
             let result = answer.await;
             // The app may be closing.
@@ -44,13 +45,12 @@ impl Screens {
         .detach();
     }
 
-    fn keep_choice(&mut self, agent: &str, choice: &Choice, cx: &mut Context<Self>) {
-        let directory = &self.told.directory;
-        let Some(agent) = directory.agents.get(agent) else {
+    fn keep_choice(&mut self, agent: &AgentKey, choice: &Choice, cx: &mut Context<Self>) {
+        let Some(agent) = self.told.agent(agent) else {
             return;
         };
         let last = &mut self.new_agents.last;
-        last.choose_for(&directory.wanted.of(&agent.said), choice);
+        last.choose_for(&self.told.directory.wanted.of(&agent.said), choice);
         storage(cx).write(LastUsed::NAME, &last.write());
     }
 }

@@ -9,6 +9,7 @@ use paseo_ui::font::line_height;
 use paseo_ui::names::Named;
 use paseo_ui::theme::{ActiveTheme, radius};
 use paseo_ui::toast::Toast;
+use paseo_workspaces::AgentKey;
 
 use crate::screens::Screens;
 use crate::{names, waiting};
@@ -46,8 +47,8 @@ fn was_there(chat: &ShownChat) -> bool {
 }
 
 impl Screens {
-    fn syncing(&self, agent: &str) -> Sync {
-        let Some(chat) = self.loaded.get(agent) else {
+    fn syncing(&self, agent: &AgentKey) -> Sync {
+        let Some(chat) = self.chat_of(agent) else {
             return Sync::Current;
         };
         let archived =
@@ -75,7 +76,7 @@ impl Screens {
     /// Between the chat and the box.
     pub(crate) fn draw_not_updated(
         &self,
-        agent: &str,
+        agent: &AgentKey,
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
@@ -86,8 +87,8 @@ impl Screens {
         };
         let theme = cx.theme();
         let base = theme.font_sizes.base;
-        let (daemon, agent) = (self.daemon.clone(), agent.to_owned());
-        let retry: Press = Box::new(move |_, _, _| daemon.retry(&agent));
+        let (daemon, agent) = (self.daemon.clone(), agent.clone());
+        let retry: Press = Box::new(move |_, _, _| daemon.retry(agent.id()));
         let label = if is_retrying { "Retrying…" } else { "Retry" };
         let button = waiting::button(names::UPDATE_AGAIN, label, window, cx);
         let card = div()

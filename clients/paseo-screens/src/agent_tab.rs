@@ -5,6 +5,7 @@ use gpui::{App, Context, Window};
 use paseo_client::resume::NoCommand;
 use paseo_ui::rename::Rename;
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::{AgentId, AgentKey};
 
 use crate::archiving::DIVERGED;
 use crate::daemon::History;
@@ -15,9 +16,15 @@ use crate::terminals::{MOST_LETTERS, copy};
 const HOST_IS_AWAY: &str = "Host is not connected";
 
 impl Screens {
+    /// The agent of a tab in the open workspace.
+    fn agent_of_tab(&self, id: &str) -> Option<AgentKey> {
+        Some(self.selected.as_ref()?.agent(id))
+    }
+
     pub(crate) fn rename_agent(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let now = self.agent(id).and_then(|agent| agent.said.title.clone());
-        let (daemon, own) = (self.daemon.clone(), id.to_owned());
+        let agent = self.agent_of_tab(id).and_then(|key| self.agent(&key));
+        let now = agent.and_then(|agent| agent.said.title.clone());
+        let (daemon, own) = (self.daemon.clone(), AgentId::new(id));
         let save = Box::new(move |title: String, cx: &mut App| {
             let answer = daemon.rename_agent(&own, title.trim());
             cx.spawn(async move |_| answer.await.map_err(|why| why.to_string()))
@@ -34,7 +41,8 @@ impl Screens {
     }
 
     pub(crate) fn copy_resume_command(&self, id: &str, cx: &mut App) {
-        let agent = self.agent(id).ok_or(NoCommand::NoSession);
+        let agent = self.agent_of_tab(id).and_then(|key| self.agent(&key));
+        let agent = agent.ok_or(NoCommand::NoSession);
         match agent.and_then(|agent| self.daemon.resume_command(&agent.said)) {
             Ok(command) => copy(&command, "resume command", cx),
             Err(why) => {
@@ -50,7 +58,7 @@ impl Screens {
             return;
         }
         toast::show(Toast::new("Reloading agent...").stays_on(), cx);
-        let answer = self.daemon.reload(id);
+        let answer = self.daemon.reload(&AgentId::new(id));
         cx.spawn(async move |_, cx| {
             let toast = match answer.await {
                 Ok(History::Same) => Toast::success("Reloaded agent"),

@@ -2,7 +2,7 @@
 
 use gpui::{Context, Window};
 use paseo_client::background_work::{Shown, Wish};
-use paseo_workspaces::State;
+use paseo_workspaces::{AgentKey, State};
 use paseo_workspaces_view::Background;
 
 use crate::screens::Screens;
@@ -27,9 +27,9 @@ impl Screens {
     }
 
     /// `None` if there is nothing.
-    pub(crate) fn background(&self, agent: &str) -> Option<Background> {
+    pub(crate) fn background(&self, agent: &AgentKey) -> Option<Background> {
         let said = self.agent(agent);
-        let work = self.subagents.background.get(agent);
+        let work = self.subagents.background.get(agent.id().as_str());
         let summary = said.and_then(|agent| agent.said.background_work.as_ref());
         let count = work.count(summary);
         (count > 0).then(|| Background {

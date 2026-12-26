@@ -16,7 +16,7 @@ use paseo_client::checkouts::{
     Action, ActionKind, Activity, CheckoutStatus, Commits, Fetched, Progress, PullRequestStatus,
 };
 use paseo_client::creation::{Boundary, NewAgent};
-use paseo_client::directory::{ArchiveWish, Choice, Notice};
+use paseo_client::directory::{Agent, ArchiveWish, Choice, Notice, Wanted};
 use paseo_client::files::folders::{Change as FileChange, Folders, Found, Listed, NotChanged};
 use paseo_client::files::open::{News, Trouble, Version};
 use paseo_client::files::{FileRead, Folder, Read, ReadFile};
@@ -38,7 +38,10 @@ use paseo_protocol::{
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::download;
-use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
+use paseo_workspaces::{
+    Abilities as WorkspaceAbilities, AgentId, AgentKey, Folder as FolderId, HostId, OnHost,
+    TerminalId, adding, importing,
+};
 
 use crate::adding::AddsProjects;
 use crate::away::KnowsArchived;
@@ -114,22 +117,22 @@ pub trait Daemon:
     /// The user looks at the chat with this agent, and at no other. What its provider started comes
     /// to [`Screens::follow_subagents`](crate::Screens::follow_subagents) from now on, and what it runs
     /// in the background to [`Screens::follow_background_work`](crate::Screens::follow_background_work).
-    fn view(&self, agent: Option<&str>);
+    fn view(&self, agent: Option<&AgentId>);
     /// These have a tab. The chats of all others can go.
-    fn keep_open(&self, agents: Vec<String>);
-    fn load_older(&self, agent: &str);
+    fn keep_open(&self, agents: Vec<AgentId>);
+    fn load_older(&self, agent: &AgentId);
     /// The user looks at the chat of this subagent of a provider, and at no other. What is in it
     /// comes to [`Screens::follow_subagents`](crate::Screens::follow_subagents).
     fn view_subagent(&self, subagent: Option<&SubagentKey>);
     fn load_older_of_subagent(&self, subagent: &SubagentKey);
     /// Tries again to load a chat.
-    fn retry(&self, agent: &str);
+    fn retry(&self, agent: &AgentId);
     /// The user has seen that the agent is done or has failed.
-    fn clear_attention(&self, agent: &str) -> Answer<()>;
+    fn clear_attention(&self, agent: &AgentId) -> Answer<()>;
     /// Starts an agent with its first prompt, and tells its ID.
     fn start_agent(&self, new: NewAgent) -> Answer<String>;
     /// Gets what a new agent has to know to go on from a chat.
-    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText>;
+    fn fork_context(&self, agent: &AgentId, boundary: Boundary) -> Answer<AgentAttachmentText>;
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
     fn list_terminals(
         &self,
@@ -146,15 +149,20 @@ pub trait Daemon:
         colors: TerminalDefaultColors,
         cx: &mut App,
     ) -> Task<Result<Option<terminals::Terminal>, String>>;
-    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>>;
+    fn rename_terminal(
+        &self,
+        id: &TerminalId,
+        title: &str,
+        cx: &mut App,
+    ) -> Task<Result<(), String>>;
     /// Ends the program in it. The terminal comes back if that fails.
-    fn close_terminal(&self, id: &str);
+    fn close_terminal(&self, id: &TerminalId);
     /// As above, but if it fails they come back only with the next change.
-    fn close_terminals(&self, ids: Vec<String>);
+    fn close_terminals(&self, ids: Vec<TerminalId>);
     /// Starts a script of a workspace. Gives the ID of its terminal, if there is one.
     fn start_script(&self, workspace: &str, script: &str) -> Answer<Option<String>>;
     /// Ends a script by the terminal that it runs in.
-    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()>;
+    fn stop_script(&self, script: &str, terminal: &TerminalId) -> Answer<()>;
     /// Follows what a terminal shows, until the task is dropped.
     fn attach(
         &self,
@@ -166,24 +174,29 @@ pub trait Daemon:
     fn tell_terminal(&self, message: SessionInboundMessage);
     fn send(
         &self,
-        agent: &str,
+        agent: &AgentId,
         draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>>;
     /// Stops the agent's turn.
-    fn stop(&self, agent: &str) -> Answer<()>;
+    fn stop(&self, agent: &AgentId) -> Answer<()>;
     /// Answers what the agent asked the user.
-    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()>;
+    fn answer(
+        &self,
+        agent: &AgentId,
+        request: &str,
+        response: AgentPermissionResponse,
+    ) -> Answer<()>;
     /// Lets the agent go back to before a message. The chat follows when the daemon tells it.
-    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()>;
+    fn rewind(&self, agent: &AgentId, message: &str, mode: AgentRewindMode) -> Answer<()>;
     /// Looks for a text in all of an agent's chat. The next page starts at the cursor.
-    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page>;
+    fn search(&self, agent: &AgentId, query: &str, cursor: Option<i64>) -> Answer<Page>;
     /// All prompts of an agent's chat, also those that are not loaded.
-    fn list_prompts(&self, agent: &str) -> Answer<Prompts>;
+    fn list_prompts(&self, agent: &AgentId) -> Answer<Prompts>;
     /// Gets the end of a chat whose newer pages are not loaded. The chat itself tells when that is over.
-    fn return_to_end(&self, agent: &str);
+    fn return_to_end(&self, agent: &AgentId);
     /// Gets the part of a chat around this place. The chat itself tells when that is over.
-    fn jump(&self, agent: &str, to: Place);
+    fn jump(&self, agent: &AgentId, to: Place);
     /// Archives an agent, or makes it active again. It shows in the directory at once, and is as
     /// before if the daemon says no. It goes on if the answer is dropped.
     fn archive(&self, wish: ArchiveWish) -> Answer<History>;
@@ -193,34 +206,43 @@ pub trait Daemon:
     /// once, and come back if the daemon says no.
     ///
     /// `starter` is the subagent whose list they are in, if all that are done there are archived.
-    fn archive_subagents(&self, agent: &str, ids: Vec<String>, starter: Option<&str>)
-    -> Answer<()>;
+    fn archive_subagents(
+        &self,
+        agent: &AgentId,
+        ids: Vec<String>,
+        starter: Option<&str>,
+    ) -> Answer<()>;
     /// Lets the daemon load an agent again, and gets what is new in its chat.
-    fn reload(&self, agent: &str) -> Answer<History>;
-    fn rename_agent(&self, agent: &str, name: &str) -> Answer<()>;
+    fn reload(&self, agent: &AgentId) -> Answer<History>;
+    fn rename_agent(&self, agent: &AgentId, name: &str) -> Answer<()>;
     /// The command that goes on with an agent's chat in a terminal, without Paseo.
     fn resume_command(&self, agent: &AgentSnapshotPayload) -> Result<String, NoCommand>;
     /// Makes an agent that another one started stand for itself.
-    fn detach(&self, agent: &str) -> Answer<()>;
+    fn detach(&self, agent: &AgentId) -> Answer<()>;
     /// Takes back a message that waits. If `at_once`, it is gone from the list before the daemon
     /// agrees.
-    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn>;
+    fn withdraw(&self, agent: &AgentId, message: &str, at_once: bool) -> Answer<Withdrawn>;
     /// Sends a message that waits before its turn comes. False if there was nothing to send.
-    fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool>;
+    fn send_now(
+        &self,
+        agent: &AgentId,
+        message: &str,
+        if_working: ActiveTurnBehavior,
+    ) -> Answer<bool>;
     /// Chooses something for an agent, such as another model. The provider can have something to say
     /// about it.
-    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>>;
+    fn choose(&self, agent: &AgentId, choice: Choice) -> Answer<Option<Notice>>;
     /// Tells [`Screens::follow_providers`](crate::Screens::follow_providers) from now on which
     /// providers there are for agents in this folder, and in no other.
-    fn follow_providers(&self, folder: Option<&str>);
+    fn follow_providers(&self, folder: Option<&FolderId>);
     /// Looks again whether a provider works for agents in this folder.
-    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()>;
+    fn retry_provider(&self, folder: &FolderId, provider: &str) -> Answer<()>;
     /// Asks which options an agent would have.
     fn options(&self, setup: Setup) -> Answer<Available>;
     /// The commands that the provider of an agent knows.
     fn list_commands(
         &self,
-        agent: &str,
+        agent: &AgentId,
         setup: Option<&Setup>,
     ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>>;
     /// Files and folders in a folder that fit a text, best first.
@@ -241,7 +263,7 @@ pub trait Daemon:
     /// Gets a file from its machine.
     fn read_file(&self, file: ReadFile) -> Answer<Read>;
     /// Tries again to load the messages that wait.
-    fn retry_queue(&self, agent: &str);
+    fn retry_queue(&self, agent: &AgentId);
     /// Gives a file to the daemon, which tells where it keeps it.
     fn send_file(&self, file: File, cx: &mut App) -> Task<Result<String, String>>;
     /// One that no profile has yet.
@@ -409,6 +431,28 @@ pub struct Told {
     /// What it can do with its archive.
     pub archive: paseo_command_center_contents::Can,
     pub directory: directory::Shown,
+}
+
+impl Told {
+    /// Whether this is what that daemon told.
+    pub(crate) fn is_of(&self, host: &HostId) -> bool {
+        self.host.as_ref() == Some(&host.0)
+    }
+
+    /// What this daemon calls it. `None` if it belongs to another one.
+    pub(crate) fn own<'a, T>(&self, key: &'a OnHost<T>) -> Option<&'a T> {
+        self.is_of(key.host()).then(|| key.id())
+    }
+
+    pub(crate) fn agent(&self, key: &AgentKey) -> Option<&Agent> {
+        self.directory.agents.get(self.own(key)?.as_str())
+    }
+
+    /// Whether the agent is about to be archived, or to be active again.
+    pub(crate) fn archiving(&self, key: &AgentKey) -> Option<Wanted> {
+        let own = self.own(key)?.as_str();
+        self.directory.archiving.get(own).copied()
+    }
 }
 
 /// What a daemon can do with folders. Older ones can't do all of it.

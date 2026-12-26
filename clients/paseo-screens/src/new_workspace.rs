@@ -28,7 +28,7 @@ use paseo_workspaces::new_workspace::{
     Around, Base, Bases, Candidate, Candidates, Choice, Choosing, Isolation, Kind, Offer, Place,
     Setup, Target, Wish, folder_name, usual_base,
 };
-use paseo_workspaces::{DraftSetup, ProjectKey};
+use paseo_workspaces::{DraftSetup, Folder, FolderKey, OnHost, ProjectKey};
 use paseo_workspaces_view::new_workspace::{
     BaseField, Daemon as Machine, Fields, FieldsEvent, FieldsView, Launches, Link, Way,
 };
@@ -96,7 +96,7 @@ pub(crate) struct Page {
 
 /// How the folder of the project is checked out.
 struct Followed {
-    folder: String,
+    folder: FolderKey,
     git: Option<Git>,
     _follow: Task<()>,
 }
@@ -527,8 +527,10 @@ impl Screens {
             page.seeks = None;
             return;
         };
-        let folder = &*project.folder;
-        self.follow_git(page, folder, cx);
+        let Some(host) = self.host() else { return };
+        let folder = OnHost::new(host, Folder::new(&*project.folder));
+        let (key, folder) = (&folder, &*project.folder);
+        self.follow_git(page, key, cx);
         if !self.told.is_connected {
             page.branches.leave();
             page.changes.leave();
@@ -536,11 +538,11 @@ impl Screens {
             return;
         }
         let now = cx.background_executor().now();
-        if self.told.lists_worktrees && page.worktrees.want(folder, "", now) {
+        if self.told.lists_worktrees && page.worktrees.want(key, "", now) {
             let answer = self.daemon.list_worktrees(folder);
             Self::ask(
                 page,
-                folder,
+                key,
                 "",
                 answer,
                 |page| &mut page.worktrees,
@@ -551,11 +553,11 @@ impl Screens {
         let seeks = page.seeks.clone();
         if seeks.is_some() || self.makes_worktree(page, choice) {
             let text = seeks.clone().unwrap_or_default();
-            if page.branches.want(folder, &text, now) {
+            if page.branches.want(key, &text, now) {
                 let answer = self.daemon.list_branches(folder, &text);
                 Self::ask(
                     page,
-                    folder,
+                    key,
                     &text,
                     answer,
                     |page| &mut page.branches,
@@ -565,11 +567,11 @@ impl Screens {
             }
         }
         match seeks {
-            Some(text) if page.changes.want(folder, &text, now) => {
+            Some(text) if page.changes.want(key, &text, now) => {
                 let answer = self.daemon.search_changes(folder, &text);
                 Self::ask(
                     page,
-                    folder,
+                    key,
                     &text,
                     answer,
                     |page| &mut page.changes,
@@ -584,18 +586,14 @@ impl Screens {
 
     fn ask<T: 'static>(
         page: &Page,
-        folder: &str,
+        folder: &FolderKey,
         text: &str,
         answer: Answer<T>,
         own: fn(&mut Page) -> &mut Answers<T>,
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let (draft, folder, text) = (
-            page.origin.draft.clone(),
-            folder.to_owned(),
-            text.to_owned(),
-        );
+        let (draft, folder, text) = (page.origin.draft.clone(), folder.clone(), text.to_owned());
         cx.spawn_in(window, async move |screens, cx| {
             // As in Paseo, the list only stays as it was if this fails.
             let said = answer.await.ok();
@@ -612,12 +610,12 @@ impl Screens {
         .detach();
     }
 
-    fn follow_git(&self, page: &mut Page, folder: &str, cx: &mut Context<Self>) {
-        if page.git.as_ref().is_some_and(|own| own.folder == folder) {
+    fn follow_git(&self, page: &mut Page, folder: &FolderKey, cx: &mut Context<Self>) {
+        if page.git.as_ref().is_some_and(|own| own.folder == *folder) {
             return;
         }
         let (screens, window) = (cx.weak_entity(), self.window);
-        let (draft, own) = (page.origin.draft.clone(), folder.to_owned());
+        let (draft, own) = (page.origin.draft.clone(), folder.clone());
         let hear = move |git, cx: &mut App| {
             // There may be no window any more.
             let _ = window.update(cx, |_, window, cx| {
@@ -635,9 +633,11 @@ impl Screens {
             });
         };
         page.git = Some(Followed {
-            folder: folder.into(),
+            folder: folder.clone(),
             git: None,
-            _follow: self.daemon.follow_git(folder, Box::new(hear), cx),
+            _follow: self
+                .daemon
+                .follow_git(folder.id().as_str(), Box::new(hear), cx),
         });
     }
 }

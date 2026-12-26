@@ -16,7 +16,7 @@ use paseo_ui::names::Named;
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::{ActiveTheme, icon, radius};
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::Subject;
+use paseo_workspaces::AgentKey;
 
 use crate::archiving::DIVERGED;
 use crate::boxes::{SPACE, is_compact};
@@ -26,8 +26,8 @@ use crate::screens::Screens;
 
 const SPINNER: gpui::Pixels = px(14.);
 
-/// Why the last try to make an agent active failed, by the ID of the agent.
-pub(crate) type Failures = BTreeMap<String, String>;
+/// Why the last try to make an agent active failed, by the agent.
+pub(crate) type Failures = BTreeMap<AgentKey, String>;
 
 /// What the user can do with the agent of a chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,8 +41,8 @@ pub(crate) enum Standing {
 }
 
 impl Screens {
-    pub(crate) fn standing(&self, agent: &str) -> Standing {
-        let wanted = self.told.directory.archiving.get(agent);
+    pub(crate) fn standing(&self, agent: &AgentKey) -> Standing {
+        let wanted = self.told.archiving(agent);
         let own = self.agent(agent);
         let archived = own.and_then(|agent| agent.said.archived_at.iter().flatten().next());
         match (archived, wanted) {
@@ -54,20 +54,20 @@ impl Screens {
     }
 
     /// Whether the user can write to the agent.
-    pub(crate) fn has_box(&self, agent: &str) -> bool {
+    pub(crate) fn has_box(&self, agent: &AgentKey) -> bool {
         self.standing(agent) == Standing::Active
     }
 
-    fn unarchive(&mut self, agent: &str, window: &Window, cx: &mut Context<Self>) {
+    fn unarchive(&mut self, agent: &AgentKey, window: &Window, cx: &mut Context<Self>) {
         if !self.told.is_connected || self.standing(agent) != Standing::Archived {
             return;
         }
         self.failures.remove(agent);
         let answer = self.daemon.archive(ArchiveWish {
             shows: false,
-            ..ArchiveWish::new(agent, Wanted::Active)
+            ..ArchiveWish::new(agent.id().as_str(), Wanted::Active)
         });
-        let agent = agent.to_owned();
+        let agent = agent.clone();
         cx.spawn_in(window, async move |screens, cx| {
             let answer = answer.await;
             // The app may be closing.
@@ -84,11 +84,8 @@ impl Screens {
     }
 
     /// The text shows below the button, unless the chat has closed.
-    fn stays_archived(&mut self, agent: String, why: String, cx: &mut Context<Self>) {
-        let own = Subject::Agent(agent);
-        let is_open = self.tabs.values().any(|tabs| tabs.open().contains(&own));
-        let Subject::Agent(agent) = own else { return };
-        if is_open {
+    fn stays_archived(&mut self, agent: AgentKey, why: String, cx: &mut Context<Self>) {
+        if self.open_agents().any(|open| open == agent) {
             self.failures.insert(agent, why);
             cx.notify();
         } else {
@@ -96,7 +93,12 @@ impl Screens {
         }
     }
 
-    pub(crate) fn draw_archived(&self, agent: &str, window: &Window, cx: &Context<Self>) -> Div {
+    pub(crate) fn draw_archived(
+        &self,
+        agent: &AgentKey,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let theme = cx.theme();
         let (colors, size) = (&theme.colors, theme.font_sizes.base);
         let is_returning = self.standing(agent) == Standing::Returning;
@@ -126,7 +128,7 @@ impl Screens {
             ))
             .child("Unarchiving...")
         } else {
-            let own = agent.to_owned();
+            let own = agent.clone();
             let press: Press = Box::new(cx.listener(move |screens, _, window, cx| {
                 screens.unarchive(&own, window, cx);
             }));
