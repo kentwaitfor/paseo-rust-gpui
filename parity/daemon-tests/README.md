@@ -97,6 +97,7 @@ a timeline.
 `crates/paseo-daemon/tests/random.rs` makes up series of actions, such as creating an agent, switching a branch or restarting
 the daemon. `random/play.ts` plays each one on Paseo and on the Rust daemon, with the stand-ins above, and compares what a
 client can read after every action. When the two differ, the test looks for the shortest series that still shows it.
+Some actions don't wait for the one before them to end. Two clients are connected, and what they hear is compared too.
 
 ```sh
 cargo test -p paseo-daemon --test random -- --ignored --nocapture                              # as in the checks

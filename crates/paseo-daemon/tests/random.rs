@@ -435,7 +435,15 @@ fn terminals() -> impl Strategy<Value = Action> {
 fn schedules() -> impl Strategy<Value = Action> {
     use Action::*;
     let schedule = || 0..2_u8;
-    let new = (0..3_u8, 0..3_u8, any::<bool>(), select(ENDING), select(NAMES), 0..3_u8, any::<bool>());
+    let new = (
+        0..3_u8,
+        0..3_u8,
+        any::<bool>(),
+        select(ENDING),
+        select(NAMES),
+        0..3_u8,
+        any::<bool>(),
+    );
     prop_oneof![
         4 => new.prop_map(|(workspace, agent, own, prompt, text, number, on)| CreateSchedule {
             workspace, agent, own, prompt, text, number, on,
@@ -471,7 +479,11 @@ fn series() -> impl Strategy<Value = Vec<Step>> {
         1 => Just(Action::Restart),
     ];
     let hurry = || proptest::bool::weighted(0.4);
-    let step = |(action, second, hurry)| Step { action, second, hurry };
+    let step = |(action, second, hurry)| Step {
+        action,
+        second,
+        hurry,
+    };
     let first = (first, any::<bool>(), hurry()).prop_map(step);
     let others = (action, any::<bool>(), hurry()).prop_map(step);
     (first, prop::collection::vec(others, 1..12)).prop_map(|(first, others)| {
@@ -500,6 +512,10 @@ struct Stage {
 }
 
 impl Stage {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the rule is about the daemon's own code"
+    )]
     fn open() -> Self {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../parity/daemon-tests");
         let mut program = Command::new("node");
