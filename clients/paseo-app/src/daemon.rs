@@ -1591,8 +1591,9 @@ impl Daemons {
     }
 }
 
-const fn reach_of(state: &State) -> Reach {
-    match state {
+fn reach_of(status: &Status) -> Reach {
+    match &status.state {
+        _ if status.is_awaited() => Reach::Connecting,
         State::Connected => Reach::Online,
         State::Idle | State::Connecting { .. } => Reach::Connecting,
         State::Disconnected { .. } | State::Closed => Reach::Offline,
@@ -1608,9 +1609,7 @@ pub(crate) fn machine(status: &Status) -> Option<&str> {
 /// A host for the settings, with what is known of the daemon from its link.
 fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
     let status = link.map(|link| link.client.status());
-    let reach = status
-        .as_ref()
-        .map_or(Reach::Offline, |status| reach_of(&status.state));
+    let reach = status.as_ref().map_or(Reach::Offline, reach_of);
     let label = host.label();
     let problem = status.as_ref().filter(|_| reach == Reach::Offline);
     let problem = problem.and_then(|status| match (&status.rejection, &status.last_error) {
@@ -1646,6 +1645,9 @@ fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
             },
             (true, Reach::Online, Some(trip)) => {
                 Speed::Microseconds(trip.as_micros().try_into().unwrap_or(u64::MAX))
+            }
+            (true, Reach::Connecting, _) if status.as_ref().is_some_and(Status::is_awaited) => {
+                Speed::TimedOut
             }
             (true, Reach::Online | Reach::Connecting, _) => Speed::Measuring,
             // Paseo doesn't call it a timeout when the daemon refuses the app.
@@ -1690,7 +1692,7 @@ fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
         id: known.server_id().clone(),
         label: known.label().to_owned().into(),
         machine: known.appearance().machine_or(machine(&status)),
-        reach: reach_of(&status.state),
+        reach: reach_of(&status),
         has_mcp_server: has("mcpServer"),
         has_skills: has("skillManagement"),
         keeps_terminals: has("terminalsSurviveRestart"),

@@ -75,6 +75,17 @@ pub struct Status {
     pub rejection: Option<Rejection>,
     /// How long the daemon took to answer the last regular check.
     pub round_trip: Option<Duration>,
+    /// It was connected before, or is now.
+    pub was_reached: bool,
+}
+
+impl Status {
+    /// The daemon never answered, and nothing says that it doesn't want the app. As in Paseo, the app still only waits
+    /// for it then, and has nothing to complain about.
+    pub fn is_awaited(&self) -> bool {
+        let is_down = matches!(self.state, State::Disconnected { .. });
+        is_down && !self.was_reached && self.rejection.is_none()
+    }
 }
 
 /// Everything that happens, in the order in which it happens.
@@ -938,6 +949,7 @@ impl<N: Network> Driver<N> {
             last_error: None,
             rejection: None,
             round_trip: None,
+            was_reached: false,
         });
         let (shown, directory) = watch::channel(directory::Shown::default());
         let (shown_chats, chats) = watch::channel(chats::Shown::default());
@@ -1483,6 +1495,7 @@ impl<N: Network> Driver<N> {
                 last_error: connection.last_error().map(String::from),
                 rejection: connection.rejection().cloned(),
                 round_trip: connection.round_trip(),
+                was_reached: status.was_reached || *connection.state() == State::Connected,
             };
             let changed = *status != new;
             *status = new;
