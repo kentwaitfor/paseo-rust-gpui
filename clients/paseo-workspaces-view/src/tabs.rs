@@ -66,6 +66,11 @@ pub enum TabsEvent {
     /// The user has not confirmed it yet.
     Close(Closing, Subject),
     CopyId(Subject),
+    /// Show the file at this full path in its folder, in the program of this device for that.
+    Reveal(String),
+    /// Open the file at this full path in the program that this device has for it.
+    OpenByDefault(String),
+    Download(String),
     /// Go to this file of the workspace in the tree of all files.
     ShowInFiles(String),
     /// The full path of a file.
@@ -83,6 +88,14 @@ pub enum NewTab {
     Terminal,
     /// With what the profile with this ID starts.
     Profile(String),
+}
+
+/// What this device does with files of the workspace. Nothing, if the daemon is on another one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NearFiles {
+    /// The program that shows files in their folders.
+    pub file_manager: Option<SharedString>,
+    pub opens_by_default: bool,
 }
 
 /// What the menu for new tabs offers.
@@ -104,6 +117,7 @@ pub struct TabsView {
     tabs: Vec<Tab>,
     /// Of the workspace.
     folder: Option<String>,
+    near: NearFiles,
     /// Those that close, or would if the user says yes.
     closing: BTreeSet<Subject>,
     scroll: ScrollHandle,
@@ -179,6 +193,7 @@ impl TabsView {
             lit: None,
             tabs: vec![],
             folder: None,
+            near: NearFiles::default(),
             closing: BTreeSet::new(),
             scroll: ScrollHandle::new(),
             clock: Rc::new(clock),
@@ -221,6 +236,10 @@ impl TabsView {
     }
 
     /// Where the workspace is, if that is known.
+    pub fn set_near_files(&mut self, near: NearFiles) {
+        self.near = near;
+    }
+
     pub fn set_folder(&mut self, folder: Option<String>) {
         self.folder = folder;
     }
@@ -338,24 +357,50 @@ impl TabsView {
         entries
     }
 
-    /// To open it elsewhere and to download it is still to come.
     fn entries_of_file(&self, subject: &Subject, path: &str) -> Vec<Entry<TabsEvent>> {
         let folder = self.folder.as_deref().unwrap_or_default();
-        let copy = |name: &str, label: &'static str, event: TabsEvent| {
+        let item = |name: &str, label: SharedString, icon: Icon, event: TabsEvent| {
             let name = names::tab_menu_item(subject, name);
-            Entry::from(Item::new(name, label, event).icon_of(Icon::Copy, icon::SM))
+            Entry::from(Item::new(name, label, event).icon_of(icon, icon::SM))
         };
-        let whole = TabsEvent::CopyPath(full_path(path, folder));
-        let whole = copy("copy-path", "Copy path", whole);
-        let Some(relative) = relative_path(path, folder) else {
-            return vec![whole];
-        };
-        let find = TabsEvent::ShowInFiles(relative.clone());
-        let name = names::tab_menu_item(subject, "reveal-in-files");
-        let find = Item::new(name, "Reveal in Files", find).icon_of(Icon::FolderTree, icon::SM);
-        let relative = TabsEvent::CopyRelativePath(relative);
-        let relative = copy("copy-relative-path", "Copy relative path", relative);
-        vec![find.into(), whole, relative]
+        let (whole, relative) = (full_path(path, folder), relative_path(path, folder));
+        let in_tree = relative.clone().map(|path| {
+            let event = TabsEvent::ShowInFiles(path);
+            item(
+                "reveal-in-files",
+                "Reveal in Files".into(),
+                Icon::FolderTree,
+                event,
+            )
+        });
+        let reveal = self.near.file_manager.as_ref().map(|program| {
+            let label = format!("Reveal in {program}").into();
+            let event = TabsEvent::Reveal(whole.clone());
+            item("reveal-in-file-manager", label, Icon::FolderOpen, event)
+        });
+        let by_default = self.near.opens_by_default.then(|| {
+            let event = TabsEvent::OpenByDefault(whole.clone());
+            let label = "Open in default app".into();
+            item("open-in-default-app", label, Icon::AppWindow, event)
+        });
+        let download = TabsEvent::Download(path.to_owned());
+        let download = item("download", "Download".into(), Icon::Download, download);
+        let copy = TabsEvent::CopyPath(whole.clone());
+        let copy = item("copy-path", "Copy path".into(), Icon::Copy, copy);
+        let copy_relative = relative.map(|path| {
+            let event = TabsEvent::CopyRelativePath(path);
+            item(
+                "copy-relative-path",
+                "Copy relative path".into(),
+                Icon::Copy,
+                event,
+            )
+        });
+        let before = [in_tree, reveal, by_default].into_iter().flatten();
+        before
+            .chain([download, copy])
+            .chain(copy_relative)
+            .collect()
     }
 
     fn on_press(event: TabsEvent, cx: &Context<Self>) -> Press {

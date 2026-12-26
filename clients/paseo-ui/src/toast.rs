@@ -35,6 +35,7 @@ use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::shortcuts::KeyHint;
+use crate::system_view::covers;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 pub use notice::Notice;
@@ -687,6 +688,7 @@ fn card(name: Name, label: SharedString, edge: Color, theme: &Theme) -> Stateful
         .border_1()
         .border_color(edge)
         .shadow(shadow(theme))
+        .child(covers(radius::XL2))
 }
 
 fn draw_button(

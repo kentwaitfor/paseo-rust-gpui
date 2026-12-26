@@ -26,6 +26,8 @@ paseo-composer = { path = "../paseo-composer" }
 paseo-composer-view = { path = "../paseo-composer-view" }
 paseo-profiles-view = { path = "../paseo-profiles-view" }
 paseo-content = { path = "../paseo-content" }
+paseo-editors = { path = "../paseo-editors" }
+paseo-editors-view = { path = "../paseo-editors-view" }
 paseo-files = { path = "../paseo-files" }
 paseo-files-view = { path = "../paseo-files-view" }
 paseo-git-actions = { path = "../paseo-git-actions" }
@@ -33,6 +35,7 @@ paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-pull-request = { path = "../paseo-pull-request" }
 paseo-pull-request-view = { path = "../paseo-pull-request-view" }
 paseo-settings = { path = "../paseo-settings" }
+paseo-references = { path = "../paseo-references" }
 paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-terminal = { path = "../paseo-terminal" }
 paseo-terminal-view = { path = "../paseo-terminal-view" }

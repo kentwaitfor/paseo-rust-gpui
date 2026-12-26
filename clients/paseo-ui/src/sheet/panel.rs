@@ -18,6 +18,7 @@ use crate::popup::backdrop;
 use crate::scroller;
 use crate::shell::end_momentum;
 use crate::speed::Movements;
+use crate::system_view::{cover, shade};
 use crate::theme::{ActiveTheme, radius};
 
 const BACKDROP: Name = Name::new("sheet-backdrop");
@@ -558,6 +559,12 @@ impl Element for Drawing {
         .into_any_element();
         let own_size = size(area.width, own_height).map(AvailableSpace::Definite);
         held.layout_as_root(own_size, window, cx);
+        shade(dimmed, cx);
+        cover(
+            Bounds::new(top, size(area.width, own_height)),
+            radius::XL2,
+            cx,
+        );
         if self.in_place {
             behind.prepaint_at(Point::default(), window, cx);
             held.prepaint_at(top, window, cx);

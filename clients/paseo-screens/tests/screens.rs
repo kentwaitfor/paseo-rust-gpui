@@ -2270,6 +2270,8 @@ fn a_box_that_sends_takes_no_files() {
     assert!(app.asked.take().is_empty());
 }
 
+#[path = "screens/programs.rs"]
+mod programs;
 #[path = "screens/request.rs"]
 mod request;
 #[path = "screens/sidebar.rs"]

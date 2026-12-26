@@ -22,6 +22,7 @@ use paseo_ui::scroller::sideways;
 use paseo_ui::segments::{Pill, pills, pills_in_line};
 use paseo_ui::shell::{FocusNext, FocusPrevious};
 use paseo_ui::shortcuts::COMMAND_CENTER;
+use paseo_ui::system_view::{covers, shades};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_ui::tight::tight;
 
@@ -474,6 +475,7 @@ impl<T: Looks> CenterView<T> {
             .border_1()
             .border_color(theme.colors.border)
             .shadow(vec![theme.shadows.lg.cast()])
+            .child(covers(radius::LG))
             .child(self.header(&notes, window, cx))
             .child(Self::scope(open, window, cx).flex_none().pt_2().pb_3())
             .child(results)
@@ -562,6 +564,7 @@ impl<T: Looks> Render for CenterView<T> {
             .absolute()
             .size_full()
             .bg(gpui::black().opacity(SHADE))
+            .child(shades(SHADE))
             .on_click(cx.listener(|view, _, window, cx| view.close(window, cx)));
         let fade = Animation::new(FADE).with_easing(ease_out_cubic);
         div()

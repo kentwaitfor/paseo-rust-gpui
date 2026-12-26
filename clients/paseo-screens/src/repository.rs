@@ -21,6 +21,7 @@ use paseo_git_actions::{
 use paseo_protocol::CheckoutCheckDetails;
 use paseo_pull_request::PullRequest;
 use paseo_pull_request_view::Shown;
+use paseo_references::{Page, Place as Open, page};
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
 
@@ -308,6 +309,17 @@ impl Repository {
             refreshes: self.can.refresh.then_some(self.is_refreshing()),
             ..Default::default()
         }
+    }
+
+    /// The page of a file of the workspace at its host, or else of the branch.
+    pub(crate) fn page(&self, folder: &str, file: Option<&Open>) -> Option<Page> {
+        let told = self.request.value.as_deref();
+        // As in Paseo, a daemon that names no host means this one.
+        let forge = told.map(|told| {
+            let named = told.forge.as_deref().filter(|forge| !forge.is_empty());
+            named.unwrap_or("github")
+        });
+        page(self.status.value.as_deref()?, forge, folder, file)
     }
 
     pub(crate) fn is_on_github(&self) -> bool {
