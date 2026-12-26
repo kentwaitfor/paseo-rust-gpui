@@ -422,6 +422,7 @@ mod tests {
                 local: "work".into(),
             }),
             is_made_by_paseo: false,
+            lines_from: None,
         }
     }
 
