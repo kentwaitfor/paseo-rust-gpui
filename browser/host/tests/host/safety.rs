@@ -1,9 +1,13 @@
 //! The sandbox, and that Chromium contacts nobody by itself.
 
+#[cfg(target_os = "macos")]
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
+#[cfg(target_os = "macos")]
+use std::time::Instant;
 
 use paseo_browser_link::{Ask, PageAsk, PageId, Tell};
 use serde_json::Value;
@@ -83,7 +87,19 @@ fn the_programs_of_chromium_are_confined() {
     let mut program = Program::start(&[]);
     program.open_fully(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
     let first = program.child.id();
-    let mut kinds = Vec::new();
+    let mut kinds = BTreeSet::new();
+    // Some start only later.
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        look_at_the_programs(&program, first, &mut kinds);
+        sleep(Duration::from_millis(100));
+    }
+    assert!(kinds.contains("renderer"), "{kinds:?}");
+    assert!(kinds.contains("gpu-process"), "{kinds:?}");
+}
+
+#[cfg(target_os = "macos")]
+fn look_at_the_programs(program: &Program, first: u32, kinds: &mut BTreeSet<String>) {
     for number in program.programs() {
         let listed = Command::new("ps")
             .args(["-o", "command=", "-p", &number.to_string()])
@@ -98,14 +114,12 @@ fn the_programs_of_chromium_are_confined() {
             assert_eq!(number, first, "of an unknown kind: {command:?}");
             continue;
         };
-        kinds.push(kind.split_whitespace().next().unwrap().to_owned());
+        kinds.insert(kind.split_whitespace().next().unwrap().to_owned());
         assert!(
             is_kept_from(number, c"file-write-data"),
             "it may write files: {command}"
         );
     }
-    assert!(kinds.iter().any(|kind| kind == "renderer"), "{kinds:?}");
-    assert!(kinds.iter().any(|kind| kind == "gpu-process"), "{kinds:?}");
 }
 
 /// A sandbox cannot be started inside of another one.

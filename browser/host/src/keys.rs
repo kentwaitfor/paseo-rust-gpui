@@ -187,6 +187,101 @@ pub fn flags(held: Held) -> u32 {
 /// The flag of a key that repeats while it is held.
 pub const REPEATED: u32 = 1 << 13;
 
+/// A key of macOS that changes or moves in a text, with what `keydown` calls it: `key`, `code` and Chromium's commands.
+#[cfg(target_os = "macos")]
+#[derive(Debug, PartialEq)]
+pub struct Editing {
+    pub key: &'static str,
+    pub code: &'static str,
+    pub command: &'static str,
+}
+
+/// What macOS makes of a key in a text. In a window, Chromium asks the system for this. Off screen it can't, and the key
+/// would do nothing.
+#[cfg(target_os = "macos")]
+pub fn editing(key: &str, held: Held) -> Option<Editing> {
+    let shift = held.shift;
+    let is = |command, selecting| if shift { selecting } else { command };
+    let (key, code, command) = match (key, held.platform, held.control, held.alt) {
+        ("left", true, false, false) => (
+            "ArrowLeft",
+            "ArrowLeft",
+            is(
+                "moveToLeftEndOfLine",
+                "moveToLeftEndOfLineAndModifySelection",
+            ),
+        ),
+        ("right", true, false, false) => (
+            "ArrowRight",
+            "ArrowRight",
+            is(
+                "moveToRightEndOfLine",
+                "moveToRightEndOfLineAndModifySelection",
+            ),
+        ),
+        ("up", true, false, false) => (
+            "ArrowUp",
+            "ArrowUp",
+            is(
+                "moveToBeginningOfDocument",
+                "moveToBeginningOfDocumentAndModifySelection",
+            ),
+        ),
+        ("down", true, false, false) => (
+            "ArrowDown",
+            "ArrowDown",
+            is(
+                "moveToEndOfDocument",
+                "moveToEndOfDocumentAndModifySelection",
+            ),
+        ),
+        ("backspace", true, false, false) => ("Backspace", "Backspace", "deleteToBeginningOfLine"),
+        ("a", false, true, false) => (
+            is("a", "A"),
+            "KeyA",
+            is(
+                "moveToBeginningOfParagraph",
+                "moveToBeginningOfParagraphAndModifySelection",
+            ),
+        ),
+        ("e", false, true, false) => (
+            is("e", "E"),
+            "KeyE",
+            is(
+                "moveToEndOfParagraph",
+                "moveToEndOfParagraphAndModifySelection",
+            ),
+        ),
+        ("b", false, true, false) => (
+            is("b", "B"),
+            "KeyB",
+            is("moveBackward", "moveBackwardAndModifySelection"),
+        ),
+        ("f", false, true, false) => (
+            is("f", "F"),
+            "KeyF",
+            is("moveForward", "moveForwardAndModifySelection"),
+        ),
+        ("p", false, true, false) => (
+            is("p", "P"),
+            "KeyP",
+            is("moveUp", "moveUpAndModifySelection"),
+        ),
+        ("n", false, true, false) => (
+            is("n", "N"),
+            "KeyN",
+            is("moveDown", "moveDownAndModifySelection"),
+        ),
+        ("d", false, true, false) if !shift => ("d", "KeyD", "deleteForward"),
+        ("h", false, true, false) if !shift => ("h", "KeyH", "deleteBackward"),
+        ("k", false, true, false) if !shift => ("k", "KeyK", "deleteToEndOfParagraph"),
+        ("t", false, true, false) if !shift => ("t", "KeyT", "transpose"),
+        ("y", false, true, false) if !shift => ("y", "KeyY", "yank"),
+        _ => return None,
+    };
+    Some(Editing { key, code, command })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

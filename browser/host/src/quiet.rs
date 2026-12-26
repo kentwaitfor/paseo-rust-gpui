@@ -27,7 +27,10 @@ pub fn values() -> [(&'static str, String); 3] {
         "AimEnabled",
         "AimServerEligibilityEnabled",
         "AutofillServerCommunication",
+        // For these, a Mac starts one more program that is not confined. Pages get no notifications.
+        "NativeNotifications",
         "NetworkTimeServiceQuerying",
+        "SystemNotifications",
     ];
     [
         ("disable-features", features.join(",")),

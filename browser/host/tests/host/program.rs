@@ -225,6 +225,7 @@ impl Program {
             .any(|tell| matches!(tell, Tell::Page { page: of, tell } if *of == page && is_it(tell)))
     }
 
+    #[cfg(target_os = "linux")]
     pub fn has_told(&mut self, is_it: impl Fn(&Tell) -> bool) -> bool {
         while let Ok(tell) = self.told.try_recv() {
             self.take(tell);

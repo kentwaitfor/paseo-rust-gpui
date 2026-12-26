@@ -29,6 +29,10 @@ html, body { position: static; width: auto; height: auto }</style>
 const SEES_LINK: &str = "(() => { const look = (at) => at.textContent.includes('example.invalid')
     || [...at.querySelectorAll('*')].some((one) => one.shadowRoot && look(one.shadowRoot)); return look(document.body) })()";
 
+/// Chromium learns only with the next picture whether a text has the focus.
+const SHOWN: &str = "new Promise((done) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(0), 50))))";
+
 const ONE: PageId = PageId(1);
 const GREEN: [u8; 3] = [0, 128, 0];
 const CONTROL: Held = Held {
@@ -89,14 +93,7 @@ fn a_menu_says_what_it_is_for() {
     assert!(image.starts_with("data:image/svg+xml,"), "{image}");
     assert_eq!(menu(&mut program, 350.), Menu::default());
 
-    program.of(
-        ONE,
-        PageAsk::Edit {
-            edit: Edit::SelectAll,
-        },
-    );
-    click(&mut program, Button::Left, 20., 20.);
-    press(&mut program, "a", None, CONTROL);
+    select_the_text(&mut program);
     let writing = menu(&mut program, 20.);
     assert!(writing.selected);
     assert_eq!(
@@ -106,6 +103,20 @@ fn a_menu_says_what_it_is_for() {
             can_copy: true
         })
     );
+}
+
+/// A click takes back what is selected, so it has to come first.
+fn select_the_text(program: &mut Program) {
+    click(program, Button::Left, 20., 20.);
+    let edit = Edit::SelectAll;
+    program.of(ONE, PageAsk::Edit { edit });
+}
+
+#[test]
+#[cfg_attr(target_os = "macos", ignore = "replaces what is on the clipboard")]
+fn a_text_can_be_cut_and_pasted() {
+    let mut program = start();
+    select_the_text(&mut program);
     program.of(ONE, PageAsk::Edit { edit: Edit::Cut });
     program.becomes(ONE, "document.querySelector('input').value", "");
     program.of(ONE, PageAsk::Edit { edit: Edit::Paste });
@@ -113,6 +124,7 @@ fn a_menu_says_what_it_is_for() {
 }
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "replaces what is on the clipboard")]
 fn a_picture_can_be_copied() {
     let mut program = start();
     let address = menu(&mut program, 120.).image.unwrap();
@@ -326,10 +338,14 @@ fn a_page_can_take_the_whole_screen_but_nothing_that_needs_a_yes() {
 fn keys_that_a_page_does_not_use_come_back() {
     let mut program = start();
     click(&mut program, Button::Left, 20., 20.);
-    // The page takes the first one, and the text the second.
+    program.becomes(ONE, "document.activeElement.tagName", "INPUT");
+    program.run(ONE, SHOWN).unwrap();
+    // The page takes the first one, and the text the second. On a Mac, that one goes to the start of the line.
     press(&mut program, "j", None, CONTROL);
     press(&mut program, "a", None, CONTROL);
-    press(&mut program, "k", None, CONTROL);
+    // On a Mac, a text would take Ctrl+K as well.
+    let other = if cfg!(target_os = "macos") { "m" } else { "k" };
+    press(&mut program, other, None, CONTROL);
     let unused = |tell: &PageTell| match tell {
         PageTell::KeyUnused {
             key, held, writes, ..
@@ -337,7 +353,15 @@ fn keys_that_a_page_does_not_use_come_back() {
         _ => None,
     };
     let key = program.wait_of(ONE, "an unused key", unused);
-    assert_eq!(key, ("k".into(), CONTROL, true));
+    assert_eq!(key, (other.into(), CONTROL, true));
+    // Outside of a text, nobody needs it.
+    program
+        .run(ONE, "document.activeElement.blur(); 0")
+        .unwrap();
+    program.run(ONE, SHOWN).unwrap();
+    press(&mut program, "a", None, CONTROL);
+    let key = program.wait_of(ONE, "a key outside of the text", unused);
+    assert_eq!(key, ("a".into(), CONTROL, false));
 }
 
 #[test]
@@ -388,6 +412,7 @@ const BUSY: &str = "<title>-</title><script>(async () => {
 })()</script>";
 
 #[test]
+#[cfg_attr(target_os = "macos", ignore = "replaces what is on the clipboard")]
 fn a_page_needs_a_press_for_the_clipboard_and_the_screen_but_not_for_windows() {
     let mut program = Program::start(&[]);
     let at = format!("http://127.0.0.1:{}/", serve(BUSY));

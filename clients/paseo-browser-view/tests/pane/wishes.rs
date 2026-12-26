@@ -1,9 +1,11 @@
 //! What a page asks of its window.
 
-use gpui::{AnyWindowHandle, ClipboardItem};
-use paseo_browser_link::{
-    Copied, Edit, FileWish, Held, Key, Menu, Message, Place, QuestionId, Writing,
-};
+use gpui::AnyWindowHandle;
+#[cfg(not(target_os = "macos"))]
+use gpui::ClipboardItem;
+#[cfg(not(target_os = "macos"))]
+use paseo_browser_link::{Copied, Edit};
+use paseo_browser_link::{FileWish, Held, Key, Menu, Message, Place, QuestionId, Writing};
 use paseo_ui::question::{NO, QUESTION, YES};
 
 use super::*;

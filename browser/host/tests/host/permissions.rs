@@ -147,10 +147,16 @@ fn nothing_else_is_allowed_after_a_press_either() {
 }
 
 #[test]
-fn a_press_lets_a_page_copy_and_take_the_whole_screen() {
+#[cfg_attr(target_os = "macos", ignore = "replaces what is on the clipboard")]
+fn a_press_lets_a_page_copy() {
     let mut program = start();
     program.press_for("navigator.clipboard.writeText('from the page')");
     assert_eq!(program.told(), "done");
+}
+
+#[test]
+fn a_press_lets_a_page_take_the_whole_screen() {
+    let mut program = start();
     program.press_for("document.body.requestFullscreen()");
     assert_eq!(program.told(), "done");
 }

@@ -19,6 +19,9 @@ const SEND: &str = "sendToInspectedPage";
 pub const SCRIPTS: c_int = 1 << 30;
 /// What [`prepare`] says has numbers below those.
 const PREPARING: c_int = 1 << 29;
+/// Keys that change a text have this number. Nobody waits for the answer.
+#[cfg(target_os = "macos")]
+pub const KEYS: c_int = PREPARING + (1 << 28);
 /// The page is ready for the tools when it has answered this.
 const LAST: c_int = 4;
 
@@ -77,7 +80,7 @@ pub fn to_page(event: &str, params: &[u8]) -> Option<String> {
 fn is_for_tools(message: &[u8]) -> bool {
     let id = |message: Value| message["id"].as_i64();
     serde_json::from_slice(message)
-        .is_ok_and(|message| id(message).is_none_or(|id| id < SCRIPTS.into()))
+        .is_ok_and(|message| id(message).is_none_or(|id| id < PREPARING.into()))
 }
 
 // Hears all that a page says, for its tools.
@@ -122,7 +125,9 @@ mod tests {
         assert!(is_for_tools(
             br#"{"method":"DOM.documentUpdated","params":{}}"#
         ));
+        // Of a script, and of a key.
         assert!(!is_for_tools(br#"{"id":1073741825,"result":{}}"#));
+        assert!(!is_for_tools(br#"{"id":805306368,"result":{}}"#));
         assert_eq!(
             script(r#"{"a":"b"}"#),
             r#"InspectorFrontendAPI.dispatchMessage("{\"a\":\"b\"}")"#

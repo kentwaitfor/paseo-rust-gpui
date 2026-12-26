@@ -147,6 +147,11 @@ wrap_render_handler! {
             1
         }
 
+        #[cfg(target_os = "macos")]
+        fn on_virtual_keyboard_requested(&self, _browser: Option<&mut Browser>, input_mode: TextInputMode) {
+            self.page.writes.set(input_mode != TextInputMode::NONE);
+        }
+
         fn on_popup_show(&self, browser: Option<&mut Browser>, show: c_int) {
             if show == 0 {
                 self.page.list.take();

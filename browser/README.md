@@ -15,6 +15,9 @@ node browser/build.mjs            # downloads CEF, which is Chromium as a librar
 node browser/build.mjs --test     # also runs the tests with the real Chromium
 ```
 
+On a Mac, Chromium uses the clipboard of the system. Tests that copy or paste would replace what you have copied, so there
+they only run with `--test --clipboard`.
+
 The program is then in `browser/target/paseo-browser-host`, with everything it needs beside it. The download is about
 260 MB on Linux and 106 MB on a Mac, and the script checks it against a known SHA-256. The tests load pages only from
 your own machine.

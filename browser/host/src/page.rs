@@ -58,6 +58,9 @@ pub struct Page {
     pub questions: Questions,
     /// Keys that went down and that Chromium may still give back.
     keys: RefCell<VecDeque<Pressed>>,
+    /// Whether what is typed goes into a text.
+    #[cfg(target_os = "macos")]
+    pub writes: Cell<bool>,
     pub kind: Kind,
     /// The page with the tools for this one.
     tools: RefCell<Option<(Rc<Page>, Option<Registration>)>>,
@@ -98,6 +101,8 @@ impl Page {
             list: RefCell::default(),
             questions: Questions::default(),
             keys: RefCell::default(),
+            #[cfg(target_os = "macos")]
+            writes: Cell::default(),
             kind,
             tools: RefCell::default(),
             #[cfg(target_os = "macos")]
@@ -304,6 +309,10 @@ impl Page {
                 repeated,
                 held,
             } => {
+                #[cfg(target_os = "macos")]
+                if self.writes.get() && input::edit(host, &key, repeated, held) {
+                    return;
+                }
                 {
                     let mut keys = self.keys.borrow_mut();
                     keys.push_back(Pressed {

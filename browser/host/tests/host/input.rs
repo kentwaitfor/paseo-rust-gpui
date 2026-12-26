@@ -175,3 +175,65 @@ fn a_page_goes_on_while_a_menu_or_files_are_chosen() {
     click(&mut program, Button::Left, 20., 20.);
     program.becomes(ONE, "clicks", 1);
 }
+
+/// In a window, macOS tells Chromium what these keys do. Off screen it does not.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_has_its_own_keys_for_a_text() {
+    let mut program = start();
+    click(&mut program, Button::Left, 20., 70.);
+    let none = Held::default();
+    let command = Held {
+        platform: true,
+        ..none
+    };
+    let control = Held {
+        control: true,
+        ..none
+    };
+    let option = Held { alt: true, ..none };
+    let selecting = Held {
+        shift: true,
+        ..command
+    };
+    // Each begins with the cursor before the "o" of "two".
+    let keys = [
+        ("left", command, "one two three|0-0"),
+        ("right", command, "one two three|13-13"),
+        ("left", selecting, "one two three|0-6"),
+        ("backspace", command, "o three|0-0"),
+        ("a", control, "one two three|0-0"),
+        ("e", control, "one two three|13-13"),
+        ("b", control, "one two three|5-5"),
+        ("f", control, "one two three|7-7"),
+        ("d", control, "one tw three|6-6"),
+        ("h", control, "one to three|5-5"),
+        ("k", control, "one tw|6-6"),
+        ("left", option, "one two three|4-4"),
+        ("backspace", option, "one o three|4-4"),
+    ];
+    let field = "document.querySelector('input')";
+    let now = format!(
+        "(({{ value, selectionStart, selectionEnd }}) => `${{value}}|${{selectionStart}}-${{selectionEnd}}`)({field})"
+    );
+    for (key, held, then) in keys {
+        let fill = format!(
+            "{field}.value = 'one two three'; {field}.setSelectionRange(6, 6); keys = []; 0"
+        );
+        program.run(ONE, &fill).unwrap();
+        press(&mut program, key, None, held);
+        program.becomes(ONE, &now, then);
+        // The page hears of it once.
+        program.becomes(ONE, "keys.length", 1);
+    }
+
+    program
+        .run(
+            ONE,
+            "addEventListener('keydown', (event) => event.preventDefault()); keys = []; 0",
+        )
+        .unwrap();
+    press(&mut program, "a", None, control);
+    program.becomes(ONE, "keys.join()", "a,KeyA,false");
+    program.becomes(ONE, &now, "one o three|4-4");
+}
