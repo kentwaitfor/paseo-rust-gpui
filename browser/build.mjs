@@ -126,7 +126,8 @@ const infoPlist = (name, identifier) => `<?xml version="1.0" encoding="UTF-8"?>
 `;
 
 /** Chromium starts a helper of its own for each kind of work, and finds it by its name. */
-const HELPERS = ["", " (Alerts)", " (GPU)", " (Plugin)", " (Renderer)"];
+// Chromium has one more, for notifications. It is not confined, and pages get no notifications.
+const HELPERS = ["", " (GPU)", " (Plugin)", " (Renderer)"];
 
 /** The same as `assemble` for a Mac, which finds libraries and helpers only in the folders of an app bundle. */
 async function bundle(cef, folder) {

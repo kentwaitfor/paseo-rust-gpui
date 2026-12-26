@@ -55,7 +55,8 @@ folder `browser` of the app's own data.
 ## What it holds to
 
 - **The sandbox is always on.** Nothing switches it off. Where the system does not allow one, the program says so to the app
-  and ends. It refuses Chromium's own switches.
+  and ends. It refuses Chromium's own switches. On Linux, Chromium itself gives its helper for the network none. No page
+  runs in that one, and a test sees to it that no other helper is without.
 - **It contacts nobody by itself.** `host/src/quiet.rs` switches off what Chromium asks Google for, and leads the rest to an
   address where nobody listens. So there is no warning about dangerous pages. A test reads Chromium's own log of what it
   asks for. That log also shows an address of Google's name server: Chromium asks the system for a way there, to see

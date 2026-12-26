@@ -1,9 +1,10 @@
 //! The sandbox, and that Chromium contacts nobody by itself.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::{Command, Stdio};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use paseo_browser_link::{Ask, PageId, Tell};
 use serde_json::Value;
@@ -64,6 +65,32 @@ fn the_programs_with_pages_are_confined() {
     assert!(with_pages > 0, "no program with a page was found");
 }
 
+/// Chromium's own list says that only the program for the network runs without a sandbox on Linux. No page runs in it.
+#[cfg(target_os = "linux")]
+#[test]
+fn no_other_helper_runs_without_a_sandbox() {
+    let mut program = Program::start(&[]);
+    program.open_fully(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
+    let mut open = BTreeSet::new();
+    // Some start only later.
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        for number in program.programs() {
+            // It may have ended by now.
+            let command = fs::read_to_string(format!("/proc/{number}/cmdline")).unwrap_or_default();
+            let value = |name: &str| {
+                let mut values = command.split('\0').filter_map(|one| one.strip_prefix(name));
+                values.next().map(str::to_owned)
+            };
+            if value("--service-sandbox-type=").as_deref() == Some("none") {
+                open.insert(value("--utility-sub-type=").unwrap_or_default());
+            }
+        }
+        sleep(Duration::from_millis(100));
+    }
+    assert_eq!(open, ["network.mojom.NetworkService".to_owned()].into());
+}
+
 /// Whether the system keeps this program from an action, such as reading any file.
 #[cfg(target_os = "macos")]
 fn is_kept_from(program: u32, action: &std::ffi::CStr) -> bool {
@@ -83,7 +110,19 @@ fn the_programs_of_chromium_are_confined() {
     let mut program = Program::start(&[]);
     program.open_fully(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
     let first = program.child.id();
-    let mut kinds = Vec::new();
+    let mut kinds = BTreeSet::new();
+    // Some start only later.
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        look_at_the_programs(&program, first, &mut kinds);
+        sleep(Duration::from_millis(100));
+    }
+    assert!(kinds.contains("renderer"), "{kinds:?}");
+    assert!(kinds.contains("gpu-process"), "{kinds:?}");
+}
+
+#[cfg(target_os = "macos")]
+fn look_at_the_programs(program: &Program, first: u32, kinds: &mut BTreeSet<String>) {
     for number in program.programs() {
         let listed = Command::new("ps")
             .args(["-o", "command=", "-p", &number.to_string()])
@@ -98,14 +137,12 @@ fn the_programs_of_chromium_are_confined() {
             assert_eq!(number, first, "of an unknown kind: {command:?}");
             continue;
         };
-        kinds.push(kind.split_whitespace().next().unwrap().to_owned());
+        kinds.insert(kind.split_whitespace().next().unwrap().to_owned());
         assert!(
             is_kept_from(number, c"file-write-data"),
             "it may write files: {command}"
         );
     }
-    assert!(kinds.iter().any(|kind| kind == "renderer"), "{kinds:?}");
-    assert!(kinds.iter().any(|kind| kind == "gpu-process"), "{kinds:?}");
 }
 
 /// A sandbox cannot be started inside of another one.
