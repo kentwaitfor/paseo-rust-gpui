@@ -192,6 +192,8 @@ impl Filling for AddRemoteSsh {
             .text_color(theme.colors.foreground_muted)
             .child("Connect to a Paseo daemon running on the remote host.");
         let drawn = || Drawn {
+            is_small: false,
+            is_wrong: false,
             sizing,
             is_disabled: self.is_connecting,
         };

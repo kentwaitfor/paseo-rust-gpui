@@ -11,6 +11,7 @@ mod javascript;
 mod offer;
 mod pairing;
 mod refusal;
+mod refusals;
 mod registry;
 mod relayed;
 mod route;
@@ -22,7 +23,8 @@ pub use appearance::{Appearance, Badge, Color, Look, Machine};
 pub use direct::{DirectConnection, DirectForm, DirectUri, Edit, Mode, Prompt, Target};
 pub use offer::{NotAnOffer, Offer, is_pairing_link};
 pub use pairing::{NoLink, Pairing};
-pub use refusal::{Refusal, best_reason, describe_failure};
+pub use refusal::{CANNOT_CONNECT, Refusal, best_reason, describe_failure};
+pub use refusals::Refusals;
 pub use registry::{
     Connection, Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, SocketPath,
     UNREADABLE_REGISTRY,

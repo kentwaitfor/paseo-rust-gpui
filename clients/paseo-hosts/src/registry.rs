@@ -20,7 +20,7 @@ pub const REGISTRY: &str = "@paseo:daemon-registry";
 pub const UNREADABLE_REGISTRY: &str = "@paseo:daemon-registry:unreadable";
 
 /// What a daemon calls itself. It stays the same at each of its addresses.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ServerId(String);
 
 impl ServerId {
@@ -384,6 +384,11 @@ impl Registry {
 
     pub fn change_look(&mut self, id: &ServerId, look: Look, now: &str) {
         self.change(id, now, |host| host.appearance.change(look));
+    }
+
+    /// Also if the daemon did not take it yet, as in Paseo.
+    pub fn set_password(&mut self, id: &ServerId, password: Password, now: &str) {
+        self.change(id, now, |host| host.password = Some(password));
     }
 
     fn change(&mut self, id: &ServerId, now: &str, apply: impl FnOnce(&mut Host)) {

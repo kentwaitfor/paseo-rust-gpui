@@ -92,6 +92,11 @@ impl DaemonPage {
         self.start_over(cx);
     }
 
+    /// The host that the page is about.
+    pub(crate) fn about(&self) -> Option<&paseo_hosts::ServerId> {
+        self.known.as_ref().map(|known| &known.id)
+    }
+
     pub(crate) fn set_host(
         &mut self,
         host: Option<Host>,
@@ -517,8 +522,7 @@ impl Render for DaemonPage {
         let problem = self
             .known
             .as_ref()
-            .and_then(|known| known.problem.as_ref())
-            .map(|problem| draw_problem(problem, window, theme));
+            .and_then(|known| draw_problem(known, &self.shell, window, cx));
         let is_local = self.local.read(cx).is_host(&host.id);
         let local = is_local.then(|| {
             self.local.update(cx, |local, _| local.fit(self.sizing));

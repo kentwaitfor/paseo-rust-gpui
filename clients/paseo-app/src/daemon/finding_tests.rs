@@ -12,33 +12,53 @@ use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::task::JoinSet;
-use tokio_tungstenite::accept_async;
+use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 
 use super::Daemons;
 
 /// One way to a daemon. It ends when this is dropped.
-struct Way {
-    port: u16,
+pub(super) struct Way {
+    pub(super) port: u16,
     _serves: JoinSet<()>,
 }
 
 fn way(network: &Runtime, id: &'static str) -> Way {
+    serve_at(network, id, None)
+}
+
+/// It takes only this password.
+pub(super) fn guarded_way(network: &Runtime, id: &'static str, password: &'static str) -> Way {
+    serve_at(network, id, Some(password))
+}
+
+fn serve_at(network: &Runtime, id: &'static str, password: Option<&'static str>) -> Way {
     let listener = network.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
     let port = listener.local_addr().unwrap().port();
     let mut serves = JoinSet::new();
-    serves.spawn_on(serve(listener, id), network.handle());
+    serves.spawn_on(serve(listener, id, password), network.handle());
     Way {
         port,
         _serves: serves,
     }
 }
 
-async fn serve(listener: TcpListener, id: &'static str) {
+/// A client with a password names a protocol, and wants to hear it again.
+#[expect(clippy::unnecessary_wraps, reason = "the library wants it so")]
+fn take_protocol(request: &Request, mut response: Response) -> Result<Response, ErrorResponse> {
+    const PROTOCOL: &str = "sec-websocket-protocol";
+    if let Some(wanted) = request.headers().get(PROTOCOL) {
+        response.headers_mut().insert(PROTOCOL, wanted.clone());
+    }
+    Ok(response)
+}
+
+async fn serve(listener: TcpListener, id: &'static str, password: Option<&'static str>) {
     let mut sockets = JoinSet::new();
     while let Ok((stream, _)) = listener.accept().await {
         sockets.spawn(async move {
-            let Ok(mut socket) = accept_async(stream).await else {
+            let Ok(mut socket) = accept_hdr_async(stream, take_protocol).await else {
                 return;
             };
             while let Some(Ok(message)) = socket.next().await {
@@ -46,7 +66,15 @@ async fn serve(listener: TcpListener, id: &'static str) {
                     continue;
                 };
                 let message: Value = serde_json::from_str(&text).unwrap();
+                let is_hello = message["type"] == "hello";
+                let is_wrong =
+                    is_hello && password.is_some_and(|own| message["auth"]["password"] != own);
                 let answer = match message["type"].as_str() {
+                    Some("hello") if is_wrong => json!({
+                        "type": "hello.rejected",
+                        "reason": "incorrect_password",
+                        "accepts": ["password"],
+                    }),
                     Some("hello") => json!({
                         "type": "session",
                         "message": {
@@ -62,11 +90,12 @@ async fn serve(listener: TcpListener, id: &'static str) {
                     Some("ping") => json!({ "type": "pong" }),
                     _ => continue,
                 };
-                if socket
-                    .send(Message::text(answer.to_string()))
-                    .await
-                    .is_err()
-                {
+                let sent = socket.send(Message::text(answer.to_string())).await;
+                if sent.is_err() {
+                    return;
+                }
+                if is_wrong {
+                    let _ = socket.close(None).await;
                     return;
                 }
             }
@@ -74,7 +103,7 @@ async fn serve(listener: TcpListener, id: &'static str) {
     }
 }
 
-fn at(port: u16) -> Connection {
+pub(super) fn at(port: u16) -> Connection {
     Connection::Tcp(Direct {
         endpoint: Endpoint::read(&format!("127.0.0.1:{port}")).unwrap(),
         use_tls: false,

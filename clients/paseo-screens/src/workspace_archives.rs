@@ -605,6 +605,7 @@ impl Screens {
             if is_archived && self.listed(&own.key).is_none() {
                 self.tabs.remove(&own.key);
                 self.lists.remove(&own.key);
+                self.was_told.remove(&own.key);
                 self.failed_setups.forget(&own.key);
             }
         }

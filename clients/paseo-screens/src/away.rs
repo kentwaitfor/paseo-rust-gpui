@@ -167,6 +167,8 @@ impl Screens {
 
     fn arrive(&mut self, cx: &mut Context<Self>) {
         self.away = None;
+        // Its daemon may be another one than when it was opened.
+        self.make_explorer(cx);
         self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
