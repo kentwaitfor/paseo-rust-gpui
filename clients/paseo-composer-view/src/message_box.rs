@@ -19,7 +19,7 @@ use gpui::{
     Entity, EventEmitter, FocusHandle, Focusable, Keystroke, Pixels, Rgba, SharedString,
     Subscription, Window, canvas, div, ease_in_out, point, px,
 };
-use paseo_attachments::{Basket, Item, Upload, picture_type};
+use paseo_attachments::{Basket, Body, Item, Part, Upload, picture_type};
 use paseo_attachments_view::{Album, Line, LineEvent, Room};
 use paseo_client::directory::Choice;
 use paseo_client::prompts::When;
@@ -105,6 +105,8 @@ pub struct Feed {
     pub sent: Rc<[String]>,
     /// The commands and files that it offers.
     pub offers: Offers,
+    /// What all chats of the workspace offer to send.
+    pub parts: Rc<[Part]>,
     /// Where its issues and pull requests come from.
     pub repository: Repository,
 }
@@ -121,6 +123,10 @@ impl Feed {
 pub enum BoxEvent {
     /// The text or what goes with it is another one.
     Changed,
+    /// The user does not want this part of the workspace any more, by its key.
+    Dropped(String),
+    /// The user wants to see the changes that comments are about.
+    OpenChanges,
     /// The user can write in it now.
     Focused,
     /// The user wants to choose something that goes with the message.
@@ -318,6 +324,7 @@ impl MessageBox {
         let offers = feed.offers.clone();
         self.completion.update(cx, |own, cx| own.offer(offers, cx));
         self.show_repository(&feed.repository, cx);
+        self.basket.show_parts(feed.parts.clone());
         self.field
             .update(cx, |field, cx| field.set_disabled(feed.is_locked, cx));
         self.feed = feed;
@@ -483,6 +490,7 @@ impl MessageBox {
         cx: &mut Context<Self>,
     ) {
         let sending = self.sending.take();
+        self.basket.arrived(result.is_ok());
         if let Err(why) = result {
             let is_gone = |own: &Sending| !own.is_shown && own.revision == self.revision;
             if let Some(sending) = sending.filter(is_gone) {
@@ -544,12 +552,25 @@ impl MessageBox {
     fn hear_line(&mut self, _: Entity<Line>, event: &LineEvent, cx: &mut Context<Self>) {
         match event {
             LineEvent::View(picture) => cx.emit(Enlarge(picture.clone())),
+            LineEvent::Remove(key) if self.basket.part(key).is_some() => {
+                let is_review = |part: &Part| matches!(part.body, Body::Review(..));
+                if self.basket.part(key).is_some_and(is_review) {
+                    self.basket.hide_part(key);
+                    self.changed(cx);
+                } else {
+                    cx.emit(BoxEvent::Dropped(key.clone()));
+                }
+            }
             LineEvent::Remove(key) => {
                 let gone = self.basket.remove(key);
                 if let Some(reference) = gone.as_ref().and_then(Item::reference) {
                     self.references.update(cx, |own, _| own.refuse(reference));
                 }
                 self.changed(cx);
+            }
+            // Only the comments on changes among them open.
+            LineEvent::Open(key) if self.basket.part(key).is_some() => {
+                cx.emit(BoxEvent::OpenChanges);
             }
             LineEvent::Open(key) => {
                 if let Some(address) = self.basket.address(key) {
@@ -632,11 +653,11 @@ impl MessageBox {
     /// False if there is no other choice.
     fn send(&mut self, when: When, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
-        if text.is_empty() && !self.basket.has_items() || self.is_blocked(cx) {
+        if text.is_empty() && !self.basket.has_any() || self.is_blocked(cx) {
             return;
         }
         self.set_large(false, cx);
-        let own = Own::sent(&text, self.basket.has_items());
+        let own = Own::sent(&text, self.basket.has_any());
         if let Some(own) = own.filter(|_| self.feed.offers.has_own) {
             self.run(own, window, cx);
             return;
@@ -650,6 +671,8 @@ impl MessageBox {
             revision: self.revision,
             is_shown: false,
         });
+        let mut items = items;
+        items.extend(self.basket.take_parts());
         cx.emit(BoxEvent::Send { text, items, when });
     }
 
@@ -657,7 +680,7 @@ impl MessageBox {
         if self.feed.purpose != Purpose::Send {
             return self.create_button(cx);
         }
-        let has_any = !self.text(cx).trim().is_empty() || self.basket.has_items();
+        let has_any = !self.text(cx).trim().is_empty() || self.basket.has_any();
         let situation = self.feed.situation;
         match situation.button(has_any, self.is_busy()) {
             // The large box is only there to write.
@@ -999,7 +1022,7 @@ impl MessageBox {
         let Some(typed) = self.typed(cx) else { return };
         let text = self.text(cx);
         let (text, caret) = match (pick, typed) {
-            (Pick::Own(own), Typed::Command(_)) if !self.basket.has_items() => {
+            (Pick::Own(own), Typed::Command(_)) if !self.basket.has_any() => {
                 self.run(*own, window, cx);
                 return;
             }

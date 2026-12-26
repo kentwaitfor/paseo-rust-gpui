@@ -267,6 +267,7 @@ impl Screens {
                 })
                 .detach();
             }
+            FromFile::Modified => self.show_soon(cx),
             FromFile::Enlarge(picture) => self.enlarge(picture.clone(), window, cx),
         }
     }

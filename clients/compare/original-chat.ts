@@ -14,6 +14,10 @@ const { chromium } = require("playwright");
 export interface Look {
   theme: string;
   size: { width: number; height: number };
+  /** Gets every request of the app, and can answer it in place of the daemon with the type and the payload. */
+  answer?: (request: any) => [type: string, payload: object] | undefined;
+  /** The settings of the app that are not as usual. */
+  settings?: Record<string, unknown>;
 }
 
 /** What a tool call read, wrote or changed, as Paseo tells its clients. */
@@ -111,9 +115,13 @@ export async function withChats(
       await context.addInitScript(prepare, { endpoint: `127.0.0.1:${world.daemon.port}`, theme, fonts: FONTS });
       return context;
     };
-    await use(async (name, { theme, size }) => {
+    await use(async (name, { theme, size, answer, settings = {} }) => {
       const context = await contextFor(theme);
       const page = await context.newPage();
+      await page.addInitScript((own: object) => {
+        const key = "@paseo:app-settings";
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), ...own }));
+      }, settings);
       const text = texts[name]!;
       if (typeof text !== "string" && text.type === "write") {
         await page.routeWebSocket(/./, (socket: any) => {
@@ -124,6 +132,7 @@ export async function withChats(
           );
         });
       }
+      if (answer) await page.routeWebSocket(/./, (socket: any) => answerSome(socket, answer));
       await resize(page, size);
       await page.goto(`http://127.0.0.1:${world.daemon.port}/h/srv_parity/agent/${agents.get(name)}`);
       const shown = typeof text === "string" ? "assistant-message" : "tool-call-badge";
@@ -137,6 +146,23 @@ export async function withChats(
     await browser.close();
     await world.dispose();
   }
+}
+
+function answerSome(socket: any, answer: NonNullable<Look["answer"]>) {
+  const server = socket.connectToServer();
+  server.onMessage((sent: any) => {
+    // The daemon tells of the pull request by itself too, and that would come in place of the answer.
+    const told = typeof sent === "string" && sent.includes('"prStatus"') ? JSON.parse(sent) : undefined;
+    if (told) delete told.message.payload.prStatus;
+    socket.send(told ? JSON.stringify(told) : sent);
+  });
+  socket.onMessage((sent: any) => {
+    const request = typeof sent === "string" ? JSON.parse(sent).message : undefined;
+    const answered = request && answer(request);
+    if (!answered) return server.send(sent);
+    const [type, payload] = answered;
+    socket.send(JSON.stringify({ type: "session", message: { type, payload: { requestId: request.requestId, ...payload } } }));
+  });
 }
 
 /** Fonts that every computer of this kind has. The examples of paseo-ui use the same. */

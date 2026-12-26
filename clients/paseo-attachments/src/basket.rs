@@ -1,9 +1,12 @@
 //! What goes with a message that is not sent yet.
 
+use std::rc::Rc;
+
 use paseo_client::chat::Picture;
 use paseo_client::references::{Found, Kind as Referred, Reference};
 use paseo_protocol::{
-    AgentAttachment, AgentAttachmentText, UploadedFileAttachment, UploadedFileAttachmentRole,
+    AgentAttachment, AgentAttachmentText, ReviewAttachment, UploadedFileAttachment,
+    UploadedFileAttachmentRole,
 };
 
 use crate::entry::{Entry, Glyph, Kind, Lead, Source, There};
@@ -22,6 +25,76 @@ pub enum Item {
     Reference(Found),
     /// What was said in the chat that this one forks.
     Chat(AgentAttachmentText),
+    /// It belongs to the whole workspace, so no message has it for itself before it is sent.
+    Part(Part),
+}
+
+/// Something from beside the chats, such as a comment on a pull request. All chats of the workspace
+/// offer it, until one of them sends it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Part {
+    /// The same part always has the same one.
+    pub key: String,
+    pub title: String,
+    /// What it is, such as "Comment".
+    pub label: String,
+    pub body: Body,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body {
+    Text(String),
+    /// The comments on changes, and the name under which they are kept.
+    Review(ReviewAttachment, String),
+}
+
+impl Part {
+    /// It is another part once a comment is another one.
+    pub fn review(kept_as: &str, review: ReviewAttachment) -> Self {
+        let comments = review.comments.iter().map(|comment| {
+            let (path, line) = (&comment.file_path, comment.line_number);
+            format!("{path:?} {:?} {line} {:?}", comment.side, comment.body)
+        });
+        let comments: Vec<_> = comments.collect();
+        let shown = other(&AgentAttachment::Review(Box::new(review.clone())), 0);
+        Self {
+            key: format!("review:{kept_as}:{}", comments.join(",")),
+            title: shown.title,
+            label: shown.label,
+            body: Body::Review(review, kept_as.into()),
+        }
+    }
+
+    fn attachment(self) -> AgentAttachment {
+        let text = match self.body {
+            Body::Text(text) => text,
+            Body::Review(review, _) => return AgentAttachment::Review(Box::new(review)),
+        };
+        AgentAttachment::Text(Box::new(AgentAttachmentText {
+            r#type: Default::default(),
+            mime_type: Default::default(),
+            context_kind: None,
+            title: Some(Some(self.title)),
+            text,
+            external_resource: None,
+        }))
+    }
+
+    fn entry(&self) -> Entry {
+        if let Body::Review(..) = self.body {
+            return Entry {
+                opens: true,
+                open_label: "Open review attachment".into(),
+                remove_label: Some("Remove review attachment".into()),
+                ..Entry::plain(self.key.clone(), Glyph::Review, &self.title, &self.label)
+            };
+        }
+        Entry {
+            open_label: "Open context attachment".into(),
+            remove_label: Some("Remove context attachment".into()),
+            ..Entry::plain(self.key.clone(), Glyph::File, &self.title, &self.label)
+        }
+    }
 }
 
 /// Such as "issue #7".
@@ -48,6 +121,12 @@ pub struct Basket {
     items: Vec<Item>,
     pending: Vec<Pending>,
     next: u64,
+    /// Those of the workspace.
+    parts: Rc<[Part]>,
+    /// The parts that go with the message that is on its way.
+    going: Vec<String>,
+    /// The parts that the user does not want to send from here, until something is sent.
+    hidden: Vec<String>,
 }
 
 impl Item {
@@ -72,6 +151,7 @@ impl Item {
                 Referred::ChangeRequest => format!("change_request:{}", found.number),
             },
             Self::Chat(_) => "chat_history".into(),
+            Self::Part(part) => part.key.clone(),
         }
     }
 
@@ -80,7 +160,7 @@ impl Item {
         match self {
             Self::Reference(found) => Some(found.reference()),
             Self::Returned(attachment) => Reference::of(attachment),
-            Self::Picture(_) | Self::File(_) | Self::Chat(_) => None,
+            Self::Picture(_) | Self::File(_) | Self::Chat(_) | Self::Part(_) => None,
         }
     }
 
@@ -103,6 +183,7 @@ impl Item {
                 let entry = other(&AgentAttachment::UploadedFile(Box::new(file.clone())), at);
                 (entry, "Remove file attachment")
             }
+            Self::Part(part) => return part.entry(),
             Self::Returned(attachment) => (other(attachment, at), "Remove attachment"),
             Self::Reference(found) => {
                 let name = call(found);
@@ -152,6 +233,52 @@ impl Basket {
 
     pub fn has_items(&self) -> bool {
         !self.items.is_empty()
+    }
+
+    /// Whether something goes with the message, whoever added it.
+    pub fn has_any(&self) -> bool {
+        self.has_items() || self.waiting_parts().next().is_some()
+    }
+
+    /// Takes over which parts the workspace has.
+    pub fn show_parts(&mut self, parts: Rc<[Part]>) {
+        self.parts = parts;
+        let parts = &self.parts;
+        self.hidden
+            .retain(|key| parts.iter().any(|part| part.key == *key));
+    }
+
+    /// The part of the workspace with this key.
+    pub fn part(&self, key: &str) -> Option<&Part> {
+        self.parts.iter().find(|part| part.key == key)
+    }
+
+    /// Other chats still offer it.
+    pub fn hide_part(&mut self, key: &str) {
+        self.hidden.push(key.into());
+    }
+
+    fn waiting_parts(&self) -> impl Iterator<Item = &Part> {
+        let waits =
+            |part: &&Part| !self.going.contains(&part.key) && !self.hidden.contains(&part.key);
+        self.parts.iter().filter(waits)
+    }
+
+    /// The parts that go with a message now. They are not offered until [`Basket::arrived`].
+    pub fn take_parts(&mut self) -> Vec<Item> {
+        let parts: Vec<_> = self.waiting_parts().cloned().collect();
+        self.going.extend(parts.iter().map(|part| part.key.clone()));
+        parts.into_iter().map(Item::Part).collect()
+    }
+
+    /// What came of the message. The parts of one that failed are offered again.
+    pub fn arrived(&mut self, is_sent: bool) {
+        self.hidden.clear();
+        let going = std::mem::take(&mut self.going);
+        if is_sent && !going.is_empty() {
+            let stays = |part: &&Part| !going.contains(&part.key);
+            self.parts = self.parts.iter().filter(stays).cloned().collect();
+        }
     }
 
     pub fn is_uploading(&self) -> bool {
@@ -218,6 +345,7 @@ impl Basket {
         let (mut all, others): (Vec<_>, Vec<_>) =
             entries.partition(|entry| entry.kind == Kind::Picture);
         all.extend(others);
+        all.extend(self.waiting_parts().map(Part::entry));
         all.extend(self.pending.iter().map(Pending::entry));
         all
     }
@@ -233,6 +361,7 @@ pub fn split(items: Vec<Item>) -> (Vec<Picture>, Vec<AgentAttachment>) {
             Item::Returned(attachment) => others.push(attachment),
             Item::Reference(found) => others.push(found.attachment()),
             Item::Chat(chat) => others.push(AgentAttachment::Text(Box::new(chat))),
+            Item::Part(part) => others.push(part.attachment()),
         }
     }
     (pictures, others)
@@ -315,6 +444,62 @@ mod tests {
         assert_eq!(label, Some("Remove chat history attachment"));
         basket.remove(&entry.key);
         assert_eq!(titles(&basket), ["a.csv"]);
+    }
+
+    #[test]
+    fn the_parts_of_a_workspace_go_with_one_message() {
+        let part = |key: &str| Part {
+            key: key.into(),
+            title: format!("From {key}"),
+            label: "Comment".into(),
+            body: Body::Text("Fix it".into()),
+        };
+        let mut basket = Basket::new(vec![file("a.csv")]);
+        basket.show_parts(Rc::from([part("one"), part("two")]));
+        assert_eq!(titles(&basket), ["a.csv", "From one", "From two"]);
+        assert_eq!(basket.items().len(), 1, "they are not kept with the text");
+
+        let (_, sent) = split(basket.take_parts());
+        assert_eq!(sent.len(), 2);
+        assert_eq!(titles(&basket), ["a.csv"], "they are on their way");
+        basket.arrived(false);
+        assert_eq!(titles(&basket).len(), 3, "they come back");
+
+        basket.take_parts();
+        basket.show_parts(Rc::from([part("one"), part("two"), part("three")]));
+        basket.arrived(true);
+        assert_eq!(titles(&basket), ["a.csv", "From three"]);
+    }
+
+    #[test]
+    fn comments_on_changes_can_stay_away_from_one_chat() {
+        let review = |text: &str| {
+            let line = json!({
+                "oldLineNumber": null, "newLineNumber": 2, "type": "add", "content": "a",
+            });
+            let comment = json!({
+                "filePath": "a.rs", "side": "new", "lineNumber": 2, "body": text,
+                "context": { "hunkHeader": "@@", "targetLine": line, "lines": [line] },
+            });
+            let review = json!({
+                "type": "review", "mimeType": "application/paseo-review", "cwd": "/repo",
+                "mode": "uncommitted", "comments": [comment],
+            });
+            Part::review("one", serde_json::from_value(review).unwrap())
+        };
+        let mut basket = Basket::default();
+        basket.show_parts(Rc::from([review("Why?")]));
+        let entry = basket.entries().remove(0);
+        assert_eq!((&*entry.title, &*entry.label), ("Review", "1 comment"));
+        basket.hide_part(&entry.key);
+        basket.show_parts(Rc::from([review("Why?")]));
+        assert!(!basket.has_any() && basket.take_parts().is_empty());
+        basket.show_parts(Rc::from([review("Why not?")]));
+        assert!(basket.has_any(), "it is another comment");
+        let (_, sent) = split(basket.take_parts());
+        assert!(matches!(&sent[..], [AgentAttachment::Review(_)]));
+        basket.arrived(true);
+        assert!(!basket.has_any());
     }
 
     #[test]

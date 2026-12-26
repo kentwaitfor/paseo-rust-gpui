@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use paseo_changes::File;
 use paseo_client::checkouts::branches::{self, BranchDetail, NotSwitched, Stash};
+use paseo_client::checkouts::checks::{self, About};
 use paseo_client::checkouts::commit_files;
 use paseo_client::checkouts::{
     self, Action, ActionKind, Activity, CheckoutStatus, Checkouts, Commits, Fetched, Part,
@@ -12,7 +13,7 @@ use paseo_client::checkouts::{
 };
 use paseo_client::time::Moment;
 use paseo_client::{Ask, Connection, Failure};
-use paseo_protocol::CheckoutWorktree;
+use paseo_protocol::{CheckoutCheckDetails, CheckoutWorktree};
 use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio::sync::{oneshot, watch};
 
@@ -127,6 +128,18 @@ impl Checkout {
         let question = commit_files::file(&self.folder, sha, path);
         let answer = self.ask(question).await?;
         Ok(commit_files::changed(&answer.payload)?.map(paseo_changes::file))
+    }
+
+    /// More about a check, or about a pipeline and its jobs. `None` if it is gone. Only for a
+    /// daemon that can tell it, see [`Telling`](checks::Telling).
+    pub async fn tell_check(&self, about: &About) -> Result<Option<CheckoutCheckDetails>, Failure> {
+        if about.asks_older {
+            let answer = self.ask(about.ask_older(&self.folder)).await?;
+            checks::told_by_older(answer.payload.clone())
+        } else {
+            let answer = self.ask(about.ask(&self.folder)).await?;
+            checks::told(answer.payload.clone())
+        }
     }
 
     /// Whole references that fit a text, and can be the base of its workspace. Only for a daemon

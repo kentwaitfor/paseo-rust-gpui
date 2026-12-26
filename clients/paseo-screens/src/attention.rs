@@ -7,6 +7,7 @@ use paseo_client::chats::Status;
 use paseo_client::questions::Failure;
 use paseo_protocol::AgentSnapshotPayloadAttentionReason as Reason;
 use paseo_ui::toast::{self, Toast};
+use paseo_workspaces::AgentKey;
 
 use crate::Screens;
 
@@ -15,11 +16,11 @@ use crate::Screens;
 #[derive(Debug, Default)]
 pub(crate) struct Attention {
     /// The agent whose chat is in front of the user.
-    seen: Option<String>,
+    seen: Option<AgentKey>,
     /// They came to it or did something there, and it was not looked at yet what that means.
     is_new: bool,
     /// The daemon is being told of these.
-    on_their_way: BTreeSet<String>,
+    on_their_way: BTreeSet<AgentKey>,
 }
 
 impl Attention {
@@ -30,9 +31,9 @@ impl Attention {
 
     /// Whether to tell the daemon now. Then [`Self::answered`] has to follow. `is_ready` once it
     /// and the client agree on what is in the chat.
-    fn follow(&mut self, seen: Option<&str>, is_ready: bool, is_wanted: bool) -> bool {
-        if self.seen.as_deref() != seen {
-            self.seen = seen.map(Into::into);
+    fn follow(&mut self, seen: Option<&AgentKey>, is_ready: bool, is_wanted: bool) -> bool {
+        if self.seen.as_ref() != seen {
+            self.seen = seen.cloned();
             self.is_new = seen.is_some();
         }
         let is_new = is_ready && std::mem::take(&mut self.is_new);
@@ -40,15 +41,15 @@ impl Attention {
         told.is_some_and(|agent| self.on_their_way.insert(agent))
     }
 
-    fn answered(&mut self, agent: &str) {
+    fn answered(&mut self, agent: &AgentKey) {
         self.on_their_way.remove(agent);
     }
 }
 
 impl Screens {
     /// The user did something in the chat of this agent.
-    pub(crate) fn focus_chat(&mut self, agent: &str, window: &Window, cx: &Context<Self>) {
-        if self.viewed.as_deref() == Some(agent) {
+    pub(crate) fn focus_chat(&mut self, agent: &AgentKey, window: &Window, cx: &Context<Self>) {
+        if self.viewed.as_ref() == Some(agent) {
             self.attention.focus();
             self.clear_attention(window, cx);
         }
@@ -56,7 +57,7 @@ impl Screens {
 
     /// For a press anywhere in the chat of this agent.
     pub(crate) fn hear_press(
-        agent: String,
+        agent: AgentKey,
         cx: &Context<Self>,
     ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |screens, event: &MouseDownEvent, window, cx| {
@@ -68,8 +69,8 @@ impl Screens {
 
     pub(crate) fn clear_attention(&mut self, window: &Window, cx: &Context<Self>) {
         let seen = self.viewed.clone().filter(|_| window.is_window_active());
-        let agent = seen.as_deref().and_then(|id| self.agent(id));
-        let chat = seen.as_deref().and_then(|id| self.loaded.get(id));
+        let agent = seen.as_ref().and_then(|key| self.agent(key));
+        let chat = seen.as_ref().and_then(|key| self.chat_of(key));
         let is_ready = agent.is_some()
             && self.told.is_connected
             && chat.is_some_and(|chat| chat.status == Status::Ready);
@@ -79,14 +80,14 @@ impl Screens {
             let is_question = reason.is_some_and(|reason| *reason == Reason::Permission);
             agent.said.requires_attention == Some(true) && !is_question
         });
-        let clears = self.attention.follow(seen.as_deref(), is_ready, is_wanted);
+        let clears = self.attention.follow(seen.as_ref(), is_ready, is_wanted);
         if let Some(agent) = seen.filter(|_| clears) {
             self.tell_seen(agent, window, cx);
         }
     }
 
-    fn tell_seen(&self, agent: String, window: &Window, cx: &Context<Self>) {
-        let answer = self.daemon.clear_attention(&agent);
+    fn tell_seen(&self, agent: AgentKey, window: &Window, cx: &Context<Self>) {
+        let answer = self.daemon.clear_attention(agent.id());
         cx.spawn_in(window, async move |screens, cx| {
             let result = answer.await;
             // The app may be closing.
@@ -110,54 +111,69 @@ fn complain(why: &Failure, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use paseo_workspaces::{AgentId, HostId};
+
     use super::*;
 
     const READY: bool = true;
     const DONE: bool = true;
 
+    fn agent(id: &str) -> AgentKey {
+        AgentKey::new(HostId("host".into()), AgentId::new(id))
+    }
+
     #[test]
     fn it_is_seen_once_when_the_user_comes() {
         let mut attention = Attention::default();
-        assert!(!attention.follow(Some("a"), false, DONE), "not ready");
-        assert!(attention.follow(Some("a"), READY, DONE));
-        attention.answered("a");
-        assert!(!attention.follow(Some("a"), READY, DONE), "said already");
+        assert!(
+            !attention.follow(Some(&agent("a")), false, DONE),
+            "not ready"
+        );
+        assert!(attention.follow(Some(&agent("a")), READY, DONE));
+        attention.answered(&agent("a"));
+        assert!(
+            !attention.follow(Some(&agent("a")), READY, DONE),
+            "said already"
+        );
         assert!(!attention.follow(None, READY, false));
-        assert!(attention.follow(Some("a"), READY, DONE), "came back");
+        assert!(
+            attention.follow(Some(&agent("a")), READY, DONE),
+            "came back"
+        );
     }
 
     #[test]
     fn what_ends_in_front_of_the_user_stays_until_they_do_something() {
         let mut attention = Attention::default();
-        assert!(!attention.follow(Some("a"), READY, false));
-        assert!(!attention.follow(Some("a"), READY, DONE));
+        assert!(!attention.follow(Some(&agent("a")), READY, false));
+        assert!(!attention.follow(Some(&agent("a")), READY, DONE));
         attention.focus();
-        assert!(attention.follow(Some("a"), READY, DONE));
-        assert!(attention.follow(Some("b"), READY, DONE));
+        assert!(attention.follow(Some(&agent("a")), READY, DONE));
+        assert!(attention.follow(Some(&agent("b")), READY, DONE));
     }
 
     #[test]
     fn a_new_connection_is_nothing_that_the_user_did() {
         let mut attention = Attention::default();
-        assert!(!attention.follow(Some("a"), READY, false));
-        assert!(!attention.follow(Some("a"), READY, DONE));
-        assert!(!attention.follow(Some("a"), false, DONE));
-        assert!(!attention.follow(Some("a"), READY, DONE));
+        assert!(!attention.follow(Some(&agent("a")), READY, false));
+        assert!(!attention.follow(Some(&agent("a")), READY, DONE));
+        assert!(!attention.follow(Some(&agent("a")), false, DONE));
+        assert!(!attention.follow(Some(&agent("a")), READY, DONE));
     }
 
     #[test]
     fn it_waits_until_the_chat_is_up_to_date() {
         let mut attention = Attention::default();
-        assert!(!attention.follow(Some("a"), READY, false));
+        assert!(!attention.follow(Some(&agent("a")), READY, false));
         attention.focus();
-        assert!(!attention.follow(Some("a"), false, DONE));
-        assert!(attention.follow(Some("a"), READY, DONE));
+        assert!(!attention.follow(Some(&agent("a")), false, DONE));
+        assert!(attention.follow(Some(&agent("a")), READY, DONE));
     }
 
     #[test]
     fn who_left_before_that_has_not_seen_it() {
         let mut attention = Attention::default();
-        assert!(!attention.follow(Some("a"), false, false));
+        assert!(!attention.follow(Some(&agent("a")), false, false));
         assert!(!attention.follow(None, READY, DONE));
         attention.focus();
         assert!(!attention.follow(None, READY, DONE));
@@ -166,12 +182,15 @@ mod tests {
     #[test]
     fn the_daemon_is_told_once_at_a_time() {
         let mut attention = Attention::default();
-        assert!(attention.follow(Some("a"), READY, DONE));
+        assert!(attention.follow(Some(&agent("a")), READY, DONE));
         attention.focus();
-        assert!(!attention.follow(Some("a"), READY, DONE));
-        attention.answered("a");
-        assert!(!attention.follow(Some("a"), READY, DONE));
+        assert!(!attention.follow(Some(&agent("a")), READY, DONE));
+        attention.answered(&agent("a"));
+        assert!(!attention.follow(Some(&agent("a")), READY, DONE));
         attention.focus();
-        assert!(attention.follow(Some("a"), READY, DONE), "tried again");
+        assert!(
+            attention.follow(Some(&agent("a")), READY, DONE),
+            "tried again"
+        );
     }
 }

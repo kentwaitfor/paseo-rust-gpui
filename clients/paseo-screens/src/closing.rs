@@ -1,11 +1,14 @@
 //! Closing the tabs of a workspace, whatever they are about.
 
-use gpui::{Context, Window};
+use gpui::{Context, Entity, Window};
 use paseo_client::terminals::{List, Terminal};
 use paseo_protocol::AgentStatus;
 use paseo_ui::question::{self, Question};
-use paseo_workspaces::{Closing, Loss, Subject, WorkspaceKey, archives_with_tab};
+use paseo_workspaces::{
+    Closing, Loss, Subject, TabKey, TerminalId, WorkspaceKey, archives_with_tab,
+};
 
+use crate::file::FilePane;
 use crate::screens::Screens;
 
 impl Screens {
@@ -31,7 +34,7 @@ impl Screens {
         if tabs.is_empty() {
             return;
         }
-        let losses: Vec<_> = tabs.iter().map(|tab| self.loss(tab, cx)).collect();
+        let losses: Vec<_> = tabs.iter().map(|tab| self.loss(&key, tab, cx)).collect();
         let tabs: Vec<_> = tabs.into_iter().cloned().zip(losses.clone()).collect();
         let is_one = closing == Closing::Itself;
         let Some(asked) = closing.question(&losses) else {
@@ -39,20 +42,31 @@ impl Screens {
             self.show(window, cx);
             return;
         };
+        let own = TabKey {
+            workspace: key.clone(),
+            subject: subject.clone(),
+        };
         // One question at a time for each of them.
-        if is_one && !self.closing.insert(subject.clone()) {
+        if is_one && !self.closing.insert(own.clone()) {
             return;
         }
         self.show_closing(cx);
+        // Nothing is saved while the user thinks about giving it up.
+        let held = self.hold_files(&key, &tabs, cx);
         let asked = Question::new(asked.title, asked.text, asked.yes);
         let answer = question::ask(asked, window, cx);
-        let subject = subject.clone();
         cx.spawn_in(window, async move |screens, cx| {
             let is_yes = answer.await;
             let _ = screens.update_in(cx, |screens, window, cx| {
                 if is_one {
-                    screens.closing.remove(&subject);
+                    screens.closing.remove(&own);
                     screens.show_closing(cx);
+                }
+                for file in &held {
+                    file.update(cx, |file, cx| match is_yes {
+                        true => file.discard(cx),
+                        false => file.let_go(cx),
+                    });
                 }
                 if is_yes {
                     screens.close_now(&key, &tabs, is_one, window, cx);
@@ -63,16 +77,17 @@ impl Screens {
         .detach();
     }
 
-    fn loss(&self, subject: &Subject, cx: &Context<Self>) -> Loss {
+    fn loss(&self, key: &WorkspaceKey, subject: &Subject, cx: &Context<Self>) -> Loss {
         match subject {
             Subject::Draft(id) if self.has_written(id, cx) => Loss::Changes,
+            Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
             Subject::Draft(_) | Subject::Subagent(_) => Loss::Nothing,
             Subject::Terminal(_) => Loss::Terminal,
             Subject::File(_) | Subject::Changes | Subject::Commit(_) => Loss::Nothing,
             Subject::Agent(id) => {
-                let (agent, host) = (self.agent(id), self.selected.as_ref().map(|key| &key.host));
-                let goes = |(agent, host)| archives_with_tab(agent, host, |id| self.agent(id));
-                if !agent.zip(host).is_none_or(goes) {
+                let agent = self.agent(&key.agent(&**id));
+                let of = |id: &str| self.agent(&key.agent(id));
+                if !agent.is_none_or(|agent| archives_with_tab(agent, &key.host, of)) {
                     return Loss::Nothing;
                 }
                 Loss::Agent {
@@ -83,8 +98,29 @@ impl Screens {
         }
     }
 
+    fn hold_files(
+        &self,
+        key: &WorkspaceKey,
+        tabs: &[(Subject, Loss)],
+        cx: &mut Context<Self>,
+    ) -> Vec<Entity<FilePane>> {
+        let changed = tabs.iter().filter_map(|(tab, loss)| match (tab, loss) {
+            (Subject::File(path), Loss::Changes) => {
+                self.files.get(&(key.clone(), path.clone())).cloned()
+            }
+            _ => None,
+        });
+        let held: Vec<_> = changed.collect();
+        for file in &held {
+            file.update(cx, |file, cx| file.hold(cx));
+        }
+        held
+    }
+
     fn show_closing(&self, cx: &mut Context<Self>) {
-        let closing = self.closing.clone();
+        let own = |tab: &&TabKey| self.selected.as_ref() == Some(&tab.workspace);
+        let closing = self.closing.iter().filter(own);
+        let closing = closing.map(|tab| tab.subject.clone()).collect();
         self.row.update(cx, |row, cx| row.close_soon(closing, cx));
     }
 
@@ -123,8 +159,11 @@ impl Screens {
         }
         match &*terminals {
             [] => {}
-            [terminal] if is_one => self.daemon.close_terminal(terminal),
-            _ => self.daemon.close_terminals(terminals),
+            [terminal] if is_one => self.daemon.close_terminal(&TerminalId::new(&**terminal)),
+            _ => {
+                let all = terminals.into_iter().map(TerminalId::new);
+                self.daemon.close_terminals(all.collect());
+            }
         }
     }
 }

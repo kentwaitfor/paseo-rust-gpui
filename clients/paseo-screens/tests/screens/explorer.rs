@@ -2,12 +2,16 @@
 
 use paseo_changes::Diff;
 use paseo_changes_view::names as changes;
+use paseo_client::Failure;
+use paseo_client::checkouts::branches::{self, NotSwitched, Stash};
+use paseo_client::checkouts::checks::About;
 use paseo_client::checkouts::{Action, CheckoutStatus, Fetched};
 use paseo_client::files::Folder;
 use paseo_client::files::folders::{self, Listed, NotChanged};
 use paseo_files_view::names as file;
-use paseo_protocol::CheckoutStatusResponsePayload;
+use paseo_protocol::{CheckoutCheckDetails, CheckoutStatusResponsePayload};
 use paseo_screens::{Checkout, FromCheckout, Look, Tree};
+use paseo_ui::question;
 use paseo_ui::tree::pressed;
 use paseo_workspaces::ExplorerView;
 
@@ -46,6 +50,8 @@ impl Folders {
             refuses,
             looks: Cell::default(),
             lists: Cell::default(),
+            reads: Cell::default(),
+            is_aside: Cell::default(),
             _listening: listen(&self.0, folder.to_owned(), hear, cx),
         })
     }
@@ -106,6 +112,8 @@ struct Followed {
     refuses: Option<String>,
     looks: Cell<Option<Look>>,
     lists: Cell<bool>,
+    reads: Cell<bool>,
+    is_aside: Cell<bool>,
     _listening: Task<()>,
 }
 
@@ -124,6 +132,28 @@ impl Checkout for Followed {
             let what = if wants { "commits" } else { "no commits" };
             self.notes.borrow_mut().push(what.into());
         }
+    }
+
+    fn follow_activity(&self, wants: bool, _: &mut gpui::App) {
+        if self.reads.replace(wants) != wants {
+            let what = if wants { "activity" } else { "no activity" };
+            self.notes.borrow_mut().push(what.into());
+        }
+    }
+
+    fn tell_check(
+        &self,
+        about: About,
+        _: &mut gpui::App,
+    ) -> Task<Result<Option<CheckoutCheckDetails>, String>> {
+        let check = about.check.unwrap_or_default();
+        let told = format!("more about {check} in {}", about.request);
+        self.notes.borrow_mut().push(told);
+        let details = from(json!({
+            "checkRunId": check, "name": "test", "annotations": [], "truncated": false,
+            "pipeline": { "id": check, "status": "success", "stages": [] },
+        }));
+        Task::ready(self.refuses.clone().map_or(Ok(Some(details)), Err))
     }
 
     fn file_in_commit(
@@ -146,8 +176,34 @@ impl Checkout for Followed {
         Task::ready(Ok(vec!["main".into(), "other".into()]))
     }
 
-    fn switch(&self, branch: &str, _: &mut gpui::App) -> Task<Result<(), String>> {
+    /// Changes are in the way of "other" until they are put aside.
+    fn switch(&self, branch: &str, _: &mut gpui::App) -> Task<Result<(), NotSwitched>> {
         self.notes.borrow_mut().push(format!("switch {branch}"));
+        let is_free = branch != "other" || self.is_aside.get();
+        Task::ready(if is_free {
+            Ok(())
+        } else {
+            let why = Failure::NotAsked("Uncommitted changes".into());
+            Err(NotSwitched::Uncommitted(why))
+        })
+    }
+
+    fn put_aside(&self, branch: Option<&str>, _: &mut gpui::App) -> Task<Result<(), String>> {
+        let branch = branch.unwrap_or("nothing");
+        self.notes.borrow_mut().push(format!("aside of {branch}"));
+        self.is_aside.set(true);
+        Task::ready(Ok(()))
+    }
+
+    fn stash_of(&self, branch: &str, _: &mut gpui::App) -> Task<Result<Option<Stash>, String>> {
+        self.notes.borrow_mut().push(format!("aside on {branch}"));
+        let entry = json!({ "index": 0, "message": "", "branch": branch, "isPaseo": true });
+        let all = json!({ "cwd": "/repo", "entries": [entry], "error": null, "requestId": "" });
+        Task::ready(Ok(branches::stash_of(&from(all), branch)))
+    }
+
+    fn bring_back(&self, _: Stash, _: &mut gpui::App) -> Task<Result<(), String>> {
+        self.notes.borrow_mut().push("bring back".into());
         Task::ready(Ok(()))
     }
 
@@ -169,7 +225,7 @@ impl Checkout for Followed {
 
 impl App {
     /// The folder of the workspaces is a repository.
-    fn show_checkout(&mut self, news: FromCheckout) {
+    pub fn show_checkout(&mut self, news: FromCheckout) {
         self.show_checkout_in("/repo", news);
     }
 
@@ -180,7 +236,7 @@ impl App {
     }
 
     /// What was asked about files, changes and Git.
-    fn of_explorer(&self) -> Vec<String> {
+    pub fn of_explorer(&self) -> Vec<String> {
         let mut told = self.asked.take();
         let others = ["view", "keep", "open", "look", "leave", "read"];
         told.retain(|told| !others.iter().any(|other| told.starts_with(other)));
@@ -188,7 +244,7 @@ impl App {
     }
 }
 
-fn in_git() -> FromCheckout {
+pub fn in_git() -> FromCheckout {
     let said: CheckoutStatusResponsePayload = from(json!({
         "cwd": "/repo", "requestId": "r", "error": null, "isGit": true, "hasRemote": false,
         "isPaseoOwnedWorktree": false, "repoRoot": "/repo", "currentBranch": "feature",
@@ -208,7 +264,7 @@ fn changed_files() -> FromCheckout {
     })
 }
 
-fn changed(path: &str) -> paseo_changes::File {
+pub fn changed(path: &str) -> paseo_changes::File {
     paseo_changes::File {
         path: path.into(),
         old_path: None,
@@ -239,7 +295,7 @@ fn commits() -> FromCheckout {
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// Workspace "one" with its explorer.
-fn beside(size: Size<Pixels>) -> App {
+pub fn beside(size: Size<Pixels>) -> App {
     let mut app = App::open(size);
     app.tell_files(agents(), true);
     if size == PHONE {
@@ -252,11 +308,11 @@ fn beside(size: Size<Pixels>) -> App {
 }
 
 /// The button tells what a press on it would do.
-fn is_beside(app: &mut App) -> bool {
+pub fn is_beside(app: &mut App) -> bool {
     app.label(&shell::EXPLORER_TOGGLE).as_deref() == Some("Close Explorer sidebar")
 }
 
-fn explorer_tab(view: ExplorerView) -> Name {
+pub fn explorer_tab(view: ExplorerView) -> Name {
     list::explorer_tab(view)
 }
 
@@ -430,7 +486,7 @@ fn the_menu_of_git_archives_the_workspace() {
 }
 
 /// The changes of "one", in the explorer.
-fn sees_changes(kept: &Rc<Memory>) -> App {
+pub fn sees_changes(kept: &Rc<Memory>) -> App {
     let mut app = App::open_again(WIDE, kept);
     app.tell_files(agents(), true);
     app.driver.click(&row("one"));
@@ -475,7 +531,7 @@ fn a_commit_shows_its_files_in_a_tab() {
     app.driver.click(&changes::commit("0123456"));
     let tab = list::tab(&Subject::Commit(SHA.into()));
     assert!(app.is_there(&tab));
-    assert!(app.is_there(&changes::COMMIT_TOOLBAR));
+    assert!(app.is_there(&changes::COMMIT_BAR));
     let asked = app.of_explorer();
     let files = [format!("a.rs in {SHA}"), format!("b.png in {SHA}")];
     assert_eq!(asked, files, "each once");
@@ -492,4 +548,39 @@ fn a_commit_shows_its_files_in_a_tab() {
     app.driver.wait(Duration::from_secs(1));
     assert!(app.is_there(&list::tab(&Subject::Changes)));
     assert!(!app.is_there(&tab));
+}
+
+#[test]
+fn changes_can_be_put_aside_to_switch_the_branch() {
+    let mut app = beside(WIDE);
+    app.show_checkout(in_git());
+    app.driver.click(&shell::EXPLORER_TOGGLE);
+    app.driver.click(&explorer_tab(ExplorerView::Changes));
+    app.of_explorer();
+    let branch = |at: usize| Name::of(changes::BRANCHES.as_str(), format!("option-{at}"));
+    let switch = |app: &mut App, at: usize| {
+        app.driver.click(&changes::BRANCH);
+        app.driver.click(&branch(at));
+    };
+    switch(&mut app, 1);
+    let asked = app.label(&question::QUESTION).unwrap();
+    assert!(asked.contains("Uncommitted changes"), "{asked}");
+    app.driver.click(&YES);
+    assert_eq!(
+        app.of_explorer(),
+        ["switch other", "aside of feature", "switch other"]
+    );
+
+    switch(&mut app, 0);
+    let asked = app.label(&question::QUESTION).unwrap();
+    assert!(asked.contains("Restore stashed changes?"), "{asked}");
+    app.driver.click(&YES);
+    assert_eq!(
+        app.of_explorer(),
+        ["switch main", "aside on main", "bring back"]
+    );
+    assert_eq!(
+        app.label(&TOAST).as_deref(),
+        Some("Stashed changes restored")
+    );
 }

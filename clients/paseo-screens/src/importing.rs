@@ -1,7 +1,7 @@
 //! Importing a session: the sheet for it, and what it needs of a daemon.
 
 use gpui::prelude::*;
-use gpui::{AnyView, App, Context, Div, Entity, WeakEntity, Window, div};
+use gpui::{AnyView, App, Context, Div, Entity, MouseButton, WeakEntity, Window, div};
 use paseo_client::providers::Catalog;
 use paseo_ui::control::Control;
 use paseo_ui::icon::Icon;
@@ -47,7 +47,16 @@ struct ImportButton(WeakEntity<Screens>);
 
 impl Render for ImportButton {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        button(self.0.clone(), Look::Bare, Sizing::Touch, window, cx)
+        // A press on it does not move the window.
+        div()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(button(
+                self.0.clone(),
+                Look::Bare,
+                Sizing::Touch,
+                window,
+                cx,
+            ))
     }
 }
 

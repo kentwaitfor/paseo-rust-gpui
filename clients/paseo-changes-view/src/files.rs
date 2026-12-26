@@ -46,10 +46,6 @@ pub struct Files {
 impl EventEmitter<FilesEvent> for Files {}
 
 impl Files {
-    pub fn set_offers(&mut self, offers: Offers) {
-        self.offers = offers;
-    }
-
     pub fn new(offers: Offers, cx: &mut Context<Self>) -> Self {
         let menu = cx.new(|cx| file_menu(names::TREE, cx));
         Self {
@@ -71,6 +67,10 @@ impl Files {
             self.files = files;
             self.arrange(cx);
         }
+    }
+
+    pub fn set_offers(&mut self, offers: Offers) {
+        self.offers = offers;
     }
 
     pub fn set_closed(&mut self, closed: HashSet<String>, cx: &mut Context<Self>) {

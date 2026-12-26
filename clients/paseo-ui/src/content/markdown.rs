@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Modifiers, MouseButton,
+    AnyElement, App, Bounds, ClipboardItem, Context, Entity, EventEmitter, Modifiers, MouseButton,
     MouseUpEvent, Pixels, Point, Subscription, Task, Window, div, point, px,
 };
 use paseo_content::diagrams::Request;
@@ -25,6 +25,7 @@ use super::page::{Page, PlacedDiagram};
 use super::picture::{self, Bitmap, Picture};
 use super::selection::{Place, Seen, Selection};
 use super::sheet::Sheet;
+use super::stops::Focused;
 use super::style::{CODE_RADIUS, Choices, Density, GLYPH_INSET, Style};
 use crate::button::{self, icon_button};
 use crate::control::{Control, Stage, Tooltip, faded, tooltip};
@@ -75,7 +76,7 @@ pub enum Press {
     Menu(Point<Pixels>),
 }
 
-/// A link that the mouse is over now. Its tooltip comes soon.
+/// A link that the mouse is over now, or that the keyboard reached. Its tooltip comes soon.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hovered(pub Followed);
 
@@ -87,8 +88,13 @@ pub struct Enlarged(pub Arc<Bitmap>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reshaped;
 
+/// The keyboard went to something in a text, which is here in the window. A list of GPUI scrolls there by itself, and
+/// whoever shows the text in another way has to do it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reached(pub Bounds<Pixels>);
+
 /// What can be pressed in a text, by its number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Pressable {
     Link(usize),
     Picture(usize),
@@ -131,6 +137,7 @@ pub struct Markdown {
     known: Option<KnownPlace>,
     hover: Hover,
     pressed: Option<(Pressable, MouseButton)>,
+    pub(crate) focused: Focused,
     tooltips: BTreeMap<usize, Entity<Stage>>,
     scrolls: Vec<f32>,
     /// The buttons that have just copied something.
@@ -146,6 +153,7 @@ impl EventEmitter<(Followed, Press)> for Markdown {}
 impl EventEmitter<Enlarged> for Markdown {}
 impl EventEmitter<Hovered> for Markdown {}
 impl EventEmitter<Reshaped> for Markdown {}
+impl EventEmitter<Reached> for Markdown {}
 
 impl Markdown {
     pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
@@ -159,6 +167,7 @@ impl Markdown {
             known: None,
             hover: Hover::default(),
             pressed: None,
+            focused: Focused::default(),
             tooltips: BTreeMap::new(),
             scrolls: Vec::new(),
             copied: BTreeMap::new(),
@@ -363,6 +372,12 @@ impl Markdown {
         self.scrolls.clone()
     }
 
+    pub(crate) fn scroll_to(&mut self, table: usize, to: f32) {
+        if let Some(scroll) = self.scrolls.get_mut(table) {
+            *scroll = to;
+        }
+    }
+
     pub(crate) fn scroll(&mut self, table: usize, by: f32, cx: &mut Context<Self>) {
         if let Some(scroll) = self.scrolls.get_mut(table) {
             // Drawing keeps it within its limits.
@@ -405,26 +420,41 @@ impl Markdown {
             let last = std::mem::replace(&mut markdown.hover, hover);
             let link = markdown.hover.link;
             if last.link != link {
-                if let Some(tooltip) = last.link.and_then(|link| markdown.tooltips.get(&link)) {
-                    tooltip.update(cx, Stage::leave);
+                // The keyboard may still be there.
+                let left = last
+                    .link
+                    .filter(|link| !markdown.has_ring(Pressable::Link(*link)));
+                if let Some(link) = left {
+                    markdown.hide_tooltip(link, cx);
                 }
                 if let Some(link) = link.filter(|_| !Pointer::of(cx).is_finger()) {
-                    markdown
-                        .tooltips
-                        .retain(|_, stage| stage.read(cx).shown().is_some());
-                    let tooltip = markdown.tooltips.entry(link).or_insert_with(|| {
-                        let stage = cx.new(|_| Stage::Hidden);
-                        cx.observe(&stage, |_, _, cx| cx.notify()).detach();
-                        stage
-                    });
-                    tooltip.update(cx, |stage, cx| stage.enter(LINK_DELAY, cx));
-                    if let Some(followed) = markdown.followed(link) {
-                        cx.emit(Hovered(followed));
-                    }
+                    markdown.show_tooltip(link, LINK_DELAY, cx);
                 }
             }
             cx.notify();
         });
+    }
+
+    pub(crate) fn show_tooltip(&mut self, link: usize, delay: Duration, cx: &mut Context<Self>) {
+        self.tooltips
+            .retain(|_, stage| stage.read(cx).shown().is_some());
+        let tooltip = self.tooltips.entry(link).or_insert_with(|| {
+            let stage = cx.new(|_| Stage::Hidden);
+            cx.observe(&stage, |_, _, cx| cx.notify()).detach();
+            stage
+        });
+        if tooltip.read(cx).shown() != Some(false) {
+            tooltip.update(cx, |stage, cx| stage.enter(delay, cx));
+        }
+        if let Some(followed) = self.followed(link) {
+            cx.emit(Hovered(followed));
+        }
+    }
+
+    pub(crate) fn hide_tooltip(&self, link: usize, cx: &mut Context<Self>) {
+        if let Some(tooltip) = self.tooltips.get(&link) {
+            tooltip.update(cx, Stage::leave);
+        }
     }
 
     fn followed(&self, link: usize) -> Option<Followed> {
@@ -461,9 +491,7 @@ impl Markdown {
             Some(Pressable::Picture(figure)) => return self.enlarge(figure, cx),
             None => return,
         };
-        if let Some(tooltip) = self.tooltips.get(&link) {
-            tooltip.update(cx, Stage::leave);
-        }
+        self.hide_tooltip(link, cx);
         if let Some((selection, _)) = &self.selection {
             selection.update(cx, Selection::clear);
         }
@@ -474,7 +502,7 @@ impl Markdown {
         self.follow(link, press, cx);
     }
 
-    fn enlarge(&self, figure: usize, cx: &mut Context<Self>) {
+    pub(crate) fn enlarge(&self, figure: usize, cx: &mut Context<Self>) {
         if let Some(bitmap) = self.document.borrow().bitmap(figure) {
             cx.emit(Enlarged(bitmap.clone()));
         }
@@ -660,7 +688,7 @@ impl Markdown {
         Some((view.into_any_element(), true))
     }
 
-    fn name(&self, kind: &str, number: usize) -> Name {
+    pub(crate) fn name(&self, kind: &str, number: usize) -> Name {
         let Place { message, part } = self.place;
         Name::of(kind, format_args!("{message}-{part}-{number}"))
     }

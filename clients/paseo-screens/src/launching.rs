@@ -16,9 +16,11 @@ use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::new_workspace::Target;
-use paseo_workspaces::{HostId, Subject, WorkspaceKey};
+use paseo_workspaces::{HostId, WorkspaceKey};
+
 use paseo_workspaces_view::new_workspace::{Launches, Program};
 
+use crate::boxes::Writes;
 use crate::new_workspace::Page;
 use crate::screens::Screens;
 use crate::terminal::default_colors;
@@ -130,15 +132,15 @@ impl Screens {
             }
         });
         let Some(page) = &mut self.page else { return };
-        let tab = Subject::Draft(draft);
+        let writes = Writes::First(draft);
         if page.launcher.shown != target {
             page.launcher.shown = target;
             // The caret goes to where people write next.
-            self.greet_again(&tab);
+            self.greet_again(&writes);
         }
         if let (Some(own), Some(page)) = (own, &mut self.page) {
             page.launcher.own = Some(own.clone());
-            self.greet(tab, &own, window, cx);
+            self.greet(writes, &own, window, cx);
         }
     }
 

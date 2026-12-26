@@ -6,7 +6,7 @@ use paseo_shortcuts::{Action, Digit, Modifier, Press, shown_key};
 use paseo_ui::shortcuts::{Answers, Numbers, Own, ShortcutStore, find_own, holds, platform};
 use paseo_ui::storage::{Storage, storage};
 use paseo_workspaces::switcher::{Direction, can_switch_to, candidates};
-use paseo_workspaces::{RECENT, Recent, Subject, Tabs, WorkspaceKey};
+use paseo_workspaces::{ExplorerView, RECENT, Recent, Subject, Tabs, WorkspaceKey};
 use paseo_workspaces_view::{Held, RecentEvent, RecentView};
 
 use crate::screens::{Clock, Screens};
@@ -74,10 +74,12 @@ impl Answers for Screens {
             }
             Action::ToggleCommandCenter | Action::ShowArchived => self.host().is_some(),
             Action::SearchFiles => {
-                self.is_in_front(cx) && (self.page.is_some() || self.selected.is_some())
+                self.is_in_front(cx) && self.page.is_some() || self.open_one(cx).is_some()
             }
             Action::NewAgent
             | Action::NewTerminal
+            | Action::ShowFiles
+            | Action::ShowChanges
             | Action::CloseTab
             | Action::JumpToTab
             | Action::PreviousTab
@@ -133,6 +135,8 @@ impl Answers for Screens {
             Action::SearchFiles => self.look_for_files(window, cx),
             Action::NewAgent => self.new_agent(window, cx),
             Action::NewTerminal => self.new_terminal(None, window, cx),
+            Action::ShowFiles => self.open_view(ExplorerView::Files, window, cx),
+            Action::ShowChanges => self.open_view(ExplorerView::Changes, window, cx),
             Action::CloseTab => self.close_shown(window, cx),
             Action::ReopenTab => self.reopen_last(window, cx),
             Action::JumpToTab => {
@@ -173,6 +177,9 @@ impl Answers for Screens {
 
     fn hear_first(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let view = self.switching.view.clone();
+        if !view.read(cx).is_shown() && self.hear_enter(press, window, cx) {
+            return true;
+        }
         if view.read(cx).is_shown() && press.key != "Escape" {
             let own = [Action::SwitchWorkspace, Action::SwitchWorkspaceBack];
             match find_own(press, &own, cx) {
@@ -195,14 +202,15 @@ impl Answers for Screens {
 
 impl Screens {
     /// And not behind the settings.
-    fn is_in_front(&self, cx: &App) -> bool {
+    pub(crate) fn is_in_front(&self, cx: &App) -> bool {
         let shell = self.shell.upgrade();
         !shell.is_some_and(|shell| shell.read(cx).has_front())
     }
 
     /// The workspace that is to see.
     pub(crate) fn open_one(&self, cx: &App) -> Option<&WorkspaceKey> {
-        self.selected.as_ref().filter(|_| self.is_in_front(cx))
+        let is_there = self.is_in_front(cx) && !self.lacks_workspace();
+        self.selected.as_ref().filter(|_| is_there)
     }
 
     fn tabs_of_open(&self) -> &[Subject] {

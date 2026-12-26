@@ -153,7 +153,7 @@ impl Painter<'_> {
                     Kind::Header | Kind::Context => None,
                 };
                 if let Some(ground) = ground {
-                    self.fill([x, y, column, height], ground, window);
+                    self.fill([x, y, column, row.text_height() as f32], ground, window);
                 }
                 let line = [x + section.gutter as f32, y, 1., height];
                 self.fill(line, self.look.border, window);

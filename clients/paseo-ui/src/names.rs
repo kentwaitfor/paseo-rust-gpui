@@ -102,6 +102,9 @@ pub const SCROLLBAR_GRAB: Name = Name::new("workspace-overlay-scrollbar-grab");
 
 pub const DIFFS: Name = Name::new("git-diff-scroll");
 
+/// Starts a comment on a line. Not in Paseo, where it has only a label.
+pub const DIFF_COMMENT: Name = Name::new("review-comment-add");
+
 /// The bar with a file's name, in a page of changes.
 pub fn diff_header(file: usize) -> Name {
     Name(format!("diff-file-{file}-toggle").into())

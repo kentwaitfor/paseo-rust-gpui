@@ -14,6 +14,7 @@ use paseo_content::diff::{File, Section, Stretch};
 use super::super::face::Fonts;
 use super::Diffs;
 use super::header::{self, Header};
+use super::notes;
 use super::paint::{Look, Painter};
 use crate::control::{Control, Ring};
 use crate::menu::on_long_press;
@@ -35,19 +36,26 @@ impl Page {
     }
 
     /// What is pressed to open and close a file. The page draws it, and this is only for the mouse and the keyboard.
-    fn header(&self, at: usize, section: &Section, folds: bool) -> AnyElement {
+    fn header(&self, at: usize, section: &Section, diffs: &Diffs) -> AnyElement {
         let name = diff_header(at);
         let path = section.file.path.clone();
         let header = div()
             .w_full()
             .h(px(header::HEIGHT))
             .named(name.clone())
-            .role(if folds { Role::Button } else { Role::Heading })
+            .role(if diffs.folds {
+                Role::Button
+            } else {
+                Role::Heading
+            })
             .aria_label(Header::label(&section.file));
-        if !folds {
+        if !diffs.folds {
             return header.into_any_element();
         }
-        let header = header.aria_expanded(!section.is_collapsed);
+        let is_selected = diffs.selected.as_ref() == Some(&path);
+        let header = header
+            .aria_expanded(!section.is_collapsed)
+            .aria_selected(is_selected);
         let diffs = self.diffs.clone();
         Control::new(name, header, Ring::Missing)
             .on_click(Box::new(move |_, _, cx| {
@@ -120,24 +128,57 @@ impl Element for Page {
             diffs.resize(bounds.size, cx);
             with_fonts(&self.look, window, |fonts| diffs.settle(&self.look, fonts));
         });
-        let diffs = self.diffs.read(cx);
+        // The same whole pixels as those of the lines.
+        let scale = f64::from(window.scale_factor());
         let mut parts = Vec::new();
+        let mut spots = Vec::new();
+        let diffs = self.diffs.read(cx);
         if let Some(document) = diffs.document() {
+            let scroll = (diffs.scroll * scale).round() / scale;
             let seen = Stretch {
                 top: diffs.scroll,
                 height: diffs.view(),
             };
             for at in document.sections_in(seen) {
                 let top = document.header_top(at, diffs.scroll) - diffs.scroll;
-                let header = self.header(at, &document.sections()[at], diffs.folds);
-                parts.push((header, px(top as f32)));
+                let header = self.header(at, &document.sections()[at], diffs);
+                let place = Bounds::new(point(px(0.), px(top as f32)), bounds.size);
+                parts.push((header, place));
+            }
+            for section in &document.sections()[document.sections_in(seen)] {
+                for row in &section.shown_rows()[section.rows_in(seen)] {
+                    let cells = row.cells().filter(|_| row.room > 0.);
+                    let Some(cells) = cells else { continue };
+                    let width = document.column_width(cells);
+                    let top = section.body() + row.top + row.text_height() - scroll;
+                    for (column, cell) in cells.iter() {
+                        let left = column as f64 * width;
+                        let place = [left, top, width, row.room].map(|length| px(length as f32));
+                        spots.extend(section.spot(cell).map(|spot| (spot, place)));
+                    }
+                }
             }
         }
-        parts.extend(self.scrollbar(cx).map(|bar| (bar, px(0.))));
-        let room = bounds.size.map(AvailableSpace::Definite);
+        let draw = diffs.notes.as_ref().map(|notes| notes.draw.clone());
+        // Paseo has them over the header that stays at the top, too.
+        for (spot, [left, top, width, height]) in spots {
+            let note = draw.as_ref().and_then(|draw| draw(&spot, window, cx));
+            parts.extend(note.map(|note| {
+                let place = Bounds::new(point(left, top), gpui::size(width, height));
+                (notes::over(self.diffs.clone(), note), place)
+            }));
+        }
+        let whole = Bounds::new(point(px(0.), px(0.)), bounds.size);
+        parts.extend(self.scrollbar(cx).map(|bar| (bar, whole)));
+        if let Some(adding) = &self.diffs.read(cx).adding {
+            let place = point(px(adding.left as f32), px(adding.top as f32));
+            let button = notes::button(self.diffs.clone(), adding, cx);
+            parts.push((button, Bounds::new(place, bounds.size)));
+        }
         let parts = window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            let parts = parts.into_iter().map(|(mut part, top)| {
-                part.prepaint_as_root(bounds.origin + point(px(0.), top), room, window, cx);
+            let parts = parts.into_iter().map(|(mut part, place)| {
+                let room = place.size.map(AvailableSpace::Definite);
+                part.prepaint_as_root(bounds.origin + place.origin, room, window, cx);
                 part
             });
             parts.collect()
@@ -207,7 +248,9 @@ impl Page {
                     MouseButton::Left if page.is_hovered(window) => {
                         diffs.press(event, at, window, cx);
                     }
-                    MouseButton::Right => diffs.open_menu(at, event.position, cx),
+                    MouseButton::Right if page.is_hovered(window) => {
+                        diffs.open_menu(at, event.position, cx)
+                    }
                     _ => {}
                 });
             }
@@ -217,8 +260,8 @@ impl Page {
             let at = place - bounds.origin;
             diffs.update(cx, |diffs, cx| diffs.rest_finger(at, place, cx))
         });
-        let diffs = self.diffs.clone();
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+        let (diffs, page) = (self.diffs.clone(), hitbox.clone());
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if !phase.capture() {
                 return;
             }
@@ -232,7 +275,7 @@ impl Page {
                     return;
                 }
                 let at = event.position - bounds.origin;
-                diffs.move_mouse(at, bounds.contains(&event.position), cx);
+                diffs.move_mouse(at, page.is_hovered(window), cx);
             });
         });
         let diffs = self.diffs.clone();

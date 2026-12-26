@@ -25,6 +25,7 @@ mod layouts;
 mod list;
 mod managing;
 pub mod new_workspace;
+mod on_host;
 mod project;
 mod reached;
 mod recent;
@@ -69,6 +70,10 @@ pub use list::{
     Body, Choices, Empty, Group, GroupKey, List, More, Pinned, Row, Rows, Section, list,
 };
 pub use managing::{Draft, End, LabelChange, Managing, question_before_deleting};
+pub use on_host::{
+    AgentId, AgentKey, Folder, FolderKey, OnHost, ParentKey, SubagentOnHost, TabKey, TerminalId,
+    TerminalKey,
+};
 pub use project::{Host, Placed, Told, placed};
 pub use recent::{RECENT, Recent};
 pub use removing::{

@@ -61,7 +61,7 @@ impl Document {
                 below: section.top - scroll,
             });
         };
-        let line = ((above - row.top).clamp(0., row.height) / line_height).floor() as usize;
+        let line = ((above - row.top).clamp(0., row.text_height()) / line_height).floor() as usize;
         let parts = cells.iter().map(|(_, cell)| {
             let (found, start) = cell.start_of(line, cell.text(&section.file));
             (cell.id, found, start)

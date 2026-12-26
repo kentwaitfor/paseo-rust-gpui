@@ -24,7 +24,7 @@ pub(crate) struct Face {
 }
 
 /// How far a font reaches above and below the line that its letters stand on.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Reach {
     pub above: f32,
     pub below: f32,
@@ -107,10 +107,23 @@ impl Fonts<'_> {
         self.reach_of(self.id(face), face.size)
     }
 
+    /// Where the letters of a row are, from its top, and how high they are.
+    pub fn letters(&self, face: Face, row: f32) -> (f32, f32) {
+        let reach = self.reach(face);
+        let above = reach.in_line(row, self.scale).above;
+        (above - reach.above, reach.above + reach.below)
+    }
+
     pub fn reach_of(&self, id: FontId, size: f32) -> Reach {
         let size = px(size);
         let above = f32::from(self.system.ascent(id, size)) * self.scale;
         let below = f32::from(self.system.descent(id, size)).abs() * self.scale;
+        self.rounded(above / self.scale, below / self.scale)
+    }
+
+    /// What a browser makes of what a font says about itself.
+    pub fn rounded(&self, above: f32, below: f32) -> Reach {
+        let (above, below) = (above * self.scale, below * self.scale);
         let (mut round_above, mut round_below) = (above.round(), below.round());
         // Chromium does this only here, so that nothing is cut off below.
         if cfg!(target_os = "linux") && round_below < below && round_above >= 1. {

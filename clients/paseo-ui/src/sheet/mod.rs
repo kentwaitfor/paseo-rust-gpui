@@ -9,7 +9,7 @@ mod header;
 mod motion;
 mod panel;
 
-pub use cover::{Closed, Cover};
+pub use cover::{Closed, Cover, CoverGone};
 pub use form::{Done, Filling};
 pub(crate) use form::{Form, init};
 pub use header::{Action, subtitle};

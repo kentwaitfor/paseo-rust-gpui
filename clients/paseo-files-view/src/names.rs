@@ -57,3 +57,30 @@ pub const FILE_MESSAGE: Name = Name::new("file-message");
 pub const FILE_RETRY: Name = Name::new("file-retry");
 pub const FILE_DOWNLOAD: Name = Name::new("file-download");
 pub const MARKDOWN_SCROLL: Name = Name::new("markdown-preview-scroll");
+pub const FILE_CONFLICT: Name = Name::new("file-conflict-alert");
+// Paseo has no names for these.
+pub const FILE_STATUS: Name = Name::new("file-editor-status");
+pub const FILE_VIM_MODE: Name = Name::new("file-editor-vim-mode");
+pub const FILE_SAVING: Name = Name::new("file-editor-saving");
+pub const FILE_OVERWRITE: Name = Name::new("file-overwrite");
+pub const FILE_RELOAD: Name = Name::new("file-reload");
+/// Not in Paseo, where it has only a label.
+pub const FILE_FIND: Name = Name::new("file-find");
+
+/// A row that asks for a line. There can be several, and the first one is 0. Its parts have names that begin with this
+/// one.
+pub fn file_line(id: usize) -> Name {
+    Name::of("file-go-to-line", id)
+}
+
+pub fn file_line_field(id: usize) -> Name {
+    Name::of(file_line(id).as_str(), "field")
+}
+
+pub fn file_line_go(id: usize) -> Name {
+    Name::of(file_line(id).as_str(), "go")
+}
+
+pub fn file_line_close(id: usize) -> Name {
+    Name::of(file_line(id).as_str(), "close")
+}

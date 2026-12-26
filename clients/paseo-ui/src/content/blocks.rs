@@ -13,13 +13,15 @@ use paseo_content::markdown::{Admonition, Align, Kind, Node, Target, Task};
 use super::code::colored;
 use super::diagram::Frame;
 use super::face::{Face, FaceKind, Fonts};
+use super::formula::{Piece, formula};
 use super::passage::{
-    Builder, Frame as LetterFrame, Look, Margin, Object, ObjectKind, Passage, Setting, Side, Spaces,
+    Builder, Frame as LetterFrame, Look, Margin, Object, ObjectKind, Passage, Setting, Side,
+    Spaces, Stands,
 };
 use super::picture::{Picture, Pictures};
 use super::style::{
-    CHECKBOX, CODE_PADDING, CODE_RADIUS, GLYPH_INSET, ITEM_GAP, LIST_INDENT, QUOTE_EDGE,
-    QUOTE_INDENT, QUOTE_PADDING, Style,
+    CHECKBOX, CODE_PADDING, CODE_RADIUS, FORMULA_PADDING, GLYPH_INSET, ITEM_GAP, LIST_INDENT,
+    QUOTE_EDGE, QUOTE_INDENT, QUOTE_PADDING, Style,
 };
 
 /// Distances from the edges of a box.
@@ -47,6 +49,7 @@ pub(crate) enum Content {
     /// A picture of its own. The number says which one it is of the document.
     Picture(usize),
     Diagram(Box<Diagram>),
+    Formula(Box<Equation>),
     Video,
 }
 
@@ -59,6 +62,24 @@ pub(crate) struct Diagram {
     pub surface: Hsla,
     /// Where its source starts and ends.
     pub whole: (Spot, Spot),
+}
+
+/// A formula of its own.
+#[derive(Debug, Clone)]
+pub(crate) struct Equation {
+    pub rows: Vec<Vec<Rc<Piece>>>,
+    /// Stands at the right.
+    pub tag: Vec<Rc<Piece>>,
+    pub color: Hsla,
+    pub origin: Spot,
+}
+
+/// A part of a formula in a text.
+#[derive(Debug, Clone)]
+pub(crate) struct InText {
+    pub piece: Rc<Piece>,
+    pub color: Hsla,
+    pub origin: Spot,
 }
 
 #[derive(Debug, Clone)]
@@ -165,6 +186,7 @@ pub(crate) struct Blocks {
     pub blocks: Vec<Block>,
     pub links: Vec<Link>,
     pub figures: Vec<Figure>,
+    pub formulas: Vec<InText>,
 }
 
 /// Where a node is.
@@ -195,8 +217,16 @@ struct Reader<'a> {
     /// The pictures of diagrams that people see now.
     frames: &'a [Option<Frame>],
     next_diagram: usize,
-    /// The pictures that ended the text before them, if pictures do so here.
-    breaks: Option<Vec<(Builder, usize)>>,
+    /// The blocks that ended the text before them, as formulas of their own do.
+    breaks: Vec<Break>,
+    /// Whether pictures end it too.
+    pictures_break: bool,
+}
+
+/// A block in the middle of a text.
+struct Break {
+    before: Builder,
+    content: Content,
 }
 
 /// What is there to show in the place of what somebody wrote.
@@ -217,7 +247,8 @@ pub(crate) fn read(document: &Node, style: &Style, fonts: &Fonts, media: Media) 
         found: Blocks::default(),
         leaf: 0,
         quotes: 0,
-        breaks: None,
+        breaks: Vec::new(),
+        pictures_break: false,
     };
     let count = document.children.len();
     let mut blocks = Vec::with_capacity(count);
@@ -329,13 +360,18 @@ impl Reader<'_> {
         if node.children.iter().all(is_picture) {
             return self.pictures(node, inside);
         }
-        let mut builder = Builder::new(Spaces::Collapse);
-        self.children(node, self.style.look(), &mut builder);
         let (above, below) = match inside.parent {
             Parent::Item => (ITEM_GAP, 0.),
             _ => (0., self.below(inside)),
         };
-        vec![self.text(builder, above, below)]
+        let mut blocks = self.broken(node, self.style.look(), self.setting(), below, false);
+        if let Some(first) = blocks.first_mut() {
+            first.above = above;
+        }
+        if let Some(last) = blocks.last_mut() {
+            last.below = last.below.max(below);
+        }
+        blocks
     }
 
     /// Pictures that are alone in their paragraph are as wide as they can be.
@@ -371,13 +407,21 @@ impl Reader<'_> {
         }]
     }
 
-    /// Text in which pictures are blocks, because the original forgets to put them in its lines.
-    fn broken(&mut self, node: &Node, look: Look, setting: Setting, inside: Inside) -> Vec<Block> {
-        let below = self.below(inside);
+    /// Text with blocks in it. In headings and tables pictures are blocks too, because the original forgets to put them
+    /// in lines there. `below` is the space after such a picture if the text ends with it.
+    fn broken(
+        &mut self,
+        node: &Node,
+        look: Look,
+        setting: Setting,
+        below: f32,
+        pictures_break: bool,
+    ) -> Vec<Block> {
         let mut builder = Builder::new(Spaces::Collapse);
-        let outer = self.breaks.replace(Vec::new());
+        self.pictures_break = pictures_break;
         self.children(node, look, &mut builder);
-        let breaks = std::mem::replace(&mut self.breaks, outer).unwrap_or_default();
+        self.pictures_break = false;
+        let breaks = std::mem::take(&mut self.breaks);
         let is_whole = breaks.is_empty();
         let mut blocks = Vec::with_capacity(2 * breaks.len() + 1);
         let text = |builder: Builder, blocks: &mut Vec<Block>| {
@@ -391,11 +435,18 @@ impl Reader<'_> {
             }
         };
         let count = breaks.len();
-        for (at, (before, figure)) in breaks.into_iter().enumerate() {
-            text(before, &mut blocks);
+        for (at, found) in breaks.into_iter().enumerate() {
+            text(found.before, &mut blocks);
             let is_last = at + 1 == count && builder.is_empty();
-            let below = if is_last { below } else { self.style.gap };
-            blocks.push(picture_block(figure, below));
+            blocks.push(Block {
+                above: 0.,
+                below: if is_last && matches!(found.content, Content::Picture(_)) {
+                    below
+                } else {
+                    self.style.gap
+                },
+                content: found.content,
+            });
         }
         text(builder, &mut blocks);
         blocks
@@ -423,7 +474,7 @@ impl Reader<'_> {
             line_height: Some(line_height),
             side: Side::Left,
         };
-        grouped(self.broken(node, look, setting, inside))
+        grouped(self.broken(node, look, setting, self.below(inside), true))
     }
 
     /// The blocks in a quote or an admonition.
@@ -715,14 +766,40 @@ impl Reader<'_> {
 
     fn formula(&mut self, node: &Node) -> Content {
         let origin = self.origin();
+        let source = node.text();
+        let mut look = self.style.look();
+        if let Some(read) = formula(&source, true, look.face.size, self.fonts) {
+            return Content::Formula(Box::new(Equation {
+                rows: read.rows,
+                tag: read.tag,
+                color: look.color,
+                origin,
+            }));
+        }
+        look.color = self.style.formula_error;
         let mut builder = Builder::new(Spaces::Collapse);
-        builder.text(&node.text(), self.style.look(), origin);
-        Content::Text(Box::new(Text {
+        builder.text(&source, look, origin);
+        let text = Text {
             passage: builder.shape(self.fonts).into(),
             setting: Setting {
                 side: Side::Center,
+                line_height: None,
                 ..self.setting()
             },
+        };
+        Content::Group(Box::new(Group {
+            children: vec![Block {
+                above: 0.,
+                below: 0.,
+                content: Content::Text(Box::new(text)),
+            }],
+            padding: Edges {
+                top: FORMULA_PADDING,
+                right: FORMULA_PADDING,
+                bottom: FORMULA_PADDING,
+                left: FORMULA_PADDING,
+            },
+            ..Group::default()
         }))
     }
 
@@ -781,7 +858,7 @@ impl Reader<'_> {
             side,
             ..self.setting()
         };
-        self.broken(node, look, setting, inside)
+        self.broken(node, look, setting, self.below(inside), true)
     }
 
     fn children(&mut self, node: &Node, look: Look, builder: &mut Builder) {
@@ -843,9 +920,8 @@ impl Reader<'_> {
             }
             Kind::Image(target) => {
                 let figure = self.figure(target, node, look.link);
-                if let Some(breaks) = &mut self.breaks {
-                    let before = std::mem::replace(builder, Builder::new(Spaces::Collapse));
-                    breaks.push((before, figure));
+                if self.pictures_break {
+                    self.break_with(Content::Picture(figure), builder);
                     return;
                 }
                 let Figure { origin, aspect, .. } = self.found.figures[figure];
@@ -855,14 +931,54 @@ impl Reader<'_> {
                     width: size * aspect,
                     height: size,
                     margin: Margin::default(),
+                    stands: Stands::InTheMiddle,
                 };
                 builder.object(object, look, origin);
             }
-            Kind::InlineMath | Kind::DisplayMath => {
-                let origin = self.origin();
-                builder.text(&node.text(), look, origin);
+            Kind::InlineMath => self.formula_in_text(node, look, builder),
+            Kind::DisplayMath => {
+                let content = self.formula(node);
+                self.break_with(content, builder);
             }
             _ => self.children(node, look, builder),
+        }
+    }
+
+    fn break_with(&mut self, content: Content, builder: &mut Builder) {
+        let before = std::mem::replace(builder, Builder::new(Spaces::Collapse));
+        self.breaks.push(Break { before, content });
+    }
+
+    fn formula_in_text(&mut self, node: &Node, mut look: Look, builder: &mut Builder) {
+        let origin = self.origin();
+        let source = node.text();
+        let Some(read) = formula(&source, false, look.face.size, self.fonts) else {
+            look.color = self.style.formula_error;
+            builder.text(&source, look, origin);
+            return;
+        };
+        look.color = self.style.text;
+        for (at, row) in read.rows.into_iter().enumerate() {
+            if at > 0 {
+                builder.end_line(look, origin);
+            }
+            for piece in row {
+                let object = Object {
+                    kind: ObjectKind::Formula(self.found.formulas.len()),
+                    width: piece.width,
+                    height: piece.reach.above + piece.reach.below,
+                    margin: Margin::default(),
+                    stands: Stands::OnTheLine {
+                        above: piece.reach.above,
+                    },
+                };
+                builder.object(object, look, origin);
+                self.found.formulas.push(InText {
+                    piece,
+                    color: look.color,
+                    origin,
+                });
+            }
         }
     }
 
@@ -930,6 +1046,7 @@ fn checkbox(is_checked: bool) -> Object {
             above: 3.,
             below: 3.,
         },
+        stands: Stands::InTheMiddle,
     }
 }
 

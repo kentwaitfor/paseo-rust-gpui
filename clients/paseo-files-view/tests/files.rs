@@ -129,6 +129,34 @@ impl Person {
             .collect()
     }
 
+    /// The name in the row that is selected.
+    fn selected(&mut self) -> Option<String> {
+        let rows = (0..40).map(|at| pressed(&names::row(at)));
+        let mut heard = rows.map_while(|row| self.driver.heard(&row));
+        heard.find(|row| row.is_selected)?.label
+    }
+
+    /// Writes a name in place of the one that is there.
+    fn names(&mut self, name: &str, key: &str) {
+        self.driver.press("secondary-a");
+        self.write(name);
+        self.driver.press(key);
+        self.driver.wait(Duration::from_millis(20));
+    }
+
+    /// Writes into the search, and lets the daemon find these.
+    fn finds(&mut self, text: &str, found: &[(&str, Kind)]) {
+        let found = found.iter().map(|(path, kind)| Found {
+            path: (*path).into(),
+            kind: *kind,
+        });
+        let found = found.collect();
+        self.change(|daemon, _, _| daemon.found = found);
+        self.click(&names::SEARCH);
+        self.write(text);
+        self.driver.wait(Duration::from_millis(200));
+    }
+
     fn click(&mut self, name: &Name) {
         self.driver.click(name);
         self.driver.wait(Duration::from_millis(20));
@@ -404,4 +432,238 @@ fn a_file_far_down_is_scrolled_to() {
     });
     person.driver.wait(Duration::from_millis(100));
     assert!(person.sees(&pressed(&names::row(80))));
+}
+
+#[test]
+fn a_new_name_is_also_finished_with_tab() {
+    let mut person = Person::with(&PATHS);
+    person.click(&names::NEW_FOLDER);
+    person.driver.press("tab");
+    person.driver.wait(Duration::from_millis(20));
+    assert!(!person.sees(&names::NAME));
+    assert_eq!(person.heard(), []);
+    person.click(&names::NEW_FOLDER);
+    person.names("lib", "tab");
+    assert!(person.rows().contains(&"lib".into()));
+    // A folder is not opened anywhere.
+    let opens = |event: &FilesEvent| matches!(event, FilesEvent::Open(_));
+    assert!(!person.heard().iter().any(opens));
+}
+
+#[test]
+fn a_new_file_goes_into_a_closed_folder() {
+    let mut person = Person::with(&PATHS);
+    person.press(0);
+    person.choose(&names::row(1), "new-folder");
+    person.names("deeper", "enter");
+    assert_eq!(person.rows()[..3], ["src", "deep", "deeper"]);
+
+    // It closes with all that is in it.
+    person.choose(&names::row(0), "collapse-folder");
+    assert_eq!(person.rows(), ["src", ".env", "readme.md"]);
+    person.press(0);
+    assert_eq!(person.rows()[..3], ["src", "deep", "a.rs"]);
+}
+
+#[test]
+fn a_row_is_selected_by_both_buttons() {
+    let mut person = Person::with(&PATHS);
+    assert_eq!(person.selected(), None);
+    person.press(0);
+    person.press(0);
+    assert_eq!(person.selected().as_deref(), Some("src"));
+    person.driver.right_click(&pressed(&names::row(2)));
+    person.driver.wait(Duration::from_millis(400));
+    assert_eq!(person.selected().as_deref(), Some("readme.md"));
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+
+    // A new name stays selected.
+    person.press(0);
+    person.choose(&names::row(0), "rename");
+    person.names("code", "tab");
+    assert_eq!(person.rows()[..3], ["code", ".env", "readme.md"]);
+    assert_eq!(person.selected().as_deref(), Some("code"));
+}
+
+#[test]
+fn what_the_daemon_refuses_is_said_and_changes_nothing() {
+    let mut person = Person::with(&PATHS);
+    let taken = "\"readme.md\" already exists";
+    person.change(|daemon, _, _| daemon.refuses = Some(taken.into()));
+    let complaint = FilesEvent::Complain(taken.into());
+    let before = person.rows();
+    person.click(&names::NEW_FILE);
+    person.names("readme.md", "enter");
+    assert_eq!(person.heard().last(), Some(&complaint));
+    person.choose(&names::row(1), "rename");
+    person.names("readme.md", "enter");
+    assert_eq!(person.heard().last(), Some(&complaint));
+    person.choose(&names::row(1), "delete");
+    person.answer(&question::YES);
+    assert_eq!(person.heard().last(), Some(&complaint));
+    assert_eq!(person.rows(), before);
+}
+
+#[test]
+fn a_copy_is_beside_what_was_copied() {
+    let mut person = Person::with(&PATHS);
+    person.choose(&names::row(2), "duplicate");
+    let copied = FilesEvent::Change(Change::Duplicate("readme.md".into()));
+    assert!(person.heard().contains(&copied));
+    assert!(person.rows().contains(&"readme.md copy".into()));
+    assert_eq!(person.selected().as_deref(), Some("readme.md copy"));
+}
+
+#[test]
+fn an_older_daemon_changes_no_files() {
+    let mut person = Person::with(&PATHS);
+    person.files(|files, _, cx| {
+        let offers = Offers {
+            actions: vec![FileAction::Open, FileAction::CopyPath],
+            ..Offers::default()
+        };
+        files.set_offers(offers, cx);
+    });
+    assert!(!person.sees(&names::NEW_FILE) && !person.sees(&names::NEW_FOLDER));
+    let row = names::row(2);
+    person.driver.right_click(&pressed(&row));
+    person.driver.wait(Duration::from_millis(400));
+    assert!(person.sees(&Name::of(row.as_str(), "copy-path")));
+    for action in ["rename", "duplicate", "delete"] {
+        assert!(!person.sees(&Name::of(row.as_str(), action)), "{action}");
+    }
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+    // There is no menu beside the rows then.
+    person.driver.right_click(&names::TREE);
+    person.driver.wait(Duration::from_millis(400));
+    assert!(!person.sees(&Name::of(names::EMPTY_AREA.as_str(), "new-file")));
+}
+
+#[test]
+fn a_refresh_shows_what_others_made() {
+    let mut person = Person::with(&PATHS);
+    person.press(0);
+    person.press(0);
+    let add = |person: &mut Person, name: &str| {
+        let path = format!("src/{name}");
+        let entry = disk(&[&path]).remove("src").expect("its folder");
+        person.change(|daemon, _, _| daemon.disk.get_mut("src").unwrap().extend(entry));
+        person.click(&names::REFRESH);
+    };
+    add(&mut person, "new.rs");
+    person.press(0);
+    assert!(person.rows().contains(&"new.rs".into()));
+    add(&mut person, "next.rs");
+    assert!(person.rows().contains(&"next.rs".into()));
+}
+
+#[test]
+fn an_answer_for_a_folder_that_was_closed_is_not_kept() {
+    let mut person = Person::with(&PATHS);
+    person.change(|daemon, _, _| daemon.is_slow = true);
+    person.press(0);
+    person.press(0);
+    person.click(&names::REFRESH);
+    let entry = disk(&["src/late.rs"]).remove("src").expect("its folder");
+    person.change(|daemon, _, _| daemon.disk.get_mut("src").unwrap().extend(entry));
+    person.change(Daemon::answer);
+    person.press(0);
+    person.change(Daemon::answer);
+    assert!(person.rows().contains(&"late.rs".into()));
+}
+
+#[test]
+fn what_was_found_has_a_menu_of_its_own() {
+    let mut person = Person::with(&PATHS);
+    person.press(0);
+    person.finds("b.rs", &[("src/b.rs", Kind::File)]);
+    let row = names::found(0);
+    let label = person.label(&pressed(&row));
+    assert_eq!(label.as_deref(), Some("b.rs src"));
+    person.driver.right_click(&pressed(&row));
+    person.driver.wait(Duration::from_millis(400));
+    for action in ["reveal-in-files", "copy-path", "rename", "delete"] {
+        assert!(person.sees(&Name::of(row.as_str(), action)), "{action}");
+    }
+    assert!(!person.sees(&Name::of(row.as_str(), "new-file")));
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(400));
+    person.heard();
+    person.click(&pressed(&row));
+    assert_eq!(person.heard(), [FilesEvent::Open("src/b.rs".into())]);
+
+    // Escape brings the tree back as it was.
+    person.click(&names::SEARCH);
+    person.driver.press("escape");
+    person.driver.wait(Duration::from_millis(50));
+    assert_eq!(person.rows()[..3], ["src", "deep", "a.rs"]);
+
+    person.press(0);
+    person.finds("b.rs", &[("src/b.rs", Kind::File)]);
+    person.choose(&row, "reveal-in-files");
+    let text = person.driver.heard(&names::SEARCH).expect("the field");
+    assert_eq!(text.value.unwrap_or_default(), "");
+    assert_eq!(person.selected().as_deref(), Some("b.rs"));
+}
+
+#[test]
+fn a_folder_that_was_found_is_selected_in_the_tree() {
+    let mut person = Person::with(&PATHS);
+    person.finds("deep", &[("src/deep", Kind::Folder)]);
+    person.click(&pressed(&names::found(0)));
+    person.driver.wait(Duration::from_millis(100));
+    assert_eq!(person.selected().as_deref(), Some("deep"));
+}
+
+#[test]
+fn what_was_found_is_renamed_and_deleted_in_the_list() {
+    let mut person = Person::with(&PATHS);
+    person.finds("readme", &[("readme.md", Kind::File)]);
+    person.heard();
+    let row = names::found(0);
+    person.change(|daemon, _, _| {
+        daemon.found = vec![Found {
+            path: "readme-2.md".into(),
+            kind: Kind::File,
+        }];
+    });
+    person.choose(&row, "rename");
+    person.names("readme-2.md", "enter");
+    // It is searched again.
+    assert!(
+        person
+            .heard()
+            .contains(&FilesEvent::Search("readme".into()))
+    );
+    let label = person.label(&pressed(&row));
+    assert_eq!(label.as_deref(), Some("readme-2.md"));
+    person.change(|daemon, _, _| daemon.found.clear());
+    person.choose(&row, "delete");
+    person.answer(&question::YES);
+    let message = person.label(&names::MESSAGE);
+    assert_eq!(message.as_deref(), Some("No matching files"));
+}
+
+#[test]
+fn it_loads_again_once_the_host_is_back() {
+    let mut person = Person::waiting(&PATHS);
+    person.files(|files, window, cx| files.tell_link(Link::Offline, window, cx));
+    let message = person.label(&names::MESSAGE);
+    assert_eq!(message.as_deref(), Some(paseo_files::DISCONNECTED));
+    person.change(Daemon::connect);
+    assert_eq!(person.rows().len(), 3);
+
+    person.files(|files, window, cx| files.tell_link(Link::Offline, window, cx));
+    person.finds("readme", &[("readme.md", Kind::File)]);
+    person.heard();
+    person.change(Daemon::connect);
+    person.driver.wait(Duration::from_millis(200));
+    assert!(
+        person
+            .heard()
+            .contains(&FilesEvent::Search("readme".into()))
+    );
+    assert!(person.sees(&pressed(&names::found(0))));
 }

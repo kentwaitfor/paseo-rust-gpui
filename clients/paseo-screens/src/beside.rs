@@ -2,10 +2,12 @@
 
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Window};
+use paseo_changes_view::{GitButton, Recipient};
 use paseo_files::Target;
+use paseo_ui::icon::Icon;
 use paseo_ui::layout::Viewport;
 use paseo_ui::shell::{Explorer, ExplorerMoved, Shell};
-use paseo_workspaces::{Subject, Tabs, WantedFile, WorkspaceKey};
+use paseo_workspaces::{ExplorerView, Subject, Tab, Tabs, WantedFile, WorkspaceKey};
 
 use crate::download::download;
 use crate::explorer::{Around, ExplorerPane, From, Seen, Wanted};
@@ -21,8 +23,10 @@ impl Render for Buttons {
 }
 
 impl Screens {
+    /// None beside the page of a workspace that is not there.
     pub(crate) fn explorer(&self) -> Option<&Entity<ExplorerPane>> {
-        self.explorers.get(self.selected.as_ref()?)
+        let open = self.selected.as_ref().filter(|_| self.away.is_none())?;
+        self.explorers.get(open)
     }
 
     pub(crate) fn beside(&self, cx: &App) -> Option<Explorer> {
@@ -46,15 +50,18 @@ impl Screens {
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
         let around = Around {
+            clock: &self.clock,
             folder: self.folder(),
             can: self.told.can,
             is_connected: self.told.is_connected,
             archiving: self.archiving(),
             tabs: self.shown_tabs().map(Tabs::alive).unwrap_or_default(),
             changed: self.shown_tabs().and_then(Tabs::changed_file),
+            agents: self.recipients(),
         };
         for (key, pane) in &self.explorers {
-            if self.selected.as_ref() != Some(key) || !self.is_here() {
+            let is_open = self.selected.as_ref() == Some(key) && self.away.is_none();
+            if !is_open || !self.is_here() {
                 pane.update(cx, |pane, cx| pane.rest(cx));
                 continue;
             }
@@ -67,10 +74,51 @@ impl Screens {
                 let seen = Seen {
                     explorer: is_shown && can_be_seen,
                     tab: can_be_seen,
+                    is_wide: !is_compact,
                 };
                 pane.follow(&around, seen, window, cx);
             });
         }
+    }
+
+    /// The agents with a tab in the open workspace.
+    fn recipients(&self) -> Vec<Recipient> {
+        let tabs = self.tabs_to_show().into_iter();
+        let agent = |tab: Tab| match tab.subject {
+            Subject::Agent(agent) => Some(Recipient {
+                agent,
+                label: tab.title.unwrap_or_else(|| "Agent".into()).into(),
+                icon: Icon::of_provider(tab.provider.as_deref().unwrap_or_default()),
+            }),
+            _ => None,
+        };
+        tabs.filter_map(agent).collect()
+    }
+
+    /// Shows the changes of the open workspace where there is room for them.
+    pub(crate) fn open_changes(&mut self, cx: &mut Context<Self>) {
+        let (window, screens) = (self.window, cx.weak_entity());
+        cx.defer(move |cx| {
+            // There may be no window any more.
+            let _ = window.update(cx, |_, window, cx| {
+                let size = window.viewport_size();
+                let size = Viewport::new(size.width.into(), size.height.into());
+                screens.update(cx, |screens, cx| {
+                    if size.is_compact() || cfg!(target_os = "ios") {
+                        screens.open_beside(
+                            |pane, _, cx| pane.go_to(ExplorerView::Changes, cx),
+                            window,
+                            cx,
+                        );
+                        return;
+                    }
+                    if let Some(tabs) = screens.open_tabs() {
+                        tabs.go_to_changes(None);
+                    }
+                    screens.show(window, cx);
+                })
+            });
+        });
     }
 
     fn shown_tabs(&self) -> Option<&Tabs> {
@@ -99,6 +147,13 @@ impl Screens {
                 }
                 self.show_soon(cx);
             }
+            (Wanted::Attach(parts), _) => self.attach_parts(key, parts, cx),
+            (Wanted::Review(review), _) => self.attach_review(key, from, review.clone(), cx),
+            (Wanted::LeaveReview, _) => self.leave_review(key, from, cx),
+            (Wanted::Feedback(feedback), _) => self.send_feedback(feedback, cx),
+            (Wanted::Request, _) => {
+                self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::PullRequest, cx), cx);
+            }
             (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
             // As in Paseo, on a phone the explorer still covers it.
             (Wanted::Commit(sha), _) => {
@@ -107,6 +162,23 @@ impl Screens {
                 }
                 self.show_soon(cx);
             }
+        }
+    }
+
+    /// What Git can do in the open workspace. `None` without Git.
+    pub(crate) fn git<'a>(&self, cx: &'a App) -> Option<&'a Entity<GitButton>> {
+        self.explorer()?.read(cx).git(cx)
+    }
+
+    /// The shortcut for the changes does nothing without Git.
+    pub(crate) fn open_view(
+        &mut self,
+        view: ExplorerView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if view == ExplorerView::Files || self.git(cx).is_some() {
+            self.open_beside(|pane, _, cx| pane.go_to(view, cx), window, cx);
         }
     }
 

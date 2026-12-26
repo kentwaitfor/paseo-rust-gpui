@@ -11,7 +11,7 @@ use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::new_workspace::{At, Choice, Place, Target, loose_source, moved, source};
 use paseo_workspaces::{DraftSetup, HostId, WorkspaceKey};
 
-use crate::new_agent::known;
+use crate::new_agent::{known, path_of};
 use crate::new_workspace::{Forked, Origin};
 use crate::screens::Screens;
 
@@ -44,11 +44,12 @@ impl Screens {
         let Some(page) = &self.page else {
             return Ok(());
         };
-        let (origin, folder) = (page.origin.clone(), self.folder_of_page(page));
+        let origin = page.origin.clone();
         let (draft, forked) = (&origin.draft, page.forked.clone());
+        let folder = self.folder_of_new(draft);
         self.keep_target(&Target::Chat, cx);
         let has_message = !text.is_empty() || !items.is_empty();
-        let known = known(&self.told, &self.providers, &self.profiles, Some(&folder));
+        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
         let Some(new) = self.new_agents.all.get(draft) else {
             return Ok(());
         };
@@ -67,7 +68,10 @@ impl Screens {
             attachments,
             switch: None,
         };
-        let agent = has_message.then(|| new.form.agent(known, draft, "", &folder, prompt));
+        let agent = has_message.then(|| {
+            new.form
+                .agent(known, draft, "", path_of(folder.as_ref()), prompt)
+        });
         let source = self.source()?;
         let host = self.host().filter(|_| self.told.is_connected);
         let host = host.ok_or("Host is not connected")?;

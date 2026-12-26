@@ -1,23 +1,25 @@
 //! The changes of a workspace, in the explorer or in a tab.
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, Subscription, Window};
-use paseo_changes::Comparison;
-use paseo_changes_view::{BranchEvent, Panel, PanelEvent, Preferences, Shows};
+use gpui::{App, AsyncWindowContext, Context, Entity, EventEmitter, Subscription, Window};
+use paseo_attachments::Part;
+use paseo_changes_view::asking::discard_changes;
+use paseo_changes_view::{
+    Attached, BranchEvent, Panel, PanelEvent, Place, Preferences, Recipient, Reviews, Shows, Told,
+};
 use paseo_client::files::ReadFile;
 use paseo_client::files::folders::{Change, NotChanged};
 use paseo_content::diff::Arrangement;
 use paseo_ui::content::Choices;
 use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::layout::Viewport;
-use paseo_ui::question::{self, Question};
 use paseo_ui::storage::{Storage, storage};
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::FileSpot;
 use serde_json::{Map, Value, json};
 
 use crate::explorer::Wanted;
-use crate::repository::{Repository, Watcher, complain};
+use crate::repository::{Repository, Watcher, complain, words};
 use crate::terminals::copy;
 
 pub(crate) struct ChangesPane {
@@ -29,6 +31,9 @@ pub(crate) struct ChangesPane {
     preferences: Preferences,
     layout: paseo_changes_view::Layout,
     offers: Vec<FileAction>,
+    /// What is written about the changes, and where that belongs.
+    reviews: (Entity<Reviews>, Place),
+    agents: Vec<Recipient>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -44,6 +49,7 @@ impl ChangesPane {
         layout: paseo_changes_view::Layout,
         repository: Entity<Repository>,
         folders: MakeTree,
+        reviews: (Entity<Reviews>, Place),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -63,6 +69,8 @@ impl ChangesPane {
             preferences,
             layout,
             offers: vec![],
+            reviews,
+            agents: vec![],
         };
         pane.fill(cx);
         pane
@@ -82,6 +90,13 @@ impl ChangesPane {
             }
             repository.watch(self.place, is_seen, cx);
         });
+    }
+
+    pub(crate) fn set_agents(&mut self, agents: &[Recipient], cx: &mut Context<Self>) {
+        if self.agents != agents {
+            self.agents = agents.to_vec();
+            self.tell(cx);
+        }
     }
 
     /// How the user arranged it.
@@ -113,7 +128,9 @@ impl ChangesPane {
     fn fill(&mut self, cx: &mut Context<Self>) {
         let preferences = self.preferences;
         let layout = self.layout.clone();
+        let (reviews, place) = self.reviews.clone();
         self.panel.update(cx, |panel, cx| {
+            panel.review(reviews, place, cx);
             panel.set_preferences(preferences, cx);
             panel.set_layout(layout, cx);
         });
@@ -123,7 +140,11 @@ impl ChangesPane {
     fn tell(&mut self, cx: &mut Context<Self>) {
         let repository = self.repository.read(cx);
         let can = repository.can();
-        let (told, comparison) = (repository.told(), repository.comparison());
+        let told = Told {
+            agents: self.agents.clone(),
+            ..repository.told()
+        };
+        let comparison = repository.comparison();
         let mut offers = vec![
             FileAction::Open,
             FileAction::CopyPath,
@@ -133,7 +154,7 @@ impl ChangesPane {
         if can.duplicate_files {
             offers.push(FileAction::Duplicate);
         }
-        if can.discard && comparison == Comparison::Uncommitted {
+        if can.discard {
             offers.push(FileAction::Discard);
         }
         let has_other_offers = self.offers != offers;
@@ -185,6 +206,11 @@ impl ChangesPane {
             } => self.act(*action, path, old_path.as_deref(), window, cx),
             PanelEvent::OpenChanges(file) => cx.emit(Wanted::Changes(file.clone())),
             PanelEvent::OpenCommit(sha) => cx.emit(Wanted::Commit(sha.clone())),
+            PanelEvent::Feedback(feedback) => cx.emit(Wanted::Feedback(feedback.clone())),
+            PanelEvent::Attached(attached) => {
+                let part = |own: &Attached| Part::review(own.key.as_str(), own.attachment.clone());
+                cx.emit(Wanted::Review(attached.as_ref().map(part)));
+            }
         }
     }
 
@@ -226,14 +252,9 @@ impl ChangesPane {
                 .detach();
             }
             BranchEvent::Switch(branch) => {
-                repository.update(cx, |own, cx| own.switch(branch, cx));
+                repository.update(cx, |own, cx| own.switch(branch, window, cx));
             }
-            // Its tab is still to come, so the browser shows it.
-            BranchEvent::ShowRequest => {
-                if let Some(request) = repository.read(cx).told().hosting.request {
-                    cx.open_url(&request.url);
-                }
-            }
+            BranchEvent::ShowRequest => cx.emit(Wanted::Request),
             BranchEvent::OpenRequest(url) => cx.open_url(url),
             BranchEvent::Git(event) => repository.update(cx, |own, cx| own.act(event, cx)),
         }
@@ -282,21 +303,19 @@ impl ChangesPane {
                 .detach();
             }
             FileAction::Discard => {
-                let message = format!("Changes to \"{path}\" will be permanently discarded.");
-                let question = Question::new("Discard changes?", message, "Discard");
                 let paths = [Some(path), old_path];
                 let paths = paths.into_iter().flatten().map(String::from).collect();
                 let repository = self.repository.downgrade();
-                // While the menu tells what was chosen, the window can't ask.
-                window.defer(cx, move |window, cx| {
-                    let answer = question::ask(question, window, cx);
-                    cx.spawn(async move |cx| {
-                        if answer.await {
-                            let _ = repository.update(cx, |own, cx| own.discard(paths, cx));
-                        }
-                    })
-                    .detach();
-                });
+                let discard = async move |cx: &mut AsyncWindowContext| {
+                    // Another workspace may be open by now.
+                    let Ok(discard) = repository.update(cx, |own, cx| own.discard(paths, cx))
+                    else {
+                        return Ok(());
+                    };
+                    let done = discard.await;
+                    done.map_err(|why| words(why, "Failed to discard changes"))
+                };
+                discard_changes(path, discard, window, cx);
             }
             // They are not offered here.
             _ => {}

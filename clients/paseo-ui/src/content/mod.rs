@@ -6,6 +6,7 @@ mod diagram;
 mod diffs;
 mod document;
 mod face;
+pub(crate) mod formula;
 mod glyphs;
 mod listing;
 mod markdown;
@@ -18,16 +19,17 @@ mod rows;
 mod selection;
 mod sheet;
 mod source;
+mod stops;
 mod style;
 
-pub use diffs::{Diffs, DiffsEvent};
+pub use diffs::{Diffs, DiffsEvent, DrawNote, Notes};
 pub use listing::Listing;
-pub use markdown::{Enlarged, Followed, Hovered, KnownPlace, Markdown, Press, Reshaped};
+pub use markdown::{Enlarged, Followed, Hovered, KnownPlace, Markdown, Press, Reached, Reshaped};
 pub use picture::{Bitmap, Picture, thumbnail};
 pub use plain::{Lettering, Plain};
 pub use rows::{Rows, Tone, Wrapped};
 pub use selection::{Match, Place, Selection, selectable};
-pub use source::{Cursor, Form, Source};
+pub use source::{Chosen, Covered, Cursor, Form, Source, SourceEvent, VimMode};
 pub use style::{Choices, Density};
 
 pub(crate) fn init(keyboard: crate::shortcut::Keyboard, cx: &mut gpui::App) {

@@ -28,6 +28,8 @@ const EXPLORERS: [&str; 2] = [
 
 /// How wide the user made it.
 const EXPLORER_WIDTH: &str = "explorerSidebarWidthByWorkspace";
+/// Where the pull request got its tab once.
+const HAD_REQUEST: &str = "pullRequestTabAutoOpenedByWorkspace";
 
 /// What is kept of all workspaces.
 #[derive(Debug, Default)]
@@ -170,9 +172,11 @@ impl Layouts {
         let width = self.of(EXPLORER_WIDTH, &id).as_f64();
         let width = width.filter(|width| *width > 0.);
         let width = width.map_or(Explorer::WIDTH, |width| width as f32);
+        let had_request = *self.of(HAD_REQUEST, &id) == true;
         let Some(pane) = self.explorer_pane(&id) else {
             return Explorer {
                 width,
+                had_request,
                 ..Explorer::default()
             };
         };
@@ -187,6 +191,7 @@ impl Layouts {
             views,
             is_open: pane["hidden"] != true,
             width,
+            had_request,
         }
     }
 
@@ -205,14 +210,28 @@ impl Layouts {
         if before.width != explorer.width {
             self.set(EXPLORER_WIDTH, &id, Some(explorer.width.into()));
         }
+        if before.had_request != explorer.had_request {
+            let had = explorer.had_request.then_some(Value::Bool(true));
+            self.set(HAD_REQUEST, &id, had);
+        }
         let had_pane = self.explorer_pane(&id);
         let mut pane = had_pane.clone().unwrap_or_else(|| new_explorer(now));
         let own = pane["id"].clone();
-        for view in &explorer.views {
+        for (at, view) in explorer.views.iter().enumerate() {
             let is_new = !before.views.contains(view);
-            if let Some(tabs) = pane["tabs"].as_array_mut().filter(|_| is_new) {
-                tabs.push(explorer_tab(*view, now));
-            }
+            let Some(tabs) = pane["tabs"].as_array_mut().filter(|_| is_new) else {
+                continue;
+            };
+            // Tabs that the port does not know can be among them.
+            let is_last = at + 1 == explorer.views.len();
+            let before = at.checked_sub(1).filter(|_| !is_last);
+            let before = before.map(|at| explorer.views[at].kind());
+            let is_before = |tab: &Value| tab["target"]["kind"].as_str() == before;
+            let place = tabs.iter().position(is_before).filter(|_| before.is_some());
+            tabs.insert(
+                place.map_or(tabs.len(), |at| at + 1),
+                explorer_tab(*view, now),
+            );
         }
         let ids = items(&pane["tabs"]).iter();
         let ids: Vec<_> = ids.map(|tab| tab["tabId"].clone()).collect();

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::*;
@@ -18,12 +19,13 @@ use paseo_client::providers::Catalog;
 use paseo_composer::{For, Form, Known, LastUsed, Setup, Start, new_draft};
 use paseo_composer_view::{BoxEvent, Feed, MessageBox, ProfileAct, Purpose};
 use paseo_ui::storage::{Storage, storage};
-use paseo_workspaces::{DraftSetup, Subject, WorkspaceKey};
+use paseo_workspaces::{DraftSetup, Folder, FolderKey, OnHost, Subject, WorkspaceKey};
 
 use crate::attach::FAILED_TO_PASTE;
-use crate::boxes::dock;
+use crate::boxes::{Writes, dock};
 use crate::daemon::Told;
 use crate::new_workspace::{Origin, Page};
+use crate::parts::parts_of;
 use crate::profiles::Profiles;
 use crate::screens::Screens;
 
@@ -91,18 +93,23 @@ fn start(setup: &DraftSetup) -> Start {
 /// An empty folder stands for none, which only happens without a project.
 pub(crate) fn known<'a>(
     told: &Told,
-    providers: &'a BTreeMap<String, Catalog>,
+    providers: &'a BTreeMap<FolderKey, Catalog>,
     profiles: &'a Profiles,
-    folder: Option<&str>,
+    folder: Option<&FolderKey>,
 ) -> Known<'a> {
-    let providers = folder.and_then(|folder| match folder {
+    let providers = folder.and_then(|folder| match folder.id().as_str() {
         "" => profiles.providers.as_ref(),
-        folder => providers.get(folder),
+        _ => providers.get(folder),
     });
     Known {
         is_connected: told.is_connected,
         providers: providers.map(|all| &**all),
     }
+}
+
+/// Empty as long as it is not known.
+pub(crate) fn path_of(folder: Option<&FolderKey>) -> &str {
+    folder.map_or("", |folder| folder.id().as_str())
 }
 
 /// The agent whose commands the user can write in the box.
@@ -155,14 +162,20 @@ impl Screens {
     }
 
     /// Where the agent will work. One that goes on from another agent works in the same folder.
-    pub(crate) fn folder_of_new(&self, draft: &str) -> Option<String> {
+    pub(crate) fn folder_of_new(&self, draft: &str) -> Option<FolderKey> {
         if let Some(page) = self.page_of(draft) {
-            return Some(self.folder_of_page(page));
+            let folder = Folder::new(self.folder_of_page(page));
+            return Some(OnHost::new(self.host()?, folder));
         }
-        if let Some(setup) = self.setup_of(draft) {
-            return Some(setup.folder.clone());
-        }
-        self.place().map(|place| place.folder)
+        let mut tabs = self.tabs.iter();
+        let given = tabs.find_map(|(key, tabs)| {
+            let folder = &tabs.setup(draft)?.folder;
+            Some(key.beside(Folder::new(&**folder)))
+        });
+        given.or_else(|| {
+            let folder = Folder::new(self.place()?.folder);
+            Some(self.selected.as_ref()?.beside(folder))
+        })
     }
 
     /// Brings the box of the shown one up to date.
@@ -178,12 +191,7 @@ impl Screens {
             return;
         }
         let (folder, start) = (self.folder_of_new(draft), self.setup_of(draft).map(start));
-        let known = known(
-            &self.told,
-            &self.providers,
-            &self.profiles,
-            folder.as_deref(),
-        );
+        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
         let mut there = self.new_agents.all.get_mut(draft);
         let mut form = match (&mut there, start) {
             // It comes back below.
@@ -192,9 +200,9 @@ impl Screens {
             (None, None) => Form::default(),
         };
         form.follow(known, &self.new_agents.last);
-        let folder = folder.unwrap_or_default();
-        let question = form.question(known, &folder);
-        let commanded = commanded(&form, known, &folder);
+        let path = path_of(folder.as_ref());
+        let question = form.question(known, path);
+        let commanded = commanded(&form, known, path);
         let controls = self.with_profiles(form.controls(known));
         let is_in_command = |own: &Entity<MessageBox>| own.read(cx).is_in_command(cx);
         if let Some(setup) = &commanded
@@ -215,8 +223,13 @@ impl Screens {
                 .is_some_and(|page| self.is_ordered(page.whom())),
             controls: Some(controls),
             is_connected: self.told.is_connected,
-            offers: self.offers_of_new(&folder, commanded.as_ref()),
-            repository: self.repository(&folder),
+            offers: self.offers_of_new(folder.as_ref(), commanded.as_ref()),
+            repository: self.repository(folder.as_ref()),
+            // They are of a workspace, which is still to come there.
+            parts: match &page {
+                None => self.parts(),
+                Some(_) => Rc::default(),
+            },
             is_locked,
             ..Feed::default()
         };
@@ -248,7 +261,7 @@ impl Screens {
         self.follow_repository(cx);
         let page = self.page_of(draft);
         if page.is_none_or(|page| page.terminal_box().is_none()) {
-            self.greet(Subject::Draft(draft.into()), &own, window, cx);
+            self.greet(Writes::First(draft.into()), &own, window, cx);
         }
     }
 
@@ -295,6 +308,8 @@ impl Screens {
                 self.show_tabs(cx);
                 self.follow_repository(cx);
             }
+            BoxEvent::OpenChanges => self.open_changes(cx),
+            BoxEvent::Dropped(part) => self.drop_part(part, cx),
             BoxEvent::Attach(wanted) => Self::choose_attachments(own, *wanted, window, cx),
             BoxEvent::AttachPictures(paths) => {
                 Self::attach_pictures(own, paths.clone(), FAILED_TO_PASTE, window, cx);
@@ -325,7 +340,7 @@ impl Screens {
                 let Some(folder) = self.folder_of_new(draft) else {
                     return;
                 };
-                let answer = self.daemon.retry_provider(&folder, provider);
+                let answer = self.daemon.retry_provider(folder.id(), provider);
                 cx.spawn(async move |_, cx| {
                     // If it still fails, the list says why.
                     let _ = answer.await;
@@ -335,12 +350,12 @@ impl Screens {
             }
             BoxEvent::Profile(act) => self.hear_profile_of_new(draft, act, window, cx),
             BoxEvent::SearchFiles(query) => {
-                let folder = self.folder_of_new(draft).unwrap_or_default();
-                self.search_files(&own, &folder, query, cx);
+                let folder = self.folder_of_new(draft);
+                self.search_files(&own, path_of(folder.as_ref()), query, cx);
             }
             BoxEvent::SearchReferences(text) => {
-                let folder = self.folder_of_new(draft).unwrap_or_default();
-                self.search_references(&own, &folder, text, cx);
+                let folder = self.folder_of_new(draft);
+                self.search_references(&own, path_of(folder.as_ref()), text, cx);
             }
             BoxEvent::ListedReferences => self.follow_repository(cx),
             BoxEvent::LinkedChange => self.expect_change(),
@@ -379,7 +394,11 @@ impl Screens {
     fn commanded_by(&self, draft: &str) -> Option<Setup> {
         let folder = self.folder_of_new(draft)?;
         let known = known(&self.told, &self.providers, &self.profiles, Some(&folder));
-        commanded(&self.new_agents.all.get(draft)?.form, known, &folder)
+        commanded(
+            &self.new_agents.all.get(draft)?.form,
+            known,
+            folder.id().as_str(),
+        )
     }
 
     fn hear_profile_of_new(
@@ -399,7 +418,7 @@ impl Screens {
             }
             // They have nothing to do with the agent.
             ProfileAct::Create(_) | ProfileAct::Edit(_) | ProfileAct::EditAll => {
-                self.hear_profile(draft, act, window, cx);
+                self.manage_profile(act, window, cx);
             }
         }
     }
@@ -413,12 +432,7 @@ impl Screens {
         change: impl FnOnce(&mut Form, Known<'_>, &mut LastUsed),
     ) {
         let folder = self.folder_of_new(draft);
-        let known = known(
-            &self.told,
-            &self.providers,
-            &self.profiles,
-            folder.as_deref(),
-        );
+        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
         let NewAgents { all, last } = &mut self.new_agents;
         if let Some(new) = all.get_mut(draft) {
             change(&mut new.form, known, last);
@@ -437,24 +451,19 @@ impl Screens {
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
         let folder = self.folder_of_new(draft);
-        let known = known(
-            &self.told,
-            &self.providers,
-            &self.profiles,
-            folder.as_deref(),
-        );
+        let known = known(&self.told, &self.providers, &self.profiles, folder.as_ref());
         let NewAgents { all, last } = &mut self.new_agents;
         let Some(new) = all.get(draft) else {
             return Ok(());
         };
-        let problem = new
-            .form
-            .problem(known, text, !items.is_empty(), folder.as_deref());
+        let path = folder.as_ref().map(|folder| folder.id().as_str());
+        let problem = new.form.problem(known, text, !items.is_empty(), path);
         if let Some(why) = problem {
             return Err(why);
         }
         new.form.remember(known, last);
         storage(cx).write(LastUsed::NAME, &last.write());
+        let parts = parts_of(&items);
         let (pictures, attachments) = split(items);
         let prompt = Draft {
             text: text.into(),
@@ -462,11 +471,11 @@ impl Screens {
             attachments,
             switch: None,
         };
-        let folder = folder.unwrap_or_default();
+        let folder = path_of(folder.as_ref());
         let Some(workspace) = &new.workspace else {
             return Ok(());
         };
-        let wanted = new.form.agent(known, draft, &workspace.id, &folder, prompt);
+        let wanted = new.form.agent(known, draft, &workspace.id, folder, prompt);
         if let Some(tabs) = self.tabs.get_mut(workspace) {
             tabs.start(draft, text);
         }
@@ -478,7 +487,10 @@ impl Screens {
             // The app may be closing.
             let _ = screens.update_in(cx, |screens, window, cx| {
                 match result {
-                    Ok(agent) => screens.started(&draft, agent, window, cx),
+                    Ok(agent) => {
+                        screens.parts_went(&parts, cx);
+                        screens.started(&draft, agent, window, cx);
+                    }
                     Err(why) => screens.did_not_start(&draft, why.to_string(), window, cx),
                 }
                 screens.show(window, cx);
@@ -497,7 +509,13 @@ impl Screens {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let (chat, events) = self.make_chat(draft, first_chat(agent), window, cx);
+        let new = self.new_agents.all.get(draft);
+        let Some(workspace) = new.and_then(|new| new.workspace.as_ref()) else {
+            return;
+        };
+        // As long as it has none of its own, the agent goes by the client's name for it.
+        let own = workspace.agent(draft);
+        let (chat, events) = self.make_chat(&own, first_chat(agent), window, cx);
         if let Some(new) = self.new_agents.all.get_mut(draft) {
             new.starting = Some(Starting {
                 chat,
@@ -533,12 +551,14 @@ impl Screens {
         let Some(new) = self.new_agents.all.remove(draft) else {
             return;
         };
-        if let Some(workspace) = &new.workspace {
-            self.forget_draft(workspace, draft, cx);
-            if let Some(tabs) = self.tabs.get_mut(workspace) {
-                tabs.started(draft, &agent);
-            }
+        let Some(workspace) = &new.workspace else {
+            return;
+        };
+        self.forget_draft(workspace, draft, cx);
+        if let Some(tabs) = self.tabs.get_mut(workspace) {
+            tabs.started(draft, &agent);
         }
+        let agent = workspace.agent(agent);
         if let Some(Starting { chat, .. }) = new.starting {
             self.hear_from(&chat, &agent, window, cx).detach();
             self.chats.insert(agent, chat);
@@ -563,7 +583,7 @@ impl Screens {
         }
         let own = new.own.clone();
         own.update(cx, |own, cx| own.sent(Err(why), window, cx));
-        self.greet_again(&Subject::Draft(draft.into()));
+        self.greet_again(&Writes::First(draft.into()));
     }
 
     /// Whether the user wrote something that was not sent.

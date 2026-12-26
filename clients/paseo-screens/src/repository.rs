@@ -2,20 +2,29 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Task};
+use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Task, Window};
 use paseo_changes::{Checkout as Seen, Commits, Comparison, Diff, File, Place};
+use paseo_changes_view::asking::{self, Switches};
 use paseo_changes_view::{GitButton, GitButtonStyle, GitEvent, Status, Told};
+use paseo_client::checkouts::branches::{NotSwitched, Stash};
+use paseo_client::checkouts::checks::About;
 use paseo_client::checkouts::{
-    self, ActionKind, CheckoutStatus, Fetched, MergeMethod, PullRequestStatus,
+    self, ActionKind, Activity, CheckoutStatus, Fetched, MergeMethod, PullRequestStatus,
 };
 use paseo_git_actions::{
     Action, Actions, Archiving, Forge, Hosting, Method, Progress, Repository as State, Ship,
     SignIn, Situation,
 };
+use paseo_protocol::CheckoutCheckDetails;
+use paseo_pull_request::PullRequest;
+use paseo_pull_request_view::Shown;
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
+
+use paseo_workspaces_view::RequestTitle;
 
 use crate::daemon::{Can, Checkout, Daemon, FromCheckout, Look};
 
@@ -34,6 +43,8 @@ pub(crate) enum Watcher {
     Tab,
     /// Only needs to know which commits there are.
     Commit,
+    /// The panel of the pull request.
+    Request,
 }
 
 pub(crate) struct Repository {
@@ -45,6 +56,8 @@ pub(crate) struct Repository {
     status: Fetched<CheckoutStatus>,
     request: Fetched<PullRequestStatus>,
     commits: Fetched<checkouts::Commits>,
+    /// What people wrote about the pull request, and what of it to show.
+    activity: (Fetched<Activity>, Option<Arc<Activity>>),
     diff: Diff,
     /// All that show changes compare the same.
     comparison: Comparison,
@@ -83,6 +96,7 @@ impl Repository {
             status: Fetched::default(),
             request: Fetched::default(),
             commits: Fetched::default(),
+            activity: (Fetched::default(), None),
             diff: Diff::default(),
             comparison,
             ignores_spaces: false,
@@ -97,6 +111,12 @@ impl Repository {
 
     pub(crate) fn button(&self) -> &Entity<GitButton> {
         &self.button
+    }
+
+    /// False also as long as nobody knows.
+    pub(crate) fn is_git(&self) -> bool {
+        let status = self.status.value.as_ref();
+        status.is_some_and(|status| status.git.is_some())
     }
 
     pub(crate) fn follow(
@@ -141,14 +161,18 @@ impl Repository {
     }
 
     fn look(&self, cx: &mut App) {
-        let shows_changes = |watcher: &Watcher| *watcher != Watcher::Commit;
+        let shows_changes = |watcher: &Watcher| matches!(watcher, Watcher::Explorer | Watcher::Tab);
+        let lists_commits = |watcher: &Watcher| *watcher != Watcher::Request;
         let look = Look {
             comparison: self.comparison,
             ignores_spaces: self.ignores_spaces,
         };
         let look = self.watchers.iter().any(shows_changes).then_some(look);
         self.checkout.look(look, cx);
-        self.checkout.list_commits(!self.watchers.is_empty(), cx);
+        let lists_commits = self.watchers.iter().any(lists_commits);
+        self.checkout.list_commits(lists_commits, cx);
+        let sees_request = self.watchers.contains(&Watcher::Request);
+        self.checkout.follow_activity(sees_request, cx);
     }
 
     pub(crate) fn is_connected(&self) -> bool {
@@ -178,6 +202,7 @@ impl Repository {
             FromCheckout::Status(status) => self.status = status,
             FromCheckout::PullRequest(request) => self.request = request,
             FromCheckout::Commits(commits) => self.commits = commits,
+            FromCheckout::Activity(activity, shown) => self.activity = (activity, shown),
             FromCheckout::Changes(diff) => self.diff = diff,
             FromCheckout::Progress(progress) => self.progress = progress,
         }
@@ -242,6 +267,65 @@ impl Repository {
         self.progress.get(&kind).copied().unwrap_or_default()
     }
 
+    /// What the tab of the pull request says.
+    pub(crate) fn request_title(&self) -> RequestTitle {
+        match self.read_request(None, 0.) {
+            Some(request) => RequestTitle::Number(request.number.0),
+            None if self.request.is_first() => RequestTitle::Loading,
+            None => RequestTitle::None,
+        }
+    }
+
+    pub(crate) fn has_request(&self) -> bool {
+        let request = self.request.value.as_deref();
+        let request = request.and_then(|told| told.pull_request.as_ref());
+        request.is_some_and(|said| !said.url.trim().is_empty() || said.number.is_some())
+    }
+
+    fn read_request(&self, activity: Option<&Activity>, now_ms: f64) -> Option<PullRequest> {
+        let told = self.request.value.as_deref()?.pull_request.as_ref()?;
+        let messages = activity.map_or(&[][..], |activity| &activity.items);
+        PullRequest::read(self.hosting().forge, told, messages, now_ms)
+    }
+
+    /// Everything for the panel of the pull request, except for the jobs of its pipeline.
+    pub(crate) fn told_request(&self, now_ms: f64) -> paseo_pull_request_view::Told {
+        let (activity, to_show) = &self.activity;
+        let told = self.request.value.as_deref();
+        let has_failed =
+            self.request.failure.is_some() || told.is_some_and(|told| told.error.is_some());
+        let shown = match self.read_request(to_show.as_deref(), now_ms) {
+            Some(request) => Shown::Request {
+                request: Arc::new(request),
+                waits_for_messages: activity.is_first() && to_show.is_none(),
+            },
+            None if has_failed => Shown::Failed,
+            None if self.request.is_first() => Shown::Loading,
+            None => Shown::Nothing,
+        };
+        paseo_pull_request_view::Told {
+            shown,
+            refreshes: self.can.refresh.then_some(self.is_refreshing()),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn is_on_github(&self) -> bool {
+        self.hosting().forge == Forge::GitHub
+    }
+
+    fn is_refreshing(&self) -> bool {
+        self.progress_of(ActionKind::Refresh) == checkouts::Progress::Running
+    }
+
+    pub(crate) fn tell_check(
+        &self,
+        about: About,
+        cx: &mut App,
+    ) -> Task<Result<Option<CheckoutCheckDetails>, String>> {
+        self.checkout.tell_check(about, cx)
+    }
+
     /// Everything for the panel of changes.
     pub(crate) fn told(&self) -> Told {
         let status = match (&self.status.value, &self.status.failure) {
@@ -252,11 +336,10 @@ impl Repository {
             }),
             (None, None) => Status::Checking,
         };
-        let is_refreshing = self.progress_of(ActionKind::Refresh) == checkouts::Progress::Running;
         Told {
             status,
             diff: self.diff.clone(),
-            refreshes: self.can.refresh.then_some(is_refreshing),
+            refreshes: self.can.refresh.then_some(self.is_refreshing()),
             hosting: self.hosting(),
             commits: match self.can.list_commits {
                 true => Commits::from(&self.commits),
@@ -264,6 +347,7 @@ impl Repository {
             },
             is_offline: !self.is_connected,
             sets_base: self.can.set_base,
+            ..Told::default()
         }
     }
 
@@ -345,7 +429,7 @@ impl Repository {
     }
 
     pub(crate) fn refresh(&self, cx: &mut Context<Self>) {
-        if self.progress_of(ActionKind::Refresh) == checkouts::Progress::Running {
+        if self.is_refreshing() {
             return;
         }
         self.do_quietly(
@@ -355,9 +439,8 @@ impl Repository {
         );
     }
 
-    pub(crate) fn discard(&self, paths: Vec<String>, cx: &mut Context<Self>) {
-        let discard = checkouts::Action::Discard(paths);
-        self.do_quietly(discard, "Failed to discard changes", cx);
+    pub(crate) fn discard(&self, paths: Vec<String>, cx: &mut App) -> Task<Result<(), String>> {
+        self.checkout.run(checkouts::Action::Discard(paths), cx)
     }
 
     /// Only a failure is told.
@@ -375,15 +458,12 @@ impl Repository {
         self.checkout.branches(cx)
     }
 
-    /// The question about what is not committed is still to come. Until then it says why not.
-    pub(crate) fn switch(&self, branch: &str, cx: &mut Context<Self>) {
-        let switching = self.checkout.switch(branch, cx);
-        cx.spawn(async move |_, cx| {
-            if let Err(why) = switching.await {
-                cx.update(|cx| complain(why, "Failed to switch branch", cx));
-            }
-        })
-        .detach();
+    /// Asks about what is not committed or was put aside, and tells what goes wrong.
+    pub(crate) fn switch(&self, to: &str, window: &mut Window, cx: &mut App) {
+        let git = self.status.value.as_ref();
+        let from = git.and_then(|status| Seen::from(&**status).git?.branch);
+        let folder = Rc::new(Branches(self.checkout.clone()));
+        asking::switch_branch(folder, from, to.to_owned(), window, cx);
     }
 
     pub(crate) fn bases(&self, text: &str, cx: &mut App) -> Task<Result<Vec<String>, String>> {
@@ -395,13 +475,50 @@ impl Repository {
     }
 }
 
+struct Branches(Rc<dyn Checkout>);
+
+impl Switches for Branches {
+    type Stash = Stash;
+
+    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), asking::NotSwitched>> {
+        let switching = self.0.switch(branch, cx);
+        cx.spawn(async move |_| {
+            switching.await.map_err(|not| match not {
+                NotSwitched::Uncommitted(why) => {
+                    asking::NotSwitched::Uncommitted(why.to_string().into())
+                }
+                NotSwitched::Failed(why) => asking::NotSwitched::Failed(why.to_string().into()),
+            })
+        })
+    }
+
+    fn put_aside(&self, branch: Option<&str>, cx: &mut App) -> Task<Result<(), SharedString>> {
+        told(self.0.put_aside(branch, cx), cx)
+    }
+
+    fn stash_of(&self, branch: &str, cx: &mut App) -> Task<Result<Option<Stash>, SharedString>> {
+        told(self.0.stash_of(branch, cx), cx)
+    }
+
+    fn bring_back(&self, stash: Stash, cx: &mut App) -> Task<Result<(), SharedString>> {
+        told(self.0.bring_back(stash, cx), cx)
+    }
+}
+
+fn told<T: 'static>(answer: Task<Result<T, String>>, cx: &App) -> Task<Result<T, SharedString>> {
+    cx.spawn(async move |_| answer.await.map_err(SharedString::from))
+}
+
 /// The daemon's own words, if it has any.
-pub(crate) fn complain(why: String, otherwise: &'static str, cx: &mut App) {
-    let text: SharedString = match why.trim() {
+pub(crate) fn words(why: String, otherwise: &'static str) -> SharedString {
+    match why.trim() {
         "" => otherwise.into(),
         _ => why.into(),
-    };
-    toast::show(Toast::error(text), cx);
+    }
+}
+
+pub(crate) fn complain(why: String, otherwise: &'static str, cx: &mut App) {
+    toast::show(Toast::error(words(why, otherwise)), cx);
 }
 
 fn ship_name(root: &str) -> String {

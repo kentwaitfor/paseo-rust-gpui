@@ -10,7 +10,6 @@ use crate::provider_icon::ProviderIcon;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Activity,
-    AlignJustify,
     Archive,
     ArchiveRestore,
     ArrowDown,
@@ -50,6 +49,7 @@ pub enum Icon {
     CircleDot,
     CircleGauge,
     CircleQuestionMark,
+    CircleSlash,
     CircleX,
     ClipboardPaste,
     Clock,
@@ -104,6 +104,7 @@ pub enum Icon {
     GitMerge,
     GitPullRequest,
     GitPullRequestClosed,
+    GitPullRequestDraft,
     Gitea,
     Globe,
     GripVertical,
@@ -128,6 +129,8 @@ pub enum Icon {
     ListChevronsUpDown,
     ListFilter,
     ListTodo,
+    /// Paseo's own: a gear for what a person has to start.
+    Manual,
     Maximize,
     Maximize2,
     MessageCircle,
@@ -169,6 +172,7 @@ pub enum Icon {
     Scissors,
     Scan,
     Search,
+    Send,
     Server,
     Settings,
     Shield,
@@ -193,6 +197,7 @@ pub enum Icon {
     Summary,
     Tag,
     Terminal,
+    TextAlignJustify,
     TextWrap,
     TestTube,
     Trash,
@@ -230,7 +235,6 @@ impl Icon {
     const fn file(self) -> &'static str {
         match self {
             Self::Activity => include_str!("../assets/icons/activity.svg"),
-            Self::AlignJustify => include_str!("../assets/icons/text-align-justify.svg"),
             Self::Archive => include_str!("../assets/icons/archive.svg"),
             Self::ArchiveRestore => include_str!("../assets/icons/archive-restore.svg"),
             Self::ArrowDown => include_str!("../assets/icons/arrow-down.svg"),
@@ -272,6 +276,7 @@ impl Icon {
             Self::CircleDot => include_str!("../assets/icons/circle-dot.svg"),
             Self::CircleGauge => include_str!("../assets/icons/circle-gauge.svg"),
             Self::CircleQuestionMark => include_str!("../assets/icons/circle-question-mark.svg"),
+            Self::CircleSlash => include_str!("../assets/icons/circle-slash.svg"),
             Self::CircleX => include_str!("../assets/icons/circle-x.svg"),
             Self::ClipboardPaste => include_str!("../assets/icons/clipboard-paste.svg"),
             Self::Clock => include_str!("../assets/icons/clock.svg"),
@@ -328,6 +333,9 @@ impl Icon {
             Self::GitPullRequestClosed => {
                 include_str!("../assets/icons/git-pull-request-closed.svg")
             }
+            Self::GitPullRequestDraft => {
+                include_str!("../assets/icons/git-pull-request-draft.svg")
+            }
             Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
             Self::Globe => include_str!("../assets/icons/globe.svg"),
             Self::GripVertical => include_str!("../assets/icons/grip-vertical.svg"),
@@ -352,6 +360,7 @@ impl Icon {
             Self::ListChevronsUpDown => include_str!("../assets/icons/list-chevrons-up-down.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
             Self::ListTodo => include_str!("../assets/icons/list-todo.svg"),
+            Self::Manual => include_str!("../assets/manual-status.svg"),
             Self::Maximize => include_str!("../assets/icons/maximize.svg"),
             Self::Maximize2 => include_str!("../assets/icons/maximize-2.svg"),
             Self::MessageCircle => include_str!("../assets/icons/message-circle.svg"),
@@ -391,6 +400,7 @@ impl Icon {
             Self::Scissors => include_str!("../assets/icons/scissors.svg"),
             Self::Scan => include_str!("../assets/icons/scan.svg"),
             Self::Search => include_str!("../assets/icons/search.svg"),
+            Self::Send => include_str!("../assets/icons/send.svg"),
             Self::Server => include_str!("../assets/icons/server.svg"),
             Self::Settings => include_str!("../assets/icons/settings.svg"),
             Self::Shield => include_str!("../assets/icons/shield.svg"),
@@ -415,6 +425,9 @@ impl Icon {
             Self::Summary => include_str!("../assets/icons/summary.svg"),
             Self::Tag => include_str!("../assets/icons/tag.svg"),
             Self::Terminal => include_str!("../assets/icons/terminal.svg"),
+            Self::TextAlignJustify => {
+                include_str!("../assets/icons/text-align-justify.svg")
+            }
             Self::TextWrap => include_str!("../assets/icons/text-wrap.svg"),
             Self::TestTube => include_str!("../assets/icons/test-tube.svg"),
             Self::Trash => include_str!("../assets/icons/trash.svg"),

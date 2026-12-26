@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use paseo_content::changes::Kind;
 use paseo_content::diff::{
-    Arrangement, Body, Change, Document, File, HEADER, Hit, Hunk, Line, Position, Ruler, Selection,
-    Setting, Span,
+    Arrangement, Body, Change, Document, File, HEADER, Hit, Hunk, Line, Position, Rooms, Ruler,
+    Selection, Setting, Side, Span, Spot,
 };
 
 const LETTER: f64 = 7.;
@@ -132,4 +132,46 @@ fn what_is_read_stays_in_place_from_unified_to_split() {
     let split = document(Arrangement::Split, &[], Some(unified));
     // Two changed lines are next to each other now, and the lines without a header get one.
     assert_eq!(split.scroll_after(&held), scroll);
+}
+
+#[test]
+fn what_is_written_about_a_line_has_room_below_it() {
+    let spot = |side, number| Spot {
+        path: "a.rs".into(),
+        side,
+        number,
+    };
+    let rooms = [(spot(Side::Old, 1), 88.), (spot(Side::New, 1), 148.)];
+    for (arrangement, expected) in [
+        (Arrangement::Unified, vec![0., 88., 148., 0., 0.]),
+        // Both are in one row, which has room for the higher one.
+        (Arrangement::Split, vec![0., 148., 0., 0.]),
+    ] {
+        let mut document = document(arrangement, &[], None);
+        let before = document.height();
+        let mut scroll = HEADER + 3.5 * LINE;
+        let held = document.hold(scroll);
+        document.make_room(&rooms.iter().cloned().collect());
+        document.settle_at(&mut scroll, VIEW, Some(held), &Even);
+        let rows = &document.sections()[0].rows;
+        assert_eq!(
+            rows.iter().map(|row| row.room).collect::<Vec<_>>(),
+            expected
+        );
+        assert!(rows.iter().all(|row| row.text_height() == LINE));
+        let more: f64 = expected.iter().sum();
+        assert_eq!(document.height(), before + more);
+        // What was read stays where it was.
+        assert_eq!(scroll, HEADER + 3.5 * LINE + more);
+
+        let below = HEADER + rows[1].top + LINE;
+        assert!(document.hit(300., below - 1., 0., 0.).is_some());
+        assert_eq!(document.hit(300., below + 1., 0., 0.), None);
+        let cell = rows[1].cells().and_then(|cells| cells.get(0)).unwrap();
+        assert_eq!(document.sections()[0].spot(cell), Some(spot(Side::Old, 1)));
+
+        document.make_room(&Rooms::default());
+        document.settle_at(&mut 0., VIEW, None, &Even);
+        assert_eq!(document.height(), before);
+    }
 }

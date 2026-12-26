@@ -1,7 +1,9 @@
 //! The page of changes, or why there is none.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Div, Entity, EventEmitter, SharedString, Window, div, px};
+use gpui::{
+    AnyElement, AnyView, Context, Div, Entity, EventEmitter, Role, SharedString, Window, div, px,
+};
 use paseo_changes::Comparison;
 use paseo_ui::button::ghost_button;
 use paseo_ui::content::Diffs;
@@ -28,12 +30,16 @@ pub enum Says {
     Empty(Option<Comparison>),
 }
 
+const EMPTY: &str = "No changes to display";
+
 /// Somebody wants to see this comparison instead.
 pub struct Switched(pub Comparison);
 
 pub struct Body {
     diffs: Entity<Diffs>,
     says: Says,
+    /// What floats over all of it.
+    over: Option<AnyView>,
 }
 
 impl EventEmitter<Switched> for Body {}
@@ -43,7 +49,13 @@ impl Body {
         Self {
             diffs,
             says: Says::Checking,
+            over: None,
         }
+    }
+
+    pub fn float(&mut self, over: impl Into<AnyView>, cx: &mut Context<Self>) {
+        self.over = Some(over.into());
+        cx.notify();
     }
 
     pub fn say(&mut self, says: Says, cx: &mut Context<Self>) {
@@ -83,6 +95,8 @@ impl Render for Body {
                 .into_any_element(),
             Says::Failed(message) => page()
                 .named(names::MESSAGE)
+                .role(Role::Label)
+                .aria_label(message.clone())
                 .px_6()
                 .child(
                     text(message.clone())
@@ -132,13 +146,19 @@ impl Render for Body {
                 });
                 page()
                     .named(names::MESSAGE)
+                    .role(Role::Group)
+                    .aria_label(EMPTY)
                     .gap_2()
-                    .child(text("No changes".into()))
+                    .child(text(EMPTY.into()))
                     .children(button)
                     .into_any_element()
             }
         };
-        div().size_full().child(content)
+        div()
+            .relative()
+            .size_full()
+            .child(content)
+            .children(self.over.clone())
     }
 }
 

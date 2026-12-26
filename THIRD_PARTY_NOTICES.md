@@ -80,9 +80,13 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-command-center-view/src` | Written in Rust after the command center of Paseo's app, on wide windows and on phones, with its texts, sizes and test IDs |
 | `clients/paseo-command-center-view/tests/original-places.json` | Where Paseo's app draws its command center with made-up workspaces in 18 looks, measured in its web app |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
-| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the comments on them, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-files/src`, `clients/paseo-files-view/src` | Written in Rust after the tree and the search of files and the view of one file in Paseo's app, with their texts, sizes and test IDs |
+| `clients/paseo-review/src` | Written in Rust after the part of Paseo's app that keeps the comments on changes and puts them together for an agent, with its texts |
 | `clients/paseo-git-actions/src` | Written in Rust after the part of Paseo's app that decides which Git actions it offers, with its texts |
+| `clients/paseo-pull-request/src` | Written in Rust after the part of Paseo's app that decides what its panel of a pull request shows and what an agent is given of it, with its texts |
+| `clients/paseo-pull-request/tests/original-pull-requests.jsonl` | What Paseo's app showed of 80 random pull requests, recorded from its source |
+| `clients/paseo-pull-request-view/src` | Written in Rust after the panel of a pull request in Paseo's app, with its texts, sizes and test IDs |
 | `clients/paseo-git-actions/tests/original-offers.jsonl` | Which Git actions Paseo's app offered in 250 random repositories, recorded from its source |
 | `clients/paseo-changes/tests/original-changes.jsonl` | What Paseo's client made of 30 random stories of changed files, recorded from its source |
 | `clients/paseo-content/src` | Written in Rust after the way Paseo's app prepares, reads and copies markdown, finds links in it and tells what changed in a file |
@@ -110,10 +114,11 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-hosts/tests/original-registry.jsonl` | How Paseo's app kept 300 random lists of hosts, recorded from its source |
 | `clients/paseo-settings/src` | Written in Rust after the rules by which Paseo's app keeps a person's choices |
 | `clients/paseo-settings/tests/original-settings*.jsonl` | How Paseo's app read, changed and kept 300 random sets of choices, recorded from its source |
+| `clients/paseo-mermaid/src`, `clients/paseo-mermaid-web/src`, `clients/paseo-app/src/diagrams.rs` | Written in Rust after the way Paseo's app sets up Mermaid and leaves out dates that overlap |
 | `clients/paseo-ui/src` | Written in Rust after Paseo's app, with its themes, sizes, layout, startup screen, sidebar, pickers, menus, cards, sheets and the way it shows markdown |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |
-| `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, copied from its app without changes to the shapes |
+| `clients/paseo-ui/assets`, except its `brands`, `fonts`, `icons`, `file-icons` and `providers` folders | Paseo's logo, and the icon of a job that somebody has to start, which Paseo made after the one of GitLab. Copied from its app without changes to the shapes |
 | `clients/paseo-ui/tests/original-themes.json` | The colors and sizes that Paseo's app computes, recorded from its source |
 | `clients/paseo-ui/tests/original-layouts.jsonl` | How Paseo's app divides 300 windows, recorded from its source |
 | `clients/paseo-terminal/src` | Written in Rust after the terminals of Paseo's app and the part of its protocol package about their input and profiles, with their texts |
@@ -519,6 +524,38 @@ for code. Its license:
 > FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 > OTHER DEALINGS IN THE FONT SOFTWARE.
 
+## KaTeX and RaTeX
+
+The app lays formulas out with the crates of RaTeX, <https://github.com/erweixin/RaTeX>, version 0.1.14, licensed under
+the MIT License. `clients/paseo-ui/src/content/formula.rs` divides formulas into lines after RaTeX and KaTeX,
+<https://github.com/KaTeX/KaTeX>, which are both licensed under the MIT License:
+
+> The MIT License (MIT)
+>
+> Copyright (c) 2013-2020 Khan Academy and other contributors
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
+
+The fonts in `clients/paseo-ui/assets/fonts/katex` are those of KaTeX, copied without changes. When the app starts, it
+gives each of them its own family name in memory. Copyright (c) 2009-2010 Design Science, Inc. and (c) 2014-2018 Khan
+Academy. They are licensed under the SIL Open Font License, Version 1.1, whose text is next to them in `OFL.txt`.
+
 ## Lezer
 
 <https://lezer.codemirror.net>\
@@ -538,9 +575,21 @@ the same text as above.
 <https://codemirror.net>\
 Copyright (C) 2018-2021 by Marijn Haverbeke and others
 
-`crates/paseo-highlight/src/stream` was written in Rust after `@codemirror/language` 6.12.4, and the languages that use it
-in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
-License, with the same text as above.
+`crates/paseo-highlight/src/stream` and `crates/paseo-highlight/src/syntax` were written in Rust after
+`@codemirror/language` 6.12.4, and the languages that use `stream` in `crates/paseo-highlight/src/languages` after
+`@codemirror/legacy-modes` 6.5.3. `moving.rs` in `syntax` was written after `@codemirror/commands` 6.10.4.
+`buffer.rs`, `commands.rs`, `comments.rs`, `going.rs` and `search.rs` in `clients/paseo-content/src/source` were written
+after `@codemirror/commands` 6.10.4, `@codemirror/state` 6.7.1 and `@codemirror/search` 6.7.1, and
+`clients/paseo-ui/src/content/source` after `@codemirror/view` 6.43.6. All are
+available under the MIT License, with the same text as above.
+
+## Vim keys for CodeMirror
+
+<https://github.com/replit/codemirror-vim>\
+Copyright (C) 2018-2021 by Marijn Haverbeke and others
+
+`clients/paseo-vim` is a translation of `@replit/codemirror-vim` 6.3.0 to Rust. It is under the MIT License, with the same
+text as above.
 
 ## Grammars for C#, Nix, HCL, Elixir and Svelte
 
@@ -665,6 +714,59 @@ Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugi
 | [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
 | [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
 | [zod](https://github.com/colinhacks/zod) 4.6.7 | MIT |
+
+## Packages that draw diagrams
+
+`clients/paseo-mermaid` draws Mermaid diagrams with [merman](https://crates.io/crates/merman/0.14.0), which was made after
+Mermaid. The apps contain these packages because of it, without changes. Each link leads to the page of that version,
+with its source. That is also where the source of the three packages under the Mozilla Public License 2.0 (cssparser,
+cssparser-macros and dtoa-short) can be downloaded.
+
+| Package | License |
+| --- | --- |
+| [cssparser](https://crates.io/crates/cssparser/0.38.0) 0.38.0 | MPL-2.0 |
+| [cssparser-macros](https://crates.io/crates/cssparser-macros/0.7.1) 0.7.1 | MPL-2.0 |
+| [dtoa](https://crates.io/crates/dtoa/1.0.11) 1.0.11 | MIT OR Apache-2.0 |
+| [dtoa-short](https://crates.io/crates/dtoa-short/0.3.5) 0.3.5 | MPL-2.0 |
+| [dugong](https://crates.io/crates/dugong/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [dugong-graphlib](https://crates.io/crates/dugong-graphlib/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [granit-parser](https://crates.io/crates/granit-parser/3.1.1) 3.1.1 | MIT OR Apache-2.0 |
+| [html5ever](https://crates.io/crates/html5ever/0.40.1) 0.40.1 | MIT OR Apache-2.0 |
+| [json5](https://crates.io/crates/json5/1.3.8) 1.3.8 | MIT |
+| [manatee](https://crates.io/crates/manatee/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [markup5ever](https://crates.io/crates/markup5ever/0.40.0) 0.40.0 | MIT OR Apache-2.0 |
+| [merman](https://crates.io/crates/merman/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-core](https://crates.io/crates/merman-core/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-core-flow](https://crates.io/crates/merman-core-flow/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-core-graph](https://crates.io/crates/merman-core-graph/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-core-preprocess](https://crates.io/crates/merman-core-preprocess/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-core-sequence](https://crates.io/crates/merman-core-sequence/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-core-structured](https://crates.io/crates/merman-core-structured/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-markup](https://crates.io/crates/merman-markup/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-model](https://crates.io/crates/merman-model/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-render](https://crates.io/crates/merman-render/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-render-charts](https://crates.io/crates/merman-render-charts/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-render-core](https://crates.io/crates/merman-render-core/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-render-flow](https://crates.io/crates/merman-render-flow/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-render-graph](https://crates.io/crates/merman-render-graph/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-render-sequence](https://crates.io/crates/merman-render-sequence/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-render-structured](https://crates.io/crates/merman-render-structured/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-theme-contract](https://crates.io/crates/merman-theme-contract/0.14.0) 0.14.0 | MIT OR Apache-2.0 |
+| [merman-unicode-linebreak](https://crates.io/crates/merman-unicode-linebreak/0.14.0) 0.14.0 | Apache-2.0 |
+| [phf](https://crates.io/crates/phf/0.14.0) 0.14.0 | MIT |
+| [phf_generator](https://crates.io/crates/phf_generator/0.14.0) 0.14.0 | MIT |
+| [phf_macros](https://crates.io/crates/phf_macros/0.14.0) 0.14.0 | MIT |
+| [phf_shared](https://crates.io/crates/phf_shared/0.14.0) 0.14.0 | MIT |
+| [precomputed-hash](https://crates.io/crates/precomputed-hash/0.1.1) 0.1.1 | MIT |
+| [pulldown-cmark](https://crates.io/crates/pulldown-cmark/0.13.6) 0.13.6 | MIT |
+| [quick-xml](https://crates.io/crates/quick-xml/0.42.0) 0.42.0 | MIT |
+| [ryu-js](https://crates.io/crates/ryu-js/1.0.4) 1.0.4 | Apache-2.0 OR BSL-1.0 |
+| [serde_path_to_error](https://crates.io/crates/serde_path_to_error/0.1.20) 0.1.20 | MIT OR Apache-2.0 |
+| [string_cache](https://crates.io/crates/string_cache/0.11.0) 0.11.0 | MIT OR Apache-2.0 |
+| [tendril](https://crates.io/crates/tendril/0.5.1) 0.5.1 | MIT OR Apache-2.0 |
+| [unicase](https://crates.io/crates/unicase/2.10.0) 2.10.0 | MIT OR Apache-2.0 |
+| [unicode-general-category](https://crates.io/crates/unicode-general-category/1.1.0) 1.1.0 | Apache-2.0 |
+| [web_atoms](https://crates.io/crates/web_atoms/0.3.0) 0.3.0 | MIT OR Apache-2.0 |
 
 ## Packages
 

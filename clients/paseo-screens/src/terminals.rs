@@ -11,7 +11,7 @@ use paseo_ui::rename::Rename;
 use paseo_ui::shortcuts::TERMINAL;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Subject, WorkspaceKey};
+use paseo_workspaces::{Subject, TerminalId, WorkspaceKey};
 use paseo_workspaces_view::{NewTabs, TerminalProfile};
 
 use crate::screens::Screens;
@@ -154,7 +154,7 @@ impl Screens {
         let list = self.selected.as_ref().and_then(|key| self.lists.get(key));
         let terminal = list.and_then(|list| list.get(id)).cloned();
         let now = terminal.map(|terminal| terminal.title.unwrap_or(terminal.name));
-        let (daemon, own) = (self.daemon.clone(), id.to_owned());
+        let (daemon, own) = (self.daemon.clone(), TerminalId::new(id));
         let save = Box::new(move |title: String, cx: &mut App| {
             daemon.rename_terminal(&own, title.trim(), cx)
         });

@@ -239,7 +239,7 @@ fn write(item: &Item, now: u64) -> Option<Value> {
             "fileName": picture.name, "byteSize": picture.bytes.len(), "createdAt": now,
         } })),
         // As in Paseo, it is gone after a restart.
-        Item::Chat(_) => None,
+        Item::Chat(_) | Item::Part(_) => None,
         Item::File(file) => Some(json!({ "kind": "file", "attachment": file })),
         Item::Returned(attachment) => {
             Some(json!({ "kind": "agent_attachment", "attachment": attachment }))

@@ -160,8 +160,9 @@ impl Plain {
             side: Side::Left,
         };
         let shaped = self.shaped(style, window);
-        let lines = with_fonts(style, window, |fonts| {
-            shaped.passage.lines(width, setting, fonts)
+        let (lines, reach) = with_fonts(style, window, |fonts| {
+            let lines = shaped.passage.lines(width, setting, fonts);
+            (lines, fonts.reach(setting.face))
         });
         let height = lines.last().map_or(0., |line| line.top + line.height);
         let text = SetText {
@@ -170,6 +171,7 @@ impl Plain {
             x: 0.,
             y: 0.,
             space: shaped.space,
+            reach,
             is_marker: false,
         };
         Page {

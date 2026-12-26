@@ -30,6 +30,41 @@ fn at(x: f32, y: f32) -> Point<Pixels> {
     point(px(x), px(y))
 }
 
+/// Where a letter begins in a file of [`written`] with less than ten lines. Halves are between two
+/// letters.
+fn letter(line: usize, letter: f32) -> Point<Pixels> {
+    at(36. + 7.2 * letter, 57. + 18. * line as f32)
+}
+
+/// The same on the right side of two.
+fn right(line: usize, at: f32) -> Point<Pixels> {
+    letter(line, at) + self::at(400., 0.)
+}
+
+/// A new file with these lines.
+fn written(lines: &[&str]) -> Arc<File> {
+    let count = lines.len() as u64;
+    let line = |kind, text: &str| Line {
+        kind,
+        text: text.to_owned(),
+        pieces: vec![],
+    };
+    let header = line(Kind::Header, "@@ -0,0 +1 @@");
+    let added = lines.iter().map(|text| line(Kind::Added, text));
+    Arc::new(File {
+        path: "src/new.rs".into(),
+        old_path: None,
+        change: Change::Added,
+        additions: count,
+        deletions: 0,
+        body: Body::Hunks(vec![Hunk {
+            old: Span { start: 0, count: 0 },
+            new: Span { start: 1, count },
+            lines: std::iter::once(header).chain(added).collect(),
+        }]),
+    })
+}
+
 impl Person {
     fn reads(files: Vec<Arc<File>>) -> Self {
         let shown = Rc::new(RefCell::new(None));
@@ -102,6 +137,24 @@ impl Person {
             self.down(position, count);
             self.up(position, count);
         }
+    }
+
+    /// Presses `count` times, and moves on to the second place during the last one. It gives back
+    /// what copying gives then.
+    fn drags(&mut self, count: usize, from: Point<Pixels>, to: Point<Pixels>) -> Option<String> {
+        self.click(from, count - 1);
+        self.down(from, count);
+        self.drag_to(to);
+        self.up(to, count);
+        self.copies()
+    }
+
+    fn writes(&mut self, arrangement: Arrangement, wraps: bool) {
+        self.change(|diffs, cx| {
+            diffs.set_arrangement(arrangement, cx);
+            diffs.set_wraps(wraps, cx);
+        });
+        self.driver.wait(Duration::from_millis(20));
     }
 
     fn scroll(&mut self, position: Point<Pixels>, by: Point<Pixels>) {
@@ -301,4 +354,153 @@ fn a_very_long_line_does_not_stop_anybody() {
     // It takes far less, but this also runs on busy machines.
     assert!(start.elapsed() < Duration::from_secs(20));
     println!("{:?}", start.elapsed());
+}
+
+#[test]
+fn another_drag_takes_the_place_of_the_first() {
+    let mut person = Person::reads(vec![written(&["ABCDE", "FGHIJ"])]);
+    let on = person.drags(1, letter(0, 2.), letter(1, 3.));
+    assert_eq!(on.as_deref(), Some("CDE\nFGH"));
+    let back = person.drags(1, letter(1, 5.), letter(0, 3.));
+    assert_eq!(back.as_deref(), Some("DE\nFGHIJ"));
+}
+
+#[test]
+fn two_clicks_take_the_word_that_they_are_on() {
+    let mut person = Person::reads(vec![written(&["call(foo bar)"])]);
+    for (place, word) in [(3.75, "call"), (4.1, "("), (6., "foo")] {
+        person.click(letter(0, place), 2);
+        assert_eq!(person.copies().as_deref(), Some(word), "{place}");
+    }
+}
+
+#[test]
+fn a_drag_after_two_clicks_goes_on_in_words() {
+    let mut person = Person::reads(vec![written(&["alpha bravo charlie", "delta echo"])]);
+    for (from, to, words) in [
+        (letter(0, 8.), letter(0, 14.), "bravo charlie"),
+        (letter(0, 14.), letter(0, 2.), "alpha bravo charlie"),
+        (letter(0, 14.), letter(1, 1.), "charlie\ndelta"),
+        (letter(1, 7.), letter(0, 14.), "charlie\ndelta echo"),
+    ] {
+        assert_eq!(person.drags(2, from, to).as_deref(), Some(words));
+    }
+}
+
+#[test]
+fn a_drag_after_three_clicks_goes_on_in_lines() {
+    let mut person = Person::reads(vec![written(&["alpha", "bravo", "charlie"])]);
+    for (from, to) in [(0, 2), (2, 0)] {
+        let lines = person.drags(3, letter(from, 2.), letter(to, 3.));
+        assert_eq!(lines.as_deref(), Some("alpha\nbravo\ncharlie"));
+    }
+}
+
+#[test]
+fn a_drag_stays_on_its_side() {
+    let mut person = Person::reads(vec![written(&["RIGHT-ONE", "RIGHT-TWO"])]);
+    person.writes(Arrangement::Split, false);
+    for (count, from, to, text) in [
+        (1, right(0, 1.), right(1, 5.), "IGHT-ONE\nRIGHT"),
+        (2, right(0, 7.), right(1, 3.), "ONE\nRIGHT"),
+        (3, right(1, 3.), right(0, 4.), "RIGHT-ONE\nRIGHT-TWO"),
+    ] {
+        assert_eq!(person.drags(count, from, to).as_deref(), Some(text));
+    }
+}
+
+#[test]
+fn a_broken_line_is_copied_in_one_piece() {
+    let letters: String = ('a'..='z').cycle().take(300).collect();
+    let mut person = Person::reads(vec![written(&[&letters])]);
+    person.writes(Arrangement::Unified, true);
+    let rest = person.drags(1, letter(1, 0.), letter(2, 200.));
+    let rest = rest.expect("there is a second row");
+    let row = letters.len() - rest.len();
+    assert!(row > 50 && letters.ends_with(&rest), "{row}");
+    let part = person.drags(1, letter(0, 35.), letter(1, 20.));
+    assert_eq!(part.as_deref(), Some(&letters[35..row + 20]));
+    person.click(letter(1, 20.), 3);
+    assert_eq!(person.copies().as_deref(), Some(letters.as_str()));
+
+    let words = format!("{}bravo charlie", "alpha ".repeat(40));
+    let mut person = Person::reads(vec![written(&[&words])]);
+    person.writes(Arrangement::Unified, true);
+    // From the second row to the end, which is in the third.
+    let text = person.drags(2, letter(1, 1.), letter(2, 200.));
+    let text = text.expect("some words");
+    assert!(words.ends_with(&text) && text.starts_with("alpha "));
+}
+
+#[test]
+fn a_line_is_where_it_was_scrolled_to() {
+    let digits = "0123456789".repeat(50);
+    let mut person = Person::reads(vec![written(&[&digits])]);
+    let header = person.top(&diff_header(0));
+    person.scroll(letter(0, 5.), at(72., 0.));
+    assert_eq!(person.top(&diff_header(0)), header);
+    let text = person.drags(1, letter(0, 38.), letter(0, 48.));
+    assert_eq!(text.as_deref(), Some(&digits[48..58]));
+    // It is still there after the file was closed.
+    person.driver.click(&diff_header(0));
+    assert_eq!(person.copies(), None);
+    person.driver.click(&diff_header(0));
+    let rest = person.drags(1, letter(0, 0.), letter(0, 10.));
+    assert_eq!(rest.as_deref(), Some(&digits[10..20]));
+}
+
+#[test]
+fn closing_a_file_ends_the_selection_of_another() {
+    let mut person = Person::reads(data::files());
+    person.click(at(37., 202.), 2);
+    assert!(person.copies().is_some());
+    person.driver.click(&diff_header(0));
+    assert_eq!(person.copies(), None);
+}
+
+#[test]
+fn a_header_is_selected_by_its_menu_too() {
+    let mut person = Person::reads(data::files());
+    let selected = |person: &mut Person| {
+        let headers = 0..4;
+        let mut is_selected = |at: &usize| {
+            let heard = person.driver.heard(&diff_header(*at));
+            heard.is_some_and(|header| header.is_selected)
+        };
+        headers.filter(&mut is_selected).collect::<Vec<_>>()
+    };
+    assert_eq!(selected(&mut person), [0; 0]);
+    let second = person.top(&diff_header(1));
+    person.driver.right_click(&diff_header(0));
+    assert_eq!(selected(&mut person), [0]);
+    person.driver.rest(&diff_header(1));
+    assert_eq!(selected(&mut person), [1]);
+    // Nothing was closed by that.
+    assert_eq!(person.top(&diff_header(1)), second);
+    person.driver.click(&diff_header(0));
+    assert_eq!(selected(&mut person), [0]);
+}
+
+#[test]
+fn only_what_is_in_sight_is_there() {
+    let file = written(&["one"]);
+    let files = (0..2_000).map(|at| {
+        Arc::new(File {
+            path: format!("src/{at:04}.rs"),
+            ..(*file).clone()
+        })
+    });
+    let mut person = Person::reads(files.collect());
+    let seen = |person: &mut Person| {
+        let mut is_there = |at: &usize| person.driver.find(&diff_header(*at)).is_some();
+        (0..2_000).filter(&mut is_there).collect::<Vec<_>>()
+    };
+    let first = seen(&mut person);
+    assert!(first[0] == 0 && first.len() < 30, "{first:?}");
+    person.scroll(at(300., 300.), at(0., 1_000_000.));
+    let last = seen(&mut person);
+    assert!(
+        last.ends_with(&[1_999]) && last.len() < 30 && last[0] > 1_900,
+        "{last:?}"
+    );
 }

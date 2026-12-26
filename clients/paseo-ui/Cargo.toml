@@ -19,10 +19,18 @@ paseo-highlight = { path = "../../crates/paseo-highlight" }
 jiff = { version = "0.2.46", default-features = false, features = ["std"] }
 paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-text-match = { path = "../paseo-text-match" }
+paseo-vim = { path = "../paseo-vim" }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The version that GPUI reads pictures with.
 image = { version = "0.25", default-features = false }
+# Lays formulas out as KaTeX does, which draws them in the original.
+ratex-font = "=0.1.14"
+ratex-layout = "=0.1.14"
+ratex-parser = "=0.1.14"
+ratex-types = "=0.1.14"
 serde_json = "1"
+# The version that GPUI draws letters with.
+ttf-parser = "0.25"
 unicode-segmentation = "1"
 # The clock that GPUI uses, which also works in a browser.
 web-time = "1.1"

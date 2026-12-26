@@ -18,14 +18,14 @@ impl Parsed {
             Parsed::Tokens(tokens) => tokens,
         };
         let first = tokens.partition_point(|(token, _)| token.end <= range.start);
-        for (token, styles) in &tokens[first..] {
+        for (token, kind) in &tokens[first..] {
             if token.start >= range.end {
                 break;
             }
-            put(
-                token.start.max(range.start)..token.end.min(range.end),
-                styles,
-            );
+            if let Some(style) = kind.style() {
+                let part = token.start.max(range.start)..token.end.min(range.end);
+                put(part, &style.into());
+            }
         }
     }
 }

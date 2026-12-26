@@ -1,17 +1,32 @@
-//! The view of the text of a whole file.
+//! The view of the text of a whole file, which can also be the editor.
 
+mod coding;
+mod colors;
+mod editing;
+mod finding;
+mod input;
+mod keys;
 mod page;
 mod ruler;
+mod vim;
 
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    ClipboardItem, Context, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels, Point, ScrollEvent,
-    SharedString, Size, Task, Window, div, point, px,
+    App, ClipboardItem, Context, EventEmitter, FocusHandle, KeyDownEvent, MouseDownEvent, Pixels,
+    Point, ScrollEvent, SharedString, Size, Task, Window, WindowTextSystem, div, point, px,
 };
-use paseo_content::source::{Document, Setting, Spaces, Text, Wrap};
+use paseo_content::source::buffer::{Buffer, Selection, Step, Way};
+use paseo_content::source::commands::Direction;
+use paseo_content::source::going::Origin;
+use paseo_content::source::{Document, Hit, Setting, Spaces, Spot, Text, Wrap};
+use paseo_highlight::Syntax;
+pub use paseo_vim::Mode as VimMode;
+use paseo_vim::{Change, Update};
 
 use super::code::{self, Pieces};
 use super::face::{Face, Fonts};
@@ -19,7 +34,12 @@ use super::selection::{CONTEXT, Copy};
 use super::style::{Choices, Density, Style};
 use crate::names::{Name, Named};
 use crate::scrollbar::Bar;
+use crate::shell::{FocusNext, FocusPrevious};
 use crate::theme::ActiveTheme;
+use coding::Coding;
+use editing::MARGIN;
+use finding::Finding;
+pub use finding::{Chosen, Covered};
 use ruler::{Measure, fixed_width};
 
 /// What an arrow key scrolls.
@@ -50,46 +70,90 @@ enum Unit {
     Line,
 }
 
+/// Selecting with the mouse.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Held {
+struct Drag {
     unit: Unit,
-    /// Where it started, and what the mouse is on now.
-    anchor: Range<usize>,
-    head: Range<usize>,
+    from: From,
 }
 
-impl Held {
-    fn range(&self) -> Range<usize> {
-        self.anchor.start.min(self.head.start)..self.anchor.end.max(self.head.end)
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum From {
+    /// What was pressed on.
+    Unit(Range<usize>),
+    /// It goes on with what was selected before.
+    Anchor(usize),
+}
 
-    /// The end that moves.
-    fn head(&self) -> usize {
-        if self.head.start < self.anchor.start {
-            self.head.start
-        } else {
-            self.head.end
-        }
+impl Drag {
+    /// What is selected when the mouse is on this.
+    fn selection(&self, on: &Range<usize>) -> Selection {
+        let (anchor, head) = match &self.from {
+            From::Unit(from) if on.start < from.start => (from.end, on.start),
+            From::Unit(from) => (from.start, on.end.max(from.end)),
+            From::Anchor(anchor) if on.start <= *anchor && *anchor <= on.end => (on.start, on.end),
+            From::Anchor(anchor) => {
+                let is_before = on.start.abs_diff(*anchor) > on.end.abs_diff(*anchor);
+                (*anchor, if is_before { on.start } else { on.end })
+            }
+        };
+        Selection { anchor, head }
     }
 }
+
+/// What a person did in an editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceEvent {
+    /// The text is another one now.
+    Edited,
+    /// They want it to be saved at once.
+    Saves,
+    /// They want to look for something, but nobody said what.
+    Finds,
+    /// They are done with that.
+    StopsFinding,
+    /// They want to say which line to go to.
+    AsksForLine,
+}
+
+/// What the page is scrolled to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Follows {
+    Caret,
+    Place(usize),
+    /// All of it, if there is room.
+    Selection,
+}
+
+type Clock = Box<dyn Fn(&App) -> Duration>;
 
 struct Laid {
     document: Document,
+    /// What measured it.
+    system: Rc<WindowTextSystem>,
+    scale: f32,
     font: (Face, SharedString),
     fixed: Option<f64>,
     /// What is beside the lines.
     gutter: f32,
+    /// Where the letters are in a row, and how high they are.
+    letters: (f32, f32),
 }
 
-/// Shows a text that can be selected. It fills its parent, and scrolls on its own.
+/// Shows a text that can be selected, and also changed if the owner allows it. It fills its parent, and scrolls on its
+/// own.
 pub struct Source {
     name: Name,
     label: SharedString,
-    text: Arc<Text>,
+    buffer: Buffer,
+    is_editable: bool,
     form: Form,
     choices: Choices,
     colors: Arc<[Pieces]>,
+    /// The name of the file, if it is to be colored.
+    colored_as: Option<String>,
     coloring: Option<Task<()>>,
+    coding: Coding,
     focus: FocusHandle,
     scroll: f64,
     sideways: f64,
@@ -97,8 +161,31 @@ pub struct Source {
     wanted: Option<usize>,
     room: Size<Pixels>,
     laid: Option<Laid>,
-    held: Option<Held>,
-    is_dragging: bool,
+    drag: Option<Drag>,
+    /// The caret is at the end of a row, not at the start of the next one.
+    ends_row: bool,
+    /// Where the caret wants to be while it goes up and down through shorter rows.
+    wanted_x: Option<f64>,
+    /// Which side of its place it is on, if a key said so.
+    side: Option<Direction>,
+    /// It has moved and has to be seen.
+    follows: Option<Follows>,
+    finding: Finding,
+    keys: vim::Keys,
+    /// How high the row for commands is.
+    below: Pixels,
+    /// What was changed since the owner heard of it.
+    steps: Vec<Step>,
+    has_focus: bool,
+    is_caret_lit: bool,
+    blink: Option<Task<()>>,
+    clock: Clock,
+    /// Until then, Tab goes on to what is after the editor.
+    leaves_until: Duration,
+    /// It always does that.
+    leaves_with_tab: bool,
+    /// Where it was drawn.
+    origin: Point<Pixels>,
     /// Where the scrollbar was taken, and how far the page was scrolled then.
     bar_held: Option<(Pixels, Pixels)>,
 }
@@ -112,38 +199,90 @@ impl Source {
         choices: Choices,
         cx: &mut Context<Self>,
     ) -> Self {
+        let opened = cx.background_executor().now();
         Self {
             name,
             label: label.into(),
-            text: Arc::new(Text::new(text.into())),
+            buffer: Buffer::new(Arc::new(Text::new(text.into()))),
+            is_editable: false,
             form,
             choices,
             colors: Arc::new([]),
+            colored_as: None,
             coloring: None,
-            focus: cx.focus_handle(),
+            coding: Coding::default(),
+            // On a phone nobody goes there with the keyboard.
+            focus: cx.focus_handle().tab_stop(form != Form::Phone),
             scroll: 0.,
             sideways: 0.,
             wanted: None,
             room: Size::default(),
             laid: None,
-            held: None,
-            is_dragging: false,
+            drag: None,
+            ends_row: false,
+            wanted_x: None,
+            side: None,
+            follows: None,
+            finding: Finding::default(),
+            keys: vim::Keys::default(),
+            below: px(0.),
+            steps: Vec::new(),
+            has_focus: false,
+            is_caret_lit: false,
+            blink: None,
+            clock: Box::new(move |cx| cx.background_executor().now() - opened),
+            leaves_until: Duration::ZERO,
+            leaves_with_tab: false,
+            origin: Point::default(),
             bar_held: None,
         }
     }
 
-    /// Finds the colors for a file with this name, while the text can already be seen.
+    /// Lets a person change the text. All its lines have to end with a line feed then.
+    #[must_use]
+    pub fn editable(mut self) -> Self {
+        self.is_editable = true;
+        self.focus = self.focus.tab_stop(true);
+        self
+    }
+
+    pub fn text(&self) -> &str {
+        self.buffer.text().whole()
+    }
+
+    /// Finds the colors for a file with this name, while the text can already be seen, and again after each change.
     pub fn color_as(&mut self, path: &str, cx: &mut Context<Self>) {
-        let (text, path) = (self.text.clone(), path.to_owned());
+        self.colored_as = Some(path.to_owned());
+        self.color(cx);
+    }
+
+    fn color(&mut self, cx: &mut Context<Self>) {
+        // Another one starts when the last one is done, so that fast typing does not start one for each letter.
+        let Some(path) = self.colored_as.clone().filter(|_| self.coloring.is_none()) else {
+            return;
+        };
+        let text = self.buffer.text().clone();
+        let own = text.clone();
+        let language = self.coding.is_slow().then(|| self.language());
         let work = cx.background_executor().spawn(async move {
-            let text = text.copied(0..text.whole().len());
-            Arc::from(code::pieces(&text, &path))
+            let whole = text.copied(0..text.whole().len());
+            let syntax =
+                language.and_then(|language| Syntax::read_unless(&whole, language, || false));
+            (Arc::from(code::pieces(&whole, &path)), syntax)
         });
         self.coloring = Some(cx.spawn(async move |source, cx| {
-            let colors = work.await;
+            let (colors, syntax) = work.await;
             // It may be gone by then.
             let _ = source.update(cx, |source, cx| {
+                source.coloring = None;
+                if !Arc::ptr_eq(source.buffer.text(), &own) {
+                    source.color(cx);
+                    return;
+                }
                 source.colors = colors;
+                if let Some(syntax) = syntax {
+                    source.coding.keep(own, syntax);
+                }
                 cx.notify();
             });
         }));
@@ -151,13 +290,33 @@ impl Source {
 
     /// Shows what the file says now, at the same place. Tells whether that is something else.
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if self.text.whole() == text {
+        if self.text() == text {
             return false;
         }
-        self.text = Arc::new(Text::new(text.into()));
+        let head = self.buffer.selection().head;
+        let change = Change {
+            range: 0..self.text().len(),
+            added: text.to_owned(),
+        };
+        let place = if self.is_editable {
+            text.floor_char_boundary(head)
+        } else {
+            0
+        };
+        self.buffer = Buffer::new(Arc::new(Text::new(text.into()))).selecting(Selection::at(place));
+        self.colors = Arc::new([]);
+        self.coding = Coding::default();
         self.laid = None;
-        self.held = None;
-        self.is_dragging = false;
+        self.drag = None;
+        self.ends_row = false;
+        self.wanted_x = None;
+        self.finding.count(self.buffer.text());
+        self.color(cx);
+        let update = Update {
+            changes: vec![change],
+            selects: true,
+        };
+        self.tell_vim(update, cx);
         cx.notify();
         true
     }
@@ -172,15 +331,31 @@ impl Source {
 
     /// Goes to a line, whose number is from one on. If there are fewer, it goes to the last one.
     pub fn show_line(&mut self, number: usize, cx: &mut Context<Self>) {
-        let line = number.clamp(1, self.text.line_count()) - 1;
+        let text = self.buffer.text();
+        let line = number.clamp(1, text.line_count()) - 1;
+        let start = text.range(line).start;
         self.wanted = Some(line);
-        let start = self.text.range(line).start;
-        self.held = Some(Held {
-            unit: Unit::Letter,
-            anchor: start..start,
-            head: start..start,
-        });
+        self.buffer.select(Selection::at(start));
+        self.ends_row = false;
+        self.wanted_x = None;
+        self.tell_vim_selected(cx);
         cx.notify();
+    }
+
+    /// What a line that somebody is asked for now is about.
+    pub fn origin(&self) -> Origin {
+        Origin::new(self.buffer.text().clone(), self.buffer.selection().head)
+    }
+
+    /// Goes to the line that somebody wrote, as [`Origin::place`] understands it.
+    pub fn go_to(&mut self, origin: &Origin, written: &str, cx: &mut Context<Self>) {
+        let text = self.buffer.text().clone();
+        let Some(place) = origin.place(&text, written) else {
+            return;
+        };
+        self.wanted = Some(text.line_at(place));
+        self.select_by(Way::Search, Selection::at(place), cx);
+        self.moved(false, cx);
     }
 
     pub fn focus(&self) -> &FocusHandle {
@@ -188,10 +363,10 @@ impl Source {
     }
 
     pub fn cursor(&self) -> Cursor {
-        let place = self.held.as_ref().map_or(0, Held::head);
-        let line = self.text.line_at(place);
-        let range = self.text.range(line);
-        let before = &self.text.whole()[range.start..place.min(range.end)];
+        let (text, place) = (self.buffer.text(), self.buffer.selection().head);
+        let line = text.line_at(place);
+        let range = text.range(line);
+        let before = &text.whole()[range.start..place.min(range.end)];
         Cursor {
             line: line + 1,
             column: before.encode_utf16().count() + 1,
@@ -200,11 +375,12 @@ impl Source {
 
     /// What copying gives now.
     pub fn copied(&self) -> Option<String> {
-        let copied = self.text.copied(self.held.as_ref()?.range());
+        let copied = self.buffer.text();
+        let copied = copied.copied(self.buffer.selection().range());
         Some(copied).filter(|text| !text.is_empty())
     }
 
-    fn style(&self, cx: &Context<Self>) -> Style {
+    fn style(&self, cx: &App) -> Style {
         Style::new(cx.theme(), self.choices.clone(), Density::default())
     }
 
@@ -220,11 +396,11 @@ impl Source {
         };
         let ruler = Measure { fonts, face, fixed };
         let gutter = self.gutter(&ruler);
-        let setting = self.setting(face, f32::from(room.width) - gutter);
+        let setting = self.setting(face, f32::from(room.width) - gutter, fonts.scale);
         let mut document = match before {
             Some(laid) if laid.font == font && *laid.document.setting() == setting => laid.document,
             before => {
-                let document = Document::new(self.text.clone(), setting, &ruler);
+                let document = Document::new(self.buffer.text().clone(), setting, &ruler);
                 if let Some(before) = before {
                     let anchor = before.document.anchor(self.scroll);
                     self.scroll = document.scroll_to(&anchor);
@@ -235,7 +411,7 @@ impl Source {
         let view = f64::from(room.height);
         let seen = self.sideways..self.sideways + f64::from(room.width);
         if let Some(line) = self.wanted.take() {
-            let line = line.min(self.text.line_count() - 1);
+            let line = line.min(document.text().line_count() - 1);
             // Once it was measured what is around it.
             for _ in 0..2 {
                 let middle = document.top(line) + setting.line_height / 2.;
@@ -244,21 +420,77 @@ impl Source {
                 document.settle(&mut self.scroll, view, seen.clone(), &ruler);
             }
         }
+        if let Some(what) = self.follows.take() {
+            let room = gpui::size(room.width - px(gutter), room.height);
+            self.follow(what, &mut document, room, &ruler);
+        }
         let most = (document.height() - view).max(0.);
         self.scroll = self.scroll.clamp(0., most);
+        let seen = self.sideways..self.sideways + f64::from(room.width);
         document.settle(&mut self.scroll, view, seen, &ruler);
         self.laid = Some(Laid {
             document,
+            system: fonts.system.clone(),
+            scale: fonts.scale,
             font,
             fixed,
             gutter,
+            letters: fonts.letters(face, setting.line_height as f32),
         });
         self.keep_in_page();
     }
 
-    fn setting(&self, face: Face, room: f32) -> Setting {
-        // As CSS keeps lengths.
-        let line_height = (f64::from(face.size) * 1.45 * 64.).floor() / 64.;
+    /// Scrolls no further than it needs.
+    fn follow(
+        &mut self,
+        what: Follows,
+        document: &mut Document,
+        room: Size<Pixels>,
+        ruler: &Measure,
+    ) {
+        let caret = self.spot();
+        let [other, caret] = match what {
+            Follows::Caret => [caret; 2],
+            Follows::Place(place) if place != caret.place => [Spot::at(place); 2],
+            Follows::Place(_) => [caret; 2],
+            Follows::Selection => [Spot::at(self.buffer.selection().anchor), caret],
+        };
+        let (view, width) = (f64::from(room.height), f64::from(room.width));
+        let row = document.setting().line_height as f32;
+        let (above, high) = ruler.fonts.letters(ruler.face, row);
+        let near = |scroll: &mut f64, seen: Range<f64>, from: f64, to: f64| {
+            if from < *scroll + seen.start + MARGIN {
+                *scroll = from - seen.start - MARGIN;
+            } else if to > *scroll + seen.end - MARGIN {
+                *scroll = to - seen.end + MARGIN;
+            }
+        };
+        let Covered { top, bottom } = self.finding.covered;
+        // Once what is around it was measured, it is known where it is.
+        for _ in 0..2 {
+            document.measure_at(other.place, ruler);
+            document.measure_at(caret.place, ruler);
+            let ends = [document.position(other), document.position(caret)];
+            let from = ends[0].1.min(ends[1].1) + f64::from(above);
+            let to = ends[0].1.max(ends[1].1) + f64::from(above + high);
+            near(&mut self.scroll, top..view - bottom, from, to);
+            let most = (document.height() - view).max(0.);
+            self.scroll = self.scroll.clamp(0., most);
+            if document.setting().wrap.is_none() {
+                let ends = ends.map(|(x, _)| x + f64::from(self.indent()));
+                let (from, to) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+                near(&mut self.sideways, 0. ..width, from, to);
+                self.sideways = self.sideways.max(0.);
+            }
+            let seen = self.sideways..self.sideways + width;
+            document.settle(&mut self.scroll, view, seen, ruler);
+        }
+    }
+
+    fn setting(&self, face: Face, room: f32, scale: f32) -> Setting {
+        // A browser keeps lengths in parts of a pixel of the screen.
+        let part = 1. / (64. * f64::from(scale));
+        let line_height = (f64::from(face.size) * 1.45 / part).floor() * part;
         let wrap = |room: f32, spaces| {
             Some(Wrap {
                 room: room.max(0.).into(),
@@ -281,7 +513,7 @@ impl Source {
         use paseo_content::diff::Ruler;
         match self.form {
             Form::Editor { .. } => {
-                let highest = "9".repeat(self.text.line_count().to_string().len());
+                let highest = "9".repeat(self.buffer.text().line_count().to_string().len());
                 (ruler.width(&highest) as f32 + 8.).max(20.) + 1.
             }
             Form::Plain => 0.,
@@ -354,16 +586,22 @@ impl Source {
         Bar::new(self.room.height, most, scroll)
     }
 
-    /// The letters, the word or the line at a place in the view.
-    fn unit_at(&self, at: Point<Pixels>, unit: Unit) -> Option<Range<usize>> {
+    fn hit(&self, at: Point<Pixels>) -> Option<Hit> {
         let laid = self.laid.as_ref()?;
         let x = f64::from(f32::from(at.x) - laid.gutter - self.indent()) + self.sideways;
-        let hit = laid.document.hit(x, f64::from(at.y) + self.scroll);
-        Some(match unit {
-            Unit::Letter => hit.place..hit.place,
-            Unit::Word => laid.document.word(hit.letter),
-            Unit::Line => laid.document.line(hit.letter),
-        })
+        Some(laid.document.hit(x, f64::from(at.y) + self.scroll))
+    }
+
+    /// The letters, the word or the line at a place in the view.
+    fn unit_at(&self, at: Point<Pixels>, unit: Unit) -> Option<(Range<usize>, Spot)> {
+        let hit = self.hit(at)?;
+        let document = &self.laid.as_ref()?.document;
+        let range = match unit {
+            Unit::Letter => hit.spot.place..hit.spot.place,
+            Unit::Word => document.word(hit.letter),
+            Unit::Line => document.line(hit.letter),
+        };
+        Some((range, hit.spot))
     }
 
     fn press(
@@ -379,24 +617,40 @@ impl Source {
             2 => Unit::Word,
             _ => Unit::Line,
         };
-        let Some(at) = self.unit_at(at, unit) else {
+        let Some((on, spot)) = self.unit_at(at, unit) else {
             return;
         };
-        self.is_dragging = true;
-        match &mut self.held {
-            Some(held) if event.modifiers.shift && unit == Unit::Letter => held.head = at,
-            held => {
-                *held = Some(Held {
-                    unit,
-                    anchor: at.clone(),
-                    head: at,
-                });
-            }
+        let from = if event.modifiers.shift && unit == Unit::Letter {
+            From::Anchor(self.buffer.selection().anchor)
+        } else {
+            From::Unit(on.clone())
+        };
+        self.drag = Some(Drag { unit, from });
+        self.drag_to(&on, spot, cx);
+        if self.is_editable {
+            window.request_virtual_keyboard();
+            window.notify_text_selection_changed(&self.focus);
         }
-        cx.notify();
     }
 
-    fn drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn drag_to(&mut self, on: &Range<usize>, spot: Spot, cx: &mut Context<Self>) {
+        let Some(drag) = &self.drag else { return };
+        let selection = drag.selection(on);
+        let ends_row = drag.unit == Unit::Letter && spot.ends_row;
+        let has_moved = self.buffer.selection() != selection;
+        if has_moved {
+            self.select_by(Way::Mouse, selection, cx);
+        }
+        self.ends_row = ends_row;
+        self.wanted_x = None;
+        self.side = None;
+        if has_moved {
+            self.tell_vim_selected(cx);
+        }
+        self.light(cx);
+    }
+
+    fn drag_mouse(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         // It goes on where the mouse went out.
         let beyond = |at: Pixels, room: Pixels| f64::from(at.min(px(0.)) + (at - room).max(px(0.)));
         let gutter = px(self.laid.as_ref().map_or(0., |laid| laid.gutter));
@@ -405,30 +659,33 @@ impl Source {
             beyond(at.y, self.room.height),
         );
         self.scroll_to(self.scroll + y, self.sideways + x, cx);
-        let Some(unit) = self.held.as_ref().map(|held| held.unit) else {
+        let Some(unit) = self.drag.as_ref().map(|drag| drag.unit) else {
             return;
         };
-        if let Some(at) = self.unit_at(at, unit)
-            && let Some(held) = &mut self.held
-            && held.head != at
-        {
-            held.head = at;
-            cx.notify();
+        if let Some((on, spot)) = self.unit_at(at, unit) {
+            self.drag_to(&on, spot, cx);
         }
     }
 
     fn select_all(&mut self, cx: &mut Context<Self>) {
-        let end = self.text.whole().len();
-        self.held = Some(Held {
-            unit: Unit::Letter,
-            anchor: 0..0,
-            head: end..end,
-        });
+        let all = Selection {
+            anchor: 0,
+            head: self.text().len(),
+        };
+        self.select_by(Way::Keys, all, cx);
+        self.tell_vim_selected(cx);
         cx.notify();
     }
 
-    fn press_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn press_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_editable {
+            self.hear_key(event, window, cx);
+            return;
+        }
         let keystroke = &event.keystroke;
+        if self.form == Form::Plain && self.look_with(keystroke, cx) {
+            return cx.stop_propagation();
+        }
         let command = keystroke.modifiers.platform || keystroke.modifiers.control;
         let page = self.view() * 0.875;
         let to = match keystroke.key.as_str() {
@@ -455,25 +712,63 @@ impl Source {
 const BEFORE: f32 = 6.;
 const AFTER: f32 = 2.;
 
+impl EventEmitter<SourceEvent> for Source {}
+
 impl Render for Source {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = self.style(cx);
-        div()
+        let has_focus = self.focus.is_focused(window) && window.is_window_active();
+        if self.has_focus != has_focus {
+            self.has_focus = has_focus;
+            self.light(cx);
+        }
+        let role = if self.is_editable {
+            gpui::Role::MultilineTextInput
+        } else {
+            gpui::Role::Document
+        };
+        let tab = |direction| {
+            move |source: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                if !source.tab(direction, window, cx) {
+                    cx.propagate();
+                }
+            }
+        };
+        let (more, less) = (tab(Direction::Ahead), tab(Direction::Back));
+        let row = self.vim_row(window, cx);
+        let text = div()
             .named(self.name.clone())
-            .role(gpui::Role::Document)
+            .role(role)
             .aria_label(self.label.clone())
-            .size_full()
+            .flex_1()
+            .min_h_0()
+            .w_full()
             .overflow_hidden()
-            .bg(cx.theme().colors.surface0)
             .track_focus(&self.focus)
             .key_context(CONTEXT)
-            .on_action(cx.listener(|source, _: &Copy, _, cx| {
-                if let Some(text) = source.copied() {
+            .on_action(cx.listener(|source, _: &Copy, window, cx| {
+                if source.is_editable {
+                    source.hear_copy(window, cx);
+                } else if let Some(text) = source.copied() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }))
-            .on_key_down(cx.listener(|source, event, _, cx| source.press_key(event, cx)))
-            .child(page::Page::new(cx.entity(), style))
+            .on_action(cx.listener(move |source, _: &FocusNext, window, cx| {
+                more(source, window, cx);
+            }))
+            .on_action(cx.listener(move |source, _: &FocusPrevious, window, cx| {
+                less(source, window, cx);
+            }))
+            .on_key_down(cx.listener(Self::press_key))
+            .child(page::Page::new(cx.entity(), style));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(cx.theme().colors.surface0)
+            .child(text)
+            .children(row)
     }
 }
 

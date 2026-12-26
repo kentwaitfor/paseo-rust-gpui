@@ -253,7 +253,7 @@ fn other_tabs_beside_the_files_stay() {
         |id: &str, kind: &str| json!({ "tabId": id, "target": { "kind": kind }, "createdAt": 5 });
     let pane = json!({
         "id": "pane_7", "tabIds": ["files", "x"], "focusedTabId": "x",
-        "tabs": [tab("files", "files"), tab("x", "pull_request")],
+        "tabs": [tab("files", "files"), tab("x", "launcher")],
     });
     let kept = json!({ "version": 2, "state": {
         "layoutByWorkspace": { "host:here": { "focusedPaneId": "main", "root": {
@@ -271,8 +271,56 @@ fn other_tabs_beside_the_files_stay() {
     let now = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["pane"];
     assert_eq!(now["tabIds"], json!(["files", "x", "changes_tree"]));
     assert_eq!(now["focusedTabId"], "changes_tree");
-    assert_eq!(now["tabs"][1], tab("x", "pull_request"));
+    assert_eq!(now["tabs"][1], tab("x", "launcher"));
     assert_eq!(now["tabs"][2]["createdAt"], 9);
+}
+
+#[test]
+fn a_pull_request_gets_a_tab_after_the_changes_once() {
+    let mut layouts = Layouts::read(None);
+    let mut explorer = layouts.explorer(&key());
+    explorer.select(ExplorerView::Files);
+    assert!(explorer.found_request());
+    let three = [
+        ExplorerView::Files,
+        ExplorerView::Changes,
+        ExplorerView::PullRequest,
+    ];
+    assert_eq!(explorer.views, three);
+    assert_eq!(explorer.selected, Some(ExplorerView::Files));
+    assert!(layouts.keep_explorer(&key(), &explorer, 0));
+
+    let mut again = Layouts::read(Some(&layouts.text())).explorer(&key());
+    assert_eq!(again, explorer);
+    // Paseo's user closed it.
+    again.views.pop();
+    assert!(!again.found_request());
+    assert_eq!(again.views.len(), 2);
+    let kept = &written(&layouts)["state"]["pullRequestTabAutoOpenedByWorkspace"];
+    assert_eq!(*kept, json!({ "host:here": true }));
+}
+
+#[test]
+fn a_pull_request_goes_between_tabs_that_are_there() {
+    let tab = |kind: &str| json!({ "tabId": kind, "target": { "kind": kind }, "createdAt": 5 });
+    let kept = json!({ "version": 2, "state": {
+        "layoutByWorkspace": { "host:here": { "focusedPaneId": "main", "root": {
+            "kind": "pane", "pane": {
+                "id": "explorer", "tabIds": ["changes_tree", "files"], "focusedTabId": "files",
+                "tabs": [tab("changes_tree"), tab("files")],
+            },
+        } } },
+        "explorerSidebarPaneIdByWorkspace": { "host:here": "explorer" },
+    } });
+    let mut layouts = Layouts::read(Some(&kept.to_string()));
+    let mut explorer = layouts.explorer(&key());
+    assert!(explorer.found_request());
+    assert!(layouts.keep_explorer(&key(), &explorer, 5));
+    let now = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["pane"];
+    assert_eq!(
+        now["tabIds"],
+        json!(["changes_tree", "pull_request", "files"])
+    );
 }
 
 #[test]

@@ -2,9 +2,9 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length, Pixels,
-    ShapedLine, SharedString, Style, TextAlign, TextRun, TruncateFrom, Window, fill, point, px,
-    size,
+    App, Bounds, ContentMask, ElementId, GlobalElementId, InspectorElementId, LayoutId, Length,
+    Pixels, ShapedLine, SharedString, Style, TextAlign, TextRun, TruncateFrom, Window, fill, point,
+    px, size,
 };
 use std::ops::Range;
 
@@ -225,14 +225,19 @@ impl Element for Tight {
             shaped.shorten(bounds.size.width, window);
         }
         shaped.paint_backgrounds(&self.parts, bounds, window);
-        // Without its letters there is only an empty place.
-        let _ = shaped.line.paint(
-            bounds.origin,
-            shaped.height,
-            TextAlign::Left,
-            None,
-            window,
-            cx,
-        );
+        // Where there is not even room for "…", nothing of it goes beyond.
+        let has_room = !self.shortens || shaped.line.width <= bounds.size.width + px(0.5);
+        let mask = (!has_room).then_some(ContentMask { bounds });
+        window.with_content_mask(mask, |window| {
+            // Without its letters there is only an empty place.
+            let _ = shaped.line.paint(
+                bounds.origin,
+                shaped.height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        });
     }
 }

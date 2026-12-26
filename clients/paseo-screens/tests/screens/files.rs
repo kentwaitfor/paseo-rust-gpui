@@ -3,9 +3,10 @@
 use std::task::Waker;
 
 use paseo_client::chat::{Content, Row, Time, ToolCall, ToolStatus};
-use paseo_client::files::open::{self, News};
+use paseo_client::files::open::{self, News, Trouble};
 use paseo_files_view::names as file;
-use paseo_screens::OpenFile;
+use paseo_screens::{OpenFile, Reading};
+use paseo_ui::question;
 use paseo_ui::storage::Storage;
 
 use super::*;
@@ -99,6 +100,28 @@ impl OpenFile for Opened {
         Task::ready(text.map(|text| FileRead {
             about: about(&self.path, text),
             bytes: text.as_bytes().into(),
+        }))
+    }
+
+    /// As if somebody else had changed a file whose text is "theirs".
+    fn write(
+        &self,
+        text: &str,
+        force: bool,
+        _: &mut gpui::App,
+    ) -> Task<Result<open::Version, Trouble>> {
+        let over = if force { " over all" } else { "" };
+        let note = format!("write {text:?} to {}{over}", self.path);
+        self.notes.borrow_mut().push(note);
+        let mut texts = self.texts.borrow_mut();
+        if !force && texts.get(&self.path).is_some_and(|text| text == "theirs") {
+            return Task::ready(Err(Trouble::Changed));
+        }
+        texts.insert(self.path.clone(), text.into());
+        Task::ready(Ok(open::Version {
+            size: text.len() as u64,
+            modified_at: TIME.into(),
+            revision: Some(text.into()),
         }))
     }
 }
@@ -316,4 +339,101 @@ fn a_chat_and_a_text_lead_to_files() {
             "look at docs/b.rs"
         ]
     );
+}
+
+/// A file of a workspace with its caret at the end.
+fn with_editor(text: &str) -> App {
+    let mut app = with_files(&[json!({ "path": "b.txt" }), json!({ "path": "a.txt" })]);
+    app.find_file("a.txt", text);
+    app.driver.click(&file::EDITOR);
+    app.driver.press("secondary-down");
+    app.asked.take();
+    app
+}
+
+#[test]
+fn what_is_typed_in_a_file_is_saved() {
+    let mut app = with_editor("one");
+    let dot = list::tab_unsaved(&Subject::File("a.txt".into()));
+    assert!(!app.is_there(&dot));
+    app.driver.type_text(" two");
+    assert!(app.is_there(&dot));
+    assert_eq!(
+        app.label(&file::FILE_STATUS).as_deref(),
+        Some("Unsaved changes")
+    );
+    app.driver.wait(Duration::from_secs(2));
+    assert_eq!(of_files(&app), ["write \"one two\" to a.txt"]);
+    assert!(!app.is_there(&dot));
+
+    // Somebody else was faster.
+    let texts = app.asked.files.texts.clone();
+    texts.borrow_mut().insert("a.txt".into(), "theirs".into());
+    app.driver.type_text("!");
+    app.driver.wait(Duration::from_secs(2));
+    assert!(app.is_there(&file::FILE_CONFLICT));
+    assert!(app.is_there(&dot));
+    assert_eq!(of_files(&app), ["write \"one two!\" to a.txt"]);
+}
+
+#[test]
+fn a_file_with_changes_closes_only_after_a_question() {
+    let mut app = with_editor("one");
+    let own = Subject::File("a.txt".into());
+    let close = |app: &mut App| {
+        app.driver.hover(&list::tab(&own));
+        app.driver.click(&list::close_tab(&own));
+        app.driver.wait(Duration::from_secs(5));
+    };
+    app.driver.type_text(" two");
+    close(&mut app);
+    let asked = app.label(&question::QUESTION).unwrap();
+    assert!(asked.contains("Unsaved changes"), "{asked}");
+    assert!(of_files(&app).is_empty(), "nothing is saved meanwhile");
+    app.driver.click(&NO);
+    app.driver.wait(Duration::from_secs(2));
+    assert!(app.is_there(&file_tab("a.txt")));
+    assert_eq!(of_files(&app), ["write \"one two\" to a.txt"]);
+
+    app.driver.click(&file::EDITOR);
+    app.driver.press("secondary-down");
+    app.driver.type_text(" three");
+    close(&mut app);
+    app.driver.click(&YES);
+    app.driver.wait(Duration::from_secs(5));
+    assert!(!app.is_there(&file_tab("a.txt")));
+    let told = of_files(&app);
+    assert!(
+        !told.iter().any(|told| told.starts_with("write")),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_text_is_found_in_a_file() {
+    let mut app = with_editor("one two one");
+    super::find::find(&mut app);
+    app.driver.type_text("one");
+    app.driver.wait(Duration::from_millis(200));
+    let found = app.driver.heard(&Names::found(&file::FILE_FIND));
+    let found = found.and_then(|found| found.value);
+    assert!(
+        found
+            .as_deref()
+            .is_some_and(|found| found.ends_with("of 2")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn an_open_file_follows_the_choice_of_vims_keys() {
+    let mut app = with_editor("one");
+    assert!(!app.is_there(&file::FILE_VIM_MODE));
+    let reading = Reading {
+        has_vim_keys: true,
+        ..Reading::default()
+    };
+    app.driver.update(|_, cx| reading.set(cx));
+    app.driver.wait(Duration::from_millis(200));
+    assert!(app.is_there(&file::FILE_VIM_MODE));
 }

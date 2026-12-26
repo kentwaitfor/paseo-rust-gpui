@@ -9,7 +9,7 @@ use paseo_composer::new_draft;
 use paseo_protocol::AgentAttachmentText;
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{DraftSetup, HostId, WorkspaceKey};
+use paseo_workspaces::{AgentKey, DraftSetup, HostId, WorkspaceKey};
 
 use crate::last;
 use crate::screens::Screens;
@@ -17,20 +17,29 @@ use crate::screens::Screens;
 const HOMELESS: &str = "This agent is not in a workspace.";
 const FAILED: &str = "Failed to fork chat";
 
+fn workspace_of(host: &HostId, agent: &Agent) -> Option<WorkspaceKey> {
+    let id = agent.said.workspace_id.clone();
+    Some(WorkspaceKey {
+        host: host.clone(),
+        id: id.filter(|id| !id.is_empty())?,
+    })
+}
+
 impl Screens {
     pub(crate) fn fork(
         &self,
-        agent: &str,
+        agent: &AgentKey,
         chat: &Entity<ChatView>,
         wish: ForkWish,
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let agent = self.agent(agent).cloned();
-        let key = agent.as_ref().and_then(|agent| self.workspace_of(agent));
+        let (own, agent) = (agent, self.agent(agent).cloned());
+        let key = agent.as_ref();
+        let key = key.and_then(|agent| workspace_of(own.host(), agent));
         let is_homeless = wish.target == Target::Tab && key.is_none();
         let ready = agent.filter(|_| !is_homeless).map(|agent| {
-            let asked = self.daemon.fork_context(&agent.said.id, wish.boundary);
+            let asked = self.daemon.fork_context(own.id(), wish.boundary);
             (agent, asked)
         });
         let (chat, turn) = (chat.downgrade(), wish.turn);
@@ -61,14 +70,6 @@ impl Screens {
             });
         })
         .detach();
-    }
-
-    fn workspace_of(&self, agent: &Agent) -> Option<WorkspaceKey> {
-        let id = agent.said.workspace_id.clone();
-        Some(WorkspaceKey {
-            host: HostId(self.told.host.clone()?),
-            id: id.filter(|id| !id.is_empty())?,
-        })
     }
 
     /// Opens a tab for an agent that gets to know what was said.
