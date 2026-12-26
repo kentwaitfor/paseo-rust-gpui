@@ -96,6 +96,20 @@ test("a seed adds to the fixed messages of wire-schema and does not replace them
   assert.deepEqual(compares("41"), [["npm", "run", "compare"], ["npm", "run", "compare", "--", "--seed", "41"]]);
 });
 
+test("on GitHub every check that builds the clients first gets the libraries that GPUI needs", { skip: process.platform !== "linux" }, () => {
+  const before = process.env.GITHUB_ACTIONS;
+  process.env.GITHUB_ACTIONS = "true";
+  try {
+    for (const name of ["client-lint", "client-original"]) {
+      const { commands } = CHECKS_IN_ORDER.find((check) => check.name === name);
+      assert.match(commands({}).at(0).at(-1), /libfontconfig-dev/, name);
+    }
+  } finally {
+    if (before === undefined) delete process.env.GITHUB_ACTIONS;
+    else process.env.GITHUB_ACTIONS = before;
+  }
+});
+
 test("a run loads only the build caches that its checks can use", () => {
   const caches = (changed) => cachesOf(choose(changed, { system: "linux" })).join(" ");
   assert.equal(caches(["docs/port-plan.md"]), "");

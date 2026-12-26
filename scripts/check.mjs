@@ -29,6 +29,13 @@ const BROWSER = /^(browser\/.*|clients\/paseo-browser-(link|surfaces)\/.*|rust-t
 const WEB = "wasm32-unknown-unknown";
 const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
 
+/** GPUI's libraries for the keyboard and fonts, which GitHub's machines lack. Whatever builds the clients needs them. */
+function librariesOfGpui() {
+  if (!process.env.GITHUB_ACTIONS || process.platform !== "linux") return [];
+  const install = "sudo apt-get install -y -qq --no-install-recommends libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev";
+  return [["sh", "-c", `pkg-config --exists fontconfig xkbcommon xkbcommon-x11 || { sudo apt-get update -qq && ${install}; }`]];
+}
+
 /**
  * Each check names the folder or file it needs, the changed files that call for it, and its
  * commands. `system` limits a check to one operating system. One with `onlyNamed` runs when `--only` names it.
@@ -130,13 +137,7 @@ export const CHECKS_IN_ORDER = [
     when: CLIENTS,
     folder: "clients",
     commands: ({ web }) => [
-      // GPUI's libraries for the keyboard and fonts, which GitHub's machines lack. The checks after this one need them too.
-      ...(process.env.GITHUB_ACTIONS && process.platform === "linux"
-        ? [
-            ["sudo", "apt-get", "update", "-qq"],
-            ["sudo", "apt-get", "install", "-y", "-qq", "--no-install-recommends", "libfontconfig-dev", "libxkbcommon-dev", "libxkbcommon-x11-dev"],
-          ]
-        : []),
+      ...librariesOfGpui(),
       ["cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"],
       // Only `npm run port-speed` in `parity` needs it.
       ["cargo", "clippy", "--locked", "-p", "paseo-ui", "--features", "measure", "--", "-D", "warnings"],
@@ -163,6 +164,8 @@ export const CHECKS_IN_ORDER = [
     when: (file) => CLIENTS.test(file) || /^parity\/(src\/daemon\.ts|package(-lock)?\.json)$/.test(file),
     folder: "parity",
     commands: ({ seed }) => [
+      // It can run without `client-lint`, or before it.
+      ...librariesOfGpui(),
       ["npm", "ci", "--no-audit", "--no-fund"],
       ["node", "../clients/compare/check.mjs", ...(seed ? ["--seed", seed] : [])],
     ],
