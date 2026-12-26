@@ -1,4 +1,4 @@
-//! Saves pictures of the help menu and the report about the app. No window opens.
+//! Saves pictures of the help menu, the report about the app and the screen for a failed start. No window opens.
 //!
 //!   cargo run -p paseo-help-view --example help-pictures -- <folder>
 
@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Context, Task, Window, point, px, size};
-use paseo_help_view::{Diagnostics, HelpButton, HostVersion, Stage, Version, names};
-use paseo_ui::driver::{Step, picture_after};
+use paseo_help_view::{
+    Diagnostics, FailedStart, HelpButton, HostVersion, Log, Stage, Version, names,
+};
+use paseo_ui::driver::{Step, picture, picture_after};
 use paseo_ui::pointer::Pointer;
 use paseo_ui::shell::{Menus, Shell};
 use paseo_ui::storage::storage;
@@ -31,6 +33,13 @@ enum Look {
 fn main() {
     let folder: PathBuf = std::env::args().nth(1).expect("a folder").into();
     std::fs::create_dir_all(&folder).expect("a folder to write to");
+    for (wide, area) in [("wide", (1200., 800.)), ("phone", (390., 844.))] {
+        for theme in [ThemeName::Light, ThemeName::Dark] {
+            let area = size(px(area.0), px(area.1));
+            let file = folder.join(format!("{wide}-{theme:?}-failed-start.png").to_lowercase());
+            picture(&file, area, Preference::Always(theme), failed_start);
+        }
+    }
     let looks = [
         ("plain", Look::Plain),
         ("more", Look::More),
@@ -119,4 +128,19 @@ fn main() {
             }
         }
     }
+}
+
+fn failed_start(window: &mut Window, cx: &mut Context<Shell>) -> Shell {
+    let mut shell = Shell::new(window, cx);
+    let log = Log {
+        path: "/made/up/.paseo-rust/daemon.log".into(),
+        text: "The port is taken\n".repeat(20),
+    };
+    let why = format!(
+        "Daemon failed to start (exit 1). Logs: {}\nThe port is taken",
+        log.path
+    );
+    let failed = cx.new(|cx| FailedStart::new(why, log, cx));
+    shell.fail_start(failed.into(), cx);
+    shell
 }

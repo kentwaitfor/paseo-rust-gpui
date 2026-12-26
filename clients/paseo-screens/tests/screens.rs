@@ -701,6 +701,13 @@ impl App {
         Self::open_again(size, &Rc::new(Memory::default()))
     }
 
+    /// The mouse leaves the list, and the card beside a row goes.
+    fn look_away(&mut self) {
+        self.driver.move_mouse(point(px(900.), px(5.)));
+        self.driver.wait(paseo_ui::side_card::GRACE);
+        self.driver.wait(paseo_ui::side_card::FADE);
+    }
+
     /// With what the app kept when it ran before.
     fn open_again(size: Size<Pixels>, kept: &Rc<Memory>) -> Self {
         let device = Device {
@@ -1488,6 +1495,9 @@ fn what_was_written_is_kept_for_the_next_start() {
 #[test]
 fn escape_stops_the_agent_from_anywhere() {
     let mut app = App::open_chat(Turn::Open(OpenTurn::default()));
+    // The mouse is still on the row, and Escape is for the card beside it first.
+    app.driver.press("escape");
+    assert!(app.asked.take().is_empty());
     app.driver.press("escape");
     assert_eq!(app.asked.take(), ["stop a"]);
     app.driver.click(&shell::SIDEBAR_USAGE);
