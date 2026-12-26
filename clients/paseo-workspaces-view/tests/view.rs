@@ -686,3 +686,20 @@ fn a_card_stays_in_the_window() {
     let card = driver.find(&names::CARD).unwrap();
     assert_eq!(card.bottom(), look.size().height - px(8.));
 }
+
+/// In Paseo, the margins between the parts count one after the other.
+#[test]
+fn the_shapes_of_a_list_that_loads_take_the_room_of_the_original() {
+    let (mut driver, app) = started(&look("projects"));
+    driver.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            let mut list = app.list();
+            list.is_starting = true;
+            app.view.update(cx, |view, cx| view.show(list, None, cx));
+        });
+    });
+    let header = 8. + 32. + 8.;
+    let rows = 3. * 36. + 2. * 4.;
+    let shapes = driver.find(&names::LOADING).expect("it loads");
+    assert_eq!(shapes.size.height, px(8. + 3. * (header + rows + 8.) + 16.));
+}

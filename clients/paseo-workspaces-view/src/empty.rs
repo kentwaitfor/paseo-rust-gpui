@@ -135,10 +135,14 @@ pub(crate) fn loading(cx: &App) -> impl IntoElement {
     let sections = [1., 0.7, 0.4].map(|opacity| {
         let rows = div().flex().flex_col().gap_1();
         let rows = rows.children((0..3).map(|_| row()));
-        div().mb_2().opacity(opacity).child(header()).child(rows)
+        // Without a column, the margins of neighbors would become one.
+        let section = div().flex().flex_col().mb_2().opacity(opacity);
+        section.child(header()).child(rows)
     });
     div()
         .named(names::LOADING)
+        .flex()
+        .flex_col()
         .flex_none()
         .pt_2()
         .pb_4()
