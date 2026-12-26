@@ -1,38 +1,95 @@
-//! What stands above an open workspace: its title, and the project that it belongs to.
+//! What stands above an open workspace: its title, the project that it belongs to, a menu, and its
+//! scripts.
 
 use gpui::prelude::*;
-use gpui::{Context, Div, Entity, FontWeight, Pixels, SharedString, Stateful, Window, div, px};
+use gpui::{
+    Context, Div, Entity, EventEmitter, FontWeight, Pixels, SharedString, Stateful, Window, div, px,
+};
+use paseo_ui::button::{Place, header_button};
+use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::line_height;
-use paseo_ui::layout::Header;
+use paseo_ui::icon::Icon;
+use paseo_ui::layout::{Header, Sizing};
+use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::Named;
 use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
 use paseo_workspaces::Heading;
 
 use crate::names;
+use crate::scripts::ScriptsView;
 use crate::switcher::SwitcherView;
+
+/// What the user wants to copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeaderEvent {
+    CopyFolder(String),
+    CopyBranch(String),
+}
 
 pub struct HeaderView {
     /// `None` until the daemon has told of the workspace.
     heading: Option<Heading>,
     /// Behind the title, in a narrow window.
     switcher: Entity<SwitcherView>,
+    menu: Entity<Menu<HeaderEvent>>,
+    scripts: Entity<ScriptsView>,
 }
 
+impl EventEmitter<HeaderEvent> for HeaderView {}
+
 impl HeaderView {
-    pub fn new(switcher: Entity<SwitcherView>) -> Self {
+    pub fn new(switcher: Entity<SwitcherView>, cx: &mut Context<Self>) -> Self {
+        let scripts = cx.new(ScriptsView::new);
+        cx.observe(&scripts, |_, _, cx| cx.notify()).detach();
+        let menu = cx.new(|cx| {
+            let menu = Menu::new(names::HEADER_MENU, Opens::Below, cx);
+            let mut menu = menu.width(px(220.));
+            menu.show(entries(None), cx);
+            menu
+        });
+        cx.subscribe(&menu, |_, _, event, cx| match event {
+            MenuEvent::Chosen(event) => cx.emit(event.clone()),
+            MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
+        })
+        .detach();
         Self {
             heading: None,
             switcher,
+            menu,
+            scripts,
         }
+    }
+
+    /// Their button, which says what the user wants of them.
+    pub fn scripts(&self) -> &Entity<ScriptsView> {
+        &self.scripts
     }
 
     pub fn show(&mut self, heading: Option<Heading>, cx: &mut Context<Self>) {
         if self.heading != heading {
+            let entries = entries(heading.as_ref());
+            self.menu.update(cx, |menu, cx| menu.show(entries, cx));
             self.heading = heading;
             cx.notify();
         }
     }
+}
+
+fn entries(heading: Option<&Heading>) -> Vec<Entry<HeaderEvent>> {
+    let folder = heading.and_then(|heading| heading.folder.clone());
+    let has_folder = folder.is_some();
+    let copy_folder = HeaderEvent::CopyFolder(folder.unwrap_or_default());
+    let copy_folder = Item::new(names::COPY_FOLDER, "Copy workspace path", copy_folder)
+        .icon(Icon::Copy)
+        .disabled(!has_folder);
+    let branch = heading.and_then(|heading| heading.branch.clone());
+    let copy_branch = branch.map(|branch| {
+        let event = HeaderEvent::CopyBranch(branch);
+        Item::new(names::COPY_BRANCH, "Copy branch name", event).icon(Icon::Copy)
+    });
+    let items = std::iter::once(copy_folder).chain(copy_branch);
+    items.map(Into::into).collect()
 }
 
 fn line(text: &str, size: Pixels, window: &Window) -> Div {
@@ -55,6 +112,31 @@ fn missing(width: Pixels, theme: &Theme) -> Stateful<Div> {
         .opacity(0.25)
 }
 
+impl HeaderView {
+    fn draw_menu(&self, cx: &Context<Self>) -> Div {
+        let theme = cx.theme();
+        let color = theme.colors.foreground_extra_muted;
+        let named = (names::HEADER_MENU_BUTTON, "Workspace actions");
+        let sizing = Sizing::Pointer;
+        // Unlike most others here, it keeps its color under a mouse.
+        let dots = Icon::Ellipsis.draw(Place::Header.glyph(sizing), sizing);
+        let button = header_button(named, sizing, theme).child(dots.text_color(color));
+        let menu = self.menu.clone();
+        let button = Control::new(names::HEADER_MENU_BUTTON, button, Ring::Inside(radius::MD))
+            .when(self.menu.read(cx).is_open(), |button| {
+                button.bg(theme.colors.interaction_highlight)
+            })
+            .on_click(Box::new(move |_, window, cx| {
+                menu.update(cx, |menu, cx| menu.toggle(window, cx));
+            }));
+        div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .child(self.menu.clone())
+    }
+}
+
 impl Render for HeaderView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -64,11 +146,22 @@ impl Render for HeaderView {
             Header::Compact => (FontWeight::MEDIUM, px(140.), theme.font_sizes.sm),
         };
         let switcher = (header == Header::Compact).then(|| self.switcher.clone());
+        // On a phone, the original has the scripts in the menu, which is still to come there.
+        let menu = (header == Header::Full).then(|| self.draw_menu(cx));
+        let has_scripts = header == Header::Full && !self.scripts.read(cx).is_empty();
+        let scripts = has_scripts.then(|| {
+            let scripts = div().flex_none().ml_auto();
+            scripts.child(self.scripts.clone())
+        });
         // The switcher is always at the end, whatever the title needs.
         let place = |title: Div| {
             let title = title.when(switcher.is_some(), |title| title.flex_1());
             let place = div().size_full().flex().items_center().gap_2();
-            place.child(title.min_w_0()).children(switcher)
+            place
+                .child(title.min_w_0())
+                .children(switcher)
+                .children(menu)
+                .children(scripts)
         };
         let Some(heading) = &self.heading else {
             return place(div().child(missing(width, theme)));

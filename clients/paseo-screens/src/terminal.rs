@@ -1,13 +1,17 @@
 //! One terminal of the open workspace, with what there is to say about it.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, Focusable, Pixels, Point, Subscription, Task, Window, div, rgba};
+use gpui::{
+    App, Context, Entity, Focusable, Pixels, Point, Subscription, Task, Window, div, px, rgba,
+};
 use paseo_client::upload::File;
 use paseo_protocol::TerminalDefaultColors;
 use paseo_terminal::attachment::{Attachment, State, TerminalId};
 use paseo_terminal::colors::{Palette, Selection};
+use paseo_terminal::keyboard::Held;
 use paseo_terminal::paste::quote_path;
 use paseo_terminal::screen::Rgb;
 use paseo_terminal::session::{Abilities, Order, Place, Session};
@@ -17,7 +21,9 @@ use paseo_terminal::stream::Event;
 use paseo_terminal_view::font::TerminalFont;
 use paseo_terminal_view::view::{TerminalEvent, TerminalView};
 use paseo_ui::color::Color;
+use paseo_ui::device::PhoneApp;
 use paseo_ui::font::line_height;
+use paseo_ui::layout::Viewport;
 use paseo_ui::loader::{SpinnerSize, spinner};
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::Named;
@@ -26,14 +32,16 @@ use paseo_ui::toast::{self, Toast};
 
 use crate::daemon::{Daemon, FromTerminal};
 use crate::files::{self, Files};
+use crate::key_bar::{self, Button, KeyBar};
 use crate::names;
+use crate::search::Search;
 
 /// How many lines above the screen are kept. The user can't choose it yet.
 const HISTORY: u32 = 10_000;
 /// Until the terminal is drawn for the first time.
 const SIZE: Size = Size::new(24, 80).expect("both are more than zero");
 
-type View = TerminalView<SharedEngine>;
+pub(crate) type View = TerminalView<SharedEngine>;
 
 pub(crate) struct TerminalPane {
     daemon: Rc<dyn Daemon>,
@@ -46,6 +54,11 @@ pub(crate) struct TerminalPane {
     has_focused: bool,
     menu: Option<(Entity<Menu<Act>>, Subscription)>,
     files: Files,
+    /// It stays when it is closed, with the text.
+    pub(crate) search: Option<Search>,
+    pub(crate) keys: KeyBar,
+    /// The size is to count once the keyboard of the phone has arrived or left.
+    claims_soon: Option<Task<()>>,
     _others: [Subscription; 2],
 }
 
@@ -69,6 +82,9 @@ impl TerminalPane {
             has_focused: false,
             menu: None,
             files: Files::default(),
+            search: None,
+            keys: KeyBar::default(),
+            claims_soon: None,
             _others: [
                 theme::on_change(cx, Self::follow_theme),
                 cx.on_release(|pane, cx| {
@@ -92,11 +108,14 @@ impl TerminalPane {
         if daemon.is_none() {
             self.view = None;
             self.menu = None;
+            self.search = None;
             if self.files.cancel(cx) {
                 files::say_failed("Host is not connected", cx);
             }
         } else if self.view.is_none() {
             self.view = Some(Self::draw_anew(window, cx));
+            let held = self.keys.held;
+            self.change_view(cx, |view, _| view.hold(held));
         }
         if daemon.is_some() != was_connected {
             let orders = self.session.connected(daemon);
@@ -123,7 +142,14 @@ impl TerminalPane {
         let palette = palette(&theme.colors.terminal);
         let font = TerminalFont::new(None, Some(theme.font_sizes.code.into()), cx);
         let engine = SharedEngine::new(SIZE, HISTORY as usize);
-        let view = cx.new(|cx| TerminalView::new(engine, palette, font, window, cx));
+        let is_app = PhoneApp::is_here(cx);
+        let view = cx.new(|cx| {
+            let view = TerminalView::new(engine, palette, font, window, cx);
+            match is_app {
+                true => view.with_text_for_phones(),
+                false => view,
+            }
+        });
         let events = cx.subscribe_in(&view, window, Self::hear_view);
         (view, events)
     }
@@ -149,6 +175,8 @@ impl TerminalPane {
                 cx.open_url(page);
                 return;
             }
+            // Nothing here can open a file yet, so no path is a link.
+            TerminalEvent::LookUp(_) | TerminalEvent::OpenPath { .. } => return,
             TerminalEvent::Menu { at, has_selection } => {
                 self.open_menu(*at, *has_selection, window, cx);
                 return;
@@ -157,8 +185,15 @@ impl TerminalPane {
                 self.paste_file(files::pasted(image), cx);
                 return;
             }
-            // These are still to come.
-            TerminalEvent::HeldUsed | TerminalEvent::Find => return,
+            TerminalEvent::Find => {
+                self.open_search(window, cx);
+                return;
+            }
+            TerminalEvent::HeldUsed => {
+                self.keys.held = Held::default();
+                cx.notify();
+                return;
+            }
         };
         self.obey(orders, cx);
     }
@@ -209,6 +244,89 @@ impl TerminalPane {
         }
     }
 
+    /// Also when it is open already: then the user can type another text.
+    pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_ready = matches!(self.session.state(), Some(State::Attached(_)));
+        let Some((view, _)) = self.view.as_ref().filter(|_| is_ready) else {
+            return;
+        };
+        let search = self.search.get_or_insert_with(|| {
+            let view = view.clone();
+            Search::new(view, window, cx)
+        });
+        search.open(window, cx);
+        cx.notify();
+    }
+
+    /// The user pressed one of the buttons below the terminal.
+    pub(crate) fn press_button(
+        &mut self,
+        button: Button,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match button {
+            Button::Send(key) => self.change_view(cx, |view, cx| view.press_button(key, cx)),
+            Button::Hold(modifier) => {
+                self.keys.toggle(modifier);
+                let held = self.keys.held;
+                self.change_view(cx, |view, _| view.hold(held));
+            }
+            Button::Paste => {
+                self.change_view(cx, View::paste);
+                return;
+            }
+            Button::Keyboard if self.keys.hides => {
+                self.keys.hides = false;
+                if let Some((view, _)) = &self.view
+                    && view.focus_handle(cx).is_focused(window)
+                {
+                    window.blur(cx);
+                }
+                window.dismiss_virtual_keyboard();
+                cx.notify();
+                return;
+            }
+            Button::Keyboard => self.keys.hides = true,
+        }
+        self.use_again(window, cx);
+        if button == Button::Keyboard {
+            window.request_virtual_keyboard();
+        }
+        cx.notify();
+    }
+
+    /// The keyboard goes to the terminal, whose size counts from now on.
+    fn use_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((view, _)) = &self.view {
+            view.focus_handle(cx).focus(window, cx);
+        }
+        let orders = self.session.used();
+        self.obey(orders, cx);
+    }
+
+    pub(crate) fn copy(&mut self, cx: &mut Context<Self>) {
+        self.change_view(cx, |view, cx| view.copy(cx));
+    }
+
+    /// Makes room for the keyboard of a phone. Tells how much of the end of the window it takes,
+    /// together with what the system covers there.
+    fn make_room(&mut self, window: &Window, cx: &mut Context<Self>) -> Pixels {
+        /// After the last of the times at which the original looks again.
+        const ARRIVED: Duration = Duration::from_millis(320);
+        let insets = window.insets();
+        let covered = key_bar::covered(&insets, PhoneApp::is_here(cx));
+        if self.keys.follow_keyboard(covered) {
+            let timer = cx.background_executor().timer(ARRIVED);
+            self.claims_soon = Some(cx.spawn(async move |pane, cx| {
+                timer.await;
+                // The tab may be closed.
+                let _ = pane.update(cx, |pane, cx| pane.change_view(cx, View::claim_size));
+            }));
+        }
+        insets.safe_area.bottom + covered
+    }
+
     /// Gives a file to the daemon and types where it is. Others that wait go first.
     fn paste_file(&mut self, file: File, cx: &mut Context<Self>) {
         self.files.add(file);
@@ -247,7 +365,11 @@ impl TerminalPane {
         let orders = match told {
             FromTerminal::Answer(answer) => self.session.answered(&answer),
             FromTerminal::Refused(why) => self.session.failed(why),
-            FromTerminal::Ended(exit) => self.session.ended(&exit),
+            FromTerminal::Ended(exit) => {
+                self.keys.held = Held::default();
+                self.change_view(cx, |view, _| view.hold(Held::default()));
+                self.session.ended(&exit)
+            }
             FromTerminal::Frame(frame) => {
                 let view = self.view.as_ref().map(|(view, _)| view);
                 for event in self.session.read(&frame) {
@@ -311,6 +433,11 @@ impl TerminalPane {
 
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_compact = is_compact(window);
+        let room = match is_compact || PhoneApp::is_here(cx) {
+            true => self.make_room(window, cx),
+            false => px(0.),
+        };
         let theme = cx.theme();
         let (colors, sizes) = (&theme.colors, &theme.font_sizes);
         let Some((view, _)) = &self.view else {
@@ -359,8 +486,10 @@ impl Render for TerminalPane {
                 .child(div().line_clamp(2).child(why.to_owned()))
                 .named(names::TERMINAL_PROBLEM)
         });
+        let selected = PhoneApp::is_here(cx) && view.read(cx).terminal().has_selection();
         div()
             .size_full()
+            .pb(room)
             .flex()
             .flex_col()
             .bg(colors.surface0)
@@ -371,12 +500,20 @@ impl Render for TerminalPane {
                     .min_h_0()
                     .bg(colors.background)
                     .child(view.clone())
+                    .children(self.search.as_ref().and_then(Search::draw))
                     .children(loading)
+                    .children(selected.then(|| key_bar::copy_button(window, cx)))
                     .children(self.menu.as_ref().map(|(menu, _)| menu.clone())),
             )
             .children(problem)
+            .children(self.keys.draw(is_compact, window, cx))
             .into_any_element()
     }
+}
+
+fn is_compact(window: &Window) -> bool {
+    let size = window.viewport_size();
+    Viewport::new(size.width.into(), size.height.into()).is_compact()
 }
 
 /// What programs hear that ask for the colors.

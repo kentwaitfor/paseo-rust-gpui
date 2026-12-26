@@ -53,6 +53,7 @@ pub struct Item<A> {
     pub(super) does: Does<A>,
     pub(super) description: Option<SharedString>,
     pub(super) front: Option<Front>,
+    pub(super) has_room_for_icon: bool,
     pub(super) has_bright_icon: bool,
     pub(super) mark: Mark,
     pub(super) shortcut: Option<Shortcut>,
@@ -140,6 +141,7 @@ impl<A> Item<A> {
             does,
             description: None,
             front: None,
+            has_room_for_icon: false,
             has_bright_icon: false,
             mark: Mark::None,
             shortcut: None,
@@ -201,6 +203,13 @@ impl<A> Item<A> {
     #[must_use]
     pub const fn bright_icon(mut self) -> Self {
         self.has_bright_icon = true;
+        self
+    }
+
+    /// Its label starts where that of an item with an icon does.
+    #[must_use]
+    pub const fn room_for_icon(mut self) -> Self {
+        self.has_room_for_icon = true;
         self
     }
 

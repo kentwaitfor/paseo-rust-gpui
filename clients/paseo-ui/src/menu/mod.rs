@@ -19,9 +19,9 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Empty, Entity,
-    EventEmitter, FontWeight, KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role,
-    ScrollHandle, SharedString, Size, Stateful, Subscription, Task, Toggled, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Div, Empty, Entity, EventEmitter, FontWeight,
+    KeyDownEvent, Keystroke, MouseButton, Pixels, Point, Role, ScrollHandle, SharedString, Size,
+    Stateful, Subscription, Task, Toggled, Window, div, px,
 };
 
 use self::entries::{Does, Front, Mark, Path, Status};
@@ -38,7 +38,10 @@ use crate::names::{Name, Named};
 use crate::overlay::Covered;
 use crate::pointer::{Pointer, sizing};
 pub use crate::popup::Opens;
-use crate::popup::{IS_NATIVE, Opening, backdrop, focus_beside, frame, is_compact};
+use crate::popup::{
+    IS_NATIVE, MENU_LINE, MENU_MARGIN, Opening, backdrop, coming, focus_beside, is_compact,
+    menu_frame, menu_spot, most_of_menu,
+};
 use crate::sheet::{Gone, Leave, Panel, Stops, panel};
 use crate::shortcut::Keyboard;
 use crate::theme::{ActiveTheme, Theme, icon, radius};
@@ -47,14 +50,10 @@ use crate::tight::tight;
 pub const BACK: Name = Name::new("menu-sheet-back");
 
 const LEAST_WIDTH: Pixels = px(180.);
-/// Between a menu and the edges of the window.
-const MARGIN: Pixels = px(8.);
-const LINE_AROUND: Pixels = px(1.);
 /// The height of a label, whatever the font.
 const LINE: Pixels = px(18.);
 /// A submenu covers this much of the menu that it belongs to.
 const OVERLAP: Pixels = px(-5.);
-const COMING: Duration = Duration::from_millis(150);
 /// How long the mouse is on an item before its menu opens.
 const OPEN_AFTER: Duration = Duration::from_millis(90);
 /// How long it may be away from both before that closes.
@@ -577,25 +576,27 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => item.front.clone().map(|front| match front {
-                Front::Icon(drawing, size, color) => {
+            Status::Idle => match item.front.clone() {
+                Some(Front::Icon(drawing, size, color)) => {
                     let usual = if item.has_bright_icon {
                         colors.foreground
                     } else {
                         colors.foreground_muted
                     };
                     let drawing = drawing.draw(size, sizing);
-                    drawing
-                        .text_color(color.unwrap_or(usual))
-                        .into_any_element()
+                    let color = color.unwrap_or(usual);
+                    Some(drawing.text_color(color).into_any_element())
                 }
-                Front::Swatch(color) => swatch(color, theme).into_any_element(),
-                Front::Picture(picture) => thumbnail(picture, icon::MD, px(0.)).into_any_element(),
-                Front::Dot(color) => {
+                Some(Front::Swatch(color)) => Some(swatch(color, theme).into_any_element()),
+                Some(Front::Picture(picture)) => {
+                    Some(thumbnail(picture, icon::MD, px(0.)).into_any_element())
+                }
+                Some(Front::Dot(color)) => {
                     let dot = div().size(px(10.)).rounded(radius::FULL).bg(color);
-                    dot.into_any_element()
+                    Some(dot.into_any_element())
                 }
-            }),
+                None => item.has_room_for_icon.then(|| div().into_any_element()),
+            },
         };
         let (label, is_idle) = match &item.status {
             Status::Pending(label) | Status::Done(label) => (label, false),
@@ -836,14 +837,15 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
     ) -> impl IntoElement + use<A> {
         let content = self.draw_entries(depth + 1, window, cx);
         let tracks_mouse = !Pointer::of(cx).is_finger();
-        self.surface(name, (None, None), content, window, cx)
-            .when(tracks_mouse, |menu| {
-                menu.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| match is_on {
-                    true => after_leaving(cx, |menu, _| menu.closes_soon = None),
-                    false => menu.leave_soon(depth, cx),
-                }))
-            })
-            .with_animation("coming", Animation::new(COMING), Styled::opacity)
+        let menu =
+            self.surface(name, (None, None), content, window, cx)
+                .when(tracks_mouse, |menu| {
+                    menu.on_hover(cx.listener(move |menu, is_on: &bool, _, cx| match is_on {
+                        true => after_leaving(cx, |menu, _| menu.closes_soon = None),
+                        false => menu.leave_soon(depth, cx),
+                    }))
+                });
+        coming(menu)
     }
 
     fn surface(
@@ -855,24 +857,15 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
         cx: &App,
     ) -> Stateful<Div> {
         let theme = cx.theme();
-        let window = window.viewport_size();
-        let room = window.map(|side| (side - MARGIN * 2.).max(px(0.)));
+        let room = most_of_menu(window);
         let most = most.map_or(room, |most| most.min(&room));
-        let scrolling = div()
-            .named(Name::of(name.as_str(), "content"))
-            .min_h_0()
-            .overflow_y_scroll()
-            .child(content.flex_none().py_1());
-        frame(name, theme.colors.surface1, theme)
-            .role(Role::Menu)
-            .map(|menu| match width {
-                Some(width) => menu.w(width.min(most.width)),
-                None => menu
-                    .min_w(self.least_width.min(most.width))
-                    .max_w(most.width),
-            })
-            .max_h(most.height)
-            .child(scrolling)
+        let menu = menu_frame(name, content, theme).max_h(most.height);
+        match width {
+            Some(width) => menu.w(width.min(most.width)),
+            None => menu
+                .min_w(self.least_width.min(most.width))
+                .max_w(most.width),
+        }
     }
 
     fn draw_in_sheet(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
@@ -947,17 +940,12 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
 
     fn draw(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let content = self.draw_entries(0, window, cx);
-        self.surface(
-            self.name.clone(),
-            (self.width, self.most),
-            content,
-            window,
-            cx,
-        )
-        .track_focus(self.opening.focus())
-        .on_key_down(cx.listener(Self::hear_key_down))
-        .with_animation("coming", Animation::new(COMING), Styled::opacity)
-        .into_any_element()
+        let (name, sizes) = (self.name.clone(), (self.width, self.most));
+        let menu = self
+            .surface(name, sizes, content, window, cx)
+            .track_focus(self.opening.focus())
+            .on_key_down(cx.listener(Self::hear_key_down));
+        coming(menu).into_any_element()
     }
 }
 
@@ -981,9 +969,9 @@ const SUBMENU: Spot = Spot {
     side: Side::Right,
     align: Align::Start,
     distance: OVERLAP,
-    margin: MARGIN,
+    margin: MENU_MARGIN,
     turns: true,
-    uncounted: LINE_AROUND,
+    uncounted: MENU_LINE,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1040,13 +1028,7 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         });
         // From a point it always goes down and to the right.
         let opens = self.at.map_or(self.opens, |_| Opens::Below);
-        let spot = Spot {
-            distance: self.distance,
-            margin: MARGIN,
-            turns: true,
-            uncounted: LINE_AROUND,
-            ..opens.spot_everywhere()
-        };
+        let spot = menu_spot(opens, self.distance);
         over(spot, behind, move |_, window, cx| {
             own.update(cx, |menu, cx| menu.draw(window, cx))
         })
