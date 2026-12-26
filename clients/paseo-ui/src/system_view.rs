@@ -159,8 +159,8 @@ pub(crate) fn shade(part: f32, cx: &mut App) {
     stage.shade = 1. - (1. - stage.shade) * (1. - part);
 }
 
-/// [`cover`] for an element, as a child of it.
-pub(crate) fn covers(radius: Pixels) -> impl IntoElement {
+/// For what floats, as a child of it: it is seen, and not a view of the system below it.
+pub fn covers(radius: Pixels) -> impl IntoElement {
     let measure = move |bounds, _: &mut Window, cx: &mut App| cover(bounds, radius, cx);
     canvas(measure, |_, (), _, _| ())
         .absolute()
@@ -169,8 +169,8 @@ pub(crate) fn covers(radius: Pixels) -> impl IntoElement {
         .size_full()
 }
 
-/// [`shade`] for an element, as a child of it.
-pub(crate) fn shades(part: f32) -> impl IntoElement {
+/// For what makes everything below it darker, by a part from 0 to 1. A child of it.
+pub fn shades(part: f32) -> impl IntoElement {
     canvas(move |_, _, cx| shade(part, cx), |_, (), _, _| ()).absolute()
 }
 

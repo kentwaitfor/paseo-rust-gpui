@@ -7,6 +7,7 @@ use gpui::{
 };
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_files::{FrontMatter, Page, front_matter};
+use paseo_html_preview::HtmlPreview;
 use paseo_ui::content::{
     Choices, Density, Enlarged, Followed, Hovered, KnownPlace, Listing, Markdown, Picture, Place,
     Press, Reached, Rows, Selection, selectable,
@@ -38,8 +39,9 @@ enum Kind {
         body: Entity<Markdown>,
         _events: Vec<Subscription>,
     },
-    /// There is nothing that draws HTML here, so it shows the source, as Paseo does on GPUI.
-    Html(Entity<Listing>, ScrollHandle),
+    Html(Entity<HtmlPreview>),
+    /// Nothing draws HTML on this system, so the source is there, as in Paseo on GPUI.
+    HtmlSource(Entity<Listing>, ScrollHandle),
 }
 
 fn options(location: &Location) -> Options<'_> {
@@ -99,13 +101,16 @@ impl Preview {
                     _events: vec![follow, hover, enlarge, reach],
                 }
             }
-            Page::Html => {
-                let rows = Rows::file(text, &location.path, None);
-                let listing = cx.new(|cx| {
-                    Listing::new(rows, choices).selected_in(&selection, Place::default(), cx)
-                });
-                Kind::Html(listing, ScrollHandle::new())
-            }
+            Page::Html => match HtmlPreview::new(text) {
+                Some(page) => Kind::Html(cx.new(|_| page)),
+                None => {
+                    let rows = Rows::file(text, &location.path, None);
+                    let listing = cx.new(|cx| {
+                        Listing::new(rows, choices).selected_in(&selection, Place::default(), cx)
+                    });
+                    Kind::HtmlSource(listing, ScrollHandle::new())
+                }
+            },
         };
         Self {
             text: text.to_owned(),
@@ -128,7 +133,8 @@ impl Preview {
                     body.set_source(rest, Growth::Complete, options(location), cx);
                 });
             }
-            Kind::Html(listing, _) => {
+            Kind::Html(page) => page.update(cx, |page, cx| page.show(text, cx)),
+            Kind::HtmlSource(listing, _) => {
                 let rows = Rows::file(text, &location.path, None);
                 listing.update(cx, |listing, cx| listing.set_rows(rows, cx));
             }
@@ -142,7 +148,8 @@ impl Preview {
                     body.set_look(choices, density(is_narrow), cx)
                 });
             }
-            Kind::Html(listing, _) => {
+            Kind::Html(_) => {}
+            Kind::HtmlSource(listing, _) => {
                 listing.update(cx, |listing, cx| listing.set_look(choices, cx));
             }
         }
@@ -151,7 +158,7 @@ impl Preview {
     pub fn missing_pictures(&self, cx: &App) -> Vec<String> {
         match &self.kind {
             Kind::Markdown { body, .. } => body.read(cx).missing_pictures(),
-            Kind::Html(..) => Vec::new(),
+            Kind::Html(_) | Kind::HtmlSource(..) => Vec::new(),
         }
     }
 
@@ -192,7 +199,10 @@ impl Preview {
                     .child(frame);
                 (names::MARKDOWN_SCROLL, gutter)
             }
-            Kind::Html(listing, sideways) => (names::HTML, html(listing, sideways, window, cx)),
+            Kind::Html(page) => return page.clone().into_any_element(),
+            Kind::HtmlSource(listing, sideways) => {
+                (names::HTML, html(listing, sideways, window, cx))
+            }
         };
         let area = div()
             .named(name)

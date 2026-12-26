@@ -11,6 +11,7 @@ use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::names::Named;
+use paseo_ui::system_view::covers;
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use crate::panel::{Notes, section};
@@ -61,6 +62,7 @@ impl<T: Looks> CenterView<T> {
             .left_0()
             .size_full()
             .pt(full.top)
+            .child(covers(px(0.)))
             .child(
                 div()
                     .named(names::SCOPE_BAR)

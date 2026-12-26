@@ -16,6 +16,7 @@ use crate::icon::Icon;
 use crate::layout::{Sizing, Viewport};
 use crate::loader::{SpinnerSize, spinner};
 use crate::names::{Name, Named};
+use crate::system_view::covers;
 use crate::theme::{ActiveTheme, Theme, radius};
 use crate::toast::{shadow, sizing};
 
@@ -249,6 +250,7 @@ fn card(download: &Download, window: &Window, cx: &Context<Downloads>) -> Statef
         .border_1()
         .border_color(theme.colors.border)
         .bg(theme.colors.surface2)
+        .child(covers(radius::LG))
         .shadow(shadow(theme))
         .child(mark(&download.state, sizing, theme))
         .child(texts)

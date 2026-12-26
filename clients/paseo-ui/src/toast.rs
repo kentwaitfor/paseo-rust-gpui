@@ -634,7 +634,6 @@ impl Toasts {
         let buttons = buttons.map(|button| draw_button(id, button, is_leaving, sizing, window, cx));
         let edge = toast.kind.edge(theme);
         card(toast.name.clone(), toast.text.clone(), edge, theme)
-            .child(covers(radius::XL2))
             // Nobody can press one that leaves.
             .when(!is_leaving, |card| {
                 card.occlude().on_hover(cx.listener(|toasts, is_on, _, cx| {
@@ -689,6 +688,7 @@ fn card(name: Name, label: SharedString, edge: Color, theme: &Theme) -> Stateful
         .border_1()
         .border_color(edge)
         .shadow(shadow(theme))
+        .child(covers(radius::XL2))
 }
 
 fn draw_button(
