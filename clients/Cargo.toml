@@ -11,3 +11,7 @@ publish = false
 # The generated message types are large, and full debug data doubles their build time.
 [profile.dev]
 debug = "line-tables-only"
+
+# Without optimization the tests of the views spend most of their time in GPUI. Checks for overflows and the like stay on.
+[profile.dev.package."*"]
+opt-level = 1
