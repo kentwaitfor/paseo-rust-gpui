@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
+use crate::adapters::listening::Extra;
+
 use super::{NO_TOOLS, NO_TOOLS_FOR_AGENTS, is_off, is_on, log};
 
 /// What the daemon takes over while it runs: where it is in the file, and in the settings that
@@ -60,11 +62,21 @@ const LIVE: [(&str, &str); 30] = [
     ("pluginsEnabled", "pluginsEnabled"),
 ];
 
+/// The main address needs a restart, and the others do not.
+pub const LISTEN: &str = "daemon.listen";
+
 /// The password is on its own, because no client sees it.
 pub const PASSWORD: &str = "daemon.auth.password";
 
-/// These never count after a restart only. One is an older name of a setting that is live.
-const NO_RESTART: [&str; 4] = ["$schema", "version", "daemon.allowedHosts", PASSWORD];
+/// Edits of these are no reason for a restart, or are looked at elsewhere. One is an older name of a
+/// setting that is live.
+const NO_RESTART: [&str; 5] = [
+    LISTEN,
+    "$schema",
+    "version",
+    "daemon.allowedHosts",
+    PASSWORD,
+];
 
 /// These follow each other, so only the one that is different in the file is named.
 const LINKED: [&str; 5] = [
@@ -115,6 +127,8 @@ pub struct Reloaded {
     pub fixed: Vec<String>,
     /// Whether the daemon has anything to follow.
     pub is_different: bool,
+    /// The addresses besides the main one that the daemon has to use now.
+    pub more: Vec<Extra>,
 }
 
 /// What the file had at different times.
@@ -155,6 +169,7 @@ pub fn compare(
         need_restart: sorted(need_restart),
         fixed: sorted(fixed.map(|path| (*path).to_owned())),
         is_different: before != after,
+        more: Vec::new(),
     }
 }
 
@@ -196,7 +211,7 @@ fn fixed(variables: &Variables) -> Vec<&'static str> {
     };
     let says = |name: &str| !variables.get(name).unwrap_or_default().trim().is_empty();
     let all = [
-        ("daemon.listen", has("PASEO_LISTEN")),
+        (LISTEN, has("PASEO_LISTEN")),
         ("daemon.mcp.enabled", has(NO_TOOLS)),
         ("daemon.mcp.injectIntoAgents", has(NO_TOOLS_FOR_AGENTS)),
         ("daemon.trustedProxies", says("PASEO_TRUSTED_PROXIES")),

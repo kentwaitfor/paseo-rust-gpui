@@ -26,10 +26,10 @@ pub use self::log::{LogFormat, LogLevel, LogPlace, LogStyle};
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
 pub use self::relay::{RelayPlace, RelaySettings};
-pub use self::reload::{PASSWORD, Variables};
+pub use self::reload::{LISTEN, PASSWORD, Variables};
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
-use crate::adapters::listening::Address;
+use crate::adapters::listening::{self, Address, Extra};
 
 /// The option that turns the tools of the daemon off.
 pub const NO_TOOLS: &str = "--no-mcp";
@@ -45,6 +45,7 @@ const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
 const DEFAULT_HOST: &str = "127.0.0.1";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
 const PASEO_PORT: u16 = 6767;
+const NOT_OURS: &str = "port 6767 belongs to an installed Paseo";
 
 /// Where the web app is if the user names no other folder: next to the program.
 const WEB_FILES: &str = "web-ui";
@@ -79,6 +80,8 @@ pub struct Config {
     pub user_home: PathBuf,
     pub home: PathBuf,
     pub listen: Address,
+    /// More network addresses. The daemon keeps trying to use them.
+    pub more: Vec<Extra>,
     pub server_id: Option<String>,
     pub password: Password,
     /// The folder with the web app that the daemon serves, if it does.
@@ -114,14 +117,6 @@ impl Config {
         let file = home.join(FILE);
         let saved = saved_settings(&file)?;
 
-        let listen = variable("PASEO_LISTEN")
-            .or_else(|| text_at(&saved, "/daemon/listen"))
-            .or_else(|| Some(format!("{DEFAULT_HOST}:{}", variable("PORT")?)))
-            .unwrap_or_else(|| DEFAULT_LISTEN.into());
-        let listen: Address = listen.parse()?;
-        if matches!(listen, Address::Network { port, .. } if port == PASEO_PORT) {
-            bail!("port {PASEO_PORT} belongs to an installed Paseo");
-        }
         let password = match variable("PASEO_PASSWORD") {
             Some(text) if text.is_empty() => saved_password(&saved),
             Some(text) if text.trim().is_empty() => bail!(
@@ -132,9 +127,15 @@ impl Config {
         };
         let Resolved {
             settings,
+            listen: Listen { main, more },
             relay,
             git,
         } = Resolved::read(file, &saved, &variable)?;
+        let listen: Address = main.parse()?;
+        if matches!(listen, Address::Network { port, .. } if port == PASEO_PORT) {
+            bail!("{NOT_OURS}");
+        }
+        let settings = settings.with_address(main);
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
         Ok(Self {
@@ -142,6 +143,7 @@ impl Config {
             user_home,
             home,
             listen,
+            more,
             web_app,
             worktrees,
             git,
@@ -157,6 +159,7 @@ impl Config {
 /// What the file and the environment say together. The file can be read again while the daemon runs.
 struct Resolved {
     settings: Settings,
+    listen: Listen,
     relay: RelaySettings,
     git: Limits,
 }
@@ -167,6 +170,7 @@ impl Resolved {
         saved: &Value,
         variable: impl Fn(&str) -> Option<String>,
     ) -> anyhow::Result<Self> {
+        let listen = Listen::read(saved, &variable)?;
         providers::read(saved.pointer("/agents/providers"))
             .context("config.json: agents.providers")?;
         let app = variable("PASEO_APP_BASE_URL")
@@ -185,8 +189,32 @@ impl Resolved {
             .with_git(git);
         Ok(Self {
             settings,
+            listen,
             relay,
             git,
+        })
+    }
+}
+
+/// Where the daemon listens, as the user wrote it.
+struct Listen {
+    main: String,
+    more: Vec<Extra>,
+}
+
+impl Listen {
+    fn read(saved: &Value, variable: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        let listen = variable("PASEO_LISTEN")
+            .or_else(|| text_at(saved, "/daemon/listen"))
+            .or_else(|| Some(format!("{DEFAULT_HOST}:{}", variable("PORT")?)))
+            .unwrap_or_else(|| DEFAULT_LISTEN.into());
+        let (main, more) = listening::split(&listen)?;
+        if more.iter().any(|one| one.port.get() == PASEO_PORT) {
+            bail!("{NOT_OURS}");
+        }
+        Ok(Self {
+            main: main.into(),
+            more,
         })
     }
 }
@@ -446,6 +474,8 @@ mod tests {
         assert_eq!(listen.to_string(), DEFAULT_LISTEN);
         assert!(load(&[("PASEO_PASSWORD", "  ")], None).is_err());
         assert!(load(&[("PASEO_LISTEN", "127.0.0.1:6767")], None).is_err());
+        let several = [("PASEO_LISTEN", "127.0.0.1:7000,127.0.0.1:6767")];
+        assert!(load(&several, None).is_err());
         assert!(load(&[], Some("not json")).is_err());
     }
 }

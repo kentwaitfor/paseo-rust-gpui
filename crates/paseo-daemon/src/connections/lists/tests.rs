@@ -14,6 +14,7 @@ use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
 use crate::catalogs::{Catalogs, Known, Providers};
 use crate::config::{Password, RelayPlace, Settings};
+use crate::connections::MoreAddresses;
 use crate::connections::outbox::{Inbox, Outgoing};
 use crate::connections::provider_requests::{self, Form, Old};
 use crate::connections::sessions::Session;
@@ -69,6 +70,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         passwords: Passwords::new(Password::None).unwrap(),
         agent_keys: Arc::default(),
         settings: Settings::default(),
+        more_addresses: MoreAddresses::default(),
         providers: Box::new(|_| Ok(Known::new(Providers::new()))),
         workspaces: workspaces.unwrap(),
         agents,

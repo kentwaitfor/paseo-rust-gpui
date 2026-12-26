@@ -72,7 +72,8 @@ pub async fn answer(
                     daemon.installations.present(catalogs, again).await
                 }
             };
-            match server_info::details(daemon, request.request_id, providers) {
+            let more = daemon.more_addresses.look().await;
+            match server_info::details(daemon, request.request_id, providers, more) {
                 Ok(details) => {
                     SessionOutboundMessage::DaemonGetStatusResponse(Box::new(details)).into()
                 }

@@ -5,16 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use axum::serve::{ListenerExt, TapIo};
 use axum::{Extension, Router};
-use tokio::net::{TcpListener, TcpStream, UnixListener};
+use tokio::net::UnixListener;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::catalog_file::CatalogFile;
 use crate::adapters::equipped::{self, Door};
 use crate::adapters::leftovers::Leftovers;
-use crate::adapters::listening::{Address, Listener};
+use crate::adapters::listening::{Address, Listener, without_delay};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::storage::Storage;
@@ -24,8 +23,8 @@ use crate::catalogs::{self, Catalogs, Known};
 use crate::code_hosts::CodeHosts;
 use crate::config::{Config, Settings, catalog_limit};
 use crate::connections::{
-    self, Creations, Daemon, Downloads, Lists, Pairing, Peer, Relay, Screens, ServerIdentity,
-    Sessions, WebApp, agent_door, settings, terminal_reports,
+    self, Creations, Daemon, Downloads, Lists, MoreAddresses, Pairing, Peer, Relay, Screens,
+    ServerIdentity, Sessions, WebApp, agent_door, settings, terminal_reports,
 };
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -174,6 +173,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         providers: Box::new(make),
         workspaces,
         listen: listen.clone(),
+        more_addresses: MoreAddresses::new(bound.is_some()),
         stopping: stopping.clone(),
         pairing: Pairing {
             public_key: keys.public,
@@ -221,6 +221,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             .with_graceful_shutdown(begun(stopping.follow()));
         tokio::spawn(door.into_future());
     }
+    daemon.more_addresses.follow(&daemon, config.more).await;
     Relay::follow(&daemon)?;
     stop_on_signals(stopping.clone())?;
     tracing::info!(listen, home = %config.home.display(), "ready");
@@ -306,16 +307,6 @@ async fn owner_at(
         .await
 }
 
-/// Small messages leave at once, as from Node's servers. Otherwise the system holds one back until
-/// the client has confirmed the message before it.
-fn without_delay(listener: TcpListener) -> TapIo<TcpListener, fn(&mut TcpStream)> {
-    listener.tap_io(|connection| {
-        if let Err(error) = connection.set_nodelay(true) {
-            tracing::warn!(%error, "small messages to a client may be late");
-        }
-    })
-}
-
 fn stop_on_signals(stopping: Stopping) -> anyhow::Result<()> {
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -327,21 +318,4 @@ fn stop_on_signals(stopping: Stopping) -> anyhow::Result<()> {
         stopping.begin(TerminalFate::End);
     });
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::serve::Listener;
-
-    use super::*;
-
-    #[tokio::test]
-    async fn sends_small_messages_to_clients_at_once() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let mut listener = without_delay(listener);
-        let _client = TcpStream::connect(address).await.unwrap();
-        let (connection, _) = listener.accept().await;
-        assert!(connection.nodelay().unwrap());
-    }
 }
