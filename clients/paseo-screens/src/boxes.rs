@@ -792,6 +792,19 @@ impl Screens {
             .update(cx, |unsent, cx| unsent.edit(by, host, whom, written, cx));
     }
 
+    /// Changes what was added to a message whose box is not here.
+    pub(crate) fn change_draft(
+        &self,
+        host: &str,
+        whom: For<'_>,
+        change: impl FnOnce(Vec<Item>) -> Vec<Item>,
+        cx: &mut Context<Self>,
+    ) {
+        let (text, items) = self.boxes.unsent.read(cx).draft(host, whom);
+        let (text, items) = (text.to_owned(), change(items));
+        self.edit_draft(host, whom, (&text, &items), cx);
+    }
+
     /// The boxes of this window, each with the key of its draft.
     pub(crate) fn drafted(&self) -> Vec<(String, Entity<MessageBox>)> {
         let agents = self.boxes.all.iter().map(|(agent, own)| {

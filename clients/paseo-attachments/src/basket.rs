@@ -11,6 +11,7 @@ use paseo_protocol::{
 
 use crate::entry::{Entry, Glyph, Kind, Lead, Source, There};
 use crate::sent::{change_request, other};
+use crate::workspace_file::WorkspaceFile;
 
 /// Something that the user added to a message.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +20,8 @@ pub enum Item {
     Picture(Picture),
     /// The daemon has it already.
     File(UploadedFileAttachment),
+    /// The agent has it already.
+    WorkspaceFile(WorkspaceFile),
     /// It came back with a message that waited. The daemon has it, too.
     Returned(AgentAttachment),
     /// An issue or change request.
@@ -144,6 +147,7 @@ impl Item {
         match self {
             Self::Picture(picture) => format!("image:{}", picture.id),
             Self::File(file) => format!("file:{}", file.id),
+            Self::WorkspaceFile(file) => file.key(),
             // The daemon does not give all of them an ID.
             Self::Returned(_) => format!("restored:{at}"),
             Self::Reference(found) => match found.kind {
@@ -160,7 +164,11 @@ impl Item {
         match self {
             Self::Reference(found) => Some(found.reference()),
             Self::Returned(attachment) => Reference::of(attachment),
-            Self::Picture(_) | Self::File(_) | Self::Chat(_) | Self::Part(_) => None,
+            Self::Picture(_)
+            | Self::File(_)
+            | Self::WorkspaceFile(_)
+            | Self::Chat(_)
+            | Self::Part(_) => None,
         }
     }
 
@@ -181,6 +189,10 @@ impl Item {
             }
             Self::File(file) => {
                 let entry = other(&AgentAttachment::UploadedFile(Box::new(file.clone())), at);
+                (entry, "Remove file attachment")
+            }
+            Self::WorkspaceFile(file) => {
+                let entry = other(&AgentAttachment::Text(Box::new(file.attachment())), at);
                 (entry, "Remove file attachment")
             }
             Self::Part(part) => return part.entry(),
@@ -285,9 +297,14 @@ impl Basket {
         !self.pending.is_empty()
     }
 
-    /// What was said in another chat stays behind all others.
+    /// What was said in another chat stays behind all others, and a file of the workspace is there
+    /// only once.
     pub fn add(&mut self, items: impl IntoIterator<Item = Item>) {
-        self.items.extend(items);
+        for item in items {
+            if !matches!(item, Item::WorkspaceFile(_)) || !self.items.contains(&item) {
+                self.items.push(item);
+            }
+        }
         self.items.sort_by_key(|item| matches!(item, Item::Chat(_)));
     }
 
@@ -358,6 +375,9 @@ pub fn split(items: Vec<Item>) -> (Vec<Picture>, Vec<AgentAttachment>) {
         match item {
             Item::Picture(picture) => pictures.push(picture),
             Item::File(file) => others.push(AgentAttachment::UploadedFile(Box::new(file))),
+            Item::WorkspaceFile(file) => {
+                others.push(AgentAttachment::Text(Box::new(file.attachment())));
+            }
             Item::Returned(attachment) => others.push(attachment),
             Item::Reference(found) => others.push(found.attachment()),
             Item::Chat(chat) => others.push(AgentAttachment::Text(Box::new(chat))),

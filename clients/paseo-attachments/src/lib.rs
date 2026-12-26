@@ -6,9 +6,11 @@ mod data;
 mod entry;
 mod files;
 mod sent;
+mod workspace_file;
 
 pub use basket::{Basket, Body, Item, Part, Upload, split};
 pub use data::written_out;
 pub use entry::{Entry, Glyph, Kind, Lead, Source, There, count, kinds, names};
 pub use files::{file_type, picture_type};
 pub use sent::sent;
+pub use workspace_file::WorkspaceFile;

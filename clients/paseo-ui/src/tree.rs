@@ -1,13 +1,15 @@
 //! The rows of trees of files and folders, which look the same everywhere.
 
 use gpui::prelude::*;
-use gpui::{Div, Pixels, Role, SharedString, Stateful, Window, div, px};
+use gpui::{App, Div, Pixels, Role, SharedString, Stateful, Window, div, px};
 
+use crate::file_drag::FileSource;
+use crate::file_icon::FileIcon;
 use crate::font::line_height;
 use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::names::{Name, Named};
-use crate::theme::Theme;
+use crate::theme::{ActiveTheme, Theme};
 
 pub const ICON: Pixels = px(16.);
 /// Above and below what is in a row.
@@ -107,4 +109,33 @@ pub fn chevron(is_open: bool, sizing: Sizing, theme: &Theme) -> impl IntoElement
     };
     icon.draw(ICON, sizing)
         .text_color(theme.colors.foreground_extra_muted)
+}
+
+/// Lets the mouse take a file at the title of its row. `more` is what the title has behind the name.
+pub fn drag(
+    source: &FileSource,
+    row: &Name,
+    title: Div,
+    path: &str,
+    more: impl Fn(&Window, &Theme) -> Option<Div> + Clone + 'static,
+) -> Stateful<Div> {
+    let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+    let ghost = move |window: &Window, cx: &App| {
+        let theme = cx.theme();
+        let size = theme.font_sizes.base;
+        let text = div()
+            .text_size(size)
+            .line_height(line_height(size, window))
+            .text_color(theme.colors.foreground)
+            .child(name.clone());
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(FileIcon::new(&name, ICON))
+            .child(text)
+            .children(more(window, theme))
+            .into_any_element()
+    };
+    source.drag((Name::of(row.as_str(), "drag"), title), path, ghost)
 }

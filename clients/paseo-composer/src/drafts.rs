@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use paseo_attachments::Item;
+use paseo_attachments::{Item, WorkspaceFile};
 use paseo_client::chat::Picture;
 use paseo_client::references::Kind;
 use serde_json::{Map, Value, json};
@@ -241,6 +241,9 @@ fn write(item: &Item, now: u64) -> Option<Value> {
         // As in Paseo, it is gone after a restart.
         Item::Chat(_) | Item::Part(_) => None,
         Item::File(file) => Some(json!({ "kind": "file", "attachment": file })),
+        Item::WorkspaceFile(file) => Some(json!({
+            "kind": "workspace_file", "path": file.path(), "selection": { "kind": "whole_file" },
+        })),
         Item::Returned(attachment) => {
             Some(json!({ "kind": "agent_attachment", "attachment": attachment }))
         }
@@ -259,6 +262,10 @@ fn read(kept: &Value) -> Option<Item> {
     let attachment = kept["attachment"].clone();
     match kept["kind"].as_str()? {
         "file" => serde_json::from_value(attachment).ok().map(Item::File),
+        // Paseo can keep some lines of a file as well, but nothing there adds them.
+        "workspace_file" if kept["selection"]["kind"] == "whole_file" => {
+            WorkspaceFile::new(kept["path"].as_str()?).map(Item::WorkspaceFile)
+        }
         "agent_attachment" => {
             let attachment = serde_json::from_value(attachment);
             attachment.ok().map(Item::Returned)
@@ -316,6 +323,7 @@ mod tests {
             Item::File(serde_json::from_value(file.clone()).unwrap()),
             Item::Returned(serde_json::from_value(file).unwrap()),
             Item::Reference(serde_json::from_value(issue).unwrap()),
+            Item::WorkspaceFile(WorkspaceFile::new("src/app.ts").unwrap()),
         ];
         let mut drafts = Drafts::default();
         drafts.edit("host", For::Agent("a"), "", &items, Duration::ZERO);

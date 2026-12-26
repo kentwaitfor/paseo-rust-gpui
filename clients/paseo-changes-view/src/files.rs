@@ -184,10 +184,17 @@ impl Files {
                 let file = self.files.get(*index)?;
                 let name = path.rsplit('/').next().unwrap_or(path).to_owned();
                 let icon = FileIcon::new(&name, tree::ICON);
-                let title = tree::title(&row, name, icon, window, theme);
+                // Between the name and the numbers.
+                let title = tree::title(&row, name, icon, window, theme).pr_2();
+                let source = self.offers.drag.as_ref();
+                let title = match source.filter(|_| kind == Kind::File) {
+                    Some(source) => {
+                        tree::drag(source, &row, title, path, |_, _| None).into_any_element()
+                    }
+                    None => title.into_any_element(),
+                };
                 element
-                    // Between the name and the numbers.
-                    .child(title.pr_2())
+                    .child(title)
                     .child(counts(
                         part("stat"),
                         (file.additions, file.deletions),

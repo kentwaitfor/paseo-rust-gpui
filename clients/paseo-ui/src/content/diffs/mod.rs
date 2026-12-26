@@ -23,6 +23,7 @@ use paseo_content::diff::{
 use super::face::{Face, Fonts};
 use super::selection::{CONTEXT, Copy};
 use super::style::{Choices, Density, Style};
+use crate::file_drag::FileSource;
 use crate::names::{self, Named};
 use crate::pointer::Pointer;
 use crate::scrollbar::Bar;
@@ -87,6 +88,8 @@ pub struct Diffs {
     menu: Option<Position>,
     notes: Option<Notes>,
     adding: Option<Adding>,
+    /// Files can be dragged from their headers.
+    source: Option<FileSource>,
 }
 
 struct Laid {
@@ -149,6 +152,7 @@ impl Diffs {
             menu: None,
             notes: None,
             adding: None,
+            source: None,
         }
     }
 
@@ -157,6 +161,10 @@ impl Diffs {
     pub fn unfoldable(mut self) -> Self {
         self.folds = false;
         self
+    }
+
+    pub fn set_source(&mut self, source: Option<FileSource>) {
+        self.source = source;
     }
 
     pub fn set_files(&mut self, files: Vec<Arc<File>>, cx: &mut Context<Self>) {

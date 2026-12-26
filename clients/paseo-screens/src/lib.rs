@@ -9,6 +9,7 @@ mod answers;
 mod archived;
 mod archiving;
 mod attach;
+mod attached_file;
 mod attention;
 mod away;
 mod background_work;

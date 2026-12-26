@@ -391,6 +391,8 @@ impl Panel {
 
     /// What a person can do may change with the daemon.
     pub fn set_offers(&mut self, offers: Offers, cx: &mut Context<Self>) {
+        self.diffs
+            .update(cx, |diffs, _| diffs.set_source(offers.drag.clone()));
         self.offers = offers;
         self.offer(cx);
     }

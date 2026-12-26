@@ -29,6 +29,7 @@ mod launching;
 mod layouts;
 mod list;
 mod managing;
+mod near_chat;
 pub mod new_workspace;
 mod on_host;
 mod paned_tabs;

@@ -2389,6 +2389,8 @@ fn a_box_that_sends_takes_no_files() {
 
 #[path = "screens/agent_tab.rs"]
 mod agent_tab;
+#[path = "screens/files_to_chat.rs"]
+mod files_to_chat;
 #[path = "screens/programs.rs"]
 mod programs;
 #[path = "screens/request.rs"]
