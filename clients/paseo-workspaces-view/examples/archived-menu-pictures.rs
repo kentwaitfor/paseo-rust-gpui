@@ -16,7 +16,7 @@ use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::theme::{Preference, ThemeName};
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::Heading;
-use paseo_workspaces_view::{Archived, ArchivedAgent, HeaderView, SwitcherView};
+use paseo_workspaces_view::{Archived, ArchivedAgent, HeaderOffers, HeaderView, SwitcherView};
 
 const HOUR: u64 = 60 * 60;
 const AGENTS: [(&str, u64); 6] = [
@@ -69,7 +69,7 @@ fn main() {
                             folder: Some("/repo".into()),
                             branch: Some("main".into()),
                         };
-                        header.show(Some(heading), false, cx);
+                        header.show(Some(heading), HeaderOffers::default(), cx);
                         header.show_archived(Some(archived), move |_| now.clone(), cx);
                         header
                     });

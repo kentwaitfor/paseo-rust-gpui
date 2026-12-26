@@ -42,12 +42,12 @@ mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use ago::{ago, until};
-pub use archived::{Archived, ArchivedAgent, ArchivedEvent};
+pub use archived::{Archived, ArchivedAgent, ArchivedEvent, MOST_ARCHIVED};
 pub use callout::{Callout, callout, subtitle};
 pub use display::Display;
 pub use drop_preview::drop_preview;
 pub use explorer::{Chosen, ExplorerRow, RequestTitle};
-pub use header::{HeaderEvent, HeaderView};
+pub use header::{HeaderEvent, HeaderOffers, HeaderView};
 pub use importing::{ImportSession, ImportSessionEvent};
 pub use labels::{ManageLabels, ManageLabelsEvent, ink as label_ink};
 pub use pane_keys::PaneKey;

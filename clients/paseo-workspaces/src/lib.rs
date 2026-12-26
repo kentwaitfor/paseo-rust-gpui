@@ -67,7 +67,7 @@ pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
 pub use dragging::{Spot, TabDrop, TabPlaces, row_speed};
 pub use drops::{DropPlace, Insertion};
-pub use elsewhere::Elsewhere;
+pub use elsewhere::{Elsewhere, changed_lines};
 pub use everywhere::{Everywhere, Found};
 pub use explorer::{Explorer, ExplorerView};
 pub use failed_setups::{FailedSetups, can_show_setup};

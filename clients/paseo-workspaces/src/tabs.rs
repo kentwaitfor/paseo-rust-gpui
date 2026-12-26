@@ -233,12 +233,17 @@ impl Tabs {
 
     /// Goes to it. It gets a tab if it has none, whatever is known of it.
     pub fn go_to(&mut self, subject: Subject) {
-        if let Subject::Agent(id) = &subject {
+        self.want(&subject);
+        self.paned.add(subject.clone());
+        self.paned.select(&subject);
+    }
+
+    /// The user asked for it.
+    pub(crate) fn want(&mut self, subject: &Subject) {
+        if let Subject::Agent(id) = subject {
             self.asked.insert(id.clone());
             self.leaving.remove(id);
         }
-        self.paned.add(subject.clone());
-        self.paned.select(&subject);
     }
 
     /// Opens it behind what is to see, in the pane that the workspace started with, or in the first one

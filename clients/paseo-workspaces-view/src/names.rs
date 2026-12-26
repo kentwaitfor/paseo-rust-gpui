@@ -45,6 +45,7 @@ pub const HEADER_PROJECT: Name = Name::new("workspace-header-subtitle");
 pub const HEADER_MENU_BUTTON: Name = Name::new("workspace-header-menu-trigger");
 pub const HEADER_MENU: Name = Name::new("workspace-header-menu");
 pub const COPY_FOLDER: Name = Name::new("workspace-header-copy-path");
+pub const HEADER_IMPORT: Name = Name::new("workspace-header-import-agent");
 pub const SHOW_SETUP: Name = Name::new("workspace-header-show-setup");
 pub const COPY_BRANCH: Name = Name::new("workspace-header-copy-branch-name");
 /// In the menu of the header.

@@ -46,11 +46,11 @@ pub trait SearchesArchive {
     /// Tells what was archived last, and tells it again when that changes, as long as the task is
     /// kept. A daemon that does not know it says nothing.
     fn follow_archive(&self, hear: Hear<LatestWorkspaces>, cx: &mut App) -> Task<()>;
-    /// The same for the agents of a workspace.
+    /// The same for the agents of a workspace, or why it can't. That is for the user to read.
     fn follow_archived_agents(
         &self,
         place: Place<HostId>,
-        hear: Hear<LatestAgents>,
+        hear: Hear<Result<LatestAgents, String>>,
         cx: &mut App,
     ) -> Task<()>;
     fn restore_workspace(&self, workspace: &str) -> Answer<()>;
@@ -64,7 +64,9 @@ pub(crate) struct Finding {
     finder: Finder,
     latest_workspaces: Option<LatestWorkspaces>,
     /// By the workspaces.
-    latest_agents: BTreeMap<String, LatestAgents>,
+    pub(crate) latest_agents: BTreeMap<String, LatestAgents>,
+    /// Why there is nothing new of those of the open workspace.
+    pub(crate) agents_failed: Option<String>,
     /// Those that are on their way back from the archive.
     restoring: Vec<RowId<Paseo>>,
     /// They keep up what was archived last, also while it is closed, so that it opens with it.
@@ -104,6 +106,7 @@ impl Finding {
             finder: Finder::default(),
             latest_workspaces: None,
             latest_agents: BTreeMap::new(),
+            agents_failed: None,
             restoring: vec![],
             follows_host: None,
             follows_workspace: None,
@@ -139,7 +142,7 @@ impl Screens {
     }
 
     /// It has to open with all that is known, because it marks the first row that it lists.
-    fn fill_center(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn fill_center(&mut self, look: Look, window: &mut Window, cx: &mut Context<Self>) {
         self.tell_finder(cx);
         if self.finding.waits.is_none() {
             self.finding.waits = Some(vec![]);
@@ -284,6 +287,7 @@ impl Screens {
         if follows.map(|(of, _)| of) == open.as_ref() {
             return;
         }
+        self.finding.agents_failed = None;
         self.finding.follows_workspace = open.and_then(|key| {
             let daemon = self.hosts.daemon(&key.host)?;
             let place = Place {
@@ -291,8 +295,12 @@ impl Screens {
                 workspace: key.id.clone(),
             };
             let id = key.id.clone();
-            let hear = Self::hear_archive(window, cx, move |finding, latest| {
-                finding.latest_agents.insert(id.clone(), latest);
+            let hear = Self::hear_archive(window, cx, move |finding, latest| match latest {
+                Ok(latest) => {
+                    finding.agents_failed = None;
+                    finding.latest_agents.insert(id.clone(), latest);
+                }
+                Err(why) => finding.agents_failed = Some(why),
             });
             let task = daemon.follow_archived_agents(place, hear, cx);
             Some((key, task))
@@ -335,6 +343,7 @@ impl Screens {
                 screens.update(cx, |screens, cx| {
                     keep(&mut screens.finding, latest);
                     screens.follow_center(window, cx);
+                    screens.show_archived_menus(window, cx);
                 })
             });
         })
@@ -361,6 +370,7 @@ impl Screens {
                     Subject::File(_) => TabKind::File,
                     Subject::Subagent(_)
                     | Subject::Draft(_)
+                    | Subject::New(_)
                     | Subject::Changes
                     | Subject::Setup(_)
                     | Subject::Commit(_) => TabKind::Other,

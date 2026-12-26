@@ -553,6 +553,9 @@ impl Tabs {
 
     /// Another subject takes over a tab, as what the user picks does in a new one.
     pub fn replace(&mut self, before: &Subject, after: &Subject) {
+        if self.has(before) {
+            self.want(after);
+        }
         self.paned.replace(before, after);
     }
 

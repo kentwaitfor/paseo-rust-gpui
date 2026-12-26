@@ -114,6 +114,16 @@ impl Screens {
         tabs.filter_map(agent).collect()
     }
 
+    /// The lines above a message box lead to the explorer, and from there to the tab.
+    pub(crate) fn open_changed_lines(&mut self, cx: &mut Context<Self>) {
+        let explorer = self.explorer().map(|pane| pane.read(cx).left.is_open);
+        if self.is_compact || cfg!(target_os = "ios") || explorer == Some(true) {
+            self.open_changes(cx);
+        } else {
+            self.open_beside_soon(|pane, _, cx| pane.go_to(ExplorerView::Changes, cx), cx);
+        }
+    }
+
     /// Shows the changes of the open workspace where there is room for them.
     pub(crate) fn open_changes(&mut self, cx: &mut Context<Self>) {
         let (window, screens) = (self.window, cx.weak_entity());
@@ -140,7 +150,7 @@ impl Screens {
         });
     }
 
-    fn shown_tabs(&self) -> Option<&Tabs> {
+    pub(crate) fn shown_tabs(&self) -> Option<&Tabs> {
         self.tabs.get(self.selected.as_ref()?)
     }
 

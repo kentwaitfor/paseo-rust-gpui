@@ -10,6 +10,7 @@ use paseo_client::files::ReadFile;
 use paseo_editors::{Offer, Preference, Request, editor, file_manager};
 use paseo_editors_view::{FAILED, OpenButton, OpenEvent, Opens, Shown};
 use paseo_references::Place;
+use paseo_ui::leaving;
 use paseo_ui::storage::storage;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces_view::NearFiles;
@@ -184,7 +185,10 @@ impl Screens {
                     self.show_soon(cx);
                 }
             }
-            OpenEvent::Open(Opens::Page(address)) => cx.open_url(address),
+            OpenEvent::Open(Opens::Page(address)) => {
+                // It is a page of the forge.
+                let _ = leaving::open(address, cx);
+            }
             OpenEvent::Open(Opens::Program(id)) => {
                 let Some(folder) = self.folder().map(String::from) else {
                     return;

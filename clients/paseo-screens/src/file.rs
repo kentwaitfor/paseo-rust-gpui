@@ -10,6 +10,7 @@ use gpui::{App, Context, Entity, EventEmitter, MouseButton, Subscription, Task, 
 use paseo_attachments::written_out;
 use paseo_client::files::open::{News, Shown, Trouble};
 use paseo_client::files::{AboutFile, FileKind, FileRead, Read, ReadFile};
+use paseo_content::links::Place;
 use paseo_content::links::{
     Address, FileTarget, Lead, PicturePlace, Search, picture_place, shown_path,
 };
@@ -17,6 +18,7 @@ use paseo_files::draft::{self, Contents, NotRead, NotWritten, Over, Write};
 use paseo_files::{Content, Link, Reader};
 use paseo_files_view::{Bytes, Disk, FileEvent, FileState, FileView, Location};
 use paseo_ui::content::{Bitmap, Choices, Enlarged, Followed, Picture, Press};
+use paseo_ui::leaving;
 
 use crate::Fetched;
 use crate::daemon::{Daemon, OpenFile};
@@ -95,6 +97,8 @@ pub(crate) enum FromFile {
     /// The same, but only to tell where the link leads.
     LookUp(Search),
     Enlarge(Arc<Bitmap>),
+    /// A link led to something in the app itself.
+    Show(Place),
     /// It has changes that are not saved yet, or none any more.
     Modified,
 }
@@ -333,8 +337,8 @@ impl FilePane {
             Lead::File(file) => cx.emit(FromFile::Open(file)),
             Lead::LookFor(search) => cx.emit(FromFile::Find(search)),
             Lead::Outside => {
-                if let Address::Web(url) | Address::Program { url, .. } = Address::of(&link.url) {
-                    cx.open_url(&url);
+                if let Some(place) = leaving::open(&link.url, cx) {
+                    cx.emit(FromFile::Show(place));
                 }
             }
             Lead::Nowhere => {}

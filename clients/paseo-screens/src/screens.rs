@@ -38,8 +38,8 @@ use paseo_workspaces::{
     List, PaneId, Subject, Tab, TabKey, Tabs, TerminalId, TerminalKey, WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
-    Display, HeaderEvent, HeaderView, ListEvent, ListView, NewTab, PanesEvent, SwitcherView,
-    TabsEvent,
+    Display, HeaderEvent, HeaderOffers, HeaderView, ListEvent, ListView, NewTab, PanesEvent,
+    SwitcherView, TabsEvent,
 };
 
 use crate::adding::Projects;
@@ -59,6 +59,7 @@ use crate::keys::Switching;
 use crate::links::Links;
 use crate::managing;
 use crate::new_agent::NewAgents;
+use crate::new_tabs::NewTabPages;
 use crate::new_workspace::{Origin, Page};
 use crate::paned::Paned;
 use crate::parts::Attached;
@@ -185,8 +186,9 @@ pub struct Screens {
     pub(crate) list: Entity<ListView>,
     pub(crate) header: Entity<HeaderView>,
     pub(crate) paned: Paned,
+    pub(crate) new_tabs: NewTabPages,
     /// There is room for one pane only.
-    is_compact: bool,
+    pub(crate) is_compact: bool,
     switcher: Entity<SwitcherView>,
     pub(crate) switching: Switching,
     pub(crate) finding: Finding,
@@ -196,7 +198,7 @@ pub struct Screens {
     kept_open: BTreeSet<AgentKey>,
     /// What each chat waits for that is to see.
     pub(crate) notices: BTreeMap<AgentKey, Entity<Notice>>,
-    _subscriptions: [Subscription; 13],
+    _subscriptions: [Subscription; 14],
 }
 
 impl Screens {
@@ -235,7 +237,10 @@ impl Screens {
                         screens.hear_tabs(event, window, cx);
                     }),
                     cx.subscribe_in(&unsent, window, Self::follow_unsent),
-                    cx.subscribe(&header, Self::hear_header),
+                    cx.subscribe_in(&header, window, Self::hear_header),
+                    cx.subscribe_in(&header, window, |screens, _, event, window, cx| {
+                        screens.hear_archived(event, window, cx);
+                    }),
                     cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
@@ -324,6 +329,7 @@ impl Screens {
                 list,
                 header,
                 paned,
+                new_tabs: NewTabPages::default(),
                 is_compact: false,
                 switcher,
                 viewed: BTreeSet::new(),
@@ -632,9 +638,12 @@ impl Screens {
         });
 
         let heading = self.workspace().map(Heading::of);
-        let has_setup = self.can_show_setup();
+        let offers = HeaderOffers {
+            imports: self.told().is_connected && self.folder().is_some(),
+            setup: self.can_show_setup(),
+        };
         self.header
-            .update(cx, |view, cx| view.show(heading, has_setup, cx));
+            .update(cx, |view, cx| view.show(heading, offers, cx));
         self.show_scripts(cx);
 
         self.show_panes(window, cx);
@@ -651,20 +660,23 @@ impl Screens {
         self.clear_attention(window, cx);
         self.show_syncing(cx);
         self.follow_center(window, cx);
+        self.show_archived_menus(window, cx);
         cx.notify();
     }
 
     fn show_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tabs = self.selected.as_ref().and_then(|key| self.tabs.get(key));
-        let panes = tabs.map(|tabs| tabs.paned().panes().clone());
-        self.paned
-            .show(&panes.unwrap_or_default(), self.is_compact, window, cx);
+        let open = self.selected.as_ref();
+        if let Some((key, tabs)) = open.and_then(|key| self.tabs.get_key_value(key)) {
+            let panes = tabs.paned().panes();
+            self.paned.show(key, panes, self.is_compact, window, cx);
+        }
     }
 
     /// Those of a pane of the open workspace.
     pub(crate) fn tabs_of(&self, pane: &PaneId) -> Vec<Tab> {
         let (none, nobody) = (terminals::List::default(), subagents::Shown::default());
-        let tabs = self.selected.as_ref().and_then(|key| {
+        let open = self.selected.as_ref().filter(|_| !self.is_waiting());
+        let tabs = open.and_then(|key| {
             let terminals = self.lists.get(key).unwrap_or(&none);
             let tabs = self.tabs.get(key)?;
             Some(
@@ -708,7 +720,6 @@ impl Screens {
                 view.can_reopen(can_reopen, cx);
             });
         }
-        self.offer_new_tabs(cx);
         self.show_closing(cx);
     }
 
@@ -1118,7 +1129,7 @@ impl Screens {
                 let picture = picture.clone();
                 self.enlarge(picture, window, cx);
             }
-            ChatEvent::OpenPage(url) => cx.open_url(url),
+            ChatEvent::OpenPage(url) => self.follow_link(url, window, cx),
             ChatEvent::WriteCommand(command) => {
                 if let Some(own) = self.boxes.of(agent).cloned() {
                     own.update(cx, |own, cx| own.write_command(command, window, cx));
@@ -1227,7 +1238,7 @@ impl Screens {
             }
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
-            ListEvent::OpenPage(page) => cx.open_url(page),
+            ListEvent::OpenPage(page) => self.follow_link(page, window, cx),
             ListEvent::OpenFolder(folder) => Self::open_folder(folder, cx),
             ListEvent::AddProject => self.ask_for_project(window, cx),
             ListEvent::Pick(key) => self.pick(key, None),
@@ -1258,11 +1269,18 @@ impl Screens {
         self.show(window, cx);
     }
 
-    fn hear_header(&mut self, _: Entity<HeaderView>, event: &HeaderEvent, cx: &mut Context<Self>) {
+    fn hear_header(
+        &mut self,
+        _: &Entity<HeaderView>,
+        event: &HeaderEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (text, what) = match event {
             HeaderEvent::CopyFolder(folder) => (folder, "Workspace path"),
             HeaderEvent::CopyBranch(branch) => (branch, "Branch name"),
             HeaderEvent::ShowSetup => return self.show_setup(cx),
+            HeaderEvent::ImportSession => return self.import_here(window, cx),
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         toast::show(Toast::copied(Some(what)), cx);
@@ -1281,7 +1299,11 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         // What opens, opens there.
-        if let (TabsEvent::New(_) | TabsEvent::Reopen, Some(tabs)) = (event, self.open_tabs()) {
+        let opens = matches!(
+            event,
+            TabsEvent::New(_) | TabsEvent::Reopen | TabsEvent::Split(_)
+        );
+        if let Some(tabs) = self.open_tabs().filter(|_| opens) {
             tabs.focus_pane(pane);
         }
         self.hear_tabs(event, window, cx);
@@ -1292,6 +1314,7 @@ impl Screens {
             match event {
                 PanesEvent::Focused(pane) => tabs.focus_pane(pane),
                 PanesEvent::Resized { group, shares } => tabs.resize(group, shares),
+                PanesEvent::Dropped { tab, drop } => tabs.drop_tab(tab, drop),
             }
         }
         self.show(window, cx);
@@ -1303,7 +1326,15 @@ impl Screens {
             TabsEvent::Select(tab) => self.go_to_tab(tab, window, cx),
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
             TabsEvent::New(NewTab::Terminal) => self.new_terminal(None, window, cx),
-            TabsEvent::New(NewTab::Profile(id)) => self.start_profile(id, window, cx),
+            TabsEvent::New(NewTab::Profile(id)) => {
+                if let Some(launch) = self.launch_of(id) {
+                    self.new_terminal(Some(launch), window, cx);
+                }
+            }
+            TabsEvent::New(NewTab::Changes) => self.show_changes_here(window, cx),
+            TabsEvent::Split(side) => self.split(*side, window, cx),
+            TabsEvent::EditProfiles => self.edit_profiles(cx),
+            TabsEvent::Archived(event) => self.hear_archived(event, window, cx),
             TabsEvent::Reopen => self.reopen_last(window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
@@ -1365,6 +1396,18 @@ impl Screens {
         });
     }
 
+    /// The daemon has not yet told whether the open workspace has anything to show.
+    pub(crate) fn is_waiting(&self) -> bool {
+        let is_known = self.is_here()
+            && self.told().directory.agents_progress == Progress::Ready
+            && self.knows_terminals();
+        let is_new = |tab: &Subject| matches!(tab, Subject::New(_));
+        !is_known
+            && self
+                .shown_tabs()
+                .is_none_or(|tabs| tabs.open().iter().all(is_new))
+    }
+
     /// The daemon told them, or can't.
     fn knows_terminals(&self) -> bool {
         let list = self.selected.as_ref().and_then(|key| self.lists.get(key));
@@ -1397,16 +1440,9 @@ impl Screens {
                 subject: tabs.paned().selected_in(pane)?.clone(),
             })
         });
-        let Some(tab) = tab else {
-            // A pane without tabs has nothing to show yet.
-            let is_known = self.is_here()
-                && self.told().directory.agents_progress == Progress::Ready
-                && self.knows_terminals();
-            return match is_known {
-                true => div().into_any_element(),
-                false => waiting::loading(names::WORKSPACE_LOADING, "Loading workspace", cx)
-                    .into_any_element(),
-            };
+        let Some(tab) = tab.filter(|_| !self.is_waiting()) else {
+            return waiting::loading(names::WORKSPACE_LOADING, "Loading workspace", cx)
+                .into_any_element();
         };
         self.draw_tab(&tab, window, cx)
     }
@@ -1429,6 +1465,10 @@ impl Screens {
                 self.draw_subagent(&tab.workspace.beside(key.clone()), window, cx)
             }
             Subject::Draft(draft) => self.draw_new_agent(draft, window, cx),
+            Subject::New(_) => self
+                .new_tabs
+                .of(tab)
+                .map_or_else(not_there, |page| page.clone().into_any_element()),
             Subject::File(path) => {
                 let pane = self.files.get(&(tab.workspace.clone(), path.clone()));
                 pane.map_or_else(not_there, |pane| pane.clone().into_any_element())

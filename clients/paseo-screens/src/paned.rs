@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, Subscription, WeakEntity, Window, div};
 use paseo_ui::theme::ActiveTheme;
-use paseo_workspaces::{Node, PaneId, Panes};
+use paseo_workspaces::{PaneId, Panes, WorkspaceKey};
 use paseo_workspaces_view::{PanesEvent, PanesView, TabsEvent, TabsView};
 
 use crate::screens::{Clock, Screens};
@@ -81,39 +81,42 @@ impl Paned {
         self.panes.iter().map(|(id, pane)| (id, &pane.row))
     }
 
-    /// Shows all panes, or in a compact window the one with the focus. A row stays as the user
-    /// scrolled it for as long as its pane is to see.
+    /// Shows all panes of a workspace, or in a compact window the one with the focus. A row stays as
+    /// the user scrolled it for as long as its pane is to see.
     pub(crate) fn show(
         &mut self,
+        workspace: &WorkspaceKey,
         panes: &Panes,
         is_compact: bool,
         window: &mut Window,
         cx: &mut Context<Screens>,
     ) {
-        let focused = panes.focused().clone();
-        let root = match is_compact {
-            true => Node::Pane(focused.clone()),
-            false => panes.canvas(),
+        let ids = match is_compact {
+            true => vec![panes.focused()],
+            false => panes.open(),
         };
-        let ids: Vec<_> = root.panes().into_iter().cloned().collect();
-        self.panes.retain(|pane, _| ids.contains(pane));
+        self.panes.retain(|pane, _| ids.contains(&pane));
         for id in ids {
-            if !self.panes.contains_key(&id) {
-                let pane = self.make(&id, window, cx);
-                self.panes.insert(id, pane);
+            if !self.panes.contains_key(id) {
+                let pane = self.make(id, window, cx);
+                self.panes.insert(id.clone(), pane);
             }
         }
         let contents = self.panes.iter();
         let contents = contents.map(|(id, pane)| (id.clone(), pane.view.clone().into()));
         let contents = contents.collect();
         self.view.update(cx, |view, cx| {
-            view.show(root, focused, contents, window, cx);
+            view.show(workspace, panes, is_compact, contents, window, cx);
         });
     }
 
     fn make(&self, id: &PaneId, window: &Window, cx: &mut Context<Screens>) -> Pane {
         let clock = self.clock.clone();
-        let row = cx.new(|cx| TabsView::new(move |cx: &App| clock(cx), cx));
+        let row = cx.new(|cx| {
+            let mut row = TabsView::new(move |cx: &App| clock(cx), cx);
+            row.in_pane(id.clone(), &self.view, cx);
+            row
+        });
         let (own, hear) = (id.clone(), self.hear_tabs);
         let _heard = cx.subscribe_in(&row, window, move |screens, _, event, window, cx| {
             hear(screens, &own, event, window, cx);

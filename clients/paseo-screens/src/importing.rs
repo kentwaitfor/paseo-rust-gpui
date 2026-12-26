@@ -8,7 +8,9 @@ use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_workspaces::adding::Wish as NewProject;
-use paseo_workspaces::importing::{self, Found, Goal, Home, Provider, Question, Target, Wish};
+use paseo_workspaces::importing::{
+    self, Found, Goal, Home, Provider, Question, Scope, Target, Wish,
+};
 use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::{ImportSession, ImportSessionEvent, names};
 
@@ -119,6 +121,18 @@ impl Screens {
         let _ = self.shell.update(cx, |shell, cx| {
             shell.open_sheet(names::IMPORTING, sheet, window, cx);
         });
+    }
+
+    /// Opens the sheet with the sessions of the open workspace.
+    pub(crate) fn import_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let place = self.workspace().zip(self.folder());
+        let scope = place.map(|(own, folder)| Scope {
+            workspace: own.id.clone(),
+            folder: folder.to_owned(),
+        });
+        if let Some(scope) = scope {
+            self.ask_for_session(Goal::Fill(scope), window, cx);
+        }
     }
 
     /// Tells the sheet what is new.

@@ -115,6 +115,8 @@ mod large_box;
 mod launching;
 #[path = "screens/links.rs"]
 mod links;
+#[path = "screens/making_panes.rs"]
+mod making_panes;
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
 #[path = "screens/new_agents.rs"]

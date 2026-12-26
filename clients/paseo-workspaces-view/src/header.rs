@@ -30,7 +30,17 @@ use crate::switcher::SwitcherView;
 pub enum HeaderEvent {
     CopyFolder(String),
     CopyBranch(String),
+    ImportSession,
     ShowSetup,
+}
+
+/// What the menu offers, besides what can be copied.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeaderOffers {
+    /// Whether sessions can be imported now.
+    pub imports: bool,
+    /// To show how the worktree was prepared.
+    pub setup: bool,
 }
 
 /// What an item of the menu does.
@@ -46,8 +56,7 @@ type Clock = Rc<dyn Fn(&App) -> Zoned>;
 pub struct HeaderView {
     /// `None` until the daemon has told of the workspace.
     heading: Option<Heading>,
-    /// The menu offers to show how the worktree was prepared.
-    has_setup: bool,
+    offers: HeaderOffers,
     /// Behind the title, in a narrow window.
     switcher: Entity<SwitcherView>,
     menu: Entity<Menu<Does>>,
@@ -67,7 +76,7 @@ impl HeaderView {
         let menu = cx.new(|cx| {
             let menu = Menu::new(names::HEADER_MENU, Opens::Below, cx);
             let mut menu = menu.width(px(220.));
-            menu.show(entries(None, None, false), cx);
+            menu.show(entries(None, None, HeaderOffers::default()), cx);
             menu
         });
         cx.subscribe(&menu, |own, _, event, cx| match event {
@@ -83,7 +92,7 @@ impl HeaderView {
         .detach();
         Self {
             heading: None,
-            has_setup: false,
+            offers: HeaderOffers::default(),
             switcher,
             menu,
             archived: None,
@@ -96,9 +105,9 @@ impl HeaderView {
         &self.scripts
     }
 
-    pub fn show(&mut self, heading: Option<Heading>, has_setup: bool, cx: &mut Context<Self>) {
-        if self.heading != heading || self.has_setup != has_setup {
-            self.has_setup = has_setup;
+    pub fn show(&mut self, heading: Option<Heading>, offers: HeaderOffers, cx: &mut Context<Self>) {
+        if self.heading != heading || self.offers != offers {
+            self.offers = offers;
             self.heading = heading;
             self.fill_menu(cx);
             cx.notify();
@@ -124,7 +133,7 @@ impl HeaderView {
         let archived = self.archived.as_ref();
         let archived =
             archived.map(|(archived, clock)| submenu(archived, &clock(cx), Does::Archived));
-        let entries = entries(self.heading.as_ref(), archived, self.has_setup);
+        let entries = entries(self.heading.as_ref(), archived, self.offers);
         self.menu.update(cx, |menu, cx| menu.show(entries, cx));
     }
 }
@@ -132,7 +141,7 @@ impl HeaderView {
 fn entries(
     heading: Option<&Heading>,
     archived: Option<Item<Does>>,
-    has_setup: bool,
+    offers: HeaderOffers,
 ) -> Vec<Entry<Does>> {
     let folder = heading.and_then(|heading| heading.folder.clone());
     let has_folder = folder.is_some();
@@ -145,11 +154,17 @@ fn entries(
         let event = Does::Header(HeaderEvent::CopyBranch(branch));
         Item::new(names::COPY_BRANCH, "Copy branch name", event).icon(Icon::Copy)
     });
-    let items = std::iter::once(copy_folder).chain(copy_branch);
+    let import = Does::Header(HeaderEvent::ImportSession);
+    let import = Item::new(names::HEADER_IMPORT, "Import session", import)
+        .icon(Icon::Import)
+        .disabled(!offers.imports);
+    let items = std::iter::once(copy_folder)
+        .chain(copy_branch)
+        .chain([import]);
     let show_setup = Does::Header(HeaderEvent::ShowSetup);
     let setup = Item::new(names::SHOW_SETUP, "Show setup", show_setup);
     let setup = [Entry::Separator, setup.icon(Icon::Settings).into()];
-    let setup = setup.into_iter().filter(|_| has_setup);
+    let setup = setup.into_iter().filter(|_| offers.setup);
     let items = items.chain(archived).map(Into::into);
     items.chain(setup).collect()
 }
