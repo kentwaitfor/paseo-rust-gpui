@@ -46,7 +46,7 @@ pub(crate) fn header(header: Header, fold: Press, sizes: Sizes, cx: &App) -> Con
         .relative()
         // The middle of small letters is lower than that of the line.
         .top(px(1.))
-        .when(!sizes.shows_all, |chevron| {
+        .when(!sizes.shows_all(), |chevron| {
             chevron
                 .opacity(0.)
                 .group_hover(group.clone(), |chevron| chevron.opacity(1.))
@@ -61,7 +61,7 @@ pub(crate) fn header(header: Header, fold: Press, sizes: Sizes, cx: &App) -> Con
         .min_w_0()
         .truncate()
         .text_color(theme.colors.foreground_muted)
-        .when(!sizes.shows_all, |title| {
+        .when(!sizes.shows_all(), |title| {
             title.group_hover(group.clone(), move |title| title.text_color(foreground))
         })
         .child(header.title);

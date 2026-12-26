@@ -1,12 +1,13 @@
 //! What a mouse and a keyboard have in common for everything that can be pressed: a tooltip while
 //! it is pointed at, and a ring while the keyboard is on it.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle,
-    Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
+    MouseButton, Pixels, Role, SharedString, Stateful, Subscription, Task, Window, div, px,
 };
 
 use crate::floating::{Side, beside};
@@ -18,6 +19,9 @@ use crate::theme::{ActiveTheme, Theme, radius};
 
 /// What a press does.
 pub type Press = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Hears whether the keyboard is on it.
+type Focused = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// How long the mouse rests on most buttons before their tooltip comes.
 pub const DELAY: Duration = Duration::from_millis(300);
@@ -212,6 +216,7 @@ struct State {
     /// It was pressed since the mouse came. Then its tooltip has done its work.
     was_pressed: bool,
     stage: Entity<Stage>,
+    heard: Option<Focused>,
     _focused: [Subscription; 2],
 }
 
@@ -234,12 +239,17 @@ impl State {
                         if state.has_keyboard && has_tooltip {
                             state.stage.update(cx, Stage::show);
                         }
+                        if state.has_keyboard {
+                            state.tell(window, cx);
+                        }
                         cx.notify();
                     });
                 }),
                 cx.on_blur(&focus, window, |_, window, cx| {
-                    cx.defer_in(window, |state, _, cx| {
-                        state.has_keyboard = false;
+                    cx.defer_in(window, |state, window, cx| {
+                        if std::mem::take(&mut state.has_keyboard) {
+                            state.tell(window, cx);
+                        }
                         state.stage.update(cx, Stage::leave);
                         cx.notify();
                     });
@@ -249,6 +259,13 @@ impl State {
             has_keyboard: false,
             was_pressed: false,
             stage,
+            heard: None,
+        }
+    }
+
+    fn tell(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(heard) = &self.heard {
+            heard(self.has_keyboard, window, cx);
         }
     }
 
@@ -283,6 +300,8 @@ pub struct Control {
     hint: Option<Hint>,
     is_disabled: bool,
     focus: Option<FocusHandle>,
+    takes_focus: bool,
+    focused: Option<Focused>,
 }
 
 impl Control {
@@ -294,12 +313,29 @@ impl Control {
             hint: None,
             is_disabled: false,
             focus: None,
+            takes_focus: false,
+            focused: None,
         }
     }
 
     /// For an owner that has to know when the keyboard is on it. It has to be the same one each time.
     pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
         self.focus = Some(focus);
+        self
+    }
+
+    /// The mouse gives it the focus too, even if the button keeps the press from what is behind it. For
+    /// one that opens something: once that closes, the keyboard is here again.
+    #[must_use]
+    pub const fn takes_focus(mut self) -> Self {
+        self.takes_focus = true;
+        self
+    }
+
+    /// Hears when the keyboard comes to it and when it goes on. The mouse does not count.
+    #[must_use]
+    pub fn on_keyboard(mut self, heard: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.focused = Some(Rc::new(heard));
         self
     }
 
@@ -378,6 +414,8 @@ impl RenderOnce for Control {
             hint,
             is_disabled,
             focus,
+            takes_focus,
+            focused,
         } = self;
         // A finger does not rest over anything.
         let hint = hint.filter(|_| !Pointer::of(cx).is_finger());
@@ -385,6 +423,7 @@ impl RenderOnce for Control {
         let state = window.use_keyed_state(id, cx, |window, cx| {
             State::new(focus, hint.is_some(), window, cx)
         });
+        state.update(cx, |state, _| state.heard = focused);
         let State {
             focus,
             has_keyboard,
@@ -394,7 +433,13 @@ impl RenderOnce for Control {
         let ring = has_keyboard.then(|| ring.draw(cx.theme())).flatten();
         let button = button.relative();
         let button = if !is_disabled {
-            button.track_focus(focus).cursor_pointer().children(ring)
+            let own = focus.clone();
+            let button = button.track_focus(focus).cursor_pointer().children(ring);
+            button.when(takes_focus, |button| {
+                button.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    own.focus(window, cx)
+                })
+            })
         } else if focus.is_focused(window) {
             // As in a browser, it stays there. The keys still go to what is around it.
             button.track_focus(focus)

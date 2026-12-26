@@ -43,7 +43,7 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::{AddHost, Connecting, Trust, Trusted, names::TRUST};
 use paseo_network::{
-    Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
+    Archiving, Client, Delivered, Event, LookAgain, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentProfile,
@@ -142,9 +142,9 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 pub(crate) struct Connected {
     pub(crate) client: Client,
     viewer: Viewer,
-    cx: AsyncWindowContext,
+    pub(crate) cx: AsyncWindowContext,
     /// They come right after this.
-    screens: OnceCell<WeakEntity<Screens>>,
+    pub(crate) screens: OnceCell<WeakEntity<Screens>>,
     waiting: RefCell<Option<Waiting>>,
     /// Follows the providers for the agent whose chat is to see.
     providers: RefCell<Option<Task<()>>>,
@@ -152,6 +152,7 @@ pub(crate) struct Connected {
     subagent: RefCell<Option<SubagentKey>>,
     /// And those for the sheet for importing a session.
     importable: RefCell<Option<Task<()>>>,
+    pub(crate) looks_again: LookAgain,
 }
 
 /// The prompts that wait for the agent whose chat is to see.
@@ -779,7 +780,9 @@ fn told(
             archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
             tells_losses: can("workspaceArchiveWarnings"),
             removes_projects: can("projectRemove"),
+            opens_folders: is_near,
         },
+        has_labels: can("workspaceLabels"),
         directory,
     }
 }
@@ -793,7 +796,8 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 7] {
+) -> [Task<()>; 8] {
+    let labels = client.workspace_labels();
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -803,6 +807,7 @@ fn show_screens(
         providers: RefCell::default(),
         subagent: RefCell::default(),
         importable: RefCell::default(),
+        looks_again: labels.looks_again(),
     });
     let daemon = Rc::new(Shared(connected.clone()));
     let screens = shell.update(cx, |shell, cx| {
@@ -856,6 +861,7 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
+    let labels = connected.follow_labels(labels);
     [
         directories,
         states,
@@ -864,6 +870,7 @@ fn show_screens(
         background_work,
         subagents,
         chats,
+        labels,
     ]
 }
 
@@ -933,7 +940,7 @@ pub(crate) struct Daemons {
     /// When this window opened.
     started: Instant,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 7])>,
+    shown: Option<(LinkId, [Task<()>; 8])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 3])>,
 }
@@ -976,6 +983,7 @@ pub(crate) fn connect(
             | Asked::NewWorkspace
             | Asked::ArchiveWorkspace
             | Asked::UndoArchive
+            | Asked::DisplayPreferences
             | Asked::OpenSettings
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}

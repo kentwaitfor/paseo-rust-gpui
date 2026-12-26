@@ -1,7 +1,7 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::poll_fn;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -59,6 +59,8 @@ use serde_json::{Value, json};
 mod adding;
 #[path = "screens/archiving.rs"]
 mod archiving;
+#[path = "screens/arranging.rs"]
+mod arranging;
 #[path = "screens/background_work.rs"]
 mod background_work;
 #[path = "screens/changing.rs"]
@@ -77,6 +79,8 @@ mod importing;
 mod issues;
 #[path = "screens/kept_pictures.rs"]
 mod kept_pictures;
+#[path = "screens/labels.rs"]
+mod labels;
 #[path = "screens/large_box.rs"]
 mod large_box;
 #[path = "screens/new_agent_box.rs"]
@@ -99,6 +103,8 @@ mod reading;
 mod removing;
 #[path = "screens/rewind.rs"]
 mod rewind;
+#[path = "screens/selecting.rs"]
+mod selecting;
 #[path = "screens/senders.rs"]
 mod senders;
 #[path = "screens/sending.rs"]
@@ -148,6 +154,8 @@ struct Asked {
     /// How the next archives end. All others are done.
     archives: RefCell<VecDeque<paseo_client::workspaces::Archived>>,
     removals: RefCell<VecDeque<paseo_client::workspaces::Removed>>,
+    /// The workspaces that can't be archived.
+    failures: RefCell<BTreeSet<String>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It refuses to archive agents or to make them active again, for this reason.
@@ -181,6 +189,7 @@ impl Default for Asked {
             losses: RefCell::default(),
             archives: RefCell::default(),
             removals: RefCell::default(),
+            failures: RefCell::default(),
             is_slow: Cell::default(),
             refuses: RefCell::default(),
             started: Rc::default(),
@@ -897,6 +906,14 @@ fn from<T: serde::de::DeserializeOwned>(said: Value) -> T {
 }
 
 fn directory(agents: Vec<Agent>) -> Shown {
+    directory_with(agents, &["one", "two"])
+}
+
+fn directory_with(agents: Vec<Agent>, ids: &[&str]) -> Shown {
+    directory_in("/", agents, ids)
+}
+
+fn directory_in(folder: &str, agents: Vec<Agent>, ids: &[&str]) -> Shown {
     let project = |id: &str| {
         from(json!({
             "projectId": id, "projectDisplayName": id, "projectRootPath": "/",
@@ -906,7 +923,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
     let workspace = |id: &str| {
         from(json!({
             "id": id, "projectId": "repo", "projectDisplayName": "repo",
-            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": "/",
+            "projectCustomName": null, "projectRootPath": "/", "workspaceDirectory": folder,
             "projectKind": "git", "workspaceKind": "local_checkout", "name": id,
             "status": "done", "statusEnteredAt": null, "activityAt": null, "diffStat": null,
             "archivingAt": null, "scripts": [], "createdAt": TIME,
@@ -915,7 +932,7 @@ fn directory(agents: Vec<Agent>) -> Shown {
     Shown {
         archiving: Arc::default(),
         agents: agents.into_iter().collect::<Agents>(),
-        workspaces: Workspaces::new([project("repo")], ["one", "two"].map(workspace)),
+        workspaces: Workspaces::new([project("repo")], ids.iter().map(|id| workspace(id))),
         agents_progress: Progress::Ready,
         workspaces_progress: Progress::Ready,
         ..Shown::default()
@@ -1845,3 +1862,8 @@ fn a_box_that_sends_takes_no_files() {
     app.driver.drop_files(OVER_THE_CHAT);
     assert!(app.asked.take().is_empty());
 }
+
+#[path = "screens/sidebar.rs"]
+mod sidebar;
+#[path = "screens/sidebar_order.rs"]
+mod sidebar_order;

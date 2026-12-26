@@ -161,7 +161,7 @@ impl TrackView {
         let (muted, bright) = (theme.colors.foreground_muted, theme.colors.foreground);
         let label = starter.label.clone();
         let label = label.unwrap_or_else(|| "Back to parent".into());
-        let is_touch = Sizes::new(window, cx).is_touch();
+        let is_compact = Sizes::new(window, cx).is_compact;
         let chevron = Icon::ChevronLeft
             .draw(icon::SM, Sizing::Pointer)
             .text_color(muted)
@@ -182,7 +182,7 @@ impl TrackView {
                 div()
                     .flex()
                     .min_w_0()
-                    .max_w(if is_touch { px(140.) } else { px(240.) })
+                    .max_w(if is_compact { px(140.) } else { px(240.) })
                     .group_hover(group, move |label| label.text_color(bright))
                     .child(tight(label).shortens()),
             );
@@ -281,7 +281,7 @@ impl TrackView {
 
 impl Render for TrackView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_touch = Sizes::new(window, cx).is_touch();
+        let is_compact = Sizes::new(window, cx).is_compact;
         let background = self.draw_background(window, cx);
         let starter = self.track.starter.as_ref();
         let starter = starter.map(|starter| self.draw_starter(starter, window, cx));
@@ -310,7 +310,7 @@ impl Render for TrackView {
             .right_0()
             .bottom_0()
             .px(BESIDE)
-            .pb(pill::below(is_touch))
+            .pb(pill::below(is_compact))
             .flex()
             .justify_center()
             .child(

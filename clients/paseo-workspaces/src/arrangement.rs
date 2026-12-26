@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::filter::{Filter, Labelled};
 use crate::key::{ProjectKey, WorkspaceKey};
 use crate::list::GroupKey;
 use crate::project::Project;
@@ -12,6 +13,19 @@ pub enum Grouping {
     Project,
     State,
     None,
+}
+
+impl Grouping {
+    pub const ALL: [Self; 3] = [Self::Project, Self::State, Self::None];
+
+    /// As the original writes it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::State => "status",
+            Self::None => "none",
+        }
+    }
 }
 
 /// Not every grouping has every order. Without it, a grouping takes [`Sort::Created`].
@@ -25,6 +39,46 @@ pub enum Sort {
     /// By how they are, and then by when that changed. Only without groups, as the next one.
     State,
     StateChange,
+}
+
+impl Sort {
+    pub const ALL: [Self; 5] = [
+        Self::Manual,
+        Self::Created,
+        Self::LastPrompt,
+        Self::State,
+        Self::StateChange,
+    ];
+
+    /// As the original writes it.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Created => "created",
+            Self::LastPrompt => "lastPrompt",
+            Self::State => "status",
+            Self::StateChange => "statusChange",
+        }
+    }
+
+    /// What the user can choose from. States always have the same order inside.
+    pub const fn offered(grouping: Grouping) -> &'static [Self] {
+        match grouping {
+            Grouping::Project => &[Self::Manual, Self::Created, Self::LastPrompt],
+            Grouping::State => &[],
+            Grouping::None => &[
+                Self::Created,
+                Self::LastPrompt,
+                Self::State,
+                Self::StateChange,
+            ],
+        }
+    }
+
+    /// Whether the daemons have to tell when a workspace was made and last used.
+    pub const fn needs_times(self) -> bool {
+        matches!(self, Self::Created | Self::LastPrompt)
+    }
 }
 
 /// A part of the list that opens and closes.
@@ -43,12 +97,29 @@ pub struct Order {
     pub workspaces: BTreeMap<ProjectKey, Vec<WorkspaceKey>>,
 }
 
+/// One thing that the user chooses for the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Arrange {
+    Group(Grouping),
+    Sort(Sort),
+    /// Shows what works in the background, or no longer.
+    Background,
+    /// Wants to see this project too, or no longer.
+    Project(ProjectKey),
+    AllProjects,
+    Label(Labelled),
+    AnyLabel,
+    /// Nothing is hidden any more because of its project or labels.
+    Unfiltered,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Arrangement {
     grouping: Grouping,
     pub sort: Sort,
     /// Whether workspaces that work in the background are in the list.
     pub shows_background: bool,
+    pub filter: Filter,
     pub order: Order,
     pub folded: BTreeSet<Fold>,
     /// Where all rows are to see, and not only the first. Nobody stores this.
@@ -66,6 +137,19 @@ impl Arrangement {
             self.whole.clear();
         }
         self.grouping = grouping;
+    }
+
+    pub fn apply(&mut self, choice: &Arrange) {
+        match choice {
+            Arrange::Group(grouping) => self.group_by(*grouping),
+            Arrange::Sort(sort) => self.sort = *sort,
+            Arrange::Background => self.shows_background = !self.shows_background,
+            Arrange::Project(project) => self.filter.toggle_project(project),
+            Arrange::AllProjects => self.filter.projects.clear(),
+            Arrange::Label(label) => self.filter.toggle_label(label),
+            Arrange::AnyLabel => self.filter.labels.clear(),
+            Arrange::Unfiltered => self.filter = Filter::default(),
+        }
     }
 
     /// Opens what is closed, and closes what is open.
@@ -86,6 +170,13 @@ impl Arrangement {
         self.whole.contains(fold)
     }
 
+    /// The order that the user sees as chosen, if there is a choice.
+    pub fn shown_sort(&self) -> Option<Sort> {
+        let offered = Sort::offered(self.grouping);
+        let own = offered.iter().find(|sort| **sort == self.sort).copied();
+        (!offered.is_empty()).then(|| own.unwrap_or_default())
+    }
+
     /// The order inside projects, as far as the daemons can tell the times for it.
     pub(crate) fn project_sort(&self, has_times: bool) -> Option<Sort> {
         let sort = match self.sort {
@@ -94,6 +185,11 @@ impl Arrangement {
         };
         let fits = self.grouping == Grouping::Project && (has_times || sort == Sort::Manual);
         fits.then_some(sort)
+    }
+
+    /// Whether the user can move the workspaces inside a project.
+    pub(crate) fn moves_workspaces(&self) -> bool {
+        self.grouping == Grouping::Project && self.sort == Sort::Manual
     }
 
     /// The order without groups, in the same way.
@@ -115,12 +211,14 @@ impl Arrangement {
             return;
         }
         for project in projects {
-            let own = self.order.workspaces.entry(project.key.clone());
-            let own = own.or_default();
-            let known: BTreeSet<_> = own.iter().cloned().collect();
+            let own = self.order.workspaces.get(&project.key);
+            let known: BTreeSet<_> = own.into_iter().flatten().collect();
             let all = project.workspaces.iter().map(|workspace| &workspace.key);
             let new: Vec<_> = all.filter(|key| !known.contains(key)).cloned().collect();
-            own.splice(..0, new);
+            if !new.is_empty() {
+                let own = self.order.workspaces.entry(project.key.clone());
+                own.or_default().splice(..0, new);
+            }
         }
     }
 }
