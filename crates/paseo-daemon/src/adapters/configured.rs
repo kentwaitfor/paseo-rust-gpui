@@ -15,7 +15,8 @@ use super::program::Launch;
 use super::{acp, antigravity, claude, codex, mock, omp, opencode};
 use crate::config::{ModelSettings, ProviderSettings};
 use crate::providers::{
-    Installation, Levels, Opened, Opening, Pages, Past, Provider, ProviderError, Search,
+    Checker, Installation, Levels, Opened, Opening, Pages, Past, Provider, ProviderError, Search,
+    Updater,
 };
 
 /// Every provider that this daemon can run: its own ones first, then the user's. Their agents get
@@ -327,6 +328,14 @@ impl Provider for Configured {
 
     fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
         self.provider.inspect()
+    }
+
+    fn checker(&self) -> Option<&dyn Checker> {
+        self.provider.checker()
+    }
+
+    fn updater(&self) -> Option<&dyn Updater> {
+        self.provider.updater()
     }
 
     fn report(&self) -> BoxFuture<'_, Option<String>> {

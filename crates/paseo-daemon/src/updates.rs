@@ -9,6 +9,7 @@ use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
 use crate::catalogs::Offer;
+use crate::program_updates::UpdateNews;
 use crate::setups::SetupNews;
 use crate::workspaces::LabelNews;
 
@@ -38,6 +39,9 @@ pub enum Update {
     Subagent(Box<SubagentUpdate>),
     /// The workspace with this id was opened or put away, or its repository changed.
     Workspace(String),
+    /// The workspace with this id is new, and its first agent is about to start. Clients see it as running when they
+    /// first hear of it, because it would be among those that are done until then.
+    Expects(String),
     /// The workspace with this id comes back. Clients hear nothing of it until its agents are back too, so that they
     /// never show it without them.
     Returns(String),
@@ -70,6 +74,8 @@ pub enum Update {
     /// The agent could not be deleted.
     Stays(String),
     Left(Box<Departure>),
+    /// The agent was gone already, and messages for it were still in the queue.
+    Missed(Box<Departure>),
     /// The user should look at an agent.
     Notice(Box<Notice>),
     /// The user went back to an earlier message, so the end of a conversation is gone.
@@ -86,6 +92,8 @@ pub enum Update {
     Creation(Box<CreationSnapshot>),
     /// The setup of a new worktree came further.
     Setup(Box<SetupNews>),
+    /// The update of a provider's program came further.
+    Program(Box<UpdateNews>),
     /// The terminals in this folder are not as before.
     Terminals {
         cwd: String,

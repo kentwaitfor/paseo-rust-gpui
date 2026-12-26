@@ -2,7 +2,7 @@
 // counts what Paseo's fake provider does inside the daemon. These things are left out, because they cannot be seen or
 // caused from outside: the events of an agent's first turn while it is being created, the model that names a workspace,
 // and a provider without support for a launch wrap. All built-in providers have it. The tests with a tool policy use Codex,
-// because there is no stand-in for Pi. The tests marked (phase 3) need Git worktrees.
+// because there is no stand-in for Pi.
 import { execFileSync } from "node:child_process";
 import type { z } from "zod";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
@@ -265,7 +265,7 @@ test.each(["create_agent_request", "agent.create.request"] as const)(
   60000,
 );
 
-test("legacy keyed creation preserves checkout error codes (phase 3)", async () => {
+test("legacy keyed creation preserves checkout error codes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "creation-checkout-error-"));
   execFileSync("git", ["init", "-b", "main", directory], { stdio: "pipe" });
   execFileSync(
@@ -373,7 +373,7 @@ test.each(["agent", "workspace"] as const)(
   60000,
 );
 
-test("combined worktree and agent creation owns setup on the workspace and replays one identity (phase 3)", async () => {
+test("combined worktree and agent creation owns setup on the workspace and replays one identity", async () => {
   const directory = await mkdtemp(join(tmpdir(), "workspace-owned-setup-"));
   const daemon = await createCreationDaemon();
   const client = new DaemonClient({ url: daemon.url });
@@ -534,12 +534,12 @@ test.each([
 );
 
 test.each([
-  ["workspace.create", "directory", ""],
-  ["workspace.create", "worktree", ""],
-  ["agent.create", "worktree", " (phase 3)"],
+  ["workspace.create", "directory"],
+  ["workspace.create", "worktree"],
+  ["agent.create", "worktree"],
 ] as const)(
-  "automatic workspace naming uses the draft model before any agent has focus (%s, %s)%s",
-  async (route, kind, _later) => {
+  "automatic workspace naming uses the draft model before any agent has focus (%s, %s)",
+  async (route, kind) => {
     const root = await mkdtemp(join(tmpdir(), "creation-auto-name-draft-"));
     const cwd = join(root, "project");
     await mkdir(cwd);
@@ -743,7 +743,7 @@ async function initializeSetupRepository(directory: string): Promise<void> {
   );
 }
 
-test("Hub-shaped keyed agent worktree creation uses workspace setup and preserves resource identity (phase 3)", async () => {
+test("Hub-shaped keyed agent worktree creation uses workspace setup and preserves resource identity", async () => {
   const directory = await mkdtemp(join(tmpdir(), "keyed-agent-workspace-setup-"));
   const daemon = await createCreationDaemon();
   const client = new DaemonClient({ url: daemon.url });

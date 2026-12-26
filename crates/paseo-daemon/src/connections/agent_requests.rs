@@ -88,7 +88,7 @@ pub enum ListError {
     #[error(transparent)]
     Terminals(#[from] Newer),
     #[error(transparent)]
-    Setup(#[from] NeedsNewer),
+    Old(#[from] NeedsNewer),
 }
 
 pub async fn list(
@@ -827,6 +827,7 @@ pub async fn create_workspace(
                 metadata: request.metadata.unwrap_or_default().into_iter().collect(),
                 background: request.background,
                 parent: None,
+                expects_agent: agent.is_some() || first.is_some(),
             },
             refused,
             caller: request.caller_agent_id.filter(|id| !id.is_empty()),

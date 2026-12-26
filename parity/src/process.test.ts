@@ -13,9 +13,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { originalDaemon } from "./daemon.ts";
 import { withoutProviders } from "./programs.ts";
+import { sandboxed } from "./sandbox.ts";
 
 const PASSWORD = "parity-password";
-const program = originalDaemon();
+const program = sandboxed(originalDaemon());
 let home: string;
 let port: number;
 let daemon: ChildProcess;

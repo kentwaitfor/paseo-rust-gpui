@@ -11,6 +11,7 @@ import { WebSocket } from "ws";
 import { Daemon, type DaemonProgram } from "./daemon.ts";
 import type { Json } from "./frames.ts";
 import { Recorder } from "./recorder.ts";
+import { sandboxed } from "./sandbox.ts";
 
 const run = promisify(execFile);
 
@@ -65,7 +66,7 @@ const RUNTIME_FILES = /\.log(\.\d+)?$|\.(db-wal|db-shm|pid|sock|lock)$|^(run|ter
 /** Paseo writes a file under such a name first, and then gives it its own. */
 const UNFINISHED = /\.\d+(\.\d+)?\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
 
-/** One daemon, its empty home, a fixed git repository and the recorder in front of it. */
+/** One daemon in the sandbox, its empty home, a fixed git repository and the recorder in front of it. */
 export class World {
   readonly root: string;
   readonly repo: string;
@@ -97,7 +98,7 @@ export class World {
     await git(repo, "init", "-q", "-b", "main");
     await git(repo, "add", ".");
     await git(repo, "commit", "-q", "-m", "First commit");
-    const daemon = await Daemon.start(program, {
+    const daemon = await Daemon.start(sandboxed(program), {
       userHome,
       logFile: path.join(root, "daemon.log"),
       env,

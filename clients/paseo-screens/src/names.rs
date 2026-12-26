@@ -2,6 +2,9 @@
 
 use paseo_ui::names::Name;
 
+/// Not in Paseo, where these two have none.
+pub const NEW_WORKSPACE: Name = Name::new("new-workspace");
+pub const NEW_WORKSPACE_TITLE: Name = Name::new("new-workspace-title");
 pub const WORKSPACE_LOADING: Name = Name::new("workspace-loading");
 pub const CHAT_LOADING: Name = Name::new("agent-history-overlay");
 /// Not in Paseo, where it has none.

@@ -55,6 +55,8 @@ export interface TestDaemonOptions {
   codexSettings?: string;
   /** Install the real `opencode` in PARITY_OPENCODE. The provider's settings have to name a scripted model. */
   realOpenCode?: boolean;
+  /** Install a stand-in for `opencode`. */
+  opencode?: boolean;
   /** Install a stand-in for GitHub's `gh`. Without it there is none, not even the user's own. */
   gh?: boolean;
   /** The same for GitLab's `glab`. */
@@ -289,8 +291,9 @@ async function installStandIns(
     const note = `echo "$$ $*" >> "${path.join(userHome, OPENCODE_STARTS)}"`;
     await script("opencode", `${note}\n${quiet} exec "${process.env.PARITY_OPENCODE}" "$@"`);
   }
-  const missing = NOT_INSTALLED.filter((name) => !realOpenCode || name !== "opencode");
-  for (const name of claude ? missing : ["claude", ...missing]) {
+  if (options.opencode) await script("opencode", `exec "${process.execPath}" "${path.join(STAND_INS, "opencode.ts")}" "$@"`);
+  const installed = [claude && "claude", (options.opencode || realOpenCode) && "opencode"];
+  for (const name of ["claude", ...NOT_INSTALLED].filter((name) => !installed.includes(name))) {
     await script(name, `echo "The tests have no stand-in for ${name}" >&2; exit 127`);
   }
   return folder;

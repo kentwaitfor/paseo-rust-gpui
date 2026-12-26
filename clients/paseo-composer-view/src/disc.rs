@@ -87,6 +87,26 @@ pub(crate) fn draw(
         .on_click(press)
 }
 
+/// Makes a new workspace with what is written.
+pub(crate) fn create(button: Button, press: Press, sizes: Sizes, cx: &App) -> Control {
+    const LABEL: &str = "Create";
+    let colors = &cx.theme().colors;
+    let is_disabled = button != Button::Send;
+    let color = shade(colors.accent_foreground, is_disabled, cx);
+    let content = if button == Button::Sending {
+        spinner(names::SPINNER, SpinnerSize::Small, color).into_any_element()
+    } else {
+        let sign = Icon::CornerDownLeft.draw(sizes.glyph, sizes.sizing);
+        sign.text_color(color).into_any_element()
+    };
+    let accent = shade(colors.accent, is_disabled, cx);
+    let disc = disc(names::CREATE, LABEL, accent, content, sizes)
+        .when(!is_disabled, |disc| disc.active(|disc| disc.opacity(0.7)));
+    control(names::CREATE, disc, LABEL, Shortcut::alone("⏎"))
+        .inert(is_disabled)
+        .on_click(press)
+}
+
 /// Pale on the box, if nothing happens on a press.
 fn shade(color: Color, is_disabled: bool, cx: &App) -> Color {
     if is_disabled {

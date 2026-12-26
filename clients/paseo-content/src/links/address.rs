@@ -22,6 +22,12 @@ const BLOCKED: [&str; 16] = [
     "android-app",
 ];
 
+/// The scheme of links that open this app. Paseo's own would take links away from an installed Paseo.
+pub const SCHEME: &str = "paseo-rs";
+
+/// The agents' instructions come from Paseo and name its scheme, so a text may hold either.
+const PASEO: &str = "paseo";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
     Web(String),
@@ -71,7 +77,7 @@ impl Address {
         };
         match url.scheme() {
             "http" | "https" => Self::Web(url.into()),
-            "paseo" => match place(&url) {
+            SCHEME | PASEO => match place(&url) {
                 Some(place) => Self::Internal {
                     url: url.into(),
                     place,
@@ -212,6 +218,16 @@ mod tests {
             "paseo://new?x=1",
         ] {
             assert_eq!(place(url), None, "{url}");
+            let own = url.replacen(PASEO, SCHEME, 1);
+            assert_eq!(place(&own), None, "{own}");
         }
+        let own = "PASEO-RS://H/one/workspace/two/";
+        assert_eq!(
+            place(own),
+            Some(Place::Workspace {
+                server: "one".into(),
+                workspace: "two".into()
+            })
+        );
     }
 }

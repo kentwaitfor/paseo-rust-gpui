@@ -12,7 +12,7 @@ use gpui::{
     PlatformInput, Point, ScrollDelta, ScrollEvent, Size, point, px, size,
 };
 use paseo_attachments_view::names as attachments;
-use paseo_chat_view::{ChatEvent, ChatView, Feed, Known, TurnEnd, names};
+use paseo_chat_view::{ChatEvent, ChatView, Feed, ForkWish, Known, TurnEnd, names};
 use paseo_client::Failure;
 use paseo_client::chat::{Row, ToolStatus};
 use paseo_client::chats::Load;
@@ -67,13 +67,18 @@ impl Chat {
                 ChatEvent::Rewind { message, mode, .. } => {
                     wanted.borrow_mut().push(format!("{mode:?} {message}"));
                 }
-                ChatEvent::Fork { turn, boundary } => {
+                ChatEvent::Fork(ForkWish {
+                    turn,
+                    boundary,
+                    target,
+                }) => {
                     let place = match boundary {
                         Boundary::Now => "now".into(),
                         Boundary::Row(at) => format!("row {}", at.seq),
                         Boundary::Message(id) => id.clone(),
                     };
-                    wanted.borrow_mut().push(format!("{turn:?} at {place}"));
+                    let wish = format!("{turn:?} at {place} in a {target:?}");
+                    wanted.borrow_mut().push(wish);
                 }
             })
             .detach();
@@ -424,14 +429,13 @@ fn a_chat_can_be_forked_after_each_turn() {
         (menu.left(), menu.top() - place.bottom()),
         (place.left(), px(4.))
     );
-    chat.driver.click(&names::FORK_IN_WORKSPACE);
-    assert!(chat.files.take().is_empty(), "there is no screen for it");
     chat.driver.click(&names::FORK_IN_TAB);
-    assert_eq!(chat.files.take(), [r#"Row("row-3") at row 3"#]);
+    assert_eq!(chat.files.take(), [r#"Row("row-3") at row 3 in a Tab"#]);
 
     // It stays until the new chat is there.
     chat.driver.press("escape");
     chat.driver.click(&names::FORK_IN_TAB);
+    chat.driver.click(&names::FORK_IN_WORKSPACE);
     assert!(chat.files.take().is_empty());
     assert!(chat.has(&names::FORK_MENU));
     let view = chat.view.clone();
@@ -442,6 +446,11 @@ fn a_chat_can_be_forked_after_each_turn() {
     chat.settle();
     assert!(!chat.has(&names::FORK_MENU));
     chat.driver.click(&names::fork("row-5"));
+    chat.driver.click(&names::FORK_IN_WORKSPACE);
+    assert_eq!(
+        chat.files.take(),
+        [r#"Row("row-5") at row 5 in a Workspace"#]
+    );
     assert!(chat.has(&names::FORK_MENU));
 }
 
@@ -452,7 +461,7 @@ fn the_menu_goes_with_the_turn_that_ran() {
     let mut chat = Chat::open(DESKTOP, runs.clone());
     chat.driver.click(&names::FORK_RUNNING);
     chat.driver.click(&names::FORK_IN_TAB);
-    assert_eq!(chat.files.take(), ["Running at now"]);
+    assert_eq!(chat.files.take(), ["Running at now in a Tab"]);
     chat.show(own);
     assert!(!chat.has(&names::FORK_RUNNING) && !chat.has(&names::FORK_MENU));
     chat.show(runs);

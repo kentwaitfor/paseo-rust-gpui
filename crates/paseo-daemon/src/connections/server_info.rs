@@ -22,9 +22,45 @@ use super::sessions::Session;
 /// The version of Paseo whose behavior this daemon copies. Clients decide by it what to offer.
 pub const PASEO_VERSION: &str = "0.22.4";
 
-/// The abilities Paseo 0.22.4 lists. The daemon does not have all of them yet, and answers a
-/// request it does not know with an error. The list must be right before anyone uses it daily.
+/// The abilities Paseo 0.22.4 lists.
 const FEATURES: &str = include_str!("features.json");
+
+/// Those that this daemon does not have yet, so that clients do not offer them. Whoever adds one
+/// takes its line out.
+const MISSING: [&str; 32] = [
+    "connectedHosts",
+    "daemonSelfUpdate",
+    "fxProvider",
+    "gooseProvider",
+    "hermesProvider",
+    "hopliteProvider",
+    "hostMultiplexing",
+    "hubAgentRpc",
+    "hubRelationship",
+    "mcpServer",
+    "mcpServerOAuth",
+    "networkTunnel",
+    "pluginGitManagement",
+    "pluginLogs",
+    "pluginManagement",
+    "pluginNotifications",
+    "pluginRegistry",
+    "pluginRegistryScorecards",
+    "pluginRequired",
+    "pluginSettings",
+    "pluginSourceInstallation",
+    "pluginSourceUpdates",
+    "pluginSubscriptions",
+    "pluginThemes",
+    "pluginTimelineItems",
+    "plugins",
+    "routedNetworkTunnel",
+    "skillManagement",
+    "speechSettings",
+    "tailscale",
+    "tunnelProviders",
+    "workspaceScriptTunnels",
+];
 
 #[derive(Debug)]
 pub struct ServerIdentity {
@@ -91,8 +127,11 @@ pub fn session(message: SessionOutboundMessage) -> DaemonFrame {
 fn features(desktop: bool) -> Value {
     // The file is part of the program, and a test reads it.
     let mut features: Value = serde_json::from_str(FEATURES).unwrap_or_default();
-    if desktop && features.is_object() {
-        features["daemonSelfUpdate"] = false.into();
+    let of_desktop = desktop.then_some("daemonSelfUpdate");
+    if let Some(features) = features.as_object_mut() {
+        for name in MISSING.into_iter().chain(of_desktop) {
+            features.insert(name.into(), false.into());
+        }
     }
     features
 }
@@ -178,20 +217,26 @@ pub fn details(
 }
 
 pub async fn health(State(_): State<Arc<Daemon>>) -> Json<Value> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    Json(json!({ "status": "ok", "timestamp": now.as_secs() }))
+    let now = format!("{:.3}", jiff::Timestamp::now());
+    Json(json!({ "status": "ok", "timestamp": now }))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn only_a_daemon_of_its_own_offers_to_update_itself() {
+    fn the_list_is_that_of_paseo_and_says_what_is_missing() {
+        let paseo: Map<String, Value> = serde_json::from_str(FEATURES).unwrap();
+        assert_eq!(paseo.len(), 151);
         for desktop in [false, true] {
-            let features = super::features(desktop);
-            assert_eq!(features.as_object().map(serde_json::Map::len), Some(151));
-            assert_eq!(features["daemonSelfUpdate"], !desktop);
+            let own = features(desktop);
+            let own = own.as_object().unwrap();
+            assert!(own.keys().eq(paseo.keys()));
+            let off = own.values().filter(|value| **value == false).count();
+            assert_eq!(off, MISSING.len());
+            assert_eq!(own["daemonSelfUpdate"], false);
+            assert_eq!(own["agentMessageQueue"], true);
         }
     }
 }

@@ -16,6 +16,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `crates/paseo-daemon/src/adapters/storage/tables` | The statements that make the tables of Paseo's database, copied without changes from its server so that both can open the same file |
 | `crates/paseo-daemon/src/adapters/claude` | Written in Rust after Paseo's Claude adapter, with its lists of models and modes |
 | `crates/paseo-daemon/src/adapters/codex/rewind.rs`, `crates/paseo-daemon/claude-helper/fork.mjs` | Written after the way Paseo rewinds conversations with Codex and Claude |
+| `crates/paseo-core/src/program_updates.rs`, `crates/paseo-daemon/src/program_updates.rs`, `crates/paseo-daemon/src/adapters/releases.rs`, `crates/paseo-daemon/src/adapters/updater.rs` | Written in Rust after the way Paseo's server updates the programs of providers, with its texts and addresses |
 | `crates/paseo-daemon/src/adapters/acp/form.rs` | Written in Rust after the forms of Paseo's plugin library |
 | `crates/paseo-daemon/src/adapters/antigravity/icon.svg` | The icon of Paseo's Antigravity plugin, copied without changes. It shows a mark of Google |
 | `crates/paseo-daemon/src/adapters/mock` | Written in Rust after Paseo's test provider, with its texts and its lists of models and modes |
@@ -94,6 +95,8 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-notifications/src` | Written in Rust after the parts of Paseo's app and its protocol package that decide what the app tells through the system and what a click opens, with their texts |
 | `clients/paseo-notifications/tests/original-stories.jsonl` | What Paseo's app showed and opened in 120 random stories with a made-up system, recorded from its source |
 | `clients/paseo-system-notifications/src` | Written in Rust after the parts of Paseo's app and desktop app that hand a notification to the system or the browser |
+| `clients/paseo-html-preview/src` | Written in Rust after the way Paseo's app shows HTML files, with its rules and texts. `storage.js` there is copied without changes |
+| `clients/paseo-html-preview/tests/original-pages.jsonl` | What Paseo's app made of made-up HTML files, recorded from its source |
 | `clients/paseo-hosts/src` | Written in Rust after the rules of Paseo's app and its protocol package for addresses, links for pairing, the form for a direct connection and the list of kept hosts, with their texts |
 | `clients/paseo-hosts/tests/original-forms.jsonl` | What Paseo's form for a direct connection made of 400 random stories, recorded from its source |
 | `clients/paseo-diagnostics/src`, `clients/paseo-app/src/daemon/report.rs` | Written in Rust after the report of Paseo's app about itself, with its texts |
@@ -109,7 +112,7 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
 | `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
-| `clients/paseo-own-daemon/src` | Written in Rust after the way Paseo's desktop app and server package read `paseo.pid` and stop a daemon, with their texts |
+| `clients/paseo-own-daemon/src` | Written in Rust after the way Paseo's desktop app and server package read `paseo.pid`, start and stop a daemon, with their texts and their list of variables |
 | `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
 | `clients/paseo-ui/assets/brands` | The mark of Discord, a part of the code of Paseo's app that is an SVG file here. The shape is not changed. The mark belongs to its owner and is used here only for the link to Paseo's page there |

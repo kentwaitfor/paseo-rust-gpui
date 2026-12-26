@@ -18,6 +18,23 @@ pub enum For<'a> {
     Agent(&'a str),
     /// An agent that is not there yet, by the client's name for it.
     New(&'a str),
+    /// The first agent of a new workspace. As in Paseo, all daemons share it.
+    Workspace,
+    /// The same for one that goes on from another chat, which has a name as in [`For::New`].
+    Fork(&'a str),
+}
+
+impl For<'_> {
+    /// Tells it from all others.
+    const WORKSPACE: &str = "new-workspace";
+
+    /// Its ID, which is the same for all new workspaces that are no forks.
+    pub const fn id(&self) -> &str {
+        match self {
+            Self::Agent(id) | Self::New(id) | Self::Fork(id) => id,
+            Self::Workspace => Self::WORKSPACE,
+        }
+    }
 }
 
 /// A name for an agent that is not there yet, in Paseo's shape. `now` is the time since 1970.
@@ -39,6 +56,8 @@ fn key(host: &str, whom: For<'_>) -> String {
     match whom {
         For::Agent(agent) => format!("agent:{host}:{agent}"),
         For::New(draft) => format!("draft:{host}:{draft}"),
+        For::Workspace => For::WORKSPACE.into(),
+        For::Fork(draft) => format!("{}:draft:{draft}", For::WORKSPACE),
     }
 }
 
@@ -154,6 +173,18 @@ mod tests {
         assert_eq!(drafts.of("host", For::Agent("b")).0, "");
         assert_eq!(drafts.of("other", For::Agent("a")).0, "");
         assert_eq!(drafts.of("host", For::New("a")).0, "");
+    }
+
+    #[test]
+    fn all_daemons_share_the_draft_for_a_new_workspace() {
+        let mut drafts = Drafts::default();
+        drafts.edit("host", For::Workspace, "hello", &[], Duration::ZERO);
+        assert_eq!(drafts.of("other", For::Workspace).0, "hello");
+        assert_eq!(drafts.of("host", For::New("new-workspace")).0, "");
+        assert_eq!(drafts.of("host", For::Fork("a")).0, "");
+        drafts.edit("host", For::Fork("a"), "on", &[], Duration::ZERO);
+        assert_eq!(drafts.of("other", For::Fork("a")).0, "on");
+        assert_eq!(drafts.of("other", For::Workspace).0, "hello");
     }
 
     #[test]
