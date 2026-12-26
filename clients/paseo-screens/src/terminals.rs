@@ -50,7 +50,7 @@ impl Screens {
     pub(crate) fn offer_new_tabs(&self, cx: &mut Context<Self>) {
         let making = self.selected.as_ref().and_then(|key| self.making.get(key));
         let new = NewTabs {
-            profiles: self.told.profiles.iter().map(offered).collect(),
+            profiles: self.told().profiles.iter().map(offered).collect(),
             is_making_terminal: making.is_some(),
         };
         for (_, row) in self.paned.rows() {
@@ -59,7 +59,7 @@ impl Screens {
     }
 
     pub(crate) fn start_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut profiles = self.told.profiles.iter();
+        let mut profiles = self.told().profiles.iter();
         // The daemon may have lost it since the menu opened.
         if let Some(profile) = profiles.find(|profile| profile.id == id) {
             let launch = profile.launch();
@@ -81,7 +81,7 @@ impl Screens {
             return;
         }
         let is_known = self.workspace().is_some()
-            && self.told.directory.workspaces_progress == Progress::Ready;
+            && self.told().directory.workspaces_progress == Progress::Ready;
         if is_known && self.place().is_none() {
             toast::show(Toast::error("Workspace path is not available yet"), cx);
             return;
@@ -101,7 +101,7 @@ impl Screens {
         let Some(key) = self.selected.clone() else {
             return false;
         };
-        let Some(place) = self.place().filter(|_| self.told.is_connected) else {
+        let Some(place) = self.place().filter(|_| self.told().is_connected) else {
             return false;
         };
         let Some(Making::Waits(launch, pane)) = self.making.get(&key) else {
@@ -109,7 +109,10 @@ impl Screens {
         };
         let (launch, pane) = (launch.clone(), pane.clone());
         let colors = default_colors(&cx.theme().colors.terminal);
-        let made = self.daemon.create_terminal(place, launch, colors, cx);
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return false;
+        };
+        let made = daemon.create_terminal(place, launch, colors, cx);
         let own = key.clone();
         let task = cx.spawn_in(window, async move |screens, cx| {
             let made = made.await;
@@ -170,7 +173,10 @@ impl Screens {
         let list = self.selected.as_ref().and_then(|key| self.lists.get(key));
         let terminal = list.and_then(|list| list.get(id)).cloned();
         let now = terminal.map(|terminal| terminal.title.unwrap_or(terminal.name));
-        let (daemon, own) = (self.daemon.clone(), TerminalId::new(id));
+        let Some(daemon) = self.daemon_here().cloned() else {
+            return;
+        };
+        let own = TerminalId::new(id);
         let save = Box::new(move |title: String, cx: &mut App| {
             daemon.rename_terminal(&own, title.trim(), cx)
         });

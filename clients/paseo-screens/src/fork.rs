@@ -38,11 +38,14 @@ impl Screens {
         let key = agent.as_ref();
         let key = key.and_then(|agent| workspace_of(own.host(), agent));
         let is_homeless = wish.target == Target::Tab && key.is_none();
-        let ready = agent.filter(|_| !is_homeless).map(|agent| {
-            let asked = self.daemon.fork_context(own.id(), wish.boundary);
+        let ready = agent.filter(|_| !is_homeless);
+        let ready = ready.zip(self.hosts.daemon_of(own));
+        let ready = ready.map(|(agent, (daemon, id))| {
+            let asked = daemon.fork_context(id, wish.boundary);
             (agent, asked)
         });
         let (chat, turn) = (chat.downgrade(), wish.turn);
+        let host = own.host().clone();
         cx.spawn_in(window, async move |screens, cx| {
             let result = match ready {
                 Some((agent, asked)) => match asked.await {
@@ -60,7 +63,7 @@ impl Screens {
                         screens.go_on_from(workspace, setup, said, window, cx);
                     }
                     (Ok((agent, said)), None) => {
-                        screens.fork_to_workspace(&agent, said, window, cx);
+                        screens.fork_to_workspace(&host, &agent, said, window, cx);
                     }
                     (Err(why), _) => {
                         let why = if why.is_empty() { FAILED.into() } else { why };

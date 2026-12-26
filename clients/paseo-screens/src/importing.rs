@@ -9,7 +9,7 @@ use paseo_ui::layout::Sizing;
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_workspaces::adding::Wish as NewProject;
 use paseo_workspaces::importing::{self, Found, Goal, Home, Provider, Question, Target, Wish};
-use paseo_workspaces::{Subject, WorkspaceKey};
+use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::{ImportSession, ImportSessionEvent, names};
 
 use crate::boxes::SPACE;
@@ -93,9 +93,9 @@ impl Screens {
     fn import_target(&self) -> Target {
         let id = self.host().map(|id| id.0).unwrap_or_default();
         Target {
-            name: self.told.name.clone().unwrap_or(id),
-            is_connected: self.told.is_connected,
-            can: self.told.sessions,
+            name: self.told().name.clone().unwrap_or(id),
+            is_connected: self.told().is_connected,
+            can: self.told().sessions,
         }
     }
 
@@ -125,7 +125,7 @@ impl Screens {
     pub(crate) fn follow_import(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(sheet) = &self.sessions.sheet {
             let target = self.import_target();
-            let projects = importing::projects(&self.told.directory.workspaces);
+            let projects = importing::projects(&self.told().directory.workspaces);
             sheet.update(cx, |sheet, cx| sheet.follow(target, projects, window, cx));
         }
     }
@@ -158,14 +158,17 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let host = self.host();
+        let Some(daemon) = host.and_then(|host| self.hosts.daemon(&host)) else {
+            return;
+        };
         match event.clone() {
             ImportSessionEvent::FollowProviders(folder) => {
-                self.daemon
-                    .follow_session_providers(Some(folder.as_deref()));
+                daemon.follow_session_providers(Some(folder.as_deref()));
             }
-            ImportSessionEvent::Closed => self.daemon.follow_session_providers(None),
+            ImportSessionEvent::Closed => daemon.follow_session_providers(None),
             ImportSessionEvent::Ask(question, attempt) => {
-                let answer = self.daemon.list_sessions(&question);
+                let answer = daemon.list_sessions(&question);
                 let sheet = sheet.downgrade();
                 cx.spawn_in(window, async move |_, cx| {
                     let answer = answer.await.map_err(|why| why.to_string());
@@ -186,8 +189,11 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let imported = self.daemon.import_session(&wish);
-        let (daemon, sheet) = (self.daemon.clone(), sheet.downgrade());
+        let Some(host) = self.host() else { return };
+        let Some(daemon) = self.hosts.daemon(&host).cloned() else {
+            return;
+        };
+        let (imported, sheet) = (daemon.import_session(&wish), sheet.downgrade());
         cx.spawn_in(window, async move |screens, cx| {
             let imported = match imported.await {
                 Ok(imported) => imported,
@@ -209,16 +215,22 @@ impl Screens {
                 }
             }
             let _ = screens.update_in(cx, |screens, window, cx| {
-                screens.await_agent(imported, window, cx);
+                screens.await_agent(host, imported, window, cx);
             });
         })
         .detach();
     }
 
-    fn await_agent(&mut self, imported: Imported, window: &mut Window, cx: &mut Context<Self>) {
+    fn await_agent(
+        &mut self,
+        host: HostId,
+        imported: Imported,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The original opens the page of an agent without a workspace, which is not here yet.
         let workspace = imported.workspace.filter(|id| !id.trim().is_empty());
-        if let Some((host, id)) = self.host().zip(workspace) {
+        if let Some(id) = workspace {
             let key = WorkspaceKey { host, id };
             self.sessions.arriving = Some((key, imported.agent));
             self.show(window, cx);
@@ -232,8 +244,7 @@ impl Screens {
 
     /// Opens the agent that was waited for, once the daemon told of its workspace.
     pub(crate) fn follow_arrival(&mut self, cx: &mut Context<Self>) {
-        let workspaces = &self.told.directory.workspaces;
-        let is_there = |(key, _): &mut (WorkspaceKey, String)| workspaces.get(&key.id).is_some();
+        let is_there = |(key, _): &mut (WorkspaceKey, String)| self.hosts.workspace(key).is_some();
         if let Some((key, agent)) = self.sessions.arriving.take_if(is_there) {
             if self.selected.as_ref() != Some(&key) {
                 self.go_to(key.clone(), cx);

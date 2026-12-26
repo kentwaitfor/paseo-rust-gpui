@@ -70,12 +70,12 @@ impl Screens {
 
     fn target(&self) -> Option<Target> {
         let id = self.host()?;
-        let name = self.told.name.clone().unwrap_or_else(|| id.0.clone());
+        let name = self.told().name.clone().unwrap_or_else(|| id.0.clone());
         Some(Target {
             id,
             name,
-            is_online: self.told.is_connected,
-            can: self.told.projects,
+            is_online: self.told().is_connected,
+            can: self.told().projects,
         })
     }
 
@@ -87,7 +87,7 @@ impl Screens {
     }
 
     fn project_folders(&self) -> Vec<String> {
-        let workspaces = self.told.directory.workspaces.iter();
+        let workspaces = self.told().directory.workspaces.iter();
         let folders = workspaces.filter_map(|workspace| workspace.project_root_path.clone());
         folders.filter(|folder| !folder.is_empty()).collect()
     }
@@ -133,9 +133,11 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         let sheet = sheet.downgrade();
+        let daemon = self.host().and_then(|host| self.hosts.daemon(&host));
         match event.clone() {
             AddProjectEvent::FindFolders(asks, question) => {
-                let answer = self.daemon.find_folders(&question.text);
+                let Some(daemon) = daemon else { return };
+                let answer = daemon.find_folders(&question.text);
                 cx.spawn_in(window, async move |_, cx| {
                     let answer = found(answer.await);
                     // The sheet may be closed by then.
@@ -146,7 +148,8 @@ impl Screens {
                 .detach();
             }
             AddProjectEvent::FindRepositories(question) => {
-                let answer = self.daemon.find_repositories(&question.text);
+                let Some(daemon) = daemon else { return };
+                let answer = daemon.find_repositories(&question.text);
                 cx.spawn_in(window, async move |_, cx| {
                     let answer = found(answer.await);
                     let _ = sheet.update_in(cx, |sheet, window, cx| {
@@ -173,7 +176,11 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let (host, added) = (self.host(), self.daemon.add_project(&wish));
+        let Some(host) = self.host() else { return };
+        let Some(daemon) = self.hosts.daemon(&host) else {
+            return;
+        };
+        let added = daemon.add_project(&wish);
         cx.spawn_in(window, async move |screens, cx| {
             let project = match added.await {
                 Ok(project) => project,
@@ -191,7 +198,7 @@ impl Screens {
             if is_awaited.unwrap_or(false) {
                 let _ = screens.update_in(cx, |screens, window, cx| {
                     let location = wish.location().map(str::to_owned);
-                    if let Some((host, location)) = host.zip(location) {
+                    if let Some(location) = location {
                         screens.projects.locations.insert(host, location);
                     }
                     screens.new_workspace_in_added(&project, window, cx);

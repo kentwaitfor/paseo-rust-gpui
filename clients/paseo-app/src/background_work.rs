@@ -2,11 +2,11 @@
 
 use gpui::{App, Task, WeakEntity, Window};
 use paseo_client::background_work::Wish;
-use paseo_network::Client;
+
 use paseo_screens::{BackgroundWork, Screens};
 use paseo_workspaces::AgentId;
 
-use crate::daemon::Shared;
+use crate::daemon::{Connected, Shared};
 
 impl BackgroundWork for Shared {
     fn act_on_background_work(&self, agent: &AgentId, wish: Wish) {
@@ -16,17 +16,18 @@ impl BackgroundWork for Shared {
 
 /// Shows it from now on, until the task is dropped.
 pub(crate) fn follow(
-    client: &Client,
+    own: &Connected,
     screens: &WeakEntity<Screens>,
     window: &Window,
     cx: &App,
 ) -> Task<()> {
-    let (mut work, screens) = (client.background_work(), screens.clone());
+    let (mut work, screens) = (own.client.background_work(), screens.clone());
+    let host = own.host.clone();
     window.spawn(cx, async move |cx| {
         while let Some(shown) = work.changed().await {
             // There may be no window any more.
             let _ = screens.update_in(cx, |screens, window, cx| {
-                screens.follow_background_work(shown, window, cx);
+                screens.follow_background_work(&host, shown, window, cx);
             });
         }
     })

@@ -45,7 +45,7 @@ impl App {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| {
-                screens.follow_subagents(shown, window, cx)
+                screens.follow_subagents(&host(), shown, window, cx)
             });
         });
     }

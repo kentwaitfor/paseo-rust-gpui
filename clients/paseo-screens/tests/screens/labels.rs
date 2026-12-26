@@ -6,7 +6,7 @@ use paseo_ui::{names as shell, question};
 use paseo_workspaces::{Assignment, Label, LabelChange, LabelColor, LabelName};
 use paseo_workspaces_view::names as list;
 
-use super::{App, Asked, WIDE, agents};
+use super::{App, Asked, WIDE, agents, host};
 
 impl LabelsWorkspaces for Asked {
     fn label_workspace(&self, workspace: &str, own: &Assignment) -> Answer<()> {
@@ -43,7 +43,7 @@ impl App {
         let screens = self.screens.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| {
-                screens.follow_labels(all, false, window, cx);
+                screens.follow_labels(&host(), all, false, window, cx);
             });
         });
         self.settle();

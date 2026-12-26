@@ -24,7 +24,10 @@ impl Screens {
     pub(crate) fn rename_agent(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let agent = self.agent_of_tab(id).and_then(|key| self.agent(&key));
         let now = agent.and_then(|agent| agent.said.title.clone());
-        let (daemon, own) = (self.daemon.clone(), AgentId::new(id));
+        let Some(daemon) = self.daemon_here().cloned() else {
+            return;
+        };
+        let own = AgentId::new(id);
         let save = Box::new(move |title: String, cx: &mut App| {
             let answer = daemon.rename_agent(&own, title.trim());
             cx.spawn(async move |_| answer.await.map_err(|why| why.to_string()))
@@ -42,8 +45,9 @@ impl Screens {
 
     pub(crate) fn copy_resume_command(&self, id: &str, cx: &mut App) {
         let agent = self.agent_of_tab(id).and_then(|key| self.agent(&key));
+        let agent = agent.zip(self.daemon_here());
         let agent = agent.ok_or(NoCommand::NoSession);
-        match agent.and_then(|agent| self.daemon.resume_command(&agent.said)) {
+        match agent.and_then(|(agent, daemon)| daemon.resume_command(&agent.said)) {
             Ok(command) => copy(&command, "resume command", cx),
             Err(why) => {
                 toast::show(Toast::error(why.text()), cx);
@@ -53,12 +57,13 @@ impl Screens {
 
     /// Starts the agent's program again, so that it finds new skills and tools, or another sign-in.
     pub(crate) fn reload_agent(&self, id: &str, cx: &mut Context<Self>) {
-        if !self.told.is_connected {
+        let daemon = self.daemon_here().filter(|_| self.told().is_connected);
+        let Some(daemon) = daemon else {
             toast::show(Toast::error(HOST_IS_AWAY), cx);
             return;
-        }
+        };
         toast::show(Toast::new("Reloading agent...").stays_on(), cx);
-        let answer = self.daemon.reload(&AgentId::new(id));
+        let answer = daemon.reload(&AgentId::new(id));
         cx.spawn(async move |_, cx| {
             let toast = match answer.await {
                 Ok(History::Same) => Toast::success("Reloaded agent"),

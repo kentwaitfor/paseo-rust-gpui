@@ -4,10 +4,13 @@ use gpui::{Context, Window};
 use paseo_client::Failure;
 use paseo_protocol::WorkspaceLabelDefinition;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Access, Assignment, Catalog, LabelChange, LabelName, WorkspaceKey};
-use paseo_workspaces::{Choice, Choosing, Workspace};
+use paseo_workspaces::{
+    Access, Assignment, Catalog, Choice, Choosing, HostId, LabelChange, LabelName, Workspace,
+    WorkspaceKey,
+};
 
 use crate::daemon::Answer;
+use crate::hosts::HostState;
 use crate::screens::Screens;
 
 /// What came of it is in the directory, and a new label comes to [`Screens::follow_labels`] too.
@@ -36,38 +39,33 @@ impl Screens {
     /// that it told before.
     pub fn follow_labels(
         &mut self,
+        host: &HostId,
         said: &[WorkspaceLabelDefinition],
         has_failed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.workspace_labels = Labels {
-            said: said.to_vec(),
-            has_failed,
-            has_told: true,
-        };
+        if let Some(own) = self.hosts.at_mut(host) {
+            own.labels = Labels {
+                said: said.to_vec(),
+                has_failed,
+                has_told: true,
+            };
+        }
         self.show(window, cx);
     }
 
+    /// The labels of the daemon that the user is at.
     pub(crate) fn catalog(&self) -> Catalog {
-        let own = &self.workspace_labels;
-        let access = if !self.told.is_connected {
-            Access::Offline
-        } else if !self.told.has_labels {
-            Access::Unsupported
-        } else if own.has_told {
-            Access::Online {
-                has_failed: own.has_failed,
-            }
-        } else {
-            Access::Offline
-        };
-        Catalog::new(&own.said, access)
+        let own = self.host().and_then(|host| self.hosts.at(&host));
+        own.map_or_else(HostState::no_labels, HostState::catalog)
     }
 
-    /// The labels that a workspace can have, unless the daemon is away.
+    /// The labels that a workspace can have, unless its daemon is away.
     pub(crate) fn label_choices(&self, own: &Workspace) -> Vec<Choice> {
-        Choosing::default().choices(&self.catalog(), &own.labels)
+        let host = self.hosts.at(&own.key.host);
+        let labels = |host: &HostState| Choosing::default().choices(&host.catalog(), &own.labels);
+        host.map(labels).unwrap_or_default()
     }
 
     /// Without the menu of its row, so the user hears only what went wrong.
@@ -77,7 +75,10 @@ impl Screens {
         own: &Assignment,
         cx: &mut Context<Self>,
     ) {
-        let done = self.daemon.label_workspace(&key.id, own);
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
+        let done = daemon.label_workspace(&key.id, own);
         cx.spawn(async move |_, cx| {
             if let Err(why) = done.await {
                 cx.update(|cx| toast::show(Toast::error(reason(&why)), cx));
@@ -93,7 +94,10 @@ impl Screens {
         window: &Window,
         cx: &Context<Self>,
     ) {
-        let done = self.daemon.label_workspace(&key.id, own);
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
+        let done = daemon.label_workspace(&key.id, own);
         let (key, own) = (key.clone(), own.clone());
         cx.spawn_in(window, async move |screens, cx| {
             let outcome = done.await.map_err(|why| reason(&why));
@@ -104,6 +108,29 @@ impl Screens {
             });
         })
         .detach();
+    }
+}
+
+impl HostState {
+    /// Those of a daemon that is not there.
+    pub(crate) fn no_labels() -> Catalog {
+        Catalog::new(&[], Access::Offline)
+    }
+
+    pub(crate) fn catalog(&self) -> Catalog {
+        let own = &self.labels;
+        let access = if !self.told.is_connected {
+            Access::Offline
+        } else if !self.told.has_labels {
+            Access::Unsupported
+        } else if own.has_told {
+            Access::Online {
+                has_failed: own.has_failed,
+            }
+        } else {
+            Access::Offline
+        };
+        Catalog::new(&own.said, access)
     }
 }
 

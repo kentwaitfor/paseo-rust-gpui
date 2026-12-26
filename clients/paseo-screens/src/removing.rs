@@ -101,7 +101,7 @@ impl Screens {
     }
 
     fn is_away(&self, project: &ProjectHome) -> bool {
-        !self.told.is_connected || self.told.host.as_deref() != Some(&*project.host.0)
+        !self.hosts.told(&project.host).is_connected
     }
 
     fn ask_to_remove(
@@ -112,7 +112,7 @@ impl Screens {
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::Task<bool> {
-        let directory = &self.told.directory;
+        let directory = &self.hosts.told(&project.host).directory;
         let impact = Impact::of(&project.id, &directory.workspaces, directory.agents.iter());
         let text = question_before_removing(name, impact, losses);
         question::ask(Question::new(REMOVE_TITLE, text, "Remove"), window, cx)
@@ -135,7 +135,7 @@ impl Flow {
         };
         // Something changed since the daemon looked.
         let losses = self.with(cx, |screens, _, _| {
-            let all = &screens.told.directory.workspaces;
+            let all = &screens.hosts.told(&self.project.host).directory.workspaces;
             let losses = blocked.iter().filter_map(|(id, warnings)| {
                 let name = all.get(id).map_or(&**id, |own| &*own.name);
                 WorkspaceLoss::new(name, warnings)
@@ -171,11 +171,11 @@ impl Flow {
         cx: &mut AsyncWindowContext,
     ) -> Result<Option<Vec<WorkspaceLoss>>, Stop> {
         let (tells, own, is_away) = self.with(cx, |screens, _, _| {
-            let all = &screens.told.directory.workspaces;
-            let own = active_workspaces(&self.project.id, all);
+            let told = screens.hosts.told(&self.project.host);
+            let own = active_workspaces(&self.project.id, &told.directory.workspaces);
             let own = own.map(|(id, name)| (id.to_owned(), name.to_owned()));
             let own: Vec<_> = own.collect();
-            let tells = screens.told.workspaces.tells_losses;
+            let tells = told.workspaces.tells_losses;
             (tells, own, screens.is_away(&self.project))
         })?;
         if !tells {
@@ -189,9 +189,12 @@ impl Flow {
         }
         self.work(true, cx)?;
         let ids = own.iter().map(|(id, _)| id.clone()).collect();
-        let found = self
-            .with(cx, |screens, _, _| screens.daemon.inspect_archive(ids))?
-            .await?;
+        let found = self.with(cx, |screens, _, _| {
+            let daemon = screens.hosts.daemon(&self.project.host);
+            daemon.map(|daemon| daemon.inspect_archive(ids))
+        })?;
+        let found = found.ok_or_else(|| Stop::Failed(DISCONNECTED.into()))?;
+        let found = found.await?;
         let losses = own.iter();
         let losses = losses.filter_map(|(id, name)| WorkspaceLoss::new(name, found.get(id)?));
         Ok(Some(losses.collect()))
@@ -215,13 +218,14 @@ impl Flow {
     async fn remove(&self, force: bool, cx: &mut AsyncWindowContext) -> Result<Removed, Stop> {
         let answer = self.with(cx, |screens, _, _| {
             // As in Paseo, the user hears this only now.
-            if !screens.told.workspaces.removes_projects {
+            let told = screens.hosts.told(&self.project.host);
+            if !told.workspaces.removes_projects {
                 return Err("Update the host to remove projects.");
             }
-            if screens.is_away(&self.project) {
-                return Err(DISCONNECTED);
-            }
-            Ok(screens.daemon.remove_project(&self.project.id, force))
+            let daemon = screens.hosts.daemon(&self.project.host);
+            let daemon = daemon.filter(|_| told.is_connected);
+            let daemon = daemon.ok_or(DISCONNECTED)?;
+            Ok(daemon.remove_project(&self.project.id, force))
         })?;
         let answer = answer.map_err(|why| Stop::Failed(why.into()))?;
         self.work(true, cx)?;

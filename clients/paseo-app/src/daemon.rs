@@ -9,7 +9,7 @@ mod relay_tests;
 pub(crate) mod report;
 mod ways;
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncWindowContext, BackgroundExecutor, Context, Entity, FutureExt, Task, WeakEntity,
-    Window,
+    App, AsyncWindowContext, BackgroundExecutor, Context, Entity, FutureExt, Subscription, Task,
+    WeakEntity, Window,
 };
 use jiff::Zoned;
 use paseo_client::Failure;
@@ -49,8 +49,8 @@ use paseo_hosts::{
 };
 use paseo_hosts_view::{AddHost, Connecting, Trust, Trusted, names::TRUST};
 use paseo_network::{
-    Archiving, Client, Delivered, Event, Followed, FollowedConfig, LookAgain, NewTerminal, News,
-    Queue, Shows, Status, Viewer,
+    Archiving, Client, Delivered, Event, Followed as FollowedDirectory, FollowedConfig, LookAgain,
+    NewTerminal, News, Queue, Shows, Status, Viewer,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
@@ -71,7 +71,9 @@ use paseo_terminal::session::Abilities;
 use paseo_ui::download::Progress;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
-use paseo_workspaces::{AgentId, Folder as FolderId, TerminalId, adding, importing};
+use paseo_workspaces::{
+    AgentId, ByHost, Folder as FolderId, HostId, OnHost, TerminalId, adding, importing,
+};
 use web_time::Instant;
 
 use crate::download;
@@ -152,11 +154,19 @@ fn introduction(storage: &dyn Storage, password: Option<&Password>) -> Introduct
 
 /// The daemon as the screens see it.
 pub(crate) struct Connected {
+    pub(crate) host: HostId,
+    /// What the app keeps of it.
+    known: RefCell<paseo_hosts::Host>,
+    /// The kind of machine that it runs on, as it said last.
+    kind: RefCell<Option<String>>,
+    /// How it is reached now.
+    connection: RefCell<Connection>,
     pub(crate) client: Client,
+    directory: FollowedDirectory,
+    config: FollowedConfig,
     viewer: Viewer,
     pub(crate) cx: AsyncWindowContext,
-    /// They come right after this.
-    pub(crate) screens: OnceCell<WeakEntity<Screens>>,
+    pub(crate) screens: WeakEntity<Screens>,
     /// By the agents whose chats are to see.
     waiting: RefCell<BTreeMap<AgentId, Waiting>>,
     /// Follow the providers for these agents, by their folders.
@@ -178,17 +188,16 @@ impl Connected {
     /// Shows the prompts that wait for this agent.
     fn follow_queue(self: &Rc<Self>, agent: &AgentId) -> Waiting {
         let queue = self.client.queue(agent.as_str());
-        let (own, id, mut changes) = (Rc::downgrade(self), agent.clone(), queue.clone());
+        let (own, mut changes) = (Rc::downgrade(self), queue.clone());
+        let key = OnHost::new(self.host.clone(), agent.clone());
         let follow = self.cx.spawn(async move |cx| {
             let mut next = Some(changes.shown());
             while let Some(shown) = next {
                 let Some(own) = own.upgrade() else { break };
-                if let Some(screens) = own.screens.get() {
-                    // There may be no window any more.
-                    let _ = screens.update_in(cx, |screens, window, cx| {
-                        screens.follow_queue(id.as_str(), shown, window, cx);
-                    });
-                }
+                // There may be no window any more.
+                let _ = own.screens.update_in(cx, |screens, window, cx| {
+                    screens.follow_queue(&key, shown, window, cx);
+                });
                 drop(own);
                 next = changes.changed().await;
             }
@@ -200,11 +209,11 @@ impl Connected {
     }
 
     fn follow_providers(self: &Rc<Self>, folder: &FolderId) -> Task<()> {
-        let own = folder.clone();
+        let own = OnHost::new(self.host.clone(), folder.clone());
         self.follow_catalog(
             Some(folder.as_str()),
             move |screens, catalog, window, cx| {
-                screens.follow_providers(own.as_str(), catalog, window, cx);
+                screens.follow_providers(own.clone(), catalog, window, cx);
             },
         )
     }
@@ -232,12 +241,10 @@ impl Connected {
                 let Some(own) = own.upgrade() else { break };
                 match told {
                     Ok(catalog) => {
-                        if let Some(screens) = own.screens.get() {
-                            // There may be no window any more.
-                            let _ = screens.update_in(cx, |screens, window, cx| {
-                                tell(screens, catalog, window, cx);
-                            });
-                        }
+                        // There may be no window any more.
+                        let _ = own.screens.update_in(cx, |screens, window, cx| {
+                            tell(screens, catalog, window, cx);
+                        });
                     }
                     Err(why) => say(&format!("The daemon did not tell its providers: {why}")),
                 }
@@ -864,186 +871,116 @@ fn now(_: &App) -> Zoned {
     Zoned::now()
 }
 
-/// `is_near` if the daemon is on this machine.
-fn told(
-    client: &Client,
-    is_near: bool,
-    machine: paseo_screens::Machine,
-    directory: &Followed,
-    config: &FollowedConfig,
-) -> Told {
-    let config = config.shown().config;
-    let profiles = config
-        .as_ref()
-        .and_then(|config| config.terminal_profiles.as_deref());
-    let status = client.status();
-    let server = status.server.as_ref();
-    let can = |feature: &str| server.is_some_and(|server| server.can(feature));
-    Told {
-        machine,
-        host: server.map(|server| server.server_id.clone()),
-        is_connected: status.state == State::Connected,
-        name: server.and_then(|server| server.hostname.clone()),
-        has_times: can("workspaceSortTimes"),
-        has_queue: can("agentMessageQueue"),
-        switches_providers: can("providerSwitching"),
-        lists_prompts: can("agentTimelinePromptIndex"),
-        keeps_profiles: can("agentProfiles") && can("agentConfigApply"),
-        forks_by_row: can("agentForkContextCursor"),
-        adds_workspaces: can("workspaceMultiplicity"),
-        adds_loose_workspaces: can("projectlessWorkspaces"),
-        lists_worktrees: server.is_some_and(|server| lists_worktrees(server)),
-        chooses_actions: can("worktreeRefActions"),
-        detaches: can("agentDetach"),
-        shows_subagents: can("projectedSubagentTimeline"),
-        terminals: Abilities {
-            restores: can("terminal-restore-modes"),
-            owns_sizes: can("terminal-size-ownership"),
-            owns_colors: can("terminal-palette-ownership"),
-        },
-        projects: adding::Abilities {
-            adds: can("projectAdd") && can("stableProjectIdentity"),
-            browses: is_near,
-            clones: can("projectGithubClone"),
-            searches_repositories: can("workspaceGithubRepositorySearch"),
-            creates_folders: can("projectCreateDirectory"),
-        },
-        sessions: importing::Abilities {
-            lists: can("providersSnapshot"),
-            searches: can("importSessionSearch"),
-            fills_workspaces: can("importSessionWorkspaceTarget"),
-        },
-        workspaces: paseo_workspaces::Abilities {
-            pins: can("workspacePinning"),
-            marks_unread: can("workspaceMarkUnread"),
-            archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
-            tells_losses: can("workspaceArchiveWarnings"),
-            removes_projects: can("projectRemove"),
-            opens_folders: is_near,
-        },
-        has_labels: can("workspaceLabels"),
-        profiles: Profile::all(profiles),
-        url_host: client.address().direct_host().map(Into::into),
-        archive: paseo_command_center_contents::Can::of(can),
-        directory: directory.shown(),
-        can: Can {
-            change_files: can("fsEntryOps"),
-            duplicate_files: can("fsEntryDuplicate"),
-            list_commits: server.is_some_and(|server| lists_commits(server)),
-            refresh: can("checkoutRefresh"),
-            discard: can("checkoutDiscardChanges"),
-            set_base: server.is_some_and(|server| branches::sets_base(server)),
-            set_auto_merge: can("checkoutForgeSetAutoMerge") || can("checkoutGithubSetAutoMerge"),
-            use_other_forges: can("forgeProviders"),
-            tell_checks: server.map(|server| Telling::of(server)).unwrap_or_default(),
-        },
-        setups: SetupAbilities {
-            observes: can("workspaceSetupObservation"),
-            runs: can("workspaceSetupRun"),
-        },
+impl Connected {
+    /// Tells the screens all that is known of the daemon, but for the chats and the terminals.
+    fn tell(&self, cx: &mut AsyncWindowContext) {
+        let told = self.told();
+        // There may be no window any more.
+        let _ = self.screens.update_in(cx, |screens, window, cx| {
+            screens.follow(&self.host, told, window, cx);
+        });
     }
-}
 
-/// Puts the screens into the shell, and shows in them what comes from the daemon, as long as the
-/// tasks are kept.
-fn show_screens(
-    shell: &Entity<Shell>,
-    client: &Client,
-    is_near: bool,
-    machine: paseo_screens::Machine,
-    window: &mut Window,
-    cx: &mut App,
-) -> [Task<()>; 9] {
-    let labels = client.workspace_labels();
-    let connected = Rc::new(Connected {
-        client: client.clone(),
-        viewer: client.viewer(),
-        cx: window.to_async(cx),
-        screens: OnceCell::new(),
-        waiting: RefCell::default(),
-        providers: RefCell::default(),
-        subagents: RefCell::default(),
-        importable: RefCell::default(),
-        looks_again: labels.looks_again(),
-    });
-    let daemon = Rc::new(Shared(connected.clone()));
-    let screens = shell.update(cx, |shell, cx| {
-        Screens::open(shell, daemon, Rc::new(Internet), now, window, cx)
-    });
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    screens.update(cx, |screens, cx| {
-        screens.use_programs(Rc::new(crate::programs::Installed::default()), cx);
-    });
-    let screens = screens.downgrade();
-    let _ = connected.screens.set(screens.clone());
-
-    let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
-    let (mut directory, config) = (client.directory(), client.daemon_config());
-    let directories = window.spawn(cx, async move |cx| {
-        while directory.changed().await.is_some() {
-            let told = told(&own, is_near, here.clone(), &directory, &config);
-            // There may be no window any more.
-            let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+    /// The user may call it something else now, or it may be reached another way.
+    fn describe(
+        &self,
+        known: &paseo_hosts::Host,
+        connection: &Connection,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if *self.known.borrow() == *known && *self.connection.borrow() == *connection {
+            return;
         }
-    });
+        self.known.replace(known.clone());
+        self.connection.replace(connection.clone());
+        let told = self.told();
+        // They may be gone already.
+        let _ = self.screens.update(cx, |screens, cx| {
+            screens.follow(&self.host, told, window, cx);
+        });
+    }
 
-    let (own, view, here) = (client.clone(), screens.clone(), machine.clone());
-    let (directory, mut config) = (client.directory(), client.daemon_config());
-    let configs = window.spawn(cx, async move |cx| {
-        while config.changed().await.is_some() {
-            let told = told(&own, is_near, here.clone(), &directory, &config);
-            let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
+    fn told(&self) -> Told {
+        let config = self.config.shown().config;
+        let profiles = config
+            .as_ref()
+            .and_then(|config| config.terminal_profiles.as_deref());
+        let status = self.client.status();
+        if let Some(kind) = machine(&status) {
+            self.kind.replace(Some(kind.to_owned()));
         }
-    });
-
-    let (own, view) = (client.clone(), screens.clone());
-    let (directory, config) = (client.directory(), client.daemon_config());
-    let mut news = client.follow();
-    let states = window.spawn(cx, async move |cx| {
-        // It may be connected already.
-        let mut has_changed = true;
-        loop {
-            if has_changed {
-                let told = told(&own, is_near, machine.clone(), &directory, &config);
-                let _ = view.update_in(cx, |view, window, cx| view.follow(told, window, cx));
-            }
-            let Some(news) = news.recv().await else {
-                break;
-            };
-            has_changed = matches!(news, News::State(_));
+        let connection = self.connection.borrow();
+        let is_near = is_near(&connection);
+        let known = self.known.borrow();
+        let kind = self.kind.borrow();
+        let server = status.server.as_ref();
+        let can = |feature: &str| server.is_some_and(|server| server.can(feature));
+        Told {
+            machine: describe(kind.as_deref(), &known, &connection),
+            host: server.map(|server| server.server_id.clone()),
+            is_connected: status.state == State::Connected,
+            name: Some(known.label().to_owned()),
+            has_times: can("workspaceSortTimes"),
+            has_queue: can("agentMessageQueue"),
+            switches_providers: can("providerSwitching"),
+            lists_prompts: can("agentTimelinePromptIndex"),
+            keeps_profiles: can("agentProfiles") && can("agentConfigApply"),
+            forks_by_row: can("agentForkContextCursor"),
+            adds_workspaces: can("workspaceMultiplicity"),
+            adds_loose_workspaces: can("projectlessWorkspaces"),
+            lists_worktrees: server.is_some_and(|server| lists_worktrees(server)),
+            chooses_actions: can("worktreeRefActions"),
+            detaches: can("agentDetach"),
+            shows_subagents: can("projectedSubagentTimeline"),
+            terminals: Abilities {
+                restores: can("terminal-restore-modes"),
+                owns_sizes: can("terminal-size-ownership"),
+                owns_colors: can("terminal-palette-ownership"),
+            },
+            projects: adding::Abilities {
+                adds: can("projectAdd") && can("stableProjectIdentity"),
+                browses: is_near,
+                clones: can("projectGithubClone"),
+                searches_repositories: can("workspaceGithubRepositorySearch"),
+                creates_folders: can("projectCreateDirectory"),
+            },
+            sessions: importing::Abilities {
+                lists: can("providersSnapshot"),
+                searches: can("importSessionSearch"),
+                fills_workspaces: can("importSessionWorkspaceTarget"),
+            },
+            workspaces: paseo_workspaces::Abilities {
+                pins: can("workspacePinning"),
+                marks_unread: can("workspaceMarkUnread"),
+                archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
+                tells_losses: can("workspaceArchiveWarnings"),
+                removes_projects: can("projectRemove"),
+                opens_folders: is_near,
+            },
+            has_labels: can("workspaceLabels"),
+            profiles: Profile::all(profiles),
+            url_host: self.client.address().direct_host().map(Into::into),
+            archive: paseo_command_center_contents::Can::of(can),
+            directory: self.directory.shown(),
+            can: Can {
+                change_files: can("fsEntryOps"),
+                duplicate_files: can("fsEntryDuplicate"),
+                list_commits: server.is_some_and(|server| lists_commits(server)),
+                refresh: can("checkoutRefresh"),
+                discard: can("checkoutDiscardChanges"),
+                set_base: server.is_some_and(|server| branches::sets_base(server)),
+                set_auto_merge: can("checkoutForgeSetAutoMerge")
+                    || can("checkoutGithubSetAutoMerge"),
+                use_other_forges: can("forgeProviders"),
+                tell_checks: server.map(|server| Telling::of(server)).unwrap_or_default(),
+            },
+            setups: SetupAbilities {
+                observes: can("workspaceSetupObservation"),
+                runs: can("workspaceSetupRun"),
+            },
         }
-    });
-
-    let kept = profiles::follow(client, &screens, window, cx);
-    let providers = profiles::follow_providers(client, &screens, window, cx);
-    let background_work = background_work::follow(client, &screens, window, cx);
-    let (mut subagents, view) = (client.subagents(), screens.clone());
-    let subagents = window.spawn(cx, async move |cx| {
-        while let Some(shown) = subagents.changed().await {
-            let _ = view.update_in(cx, |view, window, cx| {
-                view.follow_subagents(shown, window, cx);
-            });
-        }
-    });
-
-    let mut chats = client.chats();
-    let chats = window.spawn(cx, async move |cx| {
-        while let Some(shown) = chats.changed().await {
-            let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
-        }
-    });
-    let labels = connected.follow_labels(labels);
-    [
-        directories,
-        configs,
-        states,
-        kept,
-        providers,
-        background_work,
-        subagents,
-        chats,
-        labels,
-    ]
+    }
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -1072,6 +1009,134 @@ impl Drop for Link {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct LinkId(usize);
 
+/// The screens in the shell, and what tells them about each daemon.
+struct Shown {
+    screens: Entity<Screens>,
+    hosts: ByHost<Followed>,
+    /// That of the open workspace. The settings show the same.
+    host: Option<HostId>,
+    _look: Subscription,
+}
+
+fn host_id(id: &ServerId) -> HostId {
+    HostId(id.as_str().to_owned())
+}
+
+/// How a daemon is reached, and what tells the screens about it for as long as this is kept.
+struct Followed {
+    link: LinkId,
+    own: Rc<Connected>,
+    _tasks: [Task<()>; 9],
+}
+
+/// Puts the screens into the shell. They have no daemon yet.
+fn open_screens(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) -> Entity<Screens> {
+    let screens = shell.update(cx, |shell, cx| {
+        Screens::open(shell, Rc::new(Internet), now, window, cx)
+    });
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    screens.update(cx, |screens, cx| {
+        screens.use_programs(Rc::new(crate::programs::Installed::default()), cx);
+    });
+    screens
+}
+
+/// Shows in the screens what comes from a daemon, as long as the result is kept.
+fn follow_host(
+    screens: &Entity<Screens>,
+    known: paseo_hosts::Host,
+    id: LinkId,
+    link: &Link,
+    window: &mut Window,
+    cx: &mut App,
+) -> Followed {
+    let client = &link.client;
+    let labels = client.workspace_labels();
+    let host = host_id(known.server_id());
+    let connected = Rc::new(Connected {
+        host: host.clone(),
+        known: RefCell::new(known),
+        kind: RefCell::default(),
+        connection: RefCell::new(link.connection.clone()),
+        client: client.clone(),
+        directory: client.directory(),
+        config: client.daemon_config(),
+        viewer: client.viewer(),
+        cx: window.to_async(cx),
+        screens: screens.downgrade(),
+        waiting: RefCell::default(),
+        providers: RefCell::default(),
+        subagents: RefCell::default(),
+        importable: RefCell::default(),
+        looks_again: labels.looks_again(),
+    });
+    let daemon = Rc::new(Shared(connected.clone()));
+    screens.update(cx, |screens, cx| {
+        screens.add_host(host.clone(), daemon, cx);
+    });
+    let screens = screens.downgrade();
+
+    let (own, mut directory) = (connected.clone(), client.directory());
+    let directories = window.spawn(cx, async move |cx| {
+        while directory.changed().await.is_some() {
+            own.tell(cx);
+        }
+    });
+    let (own, mut config) = (connected.clone(), client.daemon_config());
+    let configs = window.spawn(cx, async move |cx| {
+        while config.changed().await.is_some() {
+            own.tell(cx);
+        }
+    });
+    let (own, mut news) = (connected.clone(), client.follow());
+    let states = window.spawn(cx, async move |cx| {
+        // It may be connected already.
+        own.tell(cx);
+        while let Some(news) = news.recv().await {
+            if matches!(news, News::State(_)) {
+                own.tell(cx);
+            }
+        }
+    });
+
+    let kept = profiles::follow(&connected, &screens, window, cx);
+    let providers = profiles::follow_providers(&connected, &screens, window, cx);
+    let background_work = background_work::follow(&connected, &screens, window, cx);
+    let (mut subagents, view, of) = (client.subagents(), screens.clone(), host.clone());
+    let subagents = window.spawn(cx, async move |cx| {
+        while let Some(shown) = subagents.changed().await {
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.follow_subagents(&of, shown, window, cx);
+            });
+        }
+    });
+
+    let mut chats = client.chats();
+    let chats = window.spawn(cx, async move |cx| {
+        while let Some(shown) = chats.changed().await {
+            let _ = screens.update_in(cx, |view, window, cx| {
+                view.follow_chats(&host, shown, window, cx);
+            });
+        }
+    });
+    let labels = connected.follow_labels(labels);
+    Followed {
+        link: id,
+        own: connected,
+        _tasks: [
+            directories,
+            configs,
+            states,
+            kept,
+            providers,
+            background_work,
+            subagents,
+            chats,
+            labels,
+        ],
+    }
+}
+
 /// How long a daemon has to answer.
 const PATIENCE: Duration = Duration::from_secs(6);
 const RELAY_PATIENCE: Duration = Duration::from_secs(10);
@@ -1095,8 +1160,7 @@ struct Attempt {
     place: Destination,
 }
 
-/// Reaches the daemons that the app knows. The screens show the first one that answers, and one that
-/// the user adds takes its place.
+/// Reaches the daemons that the app knows, and tells the screens about all of them.
 pub(crate) struct Daemons {
     shell: WeakEntity<Shell>,
     settings: Entity<SettingsScreen>,
@@ -1106,13 +1170,11 @@ pub(crate) struct Daemons {
     storage: Rc<dyn Storage>,
     /// The same for all windows.
     hosts: Entity<Hosts>,
-    /// The host of the workspace that was open last. At the start, only this one is shown.
-    last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     /// When this window opened.
     started: Instant,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 9])>,
+    shown: Option<Shown>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
 }
@@ -1208,20 +1270,22 @@ impl Daemons {
             next: LinkId(0),
             shown: None,
             pages: None,
-            last: None,
         };
         let last = paseo_screens::last_host(&*kept.storage);
         let hosts = daemons.hosts.read(cx);
         let places = hosts.places(near, last.as_deref());
-        let last = last.and_then(|last| hosts.find(&last));
-        daemons.last = last.map(|host| host.server_id().clone());
+        // As in Paseo, the workspace that was open last is there before its host is.
+        let shows_last = last.is_some_and(|last| hosts.find(&last).is_some());
         if places.is_empty() {
             say("There is no daemon to connect to.");
         }
         for place in places {
             daemons.reach_out(place, window, cx);
         }
-        daemons.tell_settings(cx);
+        daemons.follow_hosts(window, cx);
+        if shows_last {
+            let _ = daemons.shell.update(cx, |shell, cx| shell.start(cx));
+        }
         daemons
     }
 
@@ -1291,7 +1355,6 @@ impl Daemons {
             return;
         };
         let server = link.client.status().server;
-        let may_show = self.shown.is_none() && self.is_first(link, cx);
         let version = server.and_then(|server| server.version.clone());
         say(&format!(
             "Daemon {}: {state:?}",
@@ -1302,19 +1365,15 @@ impl Daemons {
                 if let Some(link) = self.links.get_mut(&id) {
                     link.online = Some(crate::hosts::now());
                 }
-                self.keep(id, cx);
-                self.set_up(id, cx);
-                if may_show {
-                    self.show(id, window, cx);
-                }
-            }
-            // It goes on trying, and leaves the welcome behind when it connects.
-            State::Disconnected { .. } if may_show => {
-                let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+                self.arrive(id, window, cx);
             }
             // The setup can't be decided then.
             State::Disconnected { .. } if self.waits_for_setup(id, cx) => {
                 let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
+            }
+            // It goes on trying, and leaves the welcome behind when it connects.
+            State::Disconnected { .. } if self.is_alone() => {
+                let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
             }
             State::Idle | State::Connecting { .. } | State::Disconnected { .. } | State::Closed => {
             }
@@ -1323,10 +1382,131 @@ impl Daemons {
         self.tell_settings(cx);
     }
 
-    /// Tells the settings about the daemon that the screens show, or about the first known one.
+    /// Whether no daemon can be reached.
+    fn is_alone(&self) -> bool {
+        let mut links = self.links.values();
+        links.all(|link| {
+            matches!(
+                link.client.status().state,
+                State::Disconnected { .. } | State::Closed
+            )
+        })
+    }
+
+    /// A daemon is connected.
+    fn arrive(&mut self, id: LinkId, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep(id, cx);
+        self.set_up(id, cx);
+        self.follow_hosts(window, cx);
+        if !self.waits_for_setup(id, cx) {
+            let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
+        }
+    }
+
+    /// Makes that the screens know just the hosts that the app keeps, each one over one link.
+    fn follow_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let registry = self.hosts.read(cx);
+        self.links.retain(|_, link| {
+            let is_there = registry.at(&link.connection).is_some();
+            let stays = is_there || !link.is_known;
+            link.is_known = is_there;
+            stays
+        });
+        let hosts = registry.all().to_vec();
+        if hosts.is_empty() {
+            if self.shown.take().is_some() {
+                let _ = self.shell.update(cx, |shell, cx| shell.forget(cx));
+            }
+            self.tell_settings(cx);
+            return;
+        }
+        let Some(shell) = self.shell.upgrade() else {
+            return;
+        };
+        let shown = self.shown.take();
+        let mut shown = shown.unwrap_or_else(|| Self::open_screens(&shell, window, cx));
+        for host in &hosts {
+            let key = host_id(host.server_id());
+            let now = shown.hosts.at(&key).map(|own| own.link);
+            let link = self.best_link(host.server_id(), now, cx);
+            let link = link.or_else(|| self.reach_out(host.into(), window, cx));
+            let Some((id, link)) = link.and_then(|id| Some((id, self.links.get(&id)?))) else {
+                continue;
+            };
+            if now == Some(id) {
+                continue;
+            }
+            // The old one ends first, so that it says nothing more.
+            shown.hosts.remove(&key);
+            let own = follow_host(&shown.screens, host.clone(), id, link, window, cx);
+            shown.hosts.insert(key, own);
+        }
+        let kept: Vec<_> = hosts.iter().map(|host| host_id(host.server_id())).collect();
+        let all = shown.hosts.iter().map(|(host, _)| host);
+        let gone: Vec<_> = all.filter(|host| !kept.contains(host)).cloned().collect();
+        for host in gone {
+            shown.hosts.remove(&host);
+            shown.screens.update(cx, |screens, cx| {
+                screens.remove_host(&host, window, cx);
+            });
+        }
+        self.shown = Some(shown);
+        self.describe_hosts(window, cx);
+        self.tell_settings(cx);
+    }
+
+    /// Tells the screens what the hosts are called and how they are reached now.
+    fn describe_hosts(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        for (host, followed) in shown.hosts.iter() {
+            let known = self.hosts.read(cx).find(&host.0).cloned();
+            let link = self.links.get(&followed.link);
+            if let Some((known, link)) = known.zip(link) {
+                followed.own.describe(&known, &link.connection, window, cx);
+            }
+        }
+    }
+
+    fn open_screens(shell: &Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Shown {
+        let screens = open_screens(shell, window, cx);
+        let look = cx.observe(&screens, |daemons, screens, cx| {
+            let host = screens.read(cx).open_host();
+            if let Some(shown) = &mut daemons.shown
+                && shown.host != host
+            {
+                shown.host = host;
+                daemons.tell_settings(cx);
+            }
+        });
+        Shown {
+            screens,
+            hosts: ByHost::default(),
+            host: None,
+            _look: look,
+        }
+    }
+
+    /// Of several ways to a host, the one that is used `now` stays for as long as it works.
+    fn best_link(&self, host: &ServerId, now: Option<LinkId>, cx: &App) -> Option<LinkId> {
+        let mut links = self.links_to(host, cx);
+        // The one that is used now comes first.
+        links.sort_by_key(|id| Some(*id) != now);
+        let is_there = |id: &&LinkId| {
+            let link = self.links.get(id);
+            link.is_some_and(|link| link.client.status().state == State::Connected)
+        };
+        links.iter().find(is_there).or(links.first()).copied()
+    }
+
+    /// Tells the settings about the daemon of the open workspace, or about the first known one.
     fn tell_settings(&mut self, cx: &mut Context<Self>) {
         let hosts = self.hosts.read(cx);
-        let shown = self.shown.as_ref().map(|(id, _)| *id);
+        let shown = self
+            .shown
+            .as_ref()
+            .and_then(|shown| Some(shown.hosts.at(shown.host.as_ref()?)?.link));
         let mut reached = shown.into_iter().chain(self.links.keys().copied());
         let found = reached.find_map(|id| {
             let link = self.links.get(&id)?;
@@ -1334,13 +1514,7 @@ impl Daemons {
         });
         let host = found.map(|(_, link, known)| host(known, &link.client));
         let known = hosts.all().iter();
-        let known = known.map(|host| {
-            let is_it = |link: &&Link| {
-                let at = hosts.at(&link.connection);
-                at.is_some_and(|at| at.server_id() == host.server_id())
-            };
-            known_host(host, self.links.values().find(is_it))
-        });
+        let known = known.map(|host| known_host(host, self.link_to(host.server_id(), cx)));
         let known = known.collect();
         let of = found.map(|(id, link, known)| {
             let name = known.label().to_owned();
@@ -1443,15 +1617,6 @@ impl Daemons {
         })
     }
 
-    /// Whether this is what to show at the start.
-    fn is_first(&self, link: &Link, cx: &App) -> bool {
-        let Some(last) = &self.last else {
-            return true;
-        };
-        let host = self.hosts.read(cx).at(&link.connection);
-        host.is_some_and(|host| host.server_id() == last)
-    }
-
     /// Does what the pages of the hosts in the settings ask for.
     fn change(&mut self, change: HostChange, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(change, HostChange::Add) {
@@ -1469,64 +1634,36 @@ impl Daemons {
         self.hosts.update(cx, |hosts, cx| hosts.change(edit, cx));
     }
 
-    /// The link to this host, on any of its ways.
-    fn link_to(&self, host: &ServerId, cx: &App) -> Option<&Link> {
-        self.links.values().find(|link| {
-            let at = self.hosts.read(cx).at(&link.connection);
-            at.is_some_and(|at| at.server_id() == host)
-        })
-    }
-
-    /// Ends the links to what is no longer in the list, and reaches out to what is new there.
-    /// Another daemon is shown if the shown one is gone.
-    fn follow_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The links to a host, on any of its ways.
+    fn links_to(&self, host: &ServerId, cx: &App) -> Vec<LinkId> {
         let hosts = self.hosts.read(cx);
-        self.links.retain(|_, link| {
-            let is_there = hosts.at(&link.connection).is_some();
-            let stays = is_there || !link.is_known;
-            link.is_known = is_there;
-            stays
+        let links = self.links.iter().filter(|(_, link)| {
+            let at = hosts.at(&link.connection);
+            at.is_some_and(|at| at.server_id() == host)
         });
-        // A host can still have another way.
-        for host in hosts.all().to_vec() {
-            if self.link_to(host.server_id(), cx).is_none() {
-                self.reach_out((&host).into(), window, cx);
-            }
-        }
-        self.leave(window, cx);
-        self.tell_settings(cx);
+        links.map(|(id, _)| *id).collect()
     }
 
-    /// Shows another daemon if the link to the shown one has ended.
-    fn leave(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .shown
-            .as_ref()
-            .is_none_or(|(id, _)| self.links.contains_key(id))
-        {
-            return;
-        }
-        self.shown = None;
-        self.last = None;
-        let connected = self
-            .links
-            .iter()
-            .find(|(_, link)| link.client.status().state == State::Connected);
-        if let Some(id) = connected.map(|(id, _)| *id) {
-            self.show(id, window, cx);
-        } else {
-            let _ = self.shell.update(cx, |shell, cx| shell.forget(cx));
-        }
+    /// The one that is used, if there are several.
+    fn link_to(&self, host: &ServerId, cx: &App) -> Option<&Link> {
+        let shown = self.shown.as_ref();
+        let now = shown.and_then(|shown| Some(shown.hosts.at(&host_id(host))?.link));
+        self.links.get(&self.best_link(host, now, cx)?)
     }
 
     /// Connects, and goes on trying.
-    fn reach_out(&mut self, place: Destination, window: &Window, cx: &Context<Self>) {
-        if let Some(address) = address(&place.connection, place.server.as_ref()) {
-            let introduction = introduction(&*self.storage, place.password.as_ref());
-            let client = Client::start(address, introduction);
-            self.follow(client.clone(), place, window, cx);
-            client.came_to_front();
-        }
+    fn reach_out(
+        &mut self,
+        place: Destination,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<LinkId> {
+        let address = address(&place.connection, place.server.as_ref())?;
+        let introduction = introduction(&*self.storage, place.password.as_ref());
+        let client = Client::start(address, introduction);
+        let id = self.follow(client.clone(), place, window, cx);
+        client.came_to_front();
+        Some(id)
     }
 
     /// Keeps where the daemon is for the next start.
@@ -1558,32 +1695,16 @@ impl Daemons {
         }
     }
 
-    /// Shows this one in place of any other. The links to other known hosts stay.
-    fn show(&mut self, id: LinkId, window: &mut Window, cx: &mut Context<Self>) {
-        let hosts = self.hosts.read(cx);
-        let host_of = |link: &Link| {
-            let host = hosts.at(&link.connection)?;
-            Some(host.server_id().clone())
-        };
-        let own = self.links.get(&id).and_then(host_of);
-        self.links.retain(|other, link| {
-            *other == id || host_of(link).is_some_and(|host| Some(&host) != own.as_ref())
-        });
-        let (Some(link), Some(shell)) = (self.links.get(&id), self.shell.upgrade()) else {
+    /// The other links to the same host go.
+    fn prefer(&mut self, id: LinkId, cx: &App) {
+        let Some(link) = self.links.get(&id) else {
             return;
         };
-        let machine = describe(
-            &link.client,
-            self.hosts.read(cx).at(&link.connection),
-            &link.connection,
-        );
-        let is_near = is_near(&link.connection);
-        let screens = show_screens(&shell, &link.client, is_near, machine, window, cx);
-        self.shown = Some((id, screens));
-        if !self.waits_for_setup(id, cx) {
-            shell.update(cx, |shell, cx| shell.start(cx));
+        if let Some(host) = self.hosts.read(cx).at(&link.connection) {
+            let mut others = self.links_to(host.server_id(), cx);
+            others.retain(|other| *other != id);
+            self.links.retain(|id, _| !others.contains(id));
         }
-        self.tell_settings(cx);
     }
 
     /// Whoever added a host in the settings goes on with its page.
@@ -1746,9 +1867,9 @@ impl Daemons {
                     client.set_reconnects(true);
                     let id = daemons.follow(client, place, window, cx);
                     daemons.keep(id, cx);
-                    daemons.set_up(id, cx);
+                    daemons.prefer(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
-                    daemons.show(id, window, cx);
+                    daemons.arrive(id, window, cx);
                     daemons.show_in_settings(id, cx);
                 }
                 Err(failure) => {

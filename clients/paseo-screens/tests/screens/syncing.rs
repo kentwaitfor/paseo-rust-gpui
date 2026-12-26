@@ -101,7 +101,9 @@ fn the_notice_stays_from_one_tab_to_another() {
         .collect();
     let screens = app.screens.clone();
     app.driver.update(|window, cx| {
-        screens.update(cx, |screens, cx| screens.follow_chats(chats, window, cx));
+        screens.update(cx, |screens, cx| {
+            screens.follow_chats(&host(), chats, window, cx)
+        });
     });
     tell(&mut app, false);
     assert_eq!(notice(&mut app).as_deref(), Some("Reconnecting"));

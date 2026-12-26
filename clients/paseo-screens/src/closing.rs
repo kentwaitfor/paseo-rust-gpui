@@ -164,12 +164,15 @@ impl Screens {
             let stays = |terminal: &&Terminal| !terminals.contains(&terminal.id);
             *all = all.iter().filter(stays).cloned().collect();
         }
+        let Some(daemon) = self.hosts.daemon(&key.host) else {
+            return;
+        };
         match &*terminals {
             [] => {}
-            [terminal] if is_one => self.daemon.close_terminal(&TerminalId::new(&**terminal)),
+            [terminal] if is_one => daemon.close_terminal(&TerminalId::new(&**terminal)),
             _ => {
                 let all = terminals.into_iter().map(TerminalId::new);
-                self.daemon.close_terminals(all.collect());
+                daemon.close_terminals(all.collect());
             }
         }
     }

@@ -165,7 +165,7 @@ impl Daemons {
             } else {
                 Err(Failed::Unreachable)
             };
-            let _ = daemons.update_in(cx, |daemons, _, cx| {
+            let _ = daemons.update_in(cx, |daemons, window, cx| {
                 let Some(link) = daemons.links.get_mut(&id) else {
                     return;
                 };
@@ -175,6 +175,7 @@ impl Daemons {
                     // It gave up if the daemon refused it on the last way.
                     client.set_reconnects(true);
                     link.connection = way;
+                    daemons.describe_hosts(window, cx);
                 }
                 daemons.tell_settings(cx);
             });

@@ -12,8 +12,7 @@ pub const ADD_PROJECT: Name = Name::new("new-workspace-project-picker-add-projec
 
 pub const HOST: Name = Name::new("host-picker-trigger");
 pub const HOSTS: Name = Name::new("new-workspace-host-picker");
-pub const HOST_ICON: Name = Name::new("host-status-icon");
-pub const HOST_DOT: Name = Name::new("host-status-icon-dot");
+pub use paseo_ui::host_icon::{HOST_DOT, HOST_ICON};
 pub const ADD_HOST: Name = Name::new("new-workspace-host-picker-add-host");
 
 pub const PLACE: Name = Name::new("workspace-create-isolation-trigger");

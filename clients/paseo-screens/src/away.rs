@@ -94,11 +94,11 @@ impl Screens {
     fn miss(&mut self, key: WorkspaceKey, has_agent: bool, cx: &mut Context<Self>) {
         let header = cx.new(|_| Empty);
         self.away = Some(Away {
+            was_connected: self.hosts.told(&key.host).is_connected,
             key,
             gone: Gone::new(has_agent),
             is_returning: false,
             has_tabbed: false,
-            was_connected: self.told.is_connected,
             questions: vec![],
             limit: None,
             clock: None,
@@ -149,7 +149,7 @@ impl Screens {
             chat.is_some_and(|chat| matches!(chat.status, Status::Ready | Status::Failed(_)))
         };
         !away.gone.is_coming_back()
-            && self.told.directory.agents_progress == Progress::Ready
+            && self.hosts.told(&away.key.host).directory.agents_progress == Progress::Ready
             && self.shown_agent().is_none_or(is_loaded)
     }
 
@@ -182,25 +182,27 @@ impl Screens {
     }
 
     fn ask_about_away(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let (help, is_connected) = (self.told.archive.help(), self.told.is_connected);
         let Some(away) = &mut self.away else { return };
+        let told = self.hosts.told(&away.key.host);
+        let (help, is_connected) = (told.archive.help(), told.is_connected);
         if is_connected && !away.was_connected {
             away.gone.reconnected();
         }
         away.was_connected = is_connected;
-        if !is_connected {
+        let daemon = self.hosts.daemon(&away.key.host);
+        let Some(daemon) = daemon.filter(|_| is_connected) else {
             return;
-        }
+        };
         away.questions.retain(|task| !task.is_ready());
         while let Some(question) = away.gone.take_question(help) {
             let id = &away.key.id;
             away.questions.push(match question {
                 Question::LookUp => {
-                    let answer = self.daemon.look_up_archived(id);
+                    let answer = daemon.look_up_archived(id);
                     Self::hear_away(answer, Gone::looked_up, window, cx)
                 }
                 Question::Inspect => {
-                    let answer = self.daemon.inspect_archived(id);
+                    let answer = daemon.inspect_archived(id);
                     Self::hear_away(answer, Gone::inspected, window, cx)
                 }
             });
@@ -282,8 +284,10 @@ impl Screens {
 
     /// Not while anything is above it.
     fn waits_for_enter(&self, window: &Window, cx: &App) -> bool {
-        let help = self.told.archive.help();
-        let page = self.away.as_ref().map(|away| away.gone.page(help));
+        let page = self.away.as_ref().map(|away| {
+            let help = self.hosts.told(&away.key.host).archive.help();
+            away.gone.page(help)
+        });
         let is_free = self
             .shell
             .upgrade()
@@ -298,13 +302,16 @@ impl Screens {
     }
 
     fn bring_workspace_back(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let is_connected = self.told.is_connected;
         let Some(away) = &mut self.away else { return };
+        let is_connected = self.hosts.told(&away.key.host).is_connected;
+        let Some(daemon) = self.hosts.daemon(&away.key.host).cloned() else {
+            return;
+        };
         if !is_connected || !away.gone.bring_back() {
             return;
         }
         away.is_returning = true;
-        let (key, daemon) = (away.key.clone(), self.daemon.clone());
+        let key = away.key.clone();
         let timer = cx.background_executor().timer(AT_LEAST);
         cx.spawn_in(window, async move |screens, cx| {
             timer.await;
@@ -341,16 +348,14 @@ impl Screens {
 
     pub(crate) fn draw_away(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let away = self.away.as_ref()?;
-        let page = if self.told.is_connected || away.is_returning {
-            away.gone.page(self.told.archive.help())
+        let told = self.hosts.told(&away.key.host);
+        let page = if told.is_connected || away.is_returning {
+            away.gone.page(told.archive.help())
         } else {
             Page::Loading
         };
-        let name = self
-            .told
-            .name
-            .clone()
-            .unwrap_or_else(|| away.key.host.0.clone());
+        let name = told.name.clone();
+        let name = name.unwrap_or_else(|| away.key.host.0.clone());
         Some(match page {
             Page::Loading => waiting::loading(names::WORKSPACE_LOADING, "Loading workspace", cx)
                 .into_any_element(),
