@@ -14,6 +14,7 @@ mod refusal;
 mod registry;
 mod relayed;
 mod route;
+pub mod way_finder;
 
 pub use address::{Endpoint, NotATcpUri};
 pub use appearance::{Appearance, Badge, Color, Look, Machine};

@@ -18,6 +18,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use super::super::child::lock;
 use super::background::Shells;
 use super::catalog::{self, USUAL};
+use super::form;
 use super::history;
 use super::http::{Api, Failure};
 use super::images;
@@ -343,11 +344,6 @@ impl Talk {
     }
 
     pub async fn start(&self, turn: &str, prompt: &Prompt) -> Result<(), ProviderError> {
-        let is_schema = |form: &Value| form.is_object() || form.is_boolean();
-        if !prompt.form.as_ref().is_none_or(is_schema) {
-            let why = "The form of the answer has to be a JSON schema";
-            return Err(ProviderError(why.into()));
-        }
         {
             let mut state = lock(&self.state);
             if state.out.is_none() {
@@ -356,6 +352,9 @@ impl Talk {
             if state.turn.is_some() {
                 let why = "OpenCode session already has an active turn";
                 return Err(ProviderError(why.into()));
+            }
+            if let Some(schema) = &prompt.form {
+                form::check(schema).map_err(ProviderError)?;
             }
             state.turn = Some(Turn {
                 id: turn.into(),

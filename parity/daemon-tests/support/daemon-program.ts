@@ -213,17 +213,42 @@ export class TestDaemon {
     return path.join(this.userHome, ".paseo");
   }
 
+  /** Where everything that the daemon writes to its output goes. */
+  get logFile(): string {
+    return path.join(this.#root, "daemon-output.log");
+  }
+
   /** What the daemon wrote about its work so far. */
   log(): string {
-    return readFileSync(path.join(this.#root, "daemon-output.log"), "utf8");
+    return readFileSync(this.logFile, "utf8");
+  }
+
+  /** The process that was started. Its children do part of the work. */
+  get pid(): number {
+    return this.#daemon.pid;
+  }
+
+  /** Stops the daemon and starts it again, with everything that it saved. */
+  async restart(): Promise<void> {
+    await this.#daemon.restart();
+  }
+
+  /** The same, but the daemon and its helpers end at once, as in a crash. */
+  async crash(): Promise<void> {
+    await this.#killAll();
+    await this.#daemon.restart();
   }
 
   /** Ends the daemon and its helpers at once, as a crash does. */
   async kill(): Promise<void> {
+    await this.#killAll();
+    await this.close();
+  }
+
+  async #killAll(): Promise<void> {
     const { pid } = this.#daemon;
     process.kill(-pid, "SIGKILL");
     while (isRunning(pid)) await delay(10);
-    await this.close();
   }
 
   /** PARITY_KEEP=1 keeps the folder, with the daemon's log and what the stand-ins were asked. */
