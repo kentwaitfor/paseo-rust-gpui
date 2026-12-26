@@ -241,8 +241,9 @@ impl Connected {
     pub(crate) fn follow_importable(self: &Rc<Self>, folder: Option<Option<&str>>) {
         let follow = folder.map(|folder| {
             let own = folder.map(str::to_owned);
+            let host = self.host.clone();
             self.follow_catalog(folder, move |screens, catalog, window, cx| {
-                screens.follow_session_providers(own.clone(), &catalog, window, cx);
+                screens.follow_session_providers(&host, own.clone(), &catalog, window, cx);
             })
         });
         self.importable.replace(follow);

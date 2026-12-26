@@ -30,7 +30,6 @@ use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
-use paseo_workspaces::importing::Goal;
 use paseo_workspaces::new_workspace::{Candidate, HostChoice};
 use paseo_workspaces::subagents::Parent;
 use paseo_workspaces::{
@@ -39,8 +38,8 @@ use paseo_workspaces::{
     WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
-    Display, Extent, HeaderEvent, HeaderOffers, HeaderView, ListEvent, ListView, PanesEvent,
-    SwitcherView, TabsEvent, names as of_view, subtitle,
+    Display, Extent, HeaderEvent, HeaderOffers, HeaderView, HostChooser, ListEvent, ListView,
+    PanesEvent, SwitcherView, TabsEvent, names as of_view, subtitle,
 };
 
 use crate::adding::Projects;
@@ -209,6 +208,7 @@ pub struct Screens {
     pub(crate) wants_focus_mode: bool,
     pub(crate) switcher: Entity<SwitcherView>,
     pub(crate) switching: Switching,
+    pub(crate) host_chooser: Entity<HostChooser>,
     pub(crate) finding: Finding,
     /// What the daemons know of this.
     viewed: BTreeSet<AgentKey>,
@@ -294,6 +294,7 @@ impl Screens {
                 hosts: Hosts::default(),
                 finding: Finding::new(clock.clone(), window, cx),
                 switching: Switching::new(clock.clone(), window, cx),
+                host_chooser: Self::new_host_chooser(window, cx),
                 web,
                 clock,
                 shell: weak,
@@ -379,6 +380,7 @@ impl Screens {
         shortcuts::answer(&screens, window, cx);
         shell.cover_with(screens.read(cx).sheets.view(), cx);
         shell.cover_with(screens.read(cx).finding.view.clone().into(), cx);
+        shell.cover_with(screens.read(cx).host_chooser.clone().into(), cx);
         shell.cover_with(screens.read(cx).switching.view.clone().into(), cx);
         let own = screens.read(cx);
         let (list, header) = (own.list.clone(), own.header.clone());
@@ -1361,7 +1363,7 @@ impl Screens {
                 self.new_workspace_in(project.as_ref(), window, cx);
                 return;
             }
-            ListEvent::ImportSession => self.ask_for_session(Goal::Open, window, cx),
+            ListEvent::ImportSession => self.ask_for_session_of_any(window, cx),
             ListEvent::Arrange(choice) => {
                 self.arrangement.apply(choice);
                 self.keep_arrangement(cx);

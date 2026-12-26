@@ -78,6 +78,44 @@ fn lead() -> Div {
     lead.items_center().justify_center()
 }
 
+fn line() -> Div {
+    div().min_w_0().flex().items_center().gap(px(6.))
+}
+
+fn small(theme: &Theme) -> Div {
+    let small = div().text_size(theme.font_sizes.sm);
+    small.line_height(SMALL_LINE)
+}
+
+/// How a daemon is reached, below its name.
+pub(crate) fn connection_line(way: &Way, theme: &Theme) -> Div {
+    let colors = &theme.colors;
+    let glyph = way.icon.draw(WAY, Sizing::Pointer);
+    let glyph = glyph.text_color(colors.foreground_extra_muted);
+    let address = way.address.clone().map(|address| {
+        let address = small(theme).min_w_0().truncate().child(address);
+        address.text_color(colors.foreground_extra_muted)
+    });
+    let label = small(theme).flex_none().text_color(colors.foreground_muted);
+    line()
+        .child(
+            div()
+                .w(icon::SM)
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(glyph),
+        )
+        .child(label.child(way.label.clone()))
+        .children(address)
+}
+
+/// At the end of the row of a daemon that is not there.
+pub(crate) fn offline(theme: &Theme) -> Div {
+    let color = theme.colors.foreground_extra_muted;
+    small(theme).text_color(color).child("Offline")
+}
+
 /// One of the list. `hosts` are all of them.
 pub(crate) fn draw(
     choice: &Choice<Pick>,
@@ -110,35 +148,11 @@ pub(crate) fn draw(
         .line_height(LINE)
         .text_color(color)
         .child(host.label.clone());
-    let line = || div().min_w_0().flex().items_center().gap(px(6.));
     let title = line()
         .child(machine.text_color(colors.foreground_muted))
         .child(name);
-    let small = || div().text_size(sizes.sm).line_height(SMALL_LINE);
-    let way = host.way.as_ref().map(|way| {
-        let glyph = way.icon.draw(WAY, Sizing::Pointer);
-        let glyph = glyph.text_color(colors.foreground_extra_muted);
-        let address = way.address.clone().map(|address| {
-            let address = small().min_w_0().truncate().child(address);
-            address.text_color(colors.foreground_extra_muted)
-        });
-        let label = small().flex_none().text_color(colors.foreground_muted);
-        line()
-            .child(
-                div()
-                    .w(icon::SM)
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .child(glyph),
-            )
-            .child(label.child(way.label.clone()))
-            .children(address)
-    });
+    let way = host.way.as_ref().map(|way| connection_line(way, theme));
     let body = div().flex_1().min_w_0().flex().flex_col().gap(px(2.));
-    let offline = small()
-        .text_color(colors.foreground_extra_muted)
-        .child("Offline");
     let check = Icon::Check.draw(icon::SM, Sizing::Pointer);
     let end = div()
         .h(LINE)
@@ -146,7 +160,7 @@ pub(crate) fn draw(
         .flex()
         .items_center()
         .gap_2()
-        .children(is_offline.then_some(offline))
+        .children(is_offline.then(|| offline(theme)))
         .children(
             look.is_chosen
                 .then(|| check.text_color(colors.foreground_muted)),

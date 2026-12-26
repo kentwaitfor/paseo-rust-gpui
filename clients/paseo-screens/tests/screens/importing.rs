@@ -7,6 +7,7 @@ use paseo_workspaces::importing::{self, Found, Home, Question, Session, SessionK
 use paseo_workspaces_view::names as list;
 use serde_json::json;
 
+use super::hosts::SECOND;
 use super::large_box::write_lines;
 use super::new_agents::NEW_AGENT;
 use super::new_workspace::{open_page, told};
@@ -64,14 +65,19 @@ impl App {
         });
     }
 
+    fn ask_to_import(&mut self) {
+        self.driver.click(&list::IMPORT_SESSION);
+    }
+
     /// The daemon tells of one provider.
     fn list_providers(&mut self) {
         let screens = self.screens.clone();
         let entry = json!({ "provider": "mock", "status": "ready", "label": "Mock" });
         let catalog = vec![from(entry)].into();
+        let host = self.host.clone();
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| {
-                screens.follow_session_providers(None, &catalog, window, cx);
+                screens.follow_session_providers(&host, None, &catalog, window, cx);
             });
         });
         self.settle();
@@ -79,15 +85,29 @@ impl App {
     }
 }
 
+fn without_workspaces() -> Shown {
+    Shown {
+        workspaces: Workspaces::default(),
+        ..directory(vec![])
+    }
+}
+
+/// Neither has a workspace. The second one talks from now on.
+fn with_two_hosts() -> App {
+    let mut app = App::open(WIDE);
+    app.tell(vec![]);
+    app.show_directory(without_workspaces());
+    app.add_second();
+    app.host = HostId(SECOND.into());
+    app.show_directory(without_workspaces());
+    app
+}
+
 /// Opens the sheet over an empty list, with one session in it.
 fn with_sessions() -> App {
     let mut app = App::open(WIDE);
     app.tell(vec![]);
-    let without = Shown {
-        workspaces: Workspaces::default(),
-        ..directory(vec![])
-    };
-    app.show_directory(without);
+    app.show_directory(without_workspaces());
     app.asked.take();
     app.driver.click(&list::IMPORT_SESSION);
     app.settle();
@@ -189,6 +209,74 @@ fn a_session_that_is_not_imported_stays_in_the_sheet() {
     app.settle();
     assert_eq!(app.asked.take(), ["import s"]);
     assert!(app.is_there(&session()));
+}
+
+/// With one host there is nothing to choose, which the other tests show.
+#[test]
+fn with_two_hosts_the_user_says_which_one_to_import_from() {
+    let mut app = with_two_hosts();
+    app.ask_to_import();
+    assert!(app.is_there(&list::HOST_PANEL));
+    assert!(!app.is_there(&list::IMPORTING));
+    app.driver.press("escape");
+    assert!(!app.is_there(&list::HOST_PANEL));
+    assert!(!app.is_there(&list::IMPORTING));
+
+    // Typing leaves those that fit, and Enter takes the first of them.
+    app.ask_to_import();
+    app.driver.type_text("nowhere");
+    assert!(!app.is_there(&list::host_row(SECOND)));
+    app.driver.press("enter");
+    assert!(app.is_there(&list::HOST_PANEL));
+    app.driver.click(&list::HOST_SEARCH_CLEAR);
+    app.driver.type_text(&SECOND.to_uppercase());
+    assert!(!app.is_there(&list::host_row("host")));
+    app.asked.take();
+    app.driver.press("enter");
+    app.settle();
+    assert!(!app.is_there(&list::HOST_PANEL));
+    assert_eq!(app.asked.take(), ["providers Some(None)"]);
+    app.list_providers();
+    assert!(app.is_there(&session()));
+
+    // The other one has a list of its own.
+    app.driver.press("escape");
+    app.settle();
+    app.ask_to_import();
+    app.driver.click(&list::host_row("host"));
+    app.settle();
+    assert!(app.is_there(&list::IMPORTING));
+    assert!(!app.is_there(&session()));
+}
+
+/// Its sizes are those of the original's styles.
+#[test]
+fn the_arrows_go_around_in_the_list_of_hosts() {
+    let mut app = with_two_hosts();
+    app.ask_to_import();
+    app.settle();
+    let panel = app.driver.find(&list::HOST_PANEL).unwrap();
+    assert_eq!((panel.top(), panel.size.width), (px(48.), px(640.)));
+    let row = app.driver.find(&list::host_row(SECOND)).unwrap();
+    assert_eq!(
+        (row.left(), row.size.height),
+        (panel.left() + px(1.), px(56.))
+    );
+    let active = |app: &mut App| {
+        let is_active = |host: &&str| {
+            let heard = app.driver.heard(&list::host_row(host)).unwrap();
+            heard.is_selected
+        };
+        let active: Vec<_> = ["host", SECOND].into_iter().filter(is_active).collect();
+        active
+    };
+    let first = active(&mut app);
+    assert_eq!(first.len(), 1);
+    app.driver.press("up");
+    let last = active(&mut app);
+    assert_ne!(first, last);
+    app.driver.press("down");
+    assert_eq!(active(&mut app), first);
 }
 
 /// Its place was measured in the original.

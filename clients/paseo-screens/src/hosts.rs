@@ -254,6 +254,7 @@ impl Screens {
         self.let_go(host);
         self.hosts.remove(host);
         self.forget_gone_hosts(cx);
+        self.follow_import(window, cx);
         self.chats.retain(|key, _| key.host() != host);
         self.notices.retain(|key, _| key.host() != host);
         self.subagents.let_go(host);

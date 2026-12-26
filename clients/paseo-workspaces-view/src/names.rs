@@ -566,6 +566,18 @@ pub const ADDING_HOST: Name = Name::new("add-project-flow-host-trigger");
 /// The original has no name for it.
 pub const ADDING_HOSTS: Name = Name::new("add-project-flow-hosts");
 
+pub const HOST_PANEL: Name = Name::new("host-chooser");
+/// Not in Paseo, where they have none.
+pub const HOST_BACKDROP: Name = Name::new("host-chooser-backdrop");
+pub const HOST_CHOICES: Name = Name::new("host-chooser-rows");
+pub const HOST_SEARCH_FRAME: Name = Name::new("host-chooser-search-frame");
+pub const HOST_SEARCH_CLEAR: Name = Name::new("host-chooser-search-clear");
+pub const HOST_SEARCH: Name = Name::new("host-chooser-search");
+
+pub fn host_row(host: &str) -> Name {
+    Name::of("host-chooser-row", host)
+}
+
 pub const IMPORTING: Name = Name::new("import-session-sheet");
 pub const IMPORTING_SCOPE: Name = Name::new("import-session-scope");
 pub const IMPORTING_SHOW_ALL: Name = Name::new("import-session-show-all");
