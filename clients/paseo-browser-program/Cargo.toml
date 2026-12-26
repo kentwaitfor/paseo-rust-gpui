@@ -11,3 +11,6 @@ async-channel = "2"
 memmap2 = "0.9"
 paseo-browser = { path = "../paseo-browser" }
 paseo-browser-link = { path = "../paseo-browser-link" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+paseo-browser-surfaces = { path = "../paseo-browser-surfaces" }

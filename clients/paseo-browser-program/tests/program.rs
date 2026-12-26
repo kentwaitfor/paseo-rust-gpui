@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use async_channel::Receiver;
-use paseo_browser::{Engine, Told};
+use paseo_browser::{Engine, Picture, Told};
 use paseo_browser_link::{Ask, Buffer, Tell};
 use paseo_browser_program::Program;
 
@@ -59,7 +59,10 @@ read end"#;
         panic!("no pictures")
     };
     assert_eq!((page.0, pictures.pixels()), (3, (2, 1)));
-    let read = |index| pictures.read(Buffer { set: 0, index });
+    let read = |index| match pictures.read(Buffer { set: 0, index })? {
+        Picture::Pixels(pixels) => Some(pixels),
+        Picture::OnChip(_) => None,
+    };
     assert_eq!(read(1).as_deref(), Some(&b"12345678"[..]));
     assert_eq!(read(0).as_deref(), Some(&b"abcdefgh"[..]));
     assert_eq!(read(2), None);

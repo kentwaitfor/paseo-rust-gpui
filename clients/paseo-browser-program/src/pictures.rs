@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use memmap2::Mmap;
-use paseo_browser::Pictures;
+use paseo_browser::{Picture, Pictures};
 use paseo_browser_link::Buffer;
 
 pub struct Memory {
@@ -32,11 +32,11 @@ impl Pictures for Memory {
         self.pixels
     }
 
-    fn read(&self, buffer: Buffer) -> Option<Vec<u8>> {
+    fn read(&self, buffer: Buffer) -> Option<Picture> {
         let memory = self.buffers.get(usize::from(buffer.index))?;
         let (width, height) = self.pixels;
         memory
             .get(..width as usize * height as usize * 4)
-            .map(<[u8]>::to_vec)
+            .map(|picture| Picture::Pixels(picture.to_vec()))
     }
 }

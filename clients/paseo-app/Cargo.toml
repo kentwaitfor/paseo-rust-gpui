@@ -65,11 +65,11 @@ objc2-ui-kit = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+paseo-browser-program = { path = "../paseo-browser-program" }
 paseo-editor-launcher = { path = "../paseo-editor-launcher" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAccessibility", "NSWorkspace"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-paseo-browser-program = { path = "../paseo-browser-program" }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }

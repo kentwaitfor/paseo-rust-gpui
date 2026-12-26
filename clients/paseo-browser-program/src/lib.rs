@@ -2,6 +2,8 @@
 #![cfg(not(target_family = "wasm"))]
 
 mod pictures;
+#[cfg(target_os = "macos")]
+mod surfaces;
 
 use std::io::{self, BufReader};
 use std::path::Path;
@@ -27,18 +29,27 @@ impl Program {
     /// `data` is the folder where Chromium keeps cookies and such. Only one program at a time may use it. What it tells
     /// comes from the receiver, which closes when the program is gone.
     pub fn start(path: &Path, data: &Path) -> io::Result<(Self, Receiver<Told>)> {
-        let mut child = Command::new(path)
-            .arg(data)
+        let mut command = Command::new(path);
+        command.arg(data);
+        #[cfg(target_os = "macos")]
+        let inbox = paseo_browser_surfaces::Inbox::open()?;
+        #[cfg(target_os = "macos")]
+        command.args(["--surfaces-to", inbox.name()]);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
         let no_pipe = || io::Error::other("the program has no pipes");
         let asks = child.stdin.take().ok_or_else(no_pipe)?;
         let tells = BufReader::new(child.stdout.take().ok_or_else(no_pipe)?);
+        #[cfg(target_os = "macos")]
+        let mut surfaces = surfaces::Arriving::new(inbox, child.id());
         let (sender, receiver) = async_channel::unbounded();
         thread::spawn(move || {
             for tell in receive(tells) {
                 // A line that nobody understands does not stop the ones after it.
+                #[cfg(target_os = "macos")]
+                let told = |tell| surfaces.told(tell).unwrap_or_else(told);
                 match tell.and_then(told) {
                     Ok(told) => {
                         if sender.send_blocking(told).is_err() {

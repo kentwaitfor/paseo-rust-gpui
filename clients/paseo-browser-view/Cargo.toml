@@ -15,6 +15,13 @@ paseo-browser-link = { path = "../paseo-browser-link" }
 paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-ui = { path = "../paseo-ui" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", default-features = false }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSResponder", "NSView", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CATransaction", "objc2-core-foundation"] }
+paseo-browser-surfaces = { path = "../paseo-browser-surfaces" }
+
 [dev-dependencies]
 # On Linux there is only a font system together with a kind of window.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }

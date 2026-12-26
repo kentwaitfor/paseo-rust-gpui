@@ -83,8 +83,7 @@ pub(crate) fn shelf(hosts: impl IntoIterator<Item = String>) -> Option<Shelf> {
     Some(Shelf::in_browser(hosts))
 }
 
-#[cfg(not(target_family = "wasm"))]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use files::folder;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use files::{shelf, storage};
