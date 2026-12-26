@@ -32,6 +32,8 @@ pub struct WaitingMessage {
     pub mode: Option<String>,
     /// The provider that the agent moves to for it.
     pub target: Option<Target>,
+    /// It brings its agent back if that is archived.
+    pub brings_back: bool,
     /// The daemon stopped while it gave this message to the provider.
     pub interrupted: bool,
 }
@@ -69,7 +71,7 @@ impl Waiting {
             let mut rows = sql.prepare(
                 "SELECT recipient_id, id_json, text_json, fingerprint_json, held, \
                  state = 'dispatching', provider_switch_json, attachments_json, \
-                 source_json, urgency, session_mode_json \
+                 source_json, urgency, session_mode_json, unarchive \
                  FROM agent_message_queue_items ORDER BY recipient_id, seq",
             )?;
             let mut rows = rows.query([])?;
@@ -106,6 +108,7 @@ impl Waiting {
                     held: row.get(4)?,
                     mode: text(10)?,
                     target,
+                    brings_back: row.get(11)?,
                     interrupted: row.get(5)?,
                 });
             }
@@ -170,7 +173,7 @@ impl Waiting {
                 "INSERT INTO agent_message_queue_items (recipient_id, id_json, seq, enqueued_at, \
                  text_json, attachments_json, unarchive, clear_pending_permissions, held, state, \
                  fingerprint_json, source_json, urgency, session_mode_json, provider_switch_json) \
-                 VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 'queued', ?, ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 'queued', ?, ?, ?, ?, ?)",
                 params![
                     agent,
                     json!(message.id).to_string(),
@@ -178,6 +181,7 @@ impl Waiting {
                     now,
                     json!(message.text).to_string(),
                     json!(message.attached).to_string(),
+                    message.brings_back,
                     message.held,
                     message
                         .fingerprint
@@ -347,6 +351,7 @@ mod tests {
                 provider: "p".into(),
                 ..Target::default()
             }),
+            brings_back: id != "c",
             interrupted: false,
         };
         for id in ["b", "a", "c"] {

@@ -10,10 +10,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { WebSocket } from "ws";
 import { withoutProviders } from "./programs.ts";
+import { sandboxed } from "./sandbox.ts";
 
 const PASEO = path.join(import.meta.dirname, "..", "node_modules", ".bin", "paseo");
 let root: string;
 let home: string;
+
+/** The `paseo daemon` command in the sandbox. The daemon that it starts stays in there too. */
+const paseoDaemon = (...args: string[]) =>
+  sandboxed({ command: process.execPath, args: [PASEO, "daemon", ...args, "--home", home] });
 
 interface Outcome {
   code: number;
@@ -34,8 +39,9 @@ const environment = () => ({
 function daemon(...args: string[]): Promise<Outcome> {
   // A background start must ignore this. Port 1 would fail.
   const env = { ...environment(), PASEO_LISTEN: "127.0.0.1:1" };
+  const { command, args: all } = paseoDaemon(...args, "--json");
   return new Promise((resolve) => {
-    execFile(process.execPath, [PASEO, "daemon", ...args, "--home", home, "--json"], { env }, (error, stdout, stderr) => {
+    execFile(command, all, { env }, (error, stdout, stderr) => {
       const text = stdout.trim() || stderr.trim();
       const start = text.search(/^\{/m);
       let json: unknown = null;
@@ -186,7 +192,8 @@ test("a password cannot be set without a terminal to type it in", async () => {
 test("run stays in the foreground and takes settings from the environment", async () => {
   // The config has no password, so a refusal shows that the one from the environment counts.
   const env = { ...environment(), PASEO_PASSWORD: "parity-password" };
-  const running = spawn(process.execPath, [PASEO, "daemon", "run", "--home", home], { env, stdio: "ignore" });
+  const { command, args } = paseoDaemon("run");
+  const running = spawn(command, args, { env, stdio: "ignore" });
   const ended = once(running, "exit");
   try {
     let status = await daemon("status");

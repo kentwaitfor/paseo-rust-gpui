@@ -6,6 +6,7 @@ import path from "node:path";
 import { withoutProviders } from "../../parity/src/programs.ts";
 
 import { originalDaemon } from "../../parity/src/daemon.ts";
+import { BROWSER_KEEPS_AWAY } from "../../parity/src/sandbox.ts";
 import { World } from "../../parity/src/world.ts";
 
 const require = createRequire(new URL("../../parity/package.json", import.meta.url));
@@ -14,6 +15,8 @@ const { chromium } = require("playwright");
 export interface Look {
   theme: string;
   size: { width: number; height: number };
+  /** Gets every request of the app, and can answer it in place of the daemon with the type and the payload. */
+  answer?: (request: any) => [type: string, payload: object] | undefined;
 }
 
 /** What a tool call read, wrote or changed, as Paseo tells its clients. */
@@ -42,7 +45,7 @@ function told({ type, filePath, content, offset, unifiedDiff, oldString, newStri
 /** Its scale is that of a real screen. Playwright's own only enlarges the picture, and text would sit elsewhere by half
  * a point. */
 export const openBrowser = (options = {}) =>
-  chromium.launch({ args: ["--disable-3d-apis", "--force-device-scale-factor=2"], ...options });
+  chromium.launch({ args: ["--disable-3d-apis", "--force-device-scale-factor=2", BROWSER_KEEPS_AWAY], ...options });
 
 export async function resize(page: any, size: Look["size"]) {
   const metrics = { ...size, deviceScaleFactor: 0, mobile: false };
@@ -111,7 +114,7 @@ export async function withChats(
       await context.addInitScript(prepare, { endpoint: `127.0.0.1:${world.daemon.port}`, theme, fonts: FONTS });
       return context;
     };
-    await use(async (name, { theme, size }) => {
+    await use(async (name, { theme, size, answer }) => {
       const context = await contextFor(theme);
       const page = await context.newPage();
       const text = texts[name]!;
@@ -124,6 +127,7 @@ export async function withChats(
           );
         });
       }
+      if (answer) await page.routeWebSocket(/./, (socket: any) => answerSome(socket, answer));
       await resize(page, size);
       await page.goto(`http://127.0.0.1:${world.daemon.port}/h/srv_parity/agent/${agents.get(name)}`);
       const shown = typeof text === "string" ? "assistant-message" : "tool-call-badge";
@@ -137,6 +141,23 @@ export async function withChats(
     await browser.close();
     await world.dispose();
   }
+}
+
+function answerSome(socket: any, answer: NonNullable<Look["answer"]>) {
+  const server = socket.connectToServer();
+  server.onMessage((sent: any) => {
+    // The daemon tells of the pull request by itself too, and that would come in place of the answer.
+    const told = typeof sent === "string" && sent.includes('"prStatus"') ? JSON.parse(sent) : undefined;
+    if (told) delete told.message.payload.prStatus;
+    socket.send(told ? JSON.stringify(told) : sent);
+  });
+  socket.onMessage((sent: any) => {
+    const request = typeof sent === "string" ? JSON.parse(sent).message : undefined;
+    const answered = request && answer(request);
+    if (!answered) return server.send(sent);
+    const [type, payload] = answered;
+    socket.send(JSON.stringify({ type: "session", message: { type, payload: { requestId: request.requestId, ...payload } } }));
+  });
 }
 
 /** Fonts that every computer of this kind has. The examples of paseo-ui use the same. */

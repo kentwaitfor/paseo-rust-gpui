@@ -282,10 +282,10 @@ packages/app/e2e/browser/terminal-tab-title-loading.spec.ts	3	4	as is
 packages/app/e2e/browser/tool-call-overview-sheet.spec.ts	1	4	as is	
 packages/app/e2e/browser/tool-call-shimmer.spec.ts	1	4	as is	
 packages/app/e2e/browser/turn-collapse.spec.ts	1	4	as is	
-packages/app/e2e/browser/usage-modal.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-off.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-settings.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-sidebar-item.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-modal.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-off.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-settings.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-sidebar-item.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
 packages/app/e2e/browser/user-message-preview.spec.ts	1	4	as is	
 packages/app/e2e/browser/viewed-agent-timelines.spec.ts	1	4	as is	
 packages/app/e2e/browser/voice-settings.spec.ts	7	7	as is	Voice
@@ -487,12 +487,12 @@ packages/cli/tests/23-daemon-sigint-supervisor.test.ts	3	-	as is	Daemon command.
 packages/cli/tests/24-daemon-stop-ownership.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/25-daemon-restart-supervisor.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/27-agent-delete.test.ts	1	-	as is	
-packages/cli/tests/28-client-ipc-targets.test.ts	3	-	as is	
-packages/cli/tests/29-agent-id-resolution.test.ts	1	-	as is	
-packages/cli/tests/30-cwd-filter-paths.test.ts	1	-	as is	
+packages/cli/tests/28-client-ipc-targets.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/29-agent-id-resolution.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
+packages/cli/tests/30-cwd-filter-paths.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
 packages/cli/tests/31-schedule.test.ts	7	-	as is	Schedules
 packages/cli/tests/32-daemon-set-password.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
-packages/cli/tests/32-open-project.test.ts	3	-	as is	
+packages/cli/tests/32-open-project.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
 packages/cli/tests/33-daemon-stop-tree-kill.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/34-daemon-status-auth.test.ts	3	-	as is	
 packages/cli/tests/34-daemon-stop-stale-reachable.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
@@ -507,7 +507,7 @@ packages/cli/tests/42-agent-open.test.ts	3	-	as is
 packages/cli/tests/42-test-daemon-ephemeral-port.test.ts	1	-	as is	Port 0 as the listen address
 packages/cli/tests/43-agent-follow-closed-stdout.test.ts	1	-	as is	
 packages/cli/tests/44-daemon-status-ssh.test.ts	3	-	as is	
-packages/cli/tests/44-usage.test.ts	3	-	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/cli/tests/44-usage.test.ts	7	-	as is	A plugin that reports usage
 packages/cli/tests/45-daemon-terminals-survive.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/46-daemon-terminal-worker-upgrade.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/47-hub-run.test.ts	7	-	as is	Hub
@@ -525,13 +525,13 @@ packages/desktop/e2e/app-scheme-code-cache.e2e.mjs	-	out	-	Electron internals
 packages/desktop/e2e/app-scheme-code-cache.spec.ts	-	out	-	Electron internals
 packages/desktop/e2e/appearance-font-size.electron.mjs	-	4	script	
 packages/desktop/e2e/appearance-theme.electron.mjs	-	4	script	
-packages/desktop/e2e/browser-fill.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-focus.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-permissions.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-profiles.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-proxy.e2e.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-tab-drag.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-tabs.e2e.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-fill.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-focus.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-permissions.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-profiles.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-proxy.e2e.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-tab-drag.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-tabs.e2e.mjs	-	4	script	In-app browser
 packages/desktop/e2e/compact-composer.electron.mjs	-	4	script	
 packages/desktop/e2e/daemon-lifecycle-renderer.electron.mjs	-	4	script	
 packages/desktop/e2e/daemon-lifecycle.e2e.mjs	-	4	script	
@@ -736,7 +736,7 @@ packages/server/src/server/plugins/plugin-subscriptions.perf.e2e.test.ts	7	-	ada
 packages/server/src/server/plugins/required.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/plugins/settings.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/plugins/tunnel-provider.e2e.test.ts	7	-	adapter	Tunnel plugins
-packages/server/src/server/plugins/usage-sources.e2e.test.ts	3	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
+packages/server/src/server/plugins/usage-sources.e2e.test.ts	7	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
 packages/server/src/server/plugins/worktree-manager.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/provider-switching.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/relay-transport.latency.e2e.test.ts	3	-	rewrite	

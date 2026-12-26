@@ -4,11 +4,11 @@ use std::collections::HashMap;
 
 use paseo_core::agents::Reach;
 use paseo_protocol::{
-    CreationSnapshotWorkspace, DaemonFrame, ProjectUpdateMessage, ProjectUpdateMessagePayload,
-    ProjectUpdateMessagePayloadRemove, ProjectUpdateMessagePayloadUpsert,
-    SessionEventSubscription as Event, SessionOutboundMessage, WorkspaceProjectDescriptorPayload,
-    WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload, WorkspaceUpdateMessagePayloadRemove,
-    WorkspaceUpdateMessagePayloadUpsert,
+    CreationSnapshotWorkspace, CreationSnapshotWorkspaceStatus, DaemonFrame, ProjectUpdateMessage,
+    ProjectUpdateMessagePayload, ProjectUpdateMessagePayloadRemove,
+    ProjectUpdateMessagePayloadUpsert, SessionEventSubscription as Event, SessionOutboundMessage,
+    WorkspaceProjectDescriptorPayload, WorkspaceUpdateMessage, WorkspaceUpdateMessagePayload,
+    WorkspaceUpdateMessagePayloadRemove, WorkspaceUpdateMessagePayloadUpsert,
 };
 
 use super::Outbox;
@@ -79,19 +79,21 @@ impl Outbox {
     }
 
     pub(super) async fn workspace(&self, id: &str, daemon: &Daemon) -> Vec<DaemonFrame> {
-        {
-            let wanted = self.wanted();
+        let expects_agent = {
+            let mut wanted = self.wanted();
+            let expects_agent = wanted.expecting.remove(id);
             if wanted.workspaces.is_empty() || wanted.returning.contains(id) {
                 return vec![];
             }
-        }
+            expects_agent
+        };
         let Some(entry) = daemon.workspaces.find(id).await else {
             return vec![];
         };
         let standings = &self.session.standings;
         let (described, seq) = daemon.lists.workspace(daemon, id, standings).await;
         let mut messages = vec![];
-        let Some(described) = described else {
+        let Some(mut described) = described else {
             let empty = match entry.project {
                 Some(project) => {
                     let filter = Filter {
@@ -113,6 +115,9 @@ impl Outbox {
             }
             return messages;
         };
+        if expects_agent {
+            described.status = CreationSnapshotWorkspaceStatus::Running;
+        }
         for wanted in &mut self.wanted().workspaces {
             if !wanted.filter.fits(&entry) || wanted.told.get(id) == Some(&described) {
                 continue;

@@ -10,6 +10,7 @@ use crate::adapters::agent_hooks::AgentHooks;
 use crate::adapters::files::TestFolder;
 use crate::adapters::identity::PublicKey;
 use crate::adapters::mock::Mock;
+use crate::adapters::phones::PushService;
 use crate::adapters::skills::SkillFolders;
 use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
@@ -27,6 +28,7 @@ use crate::installations::Installations;
 use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
 use crate::providers::Provider;
+use crate::pushes::Pushes;
 use crate::scripts::Scripts;
 use crate::skills::Skills;
 use crate::terminal_worker::launch_inside;
@@ -76,7 +78,7 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         workspaces: workspaces.unwrap(),
         agents,
         icons: Icons::new(&folder.0),
-        installations: Installations::default(),
+        installations: Arc::new(Installations::new(Arc::clone(&updates))),
         code_hosts: Default::default(),
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         diffs: Arc::default(),
@@ -87,6 +89,11 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         scripts: Scripts::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
+        // Nobody listens there.
+        pushes: Pushes::load(
+            &folder.0,
+            PushService::new(Some("http://127.0.0.1:9")).unwrap(),
+        ),
         downloads: crate::connections::Downloads::default(),
         lanes: crate::connections::Lanes::default(),
         sessions: Sessions::new(Arc::default()),
@@ -412,7 +419,7 @@ async fn an_old_client_hears_when_an_agent_in_its_list_needs_the_user() {
         text: "done".into(),
         at: "t".into(),
         unread_since: None,
-        notifies: Default::default(),
+        told: Default::default(),
     };
     let update = crate::updates::Update::Notice(Box::new(notice));
     for asks_for_conversations in [true, false] {

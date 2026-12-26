@@ -1157,6 +1157,7 @@ impl Live {
                 held: false,
                 mode: message.mode.clone(),
                 target: message.target.clone(),
+                brings_back: !is_news,
                 interrupted: false,
             };
             let before = match place {
@@ -2036,7 +2037,7 @@ async fn save(
     }
 }
 
-fn lock<T>(shared: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(super) fn lock<T>(shared: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     // Every change is a single step, so the value is whole after a panic.
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -2465,7 +2466,7 @@ impl State {
             text: notices::body(reason, message.as_deref(), request),
             at: now(),
             unread_since: self.finished_since().filter(|_| reason == Reason::Finished),
-            notifies: OnceLock::new(),
+            told: OnceLock::new(),
         })));
     }
 
@@ -2493,9 +2494,19 @@ impl State {
         if self.queue.is_empty() {
             return;
         }
+        let ids: Vec<_> = self
+            .queue
+            .iter()
+            .map(|message| message.id.clone())
+            .collect();
         self.queue.clear();
-        if let Err(error) = self.storage.waiting.clear(&self.agent.id) {
+        let agent = &self.agent.id;
+        if let Err(error) = self.storage.waiting.clear(agent) {
             tracing::error!(%error, "messages for an archived agent are still in the queue");
+            // Without this they would reach the agent after the next start.
+            if let Err(error) = self.storage.records.drop_messages(agent, &ids) {
+                tracing::error!(%error, "nothing notes that these messages are not wanted");
+            }
         }
         self.publish_queue();
     }

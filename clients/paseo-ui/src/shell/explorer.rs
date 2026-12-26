@@ -14,6 +14,7 @@ use crate::icon::Icon;
 use crate::layout::{Layout, Overlay, Placement, Sizing};
 use crate::names::{self, Name, Named};
 use crate::shortcut::Shortcut;
+use crate::system_view::covers;
 use crate::theme::{ActiveTheme, Theme, radius};
 use crate::window_buttons::{self, WindowButtons};
 
@@ -378,6 +379,7 @@ impl Shell {
                     .left(px((1. - place) * width))
                     .w(px(width))
                     .occlude()
+                    .child(covers(px(0.)))
                     .child(self.explorer_content(explorer, layout, buttons, cx)),
             )
         })

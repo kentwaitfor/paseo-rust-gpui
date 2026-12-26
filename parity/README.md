@@ -5,7 +5,9 @@ Thirteen scripted scenarios run against a daemon while a recorder saves every me
 directions. The result is compared with recordings of the original.
 
 Everything runs against Paseo's built-in `mock` provider, in temporary folders with their own home.
-Nothing calls a paid model, and your own `~/.paseo` is never read or changed.
+Nothing calls a paid model, and your own `~/.paseo` is never read or changed. On a Mac, every daemon runs in a
+sandbox that keeps it away from your own Paseo and from the programs of AI providers. The scripts that open Paseo's app
+or its web interface run in it as a whole.
 
 ## Run
 

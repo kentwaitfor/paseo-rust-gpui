@@ -25,7 +25,7 @@ pub(crate) struct Profiles {
     kept: Option<Vec<AgentProfile>>,
     /// The providers of the daemon itself, for no folder. Profiles count in all folders, so they are
     /// named after these and made with them.
-    providers: Option<Catalog>,
+    pub(crate) providers: Option<Catalog>,
 }
 
 impl Profiles {

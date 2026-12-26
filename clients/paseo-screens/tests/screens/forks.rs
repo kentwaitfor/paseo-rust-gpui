@@ -7,7 +7,7 @@ use super::rewind::{ROW, show_row};
 use super::*;
 
 /// One that somebody can fork after its reply.
-fn open_forkable(kept: &Rc<Memory>) -> App {
+pub(crate) fn open_forkable(kept: &Rc<Memory>) -> App {
     let mut app = App::open_again(WIDE, kept);
     let said = json!({ "cwd": "/deep", "model": "large", "currentModeId": "do" });
     app.tell(vec![agent("a", "one", &said)]);

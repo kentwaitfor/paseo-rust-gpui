@@ -22,6 +22,7 @@ import { Worker } from "node:worker_threads";
 import { type Conversation, describedIn, LABEL } from "./conversation-data.ts";
 import type { Order, Reading, Step } from "./conversation-reader.ts";
 import { Daemon, type DaemonProgram } from "./daemon.ts";
+import { sandboxed } from "./sandbox.ts";
 import { machine, save, separateOriginal, stopDaemon } from "./speed-parts.ts";
 import { createMeter, type Meter } from "./usage.ts";
 import { createClient, worldFolder } from "./world.ts";
@@ -178,7 +179,7 @@ async function measure(
     if (settings.beforeStart) await promisify(execFile)(settings.beforeStart);
     await during("start", async () => {
       const userHome = path.join(root, "home");
-      daemon = await Daemon.start(meter.program, { userHome, logFile, startLimitMs: STEP_LIMIT_MS });
+      daemon = await Daemon.start(sandboxed(meter.program), { userHome, logFile, startLimitMs: STEP_LIMIT_MS });
       return {};
     });
     if (!daemon) throw new Error("The daemon did not start");

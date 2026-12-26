@@ -4221,6 +4221,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-html-preview"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-ui",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "paseo-network"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4260,6 +4272,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-own-daemon"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "jiff",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "paseo-protocol"
 version = "0.22.4-alpha.1"
 dependencies = [
@@ -4268,6 +4290,30 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+]
+
+[[package]]
+name = "paseo-pull-request"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "paseo-git-actions",
+ "paseo-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "paseo-pull-request-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-content",
+ "paseo-git-actions",
+ "paseo-protocol",
+ "paseo-pull-request",
+ "paseo-ui",
+ "serde_json",
 ]
 
 [[package]]
@@ -4308,8 +4354,13 @@ dependencies = [
  "paseo-workspaces-view",
  "serde",
  "serde_json",
+ "uuid",
  "web-time",
 ]
+
+[[package]]
+name = "paseo-second-start"
+version = "0.22.4-alpha.1"
 
 [[package]]
 name = "paseo-settings"
@@ -4359,6 +4410,19 @@ name = "paseo-shortcuts"
 version = "0.22.4-alpha.1"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "paseo-system-notifications"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "js-sys",
+ "notify-rust",
+ "paseo-notifications",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "zbus 6.8.0",
 ]
 
 [[package]]
@@ -4418,6 +4482,7 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "url",
 ]
 

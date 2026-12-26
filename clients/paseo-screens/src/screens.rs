@@ -28,6 +28,7 @@ use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
+use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
     Activities, Arrangement, ClosedTabs, Heading, Host, HostId, Layouts, List, Subject, Tabs,
     WorkspaceKey, list,
@@ -42,6 +43,7 @@ use crate::attention::Attention;
 use crate::boxes::Boxes;
 use crate::daemon::{Daemon, Told};
 use crate::new_agent::NewAgents;
+use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
 use crate::sending::Sending;
 use crate::subagents::Subagents;
@@ -64,6 +66,16 @@ pub struct Screens {
     arrangement: Arrangement,
     /// The open workspace.
     pub(crate) selected: Option<WorkspaceKey>,
+    /// The one that was open last, also after that.
+    pub(crate) last: Option<WorkspaceKey>,
+    /// The project of the open one, for when the daemon does not have it any more.
+    pub(crate) open_project: Option<Candidate>,
+    /// The daemon made it a moment ago, and may not have told of it with all others yet.
+    pub(crate) awaited: Option<WorkspaceKey>,
+    /// To make a new one. Then none is open.
+    pub(crate) page: Option<Page>,
+    /// The new ones that the daemon makes now, and whose pages the user has not left for them.
+    pub(crate) ordered: Vec<Origin>,
     /// Of every workspace that was open since the app started.
     pub(crate) tabs: BTreeMap<WorkspaceKey, Tabs>,
     /// The tabs as they are kept for the next start.
@@ -173,6 +185,11 @@ impl Screens {
                 activities: Activities::default(),
                 arrangement: Arrangement::default(),
                 selected: None,
+                last: None,
+                open_project: None,
+                awaited: None,
+                page: None,
+                ordered: vec![],
                 tabs: BTreeMap::new(),
                 layouts,
                 chats: BTreeMap::new(),
@@ -231,12 +248,15 @@ impl Screens {
                 ..std::mem::take(&mut self.told)
             }
         };
-        if self.is_gone() {
-            self.selected = None;
-            self.show_in_shell(None, cx);
+        let workspaces = &self.told.directory.workspaces;
+        let awaited = self.awaited.take();
+        self.awaited = awaited.filter(|key| workspaces.get(&key.id).is_none());
+        if self.is_gone() || self.needs_page() {
+            self.replace_workspace(window, cx);
+        } else {
+            self.show(window, cx);
         }
         self.follow_sheet(window, cx);
-        self.show(window, cx);
     }
 
     /// Takes over what is in the open chats.
@@ -261,7 +281,8 @@ impl Screens {
         let directory = &self.told.directory;
         let is_missing = directory.workspaces_progress == Progress::Ready
             && directory.workspaces.get(&key.id).is_none();
-        self.told.host.is_some() && (!self.is_here() || is_missing)
+        let is_new = self.awaited.as_ref() == Some(key);
+        self.told.host.is_some() && (!self.is_here() || is_missing && !is_new)
     }
 
     pub(crate) fn host(&self) -> Option<HostId> {
@@ -278,20 +299,29 @@ impl Screens {
         let Some(id) = self.host() else {
             return nothing();
         };
+        let agents = &self.told.directory.agents;
+        self.activities.follow(agents.iter(), &id);
+        let mut arrangement = std::mem::take(&mut self.arrangement);
+        let host = self.told_host(&id);
+        let list = list(&[host], &mut arrangement, self.selected.as_ref());
+        self.arrangement = arrangement;
+        list
+    }
+
+    /// What the list and the page for a new workspace need of the daemon.
+    pub(crate) fn told_host<'a>(&'a self, id: &'a HostId) -> Host<'a> {
         let directory = &self.told.directory;
-        self.activities.follow(directory.agents.iter(), &id);
         let has_told = directory.workspaces_progress == Progress::Ready
             || directory.workspaces.iter().next().is_some();
-        let host = Host {
-            id: &id,
+        Host {
+            id,
             told: has_told.then(|| (&directory.workspaces).into()),
             activities: &self.activities,
             is_connected: self.told.is_connected,
             has_times: self.told.has_times,
             adds_workspaces: self.told.adds_workspaces,
             adds_loose_workspaces: self.told.adds_loose_workspaces,
-        };
-        list(&[host], &mut self.arrangement, self.selected.as_ref())
+        }
     }
 
     pub(crate) fn agent(&self, id: &str) -> Option<&Agent> {
@@ -301,7 +331,9 @@ impl Screens {
     fn select(&mut self, key: WorkspaceKey) {
         let tabs = self.tabs.entry(key.clone());
         tabs.or_insert_with(|| self.layouts.tabs(&key));
+        self.last = Some(key.clone());
         self.selected = Some(key);
+        self.page = None;
     }
 
     pub(crate) fn open_tabs(&mut self) -> Option<&mut Tabs> {
@@ -322,6 +354,8 @@ impl Screens {
 
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_project();
+        self.show_page(window, cx);
         self.make_terminal(window, cx);
         self.list_terminals(cx);
         self.follow_agents();
@@ -546,7 +580,8 @@ impl Screens {
         self.chats.retain(|agent, _| open.contains(agent));
         self.boxes.keep(&open);
         let drafts = self.tabs.values().flat_map(Tabs::drafts);
-        self.new_agents.keep(&drafts.cloned().collect());
+        let own = self.page.as_ref().map(|page| &page.origin.draft);
+        self.new_agents.keep(&drafts.chain(own).cloned().collect());
         if let Some(draft) = self.shown_draft().map(ToOwned::to_owned) {
             self.show_new_agent(&draft, window, cx);
         }
@@ -644,9 +679,7 @@ impl Screens {
             }
             ChatEvent::LoadEnd => self.daemon.return_to_end(agent),
             ChatEvent::Jump(place) => self.daemon.jump(agent, place.clone()),
-            ChatEvent::Fork { turn, boundary } => {
-                self.fork(agent, view, turn, boundary, window, cx);
-            }
+            ChatEvent::Fork(wish) => self.fork(agent, view, wish.clone(), window, cx),
             ChatEvent::Answer { request, response } => {
                 let answer = self.daemon.answer(agent, request, response.clone());
                 let (view, request) = (view.downgrade(), request.clone());
@@ -673,7 +706,8 @@ impl Screens {
         }
         let agent = self.viewed.as_deref().and_then(|id| self.agent(id));
         let folder = match self.shown_draft() {
-            Some(draft) => self.folder_of_new(draft),
+            // Without a project there is none, and the providers of the daemon count.
+            Some(draft) => (self.folder_of_new(draft)).filter(|folder| !folder.is_empty()),
             None => agent.map(|agent| agent.said.cwd.clone()),
         };
         if self.folder != folder {
@@ -714,15 +748,17 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListEvent::Open(key) => self.go_to(key.clone(), window, cx),
+            ListEvent::Open(key) => self.go_to(key.clone(), cx),
             ListEvent::Fold(fold) => self.arrangement.toggle(fold.clone()),
             ListEvent::ShowWhole(fold) => self.arrangement.toggle_whole(fold.clone()),
             ListEvent::OpenPage(page) => cx.open_url(page),
             ListEvent::AddProject => self.ask_for_project(window, cx),
-            // These have no screens yet.
-            ListEvent::NewWorkspace(_) | ListEvent::ImportSession | ListEvent::ClearFilters => {
+            ListEvent::NewWorkspace(project) => {
+                self.new_workspace_in(project.as_ref(), window, cx);
                 return;
             }
+            // These have no screens yet.
+            ListEvent::ImportSession | ListEvent::ClearFilters => return,
         }
         self.show(window, cx);
     }
@@ -754,16 +790,11 @@ impl Screens {
     }
 
     /// Opens a workspace, and on a phone goes from the list to it.
-    pub(crate) fn go_to(&mut self, key: WorkspaceKey, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_to(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
         last::write(&*storage(cx), &key);
         self.open_workspace(key, cx);
-        let size = window.viewport_size();
-        if Viewport::new(size.width.into(), size.height.into()).is_compact() {
-            // Without the shell there is nothing left to show it in.
-            let _ = self
-                .shell
-                .update(cx, |shell, cx| shell.toggle_sidebar(window, cx));
-        }
+        // Without the shell there is nothing left to show it in.
+        let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
     }
 
     pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
@@ -771,7 +802,7 @@ impl Screens {
         self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
-    fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
+    pub(crate) fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
         let body = cx.entity().into();
         let has_tabs = self.selected.is_some();
         let _ = self.shell.update(cx, |shell, cx| {
@@ -787,6 +818,9 @@ impl Screens {
     }
 
     fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
+        if let Some(page) = &self.page {
+            return self.draw_page(page, window, cx);
+        }
         if self.selected.is_none() {
             return div().into_any_element();
         }
@@ -813,6 +847,7 @@ impl Screens {
         };
         if let Some(chat) = self.chats.get(&agent) {
             let whole = div()
+                .relative()
                 .size_full()
                 .flex()
                 .flex_col()
@@ -852,12 +887,14 @@ fn nothing() -> List {
 
 impl Render for Screens {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The window may have another width now.
+        self.make_room(window, cx);
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(cx.theme().colors.surface0)
-            .child(self.row.clone())
+            .children(self.page.is_none().then(|| self.row.clone()))
             .child(div().flex_1().min_h_0().child(self.body(window, cx)))
             .child(self.lightbox.clone())
     }
