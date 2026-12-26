@@ -13,8 +13,8 @@ import { parseArgs } from "node:util";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 
-/** Home folders that belong to nobody: placeholders, and accounts of build machines and containers. */
-const NOBODY = new Set(["user", "username", "you", "me", "name", "alice", "bob", "test", "example", "runner", "node", "shared"]);
+/** Home folders that belong to nobody: placeholders, and accounts of build machines and containers, as `paseo` in Paseo's image. */
+const NOBODY = new Set(["user", "username", "you", "me", "name", "alice", "bob", "test", "example", "runner", "node", "paseo", "shared"]);
 /** Domains reserved for examples, and addresses that GitHub and Git use in place of real ones. */
 /** `support@github.com` signs off Dependabot's commits. */
 const NOT_AN_ADDRESS = /@(?:[\w-]+\.)*(?:example\.(?:com|org|net)|example|test|invalid|localhost|users\.noreply\.github\.com)$|^(?:git|noreply)@|^support@github\.com$/i;

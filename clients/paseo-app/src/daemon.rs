@@ -1,5 +1,8 @@
 //! The daemon that the app connects to when it starts.
 
+mod finding;
+#[cfg(all(test, not(target_family = "wasm")))]
+mod finding_tests;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod relay_tests;
 pub(crate) mod report;
@@ -33,6 +36,7 @@ use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_composer::profiles::roster::Change;
+use paseo_hosts::way_finder::{Probe, WayFinder};
 use paseo_hosts::{
     Connection, Direct, Endpoint, Offer, Password, Reached, Refusal, Registry, Relayed, ServerId,
     Target, best_reason, describe_failure,
@@ -58,6 +62,7 @@ use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
+use web_time::Instant;
 
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::{Destination, Hosts};
@@ -841,7 +846,10 @@ struct Link {
     online: Option<String>,
     /// The list of hosts had it once. When it is no longer there, the link ends.
     is_known: bool,
-    _listen: [Task<()>; 2],
+    finder: WayFinder,
+    /// On its way to a better connection.
+    going: Task<()>,
+    _listen: [Task<()>; 3],
 }
 
 impl Drop for Link {
@@ -854,9 +862,16 @@ impl Drop for Link {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct LinkId(usize);
 
-/// How long a daemon has to answer the form.
+/// How long a daemon has to answer.
 const PATIENCE: Duration = Duration::from_secs(6);
 const RELAY_PATIENCE: Duration = Duration::from_secs(10);
+
+fn patience_for(way: &Connection) -> Duration {
+    match way {
+        Connection::Relay(_) => RELAY_PATIENCE,
+        Connection::Tcp(_) | Connection::Socket(_) => PATIENCE,
+    }
+}
 
 /// The way of the last pairing link that the user trusted in a form.
 type Agreed = Rc<RefCell<Option<(ServerId, Relayed)>>>;
@@ -884,6 +899,8 @@ pub(crate) struct Daemons {
     /// The host of the workspace that was open last. At the start, only this one is shown.
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
+    /// When this window opened.
+    started: Instant,
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 7])>,
     /// Whose projects and own settings the settings show, and what follows them.
@@ -977,6 +994,7 @@ impl Daemons {
             hosts: kept.hosts.clone(),
             storage: kept.storage.clone(),
             links: BTreeMap::new(),
+            started: cx.background_executor().now(),
             next: LinkId(0),
             shown: None,
             pages: None,
@@ -1050,7 +1068,9 @@ impl Daemons {
             connection,
             password,
             online: None,
-            _listen: [listen, measure],
+            finder: WayFinder::default(),
+            going: Task::ready(()),
+            _listen: [listen, measure, Self::keep_finding(id, window, cx)],
         };
         self.links.insert(id, link);
         id
@@ -1089,6 +1109,7 @@ impl Daemons {
             State::Idle | State::Connecting { .. } | State::Disconnected { .. } | State::Closed => {
             }
         }
+        self.tell_finder(id, window, cx);
         self.tell_settings(cx);
     }
 
@@ -1503,10 +1524,7 @@ impl Daemons {
             form.update(cx, |form, cx| form.fail(why, cx));
             return;
         };
-        let patience = match &place.connection {
-            Connection::Relay(_) => RELAY_PATIENCE,
-            Connection::Tcp(_) | Connection::Socket(_) => PATIENCE,
-        };
+        let patience = patience_for(&place.connection);
         let introduction = introduction(&*self.storage, place.password.as_ref());
         let client = Client::start(address, introduction);
         client.set_reconnects(false);
@@ -1590,7 +1608,20 @@ fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
             .is_some_and(|link| link.connection == *connection || host.connections().len() == 1);
         let trip = status.as_ref().and_then(|status| status.round_trip);
         let speed = match (used, reach, trip) {
-            (false, _, _) => Speed::Unknown,
+            (false, _, _) => match link.and_then(|link| link.finder.probe(connection)) {
+                Some(Probe::Available(took)) => {
+                    Speed::Microseconds(took.as_micros().try_into().unwrap_or(u64::MAX))
+                }
+                Some(Probe::Unavailable) => {
+                    if matches!(problem, Some(Problem::Refused(_))) {
+                        Speed::Unknown
+                    } else {
+                        Speed::TimedOut
+                    }
+                }
+                Some(Probe::Pending) | None if link.is_some() => Speed::Measuring,
+                Some(Probe::Pending) | None => Speed::Unknown,
+            },
             (true, Reach::Online, Some(trip)) => {
                 Speed::Microseconds(trip.as_micros().try_into().unwrap_or(u64::MAX))
             }

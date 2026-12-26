@@ -17,6 +17,7 @@ use crate::adapters::listening::{Address, Listener, without_delay};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
 use crate::adapters::phones::PushService;
+use crate::adapters::skills::SkillFolders;
 use crate::adapters::storage::Storage;
 use crate::adapters::{configured, git, identity, machine, opencode};
 use crate::agents::Agents;
@@ -35,6 +36,7 @@ use crate::passwords::Passwords;
 use crate::pushes::Pushes;
 use crate::schedules::Schedules;
 use crate::scripts::Scripts;
+use crate::skills::Skills;
 use crate::terminal_worker;
 use crate::terminals::{self, Terminals};
 use crate::updates::Updates;
@@ -165,6 +167,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     let daemon = Arc::new(Daemon {
         terminals: terminals.await,
         agent_hooks,
+        skills: Skills::new(SkillFolders::new(&config.user_home)),
         scripts: Scripts::new(Arc::clone(&updates)),
         agents,
         followers,
@@ -186,7 +189,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         identity,
         passwords,
         agent_keys,
-        settings: config.settings,
+        settings: Arc::new(config.settings),
         providers: Box::new(make),
         workspaces,
         listen: listen.clone(),

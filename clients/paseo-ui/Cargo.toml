@@ -9,6 +9,8 @@ publish.workspace = true
 [features]
 # Tests can find elements by name, use them and take pictures, without opening a window.
 driver = ["gpui/test-support", "gpui_platform/test-support"]
+# `npm run port-speed` in `parity` asks the app how fast it is. No app that people use has this.
+measure = []
 
 [dependencies]
 gpui = { version = "=0.3.0", default-features = false }

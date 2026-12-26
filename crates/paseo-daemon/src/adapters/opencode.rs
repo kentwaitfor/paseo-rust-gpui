@@ -8,6 +8,7 @@ mod catalog;
 mod children;
 mod details;
 mod follower;
+mod form;
 mod history;
 pub(super) mod http;
 mod images;

@@ -30,6 +30,7 @@ paseo-ui = { path = "../paseo-ui" }
 paseo-workspaces = { path = "../paseo-workspaces" }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
+web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "signal"] }

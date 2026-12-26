@@ -40,7 +40,6 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
         "autoArchiveAfterMerge": false,
         "pluginsEnabled": false,
         "plugins": {},
-        "skills": {},
     });
     shown.extend(fixed.as_object().cloned().unwrap_or_default());
     // Older clients read a profile's options from another field.

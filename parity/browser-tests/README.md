@@ -38,6 +38,8 @@ you trust a failure, run its file alone.
 - The `PATH` has `node`, `npm`, `npx` and the system's folders, but none of the providers' programs. This also covers
   the tests that start a daemon in their own way.
 - Every real provider is off, unless a test sets it up itself. Paseo's own `mock` provider does the work.
+- On a Mac, Codex and OpenCode are on, with the [stand-ins](../daemon-tests/stand-ins) of the daemon tests as their programs.
+  The sandbox refuses the installed ones. They make about 25 more tests pass.
 - On a Mac, everything runs in [`sandbox.mjs`](../daemon-tests/sandbox.mjs): it reaches nothing but localhost, and not your own
   Paseo or provider sign-ins. On Linux there is no sandbox, so do not run the tests where such sign-ins are.
 

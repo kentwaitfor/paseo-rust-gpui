@@ -37,6 +37,7 @@ test("placeholders and masked paths are allowed", () => {
     masked.replaceAll("/", "-"),
     "/Users/alice/project",
     "/home/runner/work",
+    "/home/paseo/.paseo",
     "someone@example.com",
     "git@github.com",
     "Signed-off-by: dependabot[bot] <support@github.com>",

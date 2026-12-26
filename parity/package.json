@@ -16,6 +16,7 @@
     "conversation-data": "node src/conversation-data.ts",
     "long-conversations": "node src/long-conversations.ts",
     "app-speed": "node src/app-speed.ts",
+    "port-speed": "node src/port-speed.ts",
     "test": "node --test src/*.test.ts src/screens/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
