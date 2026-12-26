@@ -15,8 +15,7 @@ pub const LIST_BODY: Name = Name::new("settings-sidebar-scroll-body");
 pub const BACK_TO_WORKSPACE: Name = Name::new("settings-back-to-workspace");
 pub const BACK: Name = Name::new("header-back-button");
 pub const HOST: Name = Name::new("settings-host-picker");
-pub const HOST_ICON: Name = Name::new("host-status-icon");
-pub const HOST_DOT: Name = Name::new("host-status-icon-dot");
+pub use paseo_ui::host_icon::{HOST_DOT, HOST_ICON};
 pub const ADD_HOST: Name = Name::new("settings-add-host");
 
 pub const DETAIL: Name = Name::new("settings-detail-pane");

@@ -18,7 +18,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 
 use crate::heading::{Parent, Subject, heading};
 use crate::host::Reach;
-use crate::host_look::{badge, color_name, disc, dot, front, icon_of, machine_name};
+use crate::host_look::{badge, color_name, disc, front, icon_of, machine_name};
 use crate::names;
 use paseo_ui::card::{
     Beside, Density, Detail, Room, card, detail_row, line, opening_row, round, row, rows, section,
@@ -249,7 +249,7 @@ impl Hosts {
             .flex()
             .items_center()
             .gap_2()
-            .child(dot(host.reach, theme))
+            .child(host.reach.dot(theme))
             .child(glyph);
         let detail = Detail {
             spoken: None,
