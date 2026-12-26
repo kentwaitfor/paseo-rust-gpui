@@ -14,6 +14,8 @@ mod pages;
 mod pictures;
 mod quiet;
 mod sandbox;
+#[cfg(target_os = "macos")]
+mod surfaces;
 mod tell;
 
 use std::io;
@@ -160,6 +162,18 @@ fn main() {
     if !sandbox::is_there() {
         tell(&Tell::NoSandbox);
         exit(3);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if options.surfaces_to.is_some() {
+        eprintln!("{USAGE}");
+        exit(2);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(port) = &options.surfaces_to
+        && let Err(error) = surfaces::Studio::open(port)
+    {
+        eprintln!("The app cannot get surfaces: {error}");
+        exit(1);
     }
     let data = options.data.to_string_lossy();
     let settings = Settings {

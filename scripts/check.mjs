@@ -23,8 +23,8 @@ const EVERY_CRATE = /^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo\/.*|parit
 const CHECKS = /^(scripts\/.*|\.github\/(workflows|actions)\/.*)$/;
 /** The clients have a workspace of their own, and share only these crates with the daemon. */
 const CLIENTS = /^(clients\/.*|crates\/paseo-(highlight|protocol|screen)\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
-/** The program that runs Chromium has one too, and shares its messages with the clients. */
-const BROWSER = /^(browser\/.*|clients\/paseo-browser(-link|-program)?\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
+/** The program that runs Chromium has one too, and shares its messages and pictures with the clients. */
+const BROWSER = /^(browser\/.*|clients\/paseo-browser(-link|-program|-surfaces)?\/.*|rust-toolchain\.toml|\.cargo\/.*)$/;
 const WEB = "wasm32-unknown-unknown";
 const PARITY = /^parity\/(src|captures)\/|^parity\/[^/]+\.json$/;
 

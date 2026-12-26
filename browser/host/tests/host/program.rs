@@ -56,7 +56,15 @@ pub struct Program {
     /// The picture that was read last, for each page.
     pub pictures: Vec<(PageId, Picture)>,
     files: Vec<(PageId, Vec<PathBuf>, u32, u32)>,
+    #[cfg(target_os = "macos")]
+    surfaces: Surfaces,
     scripts: u32,
+}
+
+#[cfg(target_os = "macos")]
+struct Surfaces {
+    inbox: paseo_browser_surfaces::Inbox,
+    of_pages: Vec<(PageId, u32, Vec<paseo_browser_surfaces::Surface>)>,
 }
 
 #[derive(Clone)]
@@ -92,7 +100,24 @@ impl Program {
         program
     }
 
+    /// On a Mac it gives surfaces, as in the app.
+    #[cfg(target_os = "macos")]
     pub fn start_from(path: &Path, options: &[&str]) -> Self {
+        let inbox = paseo_browser_surfaces::Inbox::open().unwrap();
+        let name = inbox.name().to_owned();
+        Self::start_plain(path, &[&["--surfaces-to", &name], options].concat(), inbox)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn start_from(path: &Path, options: &[&str]) -> Self {
+        Self::start_plain(path, options)
+    }
+
+    pub fn start_plain(
+        path: &Path,
+        options: &[&str],
+        #[cfg(target_os = "macos")] inbox: paseo_browser_surfaces::Inbox,
+    ) -> Self {
         let data = folder();
         let log = File::create(data.join("log")).unwrap();
         let mut child = Command::new(path)
@@ -121,6 +146,11 @@ impl Program {
             kept: Vec::new(),
             pictures: Vec::new(),
             files: Vec::new(),
+            #[cfg(target_os = "macos")]
+            surfaces: Surfaces {
+                inbox,
+                of_pages: Vec::new(),
+            },
             scripts: 0,
         }
     }
@@ -210,6 +240,29 @@ impl Program {
                 self.files.retain(|(of, ..)| *of != page);
                 self.files.push((page, files, width_pixels, height_pixels));
             }
+            #[cfg(target_os = "macos")]
+            Tell::Page {
+                page,
+                tell:
+                    PageTell::Buffers {
+                        memory: Memory::Surfaces { count },
+                        ..
+                    },
+            } => {
+                let last = self.surfaces.of_pages.iter().find(|(of, ..)| *of == page);
+                let set = last.map_or(0, |(_, set, _)| set + 1);
+                let surfaces = (0..count).map(|index| {
+                    let buffer = Buffer { set, index };
+                    let label = paseo_browser_surfaces::Label { page, buffer };
+                    self.surfaces
+                        .inbox
+                        .take(label, self.child.id(), LONG)
+                        .unwrap()
+                });
+                let surfaces = surfaces.collect();
+                self.surfaces.of_pages.retain(|(of, ..)| *of != page);
+                self.surfaces.of_pages.push((page, set, surfaces));
+            }
             Tell::Page {
                 page,
                 tell: PageTell::Picture { buffer, .. },
@@ -219,6 +272,26 @@ impl Program {
     }
 
     fn read(&mut self, page: PageId, buffer: Buffer) {
+        #[cfg(target_os = "macos")]
+        if let Some((.., surfaces)) = self
+            .surfaces
+            .of_pages
+            .iter()
+            .find(|(of, set, _)| *of == page && *set == buffer.set)
+        {
+            let surface = &surfaces[usize::from(buffer.index)];
+            let picture = Picture {
+                width: surface.width(),
+                height: surface.height(),
+                bytes: surface.bytes().unwrap(),
+            };
+            self.pictures.retain(|(of, _)| *of != page);
+            self.pictures.push((page, picture));
+            if self.input.is_some() {
+                self.of(page, PageAsk::PictureRead { buffer });
+            }
+            return;
+        }
         let (_, files, width, height) = self
             .files
             .iter()
