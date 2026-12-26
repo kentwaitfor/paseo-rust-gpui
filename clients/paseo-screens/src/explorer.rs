@@ -1,15 +1,16 @@
 //! What stands at the right of the open workspace: all its files, and what changed in them. The tabs
 //! with changes belong here too, because both show the same.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, EventEmitter, Subscription, Window, div};
 use paseo_attachments::Part;
 use paseo_changes::Comparison;
-use paseo_changes_view::{GitButton, Layout};
+use paseo_changes_view::{Feedback, GitButton, Layout, Place, Recipient, Reviews};
 use paseo_client::files::ReadFile;
+use paseo_files::Target;
 use paseo_git_actions::Archiving;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::{Explorer, ExplorerView, FileSpot, Subject, WantedFile, WorkspaceKey};
@@ -23,7 +24,6 @@ use crate::request::RequestPane;
 use crate::screens::Clock;
 use crate::tree::FilesPane;
 use crate::waiting;
-use paseo_files::Target;
 
 /// What the user wants to see in the main area, or to keep.
 #[derive(Debug, Clone)]
@@ -36,6 +36,11 @@ pub(crate) enum Wanted {
     Request,
     /// These go with the next message of any chat.
     Attach(Vec<Part>),
+    /// The comments on the changes there go with it.
+    Review(Option<Part>),
+    /// The changes are not there any more.
+    LeaveReview,
+    Feedback(Feedback),
     /// On the own device.
     Download(ReadFile),
 }
@@ -59,6 +64,7 @@ pub(crate) enum ExplorerEvent {
 pub(crate) struct ExplorerPane {
     key: WorkspaceKey,
     daemon: Rc<dyn Daemon>,
+    reviews: Entity<Reviews>,
     /// How the user left it.
     pub(crate) left: Explorer,
     row: Entity<ExplorerRow>,
@@ -94,6 +100,8 @@ struct Kept {
     comparison: Comparison,
     explorer: Layout,
     tab: Layout,
+    /// Where the changes were to see before.
+    seen: BTreeSet<Watcher>,
 }
 
 /// What the daemon says about a workspace.
@@ -107,6 +115,8 @@ pub(crate) struct Around<'a> {
     pub(crate) tabs: &'a [Subject],
     /// Where to go in the tab of changes.
     pub(crate) changed: Option<&'a WantedFile>,
+    /// The agents that have a tab.
+    pub(crate) agents: Vec<Recipient>,
 }
 
 /// What can be seen now.
@@ -125,12 +135,14 @@ impl ExplorerPane {
         key: WorkspaceKey,
         left: Explorer,
         daemon: Rc<dyn Daemon>,
+        reviews: Entity<Reviews>,
         cx: &mut Context<Self>,
     ) -> Self {
         let row = cx.new(|_| ExplorerRow::default());
         let mut pane = Self {
             key,
             daemon,
+            reviews,
             left,
             _chosen: cx.subscribe(&row, |pane, _, Chosen(view), cx| {
                 pane.go_to(*view, cx);
@@ -178,6 +190,10 @@ impl ExplorerPane {
             cx.emit(ExplorerEvent::Moved);
         }
         self.show_row(cx);
+    }
+
+    pub(crate) fn show_changes(&mut self, cx: &mut Context<Self>) {
+        self.go_to(ExplorerView::Changes, cx);
     }
 
     pub(crate) fn show_request(&mut self, cx: &mut Context<Self>) {
@@ -258,7 +274,10 @@ impl ExplorerPane {
             cx.notify();
         }
         if let Some(changes) = &self.parts.changes {
-            changes.update(cx, |changes, cx| changes.follow(sees_changes, window, cx));
+            changes.update(cx, |changes, cx| {
+                changes.set_agents(&around.agents, cx);
+                changes.follow(sees_changes, window, cx);
+            });
         }
         let sees_request = shown == Some(ExplorerView::PullRequest);
         if sees_request && self.parts.request.is_none() {
@@ -294,7 +313,10 @@ impl ExplorerPane {
             self.parts.all_changes = Some(pane);
         }
         if let Some(changes) = &self.parts.all_changes {
-            changes.update(cx, |changes, cx| changes.follow(sees_changes, window, cx));
+            changes.update(cx, |changes, cx| {
+                changes.set_agents(&around.agents, cx);
+                changes.follow(sees_changes, window, cx);
+            });
             let news = around
                 .changed
                 .filter(|file| sees_changes && self.parts.went_to.as_ref() != Some(*file));
@@ -305,7 +327,10 @@ impl ExplorerPane {
         }
         if !tabs.contains(&Subject::Changes) {
             self.keep(cx);
-            self.parts.all_changes = None;
+            if self.parts.all_changes.take().is_some() {
+                self.kept.seen.remove(&Watcher::Tab);
+                cx.emit(ExplorerEvent::Open(From::Tab, Wanted::LeaveReview));
+            }
             self.parts.went_to = None;
         }
 
@@ -328,7 +353,7 @@ impl ExplorerPane {
     }
 
     fn changes(
-        &self,
+        &mut self,
         place: Watcher,
         repository: Entity<Repository>,
         window: &mut Window,
@@ -341,7 +366,18 @@ impl ExplorerPane {
         let daemon = self.daemon.clone();
         let folders: MakeTree =
             Rc::new(move |root, cx| daemon.folders(root, Box::new(|_, _| {}), cx));
-        let pane = cx.new(|cx| ChangesPane::new(place, layout, repository, folders, window, cx));
+        // As in Paseo, it starts with its own comments and nothing else.
+        if self.kept.seen.insert(place) {
+            cx.emit(ExplorerEvent::Open(from, Wanted::Review(None)));
+        }
+        let of = Place {
+            host: self.key.host.0.clone(),
+            workspace: Some(self.key.id.clone()),
+            folder: self.folder.clone().unwrap_or_default(),
+        };
+        let reviews = (self.reviews.clone(), of);
+        let pane =
+            cx.new(|cx| ChangesPane::new(place, layout, repository, folders, reviews, window, cx));
         cx.subscribe(&pane, move |_, _, wanted: &Wanted, cx| {
             cx.emit(ExplorerEvent::Open(from, wanted.clone()));
         })

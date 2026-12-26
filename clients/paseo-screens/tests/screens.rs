@@ -78,6 +78,8 @@ mod center_entries;
 mod changing;
 #[path = "screens/commands.rs"]
 mod commands;
+#[path = "screens/comments.rs"]
+mod comments;
 #[path = "screens/content_width.rs"]
 mod content_width;
 #[path = "screens/explorer.rs"]

@@ -12,6 +12,7 @@ use gpui::{
 use jiff::Zoned;
 use paseo_attachments::There;
 use paseo_attachments_view::{Album, Answered};
+use paseo_changes_view::Reviews;
 use paseo_chat::approval;
 use paseo_chat_view::{ChatEvent, ChatView, Colleague, Feed, Forks, Known, Provider, rewinds};
 use paseo_client::chats::{self, Activity, OpenChat, Status};
@@ -33,7 +34,7 @@ use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
-    Activities, Arrangement, ClosedTabs, FileSpot, Heading, Host, HostId, List, Subject, Tabs,
+    Activities, Arrangement, ClosedTabs, FileSpot, Heading, Host, HostId, List, Subject, Tab, Tabs,
     WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
@@ -148,6 +149,8 @@ pub struct Screens {
     pub(crate) links: Links,
     pub(crate) boxes: Boxes,
     pub(crate) attached: Attached,
+    /// What the user writes about changes.
+    pub(crate) reviews: Entity<Reviews>,
     pub(crate) new_agents: NewAgents,
     /// By the folders. They stay for when the user comes back to one.
     pub(crate) providers: BTreeMap<String, Catalog>,
@@ -296,6 +299,7 @@ impl Screens {
                 enlarged_in: None,
                 boxes: Boxes::new(unsent),
                 attached: Attached::default(),
+                reviews: cx.new(|cx| Reviews::new(storage(cx))),
                 new_agents: NewAgents::new(&*storage(cx)),
                 providers: BTreeMap::new(),
                 subagents,
@@ -472,7 +476,8 @@ impl Screens {
         self.last = Some(key.clone());
         if !self.explorers.contains_key(&key) {
             let (left, daemon) = (self.layouts.explorer(&key), self.daemon.clone());
-            let pane = cx.new(|cx| ExplorerPane::new(key.clone(), left, daemon, cx));
+            let reviews = self.reviews.clone();
+            let pane = cx.new(|cx| ExplorerPane::new(key.clone(), left, daemon, reviews, cx));
             let own = key.clone();
             cx.subscribe(&pane, move |screens, _, event, cx| match event {
                 ExplorerEvent::Moved => screens.show_soon(cx),
@@ -551,14 +556,19 @@ impl Screens {
         cx.notify();
     }
 
-    pub(crate) fn show_tabs(&self, cx: &mut Context<Self>) {
+    /// Those of the open workspace.
+    pub(crate) fn tabs_to_show(&self) -> Vec<Tab> {
         let none = terminals::List::default();
         let tabs = self.selected.as_ref().and_then(|key| {
             let terminals = self.lists.get(key).unwrap_or(&none);
             let tabs = self.tabs.get(key)?;
             Some(tabs.shown(|id| self.agent(id), terminals, &self.subagents.shown))
         });
-        let mut tabs = tabs.unwrap_or_default();
+        tabs.unwrap_or_default()
+    }
+
+    pub(crate) fn show_tabs(&self, cx: &mut Context<Self>) {
+        let mut tabs = self.tabs_to_show();
         for tab in &mut tabs {
             tab.is_unsaved = match &tab.subject {
                 Subject::Draft(id) => self.has_written(id, cx),

@@ -264,7 +264,7 @@ fn changed_files() -> FromCheckout {
     })
 }
 
-fn changed(path: &str) -> paseo_changes::File {
+pub fn changed(path: &str) -> paseo_changes::File {
     paseo_changes::File {
         path: path.into(),
         old_path: None,
