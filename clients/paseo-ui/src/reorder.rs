@@ -1,4 +1,4 @@
-//! Rows that a mouse brings into another order.
+//! Rows that a mouse, or the keyboard at a [`grip_button`], brings into another order.
 //!
 //! ```ignore
 //! let rows = reorder.update(cx, |reorder, _| reorder.order(&ids));
@@ -14,12 +14,15 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Window, canvas, deferred, div, px,
+    AnyElement, App, Bounds, Context, Div, Entity, EventEmitter, KeyDownEvent, KeystrokeEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Stateful, Subscription,
+    Window, canvas, deferred, div, px,
 };
 use web_time::Instant;
 
+use crate::control::{Control, Ring};
 use crate::curve::ease;
+use crate::names::Name;
 
 /// The mouse moves so far before it takes a row.
 const REACH: f32 = 6.;
@@ -34,23 +37,48 @@ pub struct Reordered(pub Vec<String>);
 /// From the top of a row to its bottom.
 type Span = (f32, f32);
 
+enum By {
+    Mouse {
+        from: gpui::Point<Pixels>,
+        now: gpui::Point<Pixels>,
+        is_moving: bool,
+    },
+    Keys {
+        distance: f32,
+        _keys: Subscription,
+    },
+}
+
 struct Held {
     id: String,
-    /// Where it was and where the others were when the mouse went down.
+    /// Where it was and where the others were when it was taken.
     at: usize,
     ids: Vec<String>,
     spans: Vec<Span>,
-    from: gpui::Point<Pixels>,
-    now: gpui::Point<Pixels>,
-    is_moving: bool,
+    by: By,
 }
 
 impl Held {
+    const fn is_by_mouse(&self) -> bool {
+        matches!(self.by, By::Mouse { .. })
+    }
+
+    const fn is_moving(&self) -> bool {
+        match self.by {
+            By::Mouse { is_moving, .. } => is_moving,
+            By::Keys { .. } => true,
+        }
+    }
+
     fn distance(&self) -> f32 {
-        if self.is_moving {
-            f32::from(self.now.y - self.from.y)
-        } else {
-            0.
+        match &self.by {
+            By::Mouse {
+                from,
+                now,
+                is_moving: true,
+            } => f32::from(now.y - from.y),
+            By::Mouse { .. } => 0.,
+            By::Keys { distance, .. } => *distance,
         }
     }
 
@@ -104,6 +132,29 @@ fn nearest(spans: &[Span], at: usize, distance: f32) -> usize {
     nearest.map_or(at, |(nearest, _)| nearest)
 }
 
+/// How far row `at` is from its place after an arrow brought it to the next one, as `dnd-kit` does it.
+fn step(spans: &[Span], at: usize, distance: f32, is_down: bool) -> Option<f32> {
+    let (top, bottom) = *spans.get(at)?;
+    let (now, end) = (top + distance, bottom + distance);
+    let is_ahead = |span: &Span| if is_down { span.0 > now } else { span.0 < now };
+    let far = |span: &Span| (span.0 - now).abs() + (span.1 - end).abs();
+    let all = spans.iter().enumerate();
+    let mut ahead: Vec<_> = all.filter(|(_, span)| is_ahead(span)).collect();
+    ahead.sort_by(|(_, one), (_, other)| far(one).total_cmp(&far(other)));
+    let over = nearest(spans, at, distance);
+    let (next, span) = match ahead[..] {
+        [(first, _), second, ..] if first == over => second,
+        [first, ..] => first,
+        [] => return None,
+    };
+    // Below its own place, it ends where the other one does.
+    Some(if next > at {
+        span.1 - bottom
+    } else {
+        span.0 - top
+    })
+}
+
 /// How far row `index` goes to make room when row `at`, which is so high, would take the place of
 /// row `over`.
 fn room(index: usize, at: usize, over: usize, height: f32) -> f32 {
@@ -134,7 +185,7 @@ impl Reorder {
 
     pub fn is_dragged(&self, id: &str) -> bool {
         let held = self.held.as_ref();
-        held.is_some_and(|held| held.is_moving && held.id == id)
+        held.is_some_and(|held| held.is_moving() && held.id == id)
     }
 
     /// Whether a click is only the end of a drag.
@@ -142,7 +193,11 @@ impl Reorder {
         self.ends_drag
     }
 
-    fn press(&mut self, id: &str, ids: &[String], place: gpui::Point<Pixels>) {
+    fn is_held_by_keys(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| !held.is_by_mouse())
+    }
+
+    fn hold(&mut self, id: &str, ids: &[String], by: By) {
         let at = ids.iter().position(|own| own == id);
         let spans = ids.iter().map(|id| self.spans.get(id).copied());
         self.held = at.zip(spans.collect()).map(|(at, spans)| Held {
@@ -150,20 +205,81 @@ impl Reorder {
             at,
             ids: ids.into(),
             spans,
-            from: place,
-            now: place,
-            is_moving: false,
+            by,
         });
     }
 
+    fn press(&mut self, id: &str, ids: &[String], place: gpui::Point<Pixels>) {
+        if !self.is_held_by_keys() {
+            let by = By::Mouse {
+                from: place,
+                now: place,
+                is_moving: false,
+            };
+            self.hold(id, ids, by);
+        }
+    }
+
     fn drag(&mut self, to: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let held = self.held.as_mut().map(|held| &mut held.by);
+        let Some(By::Mouse {
+            from,
+            now,
+            is_moving,
+        }) = held
+        else {
+            return;
+        };
+        *now = to;
+        let way = to - *from;
+        *is_moving |= f32::from(way.x).hypot(way.y.into()) > REACH;
+        if *is_moving {
+            cx.notify();
+        }
+    }
+
+    /// The keyboard takes a row.
+    fn lift(&mut self, id: &str, ids: &[String], window: &Window, cx: &mut Context<Self>) {
+        if self.held.is_some() {
+            return;
+        }
+        let (own, here) = (cx.weak_entity(), window.window_handle());
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == here {
+                // The rows may be gone.
+                let _ = own.update(cx, |own, cx| own.hear_key(event, cx));
+            }
+        });
+        let by = By::Keys {
+            distance: 0.,
+            _keys: keys,
+        };
+        self.hold(id, ids, by);
+        cx.notify();
+    }
+
+    fn hear_key(&mut self, event: &KeystrokeEvent, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "up" => self.step(false, cx),
+            "down" => self.step(true, cx),
+            // They do nothing, but nothing else gets them.
+            "left" | "right" => {}
+            "space" | "enter" | "tab" => self.drop_row(cx),
+            // As in the original, it also closes the dialog that the rows are in.
+            "escape" => return self.cancel(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn step(&mut self, is_down: bool, cx: &mut Context<Self>) {
         let Some(held) = &mut self.held else {
             return;
         };
-        held.now = to;
-        let way = to - held.from;
-        held.is_moving |= f32::from(way.x).hypot(way.y.into()) > REACH;
-        if held.is_moving {
+        if let By::Keys { distance, .. } = &mut held.by
+            && let Some(far) = step(&held.spans, held.at, *distance, is_down)
+        {
+            *distance = far;
             cx.notify();
         }
     }
@@ -179,7 +295,7 @@ impl Reorder {
             return;
         };
         self.slides.clear();
-        if !held.is_moving {
+        if !held.is_moving() {
             return;
         }
         self.ends_drag = true;
@@ -206,7 +322,7 @@ impl Reorder {
 
     /// How far down the row is from its place, and whether it still moves by itself.
     fn shift(&mut self, id: &str, now: Instant) -> (f32, bool) {
-        let Some(held) = self.held.as_ref().filter(|held| held.is_moving) else {
+        let Some(held) = self.held.as_ref().filter(|held| held.is_moving()) else {
             return (0., false);
         };
         if held.id == id {
@@ -260,6 +376,23 @@ pub fn grip<E: InteractiveElement>(
     handle.on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
         state.update(cx, |state, _| state.press(&id, &ids, event.position));
     })
+}
+
+/// Like [`grip`], for a button at which the keyboard can take the row, too.
+pub fn grip_button(
+    state: &Entity<Reorder>,
+    id: &str,
+    ids: &[String],
+    name: Name,
+    handle: Stateful<Div>,
+) -> Control {
+    let (own, row, all) = (state.clone(), id.to_owned(), ids.to_vec());
+    let button = Control::new(name, grip(state, id, ids, handle), Ring::Around(px(0.)));
+    button.on_click(Box::new(move |event, window, cx| {
+        if event.is_keyboard() {
+            own.update(cx, |state, cx| state.lift(&row, &all, window, cx));
+        }
+    }))
 }
 
 /// Like [`reorderable`], where only what is a [`grip`] takes a row.
@@ -322,7 +455,7 @@ fn follow(state: &Entity<Reorder>) -> impl IntoElement + use<> {
         move |_, (), window, _| {
             let (moved, released, cancelled) = (state.clone(), state.clone(), state.clone());
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
-                if phase.capture() && moved.read(cx).held.is_some() {
+                if phase.capture() && moved.read(cx).held.as_ref().is_some_and(Held::is_by_mouse) {
                     moved.update(cx, |state, cx| {
                         if event.dragging() {
                             state.drag(event.position, cx);
@@ -334,12 +467,13 @@ fn follow(state: &Entity<Reorder>) -> impl IntoElement + use<> {
                 }
             });
             window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                if phase.capture() && released.read(cx).held.is_some() {
+                let held = released.read(cx).held.as_ref();
+                if phase.capture() && held.is_some_and(Held::is_by_mouse) {
                     released.update(cx, Reorder::drop_row);
                 }
             });
             window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
-                let is_moving = |held: &Held| held.is_moving;
+                let is_moving = |held: &Held| held.is_by_mouse() && held.is_moving();
                 if phase.capture()
                     && event.keystroke.key == "escape"
                     && cancelled.read(cx).held.as_ref().is_some_and(is_moving)
@@ -368,6 +502,20 @@ mod tests {
         assert_eq!(nearest(&SPANS, 0, 1000.), 3);
         assert_eq!(nearest(&SPANS, 3, -120.), 1);
         assert_eq!(nearest(&SPANS, 9, 10.), 9);
+    }
+
+    #[test]
+    fn an_arrow_brings_a_row_to_the_next_place() {
+        let down = |at, distance| step(&SPANS, at, distance, true);
+        let up = |at, distance| step(&SPANS, at, distance, false);
+        assert_eq!(down(0, 0.), Some(80.));
+        assert_eq!(down(0, 80.), Some(130.));
+        assert_eq!(down(0, 130.), Some(180.));
+        assert_eq!(down(0, 180.), None);
+        assert_eq!(up(0, 80.), Some(0.));
+        assert_eq!(up(3, 0.), Some(-50.));
+        assert_eq!(up(3, -50.), Some(-130.));
+        assert_eq!(up(0, 0.), None);
     }
 
     #[test]

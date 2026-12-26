@@ -67,8 +67,9 @@ struct Shown {
 
 pub struct UsageRow {
     usage: Entity<Usage>,
-    /// Whether somebody can see it.
+    /// Whether somebody can see it, as long as the window is to see.
     is_visible: bool,
+    is_window_hidden: bool,
     /// The host it shows, and whether that can be asked.
     host: Option<(String, bool)>,
     /// How much room the values have.
@@ -78,6 +79,7 @@ pub struct UsageRow {
     /// The last ones that were final.
     lines: Lines,
     next: Option<Task<()>>,
+    window: Option<Subscription>,
     _follow: Subscription,
 }
 
@@ -90,12 +92,24 @@ impl UsageRow {
             _follow: cx.observe(&usage, |this, _, cx| this.follow(cx)),
             usage,
             is_visible: false,
+            is_window_hidden: false,
             host: None,
             width: None,
             shown: None,
             lines,
             next: None,
+            window: None,
         }
+    }
+
+    /// Nothing is asked while the window is hidden. What became due then is asked soon after that.
+    fn follow_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window.get_or_insert_with(|| {
+            cx.observe_window_visibility(window, |this, visibility, _, cx| {
+                this.is_window_hidden = !visibility.is_visible();
+                this.follow(cx);
+            })
+        });
     }
 
     /// It asks for news only while somebody can see it.
@@ -116,7 +130,7 @@ impl UsageRow {
         let is_new = self.host != host;
         self.host = host;
         self.next = match self.host.clone() {
-            Some((host, true)) => Some(self.ask(host, is_new, cx)),
+            Some((host, true)) if !self.is_window_hidden => Some(self.ask(host, is_new, cx)),
             _ => None,
         };
         cx.notify();
@@ -394,6 +408,7 @@ fn skeleton(lines: Lines, theme: &Theme) -> Div {
 
 impl Render for UsageRow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_window(window, cx);
         let item = self.item(cx);
         self.settle(&item, window, cx);
         let sizing = sizing(window, cx);

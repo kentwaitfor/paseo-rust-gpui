@@ -406,6 +406,60 @@ fn the_sidebar_asks_every_five_minutes_while_it_is_to_see() {
 }
 
 #[test]
+fn a_hidden_window_asks_nothing() {
+    let mut on = Try::open(DESK, Daemons::new(&[weekly("alpha:a", "Alpha", 31)]));
+    on.driver.hide(true);
+    on.driver.wait(4 * MINUTE);
+    on.driver.hide(false);
+    on.settle();
+    // Nobody waits longer because of that.
+    assert_eq!(on.daemons.count(), 1);
+    on.driver.wait(MINUTE);
+    on.settle();
+    assert_eq!(on.daemons.count(), 2);
+    on.driver.hide(true);
+    on.driver.wait(20 * MINUTE);
+    on.settle();
+    assert_eq!(on.daemons.count(), 2);
+    on.driver.hide(false);
+    on.driver.wait(Duration::from_millis(1100));
+    on.settle();
+    assert_eq!(on.daemons.count(), 3);
+}
+
+#[test]
+fn the_keyboard_arranges_the_cards_too() {
+    let reports = ["alpha:a", "beta:b", "gamma:c"].map(|id| weekly(id, id, 10));
+    let cards = ["alpha:a", "beta:b", "gamma:c"];
+    let mut on = Try::open(DESK, Daemons::new(&reports));
+    on.open_dialog();
+    let grip = names::grip(&id("alpha:a"));
+    for _ in 0..9 {
+        if on.driver.has_focus(&grip) {
+            break;
+        }
+        on.press("tab");
+    }
+    assert!(on.driver.has_focus(&grip));
+    let before = on.kept();
+    on.press("space");
+    on.press("down");
+    on.press("down");
+    on.press("up");
+    assert_eq!(on.kept(), before, "nothing is dropped yet");
+    on.press("enter");
+    assert_eq!(on.cards(&cards), ["beta:b", "alpha:a", "gamma:c"]);
+    // The keyboard is still there. The dialog closes with the key that leaves the card.
+    assert!(on.driver.has_focus(&grip));
+    on.press("enter");
+    on.press("down");
+    on.press("escape");
+    assert!(!on.sees(&names::DIALOG));
+    on.open_dialog();
+    assert_eq!(on.cards(&cards), ["beta:b", "alpha:a", "gamma:c"]);
+}
+
+#[test]
 fn what_a_host_tells_by_itself_shows_at_once() {
     let reports = [weekly("alpha:a", "Alpha", 31), weekly("beta:b", "Beta", 7)];
     let mut on = Try::open(DESK, Daemons::new(&reports));
