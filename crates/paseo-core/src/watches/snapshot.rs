@@ -75,6 +75,7 @@ pub enum ActivityKind {
     /// A comment on a line of the changes.
     InlineComment,
     Review,
+    Approval,
     MergeQueueRemoval,
 }
 
@@ -84,6 +85,7 @@ impl ActivityKind {
             Self::Comment => "comment",
             Self::InlineComment => "inline comment",
             Self::Review => "review",
+            Self::Approval => "approval",
             Self::MergeQueueRemoval => "merge queue removal",
         }
     }

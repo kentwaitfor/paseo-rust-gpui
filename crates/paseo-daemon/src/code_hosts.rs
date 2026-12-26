@@ -27,8 +27,8 @@ mod web;
 
 pub use acting::There;
 pub use port::{
-    Answers, AskedCheck, AskedRequest, CodeHost, Failure, Opened, Pause, Place, SearchRules, Tool,
-    Wanted, Watching,
+    Answers, AskedCheck, AskedRequest, CodeHost, Failure, Opened, Pace, Pause, Place, SearchRules,
+    Tool, Wanted, Watching,
 };
 pub use web::Web;
 

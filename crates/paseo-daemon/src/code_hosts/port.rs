@@ -1,5 +1,7 @@
 //! What every kind of code host can do. There is an adapter for each kind.
 
+use std::collections::HashSet;
+
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all};
 use jiff::Timestamp;
@@ -150,6 +152,17 @@ pub struct AskedRequest {
     pub url: String,
     /// When each thing that people did was last changed, by its id, as far as agents know of it.
     pub known: Map<String, Value>,
+    /// The ids of everything that agents know of, also of what cannot change.
+    pub seen: HashSet<String>,
+}
+
+/// How to go on with the looks at the pull requests on a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    /// One question is about all of them, so they are looked at together.
+    Together,
+    /// Each one has questions of its own. This many are looked at side by side.
+    Apart(usize),
 }
 
 /// A time without questions, because the host allows only so many.
@@ -167,15 +180,20 @@ pub trait Watching: Send + Sync {
     /// Its short name for people.
     fn describe(&self, url: &str) -> String;
 
+    /// The host that is asked about a pull request. Pauses are for all that is on it.
+    fn host(&self, url: &str) -> String;
+
     /// Whether a host should not be asked for a while.
     fn pause(&self, host: &str) -> Option<Pause>;
+
+    fn pace(&self, host: &str) -> Pace;
 
     /// What they are like now, in the order in which they are asked for. All are on this host.
     fn look<'a>(
         &'a self,
         host: &'a str,
         asked: &'a [AskedRequest],
-    ) -> BoxFuture<'a, Vec<Result<Snapshot, String>>>;
+    ) -> BoxFuture<'a, Vec<Result<Snapshot, Failure>>>;
 }
 
 pub trait CodeHost: Send + Sync {

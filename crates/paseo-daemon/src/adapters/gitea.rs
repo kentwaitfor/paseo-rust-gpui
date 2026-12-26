@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use super::host_program::{HostProgram, opened, says_any};
 use super::kept::Kept;
 use super::program::Launch;
+use super::response::{self, Response};
 use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, Tool};
 
 mod checks;
@@ -25,13 +26,11 @@ mod finding;
 mod logins;
 mod offered;
 mod reading;
-mod response;
 mod tickets;
 mod writing;
 
 use logins::login_for;
 use reading::RepositoryView;
-use response::Response;
 
 const TOOL: Tool = Tool {
     brand: "Gitea",
@@ -159,7 +158,7 @@ impl Gitea {
             Some(429) => return Err(self.pause(host, &response)),
             Some(status) if !(200..300).contains(&status) => {
                 let said = format!("Gitea API returned HTTP {status}");
-                return Err(self.program.refused(&args, &said));
+                return Err(self.program.refused(&args, &said, ""));
             }
             _ => {}
         }
@@ -224,7 +223,7 @@ impl Gitea {
         ];
         let printed = self.run(place, &args).await?;
         let nothing = "tea reported a created pull request but returned no URL";
-        opened(&printed, "/pulls/").ok_or_else(|| self.program.refused(&args, nothing))
+        opened(&printed, "/pulls/").ok_or_else(|| self.program.refused(&args, nothing, ""))
     }
 
     async fn act(&self, place: &Place, allowed: Allowed) -> Result<(), Failure> {
