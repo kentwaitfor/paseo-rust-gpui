@@ -8,7 +8,7 @@ use gpui::{
     ScrollHandle, Task, WeakEntity, Window, div, px,
 };
 use paseo_client::providers::Catalog;
-use paseo_hosts::{Direct, Look, Route, ServerId, address};
+use paseo_hosts::{Connection, Look, Route, ServerId, place};
 use paseo_profiles_view::{ProfilesPage, Reach as ProfilesReach};
 use paseo_settings::host::HostSettings;
 use paseo_settings::providers::Provider;
@@ -69,7 +69,7 @@ pub enum HostChange {
     Rename(ServerId, String),
     Look(ServerId, Look),
     Remove(ServerId),
-    RemoveWay(ServerId, Direct),
+    RemoveWay(ServerId, Connection),
 }
 
 /// The person is done with the settings.
@@ -350,7 +350,7 @@ impl SettingsScreen {
             }
             Wish::RemoveWay(id, connection) => {
                 let title = Route::of(&connection, false).title();
-                let way = format!("{title} ({})", address(&connection.endpoint));
+                let way = format!("{title} ({})", place(&connection));
                 let ask = Ask {
                     sheet: names::REMOVE_ROUTE_SHEET,
                     button: names::REMOVE_ROUTE_CONFIRM,

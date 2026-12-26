@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Task, Window};
-use paseo_hosts::{Appearance, Direct, Endpoint, Machine, ServerId};
+use paseo_hosts::{Appearance, Connection, Direct, Endpoint, Machine, ServerId};
 use paseo_settings::Device;
 use paseo_settings::host::{Change, HostSettings, Metadata, RESUME_PROMPT, Resume, Runtime, Tools};
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
@@ -484,10 +484,10 @@ pub fn host(has_mcp_server: bool) -> Host {
 /// One that is reached, with a second way that is not used, and one that is not.
 pub fn known() -> Vec<Known> {
     let way = |place: &str, speed, is_active| Way {
-        connection: Direct {
+        connection: Connection::Tcp(Direct {
             endpoint: Endpoint::read(place).expect("an address"),
             use_tls: false,
-        },
+        }),
         speed,
         is_active,
     };
@@ -516,7 +516,10 @@ pub fn measured() -> Known {
     host.id = ServerId::new("srv_parity").expect("an id");
     host.ways.truncate(1);
     // Short, because text is wider here than it is there.
-    host.ways[0].connection.endpoint = Endpoint::read("box:7000").expect("an address");
+    host.ways[0].connection = Connection::Tcp(Direct {
+        endpoint: Endpoint::read("box:7000").expect("an address"),
+        use_tls: false,
+    });
     host.ways[0].speed = Speed::Unknown;
     host
 }

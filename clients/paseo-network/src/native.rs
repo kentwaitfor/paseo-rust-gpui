@@ -1,5 +1,6 @@
 //! Mac, Linux and iOS.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -13,7 +14,7 @@ use rustls::ClientConfig;
 use rustls::pki_types::{InvalidDnsNameError, ServerName};
 use rustls_platform_verifier::ConfigVerifierExt;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UnixStream};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
@@ -58,10 +59,11 @@ impl Network for Native {
     ) -> NativeSocket {
         let (sender, orders) = unbounded_channel();
         let request = request(address, password);
+        let local = address.socket().map(Path::to_owned);
         let waiting = Arc::new(AtomicUsize::new(0));
         let sent = waiting.clone();
         tokio::spawn(async move {
-            if let Err(failure) = run(request, orders, &sent, &reports).await {
+            if let Err(failure) = run(request, local, orders, &sent, &reports).await {
                 reports.send(Report::Failed(Some(failure.to_string())));
             }
         });
@@ -106,6 +108,8 @@ pub(crate) enum Failure {
     Refused(u16),
     #[error("{0}")]
     WebSocket(Box<Error>),
+    #[error("Failed to connect to local daemon socket: {0}")]
+    Local(Box<Failure>),
 }
 
 impl From<Error> for Failure {
@@ -146,12 +150,13 @@ type WebSocket = WebSocketStream<Box<dyn Stream>>;
 /// Lives as long as the WebSocket.
 async fn run(
     request: Result<Request, Error>,
+    local: Option<PathBuf>,
     mut orders: UnboundedReceiver<Order>,
     waiting: &AtomicUsize,
     reports: &Reports,
 ) -> Result<(), Failure> {
     let socket = tokio::select! {
-        socket = connect(request?) => socket?,
+        socket = connect(request?, local) => socket?,
         // Before it is open, there is nothing to order but its end.
         _ = orders.recv() => return Ok(()),
     };
@@ -166,13 +171,25 @@ async fn run(
     }
 }
 
-async fn connect(request: Request) -> Result<WebSocket, Failure> {
+/// `local` is the Unix socket of a daemon on this machine.
+async fn connect(request: Request, local: Option<PathBuf>) -> Result<WebSocket, Failure> {
+    if let Some(local) = local {
+        let greeted = async {
+            let stream = UnixStream::connect(local).await?;
+            greet(request, Box::new(stream)).await
+        };
+        return greeted.await.map_err(|why| Failure::Local(Box::new(why)));
+    }
     let host = request.uri().host().unwrap_or_default();
     let host = host.trim_matches(['[', ']']).to_owned();
     let is_secure = request.uri().scheme_str() == Some("wss");
     let port = request.uri().port_u16();
     let port = port.unwrap_or(if is_secure { 443 } else { 80 });
     let stream = reach(host, port, is_secure).await?;
+    greet(request, stream).await
+}
+
+async fn greet(request: Request, stream: Box<dyn Stream>) -> Result<WebSocket, Failure> {
     let limits = WebSocketConfig::default()
         .max_message_size(Some(LARGEST))
         .max_frame_size(Some(LARGEST));
