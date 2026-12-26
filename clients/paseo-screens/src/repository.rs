@@ -36,6 +36,12 @@ pub(crate) struct ToArchive;
 
 impl EventEmitter<ToArchive> for Repository {}
 
+/// What was there before stays as long as nothing else came.
+fn replace<T>(before: &mut Fetched<T>, mut now: Fetched<T>) {
+    now.value = now.value.or_else(|| before.value.take());
+    *before = now;
+}
+
 /// Who sees what of a repository.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Watcher {
@@ -46,6 +52,13 @@ pub(crate) enum Watcher {
     Commit,
     /// The panel of the pull request.
     Request,
+}
+
+/// What the daemon said last about a folder.
+#[derive(Default)]
+pub(crate) struct Said {
+    status: Option<Arc<CheckoutStatus>>,
+    request: Option<Arc<PullRequestStatus>>,
 }
 
 pub(crate) struct Repository {
@@ -112,6 +125,20 @@ impl Repository {
 
     pub(crate) fn button(&self) -> &Entity<GitButton> {
         &self.button
+    }
+
+    pub(crate) fn said(&self) -> Said {
+        Said {
+            status: self.status.value.clone(),
+            request: self.request.value.clone(),
+        }
+    }
+
+    /// Shows this until the daemon says something newer.
+    pub(crate) fn recall(&mut self, said: Said, cx: &mut Context<Self>) {
+        self.status.value = said.status;
+        self.request.value = said.request;
+        self.show(cx);
     }
 
     /// False also as long as nobody knows.
@@ -201,8 +228,8 @@ impl Repository {
 
     fn hear(&mut self, news: FromCheckout, cx: &mut Context<Self>) {
         match news {
-            FromCheckout::Status(status) => self.status = status,
-            FromCheckout::PullRequest(request) => self.request = request,
+            FromCheckout::Status(status) => replace(&mut self.status, status),
+            FromCheckout::PullRequest(request) => replace(&mut self.request, request),
             FromCheckout::Commits(commits) => self.commits = commits,
             FromCheckout::Activity(activity, shown) => self.activity = (activity, shown),
             FromCheckout::Changes(diff) => self.diff = diff,

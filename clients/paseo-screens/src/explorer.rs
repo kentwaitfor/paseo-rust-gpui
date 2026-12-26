@@ -18,7 +18,7 @@ use crate::changes::{ChangesPane, MakeTree};
 use crate::commit::CommitPane;
 use crate::daemon::{Can, Daemon};
 use crate::programs::Near;
-use crate::repository::{Repository, ToArchive, Watcher};
+use crate::repository::{Repository, Said, ToArchive, Watcher};
 use crate::request::RequestPane;
 use crate::screens::Clock;
 use crate::tree::FilesPane;
@@ -126,6 +126,8 @@ struct Kept {
     tabs: BTreeMap<ChangesTab, Layout>,
     /// Where the changes were to see before.
     seen: BTreeSet<Watcher>,
+    /// What an earlier connection to the daemon had said about the folder.
+    said: Option<Said>,
 }
 
 /// What the daemon says about a workspace.
@@ -170,6 +172,16 @@ impl ExplorerPane {
             finds_request: false,
             news: News::default(),
         }
+    }
+
+    /// Goes on with another connection to the same daemon.
+    pub(crate) fn connect_anew(&mut self, daemon: Rc<dyn Daemon>, cx: &App) {
+        self.keep(cx);
+        if let Some(repository) = &self.parts.repository {
+            self.kept.said = Some(repository.read(cx).said());
+        }
+        self.parts = Parts::default();
+        self.daemon = daemon;
     }
 
     pub(crate) fn repository(&self) -> Option<&Entity<Repository>> {
@@ -248,6 +260,7 @@ impl ExplorerPane {
     ) {
         if around.folder.is_some() && self.folder.as_deref() != around.folder {
             self.folder = around.folder.map(String::from);
+            self.kept.said = None;
             self.parts = Parts::default();
             cx.notify();
         }
@@ -263,6 +276,9 @@ impl ExplorerPane {
                 cx.emit(ExplorerEvent::Archive);
             })
             .detach();
+            if let Some(said) = self.kept.said.take() {
+                own.update(cx, |own, cx| own.recall(said, cx));
+            }
             cx.observe(&own, |_, _, cx| cx.emit(ExplorerEvent::Repository))
                 .detach();
             own

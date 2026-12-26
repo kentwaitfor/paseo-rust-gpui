@@ -215,6 +215,10 @@ impl Screens {
     /// there with this id.
     pub fn add_host(&mut self, host: HostId, daemon: Rc<dyn Daemon>, cx: &mut Context<Self>) {
         self.let_go(&host);
+        for (_, pane) in self.explorers.iter().filter(|(key, _)| key.host == host) {
+            let daemon = daemon.clone();
+            pane.update(cx, |pane, cx| pane.connect_anew(daemon, cx));
+        }
         let web = self.web.clone();
         let album = album(Some(daemon.clone()), web);
         // The chats that are open go on with it.
@@ -228,9 +232,15 @@ impl Screens {
             }
             None => cx.new(|_| album),
         };
+        // It is the same daemon, so what it said about itself still counts.
+        let told = self.hosts.at(&host).map(|before| Told {
+            is_connected: false,
+            reach: crate::Reach::default(),
+            ..before.told.clone()
+        });
         let own = HostState {
             daemon,
-            told: Told::default(),
+            told: told.unwrap_or_default(),
             chats: chats::Shown::default(),
             activities: Rc::default(),
             labels: Labels::default(),
@@ -262,6 +272,7 @@ impl Screens {
         self.labels.retain(|key, _| key.host() != host);
         self.failed_setups.forget_host(host);
         self.was_told.retain(|key| key.host != *host);
+        self.explorers.retain(|key, _| key.host != *host);
         self.icons
             .update(cx, |icons, cx| icons.forget_host(host, cx));
         let editor = self.profile_editor.as_ref();
@@ -289,7 +300,6 @@ impl Screens {
     /// Ends all that asks this daemon by itself.
     fn let_go(&mut self, host: &HostId) {
         self.forget_told(host);
-        self.explorers.retain(|key, _| key.host != *host);
         self.files.retain(|(key, _), _| key.host != *host);
         self.setups.retain(|key, _| key.host != *host);
         self.terminals.retain(|key, _| key.host() != host);

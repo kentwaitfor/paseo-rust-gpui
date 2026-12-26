@@ -3,11 +3,13 @@
 use std::cell::{Cell, RefCell};
 
 use paseo_hosts::Refusal;
+use paseo_new_tab_view::names as new_tab;
 use paseo_screens::Reach;
 use paseo_ui::names::EXPLORER_TOGGLE;
 use paseo_ui::shell::{AboutRefusal, RefusalWanted};
 use paseo_workspaces_view::names::HEADER_REFUSAL;
 
+use super::explorer::in_git;
 use super::*;
 
 /// The app was closed while the first workspace was open, and its host has not said anything yet.
@@ -146,6 +148,25 @@ fn a_workspace_that_is_known_stays_while_its_host_is_away() {
     app.follow(told);
     assert!(!app.is_there(&names::UNREACHABLE));
     assert!(app.is_there(&agent_tab("a")));
+}
+
+#[test]
+fn a_new_tab_offers_the_same_after_a_wrong_password() {
+    let mut app = App::open(WIDE);
+    app.tell_files(vec![], true);
+    app.driver.click(&row("one"));
+    app.list("one", &[]);
+    app.show_checkout(in_git());
+    assert!(app.is_there(&new_tab::launch(paseo_workspaces::Launch::Diff)));
+    // The app connects anew, which the daemon refuses again.
+    app.add_host(&host());
+    let why = Refusal::new("incorrect_password", &[], None, "Desk");
+    app.follow(Told {
+        // The app keeps the list of the workspaces itself.
+        directory: directory_in("/repo", vec![], &["one", "two"]),
+        ..away(Reach::Refused(why))
+    });
+    assert!(app.is_there(&new_tab::launch(paseo_workspaces::Launch::Diff)));
 }
 
 #[test]
