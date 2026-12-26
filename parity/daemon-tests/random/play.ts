@@ -26,9 +26,15 @@ async function play(actions: Action[]): Promise<{ after: number; differences: st
 async function unlike(sides: Side[]): Promise<string[]> {
   const until = Date.now() + PATIENCE_MS;
   for (;;) {
+    const isLate = Date.now() > until;
+    const quiet = await Promise.all(sides.map((side) => side.isQuiet()));
+    if (!isLate && quiet.includes(false)) {
+      await delay(20);
+      continue;
+    }
     const [original, port] = await Promise.all(sides.map((side) => side.state()));
     const found = differences(original, port);
-    if (found.length === 0 || Date.now() > until) return found;
+    if (found.length === 0 || isLate) return found;
     await delay(50);
   }
 }

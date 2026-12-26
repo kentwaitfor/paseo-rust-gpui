@@ -40,6 +40,8 @@ export class Side {
   readonly #workspaces: Workspace[] = [];
   readonly #agents: string[] = [];
   readonly #terminals: string[] = [];
+  /** Agents that got the prompt whose turn does not end by itself. */
+  readonly #slow = new Set<string>();
 
   private constructor(original: boolean) {
     this.#original = original;
@@ -83,6 +85,9 @@ export class Side {
   async #connect(): Promise<void> {
     this.#client = new DaemonClient({ url: this.#daemon.url, clientId: `random_${this.#original}_${(this.#clients += 1)}` });
     await this.#client.connect();
+    // As Paseo's app does. It also lets a daemon watch the repositories.
+    await this.#client.fetchAgents({ subscribe: {} });
+    await this.#client.fetchWorkspaces({ subscribe: {} });
   }
 
   async close(): Promise<void> {
@@ -177,6 +182,7 @@ export class Side {
           const modeId = pick(MODES, "mode");
           const created = await client.createAgent({ ...PROVIDER, cwd, workspaceId: id, modeId, ...(prompt && { initialPrompt: prompt }) });
           this.#agents.push(created.id);
+          if (action.prompt === "slow") this.#slow.add(created.id);
           // How far it is by now is up to chance.
           return { id: created.id };
         }
@@ -215,6 +221,7 @@ export class Side {
     if (agent !== undefined) {
       switch (action.do) {
         case "send":
+          if (action.prompt === "slow") this.#slow.add(agent);
           await client.sendMessage(agent, PROMPTS[action.prompt as keyof typeof PROMPTS]);
           return;
         case "cancel":
@@ -260,6 +267,12 @@ export class Side {
     const { id, projectId, workspaceDirectory: folder } = workspace;
     if (!this.#workspaces.some((known) => known.id === id)) this.#workspaces.push({ id, folder });
     if (projectId && !this.#projects.includes(projectId)) this.#projects.push(projectId);
+  }
+
+  /** Whether nothing goes on that will end soon. */
+  async isQuiet(): Promise<boolean> {
+    const found = await Promise.all(this.#agents.map((id) => this.#client.fetchAgent(id).catch(() => null)));
+    return found.every((one) => !one || this.#slow.has(one.agent.id) || !["initializing", "running"].includes(one.agent.status));
   }
 
   /** All that a client can read. */

@@ -3,6 +3,8 @@
 
 /** Times of the file system and names that both daemons make up for each request or start. */
 const LEFT_OUT = new Set(["requestId", "generation", "modifiedAt", "revision"]);
+/** How many rows a conversation has. Both daemons put together what comes within 60 milliseconds. */
+for (const name of ["seq", "seqStart", "seqEnd", "sourceSeqRanges", "minSeq", "maxSeq", "nextSeq", "collapsed"]) LEFT_OUT.add(name);
 /** Paseo's Codex turns have a counter in their id. The port's have none, and nobody reads it. */
 const ID = /(?:codex-turn-)?(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-\d+)?|\b(?:wks|prj|srv)_[0-9a-f]+\b/g;
 const TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
