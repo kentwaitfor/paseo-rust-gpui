@@ -81,6 +81,8 @@ mod center;
 mod center_entries;
 #[path = "screens/changing.rs"]
 mod changing;
+#[path = "screens/choosing_host.rs"]
+mod choosing_host;
 #[path = "screens/commands.rs"]
 mod commands;
 #[path = "screens/comments.rs"]
@@ -163,6 +165,8 @@ mod syncing;
 mod tasks;
 #[path = "screens/two_windows.rs"]
 mod two_windows;
+#[path = "screens/unreachable.rs"]
+mod unreachable;
 #[path = "screens/web.rs"]
 mod web;
 #[path = "screens/workspace_archives.rs"]
@@ -368,6 +372,10 @@ fn all<'a>(ids: impl Iterator<Item = &'a str>) -> String {
 }
 
 impl Daemon for Asked {
+    fn reach_again(&self) {
+        self.note("reach again".into());
+    }
+
     fn view(&self, agents: &BTreeSet<AgentId>) {
         self.note(format!("view {}", all(agents.iter().map(AgentId::as_str))));
     }

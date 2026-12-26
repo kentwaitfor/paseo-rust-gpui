@@ -59,6 +59,12 @@ pub const UNARCHIVE_ERROR: Name = Name::new("agent-unarchive-error");
 /// reason, the problem of a failed look and the two buttons.
 pub const AWAY: Name = Name::new("workspace-away");
 pub const AWAY_REASON: Name = Name::new("workspace-away-reason");
+pub const UNREACHABLE: Name = Name::new("workspace-unreachable");
+pub const REFUSED: Name = Name::new("workspace-unreachable-refusal");
+pub const REFUSED_WHY: Name = Name::new("workspace-refusal-description");
+pub const REFUSED_BY: Name = Name::new("workspace-refusal-host-message");
+pub const REACH_AGAIN: Name = Name::new("workspace-refusal-primary-action");
+pub const MANAGE_HOST: Name = Name::new("workspace-manage-host");
 pub const AWAY_BACK: Name = Name::new("workspace-away-back");
 pub const AWAY_RETRY: Name = Name::new("workspace-away-retry");
 pub const AWAY_NAME: Name = Name::new("workspace-archived-name");

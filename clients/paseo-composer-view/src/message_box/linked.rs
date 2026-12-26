@@ -23,12 +23,15 @@ impl MessageBox {
     }
 
     /// The change requests of one project say nothing about another one.
-    pub fn remove_changes(&mut self, cx: &mut Context<Self>) {
+    /// Tells whether there were any.
+    pub fn remove_changes(&mut self, cx: &mut Context<Self>) -> bool {
         let own = self.items().iter().filter_map(Item::reference);
         let changes: Vec<_> = own.filter(|one| one.kind == Kind::ChangeRequest).collect();
+        let has_some = !changes.is_empty();
         for change in changes {
             self.remove(change, cx);
         }
+        has_some
     }
 
     /// Whether something here depends on where the repository is hosted. The daemon has to start a

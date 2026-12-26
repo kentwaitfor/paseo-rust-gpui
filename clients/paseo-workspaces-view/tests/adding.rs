@@ -8,13 +8,15 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Bounds, Context, Entity, Pixels, Size, Window, point, px, size};
 use paseo_ui::driver::Driver;
+use paseo_ui::icon::Icon;
 use paseo_ui::names::Name;
 use paseo_ui::shell::Shell;
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
 use paseo_workspaces::HostId;
-use paseo_workspaces::adding::{Abilities, Adding, Answer, Repository, Target, Wish};
-use paseo_workspaces_view::{AddProject, AddProjectEvent, Asks, names};
+use paseo_workspaces::adding::{Abilities, Answer, Repository, Target, Wish};
+use paseo_workspaces_view::new_workspace::{Daemon, Link};
+use paseo_workspaces_view::{AddProject, AddProjectEvent, Asks, Home, names};
 
 const DESKTOP: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(800.));
@@ -41,6 +43,26 @@ fn target(can: Abilities) -> Target {
     }
 }
 
+fn home(target: Target) -> Home {
+    let link = if target.is_online {
+        Link::Online
+    } else {
+        Link::Offline
+    };
+    Home {
+        machine: Daemon {
+            id: target.id.0.clone(),
+            label: target.name.clone().into(),
+            icon: Icon::Server,
+            link,
+            way: None,
+        },
+        projects: vec!["/src/repo".into()],
+        last_location: None,
+        target,
+    }
+}
+
 struct Try {
     driver: Driver,
     sheet: Entity<AddProject>,
@@ -62,8 +84,8 @@ impl Try {
         let heard = asked.clone();
         let sheet = driver.update(|window, cx| {
             let sheet = cx.new(|cx| {
-                let adding = Adding::new(targets, None);
-                AddProject::new(adding, vec!["/src/repo".into()], None, window, cx)
+                let homes = targets.into_iter().map(home).collect();
+                AddProject::new(homes, None, window, cx)
             });
             cx.subscribe(&sheet, move |_, event: &AddProjectEvent, _| {
                 heard.borrow_mut().push(event.clone());
@@ -143,7 +165,7 @@ impl Try {
             .take()
             .into_iter()
             .filter_map(|event| match event {
-                AddProjectEvent::Submit(_, wish) => Some(wish),
+                AddProjectEvent::Submit(_, _, wish) => Some(wish),
                 _ => None,
             });
         let wish = wishes.next();
@@ -300,7 +322,7 @@ fn a_failure_is_told_and_gone_with_the_next_try() {
     app.find(&[]);
     app.driver.press("enter");
     let asked = app.asked.take();
-    let [AddProjectEvent::Submit(attempt, _)] = &asked[..] else {
+    let [AddProjectEvent::Submit(_, attempt, _)] = &asked[..] else {
         panic!("{asked:?}");
     };
     let attempt = *attempt;

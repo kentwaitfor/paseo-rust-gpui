@@ -1,5 +1,6 @@
 //! The sheet for adding a project. `paseo_workspaces::adding` decides what is in it.
 
+mod host;
 mod location;
 mod results;
 
@@ -8,7 +9,7 @@ use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, FocusHandle, Keystroke, Pixels, SharedString,
     Subscription, Task, TextInputAction, Window, div, px,
 };
-use paseo_ui::control::Tooltip;
+use paseo_ui::control::{Control, Tooltip};
 use paseo_ui::floating::Side;
 use paseo_ui::font::lines;
 use paseo_ui::form::{self, State};
@@ -22,11 +23,13 @@ use paseo_ui::shortcut::{Keyboard, Shortcut};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::text_field::{Help, Kind, TextField, TextFieldEvent};
 use paseo_ui::theme::ActiveTheme;
+use paseo_workspaces::HostId;
 use paseo_workspaces::adding::{
-    Adding, Answer, Attempt, Known, Page, Question, Repository, Search, Step, Target, Wanted, Way,
-    Wish,
+    Adding, Answer, Attempt, Known, Page, Question, Repository, Search, Step, Wanted, Way, Wish,
 };
 
+pub use self::host::Home;
+use self::host::{Hosts, known, targets};
 use self::location::Location;
 use self::results::Results;
 use crate::names;
@@ -43,8 +46,8 @@ pub enum Asks {
 pub enum AddProjectEvent {
     FindFolders(Asks, Question),
     FindRepositories(Question),
-    /// The sheet waits until it is told how that went.
-    Submit(Attempt, Wish),
+    /// For this daemon. The sheet waits until it is told how that went.
+    Submit(HostId, Attempt, Wish),
     /// To choose a folder in the system's own window.
     Browse,
     AddHost,
@@ -53,9 +56,8 @@ pub enum AddProjectEvent {
 /// Open it as a sheet.
 pub struct AddProject {
     adding: Adding,
-    /// The folders of the projects that there are.
-    projects: Vec<String>,
-    last_location: Option<String>,
+    homes: Vec<Home>,
+    hosts: Hosts,
     /// Each way has a new one.
     field: Entity<TextField>,
     results: Results,
@@ -70,22 +72,21 @@ impl EventEmitter<AddProjectEvent> for AddProject {}
 impl EventEmitter<Done> for AddProject {}
 
 impl AddProject {
-    /// `projects` are the folders of the projects that there are, and `last_location` is where the
-    /// last new one went.
+    /// For the `preferred` daemon if that is there, or else for the first one that is.
     pub fn new(
-        adding: Adding,
-        projects: Vec<String>,
-        last_location: Option<String>,
+        homes: Vec<Home>,
+        preferred: Option<&HostId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let adding = Adding::new(targets(&homes), preferred);
         let field = Self::new_field(&adding, window, cx);
         let mut sheet = Self {
             _heard: cx.subscribe_in(&field, window, Self::hear_field),
             field,
             adding,
-            projects,
-            last_location,
+            homes,
+            hosts: Hosts::new(window, cx),
             results: Results::default(),
             location: Location::new(cx),
             focus: cx.focus_handle(),
@@ -98,15 +99,9 @@ impl AddProject {
     }
 
     /// Takes over what is known of the daemons.
-    pub fn follow(
-        &mut self,
-        targets: Vec<Target>,
-        projects: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.adding.set_targets(targets);
-        self.projects = projects;
+    pub fn follow(&mut self, homes: Vec<Home>, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding.set_targets(targets(&homes));
+        self.homes = homes;
         self.changed(window, cx);
     }
 
@@ -175,10 +170,7 @@ impl AddProject {
     }
 
     fn known(&self) -> Known<'_> {
-        Known {
-            projects: &self.projects,
-            last_location: self.last_location.as_deref(),
-        }
+        known(&self.homes, self.adding.target())
     }
 
     fn page(&self) -> Page {
@@ -273,31 +265,31 @@ impl AddProject {
         self.field.update(cx, |field, cx| {
             field.set_disabled(is_disabled, cx);
         });
+        self.follow_hosts(window, cx);
         self.follow_rows(&page, window, cx);
         self.follow_location(&page, window, cx);
         cx.notify();
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let known = Known {
-            projects: &self.projects,
-            last_location: self.last_location.as_deref(),
-        };
+        let known = known(&self.homes, self.adding.target());
         let begun = self.adding.submit(known);
         self.begin(begun, cx);
         self.changed(window, cx);
     }
 
     fn begin(&self, begun: Option<(Attempt, Wish)>, cx: &mut Context<Self>) {
-        if let Some((attempt, wish)) = begun {
-            cx.emit(AddProjectEvent::Submit(attempt, wish));
+        if let Some(((attempt, wish), target)) = begun.zip(self.adding.target()) {
+            let host = target.id.clone();
+            cx.emit(AddProjectEvent::Submit(host, attempt, wish));
         }
     }
 
     /// The keys that work wherever the keyboard is, also in the field. True if it was one.
     fn hear_moves(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // With no daemon there is nothing to go to.
-        if self.adding.target().is_none() || self.location.is_open(cx) {
+        let has_list = self.location.is_open(cx) || self.hosts.is_open(cx);
+        if self.adding.target().is_none() || has_list {
             return false;
         }
         let held = key.modifiers;
@@ -324,10 +316,7 @@ impl AddProject {
             "up" => Step::Previous,
             _ => return false,
         };
-        let known = Known {
-            projects: &self.projects,
-            last_location: self.last_location.as_deref(),
-        };
+        let known = known(&self.homes, self.adding.target());
         let has_rows = self.adding.step(step, known);
         self.changed(window, cx);
         has_rows
@@ -510,6 +499,15 @@ impl Filling for AddProject {
         "Add project".into()
     }
 
+    fn header_actions(
+        &mut self,
+        _: Sizing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Control> {
+        self.draw_host(window, cx).into_iter().collect()
+    }
+
     fn body(
         &mut self,
         sizing: Sizing,
@@ -579,7 +577,7 @@ impl Filling for AddProject {
     }
 
     fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.location.close(window, cx)
+        self.location.close(window, cx) || self.hosts.close(window, cx)
     }
 
     fn hear_key(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {

@@ -253,10 +253,15 @@ impl Choosing {
     }
 
     pub fn pick_no_project(&mut self, offer: Offer<'_>, last: Option<&str>) {
+        self.leave_project();
+        self.follow(offer, last);
+    }
+
+    /// The same, for who [follows](Self::follow_from) by themselves after that.
+    pub fn leave_project(&mut self) {
         self.picked_no_project = true;
         self.picked = None;
         self.now = None;
-        self.follow(offer, last);
     }
 }
 

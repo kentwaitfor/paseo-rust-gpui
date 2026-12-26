@@ -117,6 +117,11 @@ impl Screens {
 
     /// Asks what is not known yet, and makes room for the workspace once it is there.
     pub(crate) fn follow_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.away.is_none()
+            && let Some(key) = self.selected.clone().filter(|_| self.is_cut_off())
+        {
+            self.miss(key, false, cx);
+        }
         let is_open =
             |key: &WorkspaceKey| self.page.is_none() && self.selected.as_ref() == Some(key);
         let Some(away) = self.away.as_ref() else {
@@ -349,14 +354,12 @@ impl Screens {
     pub(crate) fn draw_away(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let away = self.away.as_ref()?;
         let told = self.hosts.told(&away.key.host);
-        let page = if told.is_connected || away.is_returning {
-            away.gone.page(told.archive.help())
-        } else {
-            Page::Loading
-        };
         let name = told.name.clone();
         let name = name.unwrap_or_else(|| away.key.host.0.clone());
-        Some(match page {
+        if !told.is_connected && !away.is_returning {
+            return Some(Self::draw_unreachable(&told.reach, &name, window, cx));
+        }
+        Some(match away.gone.page(told.archive.help()) {
             Page::Loading => waiting::loading(names::WORKSPACE_LOADING, "Loading workspace", cx)
                 .into_any_element(),
             Page::Missing => Self::unavailable("Workspace unavailable", name, window, cx),
@@ -504,7 +507,7 @@ impl Screens {
     }
 }
 
-fn sizing(window: &Window) -> Sizing {
+pub(crate) fn sizing(window: &Window) -> Sizing {
     if is_compact(window) {
         Sizing::Touch
     } else {
@@ -512,7 +515,7 @@ fn sizing(window: &Window) -> Sizing {
     }
 }
 
-fn middle(window: &Window, cx: &App) -> Div {
+pub(crate) fn middle(window: &Window, cx: &App) -> Div {
     let theme = cx.theme();
     div()
         .size_full()
@@ -526,7 +529,7 @@ fn middle(window: &Window, cx: &App) -> Div {
         .line_height(line_height(theme.font_sizes.base, window))
 }
 
-fn texts() -> Div {
+pub(crate) fn texts() -> Div {
     div()
         .max_w(px(520.))
         .flex()
@@ -536,11 +539,11 @@ fn texts() -> Div {
         .text_center()
 }
 
-fn muted(cx: &App) -> Div {
+pub(crate) fn muted(cx: &App) -> Div {
     div().text_color(cx.theme().colors.foreground_muted)
 }
 
-fn problem(why: String, cx: &App) -> Stateful<Div> {
+pub(crate) fn problem(why: String, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let line = (f32::from(theme.font_sizes.base) * 1.4).round();
     div()

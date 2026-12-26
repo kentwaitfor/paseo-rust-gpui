@@ -6,7 +6,7 @@ use paseo_workspaces_view::new_workspace::names as form;
 use super::*;
 
 const FIRST: &str = "host";
-const SECOND: &str = "other";
+pub(crate) const SECOND: &str = "other";
 
 fn told_by(host: &str) -> Told {
     Told {
@@ -17,7 +17,7 @@ fn told_by(host: &str) -> Told {
 
 impl App {
     /// Adds a second host beside the one that is there.
-    fn add_second(&mut self) {
+    pub(crate) fn add_second(&mut self) {
         self.add_host(&HostId(SECOND.into()));
     }
 
@@ -230,6 +230,9 @@ fn the_last_workspace_waits_for_its_host_and_not_for_another() {
     app.host = HostId(FIRST.into());
     app.follow(told_by(FIRST));
     assert!(!app.is_there(&form::PROJECT));
+    let screens = app.screens.clone();
+    let open = app.driver.update(|_, cx| screens.read(cx).open_host());
+    assert_eq!(open, Some(HostId(SECOND.into())));
     app.host = HostId(SECOND.into());
     app.follow(told_by(SECOND));
     assert!(!app.is_there(&form::PROJECT));

@@ -3,7 +3,7 @@
 mod folder;
 pub(crate) mod report;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -140,6 +140,8 @@ pub(crate) struct Connected {
     known: RefCell<paseo_hosts::Host>,
     /// The kind of machine that it runs on, as it said last.
     kind: RefCell<Option<String>>,
+    /// Whether it was reached since the app started.
+    was_reached: Cell<bool>,
     connection: Direct,
     pub(crate) client: Client,
     directory: FollowedDirectory,
@@ -268,6 +270,10 @@ impl std::ops::Deref for Shared {
 }
 
 impl Daemon for Shared {
+    fn reach_again(&self) {
+        self.client.came_to_front();
+    }
+
     fn view(&self, agents: &BTreeSet<AgentId>) {
         let ids = || agents.iter().map(ToString::to_string);
         self.viewer.show(ids());
@@ -848,6 +854,29 @@ impl Connected {
         });
     }
 
+    fn reach(&self, status: &Status) -> paseo_screens::Reach {
+        use paseo_screens::Reach;
+
+        if status.state == State::Connected {
+            self.was_reached.set(true);
+        }
+        if let Some(why) = &status.rejection {
+            let (known, message) = (self.known.borrow(), why.message.as_deref());
+            let refusal = Refusal::new(&why.reason, &why.accepts, message, known.label());
+            return Reach::Refused(refusal);
+        }
+        match &status.state {
+            State::Connected => Reach::Online,
+            State::Idle | State::Connecting { .. } => Reach::Connecting,
+            State::Closed => Reach::Offline,
+            State::Disconnected { .. } if !self.was_reached.get() => Reach::Connecting,
+            State::Disconnected { reason, .. } => {
+                let why = reason.clone().or_else(|| status.last_error.clone());
+                why.map_or(Reach::Offline, Reach::Failed)
+            }
+        }
+    }
+
     fn told(&self) -> Told {
         let config = self.config.shown().config;
         let profiles = config
@@ -866,6 +895,7 @@ impl Connected {
             machine: describe(kind.as_deref(), &known, &self.connection),
             host: server.map(|server| server.server_id.clone()),
             is_connected: status.state == State::Connected,
+            reach: self.reach(&status),
             name: Some(known.label().to_owned()),
             has_times: can("workspaceSortTimes"),
             has_queue: can("agentMessageQueue"),
@@ -997,6 +1027,7 @@ fn follow_host(
         host: host.clone(),
         known: RefCell::new(known),
         kind: RefCell::default(),
+        was_reached: Cell::default(),
         connection: link.connection.clone(),
         client: client.clone(),
         directory: client.directory(),
@@ -1132,6 +1163,7 @@ pub(crate) fn connect(
             | Asked::AgentProfiles
             | Asked::ToggleSettings
             | Asked::Diagnostics
+            | Asked::DaemonSettings
             | Asked::TerminalProfiles => {}
         })
         .detach();
@@ -1189,7 +1221,16 @@ impl Daemons {
         if last.is_some_and(|last| daemons.hosts.find(&last).is_some()) {
             let _ = daemons.shell.update(cx, |shell, cx| shell.start(cx));
         }
+        daemons.start(cx);
         daemons
+    }
+
+    /// Leaves the logo for the page for a new workspace, as soon as there is a host to make one on.
+    /// As in Paseo, none of them has to be there for that.
+    fn start(&self, cx: &mut Context<Self>) {
+        if !self.hosts.all().is_empty() && !self.waits_for_setup(cx) {
+            let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
+        }
     }
 
     fn follow(
@@ -1260,16 +1301,14 @@ impl Daemons {
                 self.arrive(id, window, cx);
                 return;
             }
-            // The setup can't be decided then.
-            State::Disconnected { .. } if self.waits_for_setup(id, cx) => {
-                let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
-            }
             // It goes on trying, and leaves the welcome behind when it connects.
-            State::Disconnected { .. } if self.is_alone() => {
-                let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+            State::Disconnected { .. } if self.hosts.all().is_empty() => {
+                if self.is_alone() {
+                    let _ = self.shell.update(cx, |shell, cx| shell.welcome(cx));
+                }
             }
-            State::Idle | State::Connecting { .. } | State::Disconnected { .. } | State::Closed => {
-            }
+            State::Disconnected { .. } => self.start(cx),
+            State::Idle | State::Connecting { .. } | State::Closed => {}
         }
         self.tell_settings(cx);
     }
@@ -1290,9 +1329,7 @@ impl Daemons {
         self.keep(id);
         self.set_up(id, cx);
         self.follow_hosts(window, cx);
-        if !self.waits_for_setup(id, cx) {
-            let _ = self.shell.update(cx, |shell, cx| shell.start(cx));
-        }
+        self.start(cx);
     }
 
     /// Makes that the screens know just the hosts that the app keeps, each one over one link.
@@ -1596,9 +1633,21 @@ impl Daemons {
         }
     }
 
-    /// Whether the logo stays until it is known if the setup opens.
-    fn waits_for_setup(&self, id: LinkId, cx: &App) -> bool {
-        self.set_up == Some(id) && self.guide.read(cx).is_deciding(cx)
+    /// Whether the logo stays until it is known if the setup opens. Nobody finds that out while its
+    /// host is away.
+    fn waits_for_setup(&self, cx: &App) -> bool {
+        let Some(host) = self.hosts.all().first() else {
+            return false;
+        };
+        let is_away = |id: &LinkId| {
+            let link = self.links.get(id);
+            link.is_none_or(|link| {
+                let state = link.client.status().state;
+                matches!(state, State::Disconnected { .. } | State::Closed)
+            })
+        };
+        let links = self.links_to(host.server_id(), |_| true);
+        self.guide.read(cx).is_deciding(cx) && !links.iter().all(is_away)
     }
 
     /// Opens the form for a direct connection.
