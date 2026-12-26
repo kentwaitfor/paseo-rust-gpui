@@ -203,6 +203,17 @@ enum Given {
     Failed(AgentError),
 }
 
+/// A conversation that is opened again.
+#[derive(Clone, Copy)]
+enum Opens {
+    /// It was closed for a while. As in Paseo, the last error is forgotten then.
+    Closed,
+    /// It was only closed to open it anew.
+    Again,
+    /// Its program ended, and a turn goes on.
+    InTurn,
+}
+
 impl Live {
     pub fn new(
         agent: Snapshot,
@@ -304,7 +315,11 @@ impl Live {
             }
             self.forgotten().await;
         }
-        let handle = self.connect_again(false).await?;
+        self.open_anew(Opens::Closed).await
+    }
+
+    async fn open_anew(self: &Arc<Self>, what: Opens) -> Result<Arc<dyn Handle>, AgentError> {
+        let handle = self.connect_again(what).await?;
         self.judge_open_rewind(&*handle).await;
         Ok(handle)
     }
@@ -326,15 +341,17 @@ impl Live {
 
     /// Opens the conversation for a turn that has begun.
     async fn open_in_turn(self: &Arc<Self>) -> Result<Arc<dyn Handle>, AgentError> {
-        let handle = self.connect_again(true).await?;
+        let handle = self.connect_again(Opens::InTurn).await?;
         self.judge_open_rewind(&*handle).await;
         self.settle_rewind(None).await?;
         Ok(handle)
     }
 
     /// Opens the provider's conversation again. Only called with the lane held.
-    async fn connect_again(self: &Arc<Self>, in_turn: bool) -> Result<Arc<dyn Handle>, AgentError> {
+    async fn connect_again(self: &Arc<Self>, what: Opens) -> Result<Arc<dyn Handle>, AgentError> {
         let mut agent: Agent = self.state.lock().await.agent.clone().into();
+        let in_turn = matches!(what, Opens::InTurn);
+        let forgets_error = matches!(what, Opens::Closed) && agent.status() == Status::Closed;
         let provider = self
             .catalogs
             .provider(&agent.provider)
@@ -388,6 +405,9 @@ impl Live {
             state.agent.reconnect(session);
         } else {
             state.agent.reopen(session, &now());
+            if forgets_error {
+                state.agent.last_error = None;
+            }
             state.publish_agent();
             for request in handle.waiting() {
                 state.agent.ask(request, &now());
@@ -685,8 +705,12 @@ impl Live {
         if agent.session.id.is_empty() && self.handle().is_none() {
             return Err(AgentError::NoSession(agent.id.clone()));
         }
+        let what = match agent.status() {
+            Status::Closed => Opens::Closed,
+            _ => Opens::Again,
+        };
         self.shut().await;
-        self.open().await?;
+        self.open_anew(what).await?;
         let diverged = !self.catch_up().await?;
         let mut state = self.state.lock().await;
         state.publish_agent();
@@ -1759,7 +1783,7 @@ impl Live {
         let asked = waiting.iter().find(|asked| asked.id == request);
         let kinds = [RequestKind::Plan, RequestKind::Question];
         if asked.is_some_and(|asked| kinds.contains(&asked.kind)) && self.reopens_in_turn().await {
-            self.connect_again(true).await?;
+            self.connect_again(Opens::InTurn).await?;
         }
         Ok(())
     }
