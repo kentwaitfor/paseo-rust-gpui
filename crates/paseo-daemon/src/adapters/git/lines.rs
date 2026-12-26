@@ -17,10 +17,8 @@ const START: usize = 16 * 1024;
 /// How many lines a checkout changed since it left its base, with everything that is not committed. `None` if
 /// there are none, or nothing to compare with.
 pub async fn changed_lines(folder: &str, report: &Report) -> Option<Lines> {
-    let base = report.base.as_ref();
-    let base = base.map(|base| (base.name.as_str(), base.reference.as_deref()));
-    let with = Lines::compared_with(report.branch.as_deref()?, base)?;
-    let since = git(folder, &["merge-base", &with, "HEAD"]).await?;
+    let from = report.lines_from.as_deref()?;
+    let since = git(folder, &["merge-base", from, "HEAD"]).await?;
     let known = Call::new(folder, &["diff", "--shortstat", &since]);
     let (known, new) = tokio::join!(known.in_english().run(), new_lines(folder));
     Lines::read(&known.ok()?.text(), new.unwrap_or(0))
