@@ -115,7 +115,7 @@ pub struct Tabs {
     /// Where the user went last in the open files.
     lines: BTreeMap<String, Lines>,
     /// Where the user went last in the changes.
-    changed: Option<WantedFile>,
+    pub(crate) changed: Option<WantedFile>,
 }
 
 /// What a tab shows.
@@ -295,36 +295,11 @@ impl Tabs {
         self.point_at(file);
     }
 
-    /// The same from another tab, where the user goes back to when it closes.
-    pub fn go_to_file_from(&mut self, parent: &Subject, file: &FileSpot) {
-        self.go_to_from(parent, Subject::File(file.path.clone()));
-        self.point_at(file);
-    }
-
     pub(crate) fn point_at(&mut self, file: &FileSpot) {
         match file.lines {
             Some(lines) => self.lines.insert(file.path.clone(), lines),
             None => self.lines.remove(&file.path),
         };
-    }
-
-    /// Goes to a file that the user picked in a list. It takes the place of the file that is to
-    /// see, so that a look through many files leaves one tab.
-    pub fn look_at_file(&mut self, file: &FileSpot) {
-        let subject = Subject::File(file.path.clone());
-        if let Some(Subject::File(shown)) = self.selected().cloned()
-            && !self.has(&subject)
-        {
-            self.lines.remove(&shown);
-            self.replace(&Subject::File(shown), &subject);
-        }
-        self.go_to_file(file);
-    }
-
-    /// Goes to the changes, and there to a file if somebody picked one.
-    pub fn go_to_changes(&mut self, file: Option<WantedFile>) {
-        self.go_to(Subject::Changes);
-        self.changed = file;
     }
 
     /// The file that the user picked last to see its changes.
@@ -706,6 +681,7 @@ mod tests {
 
     use super::*;
     use crate::key::HostId;
+    use crate::side_pane::{OpensIn, Wish};
     use crate::testing::agent;
 
     fn own(ids: &[&str]) -> Vec<Subject> {
@@ -1052,13 +1028,13 @@ mod tests {
         tabs.go_to_file(&spot("a", Some(3)));
         tabs.go_to(Subject::Terminal("t".into()));
         // What is to see is no file.
-        tabs.look_at_file(&spot("b", None));
+        tabs.look_in(OpensIn::Main, &Wish::File(spot("b", None)), |_| true);
         let terminal = Subject::Terminal("t".into());
         assert_eq!(tabs.open(), [file("a"), terminal.clone(), file("b")]);
         // This one is open already.
-        tabs.look_at_file(&spot("a", None));
+        tabs.look_in(OpensIn::Main, &Wish::File(spot("a", None)), |_| true);
         assert_eq!(tabs.selected(), Some(&file("a")));
-        tabs.look_at_file(&spot("c", None));
+        tabs.look_in(OpensIn::Main, &Wish::File(spot("c", None)), |_| true);
         assert_eq!(tabs.open(), [file("c"), terminal, file("b")]);
         assert_eq!(tabs.selected(), Some(&file("c")));
         assert!(!alive(&tabs).contains(&file("a")));

@@ -491,6 +491,30 @@ impl Panes {
         Some(new)
     }
 
+    /// Puts a new pane at the right of all others, also of the docked one, and gives it the focus. `None`
+    /// if the groups would be too deep in each other.
+    pub(crate) fn split_all(&mut self) -> Option<PaneId> {
+        let (number, new, around) = self.new_names();
+        let parts = vec![
+            Part {
+                node: self.root.clone(),
+                share: 0.7,
+            },
+            Part {
+                node: Node::Pane(new.clone()),
+                share: 0.3,
+            },
+        ];
+        let root = Group::node(around, Direction::Row, parts)?;
+        if root.depth() > DEEPEST {
+            return None;
+        }
+        self.root = root;
+        self.named = number;
+        self.focused = new.clone();
+        Some(new)
+    }
+
     /// Names for a pane and a group. Paseo takes random ones. As there, none comes again after its
     /// pane has closed: a closed tab remembers its pane, and the shares of a group stay.
     fn new_names(&self) -> (Count, PaneId, GroupId) {

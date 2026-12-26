@@ -22,6 +22,8 @@ const LAYOUTS: &str = "layoutByWorkspace";
 const PINNED: &str = "pinnedAgentIdsByWorkspace";
 /// What the user made of the sizes of panes.
 const SIZES: &str = "splitSizesByWorkspace";
+/// The pane for what the user wants beside the rest.
+const SIDES: &str = "sidePaneIdByWorkspace";
 /// From which tab another one was opened, by their names.
 const PARENTS: &str = "parentTabIdByTabId";
 const EXPLORER: &str = "explorer";
@@ -85,7 +87,7 @@ impl Layouts {
         let parents =
             parents.filter_map(|(child, parent)| Some((named(child)?, named(parent.as_str()?)?)));
         let parents = parents.collect();
-        let paned = PanedTabs::kept(
+        let mut paned = PanedTabs::kept(
             panes,
             |id| {
                 let Some(pane) = kept.iter().find(|pane| pane["id"] == *id.0) else {
@@ -98,6 +100,9 @@ impl Layouts {
             },
             parents,
         );
+        if let Some(side) = text_of(self.of(SIDES, &id)) {
+            paned.keep_side(PaneId(side));
+        }
         let all = || kept.iter().flat_map(|pane| items(&pane["tabs"]));
         let mut lines = BTreeMap::new();
         for file in all().filter_map(|tab| file(&tab["target"])) {
@@ -175,6 +180,8 @@ impl Layouts {
         self.set(LAYOUTS, &id, Some(layout));
         let sizes = tree::sizes(panes);
         self.set(SIZES, &id, sizes);
+        let side = paned.side().map(|side| side.0.clone().into());
+        self.set(SIDES, &id, side);
         let asked: Vec<_> = tabs.asked().cloned().collect();
         self.set(PINNED, &id, (!asked.is_empty()).then(|| asked.into()));
         true

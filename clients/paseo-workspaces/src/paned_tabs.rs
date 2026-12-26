@@ -124,6 +124,8 @@ pub struct PanedTabs {
     parents: BTreeMap<Subject, Subject>,
     /// How many new tabs there were.
     news: u64,
+    /// The pane for what the user wants beside the rest. It can be gone.
+    side: Option<PaneId>,
 }
 
 impl Default for PanedTabs {
@@ -146,6 +148,7 @@ impl PanedTabs {
             rows: BTreeMap::new(),
             parents: BTreeMap::new(),
             news: 0,
+            side: None,
         };
         let ids: Vec<_> = tabs.panes.open().into_iter().cloned().collect();
         for id in ids {
@@ -179,6 +182,7 @@ impl PanedTabs {
             lasting(self, pane) == lasting(other, pane) && self.kept_in(pane) == other.kept_in(pane)
         };
         self.panes == other.panes
+            && self.side() == other.side()
             && self.lasting_parents().eq(other.lasting_parents())
             && self.panes.open().into_iter().all(is_same)
     }
@@ -455,6 +459,27 @@ impl PanedTabs {
             self.tidy();
             self.select(subject);
         }
+    }
+
+    /// The pane that stays at the side, if there is one.
+    pub fn side(&self) -> Option<&PaneId> {
+        let side = self.side.as_ref();
+        side.filter(|side| self.rows.contains_key(side))
+    }
+
+    pub(crate) fn keep_side(&mut self, side: PaneId) {
+        self.side = Some(side);
+    }
+
+    /// The same. A new one has the focus and a new tab. `None` if there is no place for it.
+    pub(crate) fn ensure_side(&mut self) -> Option<PaneId> {
+        if let Some(side) = self.side() {
+            return Some(side.clone());
+        }
+        let side = self.panes.split_all()?;
+        self.fill(&side);
+        self.side = Some(side.clone());
+        Some(side)
     }
 
     /// Puts a new pane beside another one, with this tab or without any, and gives it the focus.
