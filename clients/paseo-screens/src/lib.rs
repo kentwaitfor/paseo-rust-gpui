@@ -5,6 +5,7 @@
 
 mod adding;
 mod answers;
+mod archived;
 mod archiving;
 mod attach;
 mod attention;
@@ -19,6 +20,7 @@ mod fork;
 mod importing;
 mod labels;
 mod last;
+mod live_choices;
 mod managing;
 pub mod names;
 mod near;

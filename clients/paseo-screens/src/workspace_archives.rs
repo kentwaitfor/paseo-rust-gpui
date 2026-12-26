@@ -394,7 +394,7 @@ impl Screens {
         let screens = cx.weak_entity();
         let toast = Toast::new(text)
             .button(undo.shortcut(Shortcut::same("Z")))
-            .named(names::ARCHIVED)
+            .named(names::WORKSPACE_ARCHIVED)
             .stays(UNDO_STAYS)
             .when_gone(move |gone, cx| {
                 // This can come while the screens show another one.
