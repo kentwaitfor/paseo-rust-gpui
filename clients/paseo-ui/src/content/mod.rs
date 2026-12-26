@@ -2,6 +2,7 @@
 
 mod blocks;
 mod code;
+mod diagram;
 mod diffs;
 mod document;
 mod face;
@@ -11,7 +12,7 @@ mod markdown;
 mod page;
 mod paint;
 mod passage;
-mod picture;
+pub(crate) mod picture;
 mod plain;
 mod rows;
 mod selection;
@@ -21,7 +22,7 @@ mod style;
 
 pub use diffs::{Diffs, DiffsEvent};
 pub use listing::Listing;
-pub use markdown::{Enlarged, Followed, Hovered, KnownPlace, Markdown, Press};
+pub use markdown::{Enlarged, Followed, Hovered, KnownPlace, Markdown, Press, Reshaped};
 pub use picture::{Bitmap, Picture, thumbnail};
 pub use plain::{Lettering, Plain};
 pub use rows::{Rows, Tone, Wrapped};

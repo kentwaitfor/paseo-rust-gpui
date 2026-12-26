@@ -14,7 +14,8 @@ use super::blocks::{Block, Blocks, Bullet, Content, Copies, Figure, Group, Marke
 use super::face::{Face, Fonts};
 use super::passage::{Line, ObjectKind, Passage};
 use super::style::{
-    CELL_PADDING, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER, TABLE_RADIUS, VIDEO_ASPECT,
+    CELL_PADDING, CODE_RADIUS, PICTURE_HEIGHT, PICTURE_RADIUS, TABLE_BORDER, TABLE_RADIUS,
+    VIDEO_ASPECT,
 };
 
 /// In points, from the corner of the document.
@@ -48,6 +49,7 @@ pub(crate) struct Page {
     pub texts: Vec<Placed<SetText>>,
     pub checkboxes: Vec<Placed<Checkbox>>,
     pub pictures: Vec<Placed<PlacedPicture>>,
+    pub diagrams: Vec<Placed<PlacedDiagram>>,
     /// Tables that are wider than the page, by their number.
     pub scrolled: Vec<Scrolled>,
     pub buttons: Vec<Button>,
@@ -135,6 +137,15 @@ pub(crate) struct PlacedPicture {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlacedDiagram {
+    /// Which diagram of the document it is.
+    pub number: usize,
+    pub area: Area,
+    /// Where its source starts and ends, if people see the picture in its place.
+    pub whole: Option<(Spot, Spot)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Scrolled {
     pub area: Area,
     /// How wide everything in it is.
@@ -177,8 +188,10 @@ pub(crate) enum Closest {
         letter: usize,
         is_after: bool,
     },
-    Picture {
-        origin: Spot,
+    /// A picture or a diagram.
+    Whole {
+        start: Spot,
+        end: Spot,
         is_after: bool,
     },
 }
@@ -211,21 +224,40 @@ impl Page {
             .iter()
             .filter(|picture| !picture.item.is_inline);
         let pictures = pictures.map(|Placed { item, scrolled }| {
-            let area = item.area;
-            let x = x + Self::scroll(scrolls, *scrolled);
+            let end = Spot {
+                at: 1,
+                ..item.origin
+            };
+            (item.area, *scrolled, item.origin, end)
+        });
+        let diagrams = self
+            .diagrams
+            .iter()
+            .filter_map(|Placed { item, scrolled }| {
+                let (start, end) = item.whole?;
+                Some((item.area, *scrolled, start, end))
+            });
+        let wholes = pictures.chain(diagrams);
+        let wholes = wholes.map(|(area, scrolled, start, end)| {
+            let x = x + Self::scroll(scrolls, scrolled);
             let bottom = area.y + area.height;
             let distance = (outside(y, area.y, bottom), outside(x, area.x, area.right()));
             let is_after = y >= bottom || y >= area.y && x > area.x + area.width / 2.;
-            (distance, item.origin, is_after)
+            let whole = Closest::Whole {
+                start,
+                end,
+                is_after,
+            };
+            (distance, whole)
         });
-        let picture = pictures.min_by(|a, b| compared(a.0, b.0));
-        match (letter, picture) {
-            (Some((of_letter, _)), Some((distance, origin, is_after)))
+        let whole = wholes.min_by(|a, b| compared(a.0, b.0));
+        match (letter, whole) {
+            (Some((of_letter, _)), Some((distance, whole)))
                 if compared(distance, of_letter).is_lt() =>
             {
-                Some(Closest::Picture { origin, is_after })
+                Some(whole)
             }
-            (None, Some((_, origin, is_after))) => Some(Closest::Picture { origin, is_after }),
+            (None, Some((_, whole))) => Some(whole),
             (letter, _) => letter.map(|(_, letter)| letter),
         }
     }
@@ -416,6 +448,23 @@ impl Layer<'_> {
                 self.picture(*figure, x, y, width);
                 flow.y += PICTURE_HEIGHT;
             }
+            Content::Diagram(diagram) => {
+                let y = flow.settle();
+                let area = Area {
+                    x,
+                    y,
+                    width,
+                    height: diagram.frame.height(width),
+                };
+                self.fill(area, diagram.surface, Corners::all(CODE_RADIUS));
+                let placed = self.placed(PlacedDiagram {
+                    number: diagram.number,
+                    area,
+                    whole: Some(diagram.whole),
+                });
+                self.page.diagrams.push(placed);
+                flow.y += area.height;
+            }
             // GPUI can't play it.
             Content::Video => {
                 let y = flow.settle();
@@ -535,6 +584,14 @@ impl Layer<'_> {
         }
         let shapes: Vec<_> = shapes.into_iter().map(|shape| self.placed(shape)).collect();
         self.page.shapes.splice(first_shape..first_shape, shapes);
+        if let Some(number) = group.diagram {
+            let placed = self.placed(PlacedDiagram {
+                number,
+                area,
+                whole: None,
+            });
+            self.page.diagrams.push(placed);
+        }
         if let Some(copies) = &group.copies {
             self.page.buttons.push(Button {
                 block: area,

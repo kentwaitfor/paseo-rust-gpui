@@ -13,6 +13,7 @@ pub mod content;
 pub mod control;
 pub mod curve;
 pub mod device;
+pub mod diagrams;
 pub mod download;
 pub mod dragging;
 pub mod drop_zone;

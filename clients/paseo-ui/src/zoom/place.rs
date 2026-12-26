@@ -2,7 +2,6 @@
 
 use gpui::{Bounds, Pixels, Point, Size, point, px, size};
 
-pub(super) const LEAST_SCALE: f32 = 1.;
 pub(super) const MOST_SCALE: f32 = 8.;
 
 /// How somebody looks at the picture.
@@ -27,6 +26,24 @@ pub(super) struct Stage {
     area: Size<Pixels>,
     /// How large the picture is at first.
     fitted: Size<Pixels>,
+    least_scale: f32,
+}
+
+/// What a view of a picture allows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Limits {
+    pub(super) least_scale: f32,
+    /// Between the picture and the edges of the area at first.
+    pub(super) padding: Pixels,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            least_scale: 1.,
+            padding: px(0.),
+        }
+    }
 }
 
 fn clamped(offset: Pixels, most: Pixels) -> Pixels {
@@ -35,12 +52,26 @@ fn clamped(offset: Pixels, most: Pixels) -> Pixels {
 
 impl Stage {
     /// `aspect` is how wide the picture is if it is one high.
-    pub(super) fn new(area: Size<Pixels>, aspect: f32) -> Self {
+    pub(super) fn new(area: Size<Pixels>, aspect: f32, limits: Limits) -> Self {
+        let room = area.map(|length| (length - limits.padding * 2.).max(px(0.)));
         let fitted = size(
-            area.width.min(area.height * aspect),
-            area.height.min(area.width / aspect),
+            room.width.min(room.height * aspect),
+            room.height.min(room.width / aspect),
         );
-        Self { area, fitted }
+        Self {
+            area,
+            fitted,
+            least_scale: limits.least_scale,
+        }
+    }
+
+    /// How large the picture is at first.
+    pub(super) fn fitted(&self) -> Size<Pixels> {
+        self.fitted
+    }
+
+    fn clamped_scale(&self, scale: f32) -> f32 {
+        scale.clamp(self.least_scale, MOST_SCALE)
     }
 
     fn middle(&self) -> Point<Pixels> {
@@ -63,7 +94,7 @@ impl Stage {
     }
 
     fn within(&self, look: Look) -> Look {
-        let scale = look.scale.clamp(LEAST_SCALE, MOST_SCALE);
+        let scale = self.clamped_scale(look.scale);
         let reach = self.reach(scale);
         Look {
             scale,
@@ -83,7 +114,7 @@ impl Stage {
 
     /// What is at a point of the area stays there.
     pub(super) fn scaled(&self, look: Look, by: f32, at: Point<Pixels>) -> Look {
-        let scale = (look.scale * by).clamp(LEAST_SCALE, MOST_SCALE);
+        let scale = self.clamped_scale(look.scale * by);
         let at = at - self.middle();
         let offset = at - (at - look.offset) * (scale / look.scale);
         self.within(Look { scale, offset })
@@ -113,6 +144,7 @@ mod tests {
     const STAGE: Stage = Stage {
         area: size(px(800.), px(600.)),
         fitted: size(px(800.), px(400.)),
+        least_scale: 1.,
     };
 
     fn look(scale: f32, x: f32, y: f32) -> Look {
@@ -123,12 +155,35 @@ mod tests {
     #[test]
     fn it_fills_the_area() {
         let fitted = |width, height, aspect| {
-            let Size { width, height } = Stage::new(size(px(width), px(height)), aspect).fitted;
+            let area = size(px(width), px(height));
+            let Size { width, height } = Stage::new(area, aspect, Limits::default()).fitted;
             (f32::from(width), f32::from(height))
         };
         assert_eq!(fitted(560., 728., 4. / 3.), (560., 420.));
         assert_eq!(fitted(560., 700., 0.5), (350., 700.));
         assert_eq!(fitted(0., 20., 2.), (0., 0.));
+    }
+
+    #[test]
+    fn there_may_be_space_around_it() {
+        let limits = Limits {
+            padding: px(24.),
+            ..Limits::default()
+        };
+        let stage = Stage::new(size(px(1048.), px(600.)), 2., limits);
+        assert_eq!(stage.fitted, size(px(1000.), px(500.)));
+        let tiny = Stage::new(size(px(40.), px(600.)), 2., limits);
+        assert_eq!(tiny.fitted, size(px(0.), px(0.)));
+    }
+
+    #[test]
+    fn it_can_be_smaller_than_at_first_where_that_is_allowed() {
+        let stage = Stage {
+            least_scale: 0.25,
+            ..STAGE
+        };
+        let smaller = stage.scaled(Look::FIRST, 0.1, point(px(0.), px(0.)));
+        assert_eq!(smaller, look(0.25, 0., 0.));
     }
 
     #[test]

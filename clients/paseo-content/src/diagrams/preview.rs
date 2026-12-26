@@ -93,6 +93,11 @@ impl<P: Clone> Preview<P> {
         preview
     }
 
+    /// Whether a change to this would change nothing.
+    pub fn is_of(&self, source: &str, phase: Phase, scheme: Scheme) -> bool {
+        self.source == source && self.phase == phase && self.scheme == scheme
+    }
+
     pub fn state(&self) -> State {
         self.state
     }

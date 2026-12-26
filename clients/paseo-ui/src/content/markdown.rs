@@ -9,30 +9,35 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, ClipboardItem, Context, Entity, EventEmitter, Modifiers, MouseButton, MouseUpEvent,
-    Pixels, Point, Subscription, Task, Window, div, point, px,
+    AnyElement, App, ClipboardItem, Context, Entity, EventEmitter, Modifiers, MouseButton,
+    MouseUpEvent, Pixels, Point, Subscription, Task, Window, div, point, px,
 };
+use paseo_content::diagrams::Request;
 use paseo_content::links::{Origin, Tooltip as Said};
 use paseo_content::markdown::copy::{self, Spot};
 use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
 
 use super::blocks::Copies;
+use super::diagram::{Diagram, page_width, still};
 use super::document::Document;
-use super::page::Page;
-use super::picture::{Bitmap, Picture};
+use super::page::{Page, PlacedDiagram};
+use super::picture::{self, Bitmap, Picture};
 use super::selection::{Place, Seen, Selection};
 use super::sheet::Sheet;
-use super::style::{Choices, Density, GLYPH_INSET, Style};
+use super::style::{CODE_RADIUS, Choices, Density, GLYPH_INSET, Style};
 use crate::button::{self, icon_button};
 use crate::control::{Control, Stage, Tooltip, faded, tooltip};
+use crate::device::PhoneApp;
+use crate::diagrams;
 use crate::floating::{Side, beside};
 use crate::font::lines;
 use crate::icon::Icon;
 use crate::layout::Sizing;
-use crate::names::Name;
+use crate::names::{MERMAID_DIAGRAM, MERMAID_LARGER, MERMAID_SOURCE, Name, Named};
 use crate::pointer::Pointer;
 use crate::theme::ActiveTheme;
+use crate::zoom::{Act, Action};
 
 const LINK_DELAY: Duration = Duration::from_millis(400);
 /// How long a button tells that it has copied something.
@@ -77,6 +82,10 @@ pub struct Hovered(pub Followed);
 /// A picture that somebody pressed to see it larger.
 #[derive(Debug, Clone)]
 pub struct Enlarged(pub Arc<Bitmap>);
+
+/// The text has another height now, although it says the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reshaped;
 
 /// What can be pressed in a text, by its number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,11 +138,14 @@ pub struct Markdown {
     /// How long its moving pictures have been seen, and the wait for their next change.
     elapsed: Duration,
     motion: Option<Task<()>>,
+    diagrams: Vec<Diagram>,
+    draws_diagrams: bool,
 }
 
 impl EventEmitter<(Followed, Press)> for Markdown {}
 impl EventEmitter<Enlarged> for Markdown {}
 impl EventEmitter<Hovered> for Markdown {}
+impl EventEmitter<Reshaped> for Markdown {}
 
 impl Markdown {
     pub fn new(source: &str, options: Options, choices: Choices, density: Density) -> Self {
@@ -152,7 +164,16 @@ impl Markdown {
             copied: BTreeMap::new(),
             elapsed: Duration::ZERO,
             motion: None,
+            diagrams: Vec::new(),
+            draws_diagrams: true,
         }
+    }
+
+    /// Diagrams stay code.
+    #[must_use]
+    pub(crate) fn without_diagrams(mut self) -> Self {
+        self.draws_diagrams = false;
+        self
     }
 
     /// Shows another text, most often the same one with more in it. What still fits stays: pictures, how far tables are
@@ -486,6 +507,159 @@ impl Markdown {
         cx.notify();
     }
 
+    /// Takes the diagrams that are in the text now.
+    fn look_for_diagrams(&mut self, cx: &mut Context<Self>) {
+        if !self.draws_diagrams || !diagrams::can_be_drawn(cx) {
+            return;
+        }
+        let document = self.document.borrow();
+        let growth = document.growth();
+        self.diagrams.truncate(document.diagrams().len());
+        for (at, source) in document.diagrams().iter().enumerate() {
+            match self.diagrams.get_mut(at) {
+                Some(diagram) => diagram.change(source, growth, cx),
+                None => self.diagrams.push(Diagram::new(source, growth, cx)),
+            }
+        }
+        drop(document);
+        self.frame_diagrams(cx);
+    }
+
+    /// Whether the text has another height now.
+    fn frame_diagrams(&self, cx: &App) -> bool {
+        let frames = self.diagrams.iter().map(|diagram| diagram.frame(cx));
+        self.document.borrow_mut().set_frames(frames.collect())
+    }
+
+    /// Starts to draw what is still to be drawn, now that it is known how wide it can be.
+    pub(crate) fn draw_diagrams(&mut self, page: &Page, cx: &mut Context<Self>) {
+        for placed in &page.diagrams {
+            let PlacedDiagram { number, area, .. } = placed.item;
+            let Some(diagram) = self.diagrams.get_mut(number).filter(|_| area.width > 0.) else {
+                continue;
+            };
+            diagram.width = area.width;
+            if let Some(request) = diagram.next() {
+                self.draw(number, request, cx);
+            }
+        }
+    }
+
+    fn draw(&mut self, number: usize, request: Request, cx: &mut Context<Self>) {
+        let Some(diagram) = self.diagrams.get_mut(number) else {
+            return;
+        };
+        let wanted = picture::Diagram {
+            source: request.source.clone(),
+            scheme: request.scheme,
+        };
+        let drawing = diagrams::draw(wanted, page_width(diagram.width, cx), cx);
+        diagram.drawing = Some(cx.spawn(async move |markdown, cx| {
+            let picture = drawing.await;
+            // The text may be gone by then.
+            let _ = markdown.update(cx, |markdown, cx| {
+                markdown.finish_diagram(number, request, picture, cx);
+            });
+        }));
+    }
+
+    fn finish_diagram(
+        &mut self,
+        number: usize,
+        request: Request,
+        picture: Option<Arc<Bitmap>>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(diagram) = self.diagrams.get_mut(number) else {
+            return;
+        };
+        let (drawn, next) = diagram.finish(request, picture);
+        if let Some(drawn) = drawn {
+            diagrams::remember(drawn, cx);
+        }
+        if let Some(next) = next {
+            self.draw(number, next, cx);
+        }
+        self.show_diagrams(cx);
+    }
+
+    fn show_diagrams(&mut self, cx: &mut Context<Self>) {
+        if self.frame_diagrams(cx) {
+            cx.emit(Reshaped);
+        }
+        cx.notify();
+    }
+
+    fn turn_diagram(&mut self, number: usize, shows_source: bool, cx: &mut Context<Self>) {
+        if let Some(diagram) = self.diagrams.get_mut(number) {
+            diagram.shows_source = shows_source;
+            self.show_diagrams(cx);
+        }
+    }
+
+    fn enlarge_diagram(&self, number: usize, cx: &mut Context<Self>) {
+        let diagram = self.diagrams.get(number);
+        if let Some(picture) = diagram.and_then(Diagram::picture) {
+            cx.emit(Enlarged(picture.clone()));
+        }
+    }
+
+    /// What lies on the place of a diagram, and whether it fills it: the picture, or a button in the corner of the source.
+    pub(crate) fn diagram(
+        markdown: &Entity<Self>,
+        placed: &PlacedDiagram,
+        cx: &mut App,
+    ) -> Option<(AnyElement, bool)> {
+        let number = placed.number;
+        let does = |act: fn(&mut Self, usize, &mut Context<Self>)| -> Act {
+            let markdown = markdown.downgrade();
+            Rc::new(move |_, cx| {
+                // The text may be gone by then.
+                let _ = markdown.update(cx, |markdown, cx| act(markdown, number, cx));
+            })
+        };
+        let enlarge = does(|markdown, number, cx| markdown.enlarge_diagram(number, cx));
+        if placed.whole.is_none() {
+            let diagram = markdown.read(cx).diagrams.get(number)?;
+            diagram.picture()?;
+            let turn = does(|markdown, number, cx| markdown.turn_diagram(number, false, cx));
+            let name = markdown.read(cx).name(MERMAID_DIAGRAM.as_str(), number);
+            return Some((diagram_button(name, turn, cx), false));
+        }
+        if PhoneApp::is_here(cx) {
+            let picture = markdown.read(cx).diagrams.get(number)?.picture()?.clone();
+            let picture = still(picture).on_click(move |_, window, cx| enlarge(window, cx));
+            return Some((picture.into_any_element(), true));
+        }
+        let actions = || {
+            let turn = does(|markdown, number, cx| markdown.turn_diagram(number, true, cx));
+            let action = |name, label, icon, act| Action {
+                name,
+                label,
+                icon,
+                act,
+            };
+            vec![
+                action(MERMAID_SOURCE, "View source", Icon::Code, turn),
+                action(MERMAID_LARGER, "Fullscreen", Icon::Maximize2, enlarge),
+            ]
+        };
+        let view = markdown.update(cx, |markdown, cx| {
+            markdown.diagrams.get_mut(number)?.view(actions, cx)
+        })?;
+        let view = div()
+            .size_full()
+            .overflow_hidden()
+            .rounded(px(CODE_RADIUS))
+            // To move the picture is not to select text.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .child(view);
+        Some((view.into_any_element(), true))
+    }
+
     fn name(&self, kind: &str, number: usize) -> Name {
         let Place { message, part } = self.place;
         Name::of(kind, format_args!("{message}-{part}-{number}"))
@@ -608,8 +782,34 @@ impl Markdown {
     }
 }
 
+/// Goes back from the source of a diagram to its picture.
+fn diagram_button(name: Name, act: Act, cx: &App) -> AnyElement {
+    let colors = &cx.theme().colors;
+    let icon = Icon::Workflow
+        .draw(px(14.), Sizing::Pointer)
+        .text_color(colors.foreground_muted)
+        .group_hover(name.as_str().to_owned(), |style| {
+            style.text_color(colors.foreground)
+        });
+    div()
+        .group(name.as_str().to_owned())
+        .named(name)
+        .role(gpui::Role::Button)
+        .aria_label("View diagram")
+        .p_1()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| act(window, cx))
+        .child(icon)
+        .into_any_element()
+}
+
 impl Render for Markdown {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.look_for_diagrams(cx);
         let style = Style::new(cx.theme(), self.choices.clone(), self.density);
         Sheet {
             markdown: cx.entity(),
@@ -629,6 +829,11 @@ impl Markdown {
     /// How far one of the wide tables is scrolled.
     pub fn scrolled(&self, table: usize) -> f32 {
         self.scrolls[table]
+    }
+
+    /// How much larger a diagram is than at first.
+    pub fn diagram_scale(&self, number: usize, cx: &App) -> Option<f32> {
+        self.diagrams.get(number)?.scale(cx)
     }
 
     /// For how long its moving pictures have been seen.

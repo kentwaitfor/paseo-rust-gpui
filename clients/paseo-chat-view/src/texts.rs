@@ -17,7 +17,7 @@ use paseo_content::markdown::prepare::{Growth, Options};
 use paseo_content::markdown::reveal::Reveal;
 use paseo_ui::content::{
     Bitmap, Choices, Density, Enlarged, Followed, Hovered, Lettering, Listing, Markdown, Match,
-    Picture, Place, Plain, Press, Rows, Selection,
+    Picture, Place, Plain, Press, Reshaped, Rows, Selection,
 };
 use paseo_ui::layout::Viewport;
 
@@ -65,7 +65,7 @@ struct Written {
     view: Entity<Markdown>,
     /// How much of it was there at the last look, while it grows.
     growing: Option<usize>,
-    _heard: [Subscription; 4],
+    _heard: [Subscription; 5],
 }
 
 struct Listed {
@@ -328,7 +328,11 @@ impl Texts {
             }
         });
         let (key, has_commands) = (what.key.clone(), what.has_commands);
+        let row = key.row.clone();
         let heard = [
+            cx.subscribe(&view, move |_, _, _: &Reshaped, cx| {
+                cx.emit(TextsEvent::Resized(row.clone()));
+            }),
             cx.observe(&view, move |texts, view, cx| texts.look(&key, &view, cx)),
             cx.subscribe(
                 &view,

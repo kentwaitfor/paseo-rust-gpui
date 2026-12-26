@@ -334,12 +334,15 @@ impl Selection {
                 letter,
                 is_after,
             } => (text, letter, is_after),
-            Closest::Picture { origin, is_after } => {
-                let end = Spot { at: 1, ..origin };
+            Closest::Whole {
+                start,
+                end,
+                is_after,
+            } => {
                 let spots = match (unit, is_after) {
-                    (Unit::Letter, false) => origin..origin,
+                    (Unit::Letter, false) => start..start,
                     (Unit::Letter, true) => end..end,
-                    (Unit::Word | Unit::Line, _) => origin..end,
+                    (Unit::Word | Unit::Line, _) => start..end,
                 };
                 return Some(caret(spots.start)..caret(spots.end));
             }

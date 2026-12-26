@@ -39,6 +39,14 @@ pub const WELCOME_SETTINGS: Name = Name::new("welcome-open-settings");
 pub const WELCOME_SITE: Name = Name::new("welcome-site");
 
 /// A picture that covers the window.
+pub const MERMAID_PICTURE: Name = Name::new("mermaid-viewport");
+pub const MERMAID_LARGER: Name = Name::new("mermaid-fullscreen");
+pub const MERMAID_WINDOW: Name = Name::new("mermaid-fullscreen-viewport");
+pub const MERMAID_CLOSE: Name = Name::new("mermaid-fullscreen-close");
+/// These have only labels in Paseo.
+pub const MERMAID_SOURCE: Name = Name::new("mermaid-view-source");
+pub const MERMAID_DIAGRAM: Name = Name::new("mermaid-view-diagram");
+
 pub const LIGHTBOX: Name = Name::new("attachment-lightbox-backdrop");
 pub const LIGHTBOX_PICTURE: Name = Name::new("attachment-lightbox");
 pub const LIGHTBOX_CLOSE: Name = Name::new("attachment-lightbox-close");
