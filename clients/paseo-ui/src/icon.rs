@@ -16,6 +16,7 @@ pub enum Icon {
     ArrowDown,
     ArrowDownToLine,
     ArrowDownUp,
+    AppWindow,
     ArrowLeft,
     ArrowLeftRight,
     ArrowLeftToLine,
@@ -258,6 +259,7 @@ impl Icon {
                 include_str!("../assets/icons/arrow-down-to-line.svg")
             }
             Self::ArrowDownUp => include_str!("../assets/icons/arrow-down-up.svg"),
+            Self::AppWindow => include_str!("../assets/icons/app-window.svg"),
             Self::ArrowLeft => include_str!("../assets/icons/arrow-left.svg"),
             Self::ArrowLeftRight => include_str!("../assets/icons/arrow-left-right.svg"),
             Self::ArrowRight => include_str!("../assets/icons/arrow-right.svg"),

@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use crate::daemon::{Can, Daemon, Tree};
 use crate::explorer::Wanted;
+use crate::programs::Near;
 use crate::terminals::copy;
 
 pub(crate) struct FilesPane {
@@ -34,7 +35,7 @@ pub(crate) struct FilesPane {
     folder: String,
     tree: Rc<dyn Tree>,
     view: Entity<Files>,
-    can: Option<Can>,
+    offered: Option<(Can, Near)>,
     link: Link,
     _events: Subscription,
 }
@@ -68,14 +69,14 @@ impl FilesPane {
             key,
             folder: folder.to_owned(),
             view,
-            can: None,
+            offered: None,
             link: Link::default(),
         }
     }
 
     pub(crate) fn follow(
         &mut self,
-        can: Can,
+        (can, near): (Can, &Near),
         is_connected: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -86,9 +87,10 @@ impl FilesPane {
             (false, Link::Connecting) => Link::Connecting,
             (false, _) => Link::Offline,
         };
-        if self.can != Some(can) {
-            self.can = Some(can);
-            let offers = offers(can);
+        let offered = Some((can, near.clone()));
+        if self.offered != offered {
+            self.offered = offered;
+            let offers = offers(can, near);
             self.view.update(cx, |view, cx| view.set_offers(offers, cx));
         }
         // Another workspace may have changed them.
@@ -172,6 +174,12 @@ impl FilesPane {
                     let file = ReadFile::new(self.folder.clone(), path.clone());
                     cx.emit(Wanted::Download(file));
                 }
+                FileAction::Reveal => {
+                    cx.emit(Wanted::Reveal(full_path(path, &self.folder)));
+                }
+                FileAction::OpenInEditor => {
+                    cx.emit(Wanted::EditFolder(full_path(path, &self.folder)));
+                }
                 // The others are still to come, and are not offered.
                 _ => {}
             },
@@ -190,12 +198,15 @@ impl Render for FilesPane {
     }
 }
 
-fn offers(can: Can) -> Offers {
+fn offers(can: Can, near: &Near) -> Offers {
     let mut actions = vec![
         FileAction::Open,
         FileAction::CopyPath,
         FileAction::CopyRelativePath,
         FileAction::Download,
+        // Only with the programs for them.
+        FileAction::OpenInEditor,
+        FileAction::Reveal,
     ];
     if can.change_files {
         actions.extend([
@@ -210,7 +221,8 @@ fn offers(can: Can) -> Offers {
     }
     Offers {
         actions,
-        ..Offers::default()
+        editor: near.editor.clone(),
+        file_manager: near.file_manager.clone(),
     }
 }
 

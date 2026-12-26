@@ -19,6 +19,7 @@ use paseo_workspaces_view::{Chosen, ExplorerRow};
 use crate::changes::{ChangesPane, MakeTree};
 use crate::commit::CommitPane;
 use crate::daemon::{Can, Daemon};
+use crate::programs::Near;
 use crate::repository::{Repository, ToArchive, Watcher};
 use crate::request::RequestPane;
 use crate::screens::Clock;
@@ -41,6 +42,10 @@ pub(crate) enum Wanted {
     /// The changes are not there any more.
     LeaveReview,
     Feedback(Feedback),
+    /// Show a file or folder in the program of this device for that. All of its path.
+    Reveal(String),
+    /// Open a folder in an editor. All of its path.
+    EditFolder(String),
     /// On the own device.
     Download(ReadFile),
 }
@@ -119,6 +124,8 @@ pub(crate) struct Around<'a> {
     pub(crate) changed: Option<&'a WantedFile>,
     /// The agents that have a tab.
     pub(crate) agents: Vec<Recipient>,
+    /// The programs that open files.
+    pub(crate) near: Near,
 }
 
 /// What can be seen now.
@@ -162,6 +169,10 @@ impl ExplorerPane {
 
     pub(crate) fn row(&self) -> &Entity<ExplorerRow> {
         &self.row
+    }
+
+    pub(crate) fn repository(&self) -> Option<&Entity<Repository>> {
+        self.parts.repository.as_ref()
     }
 
     /// For the header of the workspace.
@@ -266,7 +277,9 @@ impl ExplorerPane {
             self.files(window, cx);
         }
         if let Some(files) = &self.parts.files {
-            files.update(cx, |files, cx| files.follow(can, is_connected, window, cx));
+            files.update(cx, |files, cx| {
+                files.follow((can, &around.near), is_connected, window, cx)
+            });
         }
         let sees_changes = shown == Some(ExplorerView::Changes);
         if sees_changes && self.parts.changes.is_none() {
@@ -278,6 +291,7 @@ impl ExplorerPane {
         if let Some(changes) = &self.parts.changes {
             changes.update(cx, |changes, cx| {
                 changes.set_agents(&around.agents, cx);
+                changes.set_near(&around.near, cx);
                 changes.follow(sees_changes, window, cx);
             });
         }
@@ -317,6 +331,7 @@ impl ExplorerPane {
         if let Some(changes) = &self.parts.all_changes {
             changes.update(cx, |changes, cx| {
                 changes.set_agents(&around.agents, cx);
+                changes.set_near(&around.near, cx);
                 changes.follow(sees_changes, window, cx);
             });
             let news = around
