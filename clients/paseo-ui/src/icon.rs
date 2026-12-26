@@ -1,5 +1,5 @@
-//! Icons, drawn in one color. They are from Lucide, except for the marks of Paseo, of AI providers
-//! and of others.
+//! Icons, drawn in one color. They are from Lucide, except for the app's own mark, and those
+//! of AI providers and of others.
 
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
@@ -152,7 +152,7 @@ pub enum Icon {
     PanelLeft,
     PanelRight,
     Paperclip,
-    /// Paseo's own mark, whose lines keep their width.
+    /// The app's own mark, for what it does itself. Its lines keep their width.
     Paseo,
     Pause,
     PcCase,
@@ -393,7 +393,7 @@ impl Icon {
             Self::PanelLeft => include_str!("../assets/icons/panel-left.svg"),
             Self::PanelRight => include_str!("../assets/icons/panel-right.svg"),
             Self::Paperclip => include_str!("../assets/icons/paperclip.svg"),
-            Self::Paseo => include_str!("../assets/paseo.svg"),
+            Self::Paseo => include_str!("../assets/mark.svg"),
             Self::Pause => include_str!("../assets/icons/pause.svg"),
             Self::PcCase => include_str!("../assets/icons/pc-case.svg"),
             Self::Pencil => include_str!("../assets/icons/pencil.svg"),
