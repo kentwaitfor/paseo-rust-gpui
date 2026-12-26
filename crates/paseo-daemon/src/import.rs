@@ -127,7 +127,7 @@ Before you continue:
 What this command does:
   ✓ It copies your projects, workspaces and chats.
   ✓ It does not change the data of Paseo.
-  ✓ It does not copy the settings, the password or the paired devices.
+  ✓ It does not copy the settings, the schedules, the password or the paired devices.
   ✓ It does not copy messages that wait in a queue.
 
 After the copy:
