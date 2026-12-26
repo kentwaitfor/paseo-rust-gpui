@@ -264,7 +264,7 @@ impl Desk {
 
     fn hear(&mut self, update: &Update) {
         match update {
-            Update::Agent(agent) => self.see(agent),
+            Update::Agent(agent) | Update::AsSaved(agent) => self.see(agent),
             Update::Removed { agent, .. } => drop(self.sights.agents.remove(agent)),
             Update::Stream(stream) => self.read(stream),
             Update::Queue { agent, senders } => {

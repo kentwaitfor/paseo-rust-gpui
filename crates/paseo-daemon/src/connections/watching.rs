@@ -154,7 +154,7 @@ fn listen(daemon: &Daemon) {
     daemon.updates.listen(move |update| {
         let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
         let is_news = match &**update {
-            Update::Agent(agent) => {
+            Update::Agent(agent) | Update::AsSaved(agent) => {
                 let now = (agent.workspace_id.clone(), agent.standing());
                 seen.insert(agent.id.clone(), now.clone()) != Some(now)
             }

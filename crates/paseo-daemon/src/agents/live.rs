@@ -2696,6 +2696,10 @@ impl State {
     /// Tells clients about the agent and saves it. Changes that come fast are saved together. While
     /// a turn starts, they wait for what becomes of it.
     pub fn publish_agent(&self) {
+        self.publish_in(Update::Agent);
+    }
+
+    fn publish_in(&self, form: fn(Snapshot) -> Update) {
         // Nothing that an agent does after its end counts.
         let Some(saves) = &self.saves else { return };
         if self.starting.is_some() {
@@ -2705,7 +2709,7 @@ impl State {
             save.number += 1;
             save.agent.clone_from(&self.agent);
         });
-        self.updates.publish(Update::Agent(self.agent.clone()));
+        self.updates.publish(form(self.agent.clone()));
     }
 
     fn publish_background(&self) {
@@ -2713,7 +2717,10 @@ impl State {
         let items = items.into_iter().cloned().collect();
         let agent = self.agent.id.clone();
         self.updates.publish(Update::Background { agent, items });
-        self.publish_agent();
+        self.publish_in(match self.agent.status() {
+            Status::Closed => Update::AsSaved,
+            _ => Update::Agent,
+        });
     }
 
     fn forget_background(&mut self) {

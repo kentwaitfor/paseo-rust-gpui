@@ -196,7 +196,7 @@ impl Lists {
                 Of::Workspaces { .. },
                 Update::Workspace(_) | Update::Project(_) | Update::ProjectRemoved { .. },
             ) => true,
-            (Of::Workspaces { .. }, Update::Agent(agent)) => {
+            (Of::Workspaces { .. }, Update::Agent(agent) | Update::AsSaved(agent)) => {
                 let Some(id) = &agent.workspace_id else {
                     return false;
                 };
@@ -208,7 +208,7 @@ impl Lists {
             (Of::Agents(workspace), Update::Removed { workspace: of, .. }) => {
                 of.as_ref() == Some(workspace)
             }
-            (Of::Agents(workspace), Update::Agent(agent)) => {
+            (Of::Agents(workspace), Update::Agent(agent) | Update::AsSaved(agent)) => {
                 let here = agent.workspace_id.as_ref() == Some(workspace);
                 if here && agent.archived_at.is_some() {
                     return true;
