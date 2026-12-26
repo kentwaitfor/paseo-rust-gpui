@@ -525,13 +525,13 @@ packages/desktop/e2e/app-scheme-code-cache.e2e.mjs	-	out	-	Electron internals
 packages/desktop/e2e/app-scheme-code-cache.spec.ts	-	out	-	Electron internals
 packages/desktop/e2e/appearance-font-size.electron.mjs	-	4	script	
 packages/desktop/e2e/appearance-theme.electron.mjs	-	4	script	
-packages/desktop/e2e/browser-fill.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-focus.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-permissions.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-profiles.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-proxy.e2e.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-tab-drag.electron.mjs	-	7	script	In-app browser
-packages/desktop/e2e/browser-tabs.e2e.mjs	-	7	script	In-app browser
+packages/desktop/e2e/browser-fill.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-focus.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-permissions.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-profiles.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-proxy.e2e.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-tab-drag.electron.mjs	-	4	script	In-app browser
+packages/desktop/e2e/browser-tabs.e2e.mjs	-	4	script	In-app browser
 packages/desktop/e2e/compact-composer.electron.mjs	-	4	script	
 packages/desktop/e2e/daemon-lifecycle-renderer.electron.mjs	-	4	script	
 packages/desktop/e2e/daemon-lifecycle.e2e.mjs	-	4	script	

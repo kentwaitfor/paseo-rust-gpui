@@ -58,10 +58,10 @@ test of switching in the app that needs no plugin.
 
 | Phase | Files |
 | --- | --- |
-| 4. Shared screens and desktop | 284 |
+| 4. Shared screens and desktop | 291 |
 | 5. iOS | 55 |
 | 6. Browser only | 3 |
-| 7. Breadth | 62 |
+| 7. Breadth | 55 |
 
 Screens for narrow widths are in Phase 4, because the shared screens are built for them from the start.
 
@@ -78,9 +78,11 @@ Screens for narrow widths are in Phase 4, because the shared screens are built f
 
 ## Choices this makes
 
-The plan already settled these: voice, schedules, Hub, outside MCP access, the in-app browser,
-third-party plugins and other providers wait until Phase 7, and the Claude and Codex usage meters are
-left out because they reuse sign-in tokens.
+The plan already settled these: voice, schedules, Hub, outside MCP access, third-party plugins and
+other providers wait until Phase 7, and the Claude and Codex usage meters are left out because they
+reuse sign-in tokens.
+
+The in-app browser of the desktop app was in Phase 7 at first. The maintainer moved it to Phase 4.
 
 The plan does not mention these. The maintainer chose Phase 7 for all of them:
 
