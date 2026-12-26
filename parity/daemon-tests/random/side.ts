@@ -298,8 +298,8 @@ export class Side {
         return { ...page, entries };
       }),
       queues: await each(this.#agents, (id) => client.listAgentQueue(id)),
-      listed: await tried(async () => (await client.fetchAgents({ page: { limit: 200 } })).entries.map(({ agent }) => agent.id).sort()),
-      history: await tried(async () => (await client.fetchAgentHistory({ page: { limit: 200 } })).entries.map(({ agent }) => agent.id).sort()),
+      listed: await tried(async () => this.#inOrder(await client.fetchAgents({ page: { limit: 200 } }))),
+      history: await tried(async () => this.#inOrder(await client.fetchAgentHistory({ page: { limit: 200 } }))),
       projects: await tried(async () => (await client.listProjects()).projects),
       workspaces: await tried(async () => (await client.fetchWorkspaces({ page: { limit: 200 } })).entries),
       archived: await tried(() => client.listArchivedWorkspaces({ limit: 50 })),
@@ -314,5 +314,11 @@ export class Side {
       }),
       worktrees: await each(folders, (cwd) => client.listCheckoutWorktrees(cwd)),
     });
+  }
+
+  /** The two daemons give their agents other ids, so these come in the order in which they were made. */
+  #inOrder({ entries }: { entries: { agent: { id: string } }[] }): string[] {
+    const place = (id: string) => this.#agents.indexOf(id);
+    return entries.map(({ agent }) => agent.id).sort((a, b) => place(a) - place(b));
   }
 }
