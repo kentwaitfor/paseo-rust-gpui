@@ -45,6 +45,7 @@ use crate::adding::Projects;
 use crate::archived::Failures;
 use crate::archiving::Undo;
 use crate::attention::Attention;
+use crate::away::Away;
 use crate::boxes::Boxes;
 use crate::center::Finding;
 use crate::daemon::{Daemon, Told};
@@ -163,6 +164,8 @@ pub struct Screens {
     /// The daemon was asked to pin these, or not to.
     pub(crate) pinning: BTreeSet<WorkspaceKey>,
     pub(crate) archives: Archives,
+    /// The open workspace is not there.
+    pub(crate) away: Option<Away>,
     pub(crate) removals: Removals,
     pub(crate) workspace_labels: Labels,
     pub(crate) managing: managing::Open,
@@ -271,6 +274,7 @@ impl Screens {
                 last: None,
                 open_project: None,
                 awaited: None,
+                away: None,
                 page: None,
                 ordered: vec![],
                 tabs: BTreeMap::new(),
@@ -350,6 +354,7 @@ impl Screens {
         if told.host.is_some() && told.host != self.told.host {
             self.album.update(cx, |album, _| album.forget_files());
         }
+        let was_there = self.workspace().is_some();
         self.told = if told.host.is_some() {
             told
         } else {
@@ -368,7 +373,15 @@ impl Screens {
         let awaited = self.awaited.take();
         self.awaited = awaited.filter(|key| workspaces.get(&key.id).is_none());
         self.follow_import(window, cx);
-        if self.is_gone() || self.needs_page() {
+        let is_gone = self.is_gone();
+        if let Some(key) = self
+            .selected
+            .clone()
+            .filter(|_| is_gone && self.is_lost(was_there))
+        {
+            self.lose(key, cx);
+            self.show(window, cx);
+        } else if is_gone || self.needs_page() {
             self.replace_workspace(window, cx);
         } else {
             self.show(window, cx);
@@ -384,6 +397,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.loaded = chats;
+        self.hear_arrival(window, cx);
         self.show_chats(window, cx);
         self.show_track(window, cx);
         self.clear_attention(window, cx);
@@ -488,7 +502,8 @@ impl Screens {
     }
 
     pub(crate) fn shown_tab(&self) -> Option<&Subject> {
-        self.tabs.get(self.selected.as_ref()?)?.selected()
+        let open = self.selected.as_ref().filter(|_| !self.lacks_workspace())?;
+        self.tabs.get(open)?.selected()
     }
 
     /// The agent whose chat is to see.
@@ -501,6 +516,7 @@ impl Screens {
 
     /// Brings everything up to date that is to see.
     pub(crate) fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_away(window, cx);
         self.follow_arrival(cx);
         self.remember_project();
         self.show_page(window, cx);
@@ -1110,13 +1126,14 @@ impl Screens {
 
     pub(crate) fn open_workspace(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
         self.switching.visit(&key, &*storage(cx));
+        self.away = self.away.take().filter(|away| away.is_of(&key));
         self.select(key, cx);
         self.show_in_shell(Some(self.header.clone().into()), cx);
     }
 
     pub(crate) fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
         let body = cx.entity().into();
-        let has_tabs = self.selected.is_some();
+        let has_tabs = self.selected.is_some() && self.away.is_none();
         let (beside, actions) = (self.beside(cx), self.actions(cx));
         let _ = self.shell.update(cx, |shell, cx| {
             shell.show_tabs(has_tabs, cx);
@@ -1142,6 +1159,9 @@ impl Screens {
         }
         if self.selected.is_none() {
             return div().into_any_element();
+        }
+        if let Some(away) = self.draw_away(window, cx) {
+            return away;
         }
         if let Some(Subject::Terminal(id)) = self.shown_tab() {
             let pane = self.terminals.get(id).cloned();
@@ -1237,7 +1257,7 @@ impl Render for Screens {
             .flex()
             .flex_col()
             .bg(cx.theme().colors.surface0)
-            .children(self.page.is_none().then(|| self.row.clone()))
+            .children((self.page.is_none() && self.away.is_none()).then(|| self.row.clone()))
             .child(div().flex_1().min_h_0().child(self.body(window, cx)))
             .child(self.lightbox.clone())
     }

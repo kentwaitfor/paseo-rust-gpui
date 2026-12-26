@@ -3,10 +3,12 @@
 use std::pin::Pin;
 
 use gpui::{App, Task};
-use paseo_archive::Place;
+use paseo_archive::{Place, Verdict};
 use paseo_client::synced::{AgentArchive, WorkspaceArchive};
-use paseo_command_center_contents::{Answer as Found, Ask, latest_agents, latest_workspaces};
-use paseo_screens::{Answer, Hear, LatestAgents, LatestWorkspaces, SearchesArchive};
+use paseo_command_center_contents::{
+    Answer as Found, Ask, found, inspect, latest_agents, latest_workspaces, look_up, verdict,
+};
+use paseo_screens::{Answer, Hear, KnowsArchived, LatestAgents, LatestWorkspaces, SearchesArchive};
 use paseo_workspaces::HostId;
 
 use crate::daemon::Shared;
@@ -99,6 +101,24 @@ impl SearchesArchive for Shared {
                 }
                 next = status.changed().await;
             }
+        })
+    }
+}
+
+impl KnowsArchived for Shared {
+    fn look_up_archived(&self, workspace: &str) -> Answer<Option<i64>> {
+        let (client, workspace) = (self.client.clone(), workspace.to_owned());
+        Box::pin(async move {
+            let answer = client.ask(look_up(&workspace)).await?;
+            Ok(found(&answer, &workspace))
+        })
+    }
+
+    fn inspect_archived(&self, workspace: &str) -> Answer<Verdict> {
+        let (client, workspace) = (self.client.clone(), workspace.to_owned());
+        Box::pin(async move {
+            let answer = client.ask(inspect(&workspace)).await?;
+            Ok(verdict(&answer))
         })
     }
 }

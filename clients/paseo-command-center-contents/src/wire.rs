@@ -89,7 +89,7 @@ fn latest_by(key: SortKey) -> Option<Vec<FetchAgentHistoryRequestMessageSortItem
     }])
 }
 
-fn count(count: usize) -> i64 {
+pub(crate) fn count(count: usize) -> i64 {
     count.try_into().unwrap_or(i64::MAX)
 }
 
@@ -245,7 +245,7 @@ fn agent(said: ArchivedWorkspaceHeadItemAgentsItem) -> Rc<Agent> {
 }
 
 /// In milliseconds since 1970. Daemons write it well.
-fn time(text: &str) -> i64 {
+pub(crate) fn time(text: &str) -> i64 {
     Time::parse(text).unwrap_or_default().0
 }
 
