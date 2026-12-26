@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
-use paseo_relay::PublicKey;
+pub use paseo_relay::PublicKey;
 use url::{Host, Url};
 
 /// The address of a daemon's WebSocket.

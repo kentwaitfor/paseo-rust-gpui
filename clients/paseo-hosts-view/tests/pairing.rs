@@ -7,8 +7,11 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{Bounds, ClipboardItem, Entity, Pixels, Size, point, px, size};
-use paseo_hosts::{Password, Refusal, Target};
-use paseo_hosts_view::{AddHost, Back, Connect, Connecting, PairLink, Way, Ways, names};
+use paseo_hosts::{About, Endpoint, Password, Question, Refusal, ServerId, Target};
+use paseo_hosts_view::{
+    AddHost, Back, Connect, Connecting, PairLink, Trust, Trusted, Way, Ways, names,
+};
+use paseo_ui::card::text_name;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{Name, SHEET_CLOSE};
 use paseo_ui::sheet::Filling;
@@ -304,4 +307,61 @@ fn cancel_goes_back_from_a_direct_connection_too() {
     settle(&mut driver);
     assert!(driver.find(&names::ADD_HOST).is_none());
     assert!(*went_back.borrow());
+}
+
+fn asks(about: About) -> (Driver, Rc<RefCell<bool>>) {
+    let question = Question {
+        server_id: ServerId::new("srv_a").unwrap(),
+        fingerprint: "AAAA BBBB".into(),
+        relay: Endpoint::read("relay.example:443").unwrap(),
+        about,
+    };
+    let (mut driver, trust) = open(DESKTOP, names::TRUST, |_, _| Trust(question));
+    let agreed = Rc::new(RefCell::new(false));
+    let heard = agreed.clone();
+    driver.update(|_, cx| {
+        cx.subscribe(&trust, move |_, _: &Trusted, _| *heard.borrow_mut() = true)
+            .detach();
+    });
+    (driver, agreed)
+}
+
+#[test]
+fn a_new_daemon_is_trusted_with_the_button_or_not_at_all() {
+    for (name, expected) in [
+        (names::TRUST_CONNECT, true),
+        (names::TRUST_CANCEL, false),
+        (SHEET_CLOSE, false),
+    ] {
+        let (mut driver, agreed) = asks(About::NewHost);
+        for text in ["Host", "srv_a", "Key fingerprint", "AAAA BBBB", "Relay"] {
+            assert!(driver.find(&text_name(text)).is_some(), "{text}");
+        }
+        driver.click(&name);
+        settle(&mut driver);
+        assert!(driver.find(&names::TRUST).is_none());
+        assert_eq!(*agreed.borrow(), expected);
+    }
+}
+
+#[test]
+fn another_key_is_shown_beside_the_known_one_and_cancel_comes_last() {
+    let left = |driver: &mut Driver, name| driver.find(&name).unwrap().left();
+    let (mut driver, _) = asks(About::KeyChanged {
+        label: "Box".into(),
+        fingerprint: "CCCC".into(),
+    });
+    for text in ["Box (srv_a)", "Saved key", "CCCC", "New key", "AAAA BBBB"] {
+        assert!(driver.find(&text_name(text)).is_some(), "{text}");
+    }
+    let cancel = left(&mut driver, names::TRUST_CANCEL);
+    assert!(left(&mut driver, names::TRUST_CONNECT) < cancel);
+
+    let (mut driver, _) = asks(About::ChangedConnection {
+        label: "srv_a".into(),
+    });
+    assert!(driver.find(&text_name("Saved host")).is_some());
+    assert!(driver.find(&text_name("srv_a")).is_some());
+    let cancel = left(&mut driver, names::TRUST_CANCEL);
+    assert!(cancel < left(&mut driver, names::TRUST_CONNECT));
 }

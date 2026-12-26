@@ -94,6 +94,24 @@ pub fn describe_failure(uri: &str, reasons: &[&str]) -> String {
     format!("We failed to connect to {uri}.\n{meaning}{details}")
 }
 
+/// The most telling of the technical reasons, where nothing else is said. `last` is what the
+/// connection itself remembers.
+pub fn best_reason(reason: &str, last: Option<&str>) -> String {
+    let is = |text: &str, words: &[&str]| words.contains(&text.to_lowercase().as_str());
+    let (reason, last) = (trim(reason), last.map(trim).filter(|last| !last.is_empty()));
+    let told = last.filter(|last| {
+        let nothing = ["transport error", "transport closed", "unable to connect"];
+        !is(last, &nothing)
+    });
+    match (reason, last) {
+        ("", last) => last.unwrap_or("Unable to connect").to_owned(),
+        (reason, _) if is(reason, &["transport error", "transport closed"]) => {
+            told.unwrap_or(reason).to_owned()
+        }
+        (reason, _) => reason.to_owned(),
+    }
+}
+
 fn meaning(details: &str) -> &'static str {
     const NOT_FOUND: &str = "Host not found. Check the hostname and try again.";
     let says = |words: &[&str]| words.iter().any(|word| details.contains(word));
@@ -150,6 +168,23 @@ mod tests {
             "We failed to connect to tcp://box:1.\n\
              Unable to connect. Check the host/port and that the daemon is reachable."
         );
+    }
+
+    #[test]
+    fn the_reason_that_says_more_is_shown() {
+        assert_eq!(
+            best_reason("Transport closed", Some(" refused ")),
+            "refused"
+        );
+        assert_eq!(
+            best_reason("Transport closed", Some("Transport error")),
+            "Transport closed"
+        );
+        assert_eq!(
+            best_reason("Connection timed out", Some("refused")),
+            "Connection timed out"
+        );
+        assert_eq!(best_reason("", None), "Unable to connect");
     }
 
     #[test]

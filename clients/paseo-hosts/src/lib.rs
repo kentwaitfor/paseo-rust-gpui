@@ -12,6 +12,7 @@ mod offer;
 mod pairing;
 mod refusal;
 mod registry;
+mod relayed;
 mod route;
 
 pub use address::{Endpoint, NotATcpUri};
@@ -19,11 +20,12 @@ pub use appearance::{Appearance, Badge, Color, Look, Machine};
 pub use direct::{DirectConnection, DirectForm, DirectUri, Edit, Mode, Prompt, Target};
 pub use offer::{NotAnOffer, Offer, is_pairing_link};
 pub use pairing::{NoLink, Pairing};
-pub use refusal::{Refusal, describe_failure};
+pub use refusal::{Refusal, best_reason, describe_failure};
 pub use registry::{
     Connection, Direct, Host, NotARegistry, REGISTRY, Reached, Registry, ServerId, SocketPath,
     UNREADABLE_REGISTRY,
 };
+pub use relayed::{About, DaemonKey, Question, RelayRoute, Relayed};
 pub use route::{Route, latency, place};
 
 /// A password for a daemon.

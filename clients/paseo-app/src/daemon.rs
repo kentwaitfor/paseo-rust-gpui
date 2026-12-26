@@ -1,9 +1,11 @@
 //! The daemon that the app connects to when it starts.
 
+#[cfg(all(test, not(target_family = "wasm")))]
+mod relay_tests;
 pub(crate) mod report;
 mod ways;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -16,7 +18,7 @@ use gpui::{
 };
 use jiff::Zoned;
 use paseo_client::Failure;
-use paseo_client::address::Address;
+use paseo_client::address::{Address, PublicKey};
 use paseo_client::chat::Place;
 use paseo_client::checkouts::branches::lists_worktrees;
 use paseo_client::connection::State;
@@ -31,10 +33,10 @@ use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_hosts::{
-    Connection, Direct, Endpoint, Password, Reached, Refusal, Registry, ServerId, Target,
-    describe_failure,
+    Connection, Direct, Endpoint, Offer, Password, Reached, Refusal, Registry, Relayed, ServerId,
+    Target, best_reason, describe_failure,
 };
-use paseo_hosts_view::{AddHost, Connecting};
+use paseo_hosts_view::{AddHost, Connecting, Trust, Trusted, names::TRUST};
 use paseo_network::{
     Archiving, Client, Delivered, Event, NewTerminal, News, Queue, Shows, Status, Viewer,
 };
@@ -57,7 +59,7 @@ use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
 
 use crate::host_config::{providers as host_providers, settings as host_settings};
-use crate::hosts::Hosts;
+use crate::hosts::{Destination, Hosts};
 use crate::profiles;
 use crate::project_config::{Remote, projects};
 use crate::say;
@@ -86,10 +88,16 @@ pub(crate) fn nearest() -> Option<Connection> {
     Some(Direct { endpoint, use_tls }.into())
 }
 
-fn address(connection: &Connection) -> Option<Address> {
+/// `server` is who is there, if that is known.
+fn address(connection: &Connection, server: Option<&ServerId>) -> Option<Address> {
     let connection = match connection {
         Connection::Tcp(direct) => direct,
         Connection::Socket(path) => return Some(Address::at_socket(path.as_str())),
+        Connection::Relay(relayed) => {
+            let relay = relayed.endpoint.to_string();
+            let key = PublicKey::read(relayed.key.as_str()).ok()?;
+            return Address::at_relay(&relay, relayed.uses_tls(), relayed.place(server?), key).ok();
+        }
     };
     let scheme = if connection.use_tls { "wss" } else { "ws" };
     format!("{scheme}://{}/ws", connection.endpoint)
@@ -672,6 +680,7 @@ fn is_near(connection: &Connection) -> bool {
         && match connection {
             Connection::Tcp(direct) => direct.endpoint.is_loopback(),
             Connection::Socket(_) => true,
+            Connection::Relay(_) => false,
         }
 }
 
@@ -818,6 +827,7 @@ fn show_screens(
 /// A daemon that the app is connected to, or tries to reach.
 struct Link {
     client: Client,
+    server: Option<ServerId>,
     connection: Connection,
     password: Option<Password>,
     /// When it was connected last.
@@ -839,6 +849,19 @@ struct LinkId(usize);
 
 /// How long a daemon has to answer the form.
 const PATIENCE: Duration = Duration::from_secs(6);
+const RELAY_PATIENCE: Duration = Duration::from_secs(10);
+
+/// The way of the last pairing link that the user trusted in a form.
+type Agreed = Rc<RefCell<Option<(ServerId, Relayed)>>>;
+
+/// What a form wants to reach.
+struct Attempt {
+    /// What to call the daemon while its own name isn't known.
+    name: String,
+    /// Of a direct connection, to show it.
+    uri: Option<String>,
+    place: Destination,
+}
 
 /// Reaches the daemons that the app knows. The screens show the first one that answers, and one that
 /// the user adds takes its place.
@@ -957,8 +980,8 @@ impl Daemons {
         if places.is_empty() {
             say("There is no daemon to connect to.");
         }
-        for (connection, password) in places {
-            daemons.reach_out(connection, password, window, cx);
+        for place in places {
+            daemons.reach_out(place, window, cx);
         }
         daemons.tell_settings(cx);
         daemons
@@ -967,11 +990,15 @@ impl Daemons {
     fn follow(
         &mut self,
         client: Client,
-        connection: Connection,
-        password: Option<Password>,
+        place: Destination,
         window: &Window,
         cx: &Context<Self>,
     ) -> LinkId {
+        let Destination {
+            server,
+            connection,
+            password,
+        } = place;
         let id = self.next;
         self.next = LinkId(id.0 + 1);
         let mut news = client.follow();
@@ -1009,6 +1036,7 @@ impl Daemons {
         let link = Link {
             is_known: self.hosts.read(cx).at(&connection).is_some(),
             client,
+            server,
             connection,
             password,
             online: None,
@@ -1213,12 +1241,7 @@ impl Daemons {
         // A host can still have another way.
         for host in hosts.all().to_vec() {
             if self.link_to(host.server_id(), cx).is_none() {
-                self.reach_out(
-                    host.preferred().clone(),
-                    host.password().cloned(),
-                    window,
-                    cx,
-                );
+                self.reach_out((&host).into(), window, cx);
             }
         }
         self.leave(window, cx);
@@ -1248,17 +1271,11 @@ impl Daemons {
     }
 
     /// Connects, and goes on trying.
-    fn reach_out(
-        &mut self,
-        connection: Connection,
-        password: Option<Password>,
-        window: &Window,
-        cx: &Context<Self>,
-    ) {
-        if let Some(address) = address(&connection) {
-            let introduction = introduction(&*self.storage, password.as_ref());
+    fn reach_out(&mut self, place: Destination, window: &Window, cx: &Context<Self>) {
+        if let Some(address) = address(&place.connection, place.server.as_ref()) {
+            let introduction = introduction(&*self.storage, place.password.as_ref());
             let client = Client::start(address, introduction);
-            self.follow(client.clone(), connection, password, window, cx);
+            self.follow(client.clone(), place, window, cx);
             client.came_to_front();
         }
     }
@@ -1271,8 +1288,15 @@ impl Daemons {
         let Some(server) = link.client.status().server else {
             return;
         };
-        if let Some(server_id) = ServerId::new(&server.server_id) {
+        // The relay finds a daemon by this name, and its key shows that it is the right one.
+        let is_relayed = matches!(link.connection, Connection::Relay(_));
+        let paired = link.server.clone().filter(|_| is_relayed);
+        if let Some(server_id) = paired.or_else(|| ServerId::new(&server.server_id)) {
             link.is_known = true;
+            // Only the newer encryption lets a daemon in.
+            if let Connection::Relay(relayed) = &mut link.connection {
+                relayed.is_protected = true;
+            }
             let reached = Reached {
                 server_id,
                 label: server.hostname.clone(),
@@ -1356,38 +1380,125 @@ impl Daemons {
         &self,
         form: &Entity<F>,
         target: Target,
+        agreed: &Agreed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            Target::Direct {
+                uri,
+                endpoint,
+                use_tls,
+                password,
+            } => {
+                let password = password.and_then(|password| password.trimmed());
+                let attempt = Attempt {
+                    name: endpoint.to_string(),
+                    uri: Some(uri),
+                    place: Destination {
+                        password,
+                        ..Connection::Tcp(Direct { endpoint, use_tls }).into()
+                    },
+                };
+                self.dial(form, attempt, window, cx);
+            }
+            Target::Relay { link, password } => {
+                let Ok(offer) = link.parse::<Offer>() else {
+                    form.update(cx, |form, cx| form.fail("Invalid pairing link", cx));
+                    return;
+                };
+                self.pair(form, &offer, password, agreed, window, cx);
+            }
+        }
+    }
+
+    /// Follows a pairing link once the user trusts it. One form asks only once about the same way.
+    fn pair<F: Connecting>(
+        &self,
+        form: &Entity<F>,
+        offer: &Offer,
+        password: Option<Password>,
+        agreed: &Agreed,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hosts = self.hosts.read(cx);
+        let kept = || hosts.password_for(offer).cloned();
+        let way = (offer.server_id.clone(), Relayed::from(offer));
+        let attempt = Attempt {
+            name: offer.server_id.as_str().to_owned(),
+            uri: None,
+            place: Destination {
+                server: Some(way.0.clone()),
+                connection: way.1.clone().into(),
+                password: password.or_else(|| offer.password.clone()).or_else(kept),
+            },
+        };
+        let question = hosts.question(offer);
+        let question = question.filter(|_| agreed.borrow().as_ref() != Some(&way));
+        let Some(question) = question else {
+            self.dial(form, attempt, window, cx);
+            return;
+        };
+        let trust = cx.new(|_| Trust(question));
+        let is_answered = Rc::new(Cell::new(false));
+        let (asking, agreed, answered) = (form.clone(), agreed.clone(), is_answered.clone());
+        let mut attempt = Some(attempt);
+        cx.subscribe_in(
+            &trust,
+            window,
+            move |daemons, _, _: &Trusted, window, cx| {
+                answered.set(true);
+                *agreed.borrow_mut() = Some(way.clone());
+                if let Some(attempt) = attempt.take() {
+                    daemons.dial(&asking, attempt, window, cx);
+                }
+            },
+        )
+        .detach();
+        let asking = form.downgrade();
+        cx.observe_release(&trust, move |_, _, cx| {
+            if !is_answered.get() {
+                // The form may be gone, too.
+                let _ = asking.update(cx, |form, cx| form.cancel(cx));
+            }
+        })
+        .detach();
+        let _ = self
+            .shell
+            .update(cx, |shell, cx| shell.open_sheet(TRUST, trust, window, cx));
+    }
+
+    fn dial<F: Connecting>(
+        &self,
+        form: &Entity<F>,
+        attempt: Attempt,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Target::Direct {
-            uri,
-            endpoint,
-            use_tls,
-            password,
-        } = target
-        else {
-            form.update(cx, |form, cx| {
-                form.fail("Pairing links don't work in this version yet.", cx);
-            });
+        let Attempt { name, uri, place } = attempt;
+        let Some(address) = address(&place.connection, place.server.as_ref()) else {
+            let why = match &uri {
+                Some(uri) => describe_failure(uri, &[]),
+                None => "Invalid pairing link".into(),
+            };
+            form.update(cx, |form, cx| form.fail(why, cx));
             return;
         };
-        let password = password.and_then(|password| password.trimmed());
-        let host = endpoint.to_string();
-        let connection = Connection::Tcp(Direct { endpoint, use_tls });
-        let Some(address) = address(&connection) else {
-            form.update(cx, |form, cx| form.fail(describe_failure(&uri, &[]), cx));
-            return;
+        let patience = match &place.connection {
+            Connection::Relay(_) => RELAY_PATIENCE,
+            Connection::Tcp(_) | Connection::Socket(_) => PATIENCE,
         };
-        let introduction = introduction(&*self.storage, password.as_ref());
+        let introduction = introduction(&*self.storage, place.password.as_ref());
         let client = Client::start(address, introduction);
         client.set_reconnects(false);
         let form = form.downgrade();
         cx.spawn_in(window, async move |daemons, cx| {
-            let answer = reach(&client, cx.background_executor()).await;
+            let answer = reach(&client, patience, cx.background_executor()).await;
             let _ = daemons.update_in(cx, |daemons, window, cx| match answer {
                 Ok(()) => {
                     client.set_reconnects(true);
-                    let id = daemons.follow(client, connection, password, window, cx);
+                    let id = daemons.follow(client, place, window, cx);
                     daemons.keep(id, cx);
                     daemons.set_up(id, cx);
                     let _ = form.update(cx, |form, cx| form.succeed(cx));
@@ -1399,12 +1510,20 @@ impl Daemons {
                     let _ = form.update(cx, |form, cx| match failure {
                         Unreached::Refused(why) => {
                             let message = why.message.as_deref();
-                            let refusal = Refusal::new(&why.reason, &why.accepts, message, &host);
+                            let refusal = Refusal::new(&why.reason, &why.accepts, message, &name);
                             form.refuse(refusal, window, cx);
                         }
-                        Unreached::Failed(reasons) => {
-                            let reasons: Vec<_> = reasons.iter().map(String::as_str).collect();
-                            form.fail(describe_failure(&uri, &reasons), cx);
+                        Unreached::Failed { reason, last } => {
+                            let last = last.as_deref();
+                            let why = match &uri {
+                                Some(uri) => {
+                                    let reasons: Vec<_> =
+                                        [&*reason].into_iter().chain(last).collect();
+                                    describe_failure(uri, &reasons)
+                                }
+                                None => best_reason(&reason, last),
+                            };
+                            form.fail(why, cx);
                         }
                     });
                 }
@@ -1524,21 +1643,27 @@ fn is_other_version(daemon: &str) -> bool {
 enum Unreached {
     Refused(Rejection),
     /// With all that is known of it.
-    Failed(Vec<String>),
+    Failed {
+        reason: String,
+        /// What the connection itself remembers.
+        last: Option<String>,
+    },
 }
 
-async fn reach(client: &Client, executor: &BackgroundExecutor) -> Result<(), Unreached> {
-    let reason = match client.connect().with_timeout(PATIENCE, executor).await {
+async fn reach(
+    client: &Client,
+    patience: Duration,
+    executor: &BackgroundExecutor,
+) -> Result<(), Unreached> {
+    let reason = match client.connect().with_timeout(patience, executor).await {
         Ok(Ok(())) if client.status().server.is_some() => return Ok(()),
         Ok(Ok(())) => "Missing server info message".into(),
         Ok(Err(Failure::Rejected(why))) => return Err(Unreached::Refused(why)),
         Ok(Err(failure)) => failure.to_string(),
         Err(_) => "Connection timed out".into(),
     };
-    let more = client.status().last_error;
-    Err(Unreached::Failed(
-        [Some(reason), more].into_iter().flatten().collect(),
-    ))
+    let last = client.status().last_error;
+    Err(Unreached::Failed { reason, last })
 }
 
 #[cfg(test)]
