@@ -66,3 +66,14 @@ test("a level that Codex chose stays in the saved details", async () => {
   await client.setAgentMode(agent, "full-access");
   expect(await read()).toEqual(before);
 }, 30_000);
+
+test("an agent that has not worked yet keeps its model and level over a restart", async () => {
+  const config = { provider: "codex", cwd: context.daemon.workDir, modeId: "auto" };
+  agent = (await context.client.createAgent({ config })).id;
+  const runtime = async () => (await context.client.fetchAgent({ agentId: agent }))?.agent.runtimeInfo;
+  const before = { levels: await read(), runtime: await runtime() };
+  expect(before.runtime).toMatchObject({ model: expect.any(String), sessionId: null });
+  await context.cleanup();
+  context = await start();
+  expect({ levels: await read(), runtime: await runtime() }).toEqual(before);
+}, 30_000);
