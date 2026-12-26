@@ -16,7 +16,7 @@ use super::{Gone, Leave, Panel, Stops, panel};
 use crate::control::{Control, Press};
 use crate::curve::{ease, ease_out};
 use crate::layout::Sizing;
-use crate::names::{Name, Named};
+use crate::names::{self, Name, Named};
 use crate::overlay::Overlay;
 use crate::pointer::sizing;
 use crate::popup::{focus_beside, is_compact};
@@ -311,7 +311,7 @@ impl<F: Filling> Form<F> {
             };
             Box::new(go) as Press
         });
-        let close = Self::press_close(cx);
+        let close = (names::SHEET_CLOSE, Self::press_close(cx));
         let (header, close) = if is_bare {
             let close = close_button(close, sizing, cx.theme());
             (None, Some(div().absolute().top_4().right_4().child(close)))

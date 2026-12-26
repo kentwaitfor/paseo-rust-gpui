@@ -41,6 +41,7 @@ use paseo_ui::toast::{self, Toast};
 
 use crate::approval::{Card, Move, Progress};
 use crate::attached::{self, Attached};
+use crate::call_sheet::CallSheets;
 use crate::edits::edits;
 use crate::find::Search;
 use crate::footer::{self, Clock};
@@ -133,6 +134,7 @@ pub struct ChatView {
     pub(crate) outline: Outline,
     pub(crate) fork: Fork,
     display: Display,
+    pub(crate) sheets: CallSheets,
     pub(crate) opened: Opened,
     /// Long prompts that show all of their text.
     long: HashSet<String>,
@@ -154,6 +156,8 @@ pub struct ChatView {
     to_end: ToEnd,
     /// How many returns to the end were over when the user wanted this one.
     returns: Option<u64>,
+    /// Whether the window was as narrow as a phone when it was last drawn.
+    is_compact: bool,
     /// How wide the rows were when they were last drawn.
     width: Pixels,
     /// What was beside them.
@@ -162,7 +166,7 @@ pub struct ChatView {
     progress: HashMap<String, Progress>,
     forms: HashMap<String, (Entity<QuestionForm>, [Subscription; 2])>,
     pub(crate) texts: Entity<Texts>,
-    album: Entity<Album>,
+    pub(crate) album: Entity<Album>,
     clock: Clock,
     steady: Box<dyn Fn(&App) -> Duration>,
     pub(crate) focus: FocusHandle,
@@ -247,6 +251,7 @@ impl ChatView {
             outline: Outline::new(cx),
             fork: Fork::new(cx),
             display: Display::default(),
+            sheets: CallSheets::new(cx),
             opened: Opened::default(),
             long: HashSet::new(),
             shown: Shown::default(),
@@ -261,6 +266,7 @@ impl ChatView {
             kept_down: None,
             to_end: ToEnd::Hidden,
             returns: None,
+            is_compact: false,
             width: px(0.),
             sides: Sides::of(px(0.), false, false),
             progress: HashMap::new(),
@@ -839,13 +845,20 @@ impl ChatView {
     fn grant(&mut self, wish: Wish, cx: &mut Context<Self>) {
         match wish {
             Wish::Toggle(fold) => self.toggle(fold, cx),
+            Wish::Look { id, told } => {
+                self.sheets.press(id, *told);
+                cx.notify();
+            }
             Wish::OpenFile(path) => cx.emit(ChatEvent::OpenFile(path)),
         }
     }
 
     /// Opens or closes something. Its own line stays where it is.
     fn toggle(&mut self, fold: Fold, cx: &mut Context<Self>) {
-        self.list.pause_following_tail();
+        // Nothing in the chat gets higher then.
+        if !(self.is_compact && matches!(fold, Fold::Group(_))) {
+            self.list.pause_following_tail();
+        }
         let is_turn = matches!(fold, Fold::Turn(_));
         let rows = self.rows().iter();
         let at = rows
@@ -925,13 +938,7 @@ impl ChatView {
             };
             return prompt.draw(width, window, cx).into_any_element();
         }
-        let view = view.clone();
-        let work = Work {
-            opened: &self.opened,
-            known: &self.feed.known,
-            wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
-            texts: self.texts.clone(),
-        };
+        let work = self.work(view, row::is_compact(window));
         let row = match &placed.item {
             Item::Row(row) => row,
             Item::Group(group) => return work.group(group, window, cx),
@@ -959,6 +966,18 @@ impl ChatView {
             }
             // Plugins draw their own rows.
             Content::Prompt(_) | Content::Plugin(_) => div().into_any_element(),
+        }
+    }
+
+    /// Draws what the agent did.
+    pub(crate) fn work(&self, view: &Entity<Self>, is_compact: bool) -> Work<'_> {
+        let view = view.clone();
+        Work {
+            opened: &self.opened,
+            known: &self.feed.known,
+            wish: Rc::new(move |wish, cx| view.update(cx, |view, cx| view.grant(wish, cx))),
+            texts: self.texts.clone(),
+            is_compact,
         }
     }
 
@@ -1290,6 +1309,8 @@ impl Render for ChatView {
         self.follow_fork(window, cx);
         let size = window.viewport_size();
         let is_compact = Viewport::new(size.width.into(), size.height.into()).is_compact();
+        self.is_compact = is_compact;
+        self.follow_sheets(is_compact, window, cx);
         let theme = cx.theme();
         let is_visible = self.older.is_visible();
         let waiting = (!is_visible).then(|| {
@@ -1327,6 +1348,7 @@ impl Render for ChatView {
             .child(chat)
             .children(is_visible.then(|| self.outline.rail.clone()))
             .children(self.draw_find_bar(window, cx))
+            .children(self.sheets.draw())
     }
 }
 
