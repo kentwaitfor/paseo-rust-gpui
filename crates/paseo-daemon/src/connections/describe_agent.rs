@@ -136,7 +136,8 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             provider: agent.provider.clone(),
             session_id: Some(session.id.clone()).filter(|id| !id.is_empty()),
             model: Some(session.model.clone()),
-            thinking_option_id: session.thinking.clone().map(Some),
+            thinking_option_id: (session.thinking.is_some() || !session.thinking_left_out)
+                .then(|| session.thinking.clone()),
             mode_id: (!session.mode_left_out).then(|| session.mode.clone()),
             extra: (!session.facts.is_empty()).then(|| session.facts.clone().into_iter().collect()),
         }),
