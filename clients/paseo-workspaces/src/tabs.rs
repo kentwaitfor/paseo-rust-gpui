@@ -16,8 +16,9 @@ use paseo_protocol::WorkspaceScriptPayload;
 use crate::activity::{Agents, counts_for, is_started_here, workspace_of};
 use crate::closed::ClosedTab;
 use crate::draft_setup::DraftSetup;
+use crate::explorer::ExplorerView;
 use crate::key::WorkspaceKey;
-use crate::paned_tabs::PanedTabs;
+use crate::paned_tabs::{Closes, PanedTabs};
 use crate::panes::{PaneId, Panes};
 use crate::state::State;
 use crate::subagents::Row;
@@ -40,6 +41,8 @@ pub enum Subject {
     Commit(String),
     /// How the worktree with this ID was prepared.
     Setup(String),
+    /// The files of the workspace, or what changed in it or its pull request says.
+    View(ExplorerView),
     /// Where the user picks what to open. There can be several.
     New(u64),
 }
@@ -160,6 +163,15 @@ pub struct Tab {
     pub last_activity: Option<Time>,
 }
 
+/// What tabs say of the folder of the workspace.
+#[derive(Debug, Clone, Default)]
+pub struct ToldOfTree {
+    /// How it was prepared, if it is a worktree.
+    pub setup: Option<Status>,
+    /// What the tab of the pull request is called. `None` while that is not known.
+    pub request: Option<String>,
+}
+
 impl Tabs {
     pub fn new(workspace: WorkspaceKey) -> Self {
         Self {
@@ -220,9 +232,13 @@ impl Tabs {
         self.paned.selected()
     }
 
-    /// Those of all panes.
+    /// Those of all panes, without the explorer.
     pub fn open(&self) -> Vec<Subject> {
-        self.paned.all().cloned().collect()
+        let panes = self.paned.panes().open().into_iter();
+        panes
+            .flat_map(|pane| self.paned.row(pane))
+            .cloned()
+            .collect()
     }
 
     /// Those of the pane with the focus, from left to right.
@@ -355,7 +371,7 @@ impl Tabs {
 
     /// The user is done with these.
     pub fn close(&mut self, subjects: &[Subject]) {
-        self.close_unless(|subject| !subjects.contains(subject));
+        self.close_unless(Closes::ByUser, |subject| !subjects.contains(subject));
     }
 
     /// The tab of an agent as it is now, for [`Self::reopen`]. `is_archived` says whether the agent is
@@ -446,7 +462,7 @@ impl Tabs {
                 place.is_none() || place == Some(&*workspace) && !is_here(id)
             });
             let asked = self.asked.clone();
-            self.close_unless(|subject| match subject {
+            self.close_unless(Closes::ByItself, |subject| match subject {
                 Subject::Agent(id) => is_here(id) || asked.contains(id),
                 // These stay until the user closes them, as in the original.
                 _ => true,
@@ -487,7 +503,7 @@ impl Tabs {
         let before = self.paned.clone();
         if list.progress == Progress::Ready {
             let started = self.started.clone();
-            self.close_unless(|subject| match subject {
+            self.close_unless(Closes::ByItself, |subject| match subject {
                 Subject::Terminal(id) => list.get(id).is_some() || started.contains(id),
                 _ => true,
             });
@@ -515,11 +531,11 @@ impl Tabs {
         agent: impl Fn(&str) -> Option<&'a Agent>,
         terminals: &terminals::List,
         subagents: &subagents::Shown,
-        setup: Option<Status>,
+        told: &ToldOfTree,
     ) -> Vec<Tab> {
         let selected = self.paned.selected_in(pane);
         let tab = |subject: &Subject| {
-            let tab = self.tab_of(subject, &agent, terminals, subagents, setup);
+            let tab = self.tab_of(subject, &agent, terminals, subagents, told);
             Tab {
                 is_selected: selected == Some(subject),
                 ..tab
@@ -535,8 +551,9 @@ impl Tabs {
         agent: impl Fn(&str) -> Option<&'a Agent>,
         terminals: &terminals::List,
         subagents: &subagents::Shown,
-        setup: Option<Status>,
+        told: &ToldOfTree,
     ) -> Tab {
+        let (setup, request) = (told.setup, told.request.clone());
         let is_selected = false;
         let plain = |title| Tab {
             title: Some(title),
@@ -618,20 +635,27 @@ impl Tabs {
                 state: (setup == Some(Status::Running)).then_some(State::Running),
                 ..plain("Setup".into())
             },
+            Subject::View(ExplorerView::Files) => plain("Files".into()),
+            Subject::View(ExplorerView::Changes) => plain("Changes".into()),
+            Subject::View(ExplorerView::PullRequest) => Tab {
+                title: request,
+                ..plain(String::new())
+            },
             Subject::New(_) => plain("New tab".into()),
         }
     }
 
-    fn close_unless(&mut self, stays: impl Fn(&Subject) -> bool) {
-        for subject in self.open() {
+    fn close_unless(&mut self, closes: Closes, stays: impl Fn(&Subject) -> bool) {
+        let all: Vec<_> = self.paned.all().cloned().collect();
+        for subject in all {
             if !stays(&subject) {
-                self.remove(&subject);
+                self.remove(&subject, closes);
             }
         }
     }
 
-    pub(crate) fn remove(&mut self, subject: &Subject) {
-        self.paned.remove(subject);
+    pub(crate) fn remove(&mut self, subject: &Subject, closes: Closes) {
+        self.paned.remove(subject, closes);
         self.forget(subject);
     }
 
@@ -775,7 +799,9 @@ mod tests {
     }
 
     fn alive(tabs: &Tabs) -> Vec<Subject> {
-        tabs.alive().cloned().collect()
+        // The explorer always shows one of its trees here.
+        let is_of_pane = |tab: &&Subject| !matches!(tab, Subject::View(_));
+        tabs.alive().filter(is_of_pane).cloned().collect()
     }
 
     fn tabs() -> Tabs {
@@ -911,7 +937,14 @@ mod tests {
         tabs.follow([].iter(), true);
         assert_eq!(tabs.open(), own(&["asked"]));
         assert_eq!(
-            tabs.shown(&main(), |_| None, &none_yet(), &none_inside(), None)[0].title,
+            tabs.shown(
+                &main(),
+                |_| None,
+                &none_yet(),
+                &none_inside(),
+                &ToldOfTree::default()
+            )[0]
+            .title,
             None
         );
         let none = json!({});
@@ -966,7 +999,13 @@ mod tests {
         tabs.follow(agents[..1].iter(), true);
         let shown = |tabs: &Tabs| {
             let tab = tabs
-                .shown(&main(), |_| None, &none_yet(), &none_inside(), None)
+                .shown(
+                    &main(),
+                    |_| None,
+                    &none_yet(),
+                    &none_inside(),
+                    &ToldOfTree::default(),
+                )
                 .swap_remove(1);
             (tab.title.unwrap_or_default(), tab.state)
         };
@@ -1022,9 +1061,15 @@ mod tests {
         let mut tabs = tabs();
         tabs.go_to(Subject::Terminal("t".into()));
         let title = |list: &terminals::List| {
-            tabs.shown(&main(), |_| None, list, &none_inside(), None)[0]
-                .title
-                .clone()
+            tabs.shown(
+                &main(),
+                |_| None,
+                list,
+                &none_inside(),
+                &ToldOfTree::default(),
+            )[0]
+            .title
+            .clone()
         };
         assert_eq!(title(&none_yet()), None);
         assert_eq!(title(&list(Progress::Ready, &[])).unwrap(), "Terminal");
@@ -1038,7 +1083,14 @@ mod tests {
         own.terminals = [terminal].into();
         assert_eq!(title(&own).unwrap(), "Terminal");
         assert_eq!(
-            tabs.shown(&main(), |_| None, &own, &none_inside(), None)[0].state,
+            tabs.shown(
+                &main(),
+                |_| None,
+                &own,
+                &none_inside(),
+                &ToldOfTree::default()
+            )[0]
+            .state,
             Some(State::Attention)
         );
     }
@@ -1054,7 +1106,7 @@ mod tests {
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         let all = [inside("known", " Look around "), inside("other", "")];
         let all = subagents::Shown::new(true, all);
-        let shown = tabs.shown(&main(), |_| None, &none_yet(), &all, None);
+        let shown = tabs.shown(&main(), |_| None, &none_yet(), &all, &ToldOfTree::default());
         let titles: Vec<_> = shown.iter().map(|tab| tab.title.as_deref()).collect();
         assert_eq!(titles, [Some("Look around"), Some("Explore"), None]);
         assert_eq!(shown[0].state, Some(State::Failed));
@@ -1097,7 +1149,13 @@ mod tests {
         tabs.follow([].into_iter(), true);
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         let titles = tabs
-            .shown(&main(), |_| None, &none_yet(), &Default::default(), None)
+            .shown(
+                &main(),
+                |_| None,
+                &none_yet(),
+                &Default::default(),
+                &ToldOfTree::default(),
+            )
             .into_iter();
         let titles: Vec<_> = titles.filter_map(|tab| tab.title).collect();
         assert_eq!(titles, ["a.rs", "b"]);
@@ -1131,7 +1189,13 @@ mod tests {
         ] {
             let agent = agent("a", "here", 1, &json!({ "title": title }));
             tabs.follow([&agent].into_iter(), true);
-            let tab = &tabs.shown(&main(), |_| Some(&agent), &none_yet(), &none_inside(), None)[0];
+            let tab = &tabs.shown(
+                &main(),
+                |_| Some(&agent),
+                &none_yet(),
+                &none_inside(),
+                &ToldOfTree::default(),
+            )[0];
             assert_eq!(tab.title.as_deref(), shown);
             assert_eq!(tab.state, Some(State::Done));
             assert!(tab.is_selected);

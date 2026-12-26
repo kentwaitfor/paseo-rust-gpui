@@ -473,6 +473,15 @@ impl Panes {
         }
     }
 
+    /// The pane that the workspace started with, or the first one without it.
+    pub(crate) fn focus_first(&mut self) {
+        let open = self.open();
+        let main = open.iter().find(|pane| pane.0 == Self::MAIN);
+        if let Some(first) = main.or(open.first()).map(|pane| (*pane).clone()) {
+            self.focused = first;
+        }
+    }
+
     /// Puts a new pane beside another one and gives it the focus. `None` if there is no such pane,
     /// or if the groups would be too deep in each other.
     pub fn split(&mut self, pane: &PaneId, side: Side) -> Option<PaneId> {
@@ -532,7 +541,13 @@ impl Panes {
             .expect("there are fewer panes than numbers")
     }
 
-    /// The nearest pane gets its focus. False if there is no such pane, or no other one.
+    /// Whether no other pane is nearer than the docked one.
+    pub(crate) fn is_beside_docked(&self, pane: &PaneId) -> bool {
+        let nearest = self.root.nearest(pane, &|_| true);
+        nearest.is_some() && nearest == self.docked
+    }
+
+    /// The nearest pane gets its focus, or the first one if the docked one is the nearest. False if there is no such pane, or no other one.
     pub fn close(&mut self, pane: &PaneId) -> bool {
         if !self.has(pane) || !self.is_split() {
             return false;

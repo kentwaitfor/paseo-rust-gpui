@@ -25,6 +25,7 @@ impl TabSheet {
             | Subject::Changes(_)
             | Subject::Commit(_)
             | Subject::Setup(_)
+            | Subject::View(_)
             | Subject::New(_) => false,
         };
         fits.then(|| Self {

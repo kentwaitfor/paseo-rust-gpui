@@ -167,6 +167,7 @@ fn name(subject: &Subject, tabs: &Tabs) -> String {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
         Subject::File(path) => format!("file_{path}"),
+        Subject::View(view) => view.kind().into(),
         Subject::Changes(own) => {
             let at = changes(tabs).iter().position(|other| *other == subject);
             let file = tabs.changed_files().get(own);
