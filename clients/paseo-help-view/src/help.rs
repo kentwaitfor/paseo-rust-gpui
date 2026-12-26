@@ -24,7 +24,7 @@ const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const NEWS: &str = "https://paseo.sh/changelog";
 const COMMUNITY: &str = "https://discord.gg/jz8T2uahpH";
 /// Issues about this app are not Paseo's. Only the version is filled in.
-const ISSUE: &str = concat!(
+pub(crate) const ISSUE: &str = concat!(
     "https://github.com/kentwaitfor/paseo-rust-gpui/issues/new?template=bug.yml&system=",
     env!("CARGO_PKG_VERSION")
 );

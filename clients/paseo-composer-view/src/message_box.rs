@@ -914,6 +914,12 @@ impl MessageBox {
             .update(cx, |own, cx| own.found(query, files, cx));
     }
 
+    /// Something lies over the box, so what it offers has to wait.
+    pub fn set_covered(&self, is_covered: bool, cx: &mut Context<Self>) {
+        self.completion
+            .update(cx, |own, cx| own.set_covered(is_covered, cx));
+    }
+
     /// Whether the user writes a command right now.
     pub fn is_in_command(&self, cx: &App) -> bool {
         self.completion.read(cx).is_command()

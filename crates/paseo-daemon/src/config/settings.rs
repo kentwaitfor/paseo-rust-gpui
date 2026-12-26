@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 
 use super::reload::{self, Files, Reloaded, Variables};
 use super::{
-    Access, ProviderSettings, RESUME, Resolved, file, profiles, providers, saved_settings, text_at,
+    Access, LISTEN, Listen, ProviderSettings, RESUME, Resolved, file, profiles, providers,
+    saved_settings, text_at,
 };
 
 /// What clients can change, by the part of `config.json` that it is in. It has the same names
@@ -71,6 +72,8 @@ pub enum SettingsError {
 pub struct Settings {
     file: PathBuf,
     access: Mutex<Arc<Access>>,
+    /// As the user wrote it before the daemon started.
+    main_address: String,
     chosen: Mutex<Map<String, Value>>,
     /// The daemon was started with a choice about the relay, so that clients cannot change it.
     relay_is_fixed: bool,
@@ -135,6 +138,7 @@ impl Settings {
         Self {
             file,
             access: Mutex::default(),
+            main_address: String::new(),
             chosen: Mutex::new(object(chosen)),
             relay_is_fixed: false,
             changing: tokio::sync::Mutex::default(),
@@ -149,6 +153,11 @@ impl Settings {
     /// `variables` are those that the daemon was started with.
     pub fn with_variables(mut self, variables: Variables) -> Self {
         self.variables = variables;
+        self
+    }
+
+    pub fn with_address(mut self, main: String) -> Self {
+        self.main_address = main;
         self
     }
 
@@ -360,6 +369,7 @@ impl Settings {
         let now = saved.await.map_err(anyhow::Error::from)??;
         let variable = |name: &str| self.variables.get(name);
         let next = Resolved::read(self.file.clone(), &now, variable)?;
+        let Listen { main, more } = next.listen;
         let access = next.settings.access();
         let next = next.settings.chosen();
         serde_json::from_value::<MutableDaemonConfig>(reload::resolved(&next))
@@ -372,7 +382,12 @@ impl Settings {
             now: &now,
         };
         let mut chosen = self.lock();
-        let reloaded = reload::compare(&files, &chosen, &next, &self.variables);
+        let mut reloaded = reload::compare(&files, &chosen, &next, &self.variables);
+        if main != self.main_address {
+            reloaded.need_restart.push(LISTEN.into());
+            reloaded.need_restart.sort();
+        }
+        reloaded.more = more;
         *chosen = next;
         *self.lock_access() = access;
         seen.known = now;

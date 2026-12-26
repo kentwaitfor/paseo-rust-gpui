@@ -256,6 +256,7 @@ fn play_all(stories: &str) {
             .zip(&kept)
             .map(|(host, (id, activities))| Host {
                 id,
+                name: &id.0,
                 told: host.has_told.then(|| Told {
                     projects: host.projects.iter().collect(),
                     workspaces: host.workspaces.iter().collect(),

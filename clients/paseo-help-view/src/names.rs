@@ -30,3 +30,13 @@ pub fn host_version(id: &str) -> Name {
 pub fn progress(part: &str) -> Name {
     Name::of("app-diagnostic-progress", part)
 }
+
+// Not in Paseo, where nothing of this screen has a name.
+pub const FAILED_START: Name = Name::new("failed-start");
+pub const START_TITLE: Name = Name::new("failed-start-title");
+pub const START_PROBLEM: Name = Name::new("failed-start-problem");
+pub const START_LOG: Name = Name::new("failed-start-log");
+pub const START_COPY: Name = Name::new("failed-start-copy");
+pub const START_ISSUE: Name = Name::new("failed-start-issue");
+pub const START_GUIDE: Name = Name::new("failed-start-docs");
+pub const START_RETRY: Name = Name::new("failed-start-retry");
