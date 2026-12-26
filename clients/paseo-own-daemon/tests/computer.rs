@@ -42,6 +42,8 @@ impl Folder {
 
     fn computer(&self, script: &str) -> Computer {
         let program = self.0.join("daemon");
+        // A shell reads its script bit by bit, so the one of a running daemon must stay as it is.
+        let _ = fs::remove_file(&program);
         fs::write(&program, format!("#!/bin/sh\n{script}")).expect("a script");
         fs::set_permissions(&program, PermissionsExt::from_mode(0o700)).expect("permissions");
         let home = Home::find(Some(self.0.clone()), None).expect("a home");
