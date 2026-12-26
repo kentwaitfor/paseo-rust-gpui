@@ -154,6 +154,19 @@ impl HostKind {
         }
     }
 
+    pub const ALL: [Self; 5] = [
+        Self::GitHub,
+        Self::GitLab,
+        Self::Gitea,
+        Self::Forgejo,
+        Self::Codeberg,
+    ];
+
+    /// The kind that Paseo calls so.
+    pub fn named(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.id() == id)
+    }
+
     /// Its name for people.
     pub fn label(self) -> &'static str {
         match self {
@@ -221,6 +234,21 @@ pub fn plain_host(host: &str) -> String {
     host.trim().trim_end_matches('.').to_lowercase()
 }
 
+/// One part of the path of an address without its escapes. `None` if they are wrong, or if it names no thing of its own.
+pub fn plain_part(part: &str) -> Option<String> {
+    let mut escapes = part.split('%').skip(1);
+    let is_escape = |rest: &str| {
+        let digits = rest.as_bytes().get(..2);
+        digits.is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+    };
+    if !escapes.all(is_escape) {
+        return None;
+    }
+    let part = percent_decode_str(part).decode_utf8().ok()?;
+    let is_name = !matches!(&*part, "" | "." | "..") && !part.contains(['/', '\\']);
+    is_name.then(|| part.into_owned())
+}
+
 fn is_host(host: &str) -> bool {
     let edge = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     host.starts_with(edge)
@@ -233,6 +261,16 @@ fn is_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_an_address_is_read_without_its_escapes() {
+        assert_eq!(plain_part("a%20b%C3%A9").as_deref(), Some("a b\u{e9}"));
+        for wrong in [
+            "", ".", "%2e%2E", "a%2Fb", "a%5Cb", "a%", "a%2", "a%zz", "%ff",
+        ] {
+            assert_eq!(plain_part(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn reads_how_git_gets_there() {

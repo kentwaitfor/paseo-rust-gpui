@@ -6,7 +6,7 @@ packages/app/e2e/browser/add-changed-file-to-chat.spec.ts	3	4	as is
 packages/app/e2e/browser/add-project-flow.spec.ts	3	4	as is	
 packages/app/e2e/browser/add-project-github.real.spec.ts	3	4	live	Needs a GitHub account
 packages/app/e2e/browser/agent-consecutive-turns.spec.ts	1	4	as is	
-packages/app/e2e/browser/agent-heartbeats-pill.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/agent-heartbeats-pill.spec.ts	3	7	as is	Schedules and heartbeats
 packages/app/e2e/browser/agent-message-rewind.spec.ts	2	4	as is	
 packages/app/e2e/browser/agent-message-submission.spec.ts	1	4	as is	
 packages/app/e2e/browser/agent-profile-modeless-preferences.spec.ts	2	4	as is	
@@ -222,9 +222,9 @@ packages/app/e2e/browser/running-indicators.spec.ts	1	4	as is
 packages/app/e2e/browser/same-directory-workspaces.spec.ts	3	4	as is	
 packages/app/e2e/browser/sandbox-file-links.spec.ts	2	4	as is	
 packages/app/e2e/browser/saved-host-registry.spec.ts	3	4	as is	
-packages/app/e2e/browser/schedules-edit-model-hydration.spec.ts	7	7	as is	Schedules and heartbeats
-packages/app/e2e/browser/schedules-project-target.spec.ts	7	7	as is	Schedules and heartbeats
-packages/app/e2e/browser/schedules-relative-time.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/schedules-edit-model-hydration.spec.ts	3	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/schedules-project-target.spec.ts	3	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/schedules-relative-time.spec.ts	3	7	as is	Schedules and heartbeats
 packages/app/e2e/browser/settings-host-page.spec.ts	3	4	as is	
 packages/app/e2e/browser/settings-host-selection.spec.ts	3	4	as is	
 packages/app/e2e/browser/settings-i18n.spec.ts	7	7	as is	App languages other than English
@@ -282,10 +282,10 @@ packages/app/e2e/browser/terminal-tab-title-loading.spec.ts	3	4	as is
 packages/app/e2e/browser/tool-call-overview-sheet.spec.ts	1	4	as is	
 packages/app/e2e/browser/tool-call-shimmer.spec.ts	1	4	as is	
 packages/app/e2e/browser/turn-collapse.spec.ts	1	4	as is	
-packages/app/e2e/browser/usage-modal.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-off.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-settings.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
-packages/app/e2e/browser/usage-sidebar-item.spec.ts	3	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-modal.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-off.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-settings.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
+packages/app/e2e/browser/usage-sidebar-item.spec.ts	7	4	as is	Without the Claude and Codex meters, which reuse sign-in tokens
 packages/app/e2e/browser/user-message-preview.spec.ts	1	4	as is	
 packages/app/e2e/browser/viewed-agent-timelines.spec.ts	1	4	as is	
 packages/app/e2e/browser/voice-settings.spec.ts	7	7	as is	Voice
@@ -297,7 +297,7 @@ packages/app/e2e/browser/workspace-archived-agents.spec.ts	3	4	as is
 packages/app/e2e/browser/workspace-delayed-status.spec.ts	1	4	as is	
 packages/app/e2e/browser/workspace-draft-thinking-preferences.spec.ts	2	4	as is	
 packages/app/e2e/browser/workspace-focus-mode.spec.ts	3	4	as is	
-packages/app/e2e/browser/workspace-heartbeat-count.spec.ts	7	7	as is	Schedules and heartbeats
+packages/app/e2e/browser/workspace-heartbeat-count.spec.ts	3	7	as is	Schedules and heartbeats
 packages/app/e2e/browser/workspace-labels.spec.ts	3	4	as is	
 packages/app/e2e/browser/workspace-lifecycle.spec.ts	3	4	as is	
 packages/app/e2e/browser/workspace-model-regressions.spec.ts	3	4	as is	
@@ -490,7 +490,7 @@ packages/cli/tests/27-agent-delete.test.ts	1	-	as is
 packages/cli/tests/28-client-ipc-targets.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
 packages/cli/tests/29-agent-id-resolution.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
 packages/cli/tests/30-cwd-filter-paths.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
-packages/cli/tests/31-schedule.test.ts	7	-	as is	Schedules
+packages/cli/tests/31-schedule.test.ts	3	-	as is	Schedules
 packages/cli/tests/32-daemon-set-password.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
 packages/cli/tests/32-open-project.test.ts	out	-	-	Tests the command's own code, which the port keeps as is
 packages/cli/tests/33-daemon-stop-tree-kill.test.ts	3	-	as is	Daemon command. Needs a start command for the Rust daemon
@@ -736,11 +736,11 @@ packages/server/src/server/plugins/plugin-subscriptions.perf.e2e.test.ts	7	-	ada
 packages/server/src/server/plugins/required.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/plugins/settings.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/plugins/tunnel-provider.e2e.test.ts	7	-	adapter	Tunnel plugins
-packages/server/src/server/plugins/usage-sources.e2e.test.ts	3	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
+packages/server/src/server/plugins/usage-sources.e2e.test.ts	7	-	rewrite	Built-in plugins only. Without the Claude and Codex meters
 packages/server/src/server/plugins/worktree-manager.e2e.test.ts	7	-	adapter	Third-party plugins
 packages/server/src/server/provider-switching.e2e.test.ts	2	-	rewrite	
 packages/server/src/server/relay-transport.latency.e2e.test.ts	3	-	rewrite	
-packages/server/src/server/schedule-run-lifecycle.e2e.test.ts	7	-	adapter	Schedules
+packages/server/src/server/schedule-run-lifecycle.e2e.test.ts	3	-	adapter	Schedules
 packages/server/src/server/selective-timeline-delivery.e2e.test.ts	1	-	rewrite	
 packages/server/src/server/session.create-agent-worktree-autoarchive.e2e.test.ts	3	-	rewrite	
 packages/server/src/server/speech/providers/local/sherpa/speech-download.e2e.test.ts	7	-	adapter	Voice

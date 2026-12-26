@@ -17,8 +17,8 @@ use paseo_core::agents::letters::{Sender, delivered, shown};
 use paseo_core::agents::mailbox::{Haste, Mail, Mailbox, Next, Now, Release, Way};
 use paseo_core::agents::news::{End, about_message};
 use paseo_core::agents::{
-    Agent, Answer, Block, Change, Command, Outcome, Prompt, Reason, Request, RequestKind, Session,
-    Status, Visibility, notices, patch,
+    Agent, Answer, Block, Change, Command, Errands, Going, Outcome, Prompt, Reason, Request,
+    RequestKind, Session, Status, Visibility, notices, patch,
 };
 use paseo_core::timeline::{Difference, Entry, Grouping, Item, Metric, ToolStatus};
 use serde_json::{Map, Value};
@@ -1132,7 +1132,10 @@ impl Live {
             let mut state = self.state.lock().await;
             let can_steer = self.can_steer();
             state.history()?;
-            let is_news = matches!(message.sender, Some(Sender::Notice(..)));
+            let is_news = matches!(
+                message.sender,
+                Some(Sender::Notice(..) | Sender::ChangeRequest(_))
+            );
             if is_news && state.agent.archived_at.is_some() {
                 // News alone does not bring an agent back.
                 return Ok(None);
@@ -1551,10 +1554,8 @@ impl Live {
     /// Stops one thing that goes on in the background.
     pub async fn stop_work(&self, id: &str, token: &str) -> Result<(), AgentError> {
         let handle = self.handle().ok_or(AgentError::NoStop)?;
-        if !self.state.lock().await.agent.may_stop(id, token) {
-            return Err(AgentError::WorkIsOver);
-        }
-        Ok(handle.stop_work(id).await?)
+        let id = self.state.lock().await.agent.may_stop(id, token);
+        Ok(handle.stop_work(id.ok_or(AgentError::WorkIsOver)?).await?)
     }
 
     /// Stops what the agent does, as the user wants. Messages that wait stay where they are until
@@ -2158,7 +2159,7 @@ impl State {
             && !self.moving
             && self.starting.is_none()
             && self.queue.is_empty()
-            && agent.waits_for() == 0
+            && !agent.needs_its_program()
             && !self.subagents.work()
             && agent.visibility != Visibility::Internal
     }
@@ -2400,6 +2401,7 @@ impl State {
                 details,
             } => {
                 let text = failure(error, code.as_deref(), details.as_deref());
+                let text = format!("[System Error] {text}");
                 let message_id = None;
                 self.record(Item::AssistantMessage { text, message_id }, None);
             }
@@ -2442,6 +2444,13 @@ impl State {
         let unheard = self.unheard.take().filter(|_| others == 0);
         if let Some(turn) = unheard.filter(|_| self.finished_since().is_some()) {
             self.publish_notice(Reason::Finished, &turn);
+        }
+    }
+
+    /// The daemon does this for the agent now.
+    pub(super) fn has_errands(&mut self, of: Errands, all: Vec<Going>) {
+        if self.agent.has_errands(of, all) {
+            self.publish_background();
         }
     }
 
@@ -2600,7 +2609,8 @@ impl State {
     }
 
     fn publish_background(&self) {
-        let items = self.agent.background().unwrap_or_default().to_vec();
+        let items = self.agent.background().unwrap_or_default();
+        let items = items.into_iter().cloned().collect();
         let agent = self.agent.id.clone();
         self.updates.publish(Update::Background { agent, items });
         self.publish_agent();
@@ -2633,9 +2643,9 @@ impl State {
 }
 
 /// What a conversation says about a failed turn.
-fn failure(error: &str, code: Option<&str>, details: Option<&str>) -> String {
+pub fn failure(error: &str, code: Option<&str>, details: Option<&str>) -> String {
     let error = Some(error.trim()).filter(|error| !error.is_empty());
-    let mut text = format!("[System Error] {}", error.unwrap_or("Provider run failed"));
+    let mut text = error.unwrap_or("Provider run failed").to_owned();
     if let Some(code) = code {
         text.push_str(&format!("\n\ncode: {code}"));
     }
@@ -2653,13 +2663,10 @@ mod tests {
     #[test]
     fn a_failure_is_told_with_what_helps_to_find_the_reason() {
         let all = failure("It broke", Some("7"), Some(" No key\n"));
-        assert_eq!(all, "[System Error] It broke\n\ncode: 7\n\nNo key");
+        assert_eq!(all, "It broke\n\ncode: 7\n\nNo key");
         let twice = failure("No key", None, Some("No key"));
-        assert_eq!(twice, "[System Error] No key");
-        assert_eq!(
-            failure(" ", None, None),
-            "[System Error] Provider run failed"
-        );
+        assert_eq!(twice, "No key");
+        assert_eq!(failure(" ", None, None), "Provider run failed");
     }
 
     #[test]

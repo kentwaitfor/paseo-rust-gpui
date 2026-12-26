@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 flate2 = "1"
 paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-relay = { path = "../../crates/paseo-relay" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

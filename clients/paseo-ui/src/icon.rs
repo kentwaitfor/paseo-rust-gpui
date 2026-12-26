@@ -4,6 +4,7 @@
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
 
+use crate::color::Color;
 use crate::layout::Sizing;
 use crate::provider_icon::ProviderIcon;
 
@@ -114,12 +115,14 @@ pub enum Icon {
     /// Paseo's own: a gear for what a person has to start.
     Manual,
     Maximize,
+    Maximize2,
     MessageSquare,
     MessageSquareCode,
     MessageSquarePlus,
     Mic,
     MicVocal,
     Microscope,
+    Minimize2,
     Monitor,
     MousePointer,
     Network,
@@ -186,6 +189,17 @@ impl Icon {
     /// By the ID of the provider. A robot stands for those that Paseo does not know either.
     pub fn of_provider(id: &str) -> Self {
         ProviderIcon::named(id).map_or(Self::Bot, Self::Provider)
+    }
+
+    /// The color of the mark of a host of repositories, if it has one. It is the same in every theme.
+    pub const fn own_color(self) -> Option<Color> {
+        match self {
+            Self::GitLab => Some(Color::hex(0xfc_6d_26)),
+            Self::Gitea => Some(Color::hex(0x60_99_26)),
+            Self::Forgejo => Some(Color::hex(0xfb_92_3c)),
+            Self::Codeberg => Some(Color::hex(0x21_85_d0)),
+            _ => None,
+        }
     }
 
     const fn file(self) -> &'static str {
@@ -298,12 +312,14 @@ impl Icon {
             Self::ListTodo => include_str!("../assets/icons/list-todo.svg"),
             Self::Manual => include_str!("../assets/manual-status.svg"),
             Self::Maximize => include_str!("../assets/icons/maximize.svg"),
+            Self::Maximize2 => include_str!("../assets/icons/maximize-2.svg"),
             Self::MessageSquare => include_str!("../assets/icons/message-square.svg"),
             Self::MessageSquarePlus => include_str!("../assets/icons/message-square-plus.svg"),
             Self::MessageSquareCode => include_str!("../assets/icons/message-square-code.svg"),
             Self::Mic => include_str!("../assets/icons/mic.svg"),
             Self::MicVocal => include_str!("../assets/icons/mic-vocal.svg"),
             Self::Microscope => include_str!("../assets/icons/microscope.svg"),
+            Self::Minimize2 => include_str!("../assets/icons/minimize-2.svg"),
             Self::Monitor => include_str!("../assets/icons/monitor.svg"),
             Self::MousePointer => include_str!("../assets/icons/mouse-pointer-2.svg"),
             Self::Network => include_str!("../assets/icons/network.svg"),

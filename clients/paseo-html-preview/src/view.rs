@@ -22,7 +22,9 @@ pub struct HtmlPreview {
 }
 
 impl HtmlPreview {
-    /// `None` if this system can't show pages. It can only be in this window.
+    /// `None` if this system can't show pages. [`HtmlSource`](crate::HtmlSource) is for that.
+    ///
+    /// It can only be in this window.
     pub fn new(html: &str, window: &mut Window, cx: &mut App) -> Option<Self> {
         Some(Self::on(page::of_this_system(window, cx)?, html))
     }

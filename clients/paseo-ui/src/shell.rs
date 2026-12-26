@@ -138,6 +138,8 @@ pub struct Shell {
     has_tabs: bool,
     has_usage: bool,
     menus: Menus,
+    /// The screen needs the place of the header.
+    is_header_hidden: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -241,6 +243,7 @@ impl Shell {
             has_tabs: false,
             has_usage: true,
             menus: Menus::default(),
+            is_header_hidden: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -317,6 +320,14 @@ impl Shell {
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);
         cx.notify();
+    }
+
+    /// Gives the place of the header to the screen, also what the system covers of it.
+    pub fn hide_header(&mut self, is_hidden: bool, cx: &mut Context<Self>) {
+        if self.is_header_hidden != is_hidden {
+            self.is_header_hidden = is_hidden;
+            cx.notify();
+        }
     }
 
     /// Tells whether the screen starts with a row of tabs, which short messages leave free.
@@ -1260,7 +1271,9 @@ impl Render for Shell {
                         .h_full()
                         .flex()
                         .flex_col()
-                        .child(self.header(&layout, buttons, cx))
+                        .when(!self.is_header_hidden, |main| {
+                            main.child(self.header(&layout, buttons, cx))
+                        })
                         .children(self.screen.as_ref().map(|screen| {
                             div()
                                 .flex_1()

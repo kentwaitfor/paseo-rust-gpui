@@ -113,6 +113,10 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-editors/src` | Written in Rust after the part of Paseo's desktop app that looks for editors and starts them, and its app's choice of one for a project, with their texts |
 | `clients/paseo-editors/tests/original-stories.jsonl` | Which editors Paseo found on 80 random made-up devices and how it would have started them, recorded from its source |
 | `clients/paseo-editor-launcher/src` | Written in Rust after the part of Paseo's desktop app that starts editors |
+| `clients/paseo-editors-view/src` | Written in Rust after the button of Paseo's app that opens a workspace in another program, with its texts, sizes and test IDs |
+| `clients/paseo-editors-view/assets` | The logos of editors and file managers in Paseo's desktop app, copied without changes. See [Logos of editors and file managers](#logos-of-editors-and-file-managers) |
+| `clients/paseo-shell-environment/src` | Written in Rust after the part of Paseo's desktop app that asks the user's shell for its variables, which has a source of its own: see "Visual Studio Code" below. `others.rs` is after the part of its server that takes out what other programs must not get |
+| `clients/paseo-shell-environment/tests/original-stories.jsonl` | How Paseo's desktop app asked 120 random made-up shells for their variables, recorded from its source |
 | `clients/paseo-own-daemon/src` | Written in Rust after the way Paseo's desktop app and server package read `paseo.pid`, start and stop a daemon, with their texts and their list of variables |
 | `clients/paseo-second-start/src`, `clients/paseo-second-start/tests/launch.rs` | Written in Rust after the way Paseo's desktop app finds a project in its arguments, and its tests |
 | `clients/paseo-ui/assets/providers` | The icons of AI providers. See [Icons of AI providers](#icons-of-ai-providers) |
@@ -159,6 +163,14 @@ where the same drawing is published, not where Paseo took it from, and the licen
 | `amp-acp`, `auggie`, `autohand`, `cline`, `codebuddy-code`, `cortex-code`, `corust-agent`, `crow-cli`, `cursor`, `deepagents`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qwen-code`, `sigit`, `stakpak`, `vtcode` | <https://github.com/agentclientprotocol/registry>, Apache License, Version 2.0. It says that the agents have licenses of their own |
 | `agy`, `claude`, `devin`, `hermes`, `kiro`, `minimax`, `minimax-code`, `traecli` | <https://github.com/lobehub/lobe-icons>, Copyright (c) 2023 LobeHub, MIT License, whose text is under [xterm.js](#xtermjs). `kiro` is only nearly the same |
 | `antigravity`, `codewhale`, `codex`, `copilot`, `fx`, `gjc`, `grok`, `hoplite`, `omp`, `opencode`, `pi`, `qoder` | None was found |
+
+## Logos of editors and file managers
+
+They show logos of other companies and projects: Android Studio and Antigravity of Google, Cursor of Anysphere, Finder
+and Xcode of Apple, Visual Studio Code of Microsoft, WebStorm of JetBrains, and Zed of Zed Industries. These marks
+belong to their owners. They are used here only to name the program that a person can open a workspace in. No owner has
+been asked for permission yet, and none of them endorses or sponsors this project. Paseo names neither a source nor a
+license for these pictures.
 
 ## xterm.js
 
@@ -647,6 +659,12 @@ Paseo's plugins for OpenCode in `crates/paseo-daemon/src/adapters/opencode/plugi
 | [fast-uri](https://github.com/fastify/fast-uri) 3.1.9 | BSD-3-Clause |
 | [json-schema-traverse](https://github.com/epoberezkin/json-schema-traverse) 1.0.0 | MIT |
 | [zod](https://github.com/colinhacks/zod) 4.6.7 | MIT |
+
+## Visual Studio Code
+
+Paseo adapted the way to ask a shell for its variables, now in `clients/paseo-shell-environment/src`, from
+`src/vs/platform/shell/node/shellEnv.ts` of <https://github.com/microsoft/vscode>. It is available under the MIT License,
+with the same text as above, Copyright (c) 2015 - present Microsoft Corporation.
 
 ## Packages
 

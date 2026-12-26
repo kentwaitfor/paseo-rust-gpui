@@ -87,6 +87,10 @@ pub async fn create(
         github_pr_number: request.github_pr_number,
         worktree_slug: request.worktree_slug,
     })?;
+    let has_words = request.name_context.as_ref();
+    let expects_agent = request.first_agent_context.is_some()
+        || request.attachments.is_some()
+        || has_words.is_some_and(|words| !words.is_empty());
     let (prompt, attached) = match request.first_agent_context {
         Some(first) => (first.prompt, first.attachments),
         None => (request.name_context, request.attachments),
@@ -94,6 +98,7 @@ pub async fn create(
     let wishes = Wishes {
         title: prompt.as_deref().and_then(title_from),
         project: request.project_id,
+        expects_agent,
         ..Wishes::default()
     };
     let first = agent_requests::first_words(prompt, attached);

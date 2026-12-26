@@ -28,6 +28,7 @@ use self::entries::{Does, Front, Mark, Path, Status};
 pub use self::entries::{Entry, Fact, Item};
 pub use self::row::{Draw, Row};
 use crate::color::Color;
+use crate::content::thumbnail;
 use crate::floating::{Align, Side, Spot, beside_at, over};
 use crate::font::lines;
 use crate::icon::Icon;
@@ -506,7 +507,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => item.front.map(|front| match front {
+            Status::Idle => item.front.clone().map(|front| match front {
                 Front::Icon(drawing, size, color) => {
                     let usual = if item.has_bright_icon {
                         colors.foreground
@@ -519,6 +520,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                         .into_any_element()
                 }
                 Front::Swatch(color) => swatch(color, theme).into_any_element(),
+                Front::Picture(picture) => thumbnail(picture, icon::MD, px(0.)).into_any_element(),
             }),
         };
         let (label, is_idle) = match &item.status {

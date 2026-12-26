@@ -1,6 +1,7 @@
 //! The app for macOS, Linux, iOS and browsers.
 
 mod adding;
+mod background_work;
 mod daemon;
 mod help;
 mod host_config;
@@ -29,7 +30,7 @@ use gpui::{
     App, Entity, Global, TitlebarOptions, WeakEntity, Window, WindowDecorations, WindowOptions,
     point, px,
 };
-use paseo_hosts::Direct;
+use paseo_hosts::Connection;
 use paseo_settings_view::Choices;
 use paseo_ui::device::Device;
 use paseo_ui::pointer::Pointer;
@@ -131,7 +132,7 @@ fn open(kept: Kept, cx: &mut App) {
 /// Everything in a window. It ends with the window, and so do its connections.
 fn fill(
     kept: &Kept,
-    near: Option<Direct>,
+    near: Option<Connection>,
     window: &mut Window,
     cx: &mut App,
 ) -> (Entity<Shell>, WeakEntity<Daemons>) {

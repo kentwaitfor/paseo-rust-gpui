@@ -248,10 +248,11 @@ pub fn listed(
         Standing::Attention => CreationSnapshotWorkspaceStatus::Attention,
         Standing::Done => CreationSnapshotWorkspaceStatus::Done,
     };
-    let waits_for: usize = own.map(Agent::waits_for).sum();
+    let waits_for: usize = own.clone().map(Agent::waits_for).sum();
+    let heartbeats: usize = own.map(Agent::heartbeats).sum();
     described.last_user_message_at = Some(last_message);
     described.waiting_on = i64::try_from(waits_for).ok();
-    described.heartbeat_count = Some(0);
+    described.heartbeat_count = i64::try_from(heartbeats).ok();
     described
 }
 

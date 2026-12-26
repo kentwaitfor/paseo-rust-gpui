@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::Context;
 use jiff::Timestamp;
-use paseo_hosts::{Direct, Host, Password, REGISTRY, Registry, ServerId, UNREADABLE_REGISTRY};
+use paseo_hosts::{Connection, Host, Password, REGISTRY, Registry, ServerId, UNREADABLE_REGISTRY};
 use paseo_ui::storage::Storage;
 
 use crate::say;
@@ -40,7 +40,7 @@ impl Hosts {
     }
 
     /// The host that was reached at this address before.
-    pub(crate) fn at(&self, connection: &Direct) -> Option<&Host> {
+    pub(crate) fn at(&self, connection: &Connection) -> Option<&Host> {
         self.registry.host_at(connection)
     }
 
@@ -48,9 +48,9 @@ impl Hosts {
     /// known that `last` was used last.
     pub(crate) fn places(
         &self,
-        nearest: Option<Direct>,
+        nearest: Option<Connection>,
         last: Option<&str>,
-    ) -> Vec<(Direct, Option<Password>)> {
+    ) -> Vec<(Connection, Option<Password>)> {
         let last = last.and_then(|last| self.find(last));
         let known = self
             .all()
@@ -103,16 +103,16 @@ pub(crate) fn now() -> String {
 
 #[cfg(test)]
 mod tests {
-    use paseo_hosts::{Endpoint, Reached};
+    use paseo_hosts::{Direct, Endpoint, Reached};
     use paseo_ui::storage::Memory;
 
     use super::*;
 
-    fn at(text: &str) -> Direct {
-        Direct {
+    fn at(text: &str) -> Connection {
+        Connection::Tcp(Direct {
             endpoint: Endpoint::read(text).unwrap(),
             use_tls: false,
-        }
+        })
     }
 
     fn reached(id: &str, place: &str, password: Option<&str>) -> Reached {

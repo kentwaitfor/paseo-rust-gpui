@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::{fmt, io};
 
-use crate::environment::for_others;
+use paseo_shell_environment::for_others;
+
 use crate::machine::Machine;
 use crate::path::{expand_home, trim};
 use crate::programs::{PROGRAMS, Way};
@@ -83,7 +84,7 @@ pub fn launch(program: &str, request: &Request, machine: &Machine<'_>) -> Result
     let start = |command: String, arguments| Launch::Start {
         command,
         arguments,
-        environment: for_others(machine),
+        environment: for_others(machine.environment, machine.system),
     };
     let open_app = |app: String, document: String, file: Option<String>| {
         let arguments = ["-a".into(), app, document].into_iter().chain(file);
