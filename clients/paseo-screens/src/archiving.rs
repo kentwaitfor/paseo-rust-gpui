@@ -45,7 +45,7 @@ impl Screens {
                 let is_archived = matches!(loss, Loss::Agent { .. });
                 Some(tabs.closed(id, self.agent(id), is_archived))
             }
-            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+            _ => None,
         };
         closed.iter().filter_map(agent).collect()
     }

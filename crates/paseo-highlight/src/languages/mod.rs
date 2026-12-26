@@ -25,6 +25,7 @@ mod go;
 mod groovy;
 mod hcl;
 mod html;
+pub mod indenting;
 mod java;
 mod javascript;
 mod json;

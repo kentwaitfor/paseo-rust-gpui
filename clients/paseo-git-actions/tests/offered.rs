@@ -57,7 +57,10 @@ fn the_same_is_offered() {
     assert!(!stories.is_empty());
     for line in stories.lines() {
         let story: Story = serde_json::from_str(line).expect("a story");
-        let hosting = story.request.as_ref().map(Hosting::from);
+        let hosting = story
+            .request
+            .as_ref()
+            .map(|told| Hosting::from(&told.into()));
         let hosting = hosting.unwrap_or_default();
         let progress = |action: Action| {
             let id = match action {
@@ -70,7 +73,7 @@ fn the_same_is_offered() {
                 None => Progress::Idle,
             }
         };
-        let actions = Repository::answered(&story.status).map(|repository| {
+        let actions = Repository::of(&(&story.status).into()).map(|repository| {
             let situation = Situation {
                 repository: &repository,
                 hosting: &hosting,

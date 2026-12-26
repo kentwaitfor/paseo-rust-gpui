@@ -1,11 +1,6 @@
 //! What Git says about the folder of a workspace.
 
-use paseo_protocol::{
-    CheckoutStatusResponsePayload as Answered,
-    CheckoutStatusResponsePayloadOptionBaseRefBranch as BaseBranch,
-    CheckoutStatusResponsePayloadOptionUpstreamState as State,
-    CheckoutStatusUpdatePayloadMain as Pushed,
-};
+use paseo_client::checkouts::{BaseBranch, CheckoutStatus, UpstreamState as State};
 
 /// The branch of the same name on the other side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,42 +102,39 @@ fn takes_older(current: &str, base: &str) -> bool {
     branch.unwrap_or(base) != current
 }
 
-macro_rules! repository {
-    ($status:expr, $is_own:literal, $base:expr) => {{
-        let status = $status;
-        // Older daemons only tell the name to show.
-        let name = status.base_ref_exact.clone().unwrap_or($base);
-        let current = status.current_branch.as_deref();
-        let told = status.base_ref_branch.as_ref();
-        let (is_current, takes_merges) = relation(current, name.as_deref(), told);
-        let counts = status.ahead_behind.as_ref();
-        let upstream = match status.upstream_state {
+impl Repository {
+    /// None if the folder is in no repository.
+    pub fn of(status: &CheckoutStatus) -> Option<Self> {
+        let git = status.git.as_ref()?;
+        let is_own = git.is_paseo_worktree;
+        let (current, name) = (git.branch.as_deref(), git.base.clone());
+        let (is_current, takes_merges) =
+            relation(current, name.as_deref(), git.base_branch.as_ref());
+        let counts = git.ahead_behind.as_ref();
+        let upstream = match git.upstream_state {
             Some(State::Tracked) => Upstream::Tracked,
             Some(State::None) => Upstream::None,
             Some(State::Gone) => Upstream::Gone,
             Some(State::Unknown) => Upstream::Unknown,
             // Daemons before 0.17.4 tell the same for a branch that was never pushed and for one
             // that was deleted. Of a worktree of Paseo the first is known.
-            None if status.ahead_of_origin.is_some() => Upstream::Tracked,
-            None if $is_own => Upstream::None,
+            None if git.ahead_of_upstream.is_some() => Upstream::Tracked,
+            None if is_own => Upstream::None,
             None => Upstream::Unknown,
         };
-        let (can_pull, can_push) = match (&status.pull_remote, &status.push_remote) {
+        let (can_pull, can_push) = match (&git.pull_remote, &git.push_remote) {
             (Some(pull), Some(push)) => (pull.is_some(), push.is_some()),
             // Daemons before 0.17.5 only work with origin.
             _ => {
-                let can_start = $is_own || matches!(status.first_push_remote, Some(Some(_)));
-                let has_remote = status.has_remote;
-                (
-                    has_remote,
-                    has_remote && (upstream != Upstream::None || can_start),
-                )
+                let can_start = is_own || matches!(git.first_push_remote, Some(Some(_)));
+                let can_push = upstream != Upstream::None || can_start;
+                (status.has_remote, status.has_remote && can_push)
             }
         };
         Some(Self {
             is_broken: status.error.is_some(),
-            is_dirty: status.is_dirty,
-            is_own_worktree: $is_own,
+            is_dirty: git.is_dirty,
+            is_own_worktree: is_own,
             base: Base {
                 name,
                 is_current,
@@ -151,29 +143,10 @@ macro_rules! repository {
                 behind: counts.map_or(0, |counts| counts.behind.0 as u64),
             },
             upstream,
-            ahead: status.ahead_of_origin.as_ref().map(|count| count.0 as u64),
-            behind: status.behind_of_origin.as_ref().map(|count| count.0 as u64),
+            ahead: git.ahead_of_upstream.as_ref().map(|count| count.0 as u64),
+            behind: git.behind_upstream.as_ref().map(|count| count.0 as u64),
             can_pull,
             can_push,
         })
-    }};
-}
-
-impl Repository {
-    /// None if the folder is in no repository.
-    pub fn answered(payload: &Answered) -> Option<Self> {
-        match payload {
-            Answered::Option(_) => None,
-            Answered::Option_(status) => repository!(status, false, status.base_ref.clone()),
-            Answered::Option__(status) => repository!(status, true, Some(status.base_ref.clone())),
-        }
-    }
-
-    pub fn pushed(payload: &Pushed) -> Option<Self> {
-        match payload {
-            Pushed::Option(_) => None,
-            Pushed::Option_(status) => repository!(status, false, status.base_ref.clone()),
-            Pushed::Option__(status) => repository!(status, true, Some(status.base_ref.clone())),
-        }
     }
 }

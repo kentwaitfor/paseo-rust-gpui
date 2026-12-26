@@ -1,16 +1,24 @@
 //! What the screens need of a daemon.
 
+use std::collections::BTreeMap;
 use std::pin::Pin;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, Task};
+use paseo_changes::{Comparison, Diff, File as ChangedFile};
 use paseo_chat::find::Page;
 use paseo_chat::outline::Prompts;
 use paseo_client::chat::Place;
+use paseo_client::checkouts::checks::{About, Telling};
+use paseo_client::checkouts::{
+    Action, ActionKind, Activity, CheckoutStatus, Commits, Fetched, Progress, PullRequestStatus,
+};
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice};
-use paseo_client::files::folders::Found;
-use paseo_client::files::{Read, ReadFile};
+use paseo_client::files::folders::{Change as FileChange, Folders, Found, Listed, NotChanged};
+use paseo_client::files::open::News;
+use paseo_client::files::{FileRead, Read, ReadFile};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::references::Found as Reference;
 use paseo_client::subagents::SubagentKey;
@@ -20,12 +28,14 @@ use paseo_composer::profiles::roster::Change;
 use paseo_composer::{Available, Setup};
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachment, AgentAttachmentText, AgentPermissionResponse,
-    AgentRewindMode, ListCommandsResponsePayloadCommandsItem, QueuedProviderSwitch,
-    SessionInboundMessage, SubscribeTerminalRequest, SubscribeTerminalResponsePayload,
-    TerminalDefaultColors, TerminalStreamExitPayload, UploadedFileAttachment,
+    AgentRewindMode, CheckoutCheckDetails, ListCommandsResponsePayloadCommandsItem,
+    QueuedProviderSwitch, SessionInboundMessage, SubscribeTerminalRequest,
+    SubscribeTerminalResponsePayload, TerminalDefaultColors, TerminalStreamExitPayload,
+    UploadedFileAttachment,
 };
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
+use paseo_ui::download;
 use paseo_workspaces::{Abilities as WorkspaceAbilities, adding, importing};
 
 use crate::adding::AddsProjects;
@@ -224,6 +234,92 @@ pub trait Daemon:
     /// Changes which agent profiles there are. False if there is nothing to change, or if the daemon
     /// has not told its settings yet.
     fn change_profiles(&self, change: Change) -> Answer<bool>;
+    /// Opens a file, and tells what becomes of it for as long as it is open. It is not asked for
+    /// before somebody looks at it.
+    fn open_file(&self, file: ReadFile, hear: Hear<News>, cx: &mut App) -> Rc<dyn OpenFile>;
+    /// Keeps a file on this device, where the user wants it, and tells how far that is. It is done
+    /// once the file is here, also if the user is still asked where to put it.
+    fn download(
+        &self,
+        file: ReadFile,
+        hear: Hear<download::Progress>,
+        cx: &mut App,
+    ) -> Task<Result<(), String>>;
+    /// Tells what is known of the folders of a workspace. None is asked for before somebody lists it.
+    fn folders(&self, workspace: &str, hear: Hear<Folders>, cx: &mut App) -> Rc<dyn Tree>;
+    /// Follows how a folder is checked out.
+    fn checkout(&self, folder: &str, hear: Hear<FromCheckout>, cx: &mut App) -> Rc<dyn Checkout>;
+}
+
+/// The folders of a workspace. All paths are from there on. What becomes known of them is told
+/// before the answer to any of these, and not after this is dropped.
+pub trait Tree {
+    fn list(&self, folder: &str, cx: &mut App) -> Task<Listed>;
+    /// Whoever refreshes lists the others again.
+    fn forget_all_but(&self, folders: Vec<String>);
+    /// Says where the file or folder is now, once the folder that it is in was listed again.
+    fn change(&self, change: FileChange, cx: &mut App) -> Task<Result<String, NotChanged>>;
+    fn search(&self, text: &str, at_most: u32, cx: &mut App) -> Task<Result<Vec<Found>, String>>;
+}
+
+/// A folder as Git sees it. It is followed until this is dropped.
+pub trait Checkout {
+    /// Follows also what changed, for as long as somebody sees it.
+    fn look(&self, at: Option<Look>, cx: &mut App);
+    /// Follows also which commits there are, for as long as somebody wants to know.
+    fn list_commits(&self, wants: bool, cx: &mut App);
+    /// Follows also what people wrote about the pull request, for as long as somebody wants to know.
+    fn follow_activity(&self, wants: bool, cx: &mut App);
+    /// More about a check, or about a pipeline and its jobs. `None` if it is gone.
+    fn tell_check(
+        &self,
+        about: About,
+        cx: &mut App,
+    ) -> Task<Result<Option<CheckoutCheckDetails>, String>>;
+    /// What a commit changed in a file. `None` if the daemon has no text of it to show.
+    fn file_in_commit(
+        &self,
+        sha: &str,
+        path: &str,
+        cx: &mut App,
+    ) -> Task<Result<Option<ChangedFile>, String>>;
+    /// Ends when it is done and all that is followed is up to date.
+    fn run(&self, action: Action, cx: &mut App) -> Task<Result<(), String>>;
+    fn branches(&self, cx: &mut App) -> Task<Result<Vec<String>, String>>;
+    fn switch(&self, branch: &str, cx: &mut App) -> Task<Result<(), String>>;
+    /// Whole references that fit a text and can be the base.
+    fn bases(&self, text: &str, cx: &mut App) -> Task<Result<Vec<String>, String>>;
+    /// Gives a workspace in this folder another base.
+    fn set_base(&self, workspace_id: &str, base: &str, cx: &mut App) -> Task<Result<(), String>>;
+}
+
+/// Which changes somebody sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Look {
+    pub comparison: Comparison,
+    pub ignores_spaces: bool,
+}
+
+/// What is known of a checkout now.
+#[derive(Debug, Clone)]
+pub enum FromCheckout {
+    Status(Fetched<CheckoutStatus>),
+    PullRequest(Fetched<PullRequestStatus>),
+    Commits(Fetched<Commits>),
+    /// What people wrote about the pull request, and what of it to show.
+    Activity(Fetched<Activity>, Option<Arc<Activity>>),
+    Changes(Diff),
+    /// Of the actions that are not idle.
+    Progress(BTreeMap<ActionKind, Progress>),
+}
+
+/// A file that is open until this is dropped.
+pub trait OpenFile {
+    /// Whether somebody can see it. Whoever comes back is told what changed meanwhile.
+    fn look(&self, looks: bool);
+    /// Looks again after a failure.
+    fn retry(&self);
+    fn read(&self, cx: &mut App) -> Task<Result<FileRead, String>>;
 }
 
 /// Gets what comes later.
@@ -285,5 +381,28 @@ pub struct Told {
     pub profiles: Vec<Profile>,
     /// The machine that it runs on as a URL has it, if the app reaches it directly.
     pub url_host: Option<String>,
+    /// What it can do with folders.
+    pub can: Can,
     pub directory: directory::Shown,
+}
+
+/// What a daemon can do with folders. Older ones can't do all of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is told and used by itself"
+)]
+pub struct Can {
+    pub change_files: bool,
+    pub duplicate_files: bool,
+    pub list_commits: bool,
+    /// Read everything about a checkout again.
+    pub refresh: bool,
+    pub discard: bool,
+    pub set_base: bool,
+    pub set_auto_merge: bool,
+    /// Work with others than GitHub.
+    pub use_other_forges: bool,
+    /// Tell more about the checks of a pull request.
+    pub tell_checks: Telling,
 }

@@ -77,6 +77,7 @@ fn opened(size: Size<Pixels>, heading: Option<Heading>, tabs: Vec<Tab>) -> (Driv
         shell.set_window_buttons(WindowButtons::Outside, cx);
         let screen = Screen {
             header: Some(header.clone().into()),
+            actions: None,
             body: body.into(),
         };
         shell.show(screen, cx);

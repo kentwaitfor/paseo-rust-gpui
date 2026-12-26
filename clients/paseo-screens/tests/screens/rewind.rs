@@ -81,7 +81,10 @@ fn a_message_that_the_agent_goes_back_to_comes_into_the_box() {
     let asked = app.asked.take();
     assert_eq!(
         asked,
-        ["read /there/shot.svg", "rewind a to m with Conversation"],
+        [
+            "read /there/shot.svg in /",
+            "rewind a to m with Conversation"
+        ],
     );
     assert!(!app.is_there(&chat::REWIND_MENU));
     assert_eq!(app.written(), "Before");

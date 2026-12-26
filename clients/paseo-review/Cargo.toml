@@ -1,0 +1,14 @@
+[package]
+name = "paseo-review"
+description = "What a person writes about changes for an agent to work on"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+paseo-content = { path = "../paseo-content" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

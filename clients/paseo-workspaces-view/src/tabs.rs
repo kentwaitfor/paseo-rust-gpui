@@ -13,9 +13,11 @@ use gpui::{
     linear_color_stop, linear_gradient, px,
 };
 use jiff::Zoned;
+use paseo_content::links::{full_path, relative_path};
 use paseo_ui::button::{Place, icon_button};
 use paseo_ui::color::Color;
 use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
+use paseo_ui::file_icon::FileIcon;
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
 use paseo_ui::icon::Icon;
@@ -30,6 +32,7 @@ use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::{Closing, Subject, Tab, row_scrolls, tab_widths};
 
 use crate::ago::{ago, in_words};
+use crate::explorer::loading;
 use crate::mark::{self, Backdrop};
 use crate::names;
 
@@ -44,7 +47,7 @@ const OVER_TITLE: Pixels = px(48.);
 /// The part of that in which the title fades.
 const FADE: f32 = 0.55;
 /// What a title gets beyond what its letters need.
-const SPARE: f32 = 4.;
+pub(crate) const SPARE: f32 = 4.;
 const UNSAVED: Pixels = px(8.);
 /// What the dot takes, with the space before it.
 const FOR_UNSAVED: f32 = 8. + 4.;
@@ -69,6 +72,12 @@ pub enum TabsEvent {
     /// The user has not confirmed it yet.
     Close(Closing, Subject),
     CopyId(Subject),
+    /// Go to this file of the workspace in the tree of all files.
+    ShowInFiles(String),
+    /// The full path of a file.
+    CopyPath(String),
+    /// Its path in the workspace.
+    CopyRelativePath(String),
     Rename(Subject),
 }
 
@@ -99,6 +108,8 @@ pub struct TerminalProfile {
 
 pub struct TabsView {
     tabs: Vec<Tab>,
+    /// Of the workspace.
+    folder: Option<String>,
     /// Those that close, or would if the user says yes.
     closing: BTreeSet<Subject>,
     scroll: ScrollHandle,
@@ -170,6 +181,7 @@ impl TabsView {
             of_tab: None,
             lit: None,
             tabs: vec![],
+            folder: None,
             closing: BTreeSet::new(),
             scroll: ScrollHandle::new(),
             clock: Rc::new(clock),
@@ -209,6 +221,11 @@ impl TabsView {
     fn show_new_tabs(&self, cx: &mut Context<Self>) {
         let entries = new_tabs(self.can_reopen, &self.new);
         self.new_tab.update(cx, |menu, cx| menu.show(entries, cx));
+    }
+
+    /// Where the workspace is, if that is known.
+    pub fn set_folder(&mut self, folder: Option<String>) {
+        self.folder = folder;
     }
 
     /// These have a spinner in place of their cross.
@@ -294,6 +311,8 @@ impl TabsView {
                 ]
             }
             Subject::Subagent(_) => vec![],
+            Subject::File(path) => self.entries_of_file(subject, path),
+            Subject::Changes | Subject::Commit(_) => vec![],
         };
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -320,6 +339,26 @@ impl TabsView {
             close("close", "Close", Icon::X, Closing::Itself),
         ]);
         entries
+    }
+
+    /// To open it elsewhere and to download it is still to come.
+    fn entries_of_file(&self, subject: &Subject, path: &str) -> Vec<Entry<TabsEvent>> {
+        let folder = self.folder.as_deref().unwrap_or_default();
+        let copy = |name: &str, label: &'static str, event: TabsEvent| {
+            let name = names::tab_menu_item(subject, name);
+            Entry::from(Item::new(name, label, event).icon_of(Icon::Copy, icon::SM))
+        };
+        let whole = TabsEvent::CopyPath(full_path(path, folder));
+        let whole = copy("copy-path", "Copy path", whole);
+        let Some(relative) = relative_path(path, folder) else {
+            return vec![whole];
+        };
+        let find = TabsEvent::ShowInFiles(relative.clone());
+        let name = names::tab_menu_item(subject, "reveal-in-files");
+        let find = Item::new(name, "Reveal in Files", find).icon_of(Icon::FolderTree, icon::SM);
+        let relative = TabsEvent::CopyRelativePath(relative);
+        let relative = copy("copy-relative-path", "Copy relative path", relative);
+        vec![find.into(), whole, relative]
     }
 
     fn on_press(event: TabsEvent, cx: &Context<Self>) -> Press {
@@ -432,7 +471,8 @@ impl TabsView {
         let titles = self.tabs.iter().map(|tab| {
             let letters = text_width(title(tab), theme.font_sizes.base, window);
             let dot = if tab.is_unsaved { FOR_UNSAVED } else { 0. };
-            f32::from(letters.ceil()) + SPARE + dot
+            // A browser tells the width in whole points, the nearest ones.
+            f32::from(letters.round()) + SPARE + dot
         });
         let room = f32::from(room) - FOR_BUTTONS;
         let is_scrolling = row_scrolls(room, self.tabs.len());
@@ -539,25 +579,40 @@ fn title(tab: &Tab) -> &str {
         Subject::Agent(_) | Subject::Subagent(_) => "Agent",
         Subject::Terminal(_) => "Terminal",
         Subject::Draft(_) => "New Agent",
+        Subject::File(_) | Subject::Changes | Subject::Commit(_) => "",
     };
     tab.title.as_deref().unwrap_or(unnamed)
 }
 
-fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
+pub(crate) fn text_width(text: &str, size: Pixels, window: &Window) -> Pixels {
     let text = one_line(text);
     let run = window.text_style().to_run(text.len());
     let texts = window.text_system();
     texts.shape_line(text.into(), size, &[run], None).width()
 }
 
-pub(crate) fn icon_of(tab: &Tab) -> Icon {
-    match tab.subject {
+/// With its size, for [`mark::tab`].
+pub(crate) fn picture_of(
+    tab: &Tab,
+    color: Color,
+    backdrop: &Backdrop,
+    theme: &Theme,
+) -> (AnyElement, Pixels) {
+    let icon = match tab.subject {
         Subject::Terminal(_) => Icon::Terminal,
         Subject::Draft(_) => Icon::SquarePen,
+        Subject::Changes => Icon::FileDiff,
+        Subject::Commit(_) => Icon::GitCommit,
         Subject::Agent(_) | Subject::Subagent(_) => {
             Icon::of_provider(tab.provider.as_deref().unwrap_or_default())
         }
-    }
+        // It has colors of its own.
+        Subject::File(_) => {
+            let icon = FileIcon::new(title(tab), icon::SM);
+            return (icon.into_any_element(), icon::SM);
+        }
+    };
+    mark::tab_icon((icon, icon::SM), color, backdrop, theme)
 }
 
 pub(crate) fn one_line(text: &str) -> String {
@@ -605,18 +660,11 @@ fn draw_tab(
             .group_hover(group.clone(), move |text| text.text_color(foreground))
             .child(one_line(title))
             .into_any_element(),
-        None => div()
-            .w(px(96.))
-            .min_w_0()
-            .h(px(10.))
-            .rounded(radius::FULL)
-            .bg(colors.surface3)
-            .opacity(0.9)
-            .into_any_element(),
+        None => loading(colors.surface3).into_any_element(),
     };
     let whole = one_line(tab.title.as_deref().unwrap_or("Loading..."));
     let backdrop = Backdrop::of_tab(group.clone(), tab.is_selected, is_lit);
-    let sign = icon_of(tab);
+    let picture = picture_of(tab, color, &backdrop, theme);
     let button = div()
         .named(name.clone())
         .role(Role::Button)
@@ -632,24 +680,24 @@ fn draw_tab(
         .map(|button| match tab.is_selected {
             true => button.bg(colors.surface_selected),
             false if is_lit => button.bg(hovered),
-            false => button.group_hover(group, move |button| button.bg(hovered)),
+            false => button.group_hover(group.clone(), move |button| button.bg(hovered)),
         })
-        .child(mark::tab(
-            (sign, icon::SM),
-            tab.state,
-            color,
-            &backdrop,
-            theme,
-        ))
+        .child(mark::tab(picture, tab.state, &backdrop, theme))
         .child(label)
         .children(tab.is_unsaved.then(|| draw_unsaved(tab, theme)));
-    let details = match &tab.subject {
-        Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
-        Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => div()
+    let says = |text: String| {
+        div()
             .text_size(base)
             .line_height(line_height(base, window))
             .text_color(foreground)
-            .child(whole),
+            .child(text)
+    };
+    let details = match &tab.subject {
+        Subject::Agent(id) => details_of_agent(id, tab, whole, now, window, theme),
+        Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => says(whole),
+        Subject::File(path) => says(path.clone()),
+        Subject::Changes => says("Working tree diff".into()),
+        Subject::Commit(sha) => says(sha.clone()),
     };
     Control::new(name, button, Ring::Around(radius::MD)).details(Details {
         side: Side::Bottom,

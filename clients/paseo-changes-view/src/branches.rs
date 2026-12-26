@@ -88,7 +88,15 @@ impl Branches {
         let base_below = cx.new(|_| Below::new(names::BASE_FAILED));
         let subscriptions = vec![
             cx.subscribe(&current, |own, _, event, cx| match event {
-                PickerEvent::Opened => cx.emit(BranchEvent::List),
+                PickerEvent::Opened => {
+                    // An earlier problem gives its place to the next try.
+                    own.current_below.update(cx, |below, cx| {
+                        if below.has_problem() {
+                            below.say(Some(LOADING.into()), false, false, cx);
+                        }
+                    });
+                    cx.emit(BranchEvent::List);
+                }
                 PickerEvent::Picked(branch) if own.branch() != Some(branch) => {
                     cx.emit(BranchEvent::Switch(branch.clone()));
                 }
@@ -160,9 +168,12 @@ impl Branches {
         self.current.update(cx, |picker, cx| {
             picker.set_nothing_found(if has_problem { "" } else { NOTHING }, cx);
             picker.set_footer(footer, cx);
-            let branches = told.unwrap_or_default().into_iter();
-            let choices = branches.map(|name| choice(name.clone(), name)).collect();
-            picker.show(choices, chosen, cx);
+            // After a problem the branches of the last answer are still there.
+            if let Ok(branches) = told {
+                let branches = branches.into_iter();
+                let choices = branches.map(|name| choice(name.clone(), name)).collect();
+                picker.show(choices, chosen, cx);
+            }
         });
     }
 

@@ -134,8 +134,8 @@ mod tests {
         let meant = |closing: Closing| {
             let tabs = closing.of(&row, &row[1]);
             let id = |tab: &&Subject| match tab {
-                Subject::Terminal(id) | Subject::Agent(id) | Subject::Draft(id) => id.clone(),
-                Subject::Subagent(key) => key.id.clone(),
+                Subject::Terminal(id) => id.clone(),
+                other => format!("{other:?}"),
             };
             tabs.iter().map(id).collect::<String>()
         };

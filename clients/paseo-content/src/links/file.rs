@@ -118,7 +118,7 @@ fn clean(path: &str) -> Option<String> {
 }
 
 /// Also makes one slash of several.
-fn clean_folder(path: &str) -> Option<String> {
+pub(super) fn clean_folder(path: &str) -> Option<String> {
     let mut path = clean(path)?;
     let mut last = ' ';
     path.retain(|c| {

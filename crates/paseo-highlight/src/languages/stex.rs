@@ -101,8 +101,9 @@ impl Stex {
                 Some(Kind::Comment)
             }
             '}' | ']' => {
-                // One too many is an error, which has no color.
-                self.commands.last()?;
+                if self.commands.is_empty() {
+                    return Some(Kind::Invalid);
+                }
                 self.state = State::Parameters;
                 Some(Kind::Bracket)
             }
@@ -151,7 +152,7 @@ impl Stex {
                 line.skip_to_end();
                 Some(Kind::Comment)
             }
-            _ => None,
+            _ => Some(Kind::Invalid),
         }
     }
 }

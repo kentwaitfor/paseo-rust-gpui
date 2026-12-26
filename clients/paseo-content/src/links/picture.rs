@@ -233,7 +233,7 @@ fn trimmed(path: &str) -> String {
     path.trim_end_matches('/').to_owned()
 }
 
-fn without_dots(path: &str) -> String {
+pub(super) fn without_dots(path: &str) -> String {
     let mut parts = Vec::new();
     for part in path.split('/') {
         match part {
@@ -247,7 +247,7 @@ fn without_dots(path: &str) -> String {
     parts.join("/")
 }
 
-fn absolute(path: &str) -> Option<String> {
+pub(super) fn absolute(path: &str) -> Option<String> {
     let path = trimmed(path);
     if is_in_home(&path) {
         return Some(format!(

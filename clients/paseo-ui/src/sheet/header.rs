@@ -141,15 +141,19 @@ pub(super) fn close_button((name, close): (Name, Press), sizing: Sizing, theme: 
 
 /// A line of text below the title.
 pub fn subtitle(text: impl Into<SharedString>, window: &Window, cx: &App) -> AnyElement {
-    let theme = cx.theme();
-    div()
+    small_lines(text.into(), window, cx)
         .named(names::SHEET_SUBTITLE)
         .truncate()
+        .into_any_element()
+}
+
+pub(super) fn small_lines(text: SharedString, window: &Window, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
         .text_size(theme.font_sizes.sm)
         .line_height(lines(window).1)
         .text_color(theme.colors.foreground_muted)
-        .child(text.into())
-        .into_any_element()
+        .child(text)
 }
 
 pub(super) fn heading(

@@ -61,9 +61,9 @@ fn a_later_reply_gets_what_is_in_the_file_now() {
         asked.retain(|asked| asked.starts_with("read"));
         asked
     };
-    assert_eq!(show(&[5]), ["read /there/shot.png"]);
+    assert_eq!(show(&[5]), ["read /there/shot.png in /"]);
     // It may have been written again, but its bytes come only if so.
-    let again = ["read /there/shot.png unless first"];
+    let again = ["read /there/shot.png in / unless first"];
     assert_eq!(show(&[5, 7]), again);
     assert_eq!(show(&[5, 7, 9]), again);
     // Older messages are content with the newest one.

@@ -1,15 +1,19 @@
 //! The folders that somebody works in, for an app.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use paseo_changes::File;
 use paseo_client::checkouts::branches::{self, BranchDetail, NotSwitched, Stash};
+use paseo_client::checkouts::checks::{self, About};
+use paseo_client::checkouts::commit_files;
 use paseo_client::checkouts::{
     self, Action, ActionKind, Activity, CheckoutStatus, Checkouts, Commits, Fetched, Part,
     Progress, PullRequestStatus, ShownCheckout,
 };
 use paseo_client::time::Moment;
 use paseo_client::{Ask, Connection, Failure};
-use paseo_protocol::CheckoutWorktree;
+use paseo_protocol::{CheckoutCheckDetails, CheckoutWorktree};
 use tokio::sync::mpsc::WeakUnboundedSender;
 use tokio::sync::{oneshot, watch};
 
@@ -115,6 +119,27 @@ impl Checkout {
         // Git may have changed files all the same.
         self.renewed().await;
         branches::was_brought_back(&answer.payload)
+    }
+
+    /// What a commit changed in a file. `None` if the daemon has no text to show, and
+    /// [`file_without_text`](paseo_changes::file_without_text) is what to show then. This stays the
+    /// same for good, but a failure and `None` may not.
+    pub async fn file_in_commit(&self, sha: &str, path: &str) -> Result<Option<File>, Failure> {
+        let question = commit_files::file(&self.folder, sha, path);
+        let answer = self.ask(question).await?;
+        Ok(commit_files::changed(&answer.payload)?.map(paseo_changes::file))
+    }
+
+    /// More about a check, or about a pipeline and its jobs. `None` if it is gone. Only for a
+    /// daemon that can tell it, see [`Telling`](checks::Telling).
+    pub async fn tell_check(&self, about: &About) -> Result<Option<CheckoutCheckDetails>, Failure> {
+        if about.asks_older {
+            let answer = self.ask(about.ask_older(&self.folder)).await?;
+            checks::told_by_older(answer.payload.clone())
+        } else {
+            let answer = self.ask(about.ask(&self.folder)).await?;
+            checks::told(answer.payload.clone())
+        }
     }
 
     /// Whole references that fit a text, and can be the base of its workspace. Only for a daemon
@@ -252,6 +277,13 @@ impl Progresses {
         let all = self.0.shown.borrow();
         let shown = all.get(&self.0.folder);
         shown.map_or(Progress::Idle, |shown| shown.progress(action))
+    }
+
+    /// Those that are not idle.
+    pub fn shown(&self) -> BTreeMap<ActionKind, Progress> {
+        let all = self.0.shown.borrow();
+        let shown = all.get(&self.0.folder);
+        shown.map(|shown| shown.actions.clone()).unwrap_or_default()
     }
 
     /// Waits until one of them is further. `None` if the client is closed.

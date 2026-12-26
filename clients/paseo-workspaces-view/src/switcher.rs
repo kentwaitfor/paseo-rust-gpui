@@ -17,7 +17,7 @@ use paseo_workspaces::Tab;
 
 use crate::mark::{self, Backdrop};
 use crate::names;
-use crate::tabs::{TabsEvent, draw_unsaved, icon_of, one_line};
+use crate::tabs::{TabsEvent, draw_unsaved, one_line, picture_of};
 
 pub struct SwitcherView {
     count: usize,
@@ -124,8 +124,8 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         true => colors.foreground,
         false => colors.foreground_muted,
     };
-    let icon = icon_of(tab);
     let backdrop = Backdrop::of_choice(group.clone(), look.is_active);
+    let picture = picture_of(tab, color, &backdrop, theme);
     let slot = || {
         div()
             .flex_none()
@@ -153,13 +153,7 @@ fn draw_row(choice: &Choice<Tab>, look: Look, window: &Window, cx: &App) -> AnyE
         .id("tab")
         .hover(move |row| row.bg(highlight))
         .active(move |row| row.bg(highlight))
-        .child(slot().child(mark::tab(
-            (icon, icon::SM),
-            tab.state,
-            color,
-            &backdrop,
-            theme,
-        )))
+        .child(slot().child(mark::tab(picture, tab.state, &backdrop, theme)))
         .child(label);
     let check = look.is_chosen.then(|| {
         let check = Icon::Check.draw(icon::MD, Sizing::Touch);

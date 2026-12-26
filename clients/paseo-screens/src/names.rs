@@ -59,6 +59,9 @@ pub fn terminal_key(id: &str) -> Name {
     Name::of("terminal-key", id)
 }
 
+/// Not in Paseo, where it has none.
+pub const FOLDER_MISSING: Name = Name::new("workspace-directory-missing");
+
 pub fn rename_terminal(id: &str) -> Name {
     Name::of("workspace-tab-rename-modal-terminal", id)
 }

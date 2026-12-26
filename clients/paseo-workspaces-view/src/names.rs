@@ -4,7 +4,9 @@ use paseo_client::subagents::SubagentKey;
 use paseo_ui::names::Name;
 use paseo_workspaces::importing::SessionKey;
 use paseo_workspaces::worktree_setup::Number;
-use paseo_workspaces::{GroupKey, LabelColor, LabelName, ProjectKey, State, Subject, WorkspaceKey};
+use paseo_workspaces::{
+    ExplorerView, GroupKey, LabelColor, LabelName, ProjectKey, State, Subject, WorkspaceKey,
+};
 
 /// Not Paseo's. There, the grouping decides what it is called.
 pub const LIST: Name = Name::new("sidebar-workspace-list-scroll");
@@ -106,12 +108,22 @@ pub fn subagents_part(at: usize) -> Name {
     Name::of("subagents-track-header-segment", at)
 }
 
+/// Not in Paseo, where it has the name of the other row.
+pub const EXPLORER_TABS: Name = Name::new("explorer-tabs-row");
+
+pub fn explorer_tab(view: ExplorerView) -> Name {
+    Name::of("workspace-tab", view.kind())
+}
+
 pub fn tab(subject: &Subject) -> Name {
     match subject {
         Subject::Agent(id) => Name::of("workspace-tab", format_args!("agent_{id}")),
         Subject::Terminal(id) => Name::of("workspace-tab", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab", id),
+        Subject::File(path) => Name::of("workspace-tab", format_args!("file_{path}")),
+        Subject::Changes => Name::new("workspace-tab-working_diff"),
+        Subject::Commit(sha) => Name::of("workspace-tab", format_args!("commit_diff_{sha}")),
     }
 }
 
@@ -138,6 +150,10 @@ pub fn close_tab(subject: &Subject) -> Name {
         Subject::Terminal(id) => Name::of("workspace-terminal-close", id),
         Subject::Subagent(key) => Name::of("workspace-provider-subagent-close", &key.id),
         Subject::Draft(id) => Name::of("workspace-draft-close", id),
+        // Paseo writes what follows in Base64.
+        Subject::File(path) => Name::of("workspace-file-close", path),
+        Subject::Changes => Name::new("workspace-working-diff-close-working_diff"),
+        Subject::Commit(sha) => Name::of("workspace-commit-diff-close", sha),
     }
 }
 
@@ -155,6 +171,11 @@ pub fn tab_menu(subject: &Subject) -> Name {
         Subject::Terminal(id) => Name::of("workspace-tab-context", format_args!("terminal_{id}")),
         Subject::Subagent(key) => Name::of("workspace-tab-context", of_subagent(key)),
         Subject::Draft(id) => Name::of("workspace-tab-context", id),
+        Subject::File(path) => Name::of("workspace-tab-context", format_args!("file_{path}")),
+        Subject::Changes => Name::new("workspace-tab-context-working_diff"),
+        Subject::Commit(sha) => {
+            Name::of("workspace-tab-context", format_args!("commit_diff_{sha}"))
+        }
     }
 }
 

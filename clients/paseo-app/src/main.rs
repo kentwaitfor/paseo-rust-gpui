@@ -4,6 +4,7 @@ mod adding;
 mod background_work;
 mod changing;
 mod daemon;
+mod download;
 mod help;
 mod host_config;
 mod host_lifecycle;
