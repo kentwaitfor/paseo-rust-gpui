@@ -37,14 +37,14 @@ pub(crate) fn menu(cx: &mut Context<Menu<TabsEvent>>) -> Menu<TabsEvent> {
     let entries = vec![
         item(
             names::SPLIT_RIGHT,
-            "Split right",
+            "Split pane right",
             Icon::Columns,
             Side::Right,
             Action::SplitRight,
         ),
         item(
             names::SPLIT_DOWN,
-            "Split down",
+            "Split pane down",
             Icon::Rows,
             Side::Below,
             Action::SplitDown,
