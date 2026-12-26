@@ -50,6 +50,11 @@ impl Sizes {
         }
     }
 
+    /// How high a tab is.
+    pub(crate) fn chip(self) -> Pixels {
+        self.pick(28., 32.)
+    }
+
     pub(crate) fn is_touch(self) -> bool {
         self.sizing == Sizing::Touch
     }

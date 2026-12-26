@@ -13,7 +13,7 @@ use paseo_ui::loader::RunningRing;
 use paseo_ui::names::Named;
 use paseo_ui::project_tile::{ProjectTile, initial_of_last, project_tile};
 use paseo_ui::theme::{Theme, icon, radius};
-use paseo_workspaces::{Kind, ProjectKey, State, Workspace, WorkspaceKey};
+use paseo_workspaces::{Dock, Kind, ProjectKey, State, Workspace, WorkspaceKey};
 
 use crate::names;
 use crate::sizes::{Sizes, TITLE_LINE};
@@ -42,6 +42,8 @@ pub(crate) struct Backdrop {
 enum Painter {
     Sidebar,
     Tabs,
+    /// The tabs of the explorer.
+    Explorer,
     Switcher,
     /// A list that opens over the chat.
     Panel,
@@ -57,11 +59,14 @@ impl Backdrop {
         }
     }
 
-    pub(crate) fn of_tab(item: SharedString, is_selected: bool, is_lit: bool) -> Self {
+    pub(crate) fn of_tab(item: SharedString, dock: Dock, is_selected: bool, is_lit: bool) -> Self {
         Self {
             item,
             is_selected,
-            of: Painter::Tabs,
+            of: match dock {
+                Dock::Main => Painter::Tabs,
+                Dock::Explorer => Painter::Explorer,
+            },
             is_lit,
         }
     }
@@ -100,6 +105,12 @@ impl Backdrop {
                 colors.surface_hover,
                 colors.surface_hover,
                 colors.surface_selected,
+            ],
+            Painter::Explorer => [
+                colors.surface_sidebar,
+                colors.surface_sidebar_hover,
+                colors.surface_sidebar_hover,
+                colors.surface_sidebar_selected,
             ],
             Painter::Panel => [
                 colors.surface1,
@@ -448,7 +459,7 @@ pub(crate) fn tab_icon(
     let hovered = theme.colors.foreground;
     let icon = icon.draw(size, Sizing::Pointer).text_color(color);
     let icon = match backdrop.of {
-        Painter::Tabs => {
+        Painter::Tabs | Painter::Explorer => {
             icon.group_hover(backdrop.item.clone(), move |icon| icon.text_color(hovered))
         }
         Painter::Sidebar | Painter::Switcher | Painter::Panel => icon,

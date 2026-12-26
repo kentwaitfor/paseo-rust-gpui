@@ -5,7 +5,7 @@ use paseo_client::directory::Progress;
 use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals::{List, Terminal};
 use paseo_workspaces::{
-    DraftSetup, Explorer, ExplorerView, FileSpot, HostId, Layouts, Subject, Tabs, WorkspaceKey,
+    DraftSetup, FileSpot, HostId, Layouts, OpensRequest, PaneId, Subject, Tabs, WorkspaceKey,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -119,7 +119,9 @@ fn name(subject: &Subject) -> String {
         Subject::File(path) => format!("file_{path}"),
         Subject::Changes(own) => own.name().into(),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
+        Subject::Browser(id) => format!("browser_{id}"),
         Subject::Setup(id) => format!("setup_{id}"),
+        Subject::View(view) => view.kind().into(),
         Subject::New(_) => "new".into(),
     }
 }
@@ -223,27 +225,47 @@ fn what_the_port_does_not_use_stays() {
     assert_eq!(panes[0]["pane"], explorer);
 }
 
+fn docked(tabs: &Tabs) -> PaneId {
+    tabs.paned().panes().docked().unwrap().clone()
+}
+
+/// What the explorer has, and which of it is to see.
+fn beside(tabs: &Tabs) -> (Vec<String>, Option<String>) {
+    let (paned, docked) = (tabs.paned(), docked(tabs));
+    let row = paned.row(&docked).iter().map(name).collect();
+    (row, paned.selected_in(&docked).map(name))
+}
+
+fn names(all: &[&str], shown: &str) -> (Vec<String>, Option<String>) {
+    let all = all.iter().map(|name| (*name).into());
+    (all.collect(), Some(shown.into()))
+}
+
 #[test]
 fn the_files_and_changes_stay_as_the_user_left_them() {
     let mut layouts = Layouts::read(None);
-    let mut explorer = layouts.explorer(&key());
-    assert_eq!(explorer, Explorer::default());
-    assert!(!layouts.keep_explorer(&key(), &explorer, 0));
-    explorer.is_open = true;
-    explorer.width = 300.;
-    explorer.select(ExplorerView::Files);
-    assert!(layouts.keep_explorer(&key(), &explorer, 0));
-    assert!(!layouts.keep_explorer(&key(), &explorer, 0));
-
-    // The tabs of the main area come and go without a change here.
     let mut tabs = layouts.tabs(&key());
+    assert_eq!(
+        beside(&tabs),
+        names(&["files", "changes_tree"], "changes_tree")
+    );
+    assert!(!tabs.explorer().is_open);
+    assert!(!layouts.keep(&tabs, 0));
+    tabs.open_explorer(true);
+    tabs.widen_explorer(300.);
+    tabs.go_to(Subject::FILES);
     tabs.go_to(Subject::Agent("a".into()));
     assert!(layouts.keep(&tabs, 0));
+    assert!(!layouts.keep(&tabs, 0));
+
     let mut again = Layouts::read(Some(&layouts.text()));
-    assert_eq!(again.explorer(&key()), explorer);
-    explorer.is_open = false;
-    assert!(again.keep_explorer(&key(), &explorer, 0));
-    assert_eq!(again.tabs(&key()).open(), tabs.open());
+    let mut tabs = again.tabs(&key());
+    assert_eq!(tabs.open(), [Subject::Agent("a".into())]);
+    assert_eq!(beside(&tabs), names(&["files", "changes_tree"], "files"));
+    assert!(tabs.explorer().is_open);
+    assert_eq!(tabs.explorer().width, 300.);
+    tabs.open_explorer(false);
+    assert!(again.keep(&tabs, 0));
 
     let kept = &written(&again)["state"];
     assert_eq!(kept["explorerSidebarWidthByWorkspace"]["host:here"], 300.);
@@ -254,6 +276,23 @@ fn the_files_and_changes_stay_as_the_user_left_them() {
         "tabs": [tab("files"), tab("changes_tree")], "hidden": true,
     });
     assert_eq!(panes[1]["pane"], pane);
+}
+
+#[test]
+fn an_agent_beside_the_files_comes_back_there() {
+    let mut layouts = Layouts::read(None);
+    let mut tabs = layouts.tabs(&key());
+    let agent = Subject::Agent("a".into());
+    tabs.go_to(agent.clone());
+    let explorer = docked(&tabs);
+    tabs.move_to(&agent, &explorer);
+    assert!(is_as_new(&tabs));
+    assert!(layouts.keep(&tabs, 0));
+    let mut again = Layouts::read(Some(&layouts.text()));
+    let tabs = again.tabs(&key());
+    assert!(is_as_new(&tabs));
+    let all = ["files", "changes_tree", "agent_a"];
+    assert_eq!(beside(&tabs), names(&all, "agent_a"));
 }
 
 #[test]
@@ -271,13 +310,13 @@ fn other_tabs_beside_the_files_stay() {
         "explorerSidebarPaneIdByWorkspace": { "host:here": "pane_7" },
     } });
     let mut layouts = Layouts::read(Some(&kept.to_string()));
-    let mut explorer = layouts.explorer(&key());
-    assert!(explorer.is_open);
-    assert_eq!(explorer.views, [ExplorerView::Files]);
-    assert_eq!(explorer.selected, Some(ExplorerView::Files));
-    explorer.select(ExplorerView::Changes);
-    assert!(layouts.keep_explorer(&key(), &explorer, 9));
-    let now = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["pane"];
+    let mut tabs = layouts.tabs(&key());
+    assert!(tabs.explorer().is_open);
+    assert_eq!(beside(&tabs), names(&["files"], "files"));
+    tabs.go_to(Subject::CHANGES_TREE);
+    assert!(layouts.keep(&tabs, 9));
+    let now = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"];
+    let now = &now["group"]["children"][1]["pane"];
     assert_eq!(now["tabIds"], json!(["files", "x", "changes_tree"]));
     assert_eq!(now["focusedTabId"], "changes_tree");
     assert_eq!(now["tabs"][1], tab("x", "launcher"));
@@ -309,10 +348,11 @@ fn a_layout_without_a_place_for_the_files_gets_one() {
     };
     let mut layouts = read();
     let mut tabs = layouts.tabs(&key());
-    assert_eq!(tabs.selected(), Some(&Subject::Agent("b".into())));
+    // The original puts the new pane there, and then the first one has the focus.
+    assert_eq!(tabs.selected(), Some(&Subject::Agent("a".into())));
     tabs.go_to(Subject::Setup("here".into()));
     assert!(layouts.keep(&tabs, 0));
-    let kept = ["agent_a", "agent_b", "setup_here"].map(String::from);
+    let kept = ["agent_a", "setup_here", "agent_b"].map(String::from);
     assert_eq!(all(&layouts), (kept.to_vec(), 2));
     // Once more, now that it has one.
     tabs.go_to(Subject::Agent("c".into()));
@@ -320,34 +360,31 @@ fn a_layout_without_a_place_for_the_files_gets_one() {
     assert_eq!(all(&layouts).0.len(), 4);
 
     let mut layouts = read();
-    let mut explorer = layouts.explorer(&key());
-    explorer.is_open = true;
-    assert!(layouts.keep_explorer(&key(), &explorer, 0));
-    assert_eq!(all(&layouts), (kept[..2].to_vec(), 2));
-    assert_eq!(layouts.explorer(&key()), explorer);
+    let mut tabs = layouts.tabs(&key());
+    assert!(!tabs.explorer().is_open);
+    tabs.open_explorer(true);
+    assert!(layouts.keep(&tabs, 0));
+    assert_eq!(all(&layouts), (vec![kept[0].clone(), kept[2].clone()], 2));
+    let again = Layouts::read(Some(&layouts.text())).tabs(&key());
+    assert_eq!(again.explorer(), tabs.explorer());
+    assert_eq!(beside(&again), beside(&tabs));
 }
 
 #[test]
 fn a_pull_request_gets_a_tab_after_the_changes_once() {
     let mut layouts = Layouts::read(None);
-    let mut explorer = layouts.explorer(&key());
-    explorer.select(ExplorerView::Files);
-    assert!(explorer.found_request());
-    let three = [
-        ExplorerView::Files,
-        ExplorerView::Changes,
-        ExplorerView::PullRequest,
-    ];
-    assert_eq!(explorer.views, three);
-    assert_eq!(explorer.selected, Some(ExplorerView::Files));
-    assert!(layouts.keep_explorer(&key(), &explorer, 0));
+    let mut tabs = layouts.tabs(&key());
+    tabs.go_to(Subject::FILES);
+    assert!(tabs.found_request(OpensRequest::Explorer));
+    let three = ["files", "changes_tree", "pull_request"];
+    assert_eq!(beside(&tabs), names(&three, "files"));
+    assert!(layouts.keep(&tabs, 0));
 
-    let mut again = Layouts::read(Some(&layouts.text())).explorer(&key());
-    assert_eq!(again, explorer);
-    // Paseo's user closed it.
-    again.views.pop();
-    assert!(!again.found_request());
-    assert_eq!(again.views.len(), 2);
+    let mut again = Layouts::read(Some(&layouts.text())).tabs(&key());
+    assert_eq!(beside(&again), beside(&tabs));
+    again.close(&[Subject::PULL_REQUEST]);
+    assert!(!again.found_request(OpensRequest::Explorer));
+    assert_eq!(beside(&again).0.len(), 2);
     let kept = &written(&layouts)["state"]["pullRequestTabAutoOpenedByWorkspace"];
     assert_eq!(*kept, json!({ "host:here": true }));
 }
@@ -365,12 +402,12 @@ fn a_pull_request_goes_between_tabs_that_are_there() {
         "explorerSidebarPaneIdByWorkspace": { "host:here": "explorer" },
     } });
     let mut layouts = Layouts::read(Some(&kept.to_string()));
-    let mut explorer = layouts.explorer(&key());
-    assert!(explorer.found_request());
-    assert!(layouts.keep_explorer(&key(), &explorer, 5));
-    let now = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["pane"];
+    let mut tabs = layouts.tabs(&key());
+    assert!(tabs.found_request(OpensRequest::Explorer));
+    assert!(layouts.keep(&tabs, 5));
+    let now = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"];
     assert_eq!(
-        now["tabIds"],
+        now["group"]["children"][1]["pane"]["tabIds"],
         json!(["changes_tree", "pull_request", "files"])
     );
 }
@@ -413,4 +450,21 @@ fn the_tab_of_a_providers_subagent_comes_back() {
     );
     let mut again = Layouts::read(Some(&layouts.text()));
     assert_eq!(again.tabs(&key()).open(), [subagent]);
+}
+
+#[test]
+fn web_pages_are_kept_under_their_own_names() {
+    let mut layouts = Layouts::read(None);
+    let mut tabs = layouts.tabs(&key());
+    tabs.go_to(Subject::Browser("page".into()));
+    assert!(layouts.keep(&tabs, 5));
+    let pane = &written(&layouts)["state"]["layoutByWorkspace"]["host:here"]["root"]["group"]["children"]
+        [0]["pane"];
+    let tab = json!({
+        "tabId": "browser_page", "target": { "kind": "browser", "browserId": "page" }, "createdAt": 5,
+    });
+    assert_eq!(pane["tabs"], json!([tab]));
+    assert_eq!(pane["focusedTabId"], "browser_page");
+    let mut again = Layouts::read(Some(&layouts.text()));
+    assert_eq!(again.tabs(&key()).open(), tabs.open());
 }

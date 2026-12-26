@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    Font, FontId, FontStyle, FontWeight, LineLayout, SharedString, TextRun, WindowTextSystem,
-    black, px,
+    Font, FontId, FontStyle, FontWeight, LineLayout, Pixels, SharedString, TextRun,
+    WindowTextSystem, black, px,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,14 +146,26 @@ impl Fonts<'_> {
         } else {
             self.system.descent(font, size).abs()
         };
-        f32::from(self.system.cap_height(font, size) - below) / 2.
+        let above = told_or(self.system.cap_height(font, size), size * CAP_HEIGHT);
+        f32::from(above - below) / 2.
     }
 
     pub fn x_height(&self, face: Face) -> f32 {
-        f32::from(self.system.x_height(self.id(face), px(face.size)))
+        let size = px(face.size);
+        let told = self.system.x_height(self.id(face), size);
+        f32::from(told_or(told, size * X_HEIGHT))
     }
 
     fn id(&self, face: Face) -> FontId {
         self.system.resolve_font(&self.font(face))
     }
+}
+
+/// How high an "M" and an "x" are in most fonts, for one that says nothing about it, such as DejaVu Sans. A browser
+/// measures the letters then.
+const CAP_HEIGHT: f32 = 0.72;
+const X_HEIGHT: f32 = 0.54;
+
+fn told_or(told: Pixels, usual: Pixels) -> Pixels {
+    if told > px(0.) { told } else { usual }
 }

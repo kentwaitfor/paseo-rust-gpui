@@ -60,9 +60,9 @@ impl Screens {
     pub(crate) fn offer_new_tabs(&self, cx: &mut Context<Self>) {
         let making = self.selected.as_ref().and_then(|key| self.making.get(key));
         let new = NewTabs {
+            around: self.surroundings(cx),
             profiles: self.told().profiles.iter().map(offered).collect(),
             is_making_terminal: making.is_some(),
-            has_changes: self.git(cx).is_some(),
             archived: self.archived_here(),
         };
         for (_, row) in self.paned.rows() {
@@ -235,7 +235,12 @@ pub(crate) fn copy_id(subject: &Subject, cx: &mut App) {
         Subject::Agent(id) => (id, "Agent ID"),
         Subject::Terminal(id) => (id, "Terminal ID"),
         // Their menus do not offer that.
-        Subject::Subagent(_) | Subject::Draft(_) | Subject::Setup(_) | Subject::New(_) => return,
+        Subject::Subagent(_)
+        | Subject::Draft(_)
+        | Subject::Setup(_)
+        | Subject::View(_)
+        | Subject::Browser(_)
+        | Subject::New(_) => return,
         // What it has in place of one is its path.
         Subject::File(path) => (path, "Path"),
         Subject::Commit(sha) => (sha, "Commit"),

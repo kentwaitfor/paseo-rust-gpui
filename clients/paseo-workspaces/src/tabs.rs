@@ -16,8 +16,9 @@ use paseo_protocol::WorkspaceScriptPayload;
 use crate::activity::{Agents, counts_for, is_started_here, workspace_of};
 use crate::closed::ClosedTab;
 use crate::draft_setup::DraftSetup;
+use crate::explorer::ExplorerView;
 use crate::key::WorkspaceKey;
-use crate::paned_tabs::PanedTabs;
+use crate::paned_tabs::{Closes, PanedTabs};
 use crate::panes::{PaneId, Panes};
 use crate::state::State;
 use crate::subagents::Row;
@@ -40,6 +41,10 @@ pub enum Subject {
     Commit(String),
     /// How the worktree with this ID was prepared.
     Setup(String),
+    /// The files of the workspace, or what changed in it or its pull request says.
+    View(ExplorerView),
+    /// Web pages, by the client's own ID for their tab.
+    Browser(String),
     /// Where the user picks what to open. There can be several.
     New(u64),
 }
@@ -151,6 +156,8 @@ pub struct Tab {
     pub state: Option<State>,
     /// Of an agent or a subagent that is known.
     pub provider: Option<String>,
+    /// Of web pages, once somebody told it.
+    pub address: Option<String>,
     pub is_selected: bool,
     /// Holds something that the user wrote and that is lost with the tab.
     pub is_unsaved: bool,
@@ -158,6 +165,15 @@ pub struct Tab {
     pub setup: Option<Status>,
     /// Only of an agent.
     pub last_activity: Option<Time>,
+}
+
+/// What tabs say of the folder of the workspace.
+#[derive(Debug, Clone, Default)]
+pub struct ToldOfTree {
+    /// How it was prepared, if it is a worktree.
+    pub setup: Option<Status>,
+    /// What the tab of the pull request is called. `None` while that is not known.
+    pub request: Option<String>,
 }
 
 impl Tabs {
@@ -220,9 +236,13 @@ impl Tabs {
         self.paned.selected()
     }
 
-    /// Those of all panes.
+    /// Those of all panes, without the explorer.
     pub fn open(&self) -> Vec<Subject> {
-        self.paned.all().cloned().collect()
+        let panes = self.paned.panes().open().into_iter();
+        panes
+            .flat_map(|pane| self.paned.row(pane))
+            .cloned()
+            .collect()
     }
 
     /// Those of the pane with the focus, from left to right.
@@ -355,7 +375,7 @@ impl Tabs {
 
     /// The user is done with these.
     pub fn close(&mut self, subjects: &[Subject]) {
-        self.close_unless(|subject| !subjects.contains(subject));
+        self.close_unless(Closes::ByUser, |subject| !subjects.contains(subject));
     }
 
     /// The tab of an agent as it is now, for [`Self::reopen`]. `is_archived` says whether the agent is
@@ -446,7 +466,7 @@ impl Tabs {
                 place.is_none() || place == Some(&*workspace) && !is_here(id)
             });
             let asked = self.asked.clone();
-            self.close_unless(|subject| match subject {
+            self.close_unless(Closes::ByItself, |subject| match subject {
                 Subject::Agent(id) => is_here(id) || asked.contains(id),
                 // These stay until the user closes them, as in the original.
                 _ => true,
@@ -487,7 +507,7 @@ impl Tabs {
         let before = self.paned.clone();
         if list.progress == Progress::Ready {
             let started = self.started.clone();
-            self.close_unless(|subject| match subject {
+            self.close_unless(Closes::ByItself, |subject| match subject {
                 Subject::Terminal(id) => list.get(id).is_some() || started.contains(id),
                 _ => true,
             });
@@ -515,11 +535,11 @@ impl Tabs {
         agent: impl Fn(&str) -> Option<&'a Agent>,
         terminals: &terminals::List,
         subagents: &subagents::Shown,
-        setup: Option<Status>,
+        told: &ToldOfTree,
     ) -> Vec<Tab> {
         let selected = self.paned.selected_in(pane);
         let tab = |subject: &Subject| {
-            let tab = self.tab_of(subject, &agent, terminals, subagents, setup);
+            let tab = self.tab_of(subject, &agent, terminals, subagents, told);
             Tab {
                 is_selected: selected == Some(subject),
                 ..tab
@@ -535,13 +555,15 @@ impl Tabs {
         agent: impl Fn(&str) -> Option<&'a Agent>,
         terminals: &terminals::List,
         subagents: &subagents::Shown,
-        setup: Option<Status>,
+        told: &ToldOfTree,
     ) -> Tab {
+        let (setup, request) = (told.setup, told.request.clone());
         let is_selected = false;
         let plain = |title| Tab {
             title: Some(title),
             state: None,
             provider: None,
+            address: None,
             is_unsaved: false,
             setup: None,
             last_activity: None,
@@ -560,6 +582,7 @@ impl Tabs {
                     last_activity: said.and_then(|said| Time::parse(&said.updated_at)),
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -575,6 +598,7 @@ impl Tabs {
                     last_activity: None,
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -592,6 +616,7 @@ impl Tabs {
                     last_activity: None,
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -606,6 +631,7 @@ impl Tabs {
                     last_activity: None,
                     is_selected,
                     is_unsaved: false,
+                    address: None,
                     setup: None,
                     subject,
                 }
@@ -618,20 +644,29 @@ impl Tabs {
                 state: (setup == Some(Status::Running)).then_some(State::Running),
                 ..plain("Setup".into())
             },
+            Subject::View(ExplorerView::Files) => plain("Files".into()),
+            Subject::View(ExplorerView::Changes) => plain("Changes".into()),
+            Subject::View(ExplorerView::PullRequest) => Tab {
+                title: request,
+                ..plain(String::new())
+            },
+            // What the page says is known only where the pages are.
+            Subject::Browser(_) => plain("Browser".into()),
             Subject::New(_) => plain("New tab".into()),
         }
     }
 
-    fn close_unless(&mut self, stays: impl Fn(&Subject) -> bool) {
-        for subject in self.open() {
+    fn close_unless(&mut self, closes: Closes, stays: impl Fn(&Subject) -> bool) {
+        let all: Vec<_> = self.paned.all().cloned().collect();
+        for subject in all {
             if !stays(&subject) {
-                self.remove(&subject);
+                self.remove(&subject, closes);
             }
         }
     }
 
-    pub(crate) fn remove(&mut self, subject: &Subject) {
-        self.paned.remove(subject);
+    pub(crate) fn remove(&mut self, subject: &Subject, closes: Closes) {
+        self.paned.remove(subject, closes);
         self.forget(subject);
     }
 
@@ -687,33 +722,36 @@ const AROUND_TITLE: f32 = 14. + 4. + 2. * 8.;
 const GAP: f32 = 4.;
 const ROW_PADDING: f32 = 4.;
 
-/// Whether not even the narrowest tabs fit into the row.
-pub fn row_scrolls(room: f32, tabs: usize) -> bool {
-    room_of_tabs(room, tabs) < LEAST * tabs as f32
-}
-
-fn room_of_tabs(room: f32, tabs: usize) -> f32 {
-    let gaps = tabs.saturating_sub(1) as f32 * GAP;
-    (room - ROW_PADDING * 2. - gaps).max(0.)
+/// How a row shows its tabs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SharedRow {
+    pub widths: Vec<f32>,
+    /// There is not enough room for them.
+    pub scrolls: bool,
 }
 
 /// Shares the row among its tabs, of which each is as wide as its title needs. If there is not
-/// enough room they all get narrower, and in the end the row scrolls. All sizes are in points.
-pub fn tab_widths(room: f32, titles: &[f32]) -> Vec<f32> {
+/// enough room they all get narrower, and in the end the row scrolls. On a phone it scrolls at once.
+/// All sizes are in points.
+pub fn share_row(room: f32, titles: &[f32], is_compact: bool) -> SharedRow {
     let count = titles.len();
-    let is_scrolling = row_scrolls(room, count);
-    let room = room_of_tabs(room, count);
+    let gaps = count.saturating_sub(1) as f32 * GAP;
+    let room = (room - ROW_PADDING * 2. - gaps).max(0.);
     let wanted = titles
         .iter()
         .map(|title| (AROUND_TITLE + title).clamp(LEAST, MOST));
     let (total, least) = (wanted.clone().sum::<f32>(), LEAST * count as f32);
-    let less = if !is_scrolling && total > room {
+    let scrolls = room < if is_compact { total } else { least };
+    let less = if !scrolls && total > room {
         (total - room) / (total - least)
     } else {
         0.
     };
     let width = |wanted: f32| (wanted - (wanted - LEAST) * less).round();
-    wanted.map(width).collect()
+    SharedRow {
+        widths: wanted.map(width).collect(),
+        scrolls,
+    }
 }
 
 #[cfg(test)]
@@ -775,7 +813,9 @@ mod tests {
     }
 
     fn alive(tabs: &Tabs) -> Vec<Subject> {
-        tabs.alive().cloned().collect()
+        // The explorer always shows one of its trees here.
+        let is_of_pane = |tab: &&Subject| !matches!(tab, Subject::View(_));
+        tabs.alive().filter(is_of_pane).cloned().collect()
     }
 
     fn tabs() -> Tabs {
@@ -911,7 +951,14 @@ mod tests {
         tabs.follow([].iter(), true);
         assert_eq!(tabs.open(), own(&["asked"]));
         assert_eq!(
-            tabs.shown(&main(), |_| None, &none_yet(), &none_inside(), None)[0].title,
+            tabs.shown(
+                &main(),
+                |_| None,
+                &none_yet(),
+                &none_inside(),
+                &ToldOfTree::default()
+            )[0]
+            .title,
             None
         );
         let none = json!({});
@@ -966,7 +1013,13 @@ mod tests {
         tabs.follow(agents[..1].iter(), true);
         let shown = |tabs: &Tabs| {
             let tab = tabs
-                .shown(&main(), |_| None, &none_yet(), &none_inside(), None)
+                .shown(
+                    &main(),
+                    |_| None,
+                    &none_yet(),
+                    &none_inside(),
+                    &ToldOfTree::default(),
+                )
                 .swap_remove(1);
             (tab.title.unwrap_or_default(), tab.state)
         };
@@ -1022,9 +1075,15 @@ mod tests {
         let mut tabs = tabs();
         tabs.go_to(Subject::Terminal("t".into()));
         let title = |list: &terminals::List| {
-            tabs.shown(&main(), |_| None, list, &none_inside(), None)[0]
-                .title
-                .clone()
+            tabs.shown(
+                &main(),
+                |_| None,
+                list,
+                &none_inside(),
+                &ToldOfTree::default(),
+            )[0]
+            .title
+            .clone()
         };
         assert_eq!(title(&none_yet()), None);
         assert_eq!(title(&list(Progress::Ready, &[])).unwrap(), "Terminal");
@@ -1038,7 +1097,14 @@ mod tests {
         own.terminals = [terminal].into();
         assert_eq!(title(&own).unwrap(), "Terminal");
         assert_eq!(
-            tabs.shown(&main(), |_| None, &own, &none_inside(), None)[0].state,
+            tabs.shown(
+                &main(),
+                |_| None,
+                &own,
+                &none_inside(),
+                &ToldOfTree::default()
+            )[0]
+            .state,
             Some(State::Attention)
         );
     }
@@ -1054,7 +1120,7 @@ mod tests {
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         let all = [inside("known", " Look around "), inside("other", "")];
         let all = subagents::Shown::new(true, all);
-        let shown = tabs.shown(&main(), |_| None, &none_yet(), &all, None);
+        let shown = tabs.shown(&main(), |_| None, &none_yet(), &all, &ToldOfTree::default());
         let titles: Vec<_> = shown.iter().map(|tab| tab.title.as_deref()).collect();
         assert_eq!(titles, [Some("Look around"), Some("Explore"), None]);
         assert_eq!(shown[0].state, Some(State::Failed));
@@ -1097,7 +1163,13 @@ mod tests {
         tabs.follow([].into_iter(), true);
         tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
         let titles = tabs
-            .shown(&main(), |_| None, &none_yet(), &Default::default(), None)
+            .shown(
+                &main(),
+                |_| None,
+                &none_yet(),
+                &Default::default(),
+                &ToldOfTree::default(),
+            )
             .into_iter();
         let titles: Vec<_> = titles.filter_map(|tab| tab.title).collect();
         assert_eq!(titles, ["a.rs", "b"]);
@@ -1131,7 +1203,13 @@ mod tests {
         ] {
             let agent = agent("a", "here", 1, &json!({ "title": title }));
             tabs.follow([&agent].into_iter(), true);
-            let tab = &tabs.shown(&main(), |_| Some(&agent), &none_yet(), &none_inside(), None)[0];
+            let tab = &tabs.shown(
+                &main(),
+                |_| Some(&agent),
+                &none_yet(),
+                &none_inside(),
+                &ToldOfTree::default(),
+            )[0];
             assert_eq!(tab.title.as_deref(), shown);
             assert_eq!(tab.state, Some(State::Done));
             assert!(tab.is_selected);
@@ -1140,11 +1218,19 @@ mod tests {
 
     #[test]
     fn tabs_share_the_room() {
-        assert_eq!(tab_widths(500., &[]), [0.; 0]);
-        assert_eq!(tab_widths(500., &[10., 60., 400.]), [64., 94., 160.]);
+        let row = |room, titles: &[f32], is_compact| {
+            let row = share_row(room, titles, is_compact);
+            (row.widths, row.scrolls)
+        };
+        let titles = [10., 60., 400.];
+        let all = vec![64., 94., 160.];
+        assert_eq!(row(500., &[], false), (vec![], false));
+        assert_eq!(row(500., &titles, false), (all.clone(), false));
         // Each gives up the same part of what it has beyond the least.
-        assert_eq!(tab_widths(272., &[10., 60., 400.]), [64., 79., 113.]);
+        assert_eq!(row(272., &titles, false), (vec![64., 79., 113.], false));
         // Below that, they scroll at their full width.
-        assert_eq!(tab_widths(200., &[10., 60., 400.]), [64., 94., 160.]);
+        assert_eq!(row(200., &titles, false), (all.clone(), true));
+        assert_eq!(row(272., &titles, true), (all.clone(), true));
+        assert_eq!(row(500., &titles, true), (all, false));
     }
 }

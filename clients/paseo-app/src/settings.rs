@@ -9,6 +9,7 @@ use paseo_settings::{self as settings, Device, Settings};
 use paseo_settings_view::{AppPage, Choices, HostPage, Leave, Page, SettingsScreen, choose_theme};
 use paseo_ui::shell::{Asked, ProviderWanted, SettingsPage, SettingsWanted, Shell};
 use paseo_ui::storage::Storage;
+use paseo_workspaces::OpensRequest;
 
 const DEVICE: Device = if cfg!(target_os = "ios") {
     Device::Phone
@@ -58,6 +59,11 @@ fn reading(settings: &Settings) -> Reading {
             chat_files: settings.side_pane.chat_files,
             changed_files: settings.side_pane.diff_files,
             subagents: settings.side_pane.subagents,
+            pull_request: match settings.pull_request_place {
+                settings::PullRequestPlace::Explorer => OpensRequest::Explorer,
+                settings::PullRequestPlace::Main => OpensRequest::Main,
+                settings::PullRequestPlace::Side => OpensRequest::Side,
+            },
         },
     }
 }

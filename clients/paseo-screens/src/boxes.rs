@@ -26,7 +26,7 @@ use paseo_ui::layout::Viewport;
 use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{AgentKey, Folder, FolderKey, HostId, WorkspaceKey};
+use paseo_workspaces::{AgentKey, Dock, Folder, FolderKey, HostId, Subject, WorkspaceKey};
 
 use crate::archived::Standing;
 use crate::attach::FAILED_TO_PASTE;
@@ -58,7 +58,7 @@ pub(crate) struct Boxes {
     /// The agents whose boxes the user came to and has not left for others.
     here: BTreeSet<AgentKey>,
     /// Whose box got the caret when the user came to it.
-    greeted: Option<Writes>,
+    greeted: BTreeMap<Dock, Writes>,
     /// Beside each box below a chat, where it was last drawn.
     sides: BTreeMap<AgentKey, Sides>,
     /// Beside the last one of them. A new one most likely has the same.
@@ -87,7 +87,7 @@ impl Boxes {
             switching: BTreeMap::new(),
             queues: BTreeMap::new(),
             here: BTreeSet::new(),
-            greeted: None,
+            greeted: BTreeMap::new(),
             sides: BTreeMap::new(),
             last_sides: Sides::PLAIN,
             hides_header: false,
@@ -399,7 +399,7 @@ impl Screens {
     }
 
     /// Gives the box the caret when the user comes to its tab, where there is a keyboard. Another one
-    /// that is to see at the same time does not get it.
+    /// that is to see at the same time does not get it, except in the explorer.
     pub(crate) fn greet(
         &mut self,
         writes: Writes,
@@ -407,23 +407,32 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let is_focused = match &writes {
+        let is_shown = match &writes {
             Writes::To(agent) => self.shown_agent().as_ref() == Some(agent),
             Writes::First(draft) => self.shown_draft() == Some(draft),
         };
-        if !is_focused || self.boxes.greeted.as_ref() == Some(&writes) {
+        let is_beside = || {
+            self.explorer_key().is_some_and(|tab| match &writes {
+                Writes::To(agent) => tab.agent().as_ref() == Some(agent),
+                Writes::First(draft) => tab.subject == Subject::Draft(draft.clone()),
+            })
+        };
+        let dock = match is_shown {
+            true => Dock::Main,
+            false if is_beside() => Dock::Explorer,
+            false => return,
+        };
+        if self.boxes.greeted.get(&dock) == Some(&writes) {
             return;
         }
-        self.boxes.greeted = Some(writes);
+        self.boxes.greeted.insert(dock, writes);
         if !is_compact(window) && !Pointer::of(cx).is_finger() {
             own.update(cx, |own, cx| own.focus(window, cx));
         }
     }
 
     pub(crate) fn greet_again(&mut self, writes: &Writes) {
-        if self.boxes.greeted.as_ref() == Some(writes) {
-            self.boxes.greeted = None;
-        }
+        self.boxes.greeted.retain(|_, greeted| greeted != writes);
     }
 
     pub(crate) fn shown_box(&self) -> Option<Entity<MessageBox>> {

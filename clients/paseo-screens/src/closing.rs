@@ -111,11 +111,15 @@ impl Screens {
         match subject {
             Subject::Draft(id) if self.has_written(id, cx) => Loss::Changes,
             Subject::File(path) if self.has_changed(path, cx) => Loss::Changes,
-            Subject::Draft(_) | Subject::Subagent(_) | Subject::New(_) => Loss::Nothing,
-            Subject::Terminal(_) => Loss::Terminal,
-            Subject::File(_) | Subject::Changes(_) | Subject::Commit(_) | Subject::Setup(_) => {
+            Subject::Draft(_) | Subject::Subagent(_) | Subject::Browser(_) | Subject::New(_) => {
                 Loss::Nothing
             }
+            Subject::Terminal(_) => Loss::Terminal,
+            Subject::File(_)
+            | Subject::View(_)
+            | Subject::Changes(_)
+            | Subject::Commit(_)
+            | Subject::Setup(_) => Loss::Nothing,
             Subject::Agent(id) => {
                 let agent = self.agent(&key.agent(&**id));
                 let of = |id: &str| self.agent(&key.agent(id));

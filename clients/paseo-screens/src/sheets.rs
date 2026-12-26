@@ -16,8 +16,8 @@ use paseo_ui::icon::Icon;
 use paseo_ui::theme::ActiveTheme;
 use paseo_workspaces::subagents::{Child, Parent};
 use paseo_workspaces::{
-    AgentKey, Closing, OpensIn, ParentKey, Subject, TabKey, TabSheet, Tabs, Wish, WorkspaceKey,
-    is_started_here,
+    AgentKey, Closing, OpensIn, ParentKey, Subject, TabKey, TabSheet, Tabs, ToldOfTree, Wish,
+    WorkspaceKey, is_started_here,
 };
 use paseo_workspaces_view::Track;
 
@@ -251,7 +251,8 @@ impl Screens {
         let known = known.map_or(&nobody, |own| &own.subagents);
         let agent = |id: &str| self.agent(&tab.workspace.agent(id));
         let tabs = self.tabs.get(&tab.workspace);
-        let own = tabs.map(|tabs| tabs.tab_of(&tab.subject, agent, &none, known, None));
+        let told = ToldOfTree::default();
+        let own = tabs.map(|tabs| tabs.tab_of(&tab.subject, agent, &none, known, &told));
         let provider = own.as_ref().and_then(|own| own.provider.clone());
         let title = own.and_then(|own| own.title).unwrap_or_default();
         let file = match &tab.subject {

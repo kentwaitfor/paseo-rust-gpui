@@ -125,6 +125,7 @@ fn name(subject: &Subject) -> String {
         Subject::Agent(id) => format!("agent_{id}"),
         Subject::Terminal(id) => format!("terminal_{id}"),
         Subject::File(path) => format!("file_{path}"),
+        Subject::View(view) => view.kind().into(),
         Subject::Subagent(key) => format!("provider_subagent_{}", key.id),
         Subject::New(_) => "new_tab_".into(),
         other => unreachable!("no story has {other:?}"),

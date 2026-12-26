@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use crate::drops::{DropPlace, Insertion};
+use crate::launching::Dock;
 use crate::panes::PaneId;
 use crate::tabs::Subject;
 
@@ -97,6 +98,10 @@ pub struct TabPlaces {
     pub rows: BTreeMap<PaneId, Vec<(Subject, Spot)>>,
     /// What is below the tabs.
     pub contents: BTreeMap<PaneId, Spot>,
+    /// The pane that is the explorer. It has a row here and no content, because that takes no tabs.
+    pub explorer: Option<PaneId>,
+    /// In a narrow window, a tab only changes its place in its row.
+    pub is_narrow: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -125,7 +130,11 @@ impl TabPlaces {
         pointer: Option<(f64, f64)>,
         held: Spot,
     ) -> Option<TabDrop> {
-        match self.target(pointer, held)? {
+        let target = self.target(pointer, held)?;
+        if !self.takes(target, tab) {
+            return None;
+        }
+        match target {
             Target::Tab(pane, over) => {
                 let row = &self.rows[pane];
                 let is_after = held.middle().0 >= row[over].1.middle().0;
@@ -205,6 +214,16 @@ impl TabPlaces {
             over.and_then(scrolling)
         };
         Some(Step { to, scrolls, row })
+    }
+
+    fn takes(&self, target: Target<'_>, tab: &Subject) -> bool {
+        let (Target::Tab(pane, _) | Target::Content(pane)) = target;
+        let dock = match self.explorer.as_ref() == Some(pane) {
+            true => Dock::Explorer,
+            false => Dock::Main,
+        };
+        let is_own = |pane| self.rows[pane].iter().any(|(own, _)| own == tab);
+        tab.fits(dock) && (!self.is_narrow || target.row().is_some_and(is_own))
     }
 
     fn targets(&self) -> impl Iterator<Item = (Target<'_>, Spot)> + Clone {

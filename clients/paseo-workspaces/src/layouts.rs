@@ -1,7 +1,6 @@
 //! The tabs of each workspace as they are kept for the next start, in Paseo's shape.
 //!
-//! The pane with the files and the changes is an [`Explorer`], and other tabs in it stay as they
-//! were.
+//! Tabs in the explorer that the port does not know stay there as they were.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,8 +10,8 @@ use serde_json::{Map, Value, json};
 use crate::draft_setup::DraftSetup;
 use crate::explorer::{Explorer, ExplorerView};
 use crate::key::WorkspaceKey;
-use crate::paned_tabs::PanedTabs;
-use crate::panes::{PaneId, Panes};
+use crate::paned_tabs::{Lost, PanedTabs};
+use crate::panes::{Node, PaneId, Panes};
 use crate::tabs::{ChangesTab, FileSpot, Lines, Subject, Tabs, WantedFile};
 use crate::tree;
 
@@ -73,12 +72,32 @@ impl Layouts {
     /// The tabs of a workspace as the user left them, or none.
     pub fn tabs(&mut self, workspace: &WorkspaceKey) -> Tabs {
         let id = workspace.to_string();
-        let kept = self.panes(&id);
-        let docked = self
-            .explorer_pane(&id)
-            .and_then(|pane| text_of(&pane["id"]));
-        let layout = self.of(LAYOUTS, &id);
-        let panes = tree::read(layout, docked.map(PaneId), self.of(SIZES, &id)).unwrap_or_default();
+        let had = self.explorer_pane(&id);
+        let mut layout = self.of(LAYOUTS, &id).clone();
+        if had.is_none() && !layout["root"].is_null() {
+            layout["root"] = beside(layout["root"].take(), new_explorer(0));
+            // As in the original, the first pane has the focus then.
+            layout["focusedPaneId"] = Value::Null;
+        }
+        let docked = match &had {
+            Some(pane) => text_of(&pane["id"]),
+            None => Some(EXPLORER.into()),
+        };
+        if let Some(own) = had.as_ref().filter(|_| layout["root"]["kind"] == "pane") {
+            let main = json!({ "kind": "pane", "pane": { "id": Panes::MAIN } });
+            layout["root"] = beside(main, own.clone());
+        }
+        let mut kept = Vec::new();
+        collect(&layout["root"], &mut kept);
+        let panes =
+            tree::read(&layout, docked.map(PaneId), self.of(SIZES, &id)).unwrap_or_default();
+        let width = self.of(EXPLORER_WIDTH, &id).as_f64();
+        let width = width.filter(|width| *width > 0.);
+        let explorer = Explorer {
+            is_open: had.is_some_and(|pane| pane["hidden"] != true),
+            width: width.map_or(Explorer::WIDTH, |width| width as f32),
+            had_request: *self.of(HAD_REQUEST, &id) == true,
+        };
         let named = |id: &str| {
             let mut tabs = kept.iter().flat_map(|pane| items(&pane["tabs"]));
             tabs.find(|tab| tab["tabId"] == id).and_then(subject)
@@ -99,6 +118,7 @@ impl Layouts {
                 (open, selected.and_then(subject))
             },
             parents,
+            explorer,
         );
         if let Some(side) = text_of(self.of(SIDES, &id)) {
             paned.keep_side(PaneId(side));
@@ -139,7 +159,9 @@ impl Layouts {
         }
         self.known.insert(workspace.clone(), tabs.clone());
         let id = workspace.to_string();
-        let before = self.panes(&id);
+        let mut before = Vec::new();
+        let layout = self.of(LAYOUTS, &id).clone();
+        collect(&layout["root"], &mut before);
         let before: Vec<_> = before
             .iter()
             .flat_map(|pane| items(&pane["tabs"]))
@@ -160,23 +182,45 @@ impl Layouts {
             tab
         };
         let (paned, panes) = (tabs.paned(), tabs.paned().panes());
-        let explorer = self.explorer_pane(&id).unwrap_or_else(|| new_explorer(now));
-        let mut root = tree::write(panes.root(), &|pane| {
-            if Some(pane) == panes.docked() {
-                return explorer.clone();
-            }
-            let row: Vec<_> = paned.row(pane).iter().filter(|own| own.lasts()).collect();
-            json!({
-                "id": pane.0,
-                "tabIds": row.iter().map(|subject| tab_id(subject)).collect::<Vec<_>>(),
-                "tabs": row.iter().map(|subject| kept(subject)).collect::<Vec<_>>(),
-                "focusedTabId": paned.kept_in(pane).map(tab_id),
-            })
+        let had = self.explorer_pane(&id).unwrap_or_default();
+        let explorer = paned.explorer();
+        let docked = panes.docked();
+        let left = docked.and_then(|docked| match paned.lost()? {
+            Lost::Panes => Some(Node::Pane(docked.clone())),
+            Lost::Explorer => panes.root().without(docked),
         });
-        if panes.docked().is_none() {
-            root = beside(root, explorer);
+        let focused = match paned.lost() {
+            Some(Lost::Panes) => Value::Null,
+            _ => panes.focused().0.clone().into(),
+        };
+        let root = tree::write(left.as_ref().unwrap_or(panes.root()), &|pane| {
+            let row = paned.row(pane).iter().filter(|own| own.lasts());
+            let mut row: Vec<_> = row.map(kept).collect();
+            let is_docked = Some(pane) == panes.docked();
+            if is_docked {
+                keep_unknown(&had, &mut row);
+            }
+            let ids: Vec<_> = row.iter().map(|tab| tab["tabId"].clone()).collect();
+            let mut pane = json!({
+                "id": pane.0,
+                "tabIds": ids,
+                "tabs": row,
+                "focusedTabId": paned.kept_in(pane).map(tab_id),
+            });
+            // Paseo writes this only while it is closed.
+            if is_docked && !explorer.is_open {
+                pane["hidden"] = true.into();
+            }
+            pane
+        });
+        let width = f64::from(explorer.width);
+        let known = self.of(EXPLORER_WIDTH, &id).as_f64();
+        if known.unwrap_or(f64::from(Explorer::WIDTH)) != width {
+            self.set(EXPLORER_WIDTH, &id, Some(width.into()));
         }
-        let mut layout = json!({ "root": root, "focusedPaneId": panes.focused().0 });
+        let had_request = explorer.had_request.then_some(Value::Bool(true));
+        self.set(HAD_REQUEST, &id, had_request);
+        let mut layout = json!({ "root": root, "focusedPaneId": focused });
         let parents = paned.lasting_parents();
         let parents = parents.map(|(child, parent)| (tab_id(child), tab_id(parent).into()));
         let parents: Map<_, _> = parents.collect();
@@ -186,113 +230,16 @@ impl Layouts {
         self.set(LAYOUTS, &id, Some(layout));
         let sizes = tree::sizes(panes);
         self.set(SIZES, &id, sizes);
+        let docked = panes.docked().filter(|docked| docked.0 != EXPLORER);
+        self.set(
+            EXPLORERS[0],
+            &id,
+            docked.map(|docked| docked.0.clone().into()),
+        );
         let side = paned.side().map(|side| side.0.clone().into());
         self.set(SIDES, &id, side);
         let asked: Vec<_> = tabs.asked().cloned().collect();
         self.set(PINNED, &id, (!asked.is_empty()).then(|| asked.into()));
-        true
-    }
-
-    /// The files and the changes of a workspace as the user left them.
-    pub fn explorer(&self, workspace: &WorkspaceKey) -> Explorer {
-        let id = workspace.to_string();
-        let width = self.of(EXPLORER_WIDTH, &id).as_f64();
-        let width = width.filter(|width| *width > 0.);
-        let width = width.map_or(Explorer::WIDTH, |width| width as f32);
-        let had_request = *self.of(HAD_REQUEST, &id) == true;
-        let Some(pane) = self.explorer_pane(&id) else {
-            return Explorer {
-                width,
-                had_request,
-                ..Explorer::default()
-            };
-        };
-        let tabs = items(&pane["tabs"]);
-        let view = |tab: &Value| ExplorerView::of(tab["target"]["kind"].as_str()?);
-        let is_selected = |tab: &&Value| tab["tabId"] == pane["focusedTabId"];
-        let selected = tabs.iter().find(is_selected).and_then(view);
-        let mut views: Vec<_> = tabs.iter().filter_map(view).collect();
-        views.dedup();
-        Explorer {
-            selected: selected.or(views.last().copied()),
-            views,
-            is_open: pane["hidden"] != true,
-            width,
-            had_request,
-        }
-    }
-
-    /// Takes them over. `now` is in milliseconds since 1970. False if there is nothing new to write.
-    pub fn keep_explorer(
-        &mut self,
-        workspace: &WorkspaceKey,
-        explorer: &Explorer,
-        now: i64,
-    ) -> bool {
-        let before = self.explorer(workspace);
-        if before == *explorer {
-            return false;
-        }
-        let id = workspace.to_string();
-        if before.width != explorer.width {
-            self.set(EXPLORER_WIDTH, &id, Some(explorer.width.into()));
-        }
-        if before.had_request != explorer.had_request {
-            let had = explorer.had_request.then_some(Value::Bool(true));
-            self.set(HAD_REQUEST, &id, had);
-        }
-        let had_pane = self.explorer_pane(&id);
-        let mut pane = had_pane.clone().unwrap_or_else(|| new_explorer(now));
-        let own = pane["id"].clone();
-        for (at, view) in explorer.views.iter().enumerate() {
-            let is_new = !before.views.contains(view);
-            let Some(tabs) = pane["tabs"].as_array_mut().filter(|_| is_new) else {
-                continue;
-            };
-            // Tabs that the port does not know can be among them.
-            let is_last = at + 1 == explorer.views.len();
-            let before = at.checked_sub(1).filter(|_| !is_last);
-            let before = before.map(|at| explorer.views[at].kind());
-            let is_before = |tab: &Value| tab["target"]["kind"].as_str() == before;
-            let place = tabs.iter().position(is_before).filter(|_| before.is_some());
-            tabs.insert(
-                place.map_or(tabs.len(), |at| at + 1),
-                explorer_tab(*view, now),
-            );
-        }
-        let ids = items(&pane["tabs"]).iter();
-        let ids: Vec<_> = ids.map(|tab| tab["tabId"].clone()).collect();
-        pane["tabIds"] = ids.into();
-        if before.selected != explorer.selected {
-            let selected = |tab: &&Value| {
-                let kind = explorer.selected.map(ExplorerView::kind);
-                tab["target"]["kind"].as_str() == kind
-            };
-            let selected = items(&pane["tabs"]).iter().find(selected);
-            pane["focusedTabId"] = selected.map_or(Value::Null, |tab| tab["tabId"].clone());
-        }
-        // Paseo writes this only while it is closed.
-        match (explorer.is_open, pane.as_object_mut()) {
-            (true, Some(pane)) => drop(pane.remove("hidden")),
-            (false, _) => pane["hidden"] = true.into(),
-            (true, None) => {}
-        }
-        if had_pane.is_none() {
-            let main = json!({ "id": Panes::MAIN, "tabIds": [], "tabs": [], "focusedTabId": null });
-            let mut layout = self.of(LAYOUTS, &id).clone();
-            if layout["root"].is_null() {
-                layout = json!({
-                    "root": { "kind": "pane", "pane": main },
-                    "focusedPaneId": Panes::MAIN,
-                });
-            }
-            layout["root"] = beside(layout["root"].take(), pane);
-            self.set(LAYOUTS, &id, Some(layout));
-            return true;
-        }
-        let mut layout = self.of(LAYOUTS, &id).clone();
-        replace(&mut layout["root"], &own, pane);
-        self.set(LAYOUTS, &id, Some(layout));
         true
     }
 
@@ -312,16 +259,6 @@ impl Layouts {
                 None => all.remove(workspace),
             };
         }
-    }
-
-    /// Those for the work, from left to right.
-    fn panes(&self, workspace: &str) -> Vec<Value> {
-        let explorer = self.explorer_pane(workspace);
-        let explorer = explorer.as_ref().map(|pane| &pane["id"]);
-        let mut panes = Vec::new();
-        collect(&self.of(LAYOUTS, workspace)["root"], &mut panes);
-        panes.retain(|pane| Some(&pane["id"]) != explorer);
-        panes.into_iter().cloned().collect()
     }
 
     /// The pane with the files and the changes.
@@ -355,17 +292,14 @@ fn has_group(node: &Value, name: &str) -> bool {
     group["id"] == name || children.any(|child| has_group(child, name))
 }
 
-/// Puts a pane where the one with this id is.
-fn replace(node: &mut Value, id: &Value, pane: Value) {
-    if node["kind"] == "pane" {
-        if node["pane"]["id"] == *id {
-            node["pane"] = pane;
-        }
-        return;
-    }
-    if let Some(children) = node["group"]["children"].as_array_mut() {
-        for child in children {
-            replace(child, id, pane.clone());
+/// Puts the tabs of the explorer that the port does not know behind those that were before them.
+fn keep_unknown(had: &Value, row: &mut Vec<Value>) {
+    let had = items(&had["tabs"]);
+    for (at, tab) in had.iter().enumerate() {
+        if subject(tab).is_none() {
+            let before = at.checked_sub(1).map(|at| &had[at]["tabId"]);
+            let before = row.iter().position(|own| Some(&own["tabId"]) == before);
+            row.insert(before.map_or(0, |at| at + 1), tab.clone());
         }
     }
 }
@@ -422,6 +356,8 @@ fn subject(tab: &Value) -> Option<Subject> {
         }
         "setup" => text_of(&target["workspaceId"]).map(Subject::Setup),
         "commit_diff" => text_of(&target["sha"]).map(Subject::Commit),
+        kind if let Some(view) = ExplorerView::of(kind) => Some(Subject::View(view)),
+        "browser" => text_of(&target["browserId"]).map(Subject::Browser),
         _ => file(target).map(|file| Subject::File(file.path().into())),
     }
 }
@@ -489,6 +425,8 @@ fn target(subject: &Subject, tabs: &Tabs) -> Value {
         ),
         Subject::Setup(id) => json!({ "kind": "setup", "workspaceId": id }),
         Subject::Commit(sha) => json!({ "kind": "commit_diff", "sha": sha }),
+        Subject::View(view) => json!({ "kind": view.kind() }),
+        Subject::Browser(id) => json!({ "kind": "browser", "browserId": id }),
         Subject::New(_) => json!({ "kind": "new_tab" }),
     }
 }
@@ -507,6 +445,8 @@ fn tab_id(subject: &Subject) -> String {
         Subject::Changes(own) => own.name().into(),
         Subject::Setup(id) => format!("setup_{id}"),
         Subject::Commit(sha) => format!("commit_diff_{sha}"),
+        Subject::View(view) => view.kind().into(),
+        Subject::Browser(id) => format!("browser_{id}"),
         Subject::New(number) => format!("tab_{number}"),
     }
 }

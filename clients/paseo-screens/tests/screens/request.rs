@@ -12,7 +12,7 @@ use super::explorer::{explorer_tab, sees_changes};
 use super::*;
 
 /// Of GitLab, with a pipeline in this state.
-fn merge_request(number: i64, pipeline: &str) -> FromCheckout {
+pub fn merge_request(number: i64, pipeline: &str) -> FromCheckout {
     let url = format!("https://git.example.com/a/b/-/merge_requests/{number}");
     let said: CheckoutPrStatusResponsePayload = from(json!({
         "cwd": "/repo", "requestId": "r", "error": null, "githubFeaturesEnabled": true,
