@@ -5,6 +5,7 @@ mod finding;
 mod finding_tests;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod local;
+mod notices;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod relay_tests;
 pub(crate) mod report;
@@ -58,7 +59,8 @@ use paseo_screens::{
     Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
-    Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
+    Choices, Host, HostChange, Known, Notices, Problem, Reach, SettingsScreen, SetupAgain, Speed,
+    Updates, Way,
 };
 use paseo_terminal::session::Abilities;
 use paseo_ui::shell::{Asked, Shell};
@@ -73,7 +75,7 @@ use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
-use crate::{Kept, background_work};
+use crate::{Kept, Windows, background_work};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -796,7 +798,7 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 8] {
+) -> (WeakEntity<Screens>, [Task<()>; 8]) {
     let labels = client.workspace_labels();
     let connected = Rc::new(Connected {
         client: client.clone(),
@@ -855,14 +857,14 @@ fn show_screens(
         }
     });
 
-    let mut chats = client.chats();
+    let (mut chats, view) = (client.chats(), screens.clone());
     let chats = window.spawn(cx, async move |cx| {
         while let Some(shown) = chats.changed().await {
-            let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
+            let _ = view.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
     let labels = connected.follow_labels(labels);
-    [
+    let follow = [
         directories,
         states,
         kept,
@@ -871,7 +873,8 @@ fn show_screens(
         subagents,
         chats,
         labels,
-    ]
+    ];
+    (screens, follow)
 }
 
 /// A daemon that the app is connected to, or tries to reach.
@@ -884,6 +887,7 @@ struct Link {
     online: Option<String>,
     /// The list of hosts had it once. When it is no longer there, the link ends.
     is_known: bool,
+    told: notices::Told,
     finder: WayFinder,
     /// On its way to a better connection.
     going: Task<()>,
@@ -968,6 +972,13 @@ pub(crate) struct Daemons {
     started: Instant,
     next: LinkId,
     shown: Option<(LinkId, [Task<()>; 8])>,
+    /// Those of the shown one.
+    screens: WeakEntity<Screens>,
+    choices: Entity<Choices>,
+    notices: Option<Entity<Notices>>,
+    windows: Windows,
+    /// Goes to what a clicked notice is about, as soon as the daemon has told of it.
+    opening: Option<Task<()>>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
     /// The page of this host opens in the settings as soon as it is connected.
@@ -1070,6 +1081,11 @@ impl Daemons {
             started: cx.background_executor().now(),
             next: LinkId(0),
             shown: None,
+            screens: WeakEntity::new_invalid(),
+            choices: kept.choices.clone(),
+            notices: kept.notices.clone(),
+            windows: kept.windows.clone(),
+            opening: None,
             pages: None,
             last: None,
             wanted: None,
@@ -1133,6 +1149,11 @@ impl Daemons {
                         say("The daemon sent something that can't be read.");
                         crate::say_aside(&what);
                     }
+                    News::Message(message) if notices::may_tell(&message) => {
+                        let _ = daemons.update_in(cx, |daemons, window, cx| {
+                            daemons.tell(id, &message, window, cx);
+                        });
+                    }
                     News::Message(_) | News::Bytes(_) => {}
                 }
             }
@@ -1151,13 +1172,15 @@ impl Daemons {
                 }
             }
         });
+        let told = self.count_waiting(id, &client, cx);
         let link = Link {
-            is_known: self.hosts.read(cx).at(&connection).is_some(),
             client,
+            is_known: self.hosts.read(cx).at(&connection).is_some(),
             server,
             connection,
             password,
             online: None,
+            told,
             finder: WayFinder::default(),
             going: Task::ready(()),
             _listen: [listen, measure, Self::keep_finding(id, window, cx)],
@@ -1379,6 +1402,7 @@ impl Daemons {
             }
         }
         self.leave(window, cx);
+        self.show_waiting(cx);
         self.tell_settings(cx);
     }
 
@@ -1464,10 +1488,13 @@ impl Daemons {
         );
         let is_near = is_near(&link.connection);
         let screens = show_screens(&shell, &link.client, is_near, machine, window, cx);
-        self.shown = Some((id, screens));
+        let (screens, follow) = screens;
+        self.shown = Some((id, follow));
+        self.screens = screens;
         if !self.waits_for_setup(id, cx) {
             shell.update(cx, |shell, cx| shell.start(cx));
         }
+        self.open_clicked(window, cx);
         self.tell_settings(cx);
     }
 

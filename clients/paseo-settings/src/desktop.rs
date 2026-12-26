@@ -12,6 +12,7 @@ pub const DESKTOP_SETTINGS: &str = "desktop-settings";
 pub struct Desktop {
     manages_daemon: bool,
     keeps_daemon: bool,
+    plays_sound: bool,
     raw: Map<String, Value>,
 }
 
@@ -23,13 +24,14 @@ impl Desktop {
             Some(Value::Object(raw)) => raw,
             _ => Map::new(),
         };
-        let daemon = |name: &str| {
+        let own = |part: &str, name: &str| {
             raw.get("settings")
-                .and_then(|own| own["daemon"][name].as_bool())
+                .and_then(|own| own[part][name].as_bool())
         };
         Self {
-            manages_daemon: daemon(MANAGES).unwrap_or(true),
-            keeps_daemon: daemon(KEEPS).unwrap_or(false),
+            manages_daemon: own("daemon", MANAGES).unwrap_or(true),
+            keeps_daemon: own("daemon", KEEPS).unwrap_or(false),
+            plays_sound: own("notifications", SOUND).unwrap_or(true),
             raw,
         }
     }
@@ -56,6 +58,17 @@ impl Desktop {
         self.keep("daemon", KEEPS, keeps)
     }
 
+    /// Whether the system plays a sound with a notice.
+    pub const fn plays_sound(&self) -> bool {
+        self.plays_sound
+    }
+
+    /// What it gives back has to be written.
+    pub fn play_sound(&mut self, plays_sound: bool) -> Write {
+        self.plays_sound = plays_sound;
+        self.keep("notifications", SOUND, plays_sound)
+    }
+
     fn keep(&mut self, part: &str, name: &str, value: bool) -> Write {
         self.raw.insert("version".into(), 1.into());
         let settings = object(self.raw.entry("settings").or_insert(Value::Null));
@@ -70,6 +83,7 @@ impl Desktop {
 
 const MANAGES: &str = "manageBuiltInDaemon";
 const KEEPS: &str = "keepRunningAfterQuit";
+const SOUND: &str = "playSound";
 
 /// The object in `value`, which becomes an empty one if it is something else.
 fn object(value: &mut Value) -> &mut Map<String, Value> {
@@ -99,15 +113,35 @@ mod tests {
     }
 
     #[test]
+    fn the_sound_is_on_until_somebody_turns_it_off() {
+        for text in [None, Some("{"), Some("[]"), Some("{}")] {
+            assert!(Desktop::read(text).plays_sound());
+        }
+        let odd = r#"{"settings":{"notifications":{"playSound":"no"}}}"#;
+        assert!(Desktop::read(Some(odd)).plays_sound());
+        let mut own = Desktop::read(None);
+        let written = own.play_sound(false);
+        assert_eq!(written.name, DESKTOP_SETTINGS);
+        assert!(!Desktop::read(Some(&written.text)).plays_sound());
+    }
+
+    #[test]
     fn what_is_not_known_stays() {
         let kept = json!({
             "version": 1,
-            "settings": { "releaseChannel": "nightly", "daemon": { "later": 1 } },
+            "settings": {
+                "releaseChannel": "nightly",
+                "daemon": { "later": 1 },
+                "notifications": { "later": 1 },
+            },
             "migrations": { "legacyRendererSettingsImported": true },
         });
-        let written = Desktop::read(Some(&kept.to_string())).manage_daemon(false);
+        let mut own = Desktop::read(Some(&kept.to_string()));
+        own.manage_daemon(false);
+        let written = own.play_sound(false);
         let mut expected = kept;
         expected["settings"]["daemon"]["manageBuiltInDaemon"] = false.into();
+        expected["settings"]["notifications"]["playSound"] = false.into();
         let written: Value = serde_json::from_str(&written.text).unwrap();
         assert_eq!(written, expected);
     }

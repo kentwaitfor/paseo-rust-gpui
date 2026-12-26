@@ -36,7 +36,7 @@ use crate::hosts::{Hosts, Known, Local, Wish};
 use crate::list::{back, groups};
 use crate::local_daemon::{Enabled, LocalDaemon, LocalDaemonCard, LocalHost};
 use crate::names;
-use crate::notifications::Notifications;
+use crate::notifications::{Notices, Notifications};
 use crate::page::{AppPage, HostPage, Page};
 use crate::projects::{ProjectPages, ProjectStore, Projects};
 use crate::provider_sheet::ProviderSheet;
@@ -185,6 +185,12 @@ impl SettingsScreen {
             list_at: ScrollHandle::new(),
             page_at: ScrollHandle::new(),
         }
+    }
+
+    /// What shows notices on this desktop. Without it, the settings say nothing of the system.
+    pub fn set_notices(&mut self, notices: Entity<Notices>, cx: &mut Context<Self>) {
+        self.notifications
+            .update(cx, |page, cx| page.set_notices(notices, cx));
     }
 
     /// Whose pages the list offers. Without one it offers to add one.
@@ -578,6 +584,8 @@ impl SettingsScreen {
         self.tools
             .update(cx, |tools, cx| tools.set_shown(is_shown, cx));
         self.daemon.update(cx, |page, cx| page.start_over(cx));
+        self.notifications
+            .update(cx, |page, cx| page.start_over(cx));
     }
 
     /// As the settings open: with the list, or in a wide window with the first page.

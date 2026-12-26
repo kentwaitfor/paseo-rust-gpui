@@ -63,6 +63,28 @@ pub trait System {
     fn count(&mut self, number: Option<NonZeroUsize>);
 }
 
+impl<S: System + ?Sized> System for Box<S> {
+    fn permission(&self) -> Permission {
+        (**self).permission()
+    }
+
+    fn ask(&mut self) {
+        (**self).ask();
+    }
+
+    fn show(&mut self, id: NoticeId, notice: Shown) {
+        (**self).show(id, notice);
+    }
+
+    fn bring_to_front(&mut self) -> bool {
+        (**self).bring_to_front()
+    }
+
+    fn count(&mut self, number: Option<NonZeroUsize>) {
+        (**self).count(number);
+    }
+}
+
 /// Where the app runs. The two treat texts and sound differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
