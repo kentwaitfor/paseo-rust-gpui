@@ -19,17 +19,17 @@ use paseo_workspaces::subagents::{
 };
 use paseo_workspaces::{
     AgentId, AgentKey, Elsewhere, HostId, OnHost, ParentKey, Retry, State, SubagentOnHost, Subject,
-    WorkspaceKey,
+    TabKey, WorkspaceKey,
 };
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
 
-use crate::screens::{Clock, Screens};
+use crate::screens::Screens;
 
+#[derive(Default)]
 pub(crate) struct Subagents {
-    /// Of the agent or the subagent whose chat is to see.
-    pub(crate) view: Entity<TrackView>,
-    of: Option<ParentKey>,
-    /// What the agent runs in the background whose chat is to see.
+    /// Of the agents and the subagents whose chats are to see.
+    tracks: BTreeMap<ParentKey, Entity<TrackView>>,
+    /// What the agents run in the background whose chats are to see.
     pub(crate) background: background_work::Shown,
     /// Those that providers started.
     pub(crate) shown: subagents::Shown,
@@ -38,21 +38,7 @@ pub(crate) struct Subagents {
     /// What providers' subagents said, for as long as they have a tab.
     pub(crate) chats: BTreeMap<SubagentOnHost, Entity<ChatView>>,
     /// What the daemon knows of this.
-    pub(crate) viewed: Option<SubagentOnHost>,
-}
-
-impl Subagents {
-    pub(crate) fn new(clock: Clock, cx: &mut Context<Screens>) -> Self {
-        Self {
-            view: cx.new(|cx| TrackView::new(move |cx| clock(cx), cx)),
-            background: background_work::Shown::default(),
-            of: None,
-            shown: subagents::Shown::default(),
-            retries: BTreeMap::new(),
-            chats: BTreeMap::new(),
-            viewed: None,
-        }
-    }
+    pub(crate) viewed: BTreeSet<SubagentOnHost>,
 }
 
 impl Screens {
@@ -68,29 +54,60 @@ impl Screens {
         if self.open_subagents().next().is_some() {
             self.show(window, cx);
         } else {
-            self.show_track(window, cx);
+            self.show_tracks(window, cx);
         }
     }
 
-    /// Whose chat is to see.
-    fn shown_parent(&self) -> Option<ParentKey> {
-        let shown = self.shown_key()?;
+    /// Whose chats are to see.
+    fn seen_parents(&self) -> BTreeSet<ParentKey> {
+        let tabs = self.seen_tabs().into_iter();
         // It is above the box of an agent, and gone with it.
-        let has_place = shown.agent().is_none_or(|agent| self.has_box(&agent));
-        shown.parent().filter(|_| has_place)
+        let has_place = |tab: &TabKey| tab.agent().is_none_or(|agent| self.has_box(&agent));
+        tabs.filter(has_place)
+            .filter_map(|tab| tab.parent())
+            .filter(|parent| self.told.is_of(parent.host()))
+            .collect()
     }
 
-    pub(crate) fn show_track(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let parent = self.shown_parent().filter(|_| self.is_here());
-        let track = parent.as_ref().map(|parent| self.track(parent));
-        let is_another = self.subagents.of != parent;
-        self.subagents.of = parent;
-        self.subagents.view.update(cx, |view, cx| {
-            if is_another {
-                view.close(window, cx);
-            }
-            view.show(track.unwrap_or_default(), window, cx);
-        });
+    /// What is above the box of an agent, or below the chat of a subagent.
+    pub(crate) fn track_of(&self, parent: &ParentKey) -> Option<Entity<TrackView>> {
+        self.subagents.tracks.get(parent).cloned()
+    }
+
+    pub(crate) fn show_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let seen = self.seen_parents();
+        let left = self
+            .subagents
+            .tracks
+            .extract_if(.., |parent, _| !seen.contains(parent));
+        for (_, view) in left {
+            view.update(cx, |view, cx| view.close(window, cx));
+        }
+        for parent in seen {
+            let track = self.track(&parent);
+            let view = match self.track_of(&parent) {
+                Some(view) => view,
+                None => self.make_track(parent, window, cx),
+            };
+            view.update(cx, |view, cx| view.show(track, window, cx));
+        }
+    }
+
+    fn make_track(
+        &mut self,
+        parent: ParentKey,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TrackView> {
+        let clock = self.clock.clone();
+        let view = cx.new(|cx| TrackView::new(move |cx| clock(cx), cx));
+        let own = parent.clone();
+        cx.subscribe_in(&view, window, move |screens, _, event, window, cx| {
+            screens.hear_track(&own, event, window, cx);
+        })
+        .detach();
+        self.subagents.tracks.insert(parent, view.clone());
+        view
     }
 
     pub(crate) fn rows_of(&self, parent: &ParentKey) -> Vec<Row> {
@@ -162,20 +179,19 @@ impl Screens {
         })
     }
 
-    pub(crate) fn hear_track(
+    fn hear_track(
         &mut self,
-        _: &Entity<TrackView>,
+        parent: &ParentKey,
         event: &TrackEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(parent) = self.shown_parent() else {
-            return;
-        };
         let agent = parent.agent();
         let beside = |id: &String| agent.beside(AgentId::new(&**id));
         match event {
-            TrackEvent::Background(wish) => self.daemon.act_on_background_work(wish.clone()),
+            TrackEvent::Background(wish) => {
+                self.daemon.act_on_background_work(agent.id(), wish.clone());
+            }
             TrackEvent::OpenStarter => {
                 if let Some(starter) = self.starter_of(&agent) {
                     self.open_agent(&starter, window, cx);
@@ -205,7 +221,7 @@ impl Screens {
                 })
                 .detach();
             }
-            TrackEvent::ArchiveFinished => self.archive_finished(parent, window, cx),
+            TrackEvent::ArchiveFinished => self.archive_finished(parent.clone(), window, cx),
             TrackEvent::OpenPage(page) => cx.open_url(page),
         }
     }
@@ -359,7 +375,7 @@ impl Screens {
             Some(retry) => self.subagents.retries.insert(parent, retry),
             None => self.subagents.retries.remove(&parent),
         };
-        self.show_track(window, cx);
+        self.show_tracks(window, cx);
     }
 }
 

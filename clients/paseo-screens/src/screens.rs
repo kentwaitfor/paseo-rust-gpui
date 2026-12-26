@@ -34,6 +34,7 @@ use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
 use paseo_workspaces::importing::Goal;
 use paseo_workspaces::new_workspace::Candidate;
+use paseo_workspaces::subagents::Parent;
 use paseo_workspaces::{
     Activities, AgentKey, Arrangement, ClosedTabs, FileSpot, FolderKey, Heading, Host, HostId,
     List, OnHost, Subject, Tab, TabKey, Tabs, TerminalId, TerminalKey, WorkspaceKey, list,
@@ -184,12 +185,12 @@ pub struct Screens {
     pub(crate) switching: Switching,
     pub(crate) finding: Finding,
     /// What the daemon knows of this.
-    pub(crate) viewed: Option<AgentKey>,
-    folder: Option<FolderKey>,
+    viewed: BTreeSet<AgentKey>,
+    folders: BTreeSet<FolderKey>,
     kept_open: BTreeSet<AgentKey>,
-    /// What the open chat waits for.
-    pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 15],
+    /// What each chat waits for that is to see.
+    pub(crate) notices: BTreeMap<AgentKey, Entity<Notice>>,
+    _subscriptions: [Subscription; 14],
 }
 
 impl Screens {
@@ -228,13 +229,11 @@ impl Screens {
             };
             let own_web = web.clone();
             let load = move |address: String| web.load(&address);
-            let subagents = Subagents::new(clock.clone(), cx);
             let mut screens = Self {
                 _subscriptions: [
                     cx.subscribe_in(&list, window, Self::hear_list),
                     cx.observe(&list, Self::follow_display),
                     cx.subscribe_in(&row, window, Self::hear_tabs),
-                    cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
                     cx.subscribe_in(&unsent, window, Self::follow_unsent),
                     cx.subscribe(&header, Self::hear_header),
@@ -248,13 +247,13 @@ impl Screens {
                     cx.observe_global_in::<Reading>(window, |screens, window, cx| {
                         screens.reading = Reading::of(cx);
                         screens.show_chats(window, cx);
-                        screens.show_subagent(window, cx);
+                        screens.show_subagent_chats(window, cx);
                         screens.show_files(window, cx);
                         cx.notify();
                     }),
                     cx.observe_global_in::<Sending>(window, |screens, window, cx| {
                         screens.sending = Sending::of(cx);
-                        if let Some(agent) = screens.shown_agent() {
+                        for agent in screens.seen_agents() {
                             screens.refresh_box(&agent, window, cx);
                         }
                     }),
@@ -262,7 +261,7 @@ impl Screens {
                     cx.observe_window_bounds(window, Self::show),
                     cx.subscribe_in(&own_shell, window, Self::hear_explorer),
                 ],
-                notice: cx.new(Notice::new),
+                notices: BTreeMap::new(),
                 daemon,
                 finding: Finding::new(clock.clone(), window, cx),
                 switching: Switching::new(clock.clone(), window, cx),
@@ -307,7 +306,7 @@ impl Screens {
                 reviews: cx.new(|cx| Reviews::new(storage(cx))),
                 new_agents: NewAgents::new(&*storage(cx)),
                 providers: BTreeMap::new(),
-                subagents,
+                subagents: Subagents::default(),
                 labels: BTreeMap::new(),
                 profiles: Profiles::default(),
                 closed: ClosedTabs::default(),
@@ -326,8 +325,8 @@ impl Screens {
                 header,
                 row,
                 switcher,
-                viewed: None,
-                folder: None,
+                viewed: BTreeSet::new(),
+                folders: BTreeSet::new(),
                 kept_open: BTreeSet::new(),
             };
             if let Some(key) = selected {
@@ -408,7 +407,7 @@ impl Screens {
         self.loaded = chats;
         self.hear_arrival(window, cx);
         self.show_chats(window, cx);
-        self.show_track(window, cx);
+        self.show_tracks(window, cx);
         self.clear_attention(window, cx);
         self.show_syncing(cx);
         cx.notify();
@@ -530,9 +529,32 @@ impl Screens {
         })
     }
 
-    /// The agent whose chat is to see.
+    /// The agent whose chat the user is with.
     pub(crate) fn shown_agent(&self) -> Option<AgentKey> {
         self.shown_key()?.agent()
+    }
+
+    /// The tabs whose content is to see now. The user is with one of them, see [`Self::shown_key`].
+    pub(crate) fn seen_tabs(&self) -> Vec<TabKey> {
+        self.shown_key().into_iter().collect()
+    }
+
+    /// The agents whose chats are to see.
+    pub(crate) fn seen_agents(&self) -> BTreeSet<AgentKey> {
+        self.seen_tabs().iter().filter_map(TabKey::agent).collect()
+    }
+
+    /// The new agents whose pages are to see. That of a new workspace covers all tabs.
+    pub(crate) fn seen_drafts(&self) -> BTreeSet<String> {
+        if let Some(page) = &self.page {
+            return BTreeSet::from([page.origin.draft.clone()]);
+        }
+        let tabs = self.seen_tabs().into_iter();
+        tabs.filter_map(|tab| match tab.subject {
+            Subject::Draft(id) => Some(id),
+            _ => None,
+        })
+        .collect()
     }
 
     /// Brings everything up to date that is to see.
@@ -576,8 +598,8 @@ impl Screens {
         self.show_terminals(window, cx);
         self.show_files(window, cx);
         self.follow_explorers(window, cx);
-        self.show_track(window, cx);
-        self.show_subagent(window, cx);
+        self.show_tracks(window, cx);
+        self.show_subagent_chats(window, cx);
         self.tell_daemon();
         self.clear_attention(window, cx);
         self.show_syncing(cx);
@@ -870,7 +892,7 @@ impl Screens {
         self.reading.has_outline && self.told.lists_prompts && !cfg!(target_os = "ios")
     }
 
-    /// Shows a picture of the chat that is to see as large as the window allows.
+    /// Shows a picture of the chat that the user is with as large as the window allows.
     pub(crate) fn enlarge(
         &mut self,
         picture: Arc<Bitmap>,
@@ -884,7 +906,8 @@ impl Screens {
 
     /// A large picture goes with its chat.
     fn close_picture_of_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.enlarged_in.is_some() && self.enlarged_in != self.shown_key() {
+        let own = self.enlarged_in.as_ref();
+        if own.is_some_and(|own| !self.seen_tabs().contains(own)) {
             self.enlarged_in = None;
             self.lightbox
                 .update(cx, |lightbox, cx| lightbox.close(window, cx));
@@ -893,20 +916,20 @@ impl Screens {
 
     /// They forget what belongs to a chat that somebody sees.
     fn hide_others(&self, cx: &mut Context<Self>) {
-        let shown = self.shown_agent();
+        let seen = self.seen_agents();
         let agents = self.chats.iter();
-        let agents = agents.filter(|(agent, _)| Some(*agent) != shown.as_ref());
-        let shown = self.shown_subagent();
+        let agents = agents.filter(|(agent, _)| !seen.contains(agent));
+        let seen = self.seen_subagents();
         let subagents = self.subagents.chats.iter();
-        let subagents = subagents.filter(|(key, _)| Some(*key) != shown.as_ref());
+        let subagents = subagents.filter(|(key, _)| !seen.contains(key));
         let subagents = subagents.map(|(_, chat)| chat);
         for chat in agents.map(|(_, chat)| chat).chain(subagents) {
             chat.update(cx, ChatView::hide);
         }
     }
 
-    /// The open chat gets what is new, and those without a tab go. The others wait until the user
-    /// comes back to them.
+    /// The chats that are to see get what is new, and those without a tab go. The others wait until
+    /// the user comes back to them.
     pub(crate) fn show_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_picture_of_others(window, cx);
         self.hide_others(cx);
@@ -916,12 +939,19 @@ impl Screens {
         let drafts = self.tabs.values().flat_map(Tabs::drafts);
         let own = self.page.as_ref().map(|page| &page.origin.draft);
         self.new_agents.keep(&drafts.chain(own).cloned().collect());
-        if let Some(draft) = self.shown_draft().map(ToOwned::to_owned) {
+        let (agents, drafts) = (self.seen_agents(), self.seen_drafts());
+        if !(agents.is_empty() && drafts.is_empty()) {
+            self.boxes.left_for(&agents);
+        }
+        for draft in drafts {
             self.show_new_agent(&draft, window, cx);
         }
-        let Some(agent) = self.shown_agent() else {
-            return;
-        };
+        for agent in agents {
+            self.show_chat(agent, window, cx);
+        }
+    }
+
+    fn show_chat(&mut self, agent: AgentKey, window: &mut Window, cx: &mut Context<Self>) {
         let chat = self.chat_of(&agent);
         let Some(chat) = chat
             .and_then(|chat| chat.open.clone())
@@ -1041,22 +1071,22 @@ impl Screens {
     }
 
     fn tell_daemon(&mut self) {
-        let viewed = self.shown_agent().filter(|_| self.is_here());
+        let mut viewed = self.seen_agents();
+        viewed.retain(|agent| self.told.is_of(agent.host()));
         if self.viewed != viewed {
-            self.daemon.view(viewed.as_ref().map(OnHost::id));
+            self.boxes.keep_queues(&viewed);
+            self.daemon.view(&ids(&viewed));
             self.viewed = viewed;
         }
-        let folder = match self.shown_draft() {
-            // Without a project there is none, and the providers of the daemon count.
-            Some(draft) => {
-                (self.folder_of_new(draft)).filter(|folder| !folder.id().as_str().is_empty())
-            }
-            None => self.viewed.as_ref().and_then(|key| self.folder_of(key)),
-        };
-        if self.folder != folder {
-            self.daemon
-                .follow_providers(folder.as_ref().map(OnHost::id));
-            self.folder = folder;
+        let drafts = self.seen_drafts();
+        let drafts = drafts.iter().filter_map(|draft| self.folder_of_new(draft));
+        // Without a project there is none, and the providers of the daemon count.
+        let drafts = drafts.filter(|folder| !folder.id().as_str().is_empty());
+        let agents = self.viewed.iter().filter_map(|key| self.folder_of(key));
+        let folders: BTreeSet<_> = agents.chain(drafts).collect();
+        if self.folders != folders {
+            self.daemon.follow_providers(&ids(&folders));
+            self.folders = folders;
         }
         let open = self.open_agents();
         let open: BTreeSet<_> = open.filter(|key| self.told.is_of(key.host())).collect();
@@ -1251,6 +1281,7 @@ impl Screens {
             };
         };
         if let Some(chat) = self.chats.get(&agent) {
+            let parent = agent.beside(Parent::Agent(agent.id().to_string()));
             let whole = div()
                 .relative()
                 .size_full()
@@ -1263,8 +1294,8 @@ impl Screens {
                         .min_h_0()
                         .capture_any_mouse_down(Self::hear_press(agent.clone(), cx))
                         .child(chat.clone())
-                        .child(self.subagents.view.clone())
-                        .child(self.notice.clone()),
+                        .children(self.track_of(&parent))
+                        .children(self.notices.get(&agent).cloned()),
                 )
                 .children(self.draw_not_updated(&agent, window, cx))
                 .children(self.draw_box(&agent, window, cx));
@@ -1293,6 +1324,10 @@ impl Screens {
 fn has_any(chat: &OpenChat) -> bool {
     let rows = &chat.chat.rows;
     chat.is_synced || !rows.settled.is_empty() || !rows.live.is_empty()
+}
+
+pub(crate) fn ids<T: Clone + Ord>(keys: &BTreeSet<OnHost<T>>) -> BTreeSet<T> {
+    keys.iter().map(|key| key.id().clone()).collect()
 }
 
 fn nothing() -> List {

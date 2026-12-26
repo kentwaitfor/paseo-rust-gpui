@@ -49,16 +49,20 @@ pub(crate) struct Boxes {
     unsent: Entity<Unsent>,
     /// The commands that they offer.
     pub(crate) commands: BTreeMap<Whose, Known>,
-    /// The repository of the agent whose chat is to see.
-    pub(crate) repository: Option<Followed>,
+    /// The repositories of the boxes that are to see, by their folders.
+    pub(crate) repositories: BTreeMap<FolderKey, Followed>,
     /// The other providers that agents go on with. They stay for as long as the app runs.
     switching: BTreeMap<AgentKey, Switching>,
-    /// The messages that wait for the agent whose chat is to see.
-    queue: Option<(AgentKey, Shown<AgentQueue>)>,
+    /// The messages that wait for the agents whose chats are to see.
+    queues: BTreeMap<AgentKey, Shown<AgentQueue>>,
+    /// The agents whose boxes the user came to and has not left for others.
+    here: BTreeSet<AgentKey>,
     /// Whose box got the caret when the user came to it.
     greeted: Option<Writes>,
-    /// Beside the box below a chat, where it was last drawn.
-    sides: Sides,
+    /// Beside each box below a chat, where it was last drawn.
+    sides: BTreeMap<AgentKey, Sides>,
+    /// Beside the last one of them. A new one most likely has the same.
+    last_sides: Sides,
     /// The header has gone for the box that is to see.
     hides_header: bool,
     /// The sidebar lies over it.
@@ -79,18 +83,27 @@ impl Boxes {
             all: BTreeMap::new(),
             unsent,
             commands: BTreeMap::new(),
-            repository: None,
+            repositories: BTreeMap::new(),
             switching: BTreeMap::new(),
-            queue: None,
+            queues: BTreeMap::new(),
+            here: BTreeSet::new(),
             greeted: None,
-            sides: Sides::PLAIN,
+            sides: BTreeMap::new(),
+            last_sides: Sides::PLAIN,
             hides_header: false,
             covered: None,
         }
     }
 
-    pub(crate) fn sides(&self) -> Sides {
-        self.sides
+    /// The space beside the box of an agent.
+    pub(crate) fn sides(&self, agent: &AgentKey) -> Sides {
+        self.sides.get(agent).copied().unwrap_or(self.last_sides)
+    }
+
+    /// Whether that is new.
+    fn measured(&mut self, agent: &AgentKey, sides: Sides) -> bool {
+        self.last_sides = sides;
+        self.sides.insert(agent.clone(), sides) != Some(sides)
     }
 
     pub(crate) fn of(&self, agent: &AgentKey) -> Option<&Entity<MessageBox>> {
@@ -99,10 +112,21 @@ impl Boxes {
 
     pub(crate) fn keep(&mut self, agents: &BTreeSet<AgentKey>) {
         self.all.retain(|agent, _| agents.contains(agent));
+        self.sides.retain(|agent, _| agents.contains(agent));
         self.commands.retain(|own, _| match own {
             Whose::Agent(agent) => agents.contains(agent),
             Whose::New(_) => true,
         });
+    }
+
+    /// Only what waits for these is to see.
+    pub(crate) fn keep_queues(&mut self, agents: &BTreeSet<AgentKey>) {
+        self.queues.retain(|agent, _| agents.contains(agent));
+    }
+
+    /// The user has left all others for these.
+    pub(crate) fn left_for(&mut self, agents: &BTreeSet<AgentKey>) {
+        self.here.retain(|agent| agents.contains(agent));
     }
 
     pub(crate) fn switching(&mut self, agent: &AgentKey) -> &mut Switching {
@@ -151,7 +175,7 @@ impl Screens {
     ) {
         let Some(host) = self.host() else { return };
         let agent = OnHost::new(host, AgentId::new(agent));
-        self.boxes.queue = Some((agent.clone(), queue));
+        self.boxes.queues.insert(agent.clone(), queue);
         self.refresh_box(&agent, window, cx);
     }
 
@@ -162,9 +186,9 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.shown_agent().filter(|shown| shown == agent);
-        let loaded = shown.and_then(|agent| self.chat_of(&agent)?.open.clone());
-        if let Some(chat) = loaded {
+        let is_seen = self.seen_agents().contains(agent);
+        let chat = self.chat_of(agent).filter(|_| is_seen);
+        if let Some(chat) = chat.and_then(|chat| chat.open.clone()) {
             self.show_box(agent, &chat, window, cx);
         }
     }
@@ -183,10 +207,10 @@ impl Screens {
         self.labels.insert(folder.clone(), labels);
         self.providers.insert(folder, providers);
         self.show_chats(window, cx);
-        if let Some(agent) = self.shown_agent() {
+        for agent in self.seen_agents() {
             self.refresh_box(&agent, window, cx);
         }
-        self.show_track(window, cx);
+        self.show_tracks(window, cx);
     }
 
     /// The providers for this agent. `None` until they came.
@@ -263,12 +287,12 @@ impl Screens {
     fn box_feed(&self, id: &AgentKey, chat: &OpenChat) -> Feed {
         let agent = self.agent(id);
         let rows = &chat.chat.rows;
-        let queue = self.boxes.queue.as_ref().filter(|(own, _)| own == id);
+        let queue = self.boxes.queues.get(id);
         let titles = Titles {
             agents: &self.told.directory.agents,
             providers: self.providers_of(id),
         };
-        let queue = queue.map(|(_, queue)| present(queue, &in_chat(rows), &titles));
+        let queue = queue.map(|queue| present(queue, &in_chat(rows), &titles));
         let is_working = Activity::of(agent, Some(chat)).is_working;
         let switch = agent.and_then(|agent| {
             let own = self.switching(id)?;
@@ -304,8 +328,8 @@ impl Screens {
         }
     }
 
-    /// Brings the box of the shown agent up to date. Where there is a keyboard, it gets the caret
-    /// when the user comes to it.
+    /// Brings the box of an agent up to date whose chat is to see. Where there is a keyboard, it gets
+    /// the caret when the user comes to it.
     pub(crate) fn show_box(
         &mut self,
         agent: &AgentKey,
@@ -315,9 +339,9 @@ impl Screens {
     ) {
         self.follow_switching(agent, window, cx);
         let writes = Writes::To(agent.clone());
-        let has_come = self.boxes.greeted.as_ref() != Some(&writes);
+        let has_come = !self.boxes.here.contains(agent);
         self.follow_commands(agent, has_come, window, cx);
-        self.follow_repository(cx);
+        self.follow_repositories(cx);
         let feed = self.box_feed(agent, chat);
         let own = if let Some(own) = self.boxes.all.get(agent) {
             own.update(cx, |own, cx| own.show(feed, cx));
@@ -337,12 +361,14 @@ impl Screens {
             .detach();
             self.boxes.all.insert(agent.clone(), own.clone());
             // What was written before may have some already.
-            self.follow_repository(cx);
+            self.follow_repositories(cx);
             own
         };
         if self.has_box(agent) {
+            self.boxes.here.insert(agent.clone());
             self.greet(writes, &own, window, cx);
         } else {
+            self.boxes.here.remove(agent);
             self.greet_again(&writes);
         }
     }
@@ -370,7 +396,8 @@ impl Screens {
         own
     }
 
-    /// Gives the box the caret when the user comes to its tab, where there is a keyboard.
+    /// Gives the box the caret when the user comes to its tab, where there is a keyboard. Another one
+    /// that is to see at the same time does not get it.
     pub(crate) fn greet(
         &mut self,
         writes: Writes,
@@ -378,7 +405,11 @@ impl Screens {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.boxes.greeted.as_ref() == Some(&writes) {
+        let is_focused = match &writes {
+            Writes::To(agent) => self.shown_agent().as_ref() == Some(agent),
+            Writes::First(draft) => self.shown_draft() == Some(draft),
+        };
+        if !is_focused || self.boxes.greeted.as_ref() == Some(&writes) {
             return;
         }
         self.boxes.greeted = Some(writes);
@@ -430,7 +461,7 @@ impl Screens {
                 if let Some(own) = self.boxes.all.get(agent).cloned() {
                     self.keep_draft(&agent.host().0, For::Agent(agent.id().as_str()), &own, cx);
                 }
-                self.follow_repository(cx);
+                self.follow_repositories(cx);
             }
             BoxEvent::OpenChanges => self.open_changes(cx),
             BoxEvent::Dropped(part) => self.drop_part(part, cx),
@@ -552,7 +583,7 @@ impl Screens {
                     self.search_references(own, folder, text, cx);
                 }
             }
-            BoxEvent::ListedReferences => self.follow_repository(cx),
+            BoxEvent::ListedReferences => self.follow_repositories(cx),
             // They came when the user came to the chat.
             BoxEvent::ListCommands => {}
             // Its workspace is there already.
@@ -786,7 +817,8 @@ impl Screens {
     ) -> Option<impl IntoElement> {
         let own = self.boxes.all.get(agent);
         let has_outline = self.has_outline();
-        let screens = cx.weak_entity();
+        let sides = self.boxes.sides(agent);
+        let (screens, id) = (cx.weak_entity(), agent.clone());
         // The next frame uses the width. This one is drawn already.
         let measure = canvas(
             move |bounds, _, cx| {
@@ -794,8 +826,7 @@ impl Screens {
                     Sides::beside_outline(bounds.size.width, has_outline, cx.theme().content_width);
                 cx.defer(move |cx| {
                     let _ = screens.update(cx, |screens, cx| {
-                        if screens.boxes.sides != sides {
-                            screens.boxes.sides = sides;
+                        if screens.boxes.measured(&id, sides) {
                             cx.notify();
                         }
                     });
@@ -804,11 +835,11 @@ impl Screens {
             |_, (), _, _| {},
         );
         let dock = match self.standing(agent) {
-            Standing::Active => dock(own?.clone(), self.boxes.sides, window, cx),
+            Standing::Active => dock(own?.clone(), sides, window, cx),
             Standing::Leaving => return None,
             Standing::Archived | Standing::Returning => {
                 let archived = self.draw_archived(agent, window, cx);
-                below(archived, self.boxes.sides, window, cx)
+                below(archived, sides, window, cx)
             }
         };
         Some(dock.child(measure.absolute().size_full()))

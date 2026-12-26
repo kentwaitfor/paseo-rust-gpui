@@ -340,9 +340,19 @@ impl Asked {
     }
 }
 
+/// These, or that there are none.
+fn all<'a>(ids: impl Iterator<Item = &'a str>) -> String {
+    let ids: Vec<_> = ids.collect();
+    if ids.is_empty() {
+        "nothing".into()
+    } else {
+        ids.join(" ")
+    }
+}
+
 impl Daemon for Asked {
-    fn view(&self, agent: Option<&AgentId>) {
-        self.note(format!("view {}", agent.map_or("nothing", AgentId::as_str)));
+    fn view(&self, agents: &BTreeSet<AgentId>) {
+        self.note(format!("view {}", all(agents.iter().map(AgentId::as_str))));
     }
 
     fn keep_open(&self, agents: Vec<AgentId>) {
@@ -354,9 +364,9 @@ impl Daemon for Asked {
         self.note(format!("older {agent}"));
     }
 
-    fn view_subagent(&self, subagent: Option<&SubagentKey>) {
-        let id = subagent.map_or("nothing", |subagent| &subagent.id);
-        self.note(format!("view inside {id}"));
+    fn view_subagents(&self, subagents: &BTreeSet<SubagentKey>) {
+        let ids = subagents.iter().map(|subagent| &*subagent.id);
+        self.note(format!("view inside {}", all(ids)));
     }
 
     fn load_older_of_subagent(&self, subagent: &SubagentKey) {
@@ -784,10 +794,10 @@ impl Daemon for Asked {
         self.answer(self.notice.take())
     }
 
-    fn follow_providers(&self, folder: Option<&FolderId>) {
-        self.folders
-            .borrow_mut()
-            .push(folder.map(ToString::to_string));
+    fn follow_providers(&self, folders: &BTreeSet<FolderId>) {
+        assert!(folders.len() < 2, "only one tab is to see at a time");
+        let folder = folders.first().map(ToString::to_string);
+        self.folders.borrow_mut().push(folder);
     }
 
     fn retry_provider(&self, folder: &FolderId, provider: &str) -> Answer<()> {

@@ -23,7 +23,7 @@ impl Screens {
         cx: &mut Context<Self>,
     ) {
         self.subagents.background = shown;
-        self.show_track(window, cx);
+        self.show_tracks(window, cx);
     }
 
     /// `None` if there is nothing.
