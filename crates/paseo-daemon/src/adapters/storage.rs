@@ -1,6 +1,7 @@
 //! What agents leave on disk, in the files and tables that Paseo uses.
 
 mod conversations;
+mod copying;
 mod database;
 mod moving;
 mod receipts;
@@ -16,6 +17,7 @@ use anyhow::Context;
 
 use super::uploads::Uploads;
 pub use conversations::{Conversation, Conversations};
+pub use copying::Moved;
 pub use database::Database;
 pub use moving::Moving;
 pub use receipts::{Receipts, State as ReceiptState, digest};
