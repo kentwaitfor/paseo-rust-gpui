@@ -49,6 +49,14 @@ async fn welcome(listener: &TcpListener) -> WebSocketStream<TcpStream> {
 }
 
 async fn welcome_with(listener: &TcpListener, features: Value) -> WebSocketStream<TcpStream> {
+    welcome_as(listener, features, None).await
+}
+
+async fn welcome_as(
+    listener: &TcpListener,
+    features: Value,
+    version: Option<&str>,
+) -> WebSocketStream<TcpStream> {
     let mut socket = accept(listener).await;
     let hello = socket.next().await.unwrap().unwrap();
     assert!(hello.to_text().unwrap().contains("hello"));
@@ -58,6 +66,7 @@ async fn welcome_with(listener: &TcpListener, features: Value) -> WebSocketStrea
             "type": "status",
             "payload": {
                 "status": "server_info", "serverId": "srv_test", "features": features,
+                "version": version,
             },
         },
     });
@@ -151,6 +160,27 @@ async fn it_connects_again_by_itself() {
             State::Connected
         ]
     ));
+}
+
+#[tokio::test]
+async fn a_daemon_that_restarts_can_have_a_new_version() {
+    let (listener, port) = listener().await;
+    let client = client(port);
+    client.set_reconnects(true);
+    let version = |client: &Client| client.status().server.and_then(|own| own.version.clone());
+    let old = welcome_as(&listener, json!({}), Some("0.8.0"));
+    let (connected, socket) = tokio::join!(client.connect(), old);
+    connected.unwrap();
+    assert_eq!(version(&client).as_deref(), Some("0.8.0"));
+
+    drop(socket);
+    let new = welcome_as(&listener, json!({}), Some("0.9.1"));
+    let _socket = tokio::time::timeout(PATIENCE, new).await.unwrap();
+    let back = client.until(|status| {
+        let server = status.server.as_ref();
+        server.is_some_and(|server| server.version.as_deref() == Some("0.9.1"))
+    });
+    tokio::time::timeout(PATIENCE, back).await.unwrap().unwrap();
 }
 
 #[tokio::test]

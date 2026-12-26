@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -27,7 +28,7 @@ use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
 use paseo_client::files::folders::{Folders, Found};
 use paseo_client::files::open::{News as FileNews, Trouble, Version};
 use paseo_client::files::{FileRead, Folder, Read, ReadFile};
-use paseo_client::hello::{self, ClientId, Introduction, Rejection};
+use paseo_client::hello::{self, ClientId, Introduction, Rejection, ServerInfo};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
 use paseo_client::references::{Found as Reference, readable};
@@ -909,7 +910,7 @@ impl Connected {
             .as_ref()
             .and_then(|config| config.terminal_profiles.as_deref());
         let status = self.client.status();
-        if let Some(kind) = machine(&status) {
+        if let Some(kind) = status.server.as_deref().and_then(machine) {
             self.kind.replace(Some(kind.to_owned()));
         }
         let is_near = is_near(&self.connection);
@@ -995,7 +996,16 @@ struct Link {
     password: Option<Password>,
     /// When it was connected last.
     online: Option<String>,
+    /// What the daemon said about itself when it was reached last.
+    said: Option<Arc<ServerInfo>>,
     _listen: [Task<()>; 2],
+}
+
+impl Link {
+    /// What the daemon says about itself. As in Paseo, that still counts while it is away.
+    fn server(&self) -> Option<Arc<ServerInfo>> {
+        self.client.status().server.or_else(|| self.said.clone())
+    }
 }
 
 impl Drop for Link {
@@ -1351,6 +1361,7 @@ impl Daemons {
             connection,
             password,
             online: None,
+            said: None,
             _listen: [listen, measure],
         };
         self.links.insert(id, link);
@@ -1371,6 +1382,7 @@ impl Daemons {
             State::Connected => {
                 if let Some(link) = self.links.get_mut(&id) {
                     link.online = Some(crate::hosts::now());
+                    link.said = link.client.status().server;
                 }
                 self.arrive(id, window, cx);
                 return;
@@ -1543,7 +1555,7 @@ impl Daemons {
             let link = self.links.get(&id)?;
             Some((id, link, self.hosts.at(&link.connection)?))
         });
-        let host = found.map(|(_, link, known)| host(known, &link.client));
+        let host = found.map(|(_, link, known)| host(known, link));
         let known = self.hosts.all().iter();
         let known = known.map(|host| {
             let is_it = |link: &&Link| {
@@ -1888,14 +1900,14 @@ const fn reach_of(state: &State) -> Reach {
 }
 
 /// The kind of machine that the daemon says it runs on.
-pub(crate) fn machine(status: &Status) -> Option<&str> {
-    let server = status.server.as_ref()?;
+pub(crate) fn machine(server: &ServerInfo) -> Option<&str> {
     server.all.get("machineKind")?.as_str()
 }
 
 /// A host for the settings, with what is known of the daemon from its link.
 fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
     let status = link.map(|link| link.client.status());
+    let server = link.and_then(Link::server);
     let reach = status
         .as_ref()
         .map_or(Reach::Offline, |status| reach_of(&status.state));
@@ -1939,19 +1951,17 @@ fn known_host(host: &paseo_hosts::Host, link: Option<&Link>) -> Known {
         id: host.server_id().clone(),
         label: label.to_owned().into(),
         appearance: host.appearance().clone(),
-        detected: status.as_ref().and_then(machine).map(str::to_owned),
+        detected: server.as_deref().and_then(machine).map(str::to_owned),
         reach,
-        version: status
-            .as_ref()
-            .and_then(|status| status.server.as_ref()?.version.clone()),
+        version: server.and_then(|server| server.version.clone()),
         ways: ways.collect(),
         problem,
     }
 }
 
-fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
-    let status = client.status();
-    let server = status.server.as_ref();
+fn host(known: &paseo_hosts::Host, link: &Link) -> Host {
+    let server = link.server();
+    let server = server.as_deref();
     let has = |feature| server.is_some_and(|server| server.can(feature));
     let managed = server.and_then(|server| server.all.get("desktopManaged"));
     let is_managed = managed.and_then(serde_json::Value::as_bool) == Some(true);
@@ -1964,8 +1974,8 @@ fn host(known: &paseo_hosts::Host, client: &Client) -> Host {
     Host {
         id: known.server_id().clone(),
         label: known.label().to_owned().into(),
-        machine: known.appearance().machine_or(machine(&status)),
-        reach: reach_of(&status.state),
+        machine: known.appearance().machine_or(server.and_then(machine)),
+        reach: reach_of(&link.client.status().state),
         has_mcp_server: has("mcpServer"),
         has_skills: has("skillManagement"),
         keeps_profiles: has("agentProfiles") && has("agentConfigApply"),
@@ -2020,5 +2030,55 @@ mod tests {
         assert_eq!(client_id(&storage), first);
         storage.write(CLIENT_ID, " ");
         assert_ne!(client_id(&storage), first);
+    }
+
+    #[test]
+    fn what_a_daemon_said_counts_while_it_is_away() {
+        let connection = Direct {
+            endpoint: paseo_hosts::Endpoint::read("127.0.0.1:1").unwrap(),
+            use_tls: false,
+        };
+        let mut hosts = Hosts::open(Rc::new(Memory::default()));
+        hosts.keep(Reached {
+            server_id: ServerId::new("one").unwrap(),
+            label: None,
+            connection: connection.clone(),
+            password: None,
+        });
+        let introduction = Introduction::new(ClientId::new("test").unwrap(), WSClientType::Cli);
+        let address = address(&connection).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _inside = runtime.enter();
+        let mut link = Link {
+            // Nobody asks it to connect.
+            client: Client::start_with(paseo_client::Settings::new(address, introduction, || {
+                "q".into()
+            })),
+            host: None,
+            connection,
+            password: None,
+            online: None,
+            said: None,
+            _listen: [Task::ready(()), Task::ready(())],
+        };
+        let known = &hosts.all()[0];
+        assert_eq!(known_host(known, Some(&link)).version, None);
+
+        let all =
+            serde_json::json!({ "machineKind": "laptop", "features": { "skillManagement": true } });
+        link.said = Some(Arc::new(ServerInfo {
+            server_id: "one".into(),
+            hostname: None,
+            version: Some("0.8.0".into()),
+            all: all.as_object().unwrap().clone(),
+        }));
+        let shown = known_host(known, Some(&link));
+        assert_eq!(shown.version.as_deref(), Some("0.8.0"));
+        assert_eq!(shown.detected.as_deref(), Some("laptop"));
+        assert!(shown.reach != Reach::Online);
+        assert!(host(known, &link).has_skills);
     }
 }
