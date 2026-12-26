@@ -35,6 +35,11 @@ impl Hosts {
         self.registry.hosts()
     }
 
+    pub(crate) fn ids(&self) -> Vec<String> {
+        let ids = self.all().iter().map(|host| host.server_id().as_str());
+        ids.map(str::to_owned).collect()
+    }
+
     pub(crate) fn find(&self, server_id: &str) -> Option<&Host> {
         let mut hosts = self.all().iter();
         hosts.find(|host| host.server_id().as_str() == server_id)
