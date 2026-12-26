@@ -9,9 +9,16 @@ use paseo_protocol::ProviderSnapshotEntry;
 pub struct Known {
     /// Where the agent works.
     pub folder: Option<String>,
-    /// The titles of other agents, by their IDs.
-    pub agents: HashMap<String, String>,
+    /// The other agents, by their IDs.
+    pub agents: HashMap<String, Colleague>,
     pub providers: Arc<HashMap<String, Provider>>,
+}
+
+/// Another agent.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Colleague {
+    pub title: Option<String>,
+    pub provider: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

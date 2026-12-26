@@ -27,9 +27,9 @@ use paseo_client::directory::OpenTurn;
 use paseo_client::time::Moment;
 use paseo_content::links::{self, Address, Link};
 use paseo_content::markdown::prepare::Growth;
-use paseo_protocol::{AgentPermissionResponse, AgentRewindMode};
+use paseo_protocol::{AgentMessageSender, AgentPermissionResponse, AgentRewindMode};
 use paseo_ui::content::{Bitmap, Followed, Press, selectable};
-use paseo_ui::control::{Control, Ring};
+use paseo_ui::control::{self, Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Sizing, Viewport};
 use paseo_ui::loader::{SpinnerSize, spinner};
@@ -54,6 +54,7 @@ use crate::question_form::QuestionForm;
 use crate::reveal::Reveal;
 use crate::rewind::Rewind;
 use crate::row::Sides;
+use crate::sender::Line;
 use crate::texts::{Shelf, Texts, TextsEvent};
 use crate::when::when;
 use crate::work::{Wish, Work};
@@ -97,6 +98,8 @@ pub enum ChatEvent {
     OpenFile(String),
     /// A page on the web.
     OpenPage(String),
+    /// The agent that wrote a message to this one.
+    OpenAgent(AgentMessageSender),
     /// A picture, larger than it is in the chat.
     Enlarge(Arc<Bitmap>),
     /// The user answered an approval. Tell the result with [`ChatView::answered`].
@@ -342,7 +345,8 @@ impl ChatView {
         let rows = self.rows().iter().flat_map(|row| match &row.item {
             Item::Group(group) => group.calls.iter().map(|call| call.id.as_str()).collect(),
             Item::Row(row) => vec![row.id.as_str()],
-            Item::Folded(_) | Item::Message(_) => vec![],
+            Item::Message(message) => vec![message.id.as_str()],
+            Item::Folded(_) => vec![],
         });
         let approvals = self.feed.approvals.iter().map(|own| own.id.as_str());
         let mut seen = HashSet::new();
@@ -921,12 +925,14 @@ impl ChatView {
                 view: view.clone(),
             });
             let rewind = self.rewind_button(&placed.item, view, cx);
+            let sender = self.draw_sender(&placed.item, view, window, cx);
             let (view, own) = (view.clone(), id.to_owned());
             let prompt = Prompt {
                 id,
                 text,
                 letters: self.shelf(id).letters(0, text, text::of_message(cx)),
                 attached,
+                sender,
                 when: when(time_of(&placed.item), &(self.clock)(cx)),
                 is_sending: self.feed.open.sending.iter().any(|sent| sent == id),
                 rewind,
@@ -967,6 +973,33 @@ impl ChatView {
             // Plugins draw their own rows.
             Content::Prompt(_) | Content::Plugin(_) => div().into_any_element(),
         }
+    }
+
+    fn draw_sender(
+        &self,
+        item: &Item,
+        view: &Entity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Control> {
+        let Item::Message(message) = item else {
+            return None;
+        };
+        let sizing = match row::is_compact(window) {
+            true => Sizing::Touch,
+            false => Sizing::Pointer,
+        };
+        let (view, from) = (view.clone(), message.sender.clone());
+        let open: control::Press = Box::new(move |_, _, cx| {
+            view.update(cx, |_, cx| cx.emit(ChatEvent::OpenAgent(from.clone())));
+        });
+        let known = &self.feed.known;
+        let line = Line {
+            id: &message.id,
+            sender: &message.sender,
+            known,
+        };
+        Some(line.draw(open, sizing, window, cx.theme()))
     }
 
     /// Draws what the agent did.
