@@ -4,6 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { systemPrograms } from "../../src/programs.ts";
+import { CLOSED_NETWORK } from "./closed-network.ts";
 
 /** The only variables that stay. */
 const KEPT =
@@ -18,6 +19,7 @@ export function takeOwnEnvironment(): void {
   process.env.HOME = home;
   process.env.SHELL = "/bin/sh";
   process.env.PATH = systemPrograms();
+  Object.assign(process.env, CLOSED_NETWORK);
 }
 
 takeOwnEnvironment();

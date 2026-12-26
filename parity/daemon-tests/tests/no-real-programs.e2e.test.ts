@@ -1,6 +1,6 @@
 // A machine where every provider and code host has a program, in each place where a daemon or a login shell could find
 // it. No daemon and no command of the tests may start one of them, or reach a Paseo that listens at the usual address.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -13,6 +13,10 @@ import { TestDaemon } from "../support/daemon-program.ts";
 import { takeOwnEnvironment } from "../support/own-environment.ts";
 
 const PROVIDERS = ["claude", "codex", "opencode", "copilot", "cursor", "pi", "omp", "antigravity"];
+
+/** 192.0.2.1 is nobody's address. */
+const ASK_THE_INTERNET = "curl -sS -m 5 https://192.0.2.1";
+const COMES_TO_NOBODY = /connect to 127\.0\.0\.1 port 9 /;
 
 let machine: string;
 let programs: string;
@@ -59,6 +63,8 @@ test("the programs of this machine would be noticed, and nothing starts with the
   expect(process.env).not.toHaveProperty("XDG_BIN_HOME");
   expect(process.env).not.toHaveProperty("CLAUDE_CONFIG_DIR");
   expect(process.env).not.toHaveProperty("PASEO_HOME");
+  const [program, ...args] = ASK_THE_INTERNET.split(" ");
+  expect(spawnSync(program!, args, { encoding: "utf8" }).stderr).toMatch(COMES_TO_NOBODY);
   refuseRealOnes({ ...own, PATH: process.env.PATH });
 });
 
@@ -97,6 +103,22 @@ describe.each([{ original: false }, { original: true }])("daemon (original: $ori
       await daemon.close();
     }
     expect(existsSync(starts) ? await readFile(starts, "utf8") : "").toBe("");
+  });
+
+  test("the program of a provider does not reach the internet", { timeout: 60_000 }, async () => {
+    const daemon = await TestDaemon.start({ original });
+    const client = new DaemonClient({ url: daemon.url });
+    try {
+      await client.connect();
+      const agent = await client.createAgent({ provider: "codex", cwd: daemon.workDir, modeId: "full-access" });
+      await client.sendMessage(agent.id, `run: ${ASK_THE_INTERNET} 2>&1`);
+      await client.waitForFinish(agent.id, 30_000);
+      const { entries } = await client.fetchAgentTimeline(agent.id, { direction: "tail", limit: 0 });
+      expect(JSON.stringify(entries)).toMatch(COMES_TO_NOBODY);
+    } finally {
+      await client.close();
+      await daemon.close();
+    }
   });
 });
 
