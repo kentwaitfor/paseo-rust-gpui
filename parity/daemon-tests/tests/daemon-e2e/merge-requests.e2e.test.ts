@@ -191,7 +191,9 @@ test("what cannot be read of a merge request is left out", async () => {
     work_in_progress: true,
     ...withPipeline("success"),
   });
-  ctx.daemon.glab.answer({ to: LIST, json: [unnamed] }, { to: VIEW, json: unnamed });
+  // Both daemons ask for the pipeline and its jobs at once. If both fail, one may be stopped before it is noted.
+  const jobs = "api projects/11/pipelines/50/jobs?per_page=100&page=1";
+  ctx.daemon.glab.answer({ to: LIST, json: [unnamed] }, { to: VIEW, json: unnamed }, { to: jobs, json: [] });
   const { status: found, error } = await status();
   expect(error).toBeNull();
   expect(found).toMatchObject({ isDraft: true, mergeable: "CONFLICTING", checks: [], checksStatus: "success" });
