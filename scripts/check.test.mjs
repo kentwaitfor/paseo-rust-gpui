@@ -3,13 +3,14 @@ import test from "node:test";
 import { CHECKS_IN_ORDER, cachesOf, choose, crateOptions } from "./check.mjs";
 
 const all = (changed, options) => choose(changed, { system: "linux", ...options }).map(({ name }) => name);
-/** Without the one check that every change calls for. */
-const names = (changed, options) => all(changed, options).filter((name) => name !== "private-details");
+const ALWAYS = ["private-details", "upstream-map"];
+/** Without the checks that every change calls for. */
+const names = (changed, options) => all(changed, options).filter((name) => !ALWAYS.includes(name));
 const CLIENT = ["client-format", "client-lint", "client-test", "client-original"];
 
-test("every change is searched for private details", () => {
-  assert.deepEqual(all(["docs/port-plan.md"]), ["private-details"]);
-  assert.ok(all(["crates/daemon/src/main.rs"]).includes("private-details"));
+test("every change is searched for private details and for files without a place in the map", () => {
+  assert.deepEqual(all(["docs/port-plan.md"]), ALWAYS);
+  assert.ok(ALWAYS.every((name) => all(["crates/daemon/src/main.rs"]).includes(name)));
 });
 
 test("documents need no other check", () => {
@@ -126,5 +127,5 @@ test("a run loads only the build caches that its checks can use", () => {
 
 test("every check that compiles or installs says which build cache it can use", () => {
   const none = CHECKS_IN_ORDER.filter(({ caches }) => !caches).map(({ name }) => name);
-  assert.deepEqual(none, ["check-script", "private-details", "decisions", "format", "client-format", "browser-format", "browser-lint", "browser-test"]);
+  assert.deepEqual(none, ["check-script", "private-details", "decisions", "upstream-map", "format", "client-format", "browser-format", "browser-lint", "browser-test"]);
 });
