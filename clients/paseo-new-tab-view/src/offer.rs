@@ -6,6 +6,7 @@ use paseo_shortcuts::Action;
 use paseo_ui::icon::Icon;
 use paseo_ui::names::Name;
 use paseo_workspaces::{Dock, Launch, Surroundings};
+use paseo_workspaces_view::ArchivedAgent;
 
 use crate::names;
 
@@ -31,15 +32,6 @@ pub struct Profile {
     pub name: SharedString,
     /// Without one, the name starts where the others have theirs.
     pub icon: Option<Icon>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArchivedAgent {
-    pub id: String,
-    pub title: Option<SharedString>,
-    /// Of its provider.
-    pub icon: Icon,
-    pub archived_at: Timestamp,
 }
 
 /// What the user wants.
@@ -114,16 +106,13 @@ impl Offer {
 
     /// The explorer shows none.
     pub(crate) fn archived_rows(&self) -> Vec<Row> {
-        let row = |agent: &ArchivedAgent| {
-            let title = agent.title.clone().filter(|title| !title.is_empty());
-            Row {
-                name: names::archived_agent(&agent.id),
-                label: title.unwrap_or_else(|| "New session".into()),
-                icon: Some(agent.icon),
-                end: Some(End::Since(agent.archived_at)),
-                is_disabled: false,
-                chosen: Chosen::Archived(agent.id.clone()),
-            }
+        let row = |agent: &ArchivedAgent| Row {
+            name: names::archived_agent(&agent.id),
+            label: agent.label(),
+            icon: Some(agent.icon),
+            end: Some(End::Since(agent.archived_at)),
+            is_disabled: false,
+            chosen: Chosen::Archived(agent.id.clone()),
         };
         let agents = self.archived.iter().filter(|_| self.dock == Dock::Main);
         agents.take(MOST_ARCHIVED).map(row).collect()

@@ -9,12 +9,13 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window, div, point, px, size};
 use jiff::Zoned;
-use paseo_new_tab_view::{ArchivedAgent, NewTabView, Offer, Profile};
+use paseo_new_tab_view::{NewTabView, Offer, Profile};
 use paseo_ui::driver::{Step, picture_after};
 use paseo_ui::font;
 use paseo_ui::icon::Icon;
 use paseo_ui::theme::{ActiveTheme, Preference, ThemeName};
 use paseo_workspaces::Surroundings;
+use paseo_workspaces_view::ArchivedAgent;
 
 const MINUTE: u64 = 60;
 const ARCHIVED: [(&str, u64); 4] = [

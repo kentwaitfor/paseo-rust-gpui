@@ -8,5 +8,5 @@ pub mod names;
 mod offer;
 mod view;
 
-pub use offer::{ArchivedAgent, Chosen, Offer, Profile};
+pub use offer::{Chosen, Offer, Profile};
 pub use view::NewTabView;

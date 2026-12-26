@@ -5,6 +5,7 @@
 
 mod adding;
 mod ago;
+mod archived;
 mod callout;
 mod card;
 mod display;
@@ -36,6 +37,7 @@ mod view;
 
 pub use adding::{AddProject, AddProjectEvent, Asks};
 pub use ago::{ago, until};
+pub use archived::{Archived, ArchivedAgent, ArchivedEvent};
 pub use callout::{Callout, callout, subtitle};
 pub use display::Display;
 pub use explorer::{Chosen, ExplorerRow, RequestTitle};

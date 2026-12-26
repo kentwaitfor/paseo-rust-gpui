@@ -4375,6 +4375,7 @@ dependencies = [
  "paseo-shortcuts",
  "paseo-ui",
  "paseo-workspaces",
+ "paseo-workspaces-view",
 ]
 
 [[package]]

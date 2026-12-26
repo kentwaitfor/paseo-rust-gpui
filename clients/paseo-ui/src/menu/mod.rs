@@ -327,9 +327,11 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
 
     fn open_submenu(&mut self, depth: usize, name: Name, window: &Window, cx: &mut Context<Self>) {
         if self.path.open(depth, name.clone()) {
-            self.active = None;
+            let before = self.active.take();
             if !self.is_sheet(window) {
                 self.go_to_first(depth + 1);
+                // As in Paseo, it stays where it was if there is only something to read.
+                self.active = self.active.or(before);
             }
             cx.emit(OpenedSubmenu(name));
             cx.notify();

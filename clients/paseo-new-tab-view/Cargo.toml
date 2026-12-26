@@ -12,6 +12,7 @@ jiff = { version = "0.2.46", default-features = false, features = ["std"] }
 paseo-shortcuts = { path = "../paseo-shortcuts" }
 paseo-ui = { path = "../paseo-ui" }
 paseo-workspaces = { path = "../paseo-workspaces" }
+paseo-workspaces-view = { path = "../paseo-workspaces-view" }
 
 [dev-dependencies]
 # On Linux there is only a font system together with a kind of window.

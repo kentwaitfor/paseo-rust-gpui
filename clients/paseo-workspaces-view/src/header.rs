@@ -1,10 +1,14 @@
 //! What stands above an open workspace: its title, the project that it belongs to, a menu, and its
 //! scripts.
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, Entity, EventEmitter, FontWeight, Pixels, SharedString, Stateful, Window, div, px,
+    App, Context, Div, Entity, EventEmitter, FontWeight, Pixels, SharedString, Stateful, Window,
+    div, px,
 };
+use jiff::Zoned;
 use paseo_ui::button::{Place, header_button};
 use paseo_ui::control::{Control, Ring};
 use paseo_ui::font::line_height;
@@ -16,6 +20,7 @@ use paseo_ui::shell::header_in;
 use paseo_ui::theme::{ActiveTheme, Theme, radius};
 use paseo_workspaces::Heading;
 
+use crate::archived::{Archived, ArchivedEvent, submenu};
 use crate::names;
 use crate::scripts::ScriptsView;
 use crate::switcher::SwitcherView;
@@ -27,16 +32,30 @@ pub enum HeaderEvent {
     CopyBranch(String),
 }
 
+/// What an item of the menu does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Does {
+    Copy(HeaderEvent),
+    Archived(ArchivedEvent),
+}
+
+/// Tells the time where the user is.
+type Clock = Rc<dyn Fn(&App) -> Zoned>;
+
 pub struct HeaderView {
     /// `None` until the daemon has told of the workspace.
     heading: Option<Heading>,
     /// Behind the title, in a narrow window.
     switcher: Entity<SwitcherView>,
-    menu: Entity<Menu<HeaderEvent>>,
+    menu: Entity<Menu<Does>>,
+    /// `None` if the daemon can't list them.
+    archived: Option<(Archived, Clock)>,
     scripts: Entity<ScriptsView>,
 }
 
 impl EventEmitter<HeaderEvent> for HeaderView {}
+
+impl EventEmitter<ArchivedEvent> for HeaderView {}
 
 impl HeaderView {
     pub fn new(switcher: Entity<SwitcherView>, cx: &mut Context<Self>) -> Self {
@@ -45,18 +64,25 @@ impl HeaderView {
         let menu = cx.new(|cx| {
             let menu = Menu::new(names::HEADER_MENU, Opens::Below, cx);
             let mut menu = menu.width(px(220.));
-            menu.show(entries(None), cx);
+            menu.show(entries(None, None), cx);
             menu
         });
-        cx.subscribe(&menu, |_, _, event, cx| match event {
-            MenuEvent::Chosen(event) => cx.emit(event.clone()),
-            MenuEvent::Opened | MenuEvent::Closed => cx.notify(),
+        cx.subscribe(&menu, |own, _, event, cx| match event {
+            MenuEvent::Chosen(Does::Copy(event)) => cx.emit(event.clone()),
+            MenuEvent::Chosen(Does::Archived(event)) => cx.emit(event.clone()),
+            MenuEvent::Opened => {
+                // Time has gone on.
+                own.fill_menu(cx);
+                cx.notify();
+            }
+            MenuEvent::Closed => cx.notify(),
         })
         .detach();
         Self {
             heading: None,
             switcher,
             menu,
+            archived: None,
             scripts,
         }
     }
@@ -68,28 +94,50 @@ impl HeaderView {
 
     pub fn show(&mut self, heading: Option<Heading>, cx: &mut Context<Self>) {
         if self.heading != heading {
-            let entries = entries(heading.as_ref());
-            self.menu.update(cx, |menu, cx| menu.show(entries, cx));
             self.heading = heading;
+            self.fill_menu(cx);
             cx.notify();
         }
     }
+
+    /// The agents of the workspace that were archived, or `None` if the daemon can't list them. They
+    /// are in the menu, and what the user wants of them comes as an [`ArchivedEvent`]. `clock` tells
+    /// the time where the user is.
+    pub fn show_archived(
+        &mut self,
+        archived: Option<Archived>,
+        clock: impl Fn(&App) -> Zoned + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.archived.as_ref().map(|(archived, _)| archived) != archived.as_ref() {
+            self.archived = archived.map(|archived| (archived, Rc::new(clock) as Clock));
+            self.fill_menu(cx);
+        }
+    }
+
+    fn fill_menu(&self, cx: &mut Context<Self>) {
+        let archived = self.archived.as_ref();
+        let archived =
+            archived.map(|(archived, clock)| submenu(archived, &clock(cx), Does::Archived));
+        let entries = entries(self.heading.as_ref(), archived);
+        self.menu.update(cx, |menu, cx| menu.show(entries, cx));
+    }
 }
 
-fn entries(heading: Option<&Heading>) -> Vec<Entry<HeaderEvent>> {
+fn entries(heading: Option<&Heading>, archived: Option<Item<Does>>) -> Vec<Entry<Does>> {
     let folder = heading.and_then(|heading| heading.folder.clone());
     let has_folder = folder.is_some();
-    let copy_folder = HeaderEvent::CopyFolder(folder.unwrap_or_default());
+    let copy_folder = Does::Copy(HeaderEvent::CopyFolder(folder.unwrap_or_default()));
     let copy_folder = Item::new(names::COPY_FOLDER, "Copy workspace path", copy_folder)
         .icon(Icon::Copy)
         .disabled(!has_folder);
     let branch = heading.and_then(|heading| heading.branch.clone());
     let copy_branch = branch.map(|branch| {
-        let event = HeaderEvent::CopyBranch(branch);
+        let event = Does::Copy(HeaderEvent::CopyBranch(branch));
         Item::new(names::COPY_BRANCH, "Copy branch name", event).icon(Icon::Copy)
     });
     let items = std::iter::once(copy_folder).chain(copy_branch);
-    items.map(Into::into).collect()
+    items.chain(archived).map(Into::into).collect()
 }
 
 fn line(text: &str, size: Pixels, window: &Window) -> Div {

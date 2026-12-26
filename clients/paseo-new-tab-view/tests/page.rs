@@ -10,13 +10,14 @@ use gpui::{Context, Entity, Pixels, Size, Window, div, point, px, size};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use paseo_new_tab_view::names::{self, archived_agent, launch, profile};
-use paseo_new_tab_view::{ArchivedAgent, Chosen, NewTabView, Offer, Profile};
+use paseo_new_tab_view::{Chosen, NewTabView, Offer, Profile};
 use paseo_shortcuts::Action;
 use paseo_ui::driver::Driver;
 use paseo_ui::icon::Icon;
 use paseo_ui::names::Name;
 use paseo_ui::theme::Preference;
 use paseo_workspaces::{Dock, Launch, Surroundings};
+use paseo_workspaces_view::ArchivedAgent;
 
 /// Of the page itself, in a window of 1200 by 800.
 const WIDE: Size<Pixels> = size(px(880.), px(728.));
