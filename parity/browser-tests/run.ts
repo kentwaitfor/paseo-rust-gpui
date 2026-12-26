@@ -1,7 +1,7 @@
 // Runs Paseo's browser tests with the original daemon and with another one, and lists what fails.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -24,6 +24,8 @@ const USAGE = `Usage: npm test -- [--phase <number>] [--daemon <program>] [--ori
 
 /** The providers that would start a real program, or fetch one with `npx`. */
 const REAL_PROVIDERS = ["claude", "codex", "copilot", "opencode", "pi", "omp", "antigravity", "mistral-vibe", "muse"];
+/** The providers whose program has a stand-in without a model. Only a Mac's sandbox makes sure that the real one never starts. */
+const STAND_INS = process.platform === "darwin" ? ["codex", "opencode"] : [];
 
 interface Run {
   paseo: string;
@@ -40,6 +42,10 @@ async function programs(folder: string): Promise<string> {
   for (const name of ["node", "npm", "npx"]) {
     await symlink(await realpath(path.join(path.dirname(process.execPath), name)), path.join(bin, name));
   }
+  for (const name of STAND_INS) {
+    const standIn = path.join(HERE, "..", "daemon-tests", "stand-ins", `${name}.ts`);
+    await writeFile(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${standIn}" "$@"\n`, { mode: 0o755 });
+  }
   return [bin, withoutProviders("/usr/bin:/bin:/usr/sbin:/sbin")].join(path.delimiter);
 }
 
@@ -49,22 +55,26 @@ async function run(name: string, daemon: string[], { paseo, workers, names, fold
   const report = path.join(own, "report.json");
   const playwright = path.join(paseo, "node_modules", "@playwright", "test", "cli.js");
   // On a Mac, nothing that the tests start can reach the internet, or the user's own Paseo and provider sign-ins.
-  const sandbox = process.platform === "darwin" ? [path.join(HERE, "..", "daemon-tests", "sandbox.mjs"), process.execPath] : [];
+  const sandbox = process.platform === "darwin" ? [process.execPath, path.join(HERE, "..", "daemon-tests", "sandbox.mjs")] : [];
   const files = names.map((file) => `/${file}\\.spec\\.ts$`);
   const options = ["--project=browser", "--reporter=list,json", "--trace=off", `--output=${path.join(own, "results")}`];
-  const child = spawn(process.execPath, [...sandbox, playwright, "test", ...options, ...files], {
+  // The sandbox refuses the providers' programs in the PATH that it is started with. That is the user's, so the stand-ins work.
+  const found = `PATH=${await programs(own)}`;
+  const [program = "", ...rest] = [...sandbox, "/usr/bin/env", found, process.execPath, playwright, "test", ...options, ...files];
+  const child = spawn(program, rest, {
     cwd: path.join(paseo, "packages", "app"),
     env: {
-      PATH: await programs(own),
+      PATH: process.env.PATH,
       HOME: path.join(own, "home"),
-      TMPDIR: os.tmpdir(),
+      // Some tests compare paths with those of the daemon, which have no links.
+      TMPDIR: await realpath(os.tmpdir()),
       LANG: "en_US.UTF-8",
       PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH ?? browsers(),
       PLAYWRIGHT_JSON_OUTPUT_NAME: report,
       E2E_WEB_DIST_DIR: "packages/app/dist",
       E2E_WORKERS: workers,
       SUITE_DAEMON: JSON.stringify(daemon),
-      SUITE_PROVIDERS_OFF: REAL_PROVIDERS.join(","),
+      SUITE_PROVIDERS_OFF: REAL_PROVIDERS.filter((id) => !STAND_INS.includes(id)).join(","),
       SUITE_CLI: path.join(INSTALLED, "cli", "dist", "index.js"),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: "test",
