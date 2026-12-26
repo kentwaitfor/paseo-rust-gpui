@@ -64,6 +64,7 @@ pub(crate) struct Style {
     /// The mark in a checkbox.
     pub check: Hsla,
     pub error: Hsla,
+    pub formula_error: Hsla,
     /// How selected text looks, and how it does where the original leaves this to the system.
     pub selected: Marking,
     pub selected_plainly: Marking,
@@ -88,7 +89,11 @@ pub(crate) const PICTURE_RADIUS: f32 = 8.;
 /// How wide a video is if it is one high.
 pub(crate) const VIDEO_ASPECT: f32 = 16. / 9.;
 pub(crate) const CHECKBOX: f32 = 14.;
+/// Around a formula of its own.
+pub(crate) const FORMULA_PADDING: f32 = 8.;
 const STRIKE: u32 = 0x9ca3af;
+/// KaTeX's own.
+const FORMULA_ERROR: u32 = 0xcc0000;
 /// Chromium marks a checkbox with this where white would be hard to see.
 const DARK_CHECK: u32 = 0x3b3b3b;
 
@@ -159,6 +164,7 @@ impl Style {
             }
             .into(),
             error: colors.destructive.into(),
+            formula_error: Color::hex(FORMULA_ERROR).into(),
             selected: Marking {
                 ground: colors.terminal.selection_background.into(),
                 letters: None,
