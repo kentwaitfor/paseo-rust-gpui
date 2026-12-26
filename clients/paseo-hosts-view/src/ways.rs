@@ -12,20 +12,27 @@ use paseo_ui::theme::{ActiveTheme, radius};
 
 use crate::names;
 
-/// The user wants to add one in this way. Paseo also has Remote SSH and a camera for QR codes, which
-/// are not there yet.
+/// The user wants to add one in this way. Paseo also has a camera for QR codes, which is not
+/// there yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
     Direct,
+    /// Only on a computer, which has a program for it.
+    RemoteSsh,
     PairingLink,
 }
 
 impl Way {
-    const ALL: [Self; 2] = [Self::Direct, Self::PairingLink];
+    const ALL: &[Self] = if cfg!(any(target_family = "wasm", target_os = "ios")) {
+        &[Self::Direct, Self::PairingLink]
+    } else {
+        &[Self::Direct, Self::RemoteSsh, Self::PairingLink]
+    };
 
     const fn name(self) -> Name {
         match self {
             Self::Direct => names::WAY_DIRECT,
+            Self::RemoteSsh => names::WAY_SSH,
             Self::PairingLink => names::WAY_LINK,
         }
     }
@@ -33,6 +40,7 @@ impl Way {
     const fn icon(self) -> Icon {
         match self {
             Self::Direct => Icon::Link,
+            Self::RemoteSsh => Icon::Terminal,
             Self::PairingLink => Icon::ClipboardPaste,
         }
     }
@@ -40,6 +48,7 @@ impl Way {
     const fn texts(self) -> [&'static str; 2] {
         match self {
             Self::Direct => ["Direct connection", "Local network or VPN."],
+            Self::RemoteSsh => ["Remote SSH", "Connect through the desktop SSH client."],
             Self::PairingLink => ["Paste pairing link", "Encrypted relay connection."],
         }
     }
@@ -95,7 +104,7 @@ impl Filling for Ways {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let ways = Way::ALL.map(|way| {
+        let ways = Way::ALL.iter().map(|&way| {
             way.draw(sizing, window, cx)
                 .on_click(Box::new(cx.listener(move |_, _, _, cx| {
                     cx.emit(Done);

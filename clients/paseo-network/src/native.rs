@@ -1,13 +1,12 @@
 //! Mac, Linux and iOS.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use paseo_client::address::Address;
+use paseo_client::address::{Address, Ssh};
 use paseo_client::frames::{Frame, LARGEST};
 use paseo_client::hello::Password;
 use rustls::ClientConfig;
@@ -27,12 +26,16 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{WebSocketStream, client_async_with_config};
 
 use crate::network::{Network, Report, Reports, Socket, code_to_send, subprotocol};
+use crate::ssh;
 
 /// How long a daemon has to answer a goodbye.
 const GOODBYE: Duration = Duration::from_secs(5);
 /// What WebSockets say when the other side went away without a goodbye, or gave no code.
 const WITHOUT_GOODBYE: u16 = 1006;
 const WITHOUT_CODE: u16 = 1005;
+
+/// What Paseo says when a connection ends before the daemon answers.
+const HUNG_UP: &str = "socket hang up";
 
 /// Needs a Tokio runtime around it.
 pub(crate) struct Native;
@@ -59,11 +62,11 @@ impl Network for Native {
     ) -> NativeSocket {
         let (sender, orders) = unbounded_channel();
         let request = request(address, password);
-        let local = address.socket().map(Path::to_owned);
+        let address = address.clone();
         let waiting = Arc::new(AtomicUsize::new(0));
         let sent = waiting.clone();
         tokio::spawn(async move {
-            if let Err(failure) = run(request, local, orders, &sent, &reports).await {
+            if let Err(failure) = run(request, address, orders, &sent, &reports).await {
                 reports.send(Report::Failed(Some(failure.to_string())));
             }
         });
@@ -110,6 +113,8 @@ pub(crate) enum Failure {
     WebSocket(Box<Error>),
     #[error("Failed to connect to local daemon socket: {0}")]
     Local(Box<Failure>),
+    #[error("Failed to connect to Remote SSH host {machine}: {why}")]
+    Remote { machine: String, why: String },
 }
 
 impl From<Error> for Failure {
@@ -150,13 +155,13 @@ type WebSocket = WebSocketStream<Box<dyn Stream>>;
 /// Lives as long as the WebSocket.
 async fn run(
     request: Result<Request, Error>,
-    local: Option<PathBuf>,
+    address: Address,
     mut orders: UnboundedReceiver<Order>,
     waiting: &AtomicUsize,
     reports: &Reports,
 ) -> Result<(), Failure> {
     let socket = tokio::select! {
-        socket = connect(request?, local) => socket?,
+        socket = connect(request?, &address) => socket?,
         // Before it is open, there is nothing to order but its end.
         _ = orders.recv() => return Ok(()),
     };
@@ -171,9 +176,11 @@ async fn run(
     }
 }
 
-/// `local` is the Unix socket of a daemon on this machine.
-async fn connect(request: Request, local: Option<PathBuf>) -> Result<WebSocket, Failure> {
-    if let Some(local) = local {
+async fn connect(request: Request, address: &Address) -> Result<WebSocket, Failure> {
+    if let Some(way) = address.ssh() {
+        return through_ssh(request, way).await;
+    }
+    if let Some(local) = address.socket() {
         let greeted = async {
             let stream = UnixStream::connect(local).await?;
             greet(request, Box::new(stream)).await
@@ -187,6 +194,27 @@ async fn connect(request: Request, local: Option<PathBuf>) -> Result<WebSocket, 
     let port = port.unwrap_or(if is_secure { 443 } else { 80 });
     let stream = reach(host, port, is_secure).await?;
     greet(request, stream).await
+}
+
+async fn through_ssh(request: Request, way: &Ssh) -> Result<WebSocket, Failure> {
+    let failed = |why: String| Failure::Remote {
+        machine: way.machine().to_owned(),
+        why,
+    };
+    let (tunnel, end) =
+        ssh::start("ssh", way).map_err(|why| failed(format!("{HUNG_UP}: {why}")))?;
+    match greet(request, Box::new(tunnel)).await {
+        Ok(socket) => Ok(socket),
+        Err(why) => {
+            let why = match why {
+                // The program ended, and what it wrote says why.
+                Failure::Network(_) | Failure::WebSocket(_) => HUNG_UP.into(),
+                other => other.to_string(),
+            };
+            let detail = end.detail().await.map(|detail| format!(": {detail}"));
+            Err(failed(why + &detail.unwrap_or_default()))
+        }
+    }
 }
 
 async fn greet(request: Request, stream: Box<dyn Stream>) -> Result<WebSocket, Failure> {

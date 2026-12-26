@@ -3,7 +3,7 @@
 use gpui::prelude::*;
 use gpui::{Context, Entity, Window};
 use paseo_hosts_view::names::WAYS;
-use paseo_hosts_view::{Back, Connect, Connecting, PairLink, Way, Ways};
+use paseo_hosts_view::{AddRemoteSsh, Back, Connect, Connecting, PairLink, Way, Ways};
 
 use super::{Agreed, Daemons};
 
@@ -13,6 +13,7 @@ impl Daemons {
         let ways = cx.new(|_| Ways);
         cx.subscribe_in(&ways, window, |daemons, _, way, window, cx| match way {
             Way::Direct => daemons.ask_where(window, cx),
+            Way::RemoteSsh => daemons.ask_for_ssh(window, cx),
             Way::PairingLink => daemons.ask_for_link(window, cx),
         })
         .detach();
@@ -20,6 +21,11 @@ impl Daemons {
         let _ = self
             .shell
             .update(cx, |shell, cx| shell.open_sheet(WAYS, ways, window, cx));
+    }
+
+    pub(super) fn ask_for_ssh(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| AddRemoteSsh::new(window, cx));
+        self.open_form(form, window, cx);
     }
 
     pub(super) fn ask_for_link(&self, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,7 +1,7 @@
 //! What a person types to reach a daemon, and what it means, as in Paseo's app.
 //!
 //! [`DirectConnection`] is what the form for a direct connection holds, [`Pairing`] what the one for
-//! a pairing link holds, and [`Registry`] the daemons that the app knows. Nothing here draws or
+//! a pairing link holds, [`RemoteSsh`] what is typed to go through SSH, and [`Registry`] the daemons that the app knows. Nothing here draws or
 //! connects. What may hold a password never shows it in its debug text.
 
 mod address;
@@ -14,6 +14,7 @@ mod refusal;
 mod registry;
 mod relayed;
 mod route;
+mod ssh;
 pub mod way_finder;
 
 pub use address::{Endpoint, NotATcpUri};
@@ -28,6 +29,7 @@ pub use registry::{
 };
 pub use relayed::{About, DaemonKey, Question, RelayRoute, Relayed};
 pub use route::{Route, latency, place};
+pub use ssh::{NotSsh, RemoteSsh, SshHost};
 
 /// A password for a daemon.
 #[derive(Clone, PartialEq, Eq)]

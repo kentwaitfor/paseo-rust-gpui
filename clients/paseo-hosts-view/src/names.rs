@@ -7,6 +7,19 @@ pub const ADD_HOST: Name = Name::new("add-host-modal");
 pub const WAYS: Name = Name::new("add-host-method-modal");
 pub const WAY_DIRECT: Name = Name::new("add-host-method-direct");
 pub const WAY_LINK: Name = Name::new("add-host-method-pair-link");
+pub const WAY_SSH: Name = Name::new("add-host-method-remote-ssh");
+
+pub const REMOTE_SSH: Name = Name::new("add-remote-ssh-host-modal");
+pub const SSH_HOST: Name = Name::new("remote-ssh-target-input");
+pub const SSH_FAILURE: Name = Name::new("remote-ssh-target-error");
+pub const SSH_PASSWORD: Name = Name::new("remote-ssh-password-input");
+pub const SSH_PASSWORD_EYE: Name = Name::new("remote-ssh-password-visibility-toggle");
+pub const SSH_REFUSAL: Name = Name::new("remote-ssh-refusal");
+pub const SSH_REFUSAL_DESCRIPTION: Name = Name::new("remote-ssh-refusal-description");
+pub const SSH_REFUSAL_FROM_HOST: Name = Name::new("remote-ssh-refusal-host-message");
+/// Not in Paseo.
+pub const SSH_CANCEL: Name = Name::new("remote-ssh-cancel");
+pub const SSH_SUBMIT: Name = Name::new("remote-ssh-submit");
 
 pub const PAIR: Name = Name::new("pair-link-modal");
 pub const LINK: Name = Name::new("pair-link-input");

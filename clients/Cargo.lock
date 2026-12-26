@@ -4353,6 +4353,7 @@ dependencies = [
  "paseo-client",
  "paseo-protocol",
  "paseo-relay",
+ "paseo-shell-environment",
  "paseo-terminal",
  "rusqlite",
  "rustls",
