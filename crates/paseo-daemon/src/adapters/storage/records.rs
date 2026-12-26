@@ -281,6 +281,7 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
     }
     let runtime = fields.get("runtimeInfo").and_then(Value::as_object);
     let mode_left_out = runtime.is_some_and(|runtime| !runtime.contains_key("modeId"));
+    let thinking_left_out = runtime.is_none_or(|runtime| !runtime.contains_key("thinkingOptionId"));
     let (model, thinking, facts) = record
         .runtime_info
         .map(|runtime| (runtime.model, runtime.thinking_option_id, runtime.extra))
@@ -301,7 +302,9 @@ fn read(path: &Path) -> io::Result<(Agent, Map<String, Value>)> {
         mode: record.last_mode_id,
         // Its provider says so again once it opens the conversation.
         metadata_fixed: false,
+        metadata_in_full: false,
         mode_left_out,
+        thinking_left_out,
         modes: vec![],
         capabilities: Capabilities::CLOSED,
         usage_scope: None,
@@ -470,6 +473,10 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         Some(Value::Object(config)) => config,
         _ => Map::new(),
     };
+    // What the user can take away does not stay from the last time.
+    for name in ["modeId", "model", "thinkingOptionId", "providerOptions"] {
+        config.remove(name);
+    }
     config.extend(config_fields(&agent.config));
     let mut set = |name: &str, value: Value| {
         fields.insert(name.into(), value);
@@ -491,8 +498,8 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
         if !session.mode_left_out {
             runtime.insert("modeId".into(), json!(session.mode));
         }
-        if let Some(thinking) = &session.thinking {
-            runtime.insert("thinkingOptionId".into(), json!(thinking));
+        if session.thinking.is_some() || !session.thinking_left_out {
+            runtime.insert("thinkingOptionId".into(), json!(session.thinking));
         }
         if !session.facts.is_empty() {
             runtime.insert("extra".into(), json!(session.facts));
@@ -549,7 +556,7 @@ fn write_fields(agent: &Agent, fields: &mut Map<String, Value>) {
 mod tests {
     use std::fs;
 
-    use paseo_core::agents::{Outcome, Status};
+    use paseo_core::agents::{Change, Outcome, Status};
 
     use super::*;
     use crate::adapters::files::TestFolder;
@@ -635,6 +642,28 @@ mod tests {
         let loaded = Records::new(folder.0.clone()).load().unwrap();
         assert_eq!(loaded[0].config, agent.config);
         assert_eq!(loaded[0].session.metadata, agent.session.metadata);
+    }
+
+    #[test]
+    fn a_choice_that_is_taken_away_does_not_come_back() {
+        let folder = TestFolder::new();
+        let mut agent = agent();
+        agent.session.id = "s".into();
+        agent.change(&Change::Model(Some("m".into())));
+        agent.change(&Change::Thinking(Some("low".into())));
+        agent.change(&Change::Options(Map::from_iter([("o".into(), json!(1))])));
+        let records = Records::new(folder.0.clone());
+        records.save(&agent).unwrap();
+        agent.change(&Change::Model(None));
+        agent.change(&Change::Thinking(None));
+        agent.change(&Change::Options(Map::from_iter([(
+            "o".into(),
+            Value::Null,
+        )])));
+        records.save(&agent).unwrap();
+        let loaded = Records::new(folder.0.clone()).load().unwrap();
+        assert_eq!(loaded[0].config, agent.config);
+        assert_eq!(loaded[0].session.thinking, None);
     }
 
     #[test]

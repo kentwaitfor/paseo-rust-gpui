@@ -503,6 +503,7 @@ impl Codex {
             usage_scope: Some(format!("{}:{model}", Uuid::new_v4())),
             model: Some(model),
             thinking: effort,
+            metadata_in_full: true,
             ..Session::default()
         };
         // Codex writes a conversation down with its first turn, so before that there is nothing
