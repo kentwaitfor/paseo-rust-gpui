@@ -16,6 +16,7 @@ use super::server::Refused;
 use super::tools::{Commands, Printed};
 use crate::adapters::child::{ProcessGroup, lock};
 use crate::adapters::program::{How, Launch};
+use crate::adapters::starting::Start;
 
 /// How long a command has to end by itself.
 const END_LIMIT: Duration = Duration::from_secs(2);
@@ -135,7 +136,7 @@ impl Runner {
             ..Output::default()
         };
         let (ended, end) = watch::channel(None);
-        let (started, process) = match process.spawn() {
+        let (started, process) = match process.start() {
             Ok(child) => {
                 let id = child.id().and_then(|id| Pid::from_raw(id.cast_signed()));
                 let process = id.map(|id| (id, Arc::new(ProcessGroup::new(id))));

@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 
 use crate::adapters::child::Refusal;
 use crate::adapters::program::{self, Language, Launch, Line, Program};
+use crate::adapters::starting::output_of;
 use crate::providers::ProviderError;
 
 const HELPER: &str = "claude-helper";
@@ -104,7 +105,7 @@ pub async fn fork(file: &Path, session: &str, last: &str) -> Result<String, Prov
     let folder = folder().ok_or_else(|| ProviderError("Claude's helper is missing".into()))?;
     let mut command = node();
     command.arg(folder.join("fork.mjs")).arg(file);
-    let copying = command.args([session, last]).kill_on_drop(true).output();
+    let copying = output_of(command.args([session, last]).kill_on_drop(true));
     let copied = tokio::time::timeout(REWIND_LIMIT, copying).await;
     let copied = copied.map_err(|_| ProviderError("Claude did not answer in time".into()))?;
     let copied = program::installed("Claude's helper", copied)?
