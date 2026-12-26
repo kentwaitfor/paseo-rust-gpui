@@ -37,11 +37,21 @@ fn follows_text(name: &str, look: &Look) -> bool {
             && (!look.is_phone() || name.ends_with(":w7") || name.ends_with(":w19"))
 }
 
+/// Where it is from top to bottom depends on how high a line of the font is.
+fn follows_lines(name: &str, look: &Look) -> bool {
+    name.starts_with("hover-card-")
+        || name == "workspace-hover-card" && look.name == "card-at-the-end"
+}
+
 fn wrong(look: &Look) -> Vec<String> {
     let (mut driver, _app) = started(look);
     assert!(driver.find(&SIDEBAR_WORKSPACES).is_some());
     for name in &look.press {
         driver.click(&named(name));
+        driver.wait(Duration::from_secs(1));
+    }
+    if let Some(name) = &look.hover {
+        driver.hover(&named(name));
         driver.wait(Duration::from_secs(1));
     }
     let known = |name: &str| !MISSING.iter().any(|missing| name.starts_with(missing));
@@ -57,7 +67,11 @@ fn wrong(look: &Look) -> Vec<String> {
             true => &[1, 3],
             false => &[0, 1, 2, 3],
         };
-        let fits = sides.iter().all(|side| is_near(*side));
+        let fits = match name.as_str() {
+            _ if follows_lines(name, look) => is_near(0) && is_near(2),
+            "workspace-hover-card" => is_near(0) && is_near(1) && is_near(2),
+            _ => sides.iter().all(|side| is_near(*side)),
+        };
         (!fits).then(|| format!("{} {name}: {ours:?} instead of {theirs:?}", look.name))
     });
     places.collect()

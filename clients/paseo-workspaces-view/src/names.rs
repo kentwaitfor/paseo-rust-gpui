@@ -159,6 +159,16 @@ pub fn remove_project(project: &ProjectKey) -> Name {
     Name::of("sidebar-project-menu-remove", project)
 }
 
+/// Beside a row under the mouse, with more about the workspace.
+pub const CARD: Name = Name::new("workspace-hover-card");
+pub const CARD_NAME: Name = Name::new("hover-card-workspace-name");
+pub const CARD_HOST: Name = Name::new("hover-card-workspace-host");
+pub const CARD_BRANCH: Name = Name::new("hover-card-workspace-branch");
+pub const CARD_FOLDER: Name = Name::new("hover-card-workspace-cwd");
+/// Not in Paseo, where they have none.
+pub const CARD_CHANGE: Name = Name::new("hover-card-workspace-change");
+pub const CARD_CHECKS: Name = Name::new("hover-card-workspace-checks");
+
 /// Archives with one press.
 pub fn archive_button(key: &WorkspaceKey) -> Name {
     Name::of("sidebar-workspace-archive-button", key)

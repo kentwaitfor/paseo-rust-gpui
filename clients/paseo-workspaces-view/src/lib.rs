@@ -6,6 +6,7 @@
 mod adding;
 mod ago;
 mod callout;
+mod card;
 mod empty;
 mod group;
 mod header;

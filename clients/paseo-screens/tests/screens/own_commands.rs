@@ -22,6 +22,7 @@ fn exit_archives_the_agent_without_a_question() {
 fn clear_starts_a_new_agent_like_this_one_in_its_tab() {
     let said = json!({ "cwd": "/deep", "model": "large", "currentModeId": "do" });
     let mut app = with_agents(vec![agent("a", "one", &said)]);
+    app.look_away();
     app.load("a", Status::Ready, true);
     app.driver.type_text("/new");
     app.driver.press("escape");

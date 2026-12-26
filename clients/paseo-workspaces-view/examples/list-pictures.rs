@@ -15,8 +15,9 @@ use sample::{measured, shell};
 fn main() {
     let folder: PathBuf = std::env::args().nth(1).expect("a folder").into();
     std::fs::create_dir_all(&folder).expect("a folder to write to");
-    // Nothing can be pressed here.
-    for look in measured().looks.iter().filter(|look| look.press.is_empty()) {
+    // There is no mouse here.
+    let is_still = |look: &&sample::Look| look.press.is_empty() && look.hover.is_none();
+    for look in measured().looks.iter().filter(is_still) {
         for theme in [ThemeName::Light, ThemeName::Dark] {
             let file = folder.join(format!("{}-{theme:?}.png", look.name).to_lowercase());
             let open = shell(look, sample::Handle::default());
