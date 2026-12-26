@@ -15,6 +15,9 @@ pub trait Engine {
     /// How many rows there are above the screen. A full screen program has none.
     fn history(&self) -> usize;
 
+    /// The next row that goes above the screen pushes the first one out.
+    fn is_full(&self) -> bool;
+
     /// How many rows were ever dropped from the top, because the history was full or erased.
     fn forgotten(&self) -> u64;
 

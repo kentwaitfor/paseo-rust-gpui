@@ -23,6 +23,7 @@ use super::http::Api;
 use super::link::{Link, reads_from};
 use super::plugin;
 use super::service::{BRIDGE_ADDRESS, Place, Surroundings, is_compatible};
+use crate::adapters::starting::Start;
 use crate::providers::ProviderError;
 use crate::terminal_worker::processes::ProcessId;
 
@@ -120,7 +121,7 @@ impl Server {
             command.env(plugin::CONTENT, settings);
         }
         let started = Started::by(&command);
-        let Some(mut child) = installed("OpenCode", command.spawn())? else {
+        let Some(mut child) = installed("OpenCode", command.start())? else {
             return Ok(None);
         };
         let id = child.id().and_then(|id| id.cast_signed().try_into().ok());

@@ -328,6 +328,8 @@ impl State {
 #[derive(IntoElement)]
 pub struct Control {
     name: Name,
+    /// What it shares with the control that takes its place, or its own name.
+    place: Name,
     button: Stateful<Div>,
     ring: Ring,
     hint: Option<Hint>,
@@ -338,8 +340,9 @@ pub struct Control {
 }
 
 impl Control {
-    pub const fn new(name: Name, button: Stateful<Div>, ring: Ring) -> Self {
+    pub fn new(name: Name, button: Stateful<Div>, ring: Ring) -> Self {
         Self {
+            place: name.clone(),
             name,
             button,
             ring,
@@ -390,6 +393,13 @@ impl Control {
     /// What a screen reader says, if that is more than what is written on it.
     pub fn says(mut self, label: impl Into<SharedString>) -> Self {
         self.button = self.button.aria_label(label);
+        self
+    }
+
+    /// When a press puts another control of the same place here, that one keeps the focus, and its
+    /// tooltip waits until the mouse comes again.
+    pub fn in_place(mut self, place: Name) -> Self {
+        self.place = place;
         self
     }
 
@@ -448,6 +458,7 @@ impl RenderOnce for Control {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Self {
             name,
+            place,
             button,
             ring,
             hint,
@@ -460,7 +471,7 @@ impl RenderOnce for Control {
         let is_finger = Pointer::of(cx).is_finger();
         let presses = is_finger || is_compact(window);
         let hint = hint.filter(|hint| !presses || hint.opens_on_press());
-        let id = Name::of(name.as_str(), "control").shared();
+        let id = Name::of(place.as_str(), "control").shared();
         let state = window.use_keyed_state(id, cx, |window, cx| State::new(focus, window, cx));
         state.update(cx, |state, _| state.heard = focused);
         let State {

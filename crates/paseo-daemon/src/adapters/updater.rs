@@ -10,6 +10,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 use super::program::{How, Launch};
+use crate::adapters::starting::Start;
 use crate::providers::{ProviderError, Report, Stop};
 
 /// The most that is read at once, as in Node.
@@ -63,7 +64,7 @@ async fn follow(
     report: Report<'_>,
     stop: Stop,
 ) -> Result<Outcome, ProviderError> {
-    let mut child = command.spawn().map_err(|error| {
+    let mut child = command.start().map_err(|error| {
         ProviderError(match error.kind() {
             ErrorKind::NotFound => format!("spawn {shown} ENOENT"),
             ErrorKind::PermissionDenied => format!("spawn {shown} EACCES"),

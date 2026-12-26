@@ -22,6 +22,7 @@ use super::serve::{Setup, serve};
 use crate::STARTER;
 use crate::adapters::files;
 use crate::adapters::log_lines::LogLines;
+use crate::adapters::starting::{Start, output_of};
 use crate::config::LogFormat;
 
 /// The first option when this program becomes the launcher.
@@ -64,15 +65,15 @@ async fn start(home: PathBuf) -> Result<Record, LaunchError> {
     .await
     .map_err(io::Error::from)??;
     let record = RecordId::new();
-    let launcher = tokio::process::Command::new(program)
+    let mut launcher = tokio::process::Command::new(program);
+    launcher
         .arg(LAUNCHER)
         .args([record.as_str()])
         .arg(&home)
         .args(runtime)
         .stdin(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = tokio::time::timeout(LIMIT, launcher)
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(LIMIT, output_of(&mut launcher))
         .await
         .map_err(|_| LaunchError("it did not start in time".into()))??;
     if !output.status.success() {
@@ -138,7 +139,7 @@ fn start_worker(arguments: &Arguments) -> Result<u32, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(log)
-        .spawn()
+        .start()
         .map_err(text)?;
     let (sender, said) = mpsc::channel();
     if let Some(output) = worker.stdout.take() {

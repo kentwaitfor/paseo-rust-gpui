@@ -5,12 +5,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
+use tokio::process::Command;
 use tokio::sync::mpsc;
 
 use crate::adapters::child::Refusal;
 use crate::adapters::program::{self, Language, Launch, Line, Program};
+use crate::adapters::starting::output_of;
 use crate::providers::ProviderError;
 
+const HELPER: &str = "claude-helper";
 /// Claude Code reads the project and starts its MCP servers before it answers.
 const OPEN_LIMIT: Duration = Duration::from_secs(90);
 const ANSWER_LIMIT: Duration = Duration::from_secs(30);
@@ -59,24 +62,50 @@ pub enum Incoming {
 /// Dropping it ends the helper, `claude` and everything that it started.
 pub struct Helper(Program);
 
-/// Where the helper is: beside the daemon, or in the source while the daemon is being developed.
+/// Where the helper is: with the daemon in its package, or in the source while the daemon is being
+/// developed.
 fn folder() -> Option<PathBuf> {
-    const NAME: &str = "claude-helper";
-    let program = std::env::current_exe().ok()?;
-    let beside = program.parent()?.join(NAME);
+    let packaged = std::env::current_exe()
+        .ok()
+        .and_then(|program| packaged(&program));
+    packaged.or_else(|| {
+        cfg!(debug_assertions).then(|| [env!("CARGO_MANIFEST_DIR"), HELPER].iter().collect())
+    })
+}
+
+/// Beside the daemon. In an app for macOS only programs are there, and the rest is in `Resources`.
+fn packaged(daemon: &Path) -> Option<PathBuf> {
+    let programs = daemon.parent()?;
+    let beside = programs.join(HELPER);
     if beside.is_dir() {
         return Some(beside);
     }
-    cfg!(debug_assertions).then(|| [env!("CARGO_MANIFEST_DIR"), NAME].iter().collect())
+    let resources = programs
+        .ends_with("Contents/MacOS")
+        .then(|| programs.with_file_name("Resources").join(HELPER))?;
+    resources.is_dir().then_some(resources)
+}
+
+/// The Node that came with the daemon, or else the one that the user has.
+fn node() -> Command {
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|daemon| own_node(&daemon));
+    program::command(own.unwrap_or_else(|| "node".into()))
+}
+
+fn own_node(daemon: &Path) -> Option<PathBuf> {
+    let beside = daemon.with_file_name("node");
+    program::can_run(&beside).then_some(beside)
 }
 
 /// Copies a saved conversation up to a message, and that one too. Gives the id of the copy, which
 /// is beside the original.
 pub async fn fork(file: &Path, session: &str, last: &str) -> Result<String, ProviderError> {
     let folder = folder().ok_or_else(|| ProviderError("Claude's helper is missing".into()))?;
-    let mut command = program::command("node");
+    let mut command = node();
     command.arg(folder.join("fork.mjs")).arg(file);
-    let copying = command.args([session, last]).kill_on_drop(true).output();
+    let copying = output_of(command.args([session, last]).kill_on_drop(true));
     let copied = tokio::time::timeout(REWIND_LIMIT, copying).await;
     let copied = copied.map_err(|_| ProviderError("Claude did not answer in time".into()))?;
     let copied = program::installed("Claude's helper", copied)?
@@ -114,7 +143,7 @@ impl Helper {
         flags: &Value,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Incoming>), Unopened> {
         let folder = folder().ok_or_else(|| ProviderError("Claude's helper is missing".into()))?;
-        let mut command = program::command("node");
+        let mut command = node();
         for name in INHERITED {
             command.env_remove(name);
         }
@@ -287,4 +316,48 @@ fn read(mut message: Value) -> Line<Incoming> {
         },
         _ => return Line::Unknown,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::adapters::files::TestFolder;
+
+    #[test]
+    fn a_package_has_the_helper_beside_the_daemon_or_in_the_resources_of_an_app() {
+        let folder = TestFolder::new();
+        let plain = folder.0.join("lib/paseo-daemon");
+        let app = folder.0.join("App.app/Contents/MacOS/paseo-daemon");
+        let resources = folder.0.join("App.app/Contents/Resources").join(HELPER);
+        // It is no app, so this folder is somebody else's.
+        fs::create_dir_all(folder.0.join("Resources").join(HELPER)).unwrap();
+        for daemon in [&plain, &app] {
+            fs::create_dir_all(daemon.parent().unwrap()).unwrap();
+            assert_eq!(packaged(daemon), None);
+        }
+
+        fs::create_dir_all(&resources).unwrap();
+        assert_eq!(packaged(&app), Some(resources));
+        assert_eq!(packaged(&plain), None);
+        for daemon in [&plain, &app] {
+            let beside = daemon.with_file_name(HELPER);
+            fs::create_dir(&beside).unwrap();
+            assert_eq!(packaged(daemon), Some(beside));
+        }
+    }
+
+    #[test]
+    fn only_a_node_that_can_run_comes_before_the_one_of_the_user() {
+        let folder = TestFolder::new();
+        let (daemon, node) = (folder.0.join("paseo-daemon"), folder.0.join("node"));
+        assert_eq!(own_node(&daemon), None);
+        fs::write(&node, "").unwrap();
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(own_node(&daemon), None);
+        fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(own_node(&daemon), Some(node));
+    }
 }

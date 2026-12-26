@@ -60,6 +60,18 @@ impl Selection {
         self.everything = true;
     }
 
+    /// So many cells from here on, over the end of a row too.
+    pub fn select(&mut self, start: Point, cells: usize) {
+        self.clear();
+        self.start = Some(start);
+        self.least = cells;
+    }
+
+    /// Where it begins and ends. `None` if nothing is selected.
+    pub fn place(&self, engine: &impl Engine) -> Option<(Point, Point)> {
+        self.range(engine).filter(|(start, end)| start != end)
+    }
+
     pub fn is_dragging(&self) -> bool {
         self.dragging
     }

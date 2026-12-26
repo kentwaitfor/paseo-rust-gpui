@@ -6,12 +6,16 @@
 mod events;
 mod input;
 mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
 mod options;
 mod page;
 mod pages;
 mod pictures;
 mod quiet;
 mod sandbox;
+#[cfg(target_os = "macos")]
+mod surfaces;
 mod tell;
 
 use std::io;
@@ -158,6 +162,8 @@ fn main() {
         // SAFETY: there is only this thread yet.
         unsafe { std::env::remove_var(screen) };
     }
+    #[cfg(target_os = "macos")]
+    let _framework = mac::prepare();
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let args = Args::new();
     let code = execute_process(
@@ -166,7 +172,7 @@ fn main() {
         std::ptr::null_mut(),
     );
     if code >= 0 {
-        // This was one of Chromium's other programs.
+        // This was one of Chromium's other programs. On a Mac they have a file of their own.
         exit(code);
     }
     let Some(options) = Options::read(std::env::args_os().skip(1)) else {
@@ -176,6 +182,18 @@ fn main() {
     if !sandbox::is_there() {
         tell(&Tell::NoSandbox);
         exit(3);
+    }
+    #[cfg(not(target_os = "macos"))]
+    if options.surfaces_to.is_some() {
+        eprintln!("{USAGE}");
+        exit(2);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(port) = &options.surfaces_to
+        && let Err(error) = surfaces::Studio::open(port)
+    {
+        eprintln!("The app cannot get surfaces: {error}");
+        exit(1);
     }
     let data = options.data.to_string_lossy();
     let settings = Settings {

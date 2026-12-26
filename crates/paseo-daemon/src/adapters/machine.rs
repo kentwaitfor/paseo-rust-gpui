@@ -4,10 +4,12 @@ use std::time::Duration;
 
 use tokio::process::Command;
 
+use crate::adapters::starting::output_of;
+
 const PROBE_LIMIT: Duration = Duration::from_millis(1_500);
 
 async fn output(program: &str, args: &[&str]) -> Option<String> {
-    let run = Command::new(program).args(args).kill_on_drop(true).output();
+    let run = output_of(Command::new(program).args(args).kill_on_drop(true));
     let output = tokio::time::timeout(PROBE_LIMIT, run).await.ok()?.ok()?;
     let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && !text.is_empty()).then_some(text)

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, Context, Entity, Subscription, Task, WeakEntity,
-    Window, div,
+    AnyElement, AnyView, AnyWindowHandle, App, ClipboardItem, Context, Entity, Subscription, Task,
+    WeakEntity, Window, div,
 };
 use jiff::Zoned;
 use paseo_attachments::There;
@@ -28,7 +28,7 @@ use paseo_ui::lightbox::Lightbox;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::storage::storage;
 use paseo_ui::theme::ActiveTheme;
-use paseo_ui::toast::Notice;
+use paseo_ui::toast::{self, Notice, Toast};
 use paseo_workspaces::Shown;
 use paseo_workspaces::new_workspace::Candidate;
 use paseo_workspaces::{
@@ -36,7 +36,8 @@ use paseo_workspaces::{
     WorkspaceKey, list,
 };
 use paseo_workspaces_view::{
-    Display, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent, TabsView,
+    Display, HeaderEvent, HeaderView, ListEvent, ListView, NewTab, SwitcherView, TabsEvent,
+    TabsView,
 };
 
 use crate::adding::Projects;
@@ -53,6 +54,7 @@ use crate::new_workspace::{Origin, Page};
 use crate::profiles::Profiles;
 use crate::reading::Reading;
 use crate::removing::Removals;
+use crate::scripts::Runs;
 use crate::selecting::Selecting;
 use crate::sending::Sending;
 use crate::sidebar_order;
@@ -112,7 +114,7 @@ pub struct Screens {
     /// Keeps the list of the open one up to date.
     listed: Option<(terminals::Place, Task<()>)>,
     /// By their ids, those that are to see or were not long ago.
-    terminals: BTreeMap<String, Entity<TerminalPane>>,
+    pub(crate) terminals: BTreeMap<String, Entity<TerminalPane>>,
     /// Those that the user wants and that are not there yet.
     pub(crate) making: BTreeMap<WorkspaceKey, Making>,
     /// The tabs whose question is open.
@@ -125,6 +127,8 @@ pub struct Screens {
     lightbox: Entity<Lightbox>,
     /// The tab in whose chat the large picture is.
     enlarged_in: Option<Subject>,
+    /// The scripts that the user starts and stops.
+    pub(crate) runs: Runs,
     pub(crate) boxes: Boxes,
     pub(crate) new_agents: NewAgents,
     /// By the folders. They stay for when the user comes back to one.
@@ -149,7 +153,7 @@ pub struct Screens {
     pub(crate) selecting: Option<Selecting>,
     pub(crate) window: AnyWindowHandle,
     pub(crate) list: Entity<ListView>,
-    header: Entity<HeaderView>,
+    pub(crate) header: Entity<HeaderView>,
     pub(crate) row: Entity<TabsView>,
     switcher: Entity<SwitcherView>,
     /// What the daemon knows of this.
@@ -158,7 +162,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 11],
+    _subscriptions: [Subscription; 13],
 }
 
 impl Screens {
@@ -186,6 +190,8 @@ impl Screens {
             let time = clock.clone();
             let row = cx.new(|cx| TabsView::new(move |cx| time(cx), cx));
             let switcher = cx.new(SwitcherView::new);
+            let header = cx.new(|cx| HeaderView::new(switcher.clone(), cx));
+            let scripts = header.read(cx).scripts().clone();
             Self::hear_keys(window, cx);
             let files = daemon.clone();
             let ask = move |file: There, unless: Option<String>| -> Answered {
@@ -202,6 +208,8 @@ impl Screens {
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
+                    cx.subscribe(&header, Self::hear_header),
+                    cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
                     cx.observe_keystrokes(Self::hear_key),
                     cx.subscribe_in(&own_shell, window, Self::hear_shell),
@@ -249,6 +257,7 @@ impl Screens {
                 making: BTreeMap::new(),
                 closing: BTreeSet::new(),
                 rewinding: BTreeSet::new(),
+                runs: Runs::default(),
                 window: window.window_handle(),
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
@@ -272,7 +281,7 @@ impl Screens {
                 managing: managing::Open::default(),
                 selecting: None,
                 list,
-                header: cx.new(|_| HeaderView::new(switcher.clone())),
+                header,
                 row,
                 switcher,
                 viewed: None,
@@ -444,6 +453,7 @@ impl Screens {
         self.remember_project();
         self.show_page(window, cx);
         self.make_terminal(window, cx);
+        self.restart_scripts(window, cx);
         self.list_terminals(cx);
         self.follow_agents();
         self.follow_terminals();
@@ -469,6 +479,7 @@ impl Screens {
         let heading = heading.and_then(|key| self.told.directory.workspaces.get(&key.id));
         let heading = heading.map(Heading::of);
         self.header.update(cx, |view, cx| view.show(heading, cx));
+        self.show_scripts(cx);
 
         self.show_tabs(cx);
         self.show_chats(window, cx);
@@ -501,6 +512,7 @@ impl Screens {
             view.show(tabs, cx);
             view.can_reopen(can_reopen, cx);
         });
+        self.offer_new_tabs(cx);
     }
 
     fn follow_agents(&mut self) {
@@ -546,6 +558,9 @@ impl Screens {
                 let _ = window.update(cx, |_, window, cx| {
                     screens.update(cx, |screens, cx| {
                         screens.lists.insert(key.clone(), list);
+                        if let Some(tabs) = screens.tabs.get_mut(&key) {
+                            tabs.forget_started();
+                        }
                         screens.show(window, cx);
                     })
                 });
@@ -888,6 +903,15 @@ impl Screens {
         self.show(window, cx);
     }
 
+    fn hear_header(&mut self, _: Entity<HeaderView>, event: &HeaderEvent, cx: &mut Context<Self>) {
+        let (text, what) = match event {
+            HeaderEvent::CopyFolder(folder) => (folder, "Workspace path"),
+            HeaderEvent::CopyBranch(branch) => (branch, "Branch name"),
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        toast::show(Toast::copied(Some(what)), cx);
+    }
+
     /// Of the row and of the list in the header.
     fn hear_tabs<V>(
         &mut self,
@@ -906,7 +930,8 @@ impl Screens {
                 self.show(window, cx);
             }
             TabsEvent::New(NewTab::Agent) => self.new_agent(window, cx),
-            TabsEvent::New(NewTab::Terminal) => self.new_terminal(window, cx),
+            TabsEvent::New(NewTab::Terminal) => self.new_terminal(None, window, cx),
+            TabsEvent::New(NewTab::Profile(id)) => self.start_profile(id, window, cx),
             TabsEvent::Reopen => self.reopen_last(window, cx),
             TabsEvent::Close(closing, tab) => self.close_tabs(*closing, tab, window, cx),
             TabsEvent::CopyId(tab) => copy_id(tab, cx),
