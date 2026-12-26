@@ -4234,6 +4234,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "paseo-editors-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "gpui_platform",
+ "paseo-editors",
+ "paseo-git-actions",
+ "paseo-references",
+ "paseo-ui",
+]
+
+[[package]]
 name = "paseo-git-actions"
 version = "0.22.4-alpha.1"
 dependencies = [
