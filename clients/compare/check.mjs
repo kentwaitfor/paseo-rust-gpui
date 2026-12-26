@@ -15,19 +15,38 @@ const folder = mkdtempSync(path.join(os.tmpdir(), "paseo-client-stories-"));
 const stories = path.join(folder, "stories.jsonl");
 const terminal = path.join(folder, "terminal.jsonl");
 
-const run = (command, ...args) => {
+const run = (command, cwd, ...args) => {
   const env = { ...process.env, PASEO_STORIES: stories, PASEO_TERMINAL: terminal };
-  const { status, error } = spawnSync(command, args, { cwd: clients, stdio: "inherit", env });
+  const { status, error } = spawnSync(command, args, { cwd, stdio: "inherit", env });
   if (status !== 0) throw error ?? new Error(`${command} ended with ${status}`);
 };
+/** Builds the tests as `cargo test --workspace` does, so that nothing is compiled twice. Gives a way to run each. */
+const build = () => {
+  const args = ["test", "--locked", "--workspace", "--test", "connection", "--test", "original", "--no-run"];
+  const { status, stdout, error } = spawnSync("cargo", [...args, "--message-format", "json-render-diagnostics"], {
+    cwd: clients,
+    encoding: "utf8",
+    maxBuffer: 2 ** 28,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  if (status !== 0) throw error ?? new Error(`cargo ended with ${status}`);
+  const built = stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((line) => line.executable);
+  return (crate, name, ...options) => {
+    const folder = path.join(clients, crate);
+    const found = built.find((line) => path.dirname(line.manifest_path) === folder && line.target.name === name);
+    if (!found) throw new Error(`${crate} has no test named ${name}`);
+    run(found.executable, folder, ...options, "--ignored");
+  };
+};
 try {
+  const test = build();
   for (const about of [[], ["--lists"], ["--files"]]) {
-    run("node", "compare/record.mjs", stories, "--stories", "2000", "--seed", values.seed, ...about);
-    run("cargo", "test", "--locked", "-p", "paseo-client", "--test", "connection", "new_stories", "--", "--ignored");
+    run("node", clients, "compare/record.mjs", stories, "--stories", "2000", "--seed", values.seed, ...about);
+    test("paseo-client", "connection", "new_stories");
   }
-  run("node", "compare/record-terminal.mjs", terminal, "--seed", values.seed);
-  run("cargo", "test", "--locked", "-p", "paseo-terminal", "--test", "original", "--", "--ignored");
-  run("cargo", "test", "--locked", "-p", "paseo-network", "--test", "original", "--", "--ignored");
+  run("node", clients, "compare/record-terminal.mjs", terminal, "--seed", values.seed);
+  test("paseo-terminal", "original");
+  test("paseo-network", "original");
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
