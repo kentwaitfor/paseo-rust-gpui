@@ -146,9 +146,15 @@ fn a_crash_ends_one_page_and_not_the_others() {
             address: "chrome://crash".into(),
         },
     );
-    program.wait_of(ONE, "the crash", |tell| {
-        matches!(tell, PageTell::PageCrashed { .. }).then_some(())
+    let reason = program.wait_of(ONE, "the crash", |tell| match tell {
+        PageTell::PageCrashed { reason } => Some(reason.clone()),
+        _ => None,
     });
+    // The signal alone. With 128 more, the system would have written the memory down first, which can take long.
+    #[cfg(target_os = "linux")]
+    assert!(reason.ends_with("code 11"), "{reason}");
+    #[cfg(not(target_os = "linux"))]
+    let _ = reason;
     assert_eq!(program.run(TWO, "window.mine"), Ok(1.into()));
     program.of(ONE, PageAsk::Reload);
     program.becomes(ONE, "document.title", "First");
