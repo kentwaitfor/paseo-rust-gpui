@@ -1,21 +1,30 @@
 //! What several parts of the usage look like.
 
 use gpui::prelude::*;
-use gpui::{Div, Pixels, SharedString, Svg, Window, div, px, relative};
+use gpui::{AnyElement, Div, Pixels, SharedString, Window, div, px, relative};
 use paseo_ui::card::line;
 use paseo_ui::color::Color;
-use paseo_ui::icon::{Icon, drawing};
+use paseo_ui::given_icon::given_icon;
+use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::theme::{Theme, radius};
 use paseo_usage::Tone;
 
 /// The icon of a source, or a gauge if it has none.
-pub(crate) fn source_icon(icon: Option<&str>, size: Pixels, sizing: Sizing, theme: &Theme) -> Svg {
-    let icon = match icon {
-        Some(text) => drawing(text, size),
-        None => Icon::Gauge.draw(size, sizing),
-    };
-    icon.text_color(theme.colors.foreground_muted)
+pub(crate) fn source_icon(
+    icon: Option<&str>,
+    size: Pixels,
+    sizing: Sizing,
+    theme: &Theme,
+) -> AnyElement {
+    let color = theme.colors.foreground_muted;
+    match icon {
+        Some(text) => given_icon(text.to_owned(), size, color).into_any_element(),
+        None => {
+            let gauge = Icon::Gauge.draw(size, sizing);
+            gauge.text_color(color).into_any_element()
+        }
+    }
 }
 
 /// A bar that is filled up to `share`, in percent.

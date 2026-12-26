@@ -202,7 +202,7 @@ impl<A> Item<A> {
         self
     }
 
-    /// In place of an icon, the text of an SVG that is drawn in one color.
+    /// In place of an icon, the text of an SVG that keeps its own colors.
     #[must_use]
     pub fn drawing(mut self, text: impl Into<SharedString>, size: Pixels) -> Self {
         self.front = Some(Front::Drawing(text.into(), size));

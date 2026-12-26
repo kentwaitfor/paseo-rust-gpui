@@ -500,7 +500,7 @@ impl Icon {
         self.file().replace(r#"stroke-width="2""#, &stroke)
     }
 }
-/// Draws the text of an SVG in one color, such as an icon that a daemon sent.
+/// Draws the text of an SVG in one color. See [`given_icon`](crate::given_icon::given_icon) for others.
 pub fn drawing(text: &str, size: Pixels) -> Svg {
     svg().data(text.as_bytes()).size(size).flex_none()
 }

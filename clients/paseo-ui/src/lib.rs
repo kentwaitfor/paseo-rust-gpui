@@ -29,6 +29,7 @@ pub mod floating;
 pub mod font;
 pub mod footer;
 pub mod form;
+pub mod given_icon;
 pub mod grab;
 pub mod host_badge;
 pub mod host_icon;

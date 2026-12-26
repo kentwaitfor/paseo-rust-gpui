@@ -36,8 +36,9 @@ use crate::content::thumbnail;
 use crate::control::{Tipped, Tooltip, asked_at};
 use crate::floating::{Align, First, Side, Spot, beside_at, over};
 use crate::font::{self, lines};
+use crate::given_icon::given_icon;
 use crate::host_icon::host_icon;
-use crate::icon::{Icon, drawing};
+use crate::icon::Icon;
 use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
@@ -627,7 +628,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                 }
                 Some(Front::Drawing(text, size)) => {
                     let color = colors.foreground_muted;
-                    Some(drawing(&text, size).text_color(color).into_any_element())
+                    Some(given_icon(text, size, color).into_any_element())
                 }
                 Some(Front::Swatch(color)) => Some(swatch(color, theme).into_any_element()),
                 Some(Front::Picture(picture)) => {
