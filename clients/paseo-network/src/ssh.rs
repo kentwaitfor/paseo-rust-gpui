@@ -178,7 +178,6 @@ impl AsyncWrite for Tunnel {
 mod tests {
     use std::fs;
     use std::num::NonZeroU16;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     use tokio::io::AsyncWriteExt;
@@ -192,8 +191,16 @@ mod tests {
         fn new(script: &str) -> Self {
             let name = format!("paseo-ssh-{}", uuid::Uuid::new_v4());
             let path = std::env::temp_dir().join(name);
-            fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            // Another test may start a program meanwhile, which holds the files that are open here for a moment. Linux
+            // does not start a file that somebody can still write to, so a program of its own writes it.
+            let written = std::process::Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "printf '#!/bin/sh\\n%s\\n' \"$1\" >\"$0\" && chmod 700 \"$0\"",
+                ])
+                .args([path.as_os_str(), script.as_ref()])
+                .status();
+            assert!(written.unwrap().success());
             Self(path)
         }
 
