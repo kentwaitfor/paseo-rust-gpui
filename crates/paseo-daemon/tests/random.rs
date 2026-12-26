@@ -117,7 +117,11 @@ enum Action {
     },
     SetThinking {
         agent: Place,
-        on: bool,
+        text: &'static str,
+    },
+    SetModel {
+        agent: Place,
+        text: &'static str,
     },
     ClearAttention {
         agent: Place,
@@ -189,14 +193,135 @@ enum Action {
     Unstash {
         workspace: Place,
     },
+    /// `on` looks at the agent. Otherwise the app is not to be seen.
+    Look {
+        agent: Place,
+        on: bool,
+    },
+    /// Waits for the end of the turn.
+    Queue {
+        agent: Place,
+        prompt: &'static str,
+    },
+    Withdraw {
+        agent: Place,
+    },
+    Promote {
+        agent: Place,
+    },
+    Rewind {
+        agent: Place,
+        number: u8,
+    },
+    Detach {
+        agent: Place,
+    },
+    Type {
+        terminal: Place,
+        number: u8,
+    },
+    /// In the repository's `origin`.
+    PushElsewhere {
+        text: &'static str,
+        number: u8,
+    },
+    SetBase {
+        workspace: Place,
+        text: &'static str,
+    },
+    /// `on` makes one commit of it.
+    Merge {
+        workspace: Place,
+        text: &'static str,
+        on: bool,
+    },
+    /// `on` needs a folder without changes.
+    MergeFromBase {
+        workspace: Place,
+        text: &'static str,
+        on: bool,
+    },
+    Pull {
+        workspace: Place,
+    },
+    Push {
+        workspace: Place,
+    },
+    Refresh {
+        workspace: Place,
+    },
+    StartScript {
+        workspace: Place,
+    },
+    RunSetup {
+        workspace: Place,
+    },
+    RenameLabel {
+        text: &'static str,
+        name: &'static str,
+        on: bool,
+    },
+    DeleteLabel {
+        text: &'static str,
+    },
+    /// `own` writes to the agent instead of making a new one. `on` runs it at once.
+    CreateSchedule {
+        workspace: Place,
+        agent: Place,
+        own: bool,
+        prompt: &'static str,
+        text: &'static str,
+        number: u8,
+        on: bool,
+    },
+    /// `on` lets it run once.
+    ChangeSchedule {
+        schedule: Place,
+        text: &'static str,
+        on: bool,
+    },
+    PauseSchedule {
+        schedule: Place,
+    },
+    ResumeSchedule {
+        schedule: Place,
+    },
+    RunSchedule {
+        schedule: Place,
+    },
+    DeleteSchedule {
+        schedule: Place,
+    },
+    SetDaemon {
+        number: u8,
+    },
+    SetProject {
+        number: u8,
+    },
     Reconnect,
     Restart,
 }
 
+/// An action of one of the two clients.
+#[derive(Clone, Debug, Serialize)]
+struct Step {
+    #[serde(flatten)]
+    action: Action,
+    /// By the older client. Paseo's app does the others.
+    second: bool,
+    /// The next action comes at once.
+    hurry: bool,
+}
+
 const FOLDERS: &[&str] = &["repo", "repo/src", "plain", "missing"];
-const NAMES: &[&str] = &["red", "Two words", ""];
+const NAMES: &[&str] = &["red", "Two words", "", "  "];
+const LEVELS: &[&str] = &["high", "low", "unknown", ""];
+const MODELS: &[&str] = &["gpt-5.4", "gpt-5.4-mini", "unknown", ""];
 const FILES: &[&str] = &["a.txt", "src/b.txt", "new.txt", "ignored"];
 const BRANCHES: &[&str] = &["main", "other", "feature/one", "missing", "not a branch"];
+const LABELS: &[&str] = &["red", "Two words"];
+/// Those whose turn ends without the user.
+const ENDING: &[&str] = &["hello", "fails", "runs"];
 const PROMPTS: &[&str] = &["hello", "long", "fails", "runs", "asks", "slow"];
 
 fn projects() -> impl Strategy<Value = Action> {
@@ -225,6 +350,11 @@ fn workspaces() -> impl Strategy<Value = Action> {
         1 => workspace().prop_map(|workspace| ClearUnread { workspace }),
         1 => (workspace(), select(NAMES), any::<bool>())
             .prop_map(|(workspace, text, on)| LabelWorkspace { workspace, text, on }),
+        1 => (select(LABELS), select(LABELS), any::<bool>())
+            .prop_map(|(text, name, on)| RenameLabel { text, name, on }),
+        1 => select(LABELS).prop_map(|text| DeleteLabel { text }),
+        1 => workspace().prop_map(|workspace| StartScript { workspace }),
+        1 => workspace().prop_map(|workspace| RunSetup { workspace }),
     ]
 }
 
@@ -243,9 +373,16 @@ fn agents() -> impl Strategy<Value = Action> {
         1 => agent().prop_map(|agent| DeleteAgent { agent }),
         1 => (agent(), select(NAMES)).prop_map(|(agent, text)| NameAgent { agent, text }),
         1 => (agent(), mode()).prop_map(|(agent, mode)| SetMode { agent, mode }),
-        1 => (agent(), any::<bool>()).prop_map(|(agent, on)| SetThinking { agent, on }),
+        1 => (agent(), select(LEVELS)).prop_map(|(agent, text)| SetThinking { agent, text }),
+        1 => (agent(), select(MODELS)).prop_map(|(agent, text)| SetModel { agent, text }),
         1 => agent().prop_map(|agent| ClearAttention { agent }),
         1 => agent().prop_map(|agent| RefreshAgent { agent }),
+        3 => (agent(), any::<bool>()).prop_map(|(agent, on)| Look { agent, on }),
+        2 => (agent(), select(PROMPTS)).prop_map(|(agent, prompt)| Queue { agent, prompt }),
+        1 => agent().prop_map(|agent| Withdraw { agent }),
+        1 => agent().prop_map(|agent| Promote { agent }),
+        1 => (agent(), 0..3_u8).prop_map(|(agent, number)| Rewind { agent, number }),
+        1 => agent().prop_map(|agent| Detach { agent }),
     ]
 }
 
@@ -272,6 +409,15 @@ fn files() -> impl Strategy<Value = Action> {
             .prop_map(|(workspace, text)| RenameBranch { workspace, text }),
         1 => workspace().prop_map(|workspace| Stash { workspace }),
         1 => workspace().prop_map(|workspace| Unstash { workspace }),
+        2 => (file(), 0..9_u8).prop_map(|(text, number)| PushElsewhere { text, number }),
+        1 => (workspace(), select(BRANCHES)).prop_map(|(workspace, text)| SetBase { workspace, text }),
+        2 => (workspace(), select(BRANCHES), any::<bool>())
+            .prop_map(|(workspace, text, on)| Merge { workspace, text, on }),
+        2 => (workspace(), select(BRANCHES), any::<bool>())
+            .prop_map(|(workspace, text, on)| MergeFromBase { workspace, text, on }),
+        1 => workspace().prop_map(|workspace| Pull { workspace }),
+        1 => workspace().prop_map(|workspace| Push { workspace }),
+        1 => workspace().prop_map(|workspace| Refresh { workspace }),
     ]
 }
 
@@ -282,22 +428,53 @@ fn terminals() -> impl Strategy<Value = Action> {
         2 => (0..3_u8, select(NAMES)).prop_map(|(workspace, text)| CreateTerminal { workspace, text }),
         1 => (terminal(), select(NAMES)).prop_map(|(terminal, text)| RenameTerminal { terminal, text }),
         1 => terminal().prop_map(|terminal| KillTerminal { terminal }),
+        3 => (terminal(), any::<u8>()).prop_map(|(terminal, number)| Type { terminal, number }),
+    ]
+}
+
+fn schedules() -> impl Strategy<Value = Action> {
+    use Action::*;
+    let schedule = || 0..2_u8;
+    let new = (0..3_u8, 0..3_u8, any::<bool>(), select(ENDING), select(NAMES), 0..3_u8, any::<bool>());
+    prop_oneof![
+        4 => new.prop_map(|(workspace, agent, own, prompt, text, number, on)| CreateSchedule {
+            workspace, agent, own, prompt, text, number, on,
+        }),
+        1 => (schedule(), select(NAMES), any::<bool>())
+            .prop_map(|(schedule, text, on)| ChangeSchedule { schedule, text, on }),
+        1 => schedule().prop_map(|schedule| PauseSchedule { schedule }),
+        1 => schedule().prop_map(|schedule| ResumeSchedule { schedule }),
+        2 => schedule().prop_map(|schedule| RunSchedule { schedule }),
+        1 => schedule().prop_map(|schedule| DeleteSchedule { schedule }),
+    ]
+}
+
+fn settings() -> impl Strategy<Value = Action> {
+    prop_oneof![
+        any::<u8>().prop_map(|number| Action::SetDaemon { number }),
+        any::<u8>().prop_map(|number| Action::SetProject { number }),
     ]
 }
 
 /// It begins with a project, because hardly anything works without one.
-fn series() -> impl Strategy<Value = Vec<Action>> {
+fn series() -> impl Strategy<Value = Vec<Step>> {
     let first = select(&["repo", "plain"][..]).prop_map(|folder| Action::OpenProject { folder });
     let action = prop_oneof![
         2 => projects(),
         4 => workspaces(),
         7 => agents(),
         4 => files(),
-        1 => terminals(),
+        2 => terminals(),
+        2 => schedules(),
+        2 => settings(),
         1 => Just(Action::Reconnect),
         1 => Just(Action::Restart),
     ];
-    (first, prop::collection::vec(action, 1..12)).prop_map(|(first, others)| {
+    let hurry = || proptest::bool::weighted(0.4);
+    let step = |(action, second, hurry)| Step { action, second, hurry };
+    let first = (first, any::<bool>(), hurry()).prop_map(step);
+    let others = (action, any::<bool>(), hurry()).prop_map(step);
+    (first, prop::collection::vec(others, 1..12)).prop_map(|(first, others)| {
         let mut all = vec![first];
         all.extend(others);
         all
@@ -345,7 +522,7 @@ impl Stage {
     }
 
     /// `None` if both ended in the same state.
-    fn play(&mut self, series: &[Action]) -> Option<Seen> {
+    fn play(&mut self, series: &[Step]) -> Option<Seen> {
         writeln!(self.series, "{}", serde_json::to_string(series).unwrap()).unwrap();
         let mut line = String::new();
         self.seen.read_line(&mut line).unwrap();

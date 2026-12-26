@@ -9,12 +9,21 @@ import { differences } from "./masks.ts";
 /** Much of what an action causes comes later. The two only have to agree in the end. */
 const PATIENCE_MS = Number(process.env.PARITY_PATIENCE ?? 10_000);
 
+/**
+ * One that leaves too early hears more or less of what went on. And Paseo looks at what it knew of a checkout before it
+ * merges, which can be a second old.
+ */
+const UNHURRIED = new Set(["reconnect", "merge", "mergeFromBase"]);
+
 async function play(actions: Action[]): Promise<{ after: number; differences: string[] } | null> {
   const sides = await Promise.all([Side.start(true), Side.start(Boolean(process.env.PARITY_ITSELF))]);
   try {
     for (const [index, action] of actions.entries()) {
       const [original, port] = await Promise.all(sides.map((side) => side.act(action)));
-      const found = differences(original, port, "/reply").concat(await unlike(sides));
+      const found = differences(original, port, "/reply");
+      // Not every client waits until everything is as it should be.
+      const next = actions[index + 1];
+      if (!next || !action.hurry || UNHURRIED.has(next.do)) found.push(...(await unlike(sides)));
       if (found.length > 0) return { after: index, differences: found };
     }
     return null;
@@ -34,6 +43,7 @@ async function unlike(sides: Side[]): Promise<string[]> {
     }
     const [original, port] = await Promise.all(sides.map((side) => side.state()));
     const found = differences(original, port);
+    if (found.length === 0) for (const side of sides) side.agree();
     if (found.length === 0 || isLate) return found;
     await delay(50);
   }
