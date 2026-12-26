@@ -32,12 +32,12 @@ pub fn shown(settings: &Settings) -> serde_json::Result<MutableDaemonConfig> {
         "tools": { "enabled": tools.are_on, "groups": {
             "orchestration": tools.of_agents,
             "changeRequests": tools.watches,
-            "schedules": false, "browser": false,
+            "schedules": tools.schedules,
+            "browser": false,
         } },
         "mcp": { "enabled": tools.are_served, "injectIntoAgents": tools.are_on },
         "browserTools": { "enabled": false },
         "usage": { "enabled": false },
-        "autoArchiveAfterMerge": false,
         "pluginsEnabled": false,
         "plugins": {},
     });
@@ -176,20 +176,21 @@ mod tests {
             let paths = [
                 "/tools/enabled",
                 "/tools/groups/orchestration",
+                "/tools/groups/schedules",
                 "/mcp/enabled",
                 "/mcp/injectIntoAgents",
                 "/enableTerminalAgentHooks",
             ];
             paths.map(|path| seen.pointer(path).and_then(Value::as_bool).unwrap())
         };
-        assert_eq!(seen(json!({})), [true, true, true, true, false]);
+        assert_eq!(seen(json!({})), [true, true, true, true, true, false]);
         let older = json!({ "mcp": { "enabled": false } });
-        assert_eq!(seen(older), [false, true, false, false, false]);
+        assert_eq!(seen(older), [false, true, true, false, false, false]);
         let chosen = json!({
-            "tools": { "enabled": false, "groups": { "orchestration": false } },
+            "tools": { "enabled": false, "groups": { "orchestration": false, "schedules": false } },
             "enableTerminalAgentHooks": true,
         });
-        assert_eq!(seen(chosen), [false, false, true, false, true]);
+        assert_eq!(seen(chosen), [false, false, false, true, false, true]);
     }
 
     #[test]
@@ -212,7 +213,7 @@ mod tests {
         assert_eq!(seen["providers"], providers);
         assert_eq!(seen["app"]["baseUrl"], "https://app.example");
         assert_eq!(seen["usage"]["enabled"], false);
-        assert_eq!(seen["autoArchiveAfterMerge"], false);
+        assert_eq!(seen["autoArchiveAfterMerge"], true);
         assert_eq!(seen["resumeOnStartup"], true);
         assert_eq!(seen["appendSystemPrompt"], "Be brief.");
         assert_eq!(seen["pluginsEnabled"], false);
