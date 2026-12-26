@@ -18,8 +18,8 @@ use paseo_workspaces::{
 };
 use paseo_workspaces_view::names::{self, pane, tab};
 use paseo_workspaces_view::{
-    Archived, ArchivedAgent, ArchivedEvent, NewTab, NewTabs, PaneKey, PanesEvent, PanesView,
-    TabsEvent, TabsView, TerminalProfile,
+    Archived, ArchivedAgent, ArchivedEvent, Extent, NewTab, NewTabs, PaneKey, PanesEvent,
+    PanesView, TabsEvent, TabsView, TerminalProfile,
 };
 
 /// A row of tabs over nothing.
@@ -143,7 +143,7 @@ impl Person {
             });
             let contents = contents.collect();
             view.update(cx, |view, cx| {
-                view.show(&workspace, paned.panes(), false, contents, window, cx);
+                view.show(&workspace, paned.panes(), Extent::All, contents, window, cx);
             });
         });
     }
@@ -328,6 +328,24 @@ fn a_window_of_another_size_ends_a_drag() {
     assert!(own.driver.find(&names::DRAGGED_TAB).is_some());
     own.driver.resize(size(px(1001.), px(436.)));
     assert_eq!(own.driver.find(&names::DRAGGED_TAB), None);
+    assert_eq!(own.let_go(far), None);
+}
+
+#[test]
+fn a_window_that_nobody_sees_ends_a_drag() {
+    let mut own = Person::beside();
+    let far = point(px(250.), px(236.));
+    own.focus("a");
+    own.driver.press("enter");
+    for is_by_mouse in [false, true] {
+        if is_by_mouse {
+            own.carry("a", far);
+        }
+        assert!(own.driver.find(&names::DRAGGED_TAB).is_some());
+        own.driver.hide(true);
+        own.driver.hide(false);
+        assert_eq!(own.driver.find(&names::DRAGGED_TAB), None);
+    }
     assert_eq!(own.let_go(far), None);
 }
 

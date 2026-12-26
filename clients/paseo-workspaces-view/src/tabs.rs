@@ -20,13 +20,14 @@ use paseo_ui::control::{Control, Details, Press, Ring, Tooltip};
 use paseo_ui::file_icon::FileIcon;
 use paseo_ui::floating::Side;
 use paseo_ui::font::line_height;
+use paseo_ui::grab::moves_window;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::{Header, Sizing};
 use paseo_ui::loader::spinner_of;
 use paseo_ui::menu::{Entry, Item, Menu, MenuEvent, Opens};
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
-use paseo_ui::shell::header_in;
+use paseo_ui::shell::{buttons_beside_tabs, header_in};
 use paseo_ui::theme::{ActiveTheme, Theme, icon, radius};
 use paseo_workspaces::worktree_setup::Status;
 use paseo_workspaces::{Closing, PaneId, Subject, Tab, row_scrolls, tab_widths};
@@ -36,7 +37,9 @@ use crate::archived::{Archived, ArchivedEvent, submenu};
 use crate::explorer::loading;
 use crate::mark::{self, Backdrop};
 use crate::names;
-use crate::pane_buttons::{self, FOR_MAXIMIZE, FOR_MENU, opens_menu, pane_buttons};
+use crate::pane_buttons::{
+    self, FOR_EXIT, FOR_MAXIMIZE, FOR_MENU, exit_focus_mode, opens_menu, pane_buttons,
+};
 use crate::panes::PanesView;
 use crate::tab_dragging::spot;
 
@@ -91,6 +94,8 @@ pub enum TabsEvent {
     Reload(String),
     /// Another pane on this side of the one with this row.
     Split(paseo_workspaces::Side),
+    /// Bring back what is around the panes.
+    ExitFocusMode,
     /// The user wants to change the terminal profiles.
     EditProfiles,
     Archived(ArchivedEvent),
@@ -573,6 +578,12 @@ impl TabsView {
         opens_menu(named, Icon::Plus, tooltip, size, &self.new_tab, cx)
     }
 
+    /// The workspace has the whole window, and this row is at its top.
+    fn has_focus_mode(&self, cx: &App) -> bool {
+        let panes = self.pane.as_ref().and_then(|(_, panes)| panes.upgrade());
+        panes.is_some_and(|panes| panes.read(cx).has_focus_mode())
+    }
+
     /// Hides the other panes, or brings them back. `None` without another one.
     fn maximizes(&self, cx: &App) -> Option<(bool, Press)> {
         let (pane, panes) = self.pane.clone()?;
@@ -637,10 +648,12 @@ impl TabsView {
             // A browser tells the width in whole points, the nearest ones.
             f32::from(letters.round()) + SPARE + dot
         });
+        let has_focus_mode = self.has_focus_mode(cx);
         let maximizes = self.maximizes(cx);
-        let for_buttons = match maximizes {
-            Some(_) => FOR_NEW_TAB + FOR_MENU + FOR_MAXIMIZE,
-            None => FOR_NEW_TAB + FOR_MENU,
+        let for_buttons = match (has_focus_mode, &maximizes) {
+            (true, _) => FOR_NEW_TAB + FOR_EXIT,
+            (false, Some(_)) => FOR_NEW_TAB + FOR_MENU + FOR_MAXIMIZE,
+            (false, None) => FOR_NEW_TAB + FOR_MENU,
         };
         let room = f32::from(room) - for_buttons;
         let panes = self.pane.as_ref();
@@ -720,7 +733,11 @@ impl TabsView {
                 .child(self.draw_new_tab(px(28.), cx))
         });
         let beside = is_scrolling.then(|| self.draw_new_tab(px(20.), cx).into_any_element());
-        let beside = pane_buttons(beside, maximizes, &self.split, cx);
+        let split = (!has_focus_mode).then_some(&self.split);
+        let has_buttons = beside.is_some() || maximizes.is_some() || split.is_some();
+        let beside = has_buttons.then(|| pane_buttons(beside, maximizes, split, cx));
+        let exit = has_focus_mode
+            .then(|| exit_focus_mode(Self::on_press(TabsEvent::ExitFocusMode, cx), cx));
         let tabs = div()
             .named(names::TABS_SCROLL)
             .flex_1()
@@ -739,8 +756,9 @@ impl TabsView {
             .size_full()
             .flex()
             .items_center()
+            .children(exit)
             .child(tabs)
-            .child(beside)
+            .children(beside)
             .children(menu)
     }
 }
@@ -752,7 +770,13 @@ impl Render for TabsView {
         }
         let theme = cx.theme();
         let view = cx.entity();
-        div()
+        // They are over the row then.
+        let has_focus_mode = self.has_focus_mode(cx);
+        let (left, right) = match has_focus_mode {
+            true => buttons_beside_tabs(window, cx),
+            false => (0., 0.),
+        };
+        let row = div()
             .named(names::TABS)
             .w_full()
             .h(HEIGHT)
@@ -764,8 +788,12 @@ impl Render for TabsView {
                 view.update(cx, |view, cx| {
                     view.draw(size.width, window, cx).into_any_element()
                 })
-            }))
-            .into_any_element()
+            }));
+        let around = div().w_full().flex_none().pl(px(left)).pr(px(right));
+        match has_focus_mode {
+            true => moves_window(around).child(row).into_any_element(),
+            false => row.into_any_element(),
+        }
     }
 }
 

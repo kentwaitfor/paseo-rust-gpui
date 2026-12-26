@@ -104,17 +104,18 @@ pub fn change_panels(storage: &dyn Storage, name: &str, change: impl FnOnce(&mut
 pub(crate) struct Panels {
     pub(crate) sidebar_open: bool,
     pub(crate) sidebar_width: f32,
+    /// Whether an open workspace has the whole window.
+    pub(crate) focus_mode: bool,
 }
 
 impl Panels {
     pub(crate) fn read(storage: &dyn Storage, open_at_first: bool) -> Self {
         let state = panel_state(storage);
-        let open = state
-            .get("desktop")
-            .map(|desktop| &desktop["agentListOpen"]);
+        let desktop = |name: &str| state.get("desktop").and_then(|own| own[name].as_bool());
         let width = state.get("sidebarWidth").and_then(Value::as_f64);
         Self {
-            sidebar_open: open.and_then(Value::as_bool).unwrap_or(open_at_first),
+            sidebar_open: desktop("agentListOpen").unwrap_or(open_at_first),
+            focus_mode: desktop("focusModeEnabled").unwrap_or(false),
             #[expect(clippy::cast_possible_truncation, reason = "a width on a screen")]
             sidebar_width: width.map_or(SIDEBAR_WIDTH, |width| width as f32),
         }
@@ -122,12 +123,11 @@ impl Panels {
 
     pub(crate) fn write(&self, storage: &dyn Storage) {
         change_panels(storage, "desktop", |desktop| {
-            if desktop.is_null() {
-                *desktop = json!({ "focusModeEnabled": false });
-            } else if !desktop.is_object() {
+            if !desktop.is_object() {
                 *desktop = json!({});
             }
             desktop["agentListOpen"] = self.sidebar_open.into();
+            desktop["focusModeEnabled"] = self.focus_mode.into();
         });
         change_panels(storage, "sidebarWidth", |width| {
             *width = self.sidebar_width.into();
@@ -160,6 +160,7 @@ mod tests {
         storage.write(PANELS, &paseos.to_string());
         let mut panels = Panels::read(&storage, true);
         assert_eq!((panels.sidebar_open, panels.sidebar_width), (false, 400.5));
+        assert!(panels.focus_mode);
 
         panels.sidebar_open = true;
         // Somebody else keeps something meanwhile.

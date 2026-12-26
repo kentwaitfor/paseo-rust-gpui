@@ -39,8 +39,8 @@ use paseo_workspaces::{
     list,
 };
 use paseo_workspaces_view::{
-    Display, HeaderEvent, HeaderOffers, HeaderView, ListEvent, ListView, NewTab, PanesEvent,
-    SwitcherView, TabsEvent, names as of_view, subtitle,
+    Display, Extent, HeaderEvent, HeaderOffers, HeaderView, ListEvent, ListView, NewTab,
+    PanesEvent, SwitcherView, TabsEvent, names as of_view, subtitle,
 };
 
 use crate::adding::Projects;
@@ -201,6 +201,8 @@ pub struct Screens {
     pub(crate) sheets: Sheets,
     /// There is room for one pane only.
     pub(crate) is_compact: bool,
+    /// The user wants only the open workspace to be to see, in a wide window.
+    pub(crate) wants_focus_mode: bool,
     switcher: Entity<SwitcherView>,
     pub(crate) switching: Switching,
     pub(crate) finding: Finding,
@@ -211,7 +213,7 @@ pub struct Screens {
     pub(crate) whereabouts: Whereabouts,
     /// What each chat waits for that is to see.
     pub(crate) notices: BTreeMap<AgentKey, Entity<Notice>>,
-    _subscriptions: [Subscription; 14],
+    _subscriptions: [Subscription; 15],
 }
 
 impl Screens {
@@ -280,6 +282,7 @@ impl Screens {
                     // Another width may show the explorer or hide it.
                     cx.observe_window_bounds(window, Self::show),
                     cx.subscribe_in(&own_shell, window, Self::hear_explorer),
+                    cx.subscribe_in(&own_shell, window, Self::hear_focus_mode),
                 ],
                 notices: BTreeMap::new(),
                 hosts: Hosts::default(),
@@ -351,6 +354,7 @@ impl Screens {
                 new_tabs: NewTabPages::default(),
                 sheets: Sheets::new(cx),
                 is_compact: false,
+                wants_focus_mode: shell.wants_focus_mode(),
                 switcher,
                 viewed: BTreeSet::new(),
                 folders: BTreeSet::new(),
@@ -375,6 +379,7 @@ impl Screens {
         let header = own_is_open.then(|| header.into());
         let (beside, actions) = screens.update(cx, |own, cx| (own.beside(cx), own.actions(cx)));
         shell.show_tabs(own_is_open, cx);
+        shell.show_workspace(own_is_open, cx);
         shell.list_workspaces(list.into(), cx);
         shell.show_callout(callout.into(), cx);
         let body = screens.clone().into();
@@ -600,9 +605,9 @@ impl Screens {
             return Vec::new();
         };
         let (paned, panes) = (tabs.paned(), tabs.paned().panes());
-        let seen = match self.is_compact {
-            true => vec![panes.focused()],
-            false => panes.open(),
+        let seen = match self.extent() {
+            Extent::Focused | Extent::Narrow => vec![panes.focused()],
+            Extent::All => panes.open(),
         };
         let seen = seen.into_iter().filter_map(|pane| paned.selected_in(pane));
         let of = |subject: &Subject| TabKey {
@@ -711,7 +716,8 @@ impl Screens {
         let open = self.selected.as_ref();
         if let Some((key, tabs)) = open.and_then(|key| self.tabs.get_key_value(key)) {
             let panes = tabs.paned().panes();
-            self.paned.show(key, panes, self.is_compact, window, cx);
+            let extent = self.extent();
+            self.paned.show(key, panes, extent, window, cx);
         }
     }
 
@@ -1392,6 +1398,7 @@ impl Screens {
             }
             TabsEvent::New(NewTab::Changes) => self.show_changes_here(window, cx),
             TabsEvent::Split(side) => self.split(*side, window, cx),
+            TabsEvent::ExitFocusMode => self.toggle_focus_mode(cx),
             TabsEvent::EditProfiles => self.edit_profiles(cx),
             TabsEvent::Archived(event) => self.hear_archived(event, window, cx),
             TabsEvent::Reopen => self.reopen_last(window, cx),
@@ -1441,12 +1448,14 @@ impl Screens {
 
     pub(crate) fn show_in_shell(&self, header: Option<AnyView>, cx: &mut Context<Self>) {
         let body = cx.entity().into();
-        let has_tabs = self.selected.is_some() && self.away.is_none();
+        let is_open = self.selected.is_some();
+        let has_tabs = is_open && self.away.is_none();
         let (beside, actions) = (self.beside(cx), self.actions(cx));
         // Only the page for a new workspace has no header.
         let on_phones = header.is_none().then(|| Self::import_on_phones(cx));
         let _ = self.shell.update(cx, |shell, cx| {
             shell.show_tabs(has_tabs, cx);
+            shell.show_workspace(is_open, cx);
             shell.show_on_phones(on_phones, cx);
             let screen = Screen {
                 header,
