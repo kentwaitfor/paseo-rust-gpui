@@ -66,6 +66,12 @@ impl Candidates {
         });
         Self { all, others }
     }
+
+    /// Whether this one, or a copy of the same repository, can have one more.
+    pub(super) fn has(&self, id: &str, shared: Option<&str>) -> bool {
+        let is_copy = |own: &Candidate| own.shared.is_some() && own.shared.as_deref() == shared;
+        self.all.iter().any(|own| own.id == id || is_copy(own))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

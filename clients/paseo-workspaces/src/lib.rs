@@ -9,6 +9,7 @@ mod activity;
 pub mod adding;
 mod archiving;
 mod arrangement;
+mod by_host;
 mod change;
 mod closed;
 mod closing;
@@ -52,6 +53,7 @@ pub use archiving::{
     question_before_archiving_some,
 };
 pub use arrangement::{Arrange, Arrangement, Fold, Grouping, Order, Sort};
+pub use by_host::ByHost;
 pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closed::{ClosedTab, ClosedTabs};
 pub use closing::{Closing, Loss, Question};
