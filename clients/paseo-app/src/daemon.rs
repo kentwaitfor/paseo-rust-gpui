@@ -1,5 +1,7 @@
 //! The daemon that the app connects to when it starts.
 
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod links;
 mod notices;
 pub(crate) mod report;
 mod ways;
@@ -846,6 +848,9 @@ pub(crate) struct Daemons {
     windows: Windows,
     /// Goes to what a clicked notice is about, as soon as the daemon has told of it.
     opening: Option<Task<()>>,
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    /// A link that waits for the first daemon to show.
+    link: Option<paseo_content::links::Place>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 4])>,
 }
@@ -942,6 +947,8 @@ impl Daemons {
             notices: kept.notices.clone(),
             windows: kept.windows.clone(),
             opening: None,
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            link: None,
             pages: None,
             last: None,
         };
@@ -1324,6 +1331,8 @@ impl Daemons {
             shell.update(cx, |shell, cx| shell.start(cx));
         }
         self.open_clicked(window, cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        self.open_waiting_link(window, cx);
         self.tell_settings(cx);
     }
 

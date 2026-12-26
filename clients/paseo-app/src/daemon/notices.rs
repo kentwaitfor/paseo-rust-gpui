@@ -23,7 +23,7 @@ pub(super) struct Told {
 }
 
 /// Where a click leads on a daemon.
-enum Goal {
+pub(super) enum Goal {
     Agent(String),
     Terminal { workspace: String, id: String },
     Workspace(String),
@@ -190,13 +190,24 @@ impl Daemons {
         cx: &mut Context<Self>,
     ) {
         let (host, goal) = goal(opens);
+        self.lead(host, goal, window, cx);
+    }
+
+    /// Goes to something on a host.
+    pub(super) fn lead(
+        &mut self,
+        host: String,
+        goal: Goal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let hosts = self.hosts.read(cx);
         let is_it = |link: &super::Link| {
             let at = hosts.at(&link.connection);
             at.is_some_and(|at| at.server_id().as_str() == host)
         };
         let Some(id) = self.links.iter().find(|(_, link)| is_it(link)) else {
-            say("The host of a notice is not in the list any more.");
+            say("The host of a notice or a link is not in the list.");
             return;
         };
         let id = *id.0;

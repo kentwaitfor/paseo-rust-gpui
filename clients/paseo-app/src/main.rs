@@ -10,6 +10,8 @@ mod host_config;
 mod host_lifecycle;
 mod hosts;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+mod links;
+#[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod log;
 #[cfg(target_os = "macos")]
 mod menus;
@@ -68,6 +70,13 @@ fn main() {
     }
 
     let app = application();
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    let links = {
+        let (hand_over, links) = tokio::sync::mpsc::unbounded_channel();
+        // The app may be closing.
+        app.on_open_urls(move |urls| drop(hand_over.send(urls)));
+        links
+    };
     // macOS keeps the app without a window. A click on it in the Dock asks for one again.
     #[cfg(target_os = "macos")]
     app.on_reopen(|cx| {
@@ -77,8 +86,13 @@ fn main() {
             open(kept, cx);
         }
     });
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(target_os = "ios")]
     app.run(|cx| start(storage::storage(), cx));
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    app.run(|cx| {
+        start(storage::storage(), cx);
+        links::follow(links, cx);
+    });
     #[cfg(target_family = "wasm")]
     app.run(|cx| {
         cx.spawn(async |cx| {
@@ -111,6 +125,12 @@ fn start(storage: Rc<dyn Storage>, cx: &mut App) {
         ..kept
     };
     cx.set_global(kept.clone());
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    kept.link.set(links::in_arguments(
+        std::env::args_os()
+            .skip(1)
+            .filter_map(|argument| argument.into_string().ok()),
+    ));
     open(kept, cx);
     cx.activate(true);
 }
@@ -124,6 +144,9 @@ struct Kept {
     /// Only a desktop has them.
     notices: Option<Entity<Notices>>,
     windows: Windows,
+    /// A link that came before there was a window for it.
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    link: links::Waiting,
 }
 
 type Own = (AnyWindowHandle, WeakEntity<Daemons>);
@@ -145,6 +168,18 @@ impl Windows {
         all.iter()
             .filter_map(|(window, daemons)| Some((*window, daemons.upgrade()?)))
             .collect()
+    }
+
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    fn open_link(&self, wanted: AnyWindowHandle, to: paseo_content::links::Place, cx: &mut App) {
+        let all = self.all();
+        let Some((window, daemons)) = all.into_iter().find(|(own, _)| *own == wanted) else {
+            return;
+        };
+        // The window may just be closing.
+        let _ = window.update(cx, |_, window, cx| {
+            daemons.update(cx, |daemons, cx| daemons.open_link(to, window, cx));
+        });
     }
 
     /// Goes to what a notice is about.
@@ -172,6 +207,8 @@ impl Kept {
             choices,
             notices: None,
             windows: Windows::default(),
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            link: links::Waiting::default(),
         }
     }
 }
@@ -180,18 +217,39 @@ impl Global for Kept {}
 
 fn open(kept: Kept, cx: &mut App) {
     let options = window_options(&*kept.storage, cx);
-    cx.open_window(options, move |window, cx| {
+    #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+    let link = {
+        kept.link.window_opens();
+        kept.link.clone()
+    };
+    let window = cx.open_window(options, move |window, cx| {
         #[cfg(target_os = "ios")]
         status_bar(window);
-        let (shell, _) = fill(&kept, daemon::nearest(), window, cx);
+        #[cfg_attr(
+            any(target_family = "wasm", target_os = "ios"),
+            expect(unused_variables, reason = "only the desktop app opens links")
+        )]
+        let (shell, daemons) = fill(&kept, daemon::nearest(), window, cx);
+        #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+        if let Some(to) = kept.link.window_is_done() {
+            // It was only just made.
+            let _ = daemons.update(cx, |daemons, cx| daemons.open_link(to, window, cx));
+        }
         shell.update(cx, |_, cx| {
             motion::follow(window, cx);
             #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
             placement::follow(kept.storage.clone(), window, cx);
         });
         shell
+    });
+    cx.spawn(async move |_| {
+        if let Err(why) = window.await {
+            say(&format!("A window did not open: {why}"));
+            #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
+            link.window_is_done();
+        }
     })
-    .detach_and_log_err(cx);
+    .detach();
 }
 
 /// Everything in a window. It ends with the window, and so do its connections.
