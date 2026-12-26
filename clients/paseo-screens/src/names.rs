@@ -50,6 +50,9 @@ pub const WORKSPACE_ARCHIVED: Name = Name::new("workspace-archived-toast");
 pub const UNDO_WORKSPACE_ARCHIVE: Name = Name::new("workspace-archived-toast-undo");
 
 pub const ARCHIVED: Name = Name::new("agent-archived-callout");
+pub const ARCHIVING: Name = Name::new("agent-archiving-overlay");
+/// It has no name in Paseo.
+pub const ARCHIVING_SPINNER: Name = Name::new("agent-archiving-spinner");
 pub const UNARCHIVING: Name = Name::new("agent-unarchiving-callout");
 /// These two have no names in Paseo.
 pub const UNARCHIVE: Name = Name::new("agent-unarchive-button");

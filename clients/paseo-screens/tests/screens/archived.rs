@@ -53,6 +53,21 @@ fn an_archived_agent_has_a_button_in_place_of_its_box() {
 }
 
 #[test]
+fn a_cover_is_over_the_chat_while_its_agent_is_archived() {
+    let mut app = with_agents(vec![there("a"), there("b")]);
+    app.load("a", Status::Ready, true);
+    assert!(!app.is_there(&names::ARCHIVING));
+    app.tell_with_wish(vec![there("a"), there("b")], Wanted::Archived);
+    let cover = app.driver.find(&names::ARCHIVING).expect("a cover");
+    let chat = app.driver.find(&chat::CHAT).expect("the chat");
+    assert_eq!(chat, cover);
+    assert!(!has_box(&mut app));
+    app.tell(vec![there("a"), there("b")]);
+    assert!(!app.is_there(&names::ARCHIVING));
+    assert!(has_box(&mut app));
+}
+
+#[test]
 fn what_was_not_sent_is_there_again_with_the_agent() {
     let mut app = with_agents(vec![there("a"), there("b")]);
     app.load("a", Status::Ready, true);

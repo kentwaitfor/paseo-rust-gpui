@@ -1682,7 +1682,8 @@ impl Screens {
                 .map(|whole| match in_sheet {
                     true => whole.children(self.way_to_starter(&agent, window, cx)),
                     false => whole.children(self.draw_box(&agent, window, cx)),
-                });
+                })
+                .children(self.draw_archiving(&agent, window, cx));
             let own = self
                 .boxes
                 .of(&agent)
