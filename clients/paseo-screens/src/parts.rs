@@ -10,7 +10,7 @@ use paseo_changes_view::Feedback;
 use paseo_client::prompts::{Draft, When};
 use paseo_composer::SendBehavior;
 use paseo_protocol::{ActiveTurnBehavior, AgentAttachment};
-use paseo_workspaces::WorkspaceKey;
+use paseo_workspaces::{AgentId, WorkspaceKey};
 
 use crate::explorer::From;
 use crate::screens::Screens;
@@ -153,7 +153,8 @@ impl Screens {
             SendBehavior::Steer => ActiveTurnBehavior::Steer,
             SendBehavior::Interrupt | SendBehavior::Queue => ActiveTurnBehavior::Interrupt,
         };
-        let answer = self.daemon.send(&feedback.to.agent, draft, When::Now(turn));
+        let agent = AgentId::new(&*feedback.to.agent);
+        let answer = self.daemon.send(&agent, draft, When::Now(turn));
         let (reviews, feedback) = (self.reviews.clone(), feedback.clone());
         cx.spawn(async move |_, cx| {
             let result = answer.await.result.map_err(|why| Some(why.to_string()));

@@ -10,7 +10,7 @@ use paseo_completion::Own;
 use paseo_composer::new_draft;
 use paseo_shortcuts::Action;
 use paseo_ui::toast::{self, Button, Toast};
-use paseo_workspaces::{ClosedTab, DraftSetup, Loss, Subject, WorkspaceKey};
+use paseo_workspaces::{AgentKey, ClosedTab, DraftSetup, Loss, Subject, WorkspaceKey};
 
 use crate::daemon::{Answer, History};
 use crate::names;
@@ -43,7 +43,7 @@ impl Screens {
         let agent = |(tab, loss): &(Subject, Loss)| match tab {
             Subject::Agent(id) => {
                 let is_archived = matches!(loss, Loss::Agent { .. });
-                Some(tabs.closed(id, self.agent(id), is_archived))
+                Some(tabs.closed(id, self.agent(&key.agent(&**id)), is_archived))
             }
             _ => None,
         };
@@ -92,7 +92,7 @@ impl Screens {
     /// that it could not be.
     pub(crate) fn run(
         &mut self,
-        id: &str,
+        agent: &AgentKey,
         command: Own,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -100,7 +100,8 @@ impl Screens {
         let Some(key) = self.selected.clone() else {
             return;
         };
-        let setup = self.agent(id).and_then(DraftSetup::of);
+        let setup = self.agent(agent).and_then(DraftSetup::of);
+        let id = agent.id().as_str();
         let answer = self.daemon.archive(ArchiveWish::new(id, Wanted::Archived));
         if let Some(tabs) = self.tabs.get_mut(&key) {
             match command {
@@ -241,10 +242,10 @@ impl Screens {
         if !tab.is_archived {
             return is_open;
         }
-        let agent = self.agent(&tab.agent);
+        let own = key.agent(&*tab.agent);
+        let agent = self.agent(&own);
         let is_active = |agent: &Agent| agent.said.archived_at.iter().flatten().next().is_none();
-        let is_archiving =
-            tabs.is_leaving(&tab.agent) || self.told.directory.archiving.contains_key(&tab.agent);
+        let is_archiving = tabs.is_leaving(&tab.agent) || self.told.archiving(&own).is_some();
         !is_archiving && agent.is_some_and(is_active) || is_open && agent.is_none_or(is_active)
     }
 

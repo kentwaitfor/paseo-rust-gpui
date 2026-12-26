@@ -20,7 +20,7 @@ use paseo_ui::overlay;
 use paseo_ui::shortcuts::{Answers, MESSAGE_INPUT, TERMINAL, TEXT_FIELD, unless_held};
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
-use paseo_workspaces::{Subject, WorkspaceKey};
+use paseo_workspaces::{AgentKey, Subject, WorkspaceKey};
 
 use crate::boxes::is_compact;
 use crate::daemon::Answer;
@@ -144,8 +144,8 @@ impl Screens {
         if !away.is_returning {
             return true;
         }
-        let is_loaded = |agent: String| {
-            let chat = self.loaded.get(&agent);
+        let is_loaded = |agent: AgentKey| {
+            let chat = self.chat_of(&agent);
             chat.is_some_and(|chat| matches!(chat.status, Status::Ready | Status::Failed(_)))
         };
         !away.gone.is_coming_back()

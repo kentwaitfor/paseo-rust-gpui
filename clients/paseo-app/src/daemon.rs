@@ -61,7 +61,7 @@ use paseo_terminal::session::Abilities;
 use paseo_ui::download::Progress;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
-use paseo_workspaces::{adding, importing};
+use paseo_workspaces::{AgentId, Folder as FolderId, TerminalId, adding, importing};
 
 use crate::background_work;
 use crate::download;
@@ -261,7 +261,8 @@ impl std::ops::Deref for Shared {
 }
 
 impl Daemon for Shared {
-    fn view(&self, agent: Option<&str>) {
+    fn view(&self, agent: Option<&AgentId>) {
+        let agent = agent.map(AgentId::as_str);
         self.viewer.show(agent.map(Into::into));
         self.client.follow_background_work(agent);
         match agent {
@@ -273,12 +274,13 @@ impl Daemon for Shared {
         }
     }
 
-    fn keep_open(&self, agents: Vec<String>) {
-        self.client.keep_open(agents);
+    fn keep_open(&self, agents: Vec<AgentId>) {
+        self.client
+            .keep_open(agents.iter().map(ToString::to_string));
     }
 
-    fn load_older(&self, agent: &str) {
-        self.client.load_older(agent);
+    fn load_older(&self, agent: &AgentId) {
+        self.client.load_older(agent.as_str());
     }
 
     fn view_subagent(&self, subagent: Option<&SubagentKey>) {
@@ -295,12 +297,12 @@ impl Daemon for Shared {
         self.client.load_older_of_subagent(subagent.clone());
     }
 
-    fn retry(&self, agent: &str) {
-        self.client.retry_chat(agent);
+    fn retry(&self, agent: &AgentId) {
+        self.client.retry_chat(agent.as_str());
     }
 
-    fn clear_attention(&self, agent: &str) -> Answer<()> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+    fn clear_attention(&self, agent: &AgentId) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_string());
         Box::pin(async move { client.clear_attention(&agent).await })
     }
 
@@ -345,11 +347,11 @@ impl Daemon for Shared {
 
     fn send(
         &self,
-        agent: &str,
+        agent: &AgentId,
         mut draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+        let (client, agent) = (self.client.clone(), agent.to_string());
         let server = client.status().server;
         let attachments = draft.attachments.into_iter();
         let attachments = attachments.map(|one| readable(one, server.as_deref()));
@@ -383,19 +385,24 @@ impl Daemon for Shared {
         })
     }
 
-    fn stop(&self, agent: &str) -> Answer<()> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+    fn stop(&self, agent: &AgentId) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_string());
         Box::pin(async move { client.stop_agent(&agent).await })
     }
 
-    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()> {
+    fn answer(
+        &self,
+        agent: &AgentId,
+        request: &str,
+        response: AgentPermissionResponse,
+    ) -> Answer<()> {
         let client = self.client.clone();
-        let (agent, request) = (agent.to_owned(), request.to_owned());
+        let (agent, request) = (agent.to_string(), request.to_owned());
         Box::pin(async move { client.answer_request(&agent, &request, response).await })
     }
 
-    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+    fn fork_context(&self, agent: &AgentId, boundary: Boundary) -> Answer<AgentAttachmentText> {
+        let (client, agent) = (self.client.clone(), agent.to_string());
         Box::pin(async move {
             let fork = client.fork_context(&agent, boundary).await?;
             Ok(fork.attachment)
@@ -413,11 +420,11 @@ impl Daemon for Shared {
 
     fn archive_subagents(
         &self,
-        agent: &str,
+        agent: &AgentId,
         ids: Vec<String>,
         starter: Option<&str>,
     ) -> Answer<()> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+        let (client, agent) = (self.client.clone(), agent.to_string());
         let starter = starter.map(str::to_owned);
         Box::pin(async move {
             let starter = starter.as_deref();
@@ -425,41 +432,41 @@ impl Daemon for Shared {
         })
     }
 
-    fn detach(&self, agent: &str) -> Answer<()> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+    fn detach(&self, agent: &AgentId) -> Answer<()> {
+        let (client, agent) = (self.client.clone(), agent.to_string());
         Box::pin(async move { client.detach_agent(&agent).await })
     }
 
-    fn rewind(&self, agent: &str, message: &str, mode: AgentRewindMode) -> Answer<()> {
+    fn rewind(&self, agent: &AgentId, message: &str, mode: AgentRewindMode) -> Answer<()> {
         let client = self.client.clone();
-        let (agent, message) = (agent.to_owned(), message.to_owned());
+        let (agent, message) = (agent.to_string(), message.to_owned());
         Box::pin(async move { client.rewind(&agent, &message, mode).await })
     }
 
-    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<Page> {
+    fn search(&self, agent: &AgentId, query: &str, cursor: Option<i64>) -> Answer<Page> {
         let client = self.client.clone();
-        let (agent, query) = (agent.to_owned(), query.to_owned());
+        let (agent, query) = (agent.to_string(), query.to_owned());
         Box::pin(async move {
             let found = client.search_chat(&agent, &query, cursor).await?;
             Ok(found.into())
         })
     }
 
-    fn list_prompts(&self, agent: &str) -> Answer<Prompts> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+    fn list_prompts(&self, agent: &AgentId) -> Answer<Prompts> {
+        let (client, agent) = (self.client.clone(), agent.to_string());
         Box::pin(async move { Ok(client.list_prompts(&agent).await?.into()) })
     }
 
-    fn return_to_end(&self, agent: &str) {
-        self.client.return_to_end(agent);
+    fn return_to_end(&self, agent: &AgentId) {
+        self.client.return_to_end(agent.as_str());
     }
 
-    fn jump(&self, agent: &str, to: Place) {
-        self.client.jump(agent, to);
+    fn jump(&self, agent: &AgentId, to: Place) {
+        self.client.jump(agent.as_str(), to);
     }
 
-    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
-        let (queue, message) = (self.queue(agent), message.to_owned());
+    fn withdraw(&self, agent: &AgentId, message: &str, at_once: bool) -> Answer<Withdrawn> {
+        let (queue, message) = (self.queue(agent.as_str()), message.to_owned());
         let shows = if at_once {
             Shows::AtOnce
         } else {
@@ -483,8 +490,13 @@ impl Daemon for Shared {
         })
     }
 
-    fn send_now(&self, agent: &str, message: &str, if_working: ActiveTurnBehavior) -> Answer<bool> {
-        let (queue, message) = (self.queue(agent), message.to_owned());
+    fn send_now(
+        &self,
+        agent: &AgentId,
+        message: &str,
+        if_working: ActiveTurnBehavior,
+    ) -> Answer<bool> {
+        let (queue, message) = (self.queue(agent.as_str()), message.to_owned());
         Box::pin(async move {
             let Some(queue) = queue else { return Ok(false) };
             let result = queue.promote(&message, if_working).await;
@@ -492,20 +504,20 @@ impl Daemon for Shared {
         })
     }
 
-    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
-        let (client, agent) = (self.client.clone(), agent.to_owned());
+    fn choose(&self, agent: &AgentId, choice: Choice) -> Answer<Option<Notice>> {
+        let (client, agent) = (self.client.clone(), agent.to_string());
         Box::pin(async move { client.choose(&agent, choice).await })
     }
 
-    fn follow_providers(&self, folder: Option<&str>) {
+    fn follow_providers(&self, folder: Option<&FolderId>) {
         match folder {
-            Some(folder) => self.0.follow_providers(folder),
+            Some(folder) => self.0.follow_providers(folder.as_str()),
             None => drop(self.providers.take()),
         }
     }
 
-    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
-        let (client, folder) = (self.client.clone(), folder.to_owned());
+    fn retry_provider(&self, folder: &FolderId, provider: &str) -> Answer<()> {
+        let (client, folder) = (self.client.clone(), folder.to_string());
         let provider = provider.to_owned();
         Box::pin(async move { client.retry_provider(&folder, provider).await })
     }
@@ -522,10 +534,10 @@ impl Daemon for Shared {
 
     fn list_commands(
         &self,
-        agent: &str,
+        agent: &AgentId,
         setup: Option<&Setup>,
     ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
-        let (client, agent, setup) = (self.client.clone(), agent.to_owned(), setup.cloned());
+        let (client, agent, setup) = (self.client.clone(), agent.to_string(), setup.cloned());
         Box::pin(async move { client.list_commands(&agent, setup).await })
     }
 
@@ -591,8 +603,8 @@ impl Daemon for Shared {
         Box::pin(async move { client.read_file(file).await })
     }
 
-    fn retry_queue(&self, agent: &str) {
-        if let Some(queue) = self.queue(agent) {
+    fn retry_queue(&self, agent: &AgentId) {
+        if let Some(queue) = self.queue(agent.as_str()) {
             queue.retry();
         }
     }
@@ -625,8 +637,13 @@ impl Daemon for Shared {
         cx.spawn(async move |_| client.create_terminal(&place, new).await.map_err(why))
     }
 
-    fn rename_terminal(&self, id: &str, title: &str, cx: &mut App) -> Task<Result<(), String>> {
-        let (client, id, title) = (self.client.clone(), id.to_owned(), title.to_owned());
+    fn rename_terminal(
+        &self,
+        id: &TerminalId,
+        title: &str,
+        cx: &mut App,
+    ) -> Task<Result<(), String>> {
+        let (client, id, title) = (self.client.clone(), id.to_string(), title.to_owned());
         cx.spawn(async move |_| client.rename_terminal(&id, &title).await.map_err(why))
     }
 
@@ -638,15 +655,16 @@ impl Daemon for Shared {
         })
     }
 
-    fn close_terminal(&self, id: &str) {
-        let (client, id) = (self.client.clone(), id.to_owned());
+    fn close_terminal(&self, id: &TerminalId) {
+        let (client, id) = (self.client.clone(), id.to_string());
         self.do_and_say("A terminal was not closed", async move {
             client.close_terminal(&id).await
         });
     }
 
-    fn close_terminals(&self, ids: Vec<String>) {
+    fn close_terminals(&self, ids: Vec<TerminalId>) {
         let client = self.client.clone();
+        let ids = ids.iter().map(ToString::to_string).collect();
         self.do_and_say("Terminals were not closed", async move {
             client.close_terminals(ids).await
         });
@@ -658,9 +676,9 @@ impl Daemon for Shared {
         Box::pin(async move { client.start_script(&workspace, &script).await })
     }
 
-    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+    fn stop_script(&self, script: &str, terminal: &TerminalId) -> Answer<()> {
         let client = self.client.clone();
-        let (script, terminal) = (script.to_owned(), terminal.to_owned());
+        let (script, terminal) = (script.to_owned(), terminal.to_string());
         Box::pin(async move { client.stop_script(&script, &terminal).await })
     }
     fn open_file(

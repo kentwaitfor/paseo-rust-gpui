@@ -2,13 +2,15 @@
 
 use gpui::{App, Context, Task};
 use paseo_composer_view::Repository;
+use paseo_workspaces::{Folder, FolderKey};
 
 use crate::daemon::Hear;
+use crate::new_agent::path_of;
 use crate::screens::Screens;
 
 /// A folder whose repository somebody looks at.
 pub(crate) struct Followed {
-    folder: String,
+    folder: FolderKey,
     remote: Option<String>,
     /// The last one that the daemon told, also while nobody wants to know it.
     forge: Option<String>,
@@ -23,15 +25,20 @@ impl Followed {
     }
 }
 
+fn trimmed(folder: &FolderKey) -> FolderKey {
+    folder.beside(Folder::new(folder.id().as_str().trim()))
+}
+
 impl Screens {
     /// What the box for a folder knows of its repository.
-    pub(crate) fn repository(&self, folder: &str) -> Repository {
-        let folder = folder.trim();
+    pub(crate) fn repository(&self, folder: Option<&FolderKey>) -> Repository {
+        let folder = folder.map(trimmed);
         let known = self.boxes.repository.as_ref();
-        let known = known.filter(|known| known.folder == folder);
+        let known = known.filter(|known| Some(&known.folder) == folder.as_ref());
+        let host = folder.as_ref().map(|folder| folder.host().0.clone());
         Repository {
-            host: self.told.host.clone().unwrap_or_default(),
-            folder: folder.into(),
+            host: host.or_else(|| self.told.host.clone()).unwrap_or_default(),
+            folder: path_of(folder.as_ref()).into(),
             remote: known.and_then(|known| known.remote.clone()),
             forge: known.and_then(|known| known.forge.clone()),
             is_connected: self.told.is_connected,
@@ -39,12 +46,12 @@ impl Screens {
     }
 
     /// Where the agent works whose box is to see.
-    fn shown_folder(&self) -> Option<String> {
+    fn shown_folder(&self) -> Option<FolderKey> {
         let folder = match self.shown_draft() {
             Some(draft) => self.folder_of_new(draft)?,
-            None => self.agent(&self.shown_agent()?)?.said.cwd.clone(),
+            None => self.folder_of(&self.shown_agent()?)?,
         };
-        Some(folder.trim().into())
+        Some(trimmed(&folder))
     }
 
     /// Follows the repository of the box that is to see, and no other. Where it is hosted only counts
@@ -53,7 +60,7 @@ impl Screens {
         let Some(folder) = self.shown_folder() else {
             return;
         };
-        if folder.is_empty() {
+        if folder.id().as_str().is_empty() {
             self.boxes.repository = None;
             return;
         }
@@ -65,7 +72,7 @@ impl Screens {
                 Followed {
                     remote: None,
                     forge: None,
-                    _remote: self.daemon.follow_remote(&folder, hear, cx),
+                    _remote: self.daemon.follow_remote(folder.id().as_str(), hear, cx),
                     follows_forge: None,
                     folder,
                 }
@@ -76,7 +83,11 @@ impl Screens {
             known.follows_forge = None;
         } else if known.follows_forge.is_none() {
             let hear = self.hear_repository(&known.folder, |known, forge| known.forge = forge, cx);
-            known.follows_forge = Some(self.daemon.follow_forge(&known.folder, hear, cx));
+            known.follows_forge = Some(self.daemon.follow_forge(
+                known.folder.id().as_str(),
+                hear,
+                cx,
+            ));
         }
         self.boxes.repository = Some(known);
     }
@@ -84,11 +95,11 @@ impl Screens {
     /// Lets `take` keep what comes for this folder, and shows it in the box.
     fn hear_repository(
         &self,
-        folder: &str,
+        folder: &FolderKey,
         take: fn(&mut Followed, Option<String>),
         cx: &Context<Self>,
     ) -> Hear<Option<String>> {
-        let (screens, window, folder) = (cx.weak_entity(), self.window, folder.to_owned());
+        let (screens, window, folder) = (cx.weak_entity(), self.window, folder.clone());
         Box::new(move |told, cx: &mut App| {
             // There may be no window any more.
             let _ = window.update(cx, |_, window, cx| {

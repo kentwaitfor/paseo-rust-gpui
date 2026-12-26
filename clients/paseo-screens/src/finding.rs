@@ -5,7 +5,6 @@ use paseo_chat_view::ChatView;
 use paseo_files_view::FileView;
 use paseo_ui::overlay;
 use paseo_ui::shortcut::Keyboard;
-use paseo_workspaces::Subject;
 
 use crate::screens::Screens;
 use crate::terminal::TerminalPane;
@@ -66,10 +65,7 @@ impl Screens {
         Some(self.files.get(&self.shown_file()?)?.read(cx).view())
     }
 
-    fn shown_terminal(&self) -> Option<Entity<TerminalPane>> {
-        match self.shown_tab()? {
-            Subject::Terminal(id) => self.terminals.get(id).cloned(),
-            _ => None,
-        }
+    pub(crate) fn shown_terminal(&self) -> Option<Entity<TerminalPane>> {
+        self.terminals.get(&self.shown_key()?.terminal()?).cloned()
     }
 }

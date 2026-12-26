@@ -28,6 +28,8 @@
 //! chats.insert(OnHost::new(host, TerminalId::new("a")), "chat");
 //! ```
 
+use std::fmt;
+
 use paseo_client::subagents::SubagentKey;
 
 use crate::key::{HostId, WorkspaceKey};
@@ -48,6 +50,12 @@ macro_rules! ids {
             /// As the daemon knows it.
             pub fn as_str(&self) -> &str {
                 &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
             }
         }
     )*};
@@ -91,6 +99,11 @@ impl<T> OnHost<T> {
     pub fn id(&self) -> &T {
         &self.id
     }
+
+    /// Something else of the same daemon.
+    pub fn beside<U>(&self, id: U) -> OnHost<U> {
+        OnHost::new(self.host.clone(), id)
+    }
 }
 
 impl SubagentOnHost {
@@ -112,6 +125,11 @@ impl WorkspaceKey {
     pub fn beside<T>(&self, id: T) -> OnHost<T> {
         OnHost::new(self.host.clone(), id)
     }
+
+    /// An agent of the same daemon, which may be in another workspace.
+    pub fn agent(&self, id: impl Into<String>) -> AgentKey {
+        self.beside(AgentId::new(id))
+    }
 }
 
 /// A tab, over all workspaces. In the tabs of one workspace, the [`Subject`] is enough.
@@ -126,21 +144,21 @@ impl TabKey {
     pub fn agent(&self) -> Option<AgentKey> {
         match &self.subject {
             Subject::Agent(id) => Some(self.workspace.beside(AgentId::new(&**id))),
-            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+            _ => None,
         }
     }
 
     pub fn terminal(&self) -> Option<TerminalKey> {
         match &self.subject {
             Subject::Terminal(id) => Some(self.workspace.beside(TerminalId::new(&**id))),
-            Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+            _ => None,
         }
     }
 
     pub fn subagent(&self) -> Option<SubagentOnHost> {
         match &self.subject {
             Subject::Subagent(key) => Some(self.workspace.beside(key.clone())),
-            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
+            _ => None,
         }
     }
 
@@ -152,7 +170,7 @@ impl TabKey {
                 agent: agent.clone(),
                 id: id.clone(),
             },
-            Subject::Terminal(_) | Subject::Draft(_) => return None,
+            _ => return None,
         };
         Some(self.workspace.beside(parent))
     }

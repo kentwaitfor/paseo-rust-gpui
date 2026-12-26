@@ -54,7 +54,9 @@ use paseo_ui::storage::{Memory, storage};
 use paseo_ui::theme::Preference;
 use paseo_ui::toast::TOAST;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{HostId, Layouts, Subject, WorkspaceKey};
+use paseo_workspaces::{
+    AgentId, Folder as FolderId, HostId, Layouts, Subject, TerminalId, WorkspaceKey,
+};
 use paseo_workspaces_view::names as list;
 use serde_json::{Value, json};
 
@@ -94,6 +96,8 @@ mod find;
 mod forks;
 #[path = "screens/header_menu.rs"]
 mod header_menu;
+#[path = "screens/hosts.rs"]
+mod hosts;
 #[path = "screens/importing.rs"]
 mod importing;
 #[path = "screens/issues.rs"]
@@ -337,15 +341,16 @@ impl Asked {
 }
 
 impl Daemon for Asked {
-    fn view(&self, agent: Option<&str>) {
-        self.note(format!("view {}", agent.unwrap_or("nothing")));
+    fn view(&self, agent: Option<&AgentId>) {
+        self.note(format!("view {}", agent.map_or("nothing", AgentId::as_str)));
     }
 
-    fn keep_open(&self, agents: Vec<String>) {
+    fn keep_open(&self, agents: Vec<AgentId>) {
+        let agents: Vec<_> = agents.iter().map(AgentId::as_str).collect();
         self.note(format!("keep {}", agents.join(" ")));
     }
 
-    fn load_older(&self, agent: &str) {
+    fn load_older(&self, agent: &AgentId) {
         self.note(format!("older {agent}"));
     }
 
@@ -358,11 +363,11 @@ impl Daemon for Asked {
         self.note(format!("older inside {}", subagent.id));
     }
 
-    fn retry(&self, agent: &str) {
+    fn retry(&self, agent: &AgentId) {
         self.note(format!("retry {agent}"));
     }
 
-    fn clear_attention(&self, agent: &str) -> Answer<()> {
+    fn clear_attention(&self, agent: &AgentId) -> Answer<()> {
         self.note(format!("seen {agent}"));
         self.answer(())
     }
@@ -395,7 +400,7 @@ impl Daemon for Asked {
 
     fn rename_terminal(
         &self,
-        id: &str,
+        id: &TerminalId,
         title: &str,
         cx: &mut gpui::App,
     ) -> Task<Result<(), String>> {
@@ -403,11 +408,12 @@ impl Daemon for Asked {
         self.answer_later((), cx)
     }
 
-    fn close_terminal(&self, id: &str) {
+    fn close_terminal(&self, id: &TerminalId) {
         self.note(format!("close {id}"));
     }
 
-    fn close_terminals(&self, ids: Vec<String>) {
+    fn close_terminals(&self, ids: Vec<TerminalId>) {
+        let ids: Vec<_> = ids.iter().map(TerminalId::as_str).collect();
         self.note(format!("close all {}", ids.join(" ")));
     }
 
@@ -416,7 +422,7 @@ impl Daemon for Asked {
         self.answer(Some("run".into()))
     }
 
-    fn stop_script(&self, script: &str, terminal: &str) -> Answer<()> {
+    fn stop_script(&self, script: &str, terminal: &TerminalId) -> Answer<()> {
         self.note(format!("stop {script} in {terminal}"));
         self.answer(())
     }
@@ -475,7 +481,7 @@ impl Daemon for Asked {
 
     fn send(
         &self,
-        agent: &str,
+        agent: &AgentId,
         draft: Draft,
         when: When,
     ) -> Pin<Box<dyn Future<Output = Delivery>>> {
@@ -522,11 +528,11 @@ impl Daemon for Asked {
 
     fn list_commands(
         &self,
-        agent: &str,
+        agent: &AgentId,
         setup: Option<&Setup>,
     ) -> Answer<Vec<ListCommandsResponsePayloadCommandsItem>> {
         // The name of a new agent is another one each time.
-        let whose = setup.map_or(agent.into(), |setup| json!(setup).to_string());
+        let whose = setup.map_or(agent.to_string(), |setup| json!(setup).to_string());
         self.asked_commands.borrow_mut().push(whose);
         let answer = match &*self.commands.borrow() {
             Ok(names) => Ok(names
@@ -621,12 +627,17 @@ impl Daemon for Asked {
         self.answer(names.into_iter().map(kept).collect())
     }
 
-    fn stop(&self, agent: &str) -> Answer<()> {
+    fn stop(&self, agent: &AgentId) -> Answer<()> {
         self.note(format!("stop {agent}"));
         self.answer(())
     }
 
-    fn answer(&self, agent: &str, request: &str, response: AgentPermissionResponse) -> Answer<()> {
+    fn answer(
+        &self,
+        agent: &AgentId,
+        request: &str,
+        response: AgentPermissionResponse,
+    ) -> Answer<()> {
         let what = match response {
             AgentPermissionResponse::Allow(_) => "allow",
             AgentPermissionResponse::Deny(_) => "deny",
@@ -637,7 +648,7 @@ impl Daemon for Asked {
 
     fn archive_subagents(
         &self,
-        agent: &str,
+        agent: &AgentId,
         ids: Vec<String>,
         starter: Option<&str>,
     ) -> Answer<()> {
@@ -647,12 +658,17 @@ impl Daemon for Asked {
         self.answer(())
     }
 
-    fn detach(&self, agent: &str) -> Answer<()> {
+    fn detach(&self, agent: &AgentId) -> Answer<()> {
         self.note(format!("detach {agent}"));
         self.answer(())
     }
 
-    fn search(&self, agent: &str, query: &str, cursor: Option<i64>) -> Answer<paseo_screens::Page> {
+    fn search(
+        &self,
+        agent: &AgentId,
+        query: &str,
+        cursor: Option<i64>,
+    ) -> Answer<paseo_screens::Page> {
         self.note(format!("search {agent} from {cursor:?}: {query}"));
         let hit = |seq| paseo_chat::find::Hit {
             seq,
@@ -666,7 +682,7 @@ impl Daemon for Asked {
         })
     }
 
-    fn list_prompts(&self, agent: &str) -> Answer<paseo_screens::Prompts> {
+    fn list_prompts(&self, agent: &AgentId) -> Answer<paseo_screens::Prompts> {
         self.note(format!("prompts of {agent}"));
         let prompt = |seq| paseo_chat::outline::Prompt {
             seq,
@@ -678,17 +694,17 @@ impl Daemon for Asked {
         })
     }
 
-    fn return_to_end(&self, agent: &str) {
+    fn return_to_end(&self, agent: &AgentId) {
         self.note(format!("end of {agent}"));
     }
 
-    fn jump(&self, agent: &str, to: paseo_client::chat::Place) {
+    fn jump(&self, agent: &AgentId, to: paseo_client::chat::Place) {
         self.note(format!("jump {agent} to {}", to.seq));
     }
 
     fn rewind(
         &self,
-        agent: &str,
+        agent: &AgentId,
         message: &str,
         mode: paseo_protocol::AgentRewindMode,
     ) -> Answer<()> {
@@ -708,7 +724,7 @@ impl Daemon for Asked {
         })
     }
 
-    fn fork_context(&self, agent: &str, boundary: Boundary) -> Answer<AgentAttachmentText> {
+    fn fork_context(&self, agent: &AgentId, boundary: Boundary) -> Answer<AgentAttachmentText> {
         self.note(format!("fork {agent} at {boundary:?}"));
         self.answer(from(json!({
             "type": "text", "mimeType": "text/plain", "text": "We talked", "title": "Our talk",
@@ -733,7 +749,7 @@ impl Daemon for Asked {
         wishes.iter().map(|_| self.archived()).collect()
     }
 
-    fn withdraw(&self, agent: &str, message: &str, at_once: bool) -> Answer<Withdrawn> {
+    fn withdraw(&self, agent: &AgentId, message: &str, at_once: bool) -> Answer<Withdrawn> {
         let how = if at_once { "cancel" } else { "edit" };
         self.note(format!("{how} {agent} {message}"));
         self.answer(match message {
@@ -749,7 +765,12 @@ impl Daemon for Asked {
         })
     }
 
-    fn send_now(&self, agent: &str, message: &str, behavior: ActiveTurnBehavior) -> Answer<bool> {
+    fn send_now(
+        &self,
+        agent: &AgentId,
+        message: &str,
+        behavior: ActiveTurnBehavior,
+    ) -> Answer<bool> {
         let how = match behavior {
             ActiveTurnBehavior::Interrupt => "interrupt",
             ActiveTurnBehavior::Steer => "now",
@@ -758,21 +779,23 @@ impl Daemon for Asked {
         self.answer(true)
     }
 
-    fn choose(&self, agent: &str, choice: Choice) -> Answer<Option<Notice>> {
+    fn choose(&self, agent: &AgentId, choice: Choice) -> Answer<Option<Notice>> {
         self.note(format!("choose {choice:?} for {agent}"));
         self.answer(self.notice.take())
     }
 
-    fn follow_providers(&self, folder: Option<&str>) {
-        self.folders.borrow_mut().push(folder.map(Into::into));
+    fn follow_providers(&self, folder: Option<&FolderId>) {
+        self.folders
+            .borrow_mut()
+            .push(folder.map(ToString::to_string));
     }
 
-    fn retry_provider(&self, folder: &str, provider: &str) -> Answer<()> {
+    fn retry_provider(&self, folder: &FolderId, provider: &str) -> Answer<()> {
         self.note(format!("retry {provider} in {folder}"));
         self.answer(())
     }
 
-    fn retry_queue(&self, agent: &str) {
+    fn retry_queue(&self, agent: &AgentId) {
         self.note(format!("retry the queue of {agent}"));
     }
 

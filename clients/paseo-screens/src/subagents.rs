@@ -15,9 +15,12 @@ use paseo_protocol::AgentMessageSender;
 use paseo_ui::question::{self, Question};
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::subagents::{
-    Child, Doubt, Parent, Row, before_archiving, before_detaching, name_of, rows, starter_of,
+    Child, Doubt, Row, before_archiving, before_detaching, name_of, rows, starter_of,
 };
-use paseo_workspaces::{Elsewhere, Retry, State, Subject, WorkspaceKey};
+use paseo_workspaces::{
+    AgentId, AgentKey, Elsewhere, HostId, OnHost, ParentKey, Retry, State, SubagentOnHost, Subject,
+    WorkspaceKey,
+};
 use paseo_workspaces_view::{Starter, Track, TrackEvent, TrackRow, TrackView};
 
 use crate::screens::{Clock, Screens};
@@ -25,17 +28,17 @@ use crate::screens::{Clock, Screens};
 pub(crate) struct Subagents {
     /// Of the agent or the subagent whose chat is to see.
     pub(crate) view: Entity<TrackView>,
-    of: Option<Parent>,
+    of: Option<ParentKey>,
     /// What the agent runs in the background whose chat is to see.
     pub(crate) background: background_work::Shown,
     /// Those that providers started.
     pub(crate) shown: subagents::Shown,
     /// By who started those which could not be archived.
-    retries: BTreeMap<Parent, Retry>,
+    retries: BTreeMap<ParentKey, Retry>,
     /// What providers' subagents said, for as long as they have a tab.
-    pub(crate) chats: BTreeMap<SubagentKey, Entity<ChatView>>,
+    pub(crate) chats: BTreeMap<SubagentOnHost, Entity<ChatView>>,
     /// What the daemon knows of this.
-    pub(crate) viewed: Option<SubagentKey>,
+    pub(crate) viewed: Option<SubagentOnHost>,
 }
 
 impl Subagents {
@@ -70,13 +73,11 @@ impl Screens {
     }
 
     /// Whose chat is to see.
-    fn shown_parent(&self) -> Option<Parent> {
-        match self.shown_tab()?.clone() {
-            // Above the box, and gone with it.
-            Subject::Agent(id) => self.has_box(&id).then_some(Parent::Agent(id)),
-            Subject::Subagent(SubagentKey { agent, id }) => Some(Parent::Subagent { agent, id }),
-            _ => None,
-        }
+    fn shown_parent(&self) -> Option<ParentKey> {
+        let shown = self.shown_key()?;
+        // It is above the box of an agent, and gone with it.
+        let has_place = shown.agent().is_none_or(|agent| self.has_box(&agent));
+        shown.parent().filter(|_| has_place)
     }
 
     pub(crate) fn show_track(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -92,55 +93,46 @@ impl Screens {
         });
     }
 
-    pub(crate) fn rows_of(&self, parent: &Parent) -> Vec<Row> {
-        let Some(host) = self.host() else {
+    pub(crate) fn rows_of(&self, parent: &ParentKey) -> Vec<Row> {
+        if !self.told.is_of(parent.host()) {
             return vec![];
-        };
+        }
         let agents = self.told.directory.agents.iter();
-        rows(parent, &host, agents, &self.subagents.shown)
+        rows(parent.id(), parent.host(), agents, &self.subagents.shown)
     }
 
-    fn track(&mut self, parent: &Parent) -> Track {
+    fn track(&mut self, parent: &ParentKey) -> Track {
         let rows = self.rows_of(parent);
         let retry = self.subagents.retries.get_mut(parent);
         if retry.is_some_and(|retry| !retry.follow(&rows)) {
             self.subagents.retries.remove(parent);
         }
+        let is_agent = parent.id().subagent().is_none();
+        let own = is_agent.then(|| parent.agent());
+        let own = own.as_ref();
+        let rows = rows.into_iter().map(|row| self.track_row(parent, row));
         Track {
-            background: match parent {
-                Parent::Agent(agent) => self.background(agent),
-                Parent::Subagent { .. } => None,
-            },
+            background: own.and_then(|agent| self.background(agent)),
             // A subagent has the way back in place of its message box.
-            starter: match parent {
-                Parent::Agent(agent) => self.starter(agent),
-                Parent::Subagent { .. } => None,
-            },
-            tasks: match parent {
-                Parent::Agent(agent) => self.tasks(agent),
-                Parent::Subagent { .. } => vec![],
-            },
-            rows: rows.into_iter().map(|row| self.track_row(row)).collect(),
+            starter: own.and_then(|agent| self.starter(agent)),
+            tasks: own.map(|agent| self.tasks(agent)).unwrap_or_default(),
+            rows: rows.collect(),
             detaches: self.told.detaches,
             failed: self.subagents.retries.get(parent).map(Retry::count),
         }
     }
 
-    fn tasks(&self, agent: &str) -> Vec<Task> {
-        let chat = self.loaded.get(agent);
+    fn tasks(&self, agent: &AgentKey) -> Vec<Task> {
+        let chat = self.chat_of(agent);
         let open = chat.and_then(|chat| chat.open.as_ref());
         open.map(|open| open.tasks.clone()).unwrap_or_default()
     }
 
-    fn track_row(&self, row: Row) -> TrackRow {
-        let agent = match &row.child {
-            Child::Agent(id) => self.agent(id),
+    fn track_row(&self, parent: &ParentKey, row: Row) -> TrackRow {
+        let facts = match &row.child {
+            Child::Agent(id) => self.facts_of(&parent.beside(AgentId::new(&**id))),
             Child::OfProvider(_) => None,
         };
-        let facts = agent.and_then(|agent| {
-            let providers = self.providers.get(&agent.said.cwd);
-            facts(&agent.said, providers.map_or(&[], |all| &**all))
-        });
         let here = self.workspace();
         let is_elsewhere = here.is_some_and(|here| row.is_elsewhere(&here.id));
         let there = row.workspace.as_deref().filter(|_| is_elsewhere);
@@ -152,12 +144,18 @@ impl Screens {
         }
     }
 
-    fn starter_id(&self, agent: &str) -> Option<String> {
-        starter_of(self.agent(agent)?, &self.host()?).map(Into::into)
+    fn facts_of(&self, agent: &AgentKey) -> Option<String> {
+        let providers = self.providers_of(agent).unwrap_or_default();
+        facts(&self.agent(agent)?.said, providers)
     }
 
-    fn starter(&self, agent: &str) -> Option<Starter> {
-        let starter = self.agent(&self.starter_id(agent)?);
+    fn starter_of(&self, agent: &AgentKey) -> Option<AgentKey> {
+        let id = starter_of(self.agent(agent)?, agent.host())?;
+        Some(agent.beside(AgentId::new(id)))
+    }
+
+    fn starter(&self, agent: &AgentKey) -> Option<Starter> {
+        let starter = self.agent(&self.starter_of(agent)?);
         Some(Starter {
             label: name_of(starter),
             state: starter.map(State::of),
@@ -175,16 +173,17 @@ impl Screens {
             return;
         };
         let agent = parent.agent();
+        let beside = |id: &String| agent.beside(AgentId::new(&**id));
         match event {
             TrackEvent::Background(wish) => self.daemon.act_on_background_work(wish.clone()),
             TrackEvent::OpenStarter => {
-                if let Some(starter) = self.starter_id(agent) {
+                if let Some(starter) = self.starter_of(&agent) {
                     self.open_agent(&starter, window, cx);
                 }
             }
-            TrackEvent::Open(Child::Agent(id)) => self.open_agent(id, window, cx),
+            TrackEvent::Open(Child::Agent(id)) => self.open_agent(&beside(id), window, cx),
             TrackEvent::Open(Child::OfProvider(id)) => {
-                let (agent, id) = (agent.to_owned(), id.clone());
+                let (agent, id) = (agent.id().to_string(), id.clone());
                 if let Some(tabs) = self.open_tabs() {
                     tabs.go_to(Subject::Subagent(SubagentKey { agent, id }));
                 }
@@ -192,10 +191,12 @@ impl Screens {
             }
             // Its provider can't let go of it.
             TrackEvent::Detach(Child::OfProvider(_)) => {}
-            TrackEvent::Detach(Child::Agent(id)) => self.ask_to_detach(id, window, cx),
-            TrackEvent::Archive(Child::Agent(id)) => self.ask_to_archive(id, window, cx),
+            TrackEvent::Detach(Child::Agent(id)) => self.ask_to_detach(&beside(id), window, cx),
+            TrackEvent::Archive(Child::Agent(id)) => self.ask_to_archive(&beside(id), window, cx),
             TrackEvent::Archive(Child::OfProvider(id)) => {
-                let answer = self.daemon.archive_subagents(agent, vec![id.clone()], None);
+                let answer = self
+                    .daemon
+                    .archive_subagents(agent.id(), vec![id.clone()], None);
                 cx.spawn_in(window, async move |_, cx| {
                     if let Err(why) = answer.await {
                         // The app may be closing.
@@ -210,11 +211,16 @@ impl Screens {
     }
 
     /// Goes to an agent, wherever it works.
-    pub(crate) fn open_agent(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let place = self.agent(id).and_then(|agent| {
+    pub(crate) fn open_agent(
+        &mut self,
+        key: &AgentKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let place = self.agent(key).and_then(|agent| {
             let id = agent.said.workspace_id.clone().filter(|id| !id.is_empty());
             Some(WorkspaceKey {
-                host: self.host()?,
+                host: key.host().clone(),
                 id: id?,
             })
         });
@@ -222,7 +228,7 @@ impl Screens {
             self.visit(place, window, cx);
         }
         if let Some(tabs) = self.open_tabs() {
-            tabs.go_to(Subject::Agent(id.into()));
+            tabs.go_to(Subject::Agent(key.id().to_string()));
         }
         self.attention.focus();
         self.show(window, cx);
@@ -232,24 +238,30 @@ impl Screens {
     pub(crate) fn open_sender(
         &mut self,
         sender: &AgentMessageSender,
+        here: &HostId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let host = sender.server_id.as_ref();
-        if host.is_none_or(|host| self.told.host.as_ref() == Some(host)) {
-            self.open_agent(&sender.id, window, cx);
+        let host = sender
+            .server_id
+            .clone()
+            .map_or_else(|| here.clone(), HostId);
+        if self.told.is_of(&host) {
+            let agent = OnHost::new(host, AgentId::new(&*sender.id));
+            self.open_agent(&agent, window, cx);
         }
     }
 
-    fn ask_to_detach(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_to_detach(&self, id: &AgentKey, window: &mut Window, cx: &mut Context<Self>) {
         let answer = doubt(before_detaching(self.agent(id)), "Detach", window, cx);
-        let id = id.to_owned();
+        let id = id.clone();
         cx.spawn_in(window, async move |screens, cx| {
             if !answer.await {
                 return;
             }
             // The app may be closing.
-            let Ok(detached) = screens.update(cx, |screens, _| screens.daemon.detach(&id)) else {
+            let Ok(detached) = screens.update(cx, |screens, _| screens.daemon.detach(id.id()))
+            else {
                 return;
             };
             let detached = detached.await;
@@ -261,9 +273,9 @@ impl Screens {
         .detach();
     }
 
-    fn ask_to_archive(&self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn ask_to_archive(&self, id: &AgentKey, window: &mut Window, cx: &mut Context<Self>) {
         let answer = doubt(before_archiving(self.agent(id)), "Archive", window, cx);
-        let wish = ArchiveWish::new(id, Wanted::Archived);
+        let wish = ArchiveWish::new(id.id().as_str(), Wanted::Archived);
         cx.spawn_in(window, async move |screens, cx| {
             if !answer.await {
                 return;
@@ -280,7 +292,7 @@ impl Screens {
     }
 
     /// Both kinds are gone at once.
-    fn archive_finished(&self, parent: Parent, window: &Window, cx: &Context<Self>) {
+    fn archive_finished(&self, parent: ParentKey, window: &Window, cx: &Context<Self>) {
         let (mut agents, mut subagents) = (vec![], vec![]);
         for row in self
             .rows_of(&parent)
@@ -300,7 +312,7 @@ impl Screens {
         let own = (!subagents.is_empty()).then(|| {
             let ids = subagents.clone();
             self.daemon
-                .archive_subagents(parent.agent(), ids, parent.subagent())
+                .archive_subagents(parent.agent().id(), ids, parent.id().subagent())
         });
         cx.spawn_in(window, async move |screens, cx| {
             // This request goes out beside those for the agents, not after them.
@@ -332,7 +344,7 @@ impl Screens {
 
     fn keep_retry(
         &mut self,
-        parent: Parent,
+        parent: ParentKey,
         mut stayed: BTreeSet<Child>,
         window: &mut Window,
         cx: &mut Context<Self>,
