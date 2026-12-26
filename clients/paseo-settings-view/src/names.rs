@@ -396,6 +396,8 @@ pub const SETUP_AGAIN: Name = Name::new("settings-setup-again");
 pub const RUN_PLUGINS_ROW: Name = Name::new("settings-plugin-execution-bypass-row");
 /// Not in Paseo.
 pub const RUN_PLUGINS: Name = Name::new("settings-plugin-execution-bypass-switch");
+pub const APP_LINKS_ROW: Name = Name::new("settings-external-app-links-row");
+pub const APP_LINKS_RESET: Name = Name::new("settings-external-app-links-reset");
 pub const WHATS_NEW: Name = Name::new("settings-whats-new");
 pub const DIAGNOSTIC: Name = Name::new("app-diagnostic-row");
 /// Not in Paseo.

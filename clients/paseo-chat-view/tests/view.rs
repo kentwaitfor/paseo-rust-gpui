@@ -33,6 +33,7 @@ use paseo_content::links::{Lead, Origin};
 use paseo_protocol::AgentRewindMode;
 use paseo_ui::driver::Driver;
 use paseo_ui::names::Name;
+use paseo_ui::storage::storage;
 use paseo_ui::theme::Preference;
 use sample::{
     album, at, attached, call, change, feed, file, notes, own_picture, prompt, read, reply, shell,
@@ -957,6 +958,20 @@ fn links_open_pages_and_files() {
     let mut files = chat.files.borrow().clone();
     files.dedup();
     assert_eq!(files, ["https://example.com/a", "/work/src/main.rs"]);
+}
+
+#[test]
+fn a_link_opens_a_program_that_is_allowed() {
+    let text = "[editor](vscode://file/a)";
+    let own = feed(vec![prompt(2, 1, "Go"), reply(3, 1, text)]);
+    let mut chat = Chat::open(DESKTOP, own);
+    let kept = r#"{"version":1,"allowedProtocols":["vscode:"]}"#;
+    chat.driver
+        .update(|_, cx| storage(cx).write("@paseo:external-protocols", kept));
+    let reply = chat.place(&names::reply("row-3"));
+    let place = point(reply.left() + px(10.), reply.top() + px(22.));
+    click_at(&mut chat, place);
+    assert_eq!(chat.driver.opened_url().as_deref(), Some("vscode://file/a"));
 }
 
 #[test]
