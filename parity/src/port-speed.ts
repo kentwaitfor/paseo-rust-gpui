@@ -8,18 +8,16 @@
  * The app gets a folder of its own and a test daemon, which is the original for both apps. Leave its window in front
  * and the machine idle.
  */
-import { type ChildProcess, spawn } from "node:child_process";
-import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import {
-  createAgent, gapsOf, QUIET_MS, type Sample, type Summary, summaryOf, TYPED, typingOf, usage, WORD_EVERY_MS, WORDS,
+  createAgent, drawingOf, gapsOf, QUIET_MS, type Sample, type Summary, summaryOf, TYPED, typingOf, usage, WORD_EVERY_MS, WORDS,
 } from "./app-speed-parts.ts";
 import { captureFolder, originalDaemon } from "./daemon.ts";
+import { App } from "./port-app.ts";
 import { withoutProviders } from "./programs.ts";
 import { continueInSandbox } from "./sandbox.ts";
 import { seed } from "./screens/seed.ts";
@@ -27,7 +25,6 @@ import { machine, save } from "./speed-parts.ts";
 import { World } from "./world.ts";
 
 const PORT = 47_640;
-const ANSWER_MS = 20_000;
 const RESULTS = path.join(import.meta.dirname, "..", "speed");
 continueInSandbox(RESULTS);
 
@@ -39,54 +36,6 @@ if (!values.app) {
   process.exit(2);
 }
 const executable = path.resolve(values.app);
-
-/** The app answers each wish with one line. `clients/paseo-ui/src/measure.rs` lists them. */
-class App {
-  readonly process: ChildProcess;
-  readonly startedAt = Date.now();
-  readonly #lines: AsyncIterator<string>;
-
-  constructor(world: World) {
-    const home = path.join(world.root, "port-home");
-    // On Linux they lead to the screen.
-    const screen = ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY"];
-    this.process = spawn(executable, [], {
-      stdio: ["pipe", "pipe", "inherit"],
-      env: {
-        ...Object.fromEntries(screen.flatMap((name) => (process.env[name] ? [[name, process.env[name]]] : []))),
-        PATH: withoutProviders("/usr/bin:/bin"),
-        HOME: home,
-        LANG: "en_US.UTF-8",
-        TZ: "UTC",
-        PASEO_APP_DATA: path.join(home, "app"),
-        PASEO_LOCAL_DAEMON: `127.0.0.1:${PORT}`,
-      },
-    });
-    this.#lines = createInterface({ input: this.process.stdout! })[Symbol.asyncIterator]();
-  }
-
-  async hear<Answer>(name: string): Promise<Answer> {
-    const line = await Promise.race([this.#lines.next(), delay(ANSWER_MS, undefined, { ref: false })]);
-    const answer = line && !line.done ? JSON.parse(line.value) : {};
-    if (answer.behind) throw new Error("The window was not in front all the time, so its frames mean nothing");
-    if (!(name in answer)) throw new Error(`The app did not tell when it was ${name}: ${JSON.stringify(line)}`);
-    return answer[name] as Answer;
-  }
-
-  ask<Answer>(wish: string, name: string): Promise<Answer> {
-    this.process.stdin!.write(`${wish}\n`);
-    return this.hear(name);
-  }
-
-  usage = () => usage(this.process.pid as number);
-
-  async close(): Promise<void> {
-    if (this.process.exitCode !== null || this.process.signalCode !== null) return;
-    const exited = once(this.process, "exit");
-    this.process.kill("SIGTERM");
-    await exited;
-  }
-}
 
 /** With the mouse, because an app has no address bar. */
 async function openAgent(app: App, agentId: string): Promise<void> {
@@ -100,7 +49,7 @@ async function openAgent(app: App, agentId: string): Promise<void> {
 async function measure(world: World, client: DaemonClient, workspaceId: string, repeat: number): Promise<Sample> {
   const title = `Speed agent ${repeat}`;
   const agentId = await createAgent(client, world, workspaceId, title);
-  const app = new App(world);
+  const app = new App(executable, world);
   try {
     const paintedAt = await app.hear<number>("painted");
     const listShownAt = await app.ask<number>("wait sidebar-workspace-row", "shown");
@@ -111,7 +60,7 @@ async function measure(world: World, client: DaemonClient, workspaceId: string, 
     await app.ask("frames", "counts");
     await client.sendMessage(agentId, "Write a lot");
     await client.waitForFinish(agentId, 60_000);
-    const frames = await app.ask<number[]>("stop", "frames");
+    const frames = await app.stop();
     const after = await app.usage();
     await app.ask("wait assistant-message", "shown");
     const typed = await app.ask<number[]>(`type ${TYPED}`, "typed");
@@ -120,7 +69,8 @@ async function measure(world: World, client: DaemonClient, workspaceId: string, 
       listShownMs: listShownAt - app.startedAt,
       idleMemoryMb: idle.memoryMb,
       processes: idle.processes,
-      ...gapsOf(frames),
+      ...gapsOf(frames.map(([began]) => began)),
+      ...drawingOf(frames),
       streamCpuMs: after.cpuMs - before.cpuMs,
       memoryAfterStreamMb: after.memoryMb,
       ...typingOf(typed),

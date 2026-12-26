@@ -37,7 +37,7 @@ A daemon under test is configured only through the environment: `PASEO_LISTEN`, 
 other variables set in `src/daemon.ts`. It also has to offer the same `mock` provider as Paseo's
 development mode, with the replies the scenarios use.
 
-`speed`, `app-speed`, `port-speed` and `screens` need an otherwise idle machine. `app-speed` opens the app's window once per
+`speed`, `app-speed`, `port-speed`, `busy-speed` and `screens` need an otherwise idle machine. `app-speed` opens the app's window once per
 repeat, with a profile, home and ports of its own (47630 and 47730). `screens` takes every screen twice, in light and dark,
 and reports any that differ. It uses ports 47610 to 47615, and those plus 100 for the desktop app. On a new
 machine, run `npx playwright install chromium` first. The pictures are not kept in the repository.
@@ -55,6 +55,12 @@ The app has to be built with `cargo build --release -p paseo-app --features pase
 other build answers the questions of the test. Its window has to stay in front, so start nothing else meanwhile. The
 result goes to `speed/`. If the original was measured on the same kind of processor, the two are compared: no middle
 value of the port may be higher than the highest one of the original. Measure both on the same day.
+
+`npm run busy-speed -- --app <program>` measures the same app with much open: three long chats, a long answer in markdown,
+a large diff, a terminal with much output, a long file, and three panes that all receive an answer. It prints the time
+between pictures, the time to draw one, memory, and how long a letter takes to show. Without `--app` it measures Paseo's
+web app in a Chromium without a window. That draws in another way, so the two can only be compared roughly. `--only <scene>`
+measures one of them. It uses port 47642.
 
 On Linux the daemon runs in a control group of its own. The kernel then also counts the processor time of children that
 have ended. Memory is the proportional set size, so shared pages count once. `highestAnonymousMb` is the highest

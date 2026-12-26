@@ -7,10 +7,12 @@
 //! | none | `{"painted":…}`, when the first picture is drawn |
 //! | `wait <name>` | `{"shown":…}`, when something is drawn whose name begins like that |
 //! | `click <name>` | `{"clicked":…}`, after the same and a click in the middle of it |
+//! | `drag <name> <right> <down> <name>` | `{"dragged":…}`, after the first was dragged to a place in the second, such as `0.9 0.5` near its right side |
 //! | `press <keys>` | `{"pressed":…}`, after keys such as `secondary-k`, which has the command key on a Mac |
 //! | `type <text>` | `{"typed":[…]}`, how long each letter took until it was drawn |
 //! | `frames` | `{"counts":…}`, from when on it counts pictures |
-//! | `stop` | `{"frames":[…]}`, when each picture since then began, or `{"behind":true}` |
+//! | `wheel <points> <times> <name>` | `{"turned":…}`, after the wheel turned over it in as many pictures |
+//! | `stop` | `{"frames":[[…,…],…]}`, when each picture since then began and was drawn, or `{"behind":true}` |
 //!
 //! Behind other windows GPUI draws less often, so nothing is measured there.
 
@@ -19,8 +21,9 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
-    App, AsyncWindowContext, Bounds, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, ScrollHandle, Window,
+    App, AsyncWindowContext, Bounds, InputEvent, Keystroke, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, Window, point,
+    px,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +31,8 @@ use crate::names::Name;
 
 /// Between two letters. A fast person needs that long.
 const LETTER_EVERY: Duration = Duration::from_millis(80);
+/// In how many pictures something is dragged to its place.
+const DRAG_STEPS: u8 = 20;
 /// How often it looks whether something has happened.
 const LOOK_EVERY: Duration = Duration::from_millis(1);
 
@@ -78,32 +83,68 @@ async fn answer(wish: &str, frames: &mut Frames, cx: &mut AsyncWindowContext) ->
         }
         "click" => {
             let position = find(more, cx).await?.center();
-            let button = MouseButton::Left;
-            let press = move |window: &mut Window, cx: &mut App| {
-                let events = [
-                    PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        ..MouseMoveEvent::default()
-                    }),
-                    PlatformInput::MouseDown(MouseDownEvent {
-                        button,
-                        position,
-                        click_count: 1,
-                        ..MouseDownEvent::default()
-                    }),
-                    PlatformInput::MouseUp(MouseUpEvent {
-                        button,
-                        position,
-                        click_count: 1,
-                        ..MouseUpEvent::default()
-                    }),
-                ];
-                for event in events {
-                    window.dispatch_event(event, cx);
-                }
-            };
-            cx.update(press).ok()?;
+            send(
+                MouseMoveEvent {
+                    position,
+                    ..MouseMoveEvent::default()
+                },
+                cx,
+            )?;
+            send(
+                MouseDownEvent {
+                    position,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                },
+                cx,
+            )?;
+            send(
+                MouseUpEvent {
+                    position,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                },
+                cx,
+            )?;
             json!({ "clicked": now() })
+        }
+        "drag" => {
+            let mut parts = more.splitn(4, ' ');
+            let from = find(parts.next()?, cx).await?.center();
+            let right: f32 = parts.next()?.parse().ok()?;
+            let down: f32 = parts.next()?.parse().ok()?;
+            let area = find(parts.next()?, cx).await?;
+            let to = area.origin + point(area.size.width * right, area.size.height * down);
+            send(
+                MouseDownEvent {
+                    position: from,
+                    click_count: 1,
+                    ..MouseDownEvent::default()
+                },
+                cx,
+            )?;
+            for step in 1..=DRAG_STEPS {
+                let position = from + (to - from) * (f32::from(step) / f32::from(DRAG_STEPS));
+                let pressed_button = Some(MouseButton::Left);
+                send(
+                    MouseMoveEvent {
+                        position,
+                        pressed_button,
+                        ..MouseMoveEvent::default()
+                    },
+                    cx,
+                )?;
+                after_picture(cx).await;
+            }
+            send(
+                MouseUpEvent {
+                    position: to,
+                    click_count: 1,
+                    ..MouseUpEvent::default()
+                },
+                cx,
+            )?;
+            json!({ "dragged": now() })
         }
         "press" => {
             for key in more.split(' ') {
@@ -130,6 +171,25 @@ async fn answer(wish: &str, frames: &mut Frames, cx: &mut AsyncWindowContext) ->
             }
             json!({ "typed": took })
         }
+        "wheel" => {
+            let mut parts = more.splitn(3, ' ');
+            let points: f32 = parts.next()?.parse().ok()?;
+            let times: usize = parts.next()?.parse().ok()?;
+            let position = find(parts.next()?, cx).await?.center();
+            for _ in 0..times {
+                let delta = ScrollDelta::Pixels(point(px(0.), px(-points)));
+                send(
+                    ScrollEvent {
+                        position,
+                        delta,
+                        ..ScrollEvent::default()
+                    },
+                    cx,
+                )?;
+                after_picture(cx).await;
+            }
+            json!({ "turned": now() })
+        }
         "frames" => {
             *frames = Frames::count(cx);
             json!({ "counts": now() })
@@ -152,6 +212,13 @@ async fn find(name: &str, cx: &mut AsyncWindowContext) -> Option<Bounds<Pixels>>
     }
     // Nothing else runs while a picture is drawn, so it is over now.
     Some(place.bounds())
+}
+
+fn send(event: impl InputEvent, cx: &mut AsyncWindowContext) -> Option<()> {
+    let event = event.to_platform_input();
+    cx.update(|window, cx| window.dispatch_event(event, cx))
+        .ok()?;
+    Some(())
 }
 
 fn key_of(letter: char) -> Keystroke {
@@ -190,7 +257,8 @@ async fn pause(cx: &AsyncWindowContext) {
 /// When the pictures began, as a web page learns it from `requestAnimationFrame`.
 #[derive(Clone, Default)]
 struct Frames {
-    began: Rc<RefCell<Vec<f64>>>,
+    /// And when they were drawn.
+    began: Rc<RefCell<Vec<(f64, f64)>>>,
     is_over: Rc<Cell<bool>>,
     was_behind: Rc<Cell<bool>>,
 }
@@ -199,24 +267,27 @@ impl Frames {
     fn count(cx: &mut AsyncWindowContext) -> Self {
         let frames = Self::default();
         let counted = frames.clone();
-        cx.on_next_frame(move |window, _| counted.note(window));
+        cx.on_next_frame(move |window, cx| counted.note(window, cx));
         frames
     }
 
-    fn stop(self) -> Option<Vec<f64>> {
+    fn stop(self) -> Option<Vec<(f64, f64)>> {
         self.is_over.set(true);
         (!self.was_behind.get()).then(|| self.began.take())
     }
 
-    fn note(self, window: &Window) {
+    fn note(self, window: &Window, cx: &App) {
         if self.is_over.get() {
             return;
         }
-        self.began.borrow_mut().push(now());
+        let (at, all) = (now(), Rc::clone(&self.began));
+        // As in `after_picture`.
+        cx.spawn(async move |_| all.borrow_mut().push((at, now())))
+            .detach();
         if !window.is_window_active() {
             self.was_behind.set(true);
         }
-        window.on_next_frame(move |window, _| self.note(window));
+        window.on_next_frame(move |window, cx| self.note(window, cx));
     }
 }
 

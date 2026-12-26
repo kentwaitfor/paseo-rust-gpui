@@ -107,6 +107,14 @@ export function gapsOf(frames: number[]): Sample {
   };
 }
 
+export type Frame = [began: number, drawn: number];
+
+/** How long the app itself worked on each frame. A computer without a graphics card draws in it as well. */
+export const drawingOf = (frames: Frame[]): Sample => {
+  const took = frames.map(([began, drawn]) => drawn - began);
+  return { drawP50Ms: percentile(took, 0.5), drawP95Ms: percentile(took, 0.95), drawWorstMs: Math.max(...took) };
+};
+
 /** How long letters took from the key until they were drawn. */
 export const typingOf = (took: number[]): Sample => ({
   letterP50Ms: percentile(took, 0.5),

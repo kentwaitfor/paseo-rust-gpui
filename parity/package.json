@@ -17,6 +17,7 @@
     "long-conversations": "node src/long-conversations.ts",
     "app-speed": "node src/app-speed.ts",
     "port-speed": "node src/port-speed.ts",
+    "busy-speed": "node src/busy-speed.ts",
     "test": "node --test src/*.test.ts src/screens/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
