@@ -113,8 +113,10 @@ pub(crate) struct Around<'a> {
     pub(crate) is_connected: bool,
     pub(crate) clock: &'a Clock,
     pub(crate) archiving: Archiving,
-    /// The tabs that stay as they are, of which the first is to see.
-    pub(crate) tabs: &'a [Subject],
+    /// The tabs that stay as they are.
+    pub(crate) tabs: Vec<&'a Subject>,
+    /// Those that are to see.
+    pub(crate) shown: Vec<&'a Subject>,
     /// Where to go in the tab of changes.
     pub(crate) changed: Option<&'a WantedFile>,
     /// The agents that have a tab.
@@ -307,9 +309,12 @@ impl ExplorerPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tabs = around.tabs;
-        let shown = tabs.first().filter(|_| is_seen);
-        let sees_changes = shown == Some(&Subject::Changes);
+        let tabs = &around.tabs;
+        let shown = match is_seen {
+            true => &around.shown[..],
+            false => &[],
+        };
+        let sees_changes = shown.contains(&&Subject::Changes);
         if sees_changes && self.parts.all_changes.is_none() {
             let pane = self.changes(Watcher::Tab, repository.clone(), window, cx);
             self.parts.all_changes = Some(pane);
@@ -327,7 +332,7 @@ impl ExplorerPane {
                 self.parts.went_to = Some(file.clone());
             }
         }
-        if !tabs.contains(&Subject::Changes) {
+        if !tabs.contains(&&Subject::Changes) {
             self.keep(cx);
             if self.parts.all_changes.take().is_some() {
                 self.kept.seen.remove(&Watcher::Tab);
@@ -336,20 +341,23 @@ impl ExplorerPane {
             self.parts.went_to = None;
         }
 
-        let is_alive = |sha: &String| tabs.contains(&Subject::Commit(sha.clone()));
+        let is_alive = |sha: &String| tabs.contains(&&Subject::Commit(sha.clone()));
         self.parts.commits.retain(|sha, _| is_alive(sha));
-        let mut sees_commit = false;
-        if let Some(Subject::Commit(sha)) = shown {
-            sees_commit = true;
+        let seen = shown.iter().filter_map(|tab| match tab {
+            Subject::Commit(sha) => Some(sha),
+            _ => None,
+        });
+        let seen: Vec<_> = seen.collect();
+        for sha in &seen {
             let own = repository.clone();
-            let commits = self.parts.commits.entry(sha.clone());
+            let commits = self.parts.commits.entry((*sha).clone());
             commits.or_insert_with(|| cx.new(|cx| CommitPane::new(sha, own, window, cx)));
         }
         repository.update(cx, |repository, cx| {
-            repository.watch(Watcher::Commit, sees_commit, cx);
+            repository.watch(Watcher::Commit, !seen.is_empty(), cx);
         });
         for (sha, pane) in &self.parts.commits {
-            let is_seen = matches!(shown, Some(Subject::Commit(shown)) if shown == sha);
+            let is_seen = seen.contains(&sha);
             pane.update(cx, |pane, cx| pane.follow(is_seen, cx));
         }
     }

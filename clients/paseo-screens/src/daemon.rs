@@ -52,8 +52,8 @@ use crate::workspace_archives::ArchivesWorkspaces;
 
 use crate::background_work::BackgroundWork;
 use crate::center::SearchesArchive;
-use crate::workspaces::{Machine, Workspaces};
 use crate::setups::{PreparesWorktrees, SetupAbilities};
+use crate::workspaces::{Machine, Workspaces};
 
 /// What a daemon says to something. Whoever asks lets this run to its end.
 pub type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Failure>>>>;

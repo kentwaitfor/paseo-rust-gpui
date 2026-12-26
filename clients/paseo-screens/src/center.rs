@@ -338,7 +338,7 @@ impl Screens {
         });
         if let Some(key) = self.open_one(cx) {
             let own = self.known_workspace(key);
-            let tabs = self.tabs.get(key).map_or(&[][..], |tabs| tabs.open());
+            let tabs = self.tabs.get(key).map_or(&[][..], paseo_workspaces::Tabs::row);
             let place = tabs.iter().position(|tab| Some(tab) == self.shown_tab());
             let open = place.map(|place| OpenTab {
                 kind: match tabs[place] {

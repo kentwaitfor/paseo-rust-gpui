@@ -11,7 +11,7 @@ use paseo_ui::rename::Rename;
 use paseo_ui::shortcuts::TERMINAL;
 use paseo_ui::theme::ActiveTheme;
 use paseo_ui::toast::{self, Toast};
-use paseo_workspaces::{Subject, TerminalId, WorkspaceKey};
+use paseo_workspaces::{PaneId, Subject, TerminalId, WorkspaceKey};
 use paseo_workspaces_view::{NewTabs, TerminalProfile};
 
 use crate::screens::Screens;
@@ -31,8 +31,9 @@ pub fn init(cx: &mut App) {
 
 /// A terminal that the user wants in a workspace.
 pub(crate) enum Making {
-    /// It is asked for once the daemon is there. Without a launch, it gets the user's shell.
-    Waits(Option<Launch>),
+    /// It is asked for once the daemon is there. Without a launch, it gets the user's shell. Its tab
+    /// comes in the pane where the user wanted it.
+    Waits(Option<Launch>, Option<PaneId>),
     Asked(Task<()>),
 }
 
@@ -52,7 +53,9 @@ impl Screens {
             profiles: self.told.profiles.iter().map(offered).collect(),
             is_making_terminal: making.is_some(),
         };
-        self.row.update(cx, |row, cx| row.offer(new, cx));
+        for (_, row) in self.paned.rows() {
+            row.update(cx, |row, cx| row.offer(new.clone(), cx));
+        }
     }
 
     pub(crate) fn start_profile(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -83,7 +86,9 @@ impl Screens {
             toast::show(Toast::error("Workspace path is not available yet"), cx);
             return;
         }
-        self.making.insert(key, Making::Waits(launch));
+        let pane = self.tabs.get(&key);
+        let pane = pane.map(|tabs| tabs.paned().panes().focused().clone());
+        self.making.insert(key, Making::Waits(launch, pane));
         if !self.make_terminal(window, cx) {
             let text = "Preparing workspace, opening terminal when ready...";
             toast::show(Toast::new(text), cx);
@@ -99,17 +104,17 @@ impl Screens {
         let Some(place) = self.place().filter(|_| self.told.is_connected) else {
             return false;
         };
-        let Some(Making::Waits(launch)) = self.making.get(&key) else {
+        let Some(Making::Waits(launch, pane)) = self.making.get(&key) else {
             return false;
         };
-        let launch = launch.clone();
+        let (launch, pane) = (launch.clone(), pane.clone());
         let colors = default_colors(&cx.theme().colors.terminal);
         let made = self.daemon.create_terminal(place, launch, colors, cx);
         let own = key.clone();
         let task = cx.spawn_in(window, async move |screens, cx| {
             let made = made.await;
             let _ = screens.update_in(cx, |screens, window, cx| {
-                screens.show_new(&own, made, window, cx);
+                screens.show_new(&own, pane.as_ref(), made, window, cx);
             });
         });
         self.making.insert(key, Making::Asked(task));
@@ -119,6 +124,7 @@ impl Screens {
     fn show_new(
         &mut self,
         key: &WorkspaceKey,
+        pane: Option<&PaneId>,
         made: Result<Option<Terminal>, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -128,7 +134,7 @@ impl Screens {
         }
         match made {
             Ok(Some(terminal)) => {
-                self.go_to_new_terminal(key, terminal);
+                self.go_to_new_terminal(key, pane, terminal);
             }
             Ok(None) => {}
             Err(why) => {
@@ -138,7 +144,13 @@ impl Screens {
         self.show(window, cx);
     }
 
-    pub(crate) fn go_to_new_terminal(&mut self, key: &WorkspaceKey, terminal: Terminal) {
+    /// In the pane with the focus if `pane` is not there.
+    pub(crate) fn go_to_new_terminal(
+        &mut self,
+        key: &WorkspaceKey,
+        pane: Option<&PaneId>,
+        terminal: Terminal,
+    ) {
         let list = self.lists.entry(key.clone()).or_default();
         let id = terminal.id.clone();
         // The daemon may have told it already.
@@ -146,7 +158,11 @@ impl Screens {
             list.terminals = list.terminals.iter().cloned().chain([terminal]).collect();
         }
         if let Some(tabs) = self.tabs.get_mut(key) {
-            tabs.go_to(Subject::Terminal(id));
+            let terminal = Subject::Terminal(id);
+            match pane {
+                Some(pane) => tabs.go_to_in(pane, &terminal),
+                None => tabs.go_to(terminal),
+            }
         }
     }
 

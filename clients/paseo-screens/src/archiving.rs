@@ -238,7 +238,7 @@ impl Screens {
         let Some(tabs) = self.tabs.get(key) else {
             return true;
         };
-        let is_open = tabs.open().contains(&Subject::Agent(tab.agent.clone()));
+        let is_open = tabs.has(&Subject::Agent(tab.agent.clone()));
         if !tab.is_archived {
             return is_open;
         }

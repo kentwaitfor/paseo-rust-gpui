@@ -182,6 +182,11 @@ impl Tabs {
         self.paned.all().cloned().collect()
     }
 
+    /// Those of the pane with the focus, from left to right.
+    pub fn row(&self) -> &[Subject] {
+        self.paned.row(self.paned.panes().focused())
+    }
+
     pub fn has(&self, subject: &Subject) -> bool {
         self.paned.pane_of(subject).is_some()
     }

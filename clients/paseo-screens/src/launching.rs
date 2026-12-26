@@ -318,7 +318,7 @@ impl Screens {
                 };
                 self.awaited = Some(key.clone());
                 self.go_to(key.clone(), cx);
-                self.go_to_new_terminal(&key, terminal);
+                self.go_to_new_terminal(&key, None, terminal);
             }
             (Ok(_), None) => {}
             (Err(why), Some(page)) => {

@@ -148,6 +148,8 @@ mod senders;
 mod sending;
 #[path = "screens/settings.rs"]
 mod settings;
+#[path = "screens/setups.rs"]
+mod setups;
 #[path = "screens/subagents.rs"]
 mod subagents;
 #[path = "screens/syncing.rs"]
@@ -162,8 +164,6 @@ mod web;
 mod workspace_archives;
 #[path = "screens/writing.rs"]
 mod writing;
-#[path = "screens/setups.rs"]
-mod setups;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -229,6 +229,7 @@ impl Default for Asked {
             terminals: Heard::default(),
             remotes: Heard::default(),
             forges: Heard::default(),
+            setups: Rc::default(),
             is_broken: Cell::default(),
             notice: Cell::default(),
             profile: RefCell::default(),
@@ -798,8 +799,7 @@ impl Daemon for Asked {
     }
 
     fn follow_providers(&self, folders: &BTreeSet<FolderId>) {
-        assert!(folders.len() < 2, "only one tab is to see at a time");
-        let folder = folders.first().map(ToString::to_string);
+        let folder = (!folders.is_empty()).then(|| all(folders.iter().map(FolderId::as_str)));
         self.folders.borrow_mut().push(folder);
     }
 

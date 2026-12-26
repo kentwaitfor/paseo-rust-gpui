@@ -27,7 +27,7 @@ use crate::screens::{Screens, ids};
 impl Screens {
     pub(crate) fn open_subagents(&self) -> impl Iterator<Item = SubagentOnHost> {
         self.tabs.iter().flat_map(|(workspace, tabs)| {
-            let open = tabs.open().iter();
+            let open = tabs.paned().all();
             open.filter_map(|open| match open {
                 Subject::Subagent(key) => Some(workspace.beside(key.clone())),
                 _ => None,

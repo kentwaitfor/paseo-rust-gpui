@@ -1,5 +1,7 @@
 //! Closing the tabs of a workspace, whatever they are about.
 
+use std::collections::BTreeSet;
+
 use gpui::{Context, Entity, Window};
 use paseo_client::terminals::{List, Terminal};
 use paseo_protocol::AgentStatus;
@@ -118,11 +120,13 @@ impl Screens {
         held
     }
 
-    fn show_closing(&self, cx: &mut Context<Self>) {
+    pub(crate) fn show_closing(&self, cx: &mut Context<Self>) {
         let own = |tab: &&TabKey| self.selected.as_ref() == Some(&tab.workspace);
         let closing = self.closing.iter().filter(own);
-        let closing = closing.map(|tab| tab.subject.clone()).collect();
-        self.row.update(cx, |row, cx| row.close_soon(closing, cx));
+        let closing: BTreeSet<_> = closing.map(|tab| tab.subject.clone()).collect();
+        for (_, row) in self.paned.rows() {
+            row.update(cx, |row, cx| row.close_soon(closing.clone(), cx));
+        }
     }
 
     /// The tabs go at once, whatever the daemon says later.

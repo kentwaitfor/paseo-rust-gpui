@@ -1,71 +1,35 @@
 //! The panes of the open workspace, each with its row of tabs and what its tab shows.
 
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, AnyView, App, ClickEvent, Context, Entity, Subscription, Window, div};
-use jiff::Zoned;
-use paseo_ui::control::Press;
-use paseo_ui::names::Name;
+use gpui::{AnyView, App, Context, Entity, Subscription, WeakEntity, Window, div};
 use paseo_ui::theme::ActiveTheme;
-use paseo_workspaces::{Node, PaneId, Panes, Tab};
+use paseo_workspaces::{Node, PaneId, Panes};
 use paseo_workspaces_view::{PanesEvent, PanesView, TabsEvent, TabsView};
 
-use crate::screens::Screens;
-use crate::waiting;
+use crate::screens::{Clock, Screens};
 
-type Retry = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
-/// What is below the row of tabs.
-pub(crate) enum Body {
-    Nothing,
-    View(AnyView),
-    Loading(Name, &'static str),
-    NoFolder,
-    /// Why a chat did not load, and what tries it again.
-    Failed(String, Retry),
-}
-
-/// What a pane shows now.
-pub(crate) struct Content {
-    pub tabs: Vec<Tab>,
-    pub body: Body,
-}
-
-/// One pane.
+/// One pane. It draws after the screens have, so it can ask them for what is in it.
 struct PaneView {
+    id: PaneId,
     row: Entity<TabsView>,
-    body: Body,
-}
-
-impl PaneView {
-    fn draw_body(&self, window: &Window, cx: &App) -> AnyElement {
-        match &self.body {
-            Body::Nothing => div().into_any_element(),
-            Body::View(view) => view.clone().into_any_element(),
-            Body::Loading(name, label) => {
-                waiting::loading(name.clone(), label, cx).into_any_element()
-            }
-            Body::NoFolder => waiting::no_folder(window, cx).into_any_element(),
-            Body::Failed(why, retry) => {
-                let retry = Rc::clone(retry);
-                let retry: Press = Box::new(move |event, window, cx| retry(event, window, cx));
-                waiting::failed(why.clone(), retry, window, cx).into_any_element()
-            }
-        }
-    }
+    screens: WeakEntity<Screens>,
 }
 
 impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Nothing is left to draw once they are gone.
+        let content = self
+            .screens
+            .update(cx, |screens, cx| screens.draw_pane(&self.id, window, cx));
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(cx.theme().colors.surface0)
             .child(self.row.clone())
-            .child(div().flex_1().min_h_0().child(self.draw_body(window, cx)))
+            .child(div().flex_1().min_h_0().children(content.ok()))
     }
 }
 
@@ -82,14 +46,14 @@ type HearTabs = fn(&mut Screens, &PaneId, &TabsEvent, &mut Window, &mut Context<
 pub(crate) struct Paned {
     view: Entity<PanesView>,
     panes: BTreeMap<PaneId, Pane>,
-    clock: Rc<dyn Fn(&App) -> Zoned>,
+    clock: Clock,
     hear_tabs: HearTabs,
     _heard: Subscription,
 }
 
 impl Paned {
-    pub fn new(
-        clock: Rc<dyn Fn(&App) -> Zoned>,
+    pub(crate) fn new(
+        clock: Clock,
         hear_tabs: HearTabs,
         hear_panes: fn(&mut Screens, &PanesEvent, &mut Window, &mut Context<Screens>),
         window: &Window,
@@ -108,23 +72,21 @@ impl Paned {
         }
     }
 
-    pub fn view(&self) -> AnyView {
+    pub(crate) fn view(&self) -> AnyView {
         self.view.clone().into()
     }
 
-    /// The rows of tabs of all panes.
-    pub fn rows(&self) -> impl Iterator<Item = &Entity<TabsView>> {
-        self.panes.values().map(|pane| &pane.row)
+    /// The rows of tabs of all panes that are to see.
+    pub(crate) fn rows(&self) -> impl Iterator<Item = (&PaneId, &Entity<TabsView>)> {
+        self.panes.iter().map(|(id, pane)| (id, &pane.row))
     }
 
     /// Shows all panes, or in a compact window the one with the focus. A row stays as the user
     /// scrolled it for as long as its pane is to see.
-    pub fn show(
+    pub(crate) fn show(
         &mut self,
         panes: &Panes,
         is_compact: bool,
-        folder: Option<&str>,
-        content: impl Fn(&PaneId) -> Content,
         window: &mut Window,
         cx: &mut Context<Screens>,
     ) {
@@ -135,39 +97,32 @@ impl Paned {
         };
         let ids: Vec<_> = root.panes().into_iter().cloned().collect();
         self.panes.retain(|pane, _| ids.contains(pane));
-        let mut contents = BTreeMap::new();
         for id in ids {
-            let Content { tabs, body } = content(&id);
             if !self.panes.contains_key(&id) {
                 let pane = self.make(&id, window, cx);
-                self.panes.insert(id.clone(), pane);
+                self.panes.insert(id, pane);
             }
-            let pane = &self.panes[&id];
-            pane.row.update(cx, |row, cx| {
-                row.set_folder(folder.map(Into::into));
-                row.show(tabs, cx);
-            });
-            pane.view.update(cx, |view, cx| {
-                view.body = body;
-                cx.notify();
-            });
-            contents.insert(id, pane.view.clone().into());
         }
+        let contents = self.panes.iter();
+        let contents = contents.map(|(id, pane)| (id.clone(), pane.view.clone().into()));
+        let contents = contents.collect();
         self.view.update(cx, |view, cx| {
             view.show(root, focused, contents, window, cx);
         });
     }
 
     fn make(&self, id: &PaneId, window: &Window, cx: &mut Context<Screens>) -> Pane {
-        let clock = Rc::clone(&self.clock);
-        let row = cx.new(|cx| TabsView::new(move |cx| clock(cx), cx));
+        let clock = self.clock.clone();
+        let row = cx.new(|cx| TabsView::new(move |cx: &App| clock(cx), cx));
         let (own, hear) = (id.clone(), self.hear_tabs);
         let _heard = cx.subscribe_in(&row, window, move |screens, _, event, window, cx| {
             hear(screens, &own, event, window, cx);
         });
+        let screens = cx.weak_entity();
         let view = cx.new(|_| PaneView {
+            id: id.clone(),
             row: row.clone(),
-            body: Body::Nothing,
+            screens,
         });
         Pane { view, row, _heard }
     }
