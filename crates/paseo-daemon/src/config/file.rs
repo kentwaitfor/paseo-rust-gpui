@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, anyhow, ensure};
 use serde_json::{Map, Value};
 
 use super::providers::{self, BUILT_IN};
@@ -12,7 +12,7 @@ use super::shape::Shape::{
     OrNull, Some as OneOrMore, Switch, Text, Trimmed, Whole, With,
 };
 use super::shape::{Mistakes, Shape, field, needed};
-use crate::adapters::files;
+use crate::adapters::{files, folder};
 
 /// The longest time that Node.js can wait, in milliseconds.
 const LONGEST: f64 = 2_147_483_647.0;
@@ -464,7 +464,10 @@ const LOG: Shape = Group(&[
 /// `None` if there is no such file.
 pub fn open(path: &Path) -> anyhow::Result<Option<Value>> {
     let text = files::read_optional(path);
-    let text = text.with_context(|| format!("cannot read {}", path.display()))?;
+    let text = text.map_err(|error| {
+        let why = folder::unread(&error, path);
+        anyhow!("[Config] Failed to read {}: {why}", path.display())
+    })?;
     let Some(text) = text else { return Ok(None) };
     let read = serde_json::from_str(text.trim_start_matches('\u{feff}'));
     let mut saved = read.with_context(|| format!("[Config] Invalid JSON in {}", path.display()))?;

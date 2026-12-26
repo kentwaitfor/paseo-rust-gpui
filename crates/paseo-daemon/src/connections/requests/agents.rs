@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use paseo_protocol::{SessionInboundMessage as Request, SessionOutboundMessage};
 
-use super::{Reply, broken, failed, not_done, refused, unless_missing};
+use super::{Reply, broken, failed, not_done, refused};
 use crate::connections::outbox::Outbox;
 use crate::connections::{
     Daemon, agent_requests, change_requests, import_requests, keeping_requests, queue_requests,
@@ -108,7 +108,9 @@ pub async fn answer(
             going.into()
         }
         Request::AgentBackgroundWorkStopRequest(request) => {
-            agent_requests::stop_work(daemon, *request).await.into()
+            agent_requests::stop_work(daemon, *request, outbox)
+                .await
+                .into()
         }
         Request::AgentProviderSubagentsListRequest(request) => {
             subagent_requests::list(daemon, *request).await.into()
@@ -124,8 +126,9 @@ pub async fn answer(
             agent_requests::seen(daemon, *request).await.into()
         }
         Request::SendAgentMessageRequest(request) => {
-            let sent = agent_requests::send(daemon, *request, outbox.form.steers).await;
-            unless_missing(text, sent)
+            agent_requests::send(daemon, *request, outbox.form.steers)
+                .await
+                .into()
         }
         Request::AgentProviderSwitchRequest(request) => {
             agent_requests::switch(daemon, *request).await.into()

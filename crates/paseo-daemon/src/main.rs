@@ -18,14 +18,18 @@ mod lifecycle;
 mod live_diffs;
 mod older_agents;
 mod passwords;
+mod program_updates;
 mod project_configs;
 mod providers;
+mod pushes;
+mod schedules;
 mod scripts;
 mod setups;
 mod supervisor;
 mod terminal_worker;
 mod terminals;
 mod updates;
+mod watches;
 mod worker;
 mod workspaces;
 

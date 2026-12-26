@@ -4,15 +4,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
-use gpui::{
-    App, Context, FontFeatures, Pixels, Role, SharedString, Stateful, Task, Window, div, px,
-    relative,
-};
+use gpui::{App, Context, Pixels, Role, SharedString, Stateful, Task, Window, div, px, relative};
 use gpui::{Div, IntoElement};
 use jiff::Zoned;
 use paseo_chat::Footer;
 use paseo_client::chat::{Content, Time};
 use paseo_ui::control::Control;
+use paseo_ui::elapsed::{Elapsed, duration};
 use paseo_ui::loader::SyncedLoader;
 use paseo_ui::names::{Name, Named};
 use paseo_ui::pointer::Pointer;
@@ -199,82 +197,18 @@ pub(crate) fn working(
                         .child(SyncedLoader::new(px(14.), cx.theme().colors.foreground)),
                 )
                 .children(fork)
-                .children(since.map(|since| Elapsed { since, clock })),
+                .children(since.map(|since| elapsed(since, clock, cx))),
         )
         .named(names::WORKING)
 }
 
 /// How long the turn has been running.
-#[derive(IntoElement)]
-struct Elapsed {
-    since: Time,
-    clock: Clock,
-}
-
-struct Second(#[expect(dead_code, reason = "it stops when it is dropped")] Task<()>);
-
-impl Second {
-    fn new(cx: &Context<Self>) -> Self {
-        let wait = cx.background_executor().timer(Duration::from_secs(1));
-        Self(cx.spawn(async move |second, cx| {
-            wait.await;
-            let _ = second.update(cx, |second, cx| {
-                *second = Self::new(cx);
-                cx.notify();
-            });
+fn elapsed(since: Time, clock: Clock, cx: &App) -> Stateful<Div> {
+    div()
+        .text_size(DETAILS)
+        .text_color(cx.theme().colors.foreground_muted)
+        .child(Elapsed::new(move |cx| {
+            since.until(clock(cx).timestamp().as_millisecond())
         }))
-    }
-}
-
-impl RenderOnce for Elapsed {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        window.use_keyed_state("elapsed-second", cx, |_, cx| Second::new(cx));
-        let millis = (self.clock)(cx)
-            .timestamp()
-            .as_millisecond()
-            .saturating_sub(self.since.0);
-        let elapsed = Duration::from_millis(millis.try_into().unwrap_or_default());
-        let mut text = div()
-            .text_size(DETAILS)
-            .text_color(cx.theme().colors.foreground_muted)
-            .child(SharedString::from(duration(elapsed)))
-            .named(names::WORKING_ELAPSED);
-        text.text_style().font_features =
-            Some(FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
-        text
-    }
-}
-
-/// Such as "47s", "2m 12s" or "1h 5m".
-pub(crate) fn duration(time: Duration) -> String {
-    let seconds = time.as_secs();
-    let (minutes, hours) = (seconds / 60, seconds / 3600);
-    match (hours, minutes % 60, seconds % 60) {
-        (0, 0, seconds) => format!("{seconds}s"),
-        (0, minutes, 0) => format!("{minutes}m"),
-        (0, minutes, seconds) => format!("{minutes}m {seconds}s"),
-        (hours, 0, _) => format!("{hours}h"),
-        (hours, minutes, _) => format!("{hours}h {minutes}m"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_duration_has_two_parts_at_most() {
-        for (seconds, text) in [
-            (0, "0s"),
-            (47, "47s"),
-            (60, "1m"),
-            (132, "2m 12s"),
-            (3600, "1h"),
-            (3659, "1h"),
-            (3900, "1h 5m"),
-            (90_000, "25h"),
-        ] {
-            assert_eq!(duration(Duration::from_secs(seconds)), text);
-        }
-    }
+        .named(names::WORKING_ELAPSED)
 }

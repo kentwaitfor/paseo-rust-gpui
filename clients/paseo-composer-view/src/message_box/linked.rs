@@ -2,10 +2,10 @@
 
 use gpui::{App, Context, Entity};
 use paseo_attachments::Item;
-use paseo_client::references::Found;
+use paseo_client::references::{Found, Kind, Reference};
 use paseo_git_actions::Forge;
 
-use super::{BoxEvent, MessageBox};
+use super::{BoxEvent, MessageBox, Purpose};
 use crate::attach;
 use crate::references::{ReferenceEvent, References, Repository};
 
@@ -14,6 +14,21 @@ impl MessageBox {
     pub fn found_references(&self, text: &str, found: Option<Vec<Found>>, cx: &mut Context<Self>) {
         self.references
             .update(cx, |own, cx| own.answered(text, found, cx));
+    }
+
+    /// This one does not go with the message any more.
+    pub fn remove(&mut self, reference: Reference, cx: &mut Context<Self>) {
+        self.basket.remove_reference(reference);
+        self.changed(cx);
+    }
+
+    /// The change requests of one project say nothing about another one.
+    pub fn remove_changes(&mut self, cx: &mut Context<Self>) {
+        let own = self.items().iter().filter_map(Item::reference);
+        let changes: Vec<_> = own.filter(|one| one.kind == Kind::ChangeRequest).collect();
+        for change in changes {
+            self.remove(change, cx);
+        }
     }
 
     /// Whether something here depends on where the repository is hosted. The daemon has to start a
@@ -49,16 +64,21 @@ impl MessageBox {
         event: &ReferenceEvent,
         cx: &mut Context<Self>,
     ) {
+        // A new workspace can start from a change request.
+        let creates = self.feed.purpose != Purpose::Send;
         match event {
             ReferenceEvent::Search(text) => cx.emit(BoxEvent::SearchReferences(text.clone())),
             ReferenceEvent::Attach(found) => {
                 self.add(found.iter().cloned().map(Item::Reference).collect(), cx);
+                let changes = found.iter().filter(|one| one.kind == Kind::ChangeRequest);
+                for change in changes.filter(|_| creates) {
+                    cx.emit(BoxEvent::FoundChange(Box::new(change.clone())));
+                }
             }
-            ReferenceEvent::Add(found) => self.add(vec![Item::Reference(found.clone())], cx),
-            ReferenceEvent::Remove(reference) => {
-                self.basket.remove_reference(*reference);
-                self.changed(cx);
-            }
+            ReferenceEvent::Linked if creates => cx.emit(BoxEvent::LinkedChange),
+            ReferenceEvent::Linked => {}
+            ReferenceEvent::Add(found) => self.add(vec![Item::Reference((**found).clone())], cx),
+            ReferenceEvent::Remove(reference) => self.remove(*reference, cx),
         }
     }
 }

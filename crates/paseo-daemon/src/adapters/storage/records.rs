@@ -20,6 +20,9 @@ pub struct Records {
     known: Mutex<Known>,
 }
 
+/// The field for messages that the agent must not get any more. Paseo uses the same one.
+const DROPPED: &str = "archivedQueueIds";
+
 type Known = HashMap<String, File>;
 
 #[derive(Default)]
@@ -152,6 +155,57 @@ impl Records {
         let mut known = self.known();
         let file = known.entry(agent.id.clone()).or_default();
         write_fields(agent, &mut file.fields);
+        self.write(agent, file)
+    }
+
+    /// Notes messages that the agent must not get any more, although they are still in its queue.
+    pub fn drop_messages(&self, agent: &str, ids: &[String]) -> io::Result<()> {
+        self.change_dropped(agent, |dropped| {
+            for id in ids {
+                if !dropped.contains(id) {
+                    dropped.push(id.clone());
+                }
+            }
+        })
+    }
+
+    /// Forgets such messages, because they are out of the queue.
+    pub fn forget_dropped(&self, agent: &str, ids: &[String]) -> io::Result<()> {
+        self.change_dropped(agent, |dropped| dropped.retain(|id| !ids.contains(id)))
+    }
+
+    /// See [`Self::drop_messages`].
+    pub fn dropped_messages(&self, agent: &str) -> Vec<String> {
+        let known = self.known();
+        known
+            .get(agent)
+            .map(|file| dropped(&file.fields))
+            .unwrap_or_default()
+    }
+
+    fn change_dropped(&self, agent: &str, change: impl FnOnce(&mut Vec<String>)) -> io::Result<()> {
+        let mut known = self.known();
+        let Some(file) = known.get_mut(agent) else {
+            return Ok(());
+        };
+        let before = dropped(&file.fields);
+        let mut ids = before.clone();
+        change(&mut ids);
+        if ids == before {
+            return Ok(());
+        }
+        if ids.is_empty() {
+            file.fields.shift_remove(DROPPED);
+        } else {
+            file.fields.insert(DROPPED.into(), json!(ids));
+        }
+        let text = serde_json::to_string_pretty(&file.fields)?;
+        file.paths
+            .iter()
+            .try_for_each(|path| files::write_private(path, &text))
+    }
+
+    fn write(&self, agent: &Agent, file: &mut File) -> io::Result<()> {
         let folder = self.folder.join(folder_name(&agent.cwd));
         files::private_folder(&folder)?;
         let path = folder.join(format!("{}.json", agent.id));
@@ -188,6 +242,12 @@ impl Records {
         // Fields are only a copy of what the agent has, and the next save writes them all again.
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn dropped(fields: &Map<String, Value>) -> Vec<String> {
+    let ids = fields.get(DROPPED).and_then(Value::as_array);
+    let ids = ids.into_iter().flatten().filter_map(Value::as_str);
+    ids.map(str::to_owned).collect()
 }
 
 fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
@@ -512,6 +572,28 @@ mod tests {
             ..Session::default()
         };
         Agent::new(plan, session, "2026-01-01T00:00:00.000Z")
+    }
+
+    #[test]
+    fn dropped_messages_stay_noted_until_they_are_out_of_the_queue() {
+        let folder = TestFolder::new();
+        let records = Records::new(folder.0.clone());
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        records.drop_messages("a", &ids(&["1"])).unwrap();
+        assert!(records.dropped_messages("a").is_empty());
+        records.save(&agent()).unwrap();
+        records.drop_messages("a", &ids(&["1", "2"])).unwrap();
+        records.drop_messages("a", &ids(&["2", "3"])).unwrap();
+        records.save(&agent()).unwrap();
+
+        let again = Records::new(folder.0.clone());
+        again.load().unwrap();
+        assert_eq!(again.dropped_messages("a"), ["1", "2", "3"]);
+        again.forget_dropped("a", &ids(&["1", "3"])).unwrap();
+        assert_eq!(again.dropped_messages("a"), ["2"]);
+        again.forget_dropped("a", &ids(&["2"])).unwrap();
+        let file = fs::read_to_string(folder.0.join("x-y z/a.json")).unwrap();
+        assert!(!file.contains(DROPPED));
     }
 
     #[test]

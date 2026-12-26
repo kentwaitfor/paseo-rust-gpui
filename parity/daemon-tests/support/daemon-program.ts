@@ -17,6 +17,8 @@ const NOT_INSTALLED = ["opencode", "copilot", "cursor-agent", "pi", "omp", "agy"
 
 /** Each start of `claude`, with its process id and arguments. */
 const CLAUDE_STARTS = "claude-starts.log";
+/** The same for the real `opencode`. */
+const OPENCODE_STARTS = "opencode-starts.log";
 /** Each Git command of the daemon: its folder, a tab and its arguments. */
 const GIT_COMMANDS = "git-commands.log";
 /** The programs of code hosts. */
@@ -51,6 +53,10 @@ export interface TestDaemonOptions {
   config?: { daemon?: object; [key: string]: unknown };
   /** Install the real `codex` in PARITY_CODEX, with this as its config.toml. It has to name a scripted model. */
   codexSettings?: string;
+  /** Install the real `opencode` in PARITY_OPENCODE. The provider's settings have to name a scripted model. */
+  realOpenCode?: boolean;
+  /** Install a stand-in for `opencode`. */
+  opencode?: boolean;
   /** Install a stand-in for GitHub's `gh`. Without it there is none, not even the user's own. */
   gh?: boolean;
   /** The same for GitLab's `glab`. */
@@ -137,6 +143,9 @@ export class TestDaemon {
           PASEO_SERVER_ID: `srv_${createHash("sha256").update(userHome).digest("hex").slice(0, 12)}`,
           // Git reaches no other machine, whatever the address of a remote is.
           GIT_ALLOW_PROTOCOL: "file",
+          // No message for a phone leaves this machine. The original does not know this variable, so a test that
+          // registers a phone needs a PushRecorder.
+          PASEO_PUSH_URL: "http://127.0.0.1:9/",
           ...(model && claudeEnv(model, path.join(userHome, ".claude"))),
           ...options.env,
         }),
@@ -169,6 +178,13 @@ export class TestDaemon {
       .split("\n")
       .filter((line) => line.includes("--input-format stream-json") && !line.includes("--no-session-persistence"))
       .map((line) => ({ pid: Number.parseInt(line, 10), resumed: line.includes("--resume=") }));
+  }
+
+  /** The arguments of each start of the real `opencode`. */
+  openCodeStarts(): string[] {
+    const log = path.join(this.userHome, OPENCODE_STARTS);
+    const lines = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+    return lines.map((line) => line.slice(line.indexOf(" ") + 1));
   }
 
   /** The arguments of each Git command so far, with `logsGit`. */
@@ -241,7 +257,7 @@ export function claudeProgram(): string {
 async function installStandIns(
   root: string,
   userHome: string,
-  { claude = false, codexSettings, logsGit, ...options }: TestDaemonOptions,
+  { claude = false, codexSettings, realOpenCode = false, logsGit, ...options }: TestDaemonOptions,
 ): Promise<string> {
   const folder = path.join(root, "bin");
   await mkdir(folder);
@@ -269,7 +285,15 @@ async function installStandIns(
     const note = `echo "$$ ${args}" >> "${path.join(userHome, CLAUDE_STARTS)}"`;
     await script("claude", `${note}\nexec "${claudeProgram()}" "$@"`);
   }
-  for (const name of claude ? NOT_INSTALLED : ["claude", ...NOT_INSTALLED]) {
+  if (realOpenCode) {
+    // It neither updates itself nor looks for models on the web.
+    const quiet = "OPENCODE_DISABLE_AUTOUPDATE=true OPENCODE_DISABLE_MODELS_FETCH=true";
+    const note = `echo "$$ $*" >> "${path.join(userHome, OPENCODE_STARTS)}"`;
+    await script("opencode", `${note}\n${quiet} exec "${process.env.PARITY_OPENCODE}" "$@"`);
+  }
+  if (options.opencode) await script("opencode", `exec "${process.execPath}" "${path.join(STAND_INS, "opencode.ts")}" "$@"`);
+  const installed = [claude && "claude", (options.opencode || realOpenCode) && "opencode"];
+  for (const name of ["claude", ...NOT_INSTALLED].filter((name) => !installed.includes(name))) {
     await script(name, `echo "The tests have no stand-in for ${name}" >&2; exit 127`);
   }
   return folder;

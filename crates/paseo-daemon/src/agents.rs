@@ -16,14 +16,15 @@ mod subagents;
 
 use std::collections::HashMap;
 use std::ops::ControlFlow;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::Duration;
 
 use futures_util::future::join_all;
 use paseo_core::agents::creating::NoMode;
 use paseo_core::agents::letters::{self, Sender, enveloped, sealed, shown};
 use paseo_core::agents::mailbox::{Haste, Mail};
+use paseo_core::agents::news::End;
 use paseo_core::agents::{
     Agent, Answer, Busy, Catalog, Change, Command, Config, NoAgent, Plan, Prompt, Session, Status,
     Target, ToolPolicy, Visibility, parent_in,
@@ -35,13 +36,14 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 pub use self::callers::ambiguous;
+pub use self::live::failure as turn_failure;
 use self::live::{Live, RewindError};
 pub use self::live::{Refreshed, SwitchError};
 use crate::adapters::storage::{Conversation, Listed, Moving, Storage, digest};
 use crate::adapters::uploads::{Content, UploadError, Uploads, Words};
 use crate::catalogs::{Catalogs, Known, Offered, Providers};
 use crate::providers::{Extent, Opened, Opening, Past, Provider, ProviderError};
-use crate::updates::{Update, Updates};
+use crate::updates::{Departure, Update, Updates};
 pub use asking::Question;
 pub use idling::stop_idle;
 pub use import::Resumption;
@@ -182,6 +184,8 @@ pub struct Agents {
     updates: Arc<Updates>,
     /// The daemon stops, so it takes no new agents.
     closing: AtomicBool,
+    /// Messages for agents that are gone, which were still in the queue when the daemon started.
+    strays: SyncMutex<Vec<Departure>>,
 }
 
 /// When a message reaches an agent that is in the middle of a turn. Without a turn, each of them
@@ -324,11 +328,19 @@ impl Message {
 }
 
 /// Tells a message from another one, as Paseo does.
-fn fingerprint(content: &Content, sender: Option<&Sender>, when: When) -> String {
+fn fingerprint(
+    content: &Content,
+    sender: Option<&Sender>,
+    when: When,
+    mode: Option<&str>,
+) -> String {
     let mut message = json!({
         "prompt": content.prompt.plain(),
         "activeTurnBehavior": when.name(),
     });
+    if let Some(mode) = mode {
+        message["sessionMode"] = mode.into();
+    }
     let uploaded = &content.pictures[content.inline..];
     if !uploaded.is_empty() {
         message["uploadedImages"] = uploaded.into();
@@ -458,6 +470,7 @@ impl Agents {
             storage: Arc::new(storage),
             updates,
             closing: AtomicBool::new(false),
+            strays: SyncMutex::default(),
         };
         let mut waiting = agents.storage.waiting.all()?;
         let mut moving: HashMap<_, _> =
@@ -472,11 +485,16 @@ impl Agents {
                 agent.options = provider.options(std::mem::take(&mut agent.options));
             }
             let id = agent.id.clone();
+            let messages = waiting.remove(&id).map(|all| agents.wanted(&agent, all));
             let live = agents.watch(agent, None);
-            if let Some(messages) = waiting.remove(&id) {
-                live.restore(messages).await?;
+            if let Some(messages) = messages {
+                live.restore(messages?).await?;
             }
             agents.live.write().await.insert(id, live);
+        }
+        for (id, messages) in waiting {
+            agents.storage.waiting.clear(&id)?;
+            agents.stray(id, None, End::Deleted, messages);
         }
         Ok(agents)
     }
@@ -677,18 +695,19 @@ impl Agents {
     }
 
     /// Takes a message, once for each message id. `Some` if it waits in the queue. Without a sender,
-    /// the user wrote it.
-    pub async fn send_from(
+    /// the user wrote it. The agent changes to the mode, if there is one, right before the message.
+    pub async fn send_in_mode(
         &self,
         id: &str,
         words: impl Into<Words>,
         sender: Option<Sender>,
         message: Option<&str>,
         when: When,
+        mode: Option<String>,
     ) -> Result<Option<Queued>, AgentError> {
         self.find(id).await?;
         let content = self.read_words(words.into()).await?;
-        self.give(id, content, sender, message, when).await
+        self.give(id, content, sender, message, when, mode).await
     }
 
     /// How an agent of this daemon introduces itself to others.
@@ -702,7 +721,7 @@ impl Agents {
         })
     }
 
-    /// Like [`Agents::send_from`], for a message whose pictures are read.
+    /// Like [`Agents::send_in_mode`], for a message whose pictures are read.
     pub async fn give(
         &self,
         id: &str,
@@ -710,39 +729,20 @@ impl Agents {
         sender: Option<Sender>,
         message: Option<&str>,
         when: When,
-    ) -> Result<Option<Queued>, AgentError> {
-        let message = Message {
-            id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
-            fingerprint: message.map(|_| fingerprint(&content, sender.as_ref(), when)),
-            content: Arc::new(content),
-            sender,
-            mode: None,
-            target: None,
-            answer: None,
-        };
-        let live = self.find(id).await?;
-        in_time(&live, send(&live, message, when)).await
-    }
-
-    /// Like [`Agents::send_from`], and the agent changes to a mode for it.
-    pub async fn send_in_mode(
-        &self,
-        id: &str,
-        text: &str,
-        sender: Option<Sender>,
-        when: When,
         mode: Option<String>,
     ) -> Result<Option<Queued>, AgentError> {
-        let live = self.find(id).await?;
+        let fingerprint =
+            message.map(|_| fingerprint(&content, sender.as_ref(), when, mode.as_deref()));
         let message = Message {
-            id: Uuid::new_v4().to_string(),
-            content: Arc::new(self.read_words(Words::from(text)).await?),
-            fingerprint: None,
+            id: message.map_or_else(|| Uuid::new_v4().to_string(), str::to_owned),
+            fingerprint,
+            content: Arc::new(content),
             sender,
             mode: mode.filter(|mode| !mode.is_empty()),
             target: None,
             answer: None,
         };
+        let live = self.find(id).await?;
         in_time(&live, send(&live, message, when)).await
     }
 
@@ -758,7 +758,7 @@ impl Agents {
         // The provider's name for a message of the user is found by its id.
         let fingerprint = sender
             .is_none()
-            .then(|| fingerprint(&content, None, When::Next));
+            .then(|| fingerprint(&content, None, When::Next, None));
         let message = Message {
             id: message.into(),
             fingerprint,
@@ -1208,6 +1208,19 @@ mod tests {
             when: When,
         ) -> Result<Option<Queued>, AgentError> {
             self.send_from(id, words, None, message, when).await
+        }
+
+        /// Takes a message of the user or of an agent.
+        async fn send_from(
+            &self,
+            id: &str,
+            words: impl Into<Words>,
+            sender: Option<Sender>,
+            message: Option<&str>,
+            when: When,
+        ) -> Result<Option<Queued>, AgentError> {
+            self.send_in_mode(id, words, sender, message, when, None)
+                .await
         }
     }
 
@@ -2088,6 +2101,7 @@ mod tests {
             haste: None,
             mode: None,
             held: false,
+            brings_back: true,
             interrupted: false,
         };
         for message in [

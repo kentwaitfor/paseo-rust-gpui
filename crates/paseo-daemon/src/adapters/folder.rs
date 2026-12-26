@@ -43,6 +43,15 @@ pub fn said(error: &io::Error, call: &str, path: &Path) -> String {
     }
 }
 
+/// Why a whole file could not be read, in the same words.
+pub fn unread(error: &io::Error, path: &Path) -> String {
+    match error.kind() {
+        // Only the reading fails, and by then nobody knows the path.
+        io::ErrorKind::IsADirectory => "EISDIR: illegal operation on a directory, read".into(),
+        _ => said(error, "open", path),
+    }
+}
+
 fn reason(error: &io::Error) -> String {
     known(error).unwrap_or_else(|| error.to_string())
 }

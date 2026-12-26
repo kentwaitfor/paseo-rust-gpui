@@ -10,8 +10,8 @@ use indexmap::IndexMap;
 use paseo_core::agents::letters::{self, Sender};
 use paseo_core::agents::mailbox::Haste;
 use paseo_core::agents::{
-    Agent, Config, NoAgent, Plan, Reach, Target, ToolPolicy, ToolRef, ToolServers, Visibility,
-    title_from,
+    Agent, Config, Heartbeat, NoAgent, Plan, Reach, Target, ToolPolicy, ToolRef, ToolServers,
+    Visibility, Watch, is_the_daemons, title_from,
 };
 use paseo_core::search::{Closeness, Search};
 use paseo_core::timeline::{End, Finder, Item, items_until, retell};
@@ -38,13 +38,13 @@ use paseo_protocol::{
     ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
     ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
     CreateAgentRequestMessage, CreateAgentWorktreeTarget, CreationSnapshot, CreationSnapshotKind,
-    CreationSnapshotPhase, FetchAgentHistoryRequestMessage, FetchAgentHistoryResponseMessage,
-    FetchAgentHistoryResponseMessagePayload, FetchAgentRequestMessage, FetchAgentResponseMessage,
-    FetchAgentResponseMessagePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageFilter,
-    FetchAgentsRequestMessageOrder, FetchAgentsRequestMessageSortItemKey,
-    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
-    FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
-    SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
+    CreationSnapshotPhase, DaemonPermission, FetchAgentHistoryRequestMessage,
+    FetchAgentHistoryResponseMessage, FetchAgentHistoryResponseMessagePayload,
+    FetchAgentRequestMessage, FetchAgentResponseMessage, FetchAgentResponseMessagePayload,
+    FetchAgentsRequestMessage, FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder,
+    FetchAgentsRequestMessageSortItemKey, FetchAgentsResponseMessagePayload,
+    FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
+    SendAgentMessageRequest, SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
     SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
     WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
     WaitForFinishResponseMessagePayloadStatus, WorkspaceCreateRequest,
@@ -80,8 +80,6 @@ pub type Missing = &'static str;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
-    #[error("This daemon cannot {0} yet")]
-    Missing(Missing),
     #[error("{0}")]
     Invalid(&'static str),
     #[error("{0}")]
@@ -90,20 +88,7 @@ pub enum ListError {
     #[error(transparent)]
     Terminals(#[from] Newer),
     #[error(transparent)]
-    Setup(#[from] NeedsNewer),
-}
-
-impl From<Missing> for ListError {
-    fn from(missing: Missing) -> Self {
-        Self::Missing(missing)
-    }
-}
-
-fn first_missing(parts: &[(bool, Missing)]) -> Result<(), Missing> {
-    match parts.iter().find(|(asked, _)| *asked) {
-        Some((_, name)) => Err(name),
-        None => Ok(()),
-    }
+    Old(#[from] NeedsNewer),
 }
 
 pub async fn list(
@@ -842,6 +827,7 @@ pub async fn create_workspace(
                 metadata: request.metadata.unwrap_or_default().into_iter().collect(),
                 background: request.background,
                 parent: None,
+                expects_agent: agent.is_some() || first.is_some(),
             },
             refused,
             caller: request.caller_agent_id.filter(|id| !id.is_empty()),
@@ -949,8 +935,7 @@ pub async fn send(
     daemon: &Daemon,
     request: SendAgentMessageRequest,
     steers: bool,
-) -> Result<SessionOutboundMessage, Missing> {
-    first_missing(&[(request.session_mode.is_some(), "change an agent's mode")])?;
+) -> SessionOutboundMessage {
     let from_agent = request.source_agent_id.is_some();
     let when = match request.active_turn_behavior {
         Some(AgentActiveTurnBehavior::Queue) => When::Next,
@@ -974,7 +959,10 @@ pub async fn send(
     };
     let (agent_id, sent) = match agents.named(&request.agent_id).await {
         Ok(id) => {
-            let sent = agents.send_from(&id, words, sender, message, when).await;
+            let mode = request.session_mode;
+            let sent = agents
+                .send_in_mode(&id, words, sender, message, when, mode)
+                .await;
             (id, sent)
         }
         Err(error) => (request.agent_id, Err(error)),
@@ -984,21 +972,19 @@ pub async fn send(
         Err(error) => (None, Some(error.to_string())),
     };
     let queued = queued.as_ref();
-    Ok(SessionOutboundMessage::SendAgentMessageResponse(Box::new(
-        SendAgentMessageResponseMessage {
-            r#type: Default::default(),
-            payload: SendAgentMessageResponseMessagePayload {
-                request_id: request.request_id,
-                agent_id,
-                accepted: error.is_none(),
-                delivery_status: queued.map(|_| Default::default()),
-                message_id: queued.map(|queued| queued.message_id.clone()),
-                active_turn_behavior: queued.map(|queued| behavior(queued.haste)),
-                guidance: queued.map(|queued| queued.guidance.into()),
-                error,
-            },
+    SessionOutboundMessage::SendAgentMessageResponse(Box::new(SendAgentMessageResponseMessage {
+        r#type: Default::default(),
+        payload: SendAgentMessageResponseMessagePayload {
+            request_id: request.request_id,
+            agent_id,
+            accepted: error.is_none(),
+            delivery_status: queued.map(|_| Default::default()),
+            message_id: queued.map(|queued| queued.message_id.clone()),
+            active_turn_behavior: queued.map(|queued| behavior(queued.haste)),
+            guidance: queued.map(|queued| queued.guidance.into()),
+            error,
         },
-    )))
+    }))
 }
 
 /// Moves an agent to another provider with a message.
@@ -1093,6 +1079,7 @@ pub async fn background_work(
 pub async fn stop_work(
     daemon: &Daemon,
     request: AgentBackgroundWorkStopRequestMessage,
+    outbox: &Outbox,
 ) -> SessionOutboundMessage {
     let AgentBackgroundWorkStopRequestMessage {
         agent_id,
@@ -1101,8 +1088,29 @@ pub async fn stop_work(
         request_id,
         ..
     } = request;
-    let stopped = daemon.agents.stop_work(&agent_id, &item_id, &stop_token);
-    let error = stopped.await.err().map(|error| error.to_string());
+    let can_manage = outbox
+        .session
+        .rights()
+        .has(DaemonPermission::AutomationManage);
+    let of_schedule = Heartbeat::schedule_in(&item_id);
+    let error = match (Watch::url_in(&item_id), of_schedule) {
+        _ if is_the_daemons(&item_id) && !can_manage => {
+            Some("Managing automation is required to stop daemon background work".into())
+        }
+        (Some(url), _) => {
+            let stopped = daemon.watches.stop(&agent_id, url, &stop_token);
+            stopped.await.err()
+        }
+        (None, Some(schedule)) => {
+            let schedules = &daemon.schedules;
+            let stopped = schedules.stop_heartbeat(&agent_id, schedule, &stop_token);
+            stopped.await.err().map(|error| error.to_string())
+        }
+        (None, None) => {
+            let stopped = daemon.agents.stop_work(&agent_id, &item_id, &stop_token);
+            stopped.await.err().map(|error| error.to_string())
+        }
+    };
     SessionOutboundMessage::AgentBackgroundWorkStopResponse(Box::new(
         AgentBackgroundWorkStopResponseMessage {
             r#type: Default::default(),

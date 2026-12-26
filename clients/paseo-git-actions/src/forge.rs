@@ -43,6 +43,14 @@ impl Forge {
         }
     }
 
+    /// What it calls a change request, in full.
+    pub const fn change_request(&self) -> &'static str {
+        match self {
+            Self::GitLab => "merge request",
+            _ => "pull request",
+        }
+    }
+
     /// What it writes before the number of a change request.
     pub const fn sign(&self) -> char {
         match self {

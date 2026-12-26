@@ -25,6 +25,7 @@ use crate::icon::Icon;
 use crate::layout::{Header, Layout, Placement, Sizing, Viewport};
 use crate::names::{Name, Named};
 use crate::shortcut::Shortcut;
+use crate::system_view::covers;
 use crate::theme::{ActiveTheme, Theme, radius};
 
 pub const TOAST: Name = Name::new("app-toast");
@@ -417,6 +418,7 @@ impl Toasts {
                 spread_radius: px(0.),
                 inset: false,
             }])
+            .child(covers(radius::XL2))
             // Nobody can press one that leaves.
             .when(!is_leaving, |card| {
                 card.occlude().on_hover(cx.listener(|toasts, is_on, _, cx| {

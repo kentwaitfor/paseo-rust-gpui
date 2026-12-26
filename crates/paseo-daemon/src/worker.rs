@@ -1,7 +1,7 @@
 //! The process that does the work: it opens the data folder, listens, and ends in good order.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
@@ -17,6 +17,7 @@ use crate::adapters::leftovers::Leftovers;
 use crate::adapters::listening::{Address, Listener};
 use crate::adapters::lock_file::Endpoints;
 use crate::adapters::owner_socket::{self, OwnerSocket};
+use crate::adapters::phones::PushService;
 use crate::adapters::storage::Storage;
 use crate::adapters::{configured, git, identity, machine, opencode};
 use crate::agents::Agents;
@@ -32,10 +33,13 @@ use crate::installations::Installations;
 use crate::lifecycle::{Notice, Stopping, TerminalFate, begun};
 use crate::older_agents;
 use crate::passwords::Passwords;
+use crate::pushes::Pushes;
+use crate::schedules::Schedules;
 use crate::scripts::Scripts;
 use crate::terminal_worker;
 use crate::terminals::{self, Terminals};
 use crate::updates::Updates;
+use crate::watches::Watches;
 use crate::workspaces::Directory;
 
 /// How long the end may take. The supervisor is about to use force then.
@@ -55,6 +59,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     };
     let server_id = identity.server_id.clone();
     let passwords = Passwords::new(config.password)?;
+    let push_service = PushService::new(config.push_service.as_deref())
+        .context("PASEO_PUSH_URL is not an address")?;
     git::limit(config.git);
     let updates = Arc::new(Updates::default());
     let workspaces = Directory::load(
@@ -119,6 +125,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
     settings::shown(&config.settings).context("config.json has a wrong setting")?;
     let prompt = config.settings.resume_prompt();
     let active = workspaces.active().await;
+    let code_hosts = Arc::new(CodeHosts::default());
+    let audience = Arc::new(Arc::downgrade(&agents));
+    let schedules = Schedules::load(&config.home, Arc::<Weak<Agents>>::clone(&audience)).await?;
+    agents.end_heartbeats(&schedules);
+    // Before the followers, for whom an agent that watches something is not done.
+    let sources = Arc::<CodeHosts>::clone(&code_hosts);
+    let watches = Watches::start(&config.home, sources, audience).await;
+    agents.forget_watches(&watches);
     // Before anything happens to the agents, so that their followers miss nothing.
     let followers = agents.tell_followers(server_id.clone()).await?;
     agents.go_on(prompt.as_deref(), &active).await;
@@ -156,14 +170,17 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         agents,
         followers,
         icons: Icons::new(&config.home),
-        installations: Installations::default(),
+        installations: Arc::new(Installations::new(Arc::clone(&updates))),
         home: config.home.clone(),
-        code_hosts: CodeHosts::default(),
+        code_hosts,
+        watches,
+        schedules,
         creations: Creations::new(config.home.join("creations"), Arc::clone(&updates)),
         lists: Lists::default(),
         sessions: Sessions::new(Arc::clone(&updates)),
         updates,
         screens: Screens::default(),
+        pushes: Pushes::load(&config.home, push_service),
         downloads: Downloads::default(),
         lanes: connections::Lanes::default(),
         diffs: Arc::default(),
@@ -187,6 +204,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             proxies: config.proxies,
         },
     });
+    connections::schedule_runs::begin(&daemon);
     tokio::spawn(connections::watching::keep(Arc::clone(&daemon)));
     let own = Arc::clone(&daemon);
     tokio::spawn(async move { own.scripts.look_after().await });
@@ -204,6 +222,7 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         let archived = |id: &str| followed.scripts.put_away(id);
         followed.workspaces.follow_repositories(archived).await;
     });
+    connections::pushing::follow(Arc::clone(&daemon));
     let routes = connections::routes(Arc::clone(&daemon));
     let peer = match network {
         Some(Listener::Socket(..)) => Peer::Socket,
@@ -238,6 +257,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
     begun(stopping.follow()).await;
     tracing::info!("stopping");
+    daemon.schedules.stop();
+    daemon.watches.close().await;
     daemon.followers.stop();
     daemon.agents.refuse_new();
     let end = async {
@@ -263,7 +284,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
                 }
             }
         };
-        tokio::join!(daemon.agents.close(), terminals);
+        let updates = daemon.installations.updates.stop();
+        tokio::join!(daemon.agents.close(), terminals, updates);
     };
     let ended = tokio::time::timeout(LIMIT, end).await;
     drop((notice, socket));

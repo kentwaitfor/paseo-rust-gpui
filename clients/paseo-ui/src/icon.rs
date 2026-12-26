@@ -4,6 +4,7 @@
 use gpui::prelude::*;
 use gpui::{Pixels, Svg, svg};
 
+use crate::color::Color;
 use crate::layout::Sizing;
 use crate::provider_icon::ProviderIcon;
 
@@ -45,6 +46,7 @@ pub enum Icon {
     CircleDot,
     CircleGauge,
     CircleQuestionMark,
+    CircleSlash,
     CircleX,
     ClipboardPaste,
     Cloud,
@@ -55,6 +57,7 @@ pub enum Icon {
     Copy,
     CopyPlus,
     CopyX,
+    CornerDownLeft,
     CornerUpLeft,
     Cpu,
     Discord,
@@ -91,6 +94,7 @@ pub enum Icon {
     GitMerge,
     GitPullRequest,
     GitPullRequestClosed,
+    GitPullRequestDraft,
     Gitea,
     Globe,
     Hammer,
@@ -108,15 +112,20 @@ pub enum Icon {
     ListChevronsUpDown,
     ListFilter,
     ListTodo,
+    /// Paseo's own: a gear for what a person has to start.
+    Manual,
     Maximize,
+    Maximize2,
     MessageSquare,
     MessageSquareCode,
     MessageSquarePlus,
     Mic,
     MicVocal,
     Microscope,
+    Minimize2,
     Monitor,
     MousePointer,
+    Network,
     /// Paseo's own: a folder with gaps in its line.
     NoProject,
     Package,
@@ -182,6 +191,17 @@ impl Icon {
         ProviderIcon::named(id).map_or(Self::Bot, Self::Provider)
     }
 
+    /// The color of the mark of a host of repositories, if it has one. It is the same in every theme.
+    pub const fn own_color(self) -> Option<Color> {
+        match self {
+            Self::GitLab => Some(Color::hex(0xfc_6d_26)),
+            Self::Gitea => Some(Color::hex(0x60_99_26)),
+            Self::Forgejo => Some(Color::hex(0xfb_92_3c)),
+            Self::Codeberg => Some(Color::hex(0x21_85_d0)),
+            _ => None,
+        }
+    }
+
     const fn file(self) -> &'static str {
         match self {
             Self::Activity => include_str!("../assets/icons/activity.svg"),
@@ -220,6 +240,7 @@ impl Icon {
             Self::CircleDot => include_str!("../assets/icons/circle-dot.svg"),
             Self::CircleGauge => include_str!("../assets/icons/circle-gauge.svg"),
             Self::CircleQuestionMark => include_str!("../assets/icons/circle-question-mark.svg"),
+            Self::CircleSlash => include_str!("../assets/icons/circle-slash.svg"),
             Self::CircleX => include_str!("../assets/icons/circle-x.svg"),
             Self::ClipboardPaste => include_str!("../assets/icons/clipboard-paste.svg"),
             Self::Cloud => include_str!("../assets/icons/cloud.svg"),
@@ -229,6 +250,7 @@ impl Icon {
             Self::Container => include_str!("../assets/icons/container.svg"),
             Self::Copy => include_str!("../assets/icons/copy.svg"),
             Self::CopyPlus => include_str!("../assets/icons/copy-plus.svg"),
+            Self::CornerDownLeft => include_str!("../assets/icons/corner-down-left.svg"),
             Self::CornerUpLeft => include_str!("../assets/icons/corner-up-left.svg"),
             Self::CopyX => include_str!("../assets/icons/copy-x.svg"),
             Self::Cpu => include_str!("../assets/icons/cpu.svg"),
@@ -268,6 +290,9 @@ impl Icon {
             Self::GitPullRequestClosed => {
                 include_str!("../assets/icons/git-pull-request-closed.svg")
             }
+            Self::GitPullRequestDraft => {
+                include_str!("../assets/icons/git-pull-request-draft.svg")
+            }
             Self::Gitea => include_str!("../assets/icons/forges/gitea.svg"),
             Self::Globe => include_str!("../assets/icons/globe.svg"),
             Self::Hammer => include_str!("../assets/icons/hammer.svg"),
@@ -285,15 +310,19 @@ impl Icon {
             Self::ListChevronsUpDown => include_str!("../assets/icons/list-chevrons-up-down.svg"),
             Self::ListFilter => include_str!("../assets/icons/list-filter.svg"),
             Self::ListTodo => include_str!("../assets/icons/list-todo.svg"),
+            Self::Manual => include_str!("../assets/manual-status.svg"),
             Self::Maximize => include_str!("../assets/icons/maximize.svg"),
+            Self::Maximize2 => include_str!("../assets/icons/maximize-2.svg"),
             Self::MessageSquare => include_str!("../assets/icons/message-square.svg"),
             Self::MessageSquarePlus => include_str!("../assets/icons/message-square-plus.svg"),
             Self::MessageSquareCode => include_str!("../assets/icons/message-square-code.svg"),
             Self::Mic => include_str!("../assets/icons/mic.svg"),
             Self::MicVocal => include_str!("../assets/icons/mic-vocal.svg"),
             Self::Microscope => include_str!("../assets/icons/microscope.svg"),
+            Self::Minimize2 => include_str!("../assets/icons/minimize-2.svg"),
             Self::Monitor => include_str!("../assets/icons/monitor.svg"),
             Self::MousePointer => include_str!("../assets/icons/mouse-pointer-2.svg"),
+            Self::Network => include_str!("../assets/icons/network.svg"),
             Self::NoProject => include_str!("../assets/no-project.svg"),
             Self::Package => include_str!("../assets/icons/package.svg"),
             Self::Palette => include_str!("../assets/icons/palette.svg"),

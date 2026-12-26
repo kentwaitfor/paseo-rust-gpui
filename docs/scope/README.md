@@ -29,22 +29,22 @@ In the two phase columns, `out` means the port leaves it out, and `-` means the 
 
 | Phase | Files that decide the phase | Live files |
 | --- | --- | --- |
-| 1. First agent | 109 | 33 |
+| 1. First agent | 107 | 33 |
 | 2. Providers | 62 | 43 |
-| 3. Daily use | 225 | 8 |
-| 7. Breadth | 84 | 14 |
+| 3. Daily use | 224 | 8 |
+| 7. Breadth | 83 | 14 |
 
 Some files have single tests which need more than the phase of the file builds.
-[`later-tests.tsv`](later-tests.tsv) moves these tests to the phase that builds what they need. The other tests of those
-files still decide the phase of the file. No test was dropped.
+[`later-tests.tsv`](later-tests.tsv) moves these tests to the phase that builds what they need. A test that passes
+earlier is taken off that list. The other tests of those files still decide the phase of the file. No test was dropped.
 
 OpenCode 1 is left out for now, by the maintainer's decision of 25 December 2026. The port runs OpenCode 2 only, so tests
 that Paseo runs with both versions count with OpenCode 2.
 
-| From | To Phase 2 | To Phase 3 | To Phase 7 |
-| --- | --- | --- | --- |
-| Phase 1 | 5 | 28 | 15 |
-| Phase 2 | | 10 | 12 |
+| From | To Phase 3 | To Phase 7 |
+| --- | --- | --- |
+| Phase 1 | 1 | 28 |
+| Phase 2 | | 23 |
 
 Browser tests that need nothing special from the daemon are in Phase 3, because that is when it first
 serves Paseo's web app every day.
@@ -58,34 +58,40 @@ test of switching in the app that needs no plugin.
 
 | Phase | Files |
 | --- | --- |
-| 4. Shared screens and desktop | 284 |
+| 4. Shared screens and desktop | 291 |
 | 5. iOS | 55 |
 | 6. Browser only | 3 |
-| 7. Breadth | 62 |
+| 7. Breadth | 55 |
 
 Screens for narrow widths are in Phase 4, because the shared screens are built for them from the start.
 
 ## Left out
 
-114 files have no phase at all:
+118 files have no phase at all:
 
 - 49 Android scripts, 17 website files, and 1 Windows test
 - 26 notes, pictures and fixtures, and 1 empty placeholder, which are not tests
 - 6 checks of how React Native draws the terminal, and 5 tests of Electron itself or its package
-- 4 tests of the `paseo` command's own code, which the port keeps as it is
+- 8 tests of the `paseo` command's own code, which the port keeps as it is
 - 3 tests of a client against a daemon older than 0.22.4
 - 2 that only concern Paseo's Expo developer tools
 
 ## Choices this makes
 
-The plan already settled these: voice, schedules, Hub, outside MCP access, the in-app browser,
-third-party plugins and other providers wait until Phase 7, and the Claude and Codex usage meters are
-left out because they reuse sign-in tokens.
+The plan already settled these: voice, Hub, outside MCP access, third-party plugins and
+other providers wait until Phase 7, and the Claude and Codex usage meters are left out because they
+reuse sign-in tokens.
 
-The plan does not mention these. The maintainer chose Phase 7 for all of them:
+The in-app browser of the desktop app was in Phase 7 at first. The maintainer moved it to Phase 4. Schedules were in
+Phase 7 too. The maintainer moved the daemon's part to Phase 3, and their screens stay in Phase 7.
+
+The plan did not mention these at first. The maintainer chose Phase 7 for all of them:
 
 1. **Connected hosts**: reaching one daemon through another, and network tunnels such as Tailscale.
 2. **App languages other than English.**
 3. **In-app updates** and release channels.
+4. **Updates of the daemon** that it installs itself.
+5. **Tools with which agents use a browser.**
+6. **Usage of accounts**, as the providers' plans count it.
 
 Plugin screens stay open until decision 6 is made. They are in Phase 7 until then.

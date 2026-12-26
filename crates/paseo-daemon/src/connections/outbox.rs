@@ -33,6 +33,7 @@ mod icons;
 mod labels;
 mod looks;
 mod notices;
+mod programs;
 mod setups;
 mod terminals;
 mod workspaces;
@@ -129,6 +130,8 @@ struct Wanted {
     workspaces: Vec<workspaces::WantedWorkspaces>,
     /// The workspaces that come back just now.
     returning: HashSet<String>,
+    /// The new workspaces whose first agent is about to start.
+    expecting: HashSet<String>,
     queues: Vec<conversations::WantedQueue>,
     heads: Vec<archives::WantedHead>,
     events: Vec<(String, Vec<Event>)>,
@@ -136,9 +139,12 @@ struct Wanted {
     notifying: Vec<(String, Event)>,
     /// Where the user is, once the client has said it.
     presence: Option<Presence>,
+    /// The address for messages, if the client is on a phone.
+    phone: Option<String>,
     /// Creations, by kind and by the key that the client gave them.
     creations: Vec<(String, CreationSnapshotKind, String)>,
     setups: Vec<setups::WantedSetup>,
+    programs: Vec<programs::WantedProgram>,
     /// Lists of clients, and whether they have programs too.
     clients: Vec<(String, bool)>,
     /// Copies of the labels, and the last change that each one has.
@@ -322,6 +328,7 @@ impl Outbox {
             wanted.events.len(),
             wanted.creations.len(),
             wanted.setups.len(),
+            wanted.programs.len(),
             wanted.clients.len(),
             wanted.files.len(),
             wanted.terminals.len(),
@@ -371,6 +378,9 @@ impl Outbox {
         wanted.notifying.retain(|(id, _)| id != subscription);
         wanted.creations.retain(|(id, ..)| id != subscription);
         wanted.setups.retain(|one| one.subscription != subscription);
+        wanted
+            .programs
+            .retain(|one| one.subscription != subscription);
         wanted.clients.retain(|(id, _)| id != subscription);
         wanted.timelines.retain(|(id, _)| id != subscription);
         wanted.files.retain(|(id, _)| id != subscription);
@@ -411,6 +421,10 @@ impl Outbox {
             }
             Update::Checkout(folder) => self.checkout(folder, daemon),
             Update::Workspace(id) => self.workspace(id, daemon).await,
+            Update::Expects(id) => {
+                self.wanted().expecting.insert(id.clone());
+                vec![]
+            }
             Update::Returns(id) => {
                 self.wanted().returning.insert(id.clone());
                 vec![]
@@ -427,9 +441,11 @@ impl Outbox {
             Update::Label(news) => self.label(news),
             Update::Queue { agent, .. } => self.queue(agent, daemon).await,
             // These are for agents that follow other agents.
-            Update::Message { .. } | Update::Leaves(_) | Update::Stays(_) | Update::Left(_) => {
-                vec![]
-            }
+            Update::Message { .. }
+            | Update::Leaves(_)
+            | Update::Stays(_)
+            | Update::Left(_)
+            | Update::Missed(_) => vec![],
             Update::Settings => self.settings(daemon),
             Update::Providers(offer) => self.providers(offer),
             Update::Mark(_) => Vec::new(),
@@ -450,6 +466,7 @@ impl Outbox {
             Update::Clients => self.client_list(daemon),
             Update::Creation(at) => self.creation(at),
             Update::Setup(news) => self.setup(news),
+            Update::Program(news) => self.program(news),
             Update::Notice(notice) => match self.form.old {
                 Some(old) => self.old_notice(old, notice, daemon).await,
                 None => self.notice(notice, daemon),

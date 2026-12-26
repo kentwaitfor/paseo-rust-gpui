@@ -132,6 +132,11 @@ impl Launch {
         command
     }
 
+    /// A variable that the user's settings give this program.
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        self.environment.get(name).map(String::as_str)
+    }
+
     /// A variable as the program sees it.
     pub fn variable(&self, name: &str) -> Option<OsString> {
         let own = self.environment.get(name).map(OsString::from);

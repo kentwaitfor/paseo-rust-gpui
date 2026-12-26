@@ -32,7 +32,7 @@ impl Workspaces {
         self.decide_background(&mut wishes)?;
         let project = match &wishes.project {
             Some(id) => self.usable_project(id)?,
-            None => self.source_project(new, around)?,
+            None => self.source_project(new.source, new.is_managed, new.repository, around)?,
         };
         if let Some(index) = self
             .projects
@@ -60,23 +60,40 @@ impl Workspaces {
         Ok(self.add(&folder, Some(project), around, wishes))
     }
 
+    /// Makes another workspace in a worktree that Paseo made, in the project of the repository. Returns its id.
+    pub fn create_in_known_worktree(
+        &mut self,
+        folder: &Folder,
+        repository: &Folder,
+        around: &Surroundings,
+        mut wishes: Wishes,
+    ) -> Result<String, CreateError> {
+        self.decide_background(&mut wishes)?;
+        let is_managed = folder.managed != Managed::Outside;
+        let project = self.source_project(folder.path, is_managed, repository, around)?;
+        Ok(self.add(folder, Some(project), around, wishes))
+    }
+
+    /// `source` is a folder in the repository.
     fn source_project(
         &mut self,
-        new: &NewWorktree,
+        source: &str,
+        is_managed: bool,
+        repository: &Folder,
         around: &Surroundings,
     ) -> Result<String, CreateError> {
-        if new.is_managed || new.repository.managed != Managed::Outside {
+        if is_managed || repository.managed != Managed::Outside {
             return Err(CreateError::FromManaged);
         }
         let at = |folder: &str| {
             let mut active = self.workspaces.iter().filter(|one| self.is_active(one));
             active.find(|one| one.cwd == folder)
         };
-        if let Some(workspace) = at(new.source).or_else(|| at(new.repository.path)) {
+        if let Some(workspace) = at(source).or_else(|| at(repository.path)) {
             let project = workspace.project_id.clone();
             return project.ok_or(CreateError::FromProjectless);
         }
-        let project = self.project_at(new.repository, around);
+        let project = self.project_at(repository, around);
         project.ok_or(CreateError::FromManaged)
     }
 }
@@ -142,6 +159,38 @@ mod tests {
         create(&mut known, "/trees/fix/app", Wishes::default()).unwrap();
         assert_eq!(known.workspaces[1].project_id, made.project_id);
         assert_eq!(known.projects.len(), 1);
+    }
+
+    #[test]
+    fn a_second_workspace_in_a_worktree_stays_in_the_project_of_the_repository() {
+        let mut known = Workspaces::default();
+        create(&mut known, "/code/repo", Wishes::default()).unwrap();
+        let ours = Checkout::Git {
+            root: "/trees/fix".into(),
+            branch: Some("fix".into()),
+            remote: None,
+            main_root: Some("/code/repo".into()),
+            ours: Some(Ours::default()),
+        };
+        let at = |path: &'static str, checkout| Folder {
+            path,
+            real_path: path,
+            checkout,
+            managed: Managed::Outside,
+        };
+        let around = Surroundings {
+            server_id: "srv",
+            now: "2026-01-01T00:00:00.000Z",
+            random_id: &|| "0".repeat(16),
+        };
+        let main = REPOSITORY;
+        let (folder, repository) = (at("/trees/fix", &ours), at("/code/repo", &main));
+        let made = known.create_in_known_worktree(&folder, &repository, &around, Wishes::default());
+        let id = made.unwrap();
+        let first = known.workspaces[0].project_id.clone();
+        let second = known.workspaces.iter().find(|one| one.workspace_id == id);
+        assert_eq!(second.unwrap().project_id, first);
+        assert_eq!((known.workspaces.len(), known.projects.len()), (2, 1));
     }
 
     #[test]
