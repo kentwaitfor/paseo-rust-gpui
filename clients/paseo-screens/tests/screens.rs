@@ -43,6 +43,7 @@ use paseo_screens::{
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
 use paseo_ui::device::{Device, PhoneApp};
+use paseo_ui::download;
 use paseo_ui::driver::Driver;
 use paseo_ui::find_bar::Names;
 use paseo_ui::names::{self as shell, Name};
@@ -75,6 +76,10 @@ mod changing;
 mod commands;
 #[path = "screens/content_width.rs"]
 mod content_width;
+#[path = "screens/explorer.rs"]
+mod explorer;
+#[path = "screens/files.rs"]
+mod files;
 #[path = "screens/find.rs"]
 mod find;
 #[path = "screens/forks.rs"]
@@ -145,7 +150,9 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 struct Asked {
     page: new_workspace::AskedByPage,
     background_work: background_work::Wishes,
-    notes: RefCell<Vec<String>>,
+    notes: Rc<RefCell<Vec<String>>>,
+    explorer: explorer::Folders,
+    files: files::Files,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
     terminals: Heard<FromTerminal>,
@@ -187,7 +194,9 @@ impl Default for Asked {
         Self {
             page: Default::default(),
             background_work: Default::default(),
-            notes: RefCell::default(),
+            notes: Rc::default(),
+            explorer: Default::default(),
+            files: Default::default(),
             folders: RefCell::default(),
             lists: Heard::default(),
             terminals: Heard::default(),
@@ -544,11 +553,21 @@ impl Daemon for Asked {
         }])))
     }
 
+    fn open_file(
+        &self,
+        file: ReadFile,
+        hear: Hear<paseo_client::files::open::News>,
+        cx: &mut gpui::App,
+    ) -> Rc<dyn paseo_screens::OpenFile> {
+        self.note(format!("open {} in {}", file.path, file.workspace));
+        self.files.open(file, self.notes.clone(), hear, cx)
+    }
+
     fn read_file(&self, file: ReadFile) -> Answer<Read> {
-        let path = file.path;
+        let (path, folder) = (file.path, file.workspace);
         self.note(match &file.unless {
-            Some(known) => format!("read {path} unless {known}"),
-            None => format!("read {path}"),
+            Some(known) => format!("read {path} in {folder} unless {known}"),
+            None => format!("read {path} in {folder}"),
         });
         let revision = self.revision.borrow().clone();
         let about = AboutFile {
@@ -746,6 +765,38 @@ impl Daemon for Asked {
         }
         self.answer(true)
     }
+
+    fn download(
+        &self,
+        file: ReadFile,
+        mut hear: Hear<download::Progress>,
+        cx: &mut gpui::App,
+    ) -> Task<Result<(), String>> {
+        self.note(format!("download {} in {}", file.path, file.workspace));
+        let half = download::Progress::new(5, 10, Duration::from_secs(1));
+        hear(half.expect("something to come"), cx);
+        self.answer_later((), cx)
+    }
+
+    fn folders(
+        &self,
+        workspace: &str,
+        hear: Hear<paseo_client::files::folders::Folders>,
+        _: &mut gpui::App,
+    ) -> Rc<dyn paseo_screens::Tree> {
+        self.explorer.folders(workspace, self.notes.clone(), hear)
+    }
+
+    fn checkout(
+        &self,
+        folder: &str,
+        hear: Hear<paseo_screens::FromCheckout>,
+        cx: &mut gpui::App,
+    ) -> Rc<dyn paseo_screens::Checkout> {
+        let refuses = self.refuses.borrow().clone();
+        self.explorer
+            .checkout(folder, self.notes.clone(), refuses, hear, cx)
+    }
 }
 
 struct App {
@@ -829,6 +880,17 @@ impl App {
             switches_providers: true,
             keeps_profiles: true,
             directory: directory(agents),
+            can: paseo_screens::Can {
+                change_files: true,
+                duplicate_files: true,
+                list_commits: true,
+                refresh: true,
+                discard: true,
+                set_base: true,
+                set_auto_merge: true,
+                use_other_forges: true,
+                tell_checks: paseo_client::checkouts::checks::Telling::All,
+            },
             ..Told::default()
         }
     }
@@ -2125,6 +2187,8 @@ fn a_box_that_sends_takes_no_files() {
     assert!(app.asked.take().is_empty());
 }
 
+#[path = "screens/request.rs"]
+mod request;
 #[path = "screens/sidebar.rs"]
 mod sidebar;
 #[path = "screens/sidebar_order.rs"]

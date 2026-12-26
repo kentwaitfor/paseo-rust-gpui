@@ -170,3 +170,57 @@ fn without_an_action_there_is_no_button() {
         assert!(person.driver.find(&name).is_none());
     }
 }
+
+/// The step that a wide window has beside the menu is not in there twice.
+#[test]
+fn a_phone_has_every_step_once() {
+    let repository = |ahead, behind| Repository {
+        is_broken: false,
+        is_dirty: false,
+        is_own_worktree: false,
+        base: Base {
+            name: Some("refs/remotes/origin/main".into()),
+            is_current: true,
+            takes_merges: true,
+            ahead,
+            behind,
+        },
+        upstream: Upstream::Tracked,
+        ahead: Some(ahead),
+        behind: Some(behind),
+        can_pull: true,
+        can_push: true,
+    };
+    let order = |ahead, behind| {
+        let repository = repository(ahead, behind);
+        let situation = Situation {
+            repository: &repository,
+            hosting: &Hosting::default(),
+            sets_auto_merge: true,
+            ship: Ship::Request,
+            has_shipped: false,
+            archiving: Archiving::Possible,
+        };
+        let mut person = Person::sees(GitButtonStyle::Menu, situation.actions(idle));
+        person.driver.click(&names::GIT_OPENS_MENU);
+        person.settles();
+        let all = [
+            Action::Pull,
+            Action::Push,
+            Action::PullAndPush,
+            Action::Archive,
+        ];
+        let mut rows: Vec<_> = all
+            .into_iter()
+            .map(|action| (person.driver.find(&names::git_item(action)), action))
+            .map(|(row, action)| (row.expect("a row").top(), action))
+            .collect();
+        rows.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("a place"));
+        rows.into_iter()
+            .map(|(_, action)| action)
+            .collect::<Vec<_>>()
+    };
+    use Action::{Archive, Pull, PullAndPush, Push};
+    assert_eq!(order(0, 1), [Pull, Push, PullAndPush, Archive]);
+    assert_eq!(order(1, 0), [Push, Pull, PullAndPush, Archive]);
+}

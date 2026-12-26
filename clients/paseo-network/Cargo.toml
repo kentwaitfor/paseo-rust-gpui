@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 getrandom = "0.4"
+paseo-changes = { path = "../paseo-changes" }
 paseo-client = { path = "../paseo-client" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-relay = { path = "../../crates/paseo-relay" }
@@ -51,6 +52,9 @@ web-sys = { version = "0.3", features = [
   "IdbTransaction",
   "IdbTransactionMode",
   "MessageEvent",
+  "RequestCredentials",
+  "RequestInit",
+  "RequestRedirect",
   "Response",
   "WebSocket",
   "Window",

@@ -496,6 +496,7 @@ fn filled(size: Size<Pixels>) -> Driver {
         shell.set_window_buttons(WindowButtons::Outside, cx);
         let screen = Screen {
             header: Some(cx.new(|_| Filling(TITLE)).into()),
+            actions: None,
             body: cx.new(|_| Filling(BODY)).into(),
         };
         shell.show(screen, cx);
@@ -754,7 +755,14 @@ fn scrolling(phone_app: bool) -> Driver {
         shell.set_window_buttons(WindowButtons::Outside, cx);
         shell.let_scrollers_keep_fingers(phone_app);
         let body = cx.new(|_| SidewaysBody).into();
-        shell.show(Screen { header: None, body }, cx);
+        shell.show(
+            Screen {
+                header: None,
+                actions: None,
+                body,
+            },
+            cx,
+        );
         shell.start(cx);
         shell
     })
@@ -791,6 +799,7 @@ fn exploring(size: Size<Pixels>, buttons: WindowButtons, is_open: bool) -> (Driv
         shell.set_window_buttons(buttons, cx);
         let screen = Screen {
             header: Some(cx.new(|_| Filling(TITLE)).into()),
+            actions: None,
             body: cx.new(|_| Filling(BODY)).into(),
         };
         shell.show(screen, cx);
@@ -932,7 +941,10 @@ fn on_a_phone_the_explorer_comes_from_the_right() {
     driver.click(&names::EXPLORER_CLOSE);
     driver.wait(ARRIVED);
     assert_eq!(at(&mut driver), None);
-    assert_eq!(*moves.borrow(), [ExplorerMoved::Over; 2]);
+    assert_eq!(
+        *moves.borrow(),
+        [true, false, true, false].map(ExplorerMoved::Over)
+    );
 }
 
 #[test]

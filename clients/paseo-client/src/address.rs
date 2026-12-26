@@ -168,6 +168,33 @@ impl Address {
         self.url.host_str().filter(|_| self.way == Way::Network)
     }
 
+    /// Where the same daemon hands out the file that a token stands for. Only one that is reached
+    /// directly over the network does that.
+    #[must_use]
+    pub fn download(&self, token: &str) -> Option<String> {
+        if self.way != Way::Network {
+            return None;
+        }
+        let scheme = if self.is_secure() { "https" } else { "http" };
+        let mut url = Url::parse(&format!("{scheme}://{}", self.authority()))
+            .expect("a host and a port that were in an address");
+        url.set_path("/api/files/download");
+        url.query_pairs_mut().append_pair("token", token);
+        Some(url.into())
+    }
+
+    fn is_secure(&self) -> bool {
+        self.url.scheme() == "wss"
+    }
+
+    /// The host and the port, without a name or a password.
+    fn authority(&self) -> &str {
+        let authority = self.url.authority();
+        authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host)
+    }
+
     /// Whether what is sent there never leaves this machine.
     pub fn is_local(&self) -> bool {
         if self.ssh().is_some() {
@@ -258,9 +285,31 @@ mod tests {
             let address: Address = address.parse().unwrap();
             assert_eq!(address.direct_host(), Some(host));
         }
+    }
+
+    #[test]
+    fn a_daemon_hands_out_files_where_it_listens() {
+        for (address, download) in [
+            (
+                "ws://localhost:6869/ws",
+                "http://localhost:6869/api/files/download?token=a%26b",
+            ),
+            (
+                "wss://me:secret@example.com/paseo/ws?x=1",
+                "https://example.com/api/files/download?token=a%26b",
+            ),
+            (
+                "ws://[::1]:6869/ws",
+                "http://[::1]:6869/api/files/download?token=a%26b",
+            ),
+        ] {
+            let parsed: Address = address.parse().unwrap();
+            assert_eq!(parsed.download("a&b").as_deref(), Some(download));
+        }
         let key = PublicKey::read(&format!("{}=", "A".repeat(43))).unwrap();
         let relayed = Address::at_relay("relay.example", true, "srv", key).unwrap();
         for elsewhere in [relayed, Address::at_socket("/a/owner.sock")] {
+            assert_eq!(elsewhere.download("a"), None);
             assert_eq!(elsewhere.direct_host(), None);
         }
     }

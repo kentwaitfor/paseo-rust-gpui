@@ -75,7 +75,7 @@ impl Screens {
             // Above the box, and gone with it.
             Subject::Agent(id) => self.has_box(&id).then_some(Parent::Agent(id)),
             Subject::Subagent(SubagentKey { agent, id }) => Some(Parent::Subagent { agent, id }),
-            Subject::Terminal(_) | Subject::Draft(_) => None,
+            _ => None,
         }
     }
 

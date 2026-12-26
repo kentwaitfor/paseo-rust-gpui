@@ -28,14 +28,14 @@ impl Screens {
         let open = self.tabs.values().flat_map(|tabs| tabs.open());
         open.filter_map(|open| match open {
             Subject::Subagent(key) => Some(key),
-            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
+            _ => None,
         })
     }
 
     pub(crate) fn shown_subagent(&self) -> Option<SubagentKey> {
         match self.shown_tab()? {
             Subject::Subagent(key) => Some(key.clone()),
-            Subject::Agent(_) | Subject::Terminal(_) | Subject::Draft(_) => None,
+            _ => None,
         }
     }
 
@@ -82,9 +82,9 @@ impl Screens {
             move |screens, view, event, window, cx| match event {
                 ChatEvent::LoadOlder => screens.daemon.load_older_of_subagent(&own),
                 ChatEvent::Enlarge(picture) => screens.enlarge(picture.clone(), window, cx),
-                // There is no view of a file yet. The rest is only for the chats of agents.
-                ChatEvent::OpenFile(_)
-                | ChatEvent::WriteCommand(_)
+                ChatEvent::OpenFile(path) => screens.open_mentioned(path, cx),
+                // These are only for the chats of agents.
+                ChatEvent::WriteCommand(_)
                 | ChatEvent::Answer { .. }
                 | ChatEvent::LoadEnd
                 | ChatEvent::Rewind { .. }

@@ -403,6 +403,20 @@ impl Control {
         self
     }
 
+    /// Tells screen readers whether what it opens is open.
+    #[must_use]
+    pub fn expanded(mut self, is_expanded: bool) -> Self {
+        self.button = self.button.aria_expanded(is_expanded);
+        self
+    }
+
+    /// What a screen reader calls it, if its text says less.
+    #[must_use]
+    pub fn labelled(mut self, label: impl Into<SharedString>) -> Self {
+        self.button = self.button.aria_label(label);
+        self
+    }
+
     pub fn tooltip(mut self, tooltip: Tooltip) -> Self {
         self.hint = Some(Hint::Tooltip(tooltip));
         self

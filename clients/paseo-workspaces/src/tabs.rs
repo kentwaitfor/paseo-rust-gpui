@@ -1,7 +1,8 @@
-//! The tabs of an open workspace, one for each of its agents and terminals, and for the agents that
-//! the user is about to start.
+//! The tabs of an open workspace: one for each of its agents and terminals, those for the agents
+//! that the user is about to start, and those of files that the user opened, of what changed in
+//! the workspace, and of commits.
 //!
-//! The original also has tabs for files and more, and can put several beside each other.
+//! The original has more kinds of them, and can put several beside each other.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use crate::key::WorkspaceKey;
 use crate::state::State;
 use crate::subagents::Row;
 
-/// What a tab is about, with the daemon's ID of it.
+/// What a tab is about: the daemon's ID of it, the path of a file, or the whole name of a commit.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Subject {
     Agent(String),
@@ -28,6 +29,54 @@ pub enum Subject {
     Subagent(SubagentKey),
     /// An agent that is not there yet, with the client's own name for it.
     Draft(String),
+    /// In the folder of the workspace, or a full path. See [`FileSpot`].
+    File(String),
+    /// Everything that changed in the workspace.
+    Changes,
+    Commit(String),
+}
+
+/// The file among the changes that the user wanted to see last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WantedFile {
+    pub path: String,
+    /// In milliseconds since 1970.
+    pub at: i64,
+}
+
+/// A file that somebody points at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSpot {
+    path: String,
+    lines: Option<Lines>,
+}
+
+/// Some lines of a file, from the first to the last. Their numbers are from one on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lines {
+    pub start: u64,
+    pub end: Option<u64>,
+}
+
+impl FileSpot {
+    /// `None` if the path says nothing. An end before the start does not count.
+    pub fn new(path: &str, start: Option<u64>, end: Option<u64>) -> Option<Self> {
+        let path = path.trim().replace('\\', "/");
+        let start = start.filter(|start| *start > 0);
+        let lines = start.map(|start| Lines {
+            start,
+            end: end.filter(|end| *end >= start),
+        });
+        (!path.is_empty()).then_some(Self { path, lines })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    pub fn lines(&self) -> Option<Lines> {
+        self.lines
+    }
 }
 
 /// What has a tab, from left to right, and which of them is to see.
@@ -49,6 +98,10 @@ pub struct Tabs {
     setups: BTreeMap<String, DraftSetup>,
     /// The terminals of scripts that have just started, which no list has yet.
     started: BTreeSet<String>,
+    /// Where the user went last in the open files.
+    lines: BTreeMap<String, Lines>,
+    /// Where the user went last in the changes.
+    changed: Option<WantedFile>,
 }
 
 /// What a tab shows.
@@ -82,6 +135,8 @@ impl Tabs {
             starting: BTreeMap::new(),
             setups: BTreeMap::new(),
             started: BTreeSet::new(),
+            lines: BTreeMap::new(),
+            changed: None,
         }
     }
 
@@ -92,6 +147,8 @@ impl Tabs {
         selected: Option<Subject>,
         asked: BTreeSet<String>,
         setups: BTreeMap<String, DraftSetup>,
+        lines: BTreeMap<String, Lines>,
+        changed: Option<WantedFile>,
     ) -> Self {
         Self {
             workspace,
@@ -103,12 +160,26 @@ impl Tabs {
             starting: BTreeMap::new(),
             setups,
             started: BTreeSet::new(),
+            lines,
+            changed,
         }
     }
 
     /// Whether there is no difference that lasts until the next start.
     pub(crate) fn is_kept_as(&self, other: &Self) -> bool {
-        (&self.open, &self.selected, &self.asked) == (&other.open, &other.selected, &other.asked)
+        (
+            &self.open,
+            &self.selected,
+            &self.asked,
+            &self.lines,
+            &self.changed,
+        ) == (
+            &other.open,
+            &other.selected,
+            &other.asked,
+            &other.lines,
+            &other.changed,
+        )
     }
 
     /// The agents that the user asked for.
@@ -132,7 +203,7 @@ impl Tabs {
     pub fn agents(&self) -> impl Iterator<Item = &String> {
         self.open.iter().filter_map(|open| match open {
             Subject::Agent(id) => Some(id),
-            Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => None,
+            _ => None,
         })
     }
 
@@ -140,7 +211,7 @@ impl Tabs {
     pub fn drafts(&self) -> impl Iterator<Item = &String> {
         self.open.iter().filter_map(|open| match open {
             Subject::Draft(id) => Some(id),
-            Subject::Agent(_) | Subject::Terminal(_) | Subject::Subagent(_) => None,
+            _ => None,
         })
     }
 
@@ -189,6 +260,51 @@ impl Tabs {
     /// There is a new list of terminals, which has all that have started before.
     pub fn forget_started(&mut self) {
         self.started.clear();
+    }
+
+    /// Goes to a file, which has one tab whatever lines of it the user wants to see.
+    pub fn go_to_file(&mut self, file: &FileSpot) {
+        self.go_to(Subject::File(file.path.clone()));
+        match file.lines {
+            Some(lines) => self.lines.insert(file.path.clone(), lines),
+            None => self.lines.remove(&file.path),
+        };
+    }
+
+    /// Goes to a file that the user picked in a list. It takes the place of the file that is to
+    /// see, so that a look through many files leaves one tab.
+    pub fn look_at_file(&mut self, file: &FileSpot) {
+        let subject = Subject::File(file.path.clone());
+        if let Some(Subject::File(shown)) = self.selected.clone()
+            && !self.open.contains(&subject)
+        {
+            let shown = Subject::File(shown);
+            let places = self.open.iter_mut().chain(&mut self.recent);
+            for place in places.filter(|place| **place == shown) {
+                *place = subject.clone();
+            }
+            if let Subject::File(path) = &shown {
+                self.lines.remove(path);
+            }
+            self.selected = Some(subject);
+        }
+        self.go_to_file(file);
+    }
+
+    /// Goes to the changes, and there to a file if somebody picked one.
+    pub fn go_to_changes(&mut self, file: Option<WantedFile>) {
+        self.go_to(Subject::Changes);
+        self.changed = file;
+    }
+
+    /// The file that the user picked last to see its changes.
+    pub fn changed_file(&self) -> Option<&WantedFile> {
+        self.changed.as_ref()
+    }
+
+    /// Where the user went last in an open file.
+    pub fn lines(&self, path: &str) -> Option<Lines> {
+        self.lines.get(path).copied()
     }
 
     /// The user is done with these.
@@ -308,7 +424,7 @@ impl Tabs {
             self.close_unless(|subject| match subject {
                 Subject::Agent(id) => is_here(id) || asked.contains(id),
                 // These stay until the user closes them, as in the original.
-                Subject::Terminal(_) | Subject::Subagent(_) | Subject::Draft(_) => true,
+                _ => true,
             });
         }
         self.leaving.retain(|id| match agents.get(&**id) {
@@ -337,8 +453,8 @@ impl Tabs {
         if list.progress == Progress::Ready {
             let started = self.started.clone();
             self.close_unless(|subject| match subject {
-                Subject::Agent(_) | Subject::Subagent(_) | Subject::Draft(_) => true,
                 Subject::Terminal(id) => list.get(id).is_some() || started.contains(id),
+                _ => true,
             });
         }
         let runs_script = |id: &String| {
@@ -365,6 +481,15 @@ impl Tabs {
     ) -> Vec<Tab> {
         let tab = |subject: &Subject| {
             let is_selected = self.selected.as_ref() == Some(subject);
+            let plain = |title| Tab {
+                title: Some(title),
+                state: None,
+                provider: None,
+                is_unsaved: false,
+                last_activity: None,
+                is_selected,
+                subject: subject.clone(),
+            };
             let subject = subject.clone();
             match &subject {
                 Subject::Agent(id) => {
@@ -423,6 +548,9 @@ impl Tabs {
                         subject,
                     }
                 }
+                Subject::File(path) => plain(file_name(path).into()),
+                Subject::Changes => plain("Diff".into()),
+                Subject::Commit(sha) => plain(sha.chars().take(7).collect()),
             }
         };
         self.open.iter().map(tab).collect()
@@ -454,9 +582,14 @@ impl Tabs {
         };
         self.open.remove(at);
         self.recent.retain(|recent| recent != subject);
-        if let Subject::Draft(id) = subject {
-            self.starting.remove(id);
-            self.setups.remove(id);
+        match subject {
+            Subject::Draft(id) => {
+                self.starting.remove(id);
+                self.setups.remove(id);
+            }
+            Subject::File(path) => drop(self.lines.remove(path)),
+            Subject::Changes => self.changed = None,
+            _ => {}
         }
         if self.selected.as_ref() == Some(subject) {
             let next = self.open.get(at).or(self.open.last());
@@ -486,6 +619,12 @@ fn workspace_id(agent: &Agent) -> Option<&str> {
         .workspace_id
         .as_deref()
         .filter(|id| !id.is_empty())
+}
+
+/// The last part of a path that says something.
+fn file_name(path: &str) -> &str {
+    let mut parts = path.rsplit('/');
+    parts.find(|part| !part.is_empty()).unwrap_or(path)
 }
 
 /// The original starts agents with a name that says nothing.
@@ -857,6 +996,52 @@ mod tests {
         assert_eq!(titles, [Some("Look around"), Some("Explore"), None]);
         assert_eq!(shown[0].state, Some(State::Failed));
         assert_eq!((shown[2].state, &shown[2].provider), (None, &None));
+    }
+
+    #[test]
+    fn a_look_through_files_leaves_one_tab() {
+        let spot = |path, line| FileSpot::new(path, line, None).unwrap();
+        let file = |path: &str| Subject::File(path.into());
+        let mut tabs = tabs();
+        tabs.go_to_file(&spot("a", Some(3)));
+        tabs.go_to(Subject::Terminal("t".into()));
+        // What is to see is no file.
+        tabs.look_at_file(&spot("b", None));
+        let terminal = Subject::Terminal("t".into());
+        assert_eq!(tabs.open(), [file("a"), terminal.clone(), file("b")]);
+        // This one is open already.
+        tabs.look_at_file(&spot("a", None));
+        assert_eq!(tabs.selected(), Some(&file("a")));
+        tabs.look_at_file(&spot("c", None));
+        assert_eq!(tabs.open(), [file("c"), terminal, file("b")]);
+        assert_eq!(tabs.selected(), Some(&file("c")));
+        assert!(!tabs.alive().contains(&file("a")));
+    }
+
+    #[test]
+    fn a_file_has_one_tab_for_all_its_lines() {
+        let spot = |path, start, end| FileSpot::new(path, start, end).unwrap();
+        let mut tabs = tabs();
+        tabs.go_to_file(&spot(" src\\a.rs ", Some(3), Some(5)));
+        tabs.go_to_file(&spot("b/", None, None));
+        assert_eq!(tabs.lines("src/a.rs").unwrap().end, Some(5));
+        tabs.go_to_file(&spot("src/a.rs", Some(3), Some(2)));
+        let end = tabs.lines("src/a.rs").map(|lines| lines.end);
+        assert_eq!(end, Some(None));
+        let file = |path: &str| Subject::File(path.into());
+        assert_eq!(tabs.open(), [file("src/a.rs"), file("b/")]);
+        assert_eq!(tabs.selected(), Some(&file("src/a.rs")));
+        tabs.follow([].into_iter(), true);
+        tabs.follow_terminals(&list(Progress::Ready, &[]), &[]);
+        let titles = tabs
+            .shown(|_| None, &none_yet(), &Default::default())
+            .into_iter();
+        let titles: Vec<_> = titles.filter_map(|tab| tab.title).collect();
+        assert_eq!(titles, ["a.rs", "b"]);
+        tabs.close(&[file("src/a.rs")]);
+        assert_eq!(tabs.lines("src/a.rs"), None);
+        assert_eq!(FileSpot::new("  ", Some(1), None), None);
+        assert_eq!(spot("a", Some(0), Some(2)).lines(), None);
     }
 
     #[test]

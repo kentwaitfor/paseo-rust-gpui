@@ -3,6 +3,7 @@
 mod finding;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod finding_tests;
+mod folder;
 #[cfg(not(any(target_family = "wasm", target_os = "ios")))]
 mod local;
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -25,12 +26,15 @@ use jiff::Zoned;
 use paseo_client::Failure;
 use paseo_client::address::{Address, PublicKey, Ssh};
 use paseo_client::chat::Place;
-use paseo_client::checkouts::branches::lists_worktrees;
+use paseo_client::checkouts::branches::{self, lists_worktrees};
+use paseo_client::checkouts::checks::Telling;
+use paseo_client::checkouts::lists_commits;
 use paseo_client::connection::State;
 use paseo_client::creation::{Boundary, NewAgent};
 use paseo_client::directory::{ArchiveWish, Choice, Notice, WishNews};
-use paseo_client::files::folders::Found;
-use paseo_client::files::{Read, ReadFile};
+use paseo_client::files::folders::{Folders, Found};
+use paseo_client::files::open::{News as FileNews, Trouble};
+use paseo_client::files::{FileRead, Read, ReadFile};
 use paseo_client::hello::{self, ClientId, Introduction, Rejection};
 use paseo_client::prompts::{Draft, When};
 use paseo_client::providers::Catalog;
@@ -55,19 +59,21 @@ use paseo_protocol::{
     SubscribeTerminalRequest, TerminalDefaultColors, UploadedFileAttachment, WSClientType,
 };
 use paseo_screens::{
-    Answer, Available, Daemon, Delivery, Fetched, FromTerminal, Hear, History, Page, Prompts,
-    Screens, Setup, Switched, Told, Waited, Web, Withdrawn,
+    Answer, Available, Can, Checkout, Daemon, Delivery, Fetched, FromCheckout, FromTerminal, Hear,
+    History, OpenFile, Page, Prompts, Screens, Setup, Switched, Told, Tree, Waited, Web, Withdrawn,
 };
 use paseo_settings_view::{
     Host, HostChange, Known, Problem, Reach, SettingsScreen, SetupAgain, Speed, Updates, Way,
 };
 use paseo_terminal::profiles::{Launch, Profile};
 use paseo_terminal::session::Abilities;
+use paseo_ui::download::Progress;
 use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::{adding, importing};
 use web_time::Instant;
 
+use crate::download;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::{Destination, Hosts};
 use crate::profiles;
@@ -76,6 +82,7 @@ use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
 use crate::{Kept, background_work};
+use folder::{ShownCheckout, ShownTree};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
@@ -675,6 +682,65 @@ impl Daemon for Shared {
         let (script, terminal) = (script.to_owned(), terminal.to_owned());
         Box::pin(async move { client.stop_script(&script, &terminal).await })
     }
+    fn open_file(
+        &self,
+        file: ReadFile,
+        mut hear: Hear<FileNews>,
+        cx: &mut App,
+    ) -> Rc<dyn OpenFile> {
+        let (file, mut news) = self.client.open_file(&file.workspace, &file.path);
+        let hearing = cx.spawn(async move |cx| {
+            while let Some(news) = news.next().await {
+                cx.update(|cx| hear(news, cx));
+            }
+        });
+        Rc::new(OpenedFile {
+            file,
+            _hearing: hearing,
+        })
+    }
+
+    fn download(
+        &self,
+        file: ReadFile,
+        hear: Hear<Progress>,
+        cx: &mut App,
+    ) -> Task<Result<(), String>> {
+        download::download(self.client.clone(), file, hear, cx)
+    }
+
+    fn folders(&self, workspace: &str, hear: Hear<Folders>, cx: &mut App) -> Rc<dyn Tree> {
+        Rc::new(ShownTree::new(&self.client, workspace, hear, cx))
+    }
+
+    fn checkout(&self, folder: &str, hear: Hear<FromCheckout>, cx: &mut App) -> Rc<dyn Checkout> {
+        Rc::new(ShownCheckout::new(&self.client, folder, hear, cx))
+    }
+}
+
+struct OpenedFile {
+    file: paseo_network::OpenFile,
+    _hearing: Task<()>,
+}
+
+impl OpenFile for OpenedFile {
+    fn look(&self, looks: bool) {
+        self.file.look(looks);
+    }
+
+    fn retry(&self) {
+        self.file.retry();
+    }
+
+    fn read(&self, cx: &mut App) -> Task<Result<FileRead, String>> {
+        let read = self.file.read_bytes();
+        cx.spawn(async move |_| {
+            read.await.map_err(|trouble| match trouble {
+                Trouble::Failed(failure) => why(failure),
+                trouble => trouble.to_string(),
+            })
+        })
+    }
 }
 
 impl Connected {
@@ -811,6 +877,17 @@ fn told(
         profiles: Profile::all(profiles),
         url_host: client.address().direct_host().map(Into::into),
         directory: directory.shown(),
+        can: Can {
+            change_files: can("fsEntryOps"),
+            duplicate_files: can("fsEntryDuplicate"),
+            list_commits: server.is_some_and(|server| lists_commits(server)),
+            refresh: can("checkoutRefresh"),
+            discard: can("checkoutDiscardChanges"),
+            set_base: server.is_some_and(|server| branches::sets_base(server)),
+            set_auto_merge: can("checkoutForgeSetAutoMerge") || can("checkoutGithubSetAutoMerge"),
+            use_other_forges: can("forgeProviders"),
+            tell_checks: server.map(|server| Telling::of(server)).unwrap_or_default(),
+        },
     }
 }
 

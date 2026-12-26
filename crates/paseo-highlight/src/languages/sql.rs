@@ -47,7 +47,9 @@ impl Sql {
                 line.eat_pattern(regex!(r"^[0-9]*(\.[0-9]+)?([eE][-+]?[0-9]+)?"));
                 return Some(Kind::Number);
             }
-            '?' if line.eat_space() || line.is_at_end() || line.eat(';') => return None,
+            '?' if line.eat_space() || line.is_at_end() || line.eat(';') => {
+                return Some(Kind::MacroName);
+            }
             '\'' | '"' => return self.quoted(line, c),
             '-' if line.eat('-') => {
                 line.skip_to_end();

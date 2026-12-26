@@ -6,7 +6,7 @@ use icu_segmenter::LineSegmenter;
 use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness};
 
 /// The places before which a new line may start, in order. White space stays on the line before.
-pub(crate) fn breaks(text: &str) -> Vec<usize> {
+pub fn breaks(text: &str) -> Vec<usize> {
     let bytes = text.as_bytes();
     // Only needed where there is more than ASCII.
     let standard = if text.is_ascii() {
@@ -143,7 +143,7 @@ fn is_wide(c: char) -> bool {
         | '\u{ffe0}'..='\u{ffe6}' | '\u{1f300}'..='\u{1faff}' | '\u{20000}'..='\u{3fffd}')
 }
 
-pub(crate) fn is_space(byte: u8) -> bool {
+pub fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n')
 }
 
@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn breaks_lines_where_chromium_does() {
-        let recorded = include_str!("../../tests/original-breaks.jsonl");
+        let recorded = include_str!("../tests/original-breaks.jsonl");
         let mut wrong = Vec::new();
         for line in recorded.lines() {
             let (text, expected): (String, Vec<usize>) =

@@ -3,6 +3,7 @@
 //! A file comes in pieces, before or instead of an answer in text. [`open`] follows files that
 //! somebody looks at.
 
+pub mod download;
 pub mod folders;
 pub mod open;
 

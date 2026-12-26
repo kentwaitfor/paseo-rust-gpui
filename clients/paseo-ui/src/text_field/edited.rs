@@ -308,15 +308,15 @@ fn line_around(text: &str, at: usize) -> Range<usize> {
 }
 
 /// Places as macOS, iOS and browsers count them.
-pub(super) mod utf16 {
+pub(crate) mod utf16 {
     use std::ops::Range;
 
-    pub(in super::super) fn from(text: &str, place: usize) -> usize {
+    pub(crate) fn from(text: &str, place: usize) -> usize {
         text[..place].chars().map(char::len_utf16).sum()
     }
 
     /// One in the middle of a character counts as its start.
-    pub(in super::super) fn to(text: &str, place: usize) -> usize {
+    pub(crate) fn to(text: &str, place: usize) -> usize {
         let mut passed = 0;
         for (start, letter) in text.char_indices() {
             passed += letter.len_utf16();
@@ -327,11 +327,11 @@ pub(super) mod utf16 {
         text.len()
     }
 
-    pub(in super::super) fn range_from(text: &str, range: &Range<usize>) -> Range<usize> {
+    pub(crate) fn range_from(text: &str, range: &Range<usize>) -> Range<usize> {
         from(text, range.start)..from(text, range.end)
     }
 
-    pub(in super::super) fn range_to(text: &str, range: &Range<usize>) -> Range<usize> {
+    pub(crate) fn range_to(text: &str, range: &Range<usize>) -> Range<usize> {
         to(text, range.start)..to(text, range.end)
     }
 }

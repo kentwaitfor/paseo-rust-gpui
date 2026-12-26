@@ -7,16 +7,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Context, Entity, Pixels, Size, px, size};
-use paseo_changes::{Checkout, Comparison, Diff, Git};
+use paseo_changes::{Checkout, Comparison, Diff, Git, Problem};
 use paseo_changes_view::{
     Layout, Panel, PanelEvent, Preferences, Shows, Status, Told,
     names::{self, folder, header},
 };
 use paseo_content::diff::{Arrangement, Body, Change, File, Hunk, Line, Span};
+use paseo_protocol::DiffErrorCode;
 use paseo_ui::content::Choices;
 use paseo_ui::driver::Driver;
 use paseo_ui::file_menu::{FileAction, Offers};
 use paseo_ui::names::{Name, diff_header};
+use paseo_ui::pointer::Pointer;
 use paseo_ui::theme::Preference;
 use paseo_ui::tree::pressed;
 
@@ -210,6 +212,7 @@ fn collapsing_a_folder_also_closes_what_is_in_it() {
 fn the_menu_of_a_file_tells_what_somebody_wants() {
     let mut person = Person::reads(Shows::Tree);
     let part = |index, name| Name::of(names::file(index).as_str(), name);
+    person.change(|panel, cx| panel.set_comparison(Comparison::Uncommitted, cx));
     person.driver.right_click(&pressed(&names::file(2)));
     person.driver.wait(Duration::from_millis(400));
     assert!(!person.sees(&part(2, "collapse-folder")));
@@ -243,6 +246,20 @@ fn a_header_has_the_menu_of_its_file() {
         old_path: None,
     };
     assert_eq!(person.heard(), [wanted]);
+}
+
+#[test]
+fn a_finger_that_rests_opens_the_same_menus() {
+    let mut person = Person::reads(Shows::Tree);
+    let part = |row: &Name| Name::of(row.as_str(), "copy-path");
+    person.driver.rest(&pressed(&names::file(2)));
+    person.driver.wait(Duration::from_millis(400));
+    assert!(person.sees(&part(&names::file(2))));
+    let mut person = Person::reads(Shows::Changes);
+    person.driver.rest(&diff_header(0));
+    person.driver.wait(Duration::from_millis(400));
+    assert!(person.sees(&part(&header(0))));
+    assert_eq!(person.heard(), []);
 }
 
 #[test]
@@ -397,4 +414,157 @@ fn it_reads_again_only_where_the_daemon_can() {
     now.refreshes = None;
     person.told(now);
     assert!(!person.sees(&names::REFRESH));
+}
+
+/// Only here nothing else is shown than what would be lost.
+#[test]
+fn only_what_is_not_committed_can_be_taken_back() {
+    let folder = folder("src");
+    let menus = |shows: Shows, row: Name, name: &Name| {
+        let mut person = Person::reads(shows);
+        let mut offers = |comparison| {
+            person.change(|panel, cx| panel.set_comparison(comparison, cx));
+            person.driver.right_click(&row);
+            person.driver.wait(Duration::from_millis(400));
+            let part = |part| Name::of(name.as_str(), part);
+            assert!(person.sees(&part("copy-path")));
+            let discards = person.sees(&part("revert"));
+            person.driver.press("escape");
+            person.driver.wait(Duration::from_millis(400));
+            discards
+        };
+        [Comparison::All, Comparison::Uncommitted, Comparison::Base].map(&mut offers)
+    };
+    let expected = [false, true, false];
+    assert_eq!(menus(Shows::Tree, pressed(&folder), &folder), expected);
+    let file = names::file(0);
+    assert_eq!(menus(Shows::Tree, pressed(&file), &file), expected);
+    assert_eq!(menus(Shows::Changes, diff_header(0), &header(0)), expected);
+}
+
+#[test]
+fn what_can_be_done_changes_with_the_daemon() {
+    let mut person = Person::reads(Shows::Tree);
+    let offers = Offers {
+        actions: vec![FileAction::Download],
+        ..Offers::default()
+    };
+    person.change(|panel, cx| panel.set_offers(offers, cx));
+    person.driver.right_click(&pressed(&names::file(0)));
+    person.driver.wait(Duration::from_millis(400));
+    let part = |part| Name::of(names::file(0).as_str(), part);
+    assert!(person.sees(&part("download")) && !person.sees(&part("copy-path")));
+}
+
+#[test]
+fn the_tree_is_there_before_the_changes() {
+    let mut now = told(vec![]);
+    now.diff = Diff::Loading(files());
+    let mut tree = Person::waiting(WINDOW, Shows::Tree);
+    tree.told(now.clone());
+    assert!(tree.sees(&pressed(&names::file(0))) && !tree.sees(&names::LOADING));
+    let mut changes = Person::waiting(WINDOW, Shows::Changes);
+    changes.told(now);
+    assert!(changes.sees(&names::LOADING) && !changes.sees(&diff_header(0)));
+    changes.told(told(files()));
+    assert!(!changes.sees(&names::LOADING) && changes.sees(&diff_header(0)));
+}
+
+#[test]
+fn what_went_wrong_is_said() {
+    let mut person = Person::waiting(WINDOW, Shows::Both);
+    let mut now = told(vec![]);
+    person.told(now.clone());
+    let said = |person: &mut Person| person.driver.heard(&names::MESSAGE)?.label;
+    assert_eq!(said(&mut person).as_deref(), Some("No changes to display"));
+    let message = "Comparison base is unavailable.";
+    now.diff = Diff::Failed(Problem {
+        code: DiffErrorCode::INVALIDCOMPARE,
+        message: message.into(),
+    });
+    person.told(now);
+    assert_eq!(said(&mut person).as_deref(), Some(message));
+}
+
+#[test]
+fn a_button_says_what_it_does_next() {
+    let mut person = Person::reads(Shows::Changes);
+    for (name, first, second) in [
+        (
+            names::COLLAPSE_ALL,
+            "Collapse all files",
+            "Expand all files",
+        ),
+        (
+            names::LAYOUT,
+            "Switch to side-by-side diff",
+            "Switch to unified diff",
+        ),
+        (names::SPACES, "Hide whitespace", "Show whitespace"),
+        (names::WRAP, "Wrap long lines", "Scroll long lines"),
+    ] {
+        for label in [first, second] {
+            let heard = person.driver.heard(&name).expect("a button");
+            assert_eq!(heard.label.as_deref(), Some(label));
+            person.driver.click(&name);
+        }
+    }
+    // What changes all of the workspace is in the sidebar.
+    for name in [names::OPTIONS, names::REPOSITORY, names::COUNTS] {
+        assert!(!person.sees(&name));
+    }
+}
+
+#[test]
+fn a_phone_has_larger_buttons_and_no_empty_tree() {
+    let mut person = Person::waiting(PHONE, Shows::Both);
+    person.driver.update(|_, cx| cx.set_global(Pointer::Finger));
+    person.told(told(files()));
+    let options = person.driver.find(&names::OPTIONS).expect("a button");
+    assert_eq!(options.size, size(px(44.), px(44.)));
+    assert!(person.sees(&names::JUMP));
+    person.told(told(vec![]));
+    assert!(!person.sees(&names::JUMP));
+}
+
+#[test]
+fn the_text_of_a_line_is_copied_from_the_menu() {
+    let mut person = Person::reads(Shows::Changes);
+    person.driver.press("escape");
+    let header = person.driver.find(&diff_header(0)).expect("a header");
+    let line = header.bottom_left() + gpui::point(px(100.), px(18. * 1.5));
+    let copies = |person: &mut Person, item: &Name| {
+        person.driver.update(|_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        });
+        person.driver.update(|window, cx| {
+            use gpui::InputEvent;
+            let event = gpui::MouseDownEvent {
+                button: gpui::MouseButton::Right,
+                position: line,
+                click_count: 1,
+                ..gpui::MouseDownEvent::default()
+            };
+            window.dispatch_event(event.to_platform_input(), cx);
+        });
+        person.driver.wait(Duration::from_millis(400));
+        person.driver.click(item);
+        person.driver.press("escape");
+        person.driver.wait(Duration::from_millis(400));
+        let read = |cx: &mut gpui::App| cx.read_from_clipboard().and_then(|item| item.text());
+        person.driver.update(|_, cx| read(cx))
+    };
+    assert_eq!(
+        copies(&mut person, &names::COPY_LINE).as_deref(),
+        Some("after")
+    );
+    // Nothing is selected.
+    assert_eq!(copies(&mut person, &names::COPY).as_deref(), Some("before"));
+    person.driver.click_at(line);
+    person.driver.press("ctrl-a");
+    // Another height does not end it.
+    person.driver.resize(size(px(1000.), px(760.)));
+    person.driver.wait(Duration::from_millis(200));
+    let all = copies(&mut person, &names::COPY).expect("everything");
+    assert!(all.contains("before\nafter"), "{all}");
 }

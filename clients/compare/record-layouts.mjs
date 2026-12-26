@@ -51,10 +51,15 @@ const setups = {
   e: { provider: "mock", cwd: " ", modeId: null, model: null, thinkingOptionId: null, providerOptions: {} },
 };
 const draft = (id) => ({ kind: "draft", draftId: `draft_${id}`, ...(setups[id] && { setup: setups[id] }) });
-const plain = (target) => (target.kind === "agent" ? `agent_${target.agentId}` : target.kind === "terminal" ? `terminal_${target.terminalId}` : target.draftId);
+const plain = (target) => (target.kind === "agent" ? `agent_${target.agentId}` : target.kind === "terminal" ? `terminal_${target.terminalId}` : target.kind === "file" ? `file_${target.path}` : target.draftId);
 const allTabs = (layout) => layouts.collectAllTabs(layout.root);
 const tabId = (layout, target) => allTabs(layout).find((tab) => plain(tab.target) === plain(target))?.tabId ?? plain(target);
-const some = () => pick([agent, terminal, draft])(pick(ids));
+const some = () => pick([agent, terminal, draft, file])(pick(ids));
+const file = (id) => {
+  const lineStart = random() < 0.5 ? 1 + Math.floor(random() * 3) : undefined;
+  const lineEnd = lineStart && random() < 0.5 ? lineStart + Math.floor(random() * 3) : undefined;
+  return { kind: "file", path: `src/${id}.rs`, ...(lineStart && { lineStart }), ...(lineEnd && { lineEnd }) };
+};
 
 // As the store does it before it writes.
 const written = (layout) => layouts.stripEphemeralTabsFromLayout(layouts.normalizeLayout(layout));
@@ -94,7 +99,7 @@ function renamed(layout) {
 
 /** Puts tabs beside each other, as a user of the original can. */
 function split(layout, count) {
-  const tab = pick(layouts.collectAllTabs(layout.root).filter((tab) => ["agent", "terminal", "draft"].includes(tab.target.kind)));
+  const tab = pick(layouts.collectAllTabs(layout.root).filter((tab) => ["agent", "terminal", "draft", "file"].includes(tab.target.kind)));
   if (!tab) return layout;
   const pane = pick(layouts.collectAllPanes(layout.root));
   const position = pick(["left", "right", "top", "bottom"]);

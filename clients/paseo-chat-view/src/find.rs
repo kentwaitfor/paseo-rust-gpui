@@ -94,6 +94,8 @@ impl ChatView {
                 find.close();
                 window.focus(&self.focus, cx);
             }
+            // Nothing in a chat can be replaced.
+            FindEvent::ReplacementChanged | FindEvent::Replace | FindEvent::ReplaceAll => {}
         }
         self.follow_find(cx);
     }

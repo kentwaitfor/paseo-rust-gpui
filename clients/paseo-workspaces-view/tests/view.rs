@@ -249,7 +249,12 @@ fn the_menu_offers_what_fits_the_workspace() {
         driver.wait(Duration::from_secs(1));
         let row = driver.find(&names::row(&key)).unwrap();
         let menu = driver.find(&names::context_menu(&key)).expect(id);
-        assert_eq!(menu.left(), row.center().x, "{id}: where the mouse is");
+        // In whole points, as a browser tells it.
+        assert_eq!(
+            menu.left(),
+            row.center().x.floor(),
+            "{id}: where the mouse is"
+        );
         let all = ["mark-as-read", "mark-as-unread", "pin"];
         let there = all.map(|what| driver.find(&names::menu_item(what, &key)).is_some());
         let pin = driver.heard(&names::menu_item("pin", &key)).unwrap();
@@ -314,7 +319,10 @@ fn a_project_has_a_menu_at_the_mouse() {
     driver.wait(Duration::from_secs(1));
     let menu = driver.find(&names::project_menu(&key)).unwrap();
     assert_eq!(menu.size.width, px(220.));
-    assert_eq!(menu.left(), driver.find(&header).unwrap().center().x);
+    assert_eq!(
+        menu.left(),
+        driver.find(&header).unwrap().center().x.floor()
+    );
     driver.click(&item);
     driver.wait(Duration::from_secs(1));
     let wanted = [ListEvent::RemoveProject(homes[0].clone(), title)];

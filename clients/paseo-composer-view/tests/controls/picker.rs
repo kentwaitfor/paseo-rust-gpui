@@ -59,7 +59,14 @@ fn open(size: Size<Pixels>, offer: Offer) -> Try {
             let mut shell = Shell::new(window, cx);
             shell.start(cx);
             let body = cx.new(|_| Form(picker)).into();
-            shell.show(Screen { header: None, body }, cx);
+            shell.show(
+                Screen {
+                    header: None,
+                    actions: None,
+                    body,
+                },
+                cx,
+            );
             shell
         },
     );

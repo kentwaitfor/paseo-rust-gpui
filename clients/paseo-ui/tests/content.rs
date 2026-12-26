@@ -334,6 +334,10 @@ fn links_tell_when_they_are_pressed() {
         ..MouseDownEvent::default()
     }));
     assert_eq!(person.followed.take()[0].1, Press::Menu(link));
+    person.driver.rest_at(link);
+    let followed = person.followed.take();
+    assert_eq!(followed.len(), 1);
+    assert_eq!(followed[0].1, Press::Menu(link));
 }
 
 #[test]

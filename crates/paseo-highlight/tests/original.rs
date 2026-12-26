@@ -39,6 +39,8 @@ fn themes_have_the_same_names_and_colors() {
         recorded(include_str!("original-themes.json"))
     );
     assert_eq!(Theme::from_id("github-light"), None);
+    // Of the app's settings, not of its list of themes.
+    assert_eq!(Theme::default().id(), "one");
 }
 
 #[test]

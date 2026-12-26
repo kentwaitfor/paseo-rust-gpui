@@ -99,8 +99,8 @@ enum Numbered {
 }
 
 fn numbered(at: usize, hunk: &Hunk) -> impl Iterator<Item = Numbered> {
-    let (mut old, mut new) = (hunk.old.start, hunk.new.start);
-    hunk.lines.iter().enumerate().map(move |(line, source)| {
+    let lines = hunk.lines.iter().zip(hunk.numbers()).enumerate();
+    lines.map(move |(line, (source, [old, new]))| {
         let cell = |side, number| {
             let id = LineId {
                 hunk: at,
@@ -109,19 +109,11 @@ fn numbered(at: usize, hunk: &Hunk) -> impl Iterator<Item = Numbered> {
             };
             Cell::new(source.kind, id, number)
         };
-        let mut next = |side| {
-            let number = match side {
-                Side::Old => &mut old,
-                Side::New => &mut new,
-            };
-            *number += 1;
-            cell(side, Some(*number - 1))
-        };
         match source.kind {
             Kind::Header => Numbered::Header(cell(Side::New, None)),
-            Kind::Removed => Numbered::Removed(next(Side::Old)),
-            Kind::Added => Numbered::Added(next(Side::New)),
-            Kind::Context => Numbered::Context([next(Side::Old), next(Side::New)]),
+            Kind::Removed => Numbered::Removed(cell(Side::Old, old)),
+            Kind::Added => Numbered::Added(cell(Side::New, new)),
+            Kind::Context => Numbered::Context([cell(Side::Old, old), cell(Side::New, new)]),
         }
     })
 }

@@ -86,7 +86,9 @@ These parts of this repository are derived from Paseo. All of them were changed 
 | `clients/paseo-command-center-view/src` | Written in Rust after the command center of Paseo's app, on wide windows and on phones, with its texts, sizes and test IDs |
 | `clients/paseo-command-center-view/tests/original-places.json` | Where Paseo's app draws its command center with made-up workspaces in 18 looks, measured in its web app |
 | `clients/paseo-changes/src` | Written in Rust after the parts of Paseo's app, client library and protocol package that follow changed files, with their texts |
-| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-changes-view/src` | Written in Rust after the panel of changes, the comments on them, the Git button and the list of commits in Paseo's app, with its texts, sizes and test IDs |
+| `clients/paseo-files/src`, `clients/paseo-files-view/src` | Written in Rust after the tree and the search of files and the view of one file in Paseo's app, with their texts, sizes and test IDs |
+| `clients/paseo-review/src` | Written in Rust after the part of Paseo's app that keeps the comments on changes and puts them together for an agent, with its texts |
 | `clients/paseo-git-actions/src` | Written in Rust after the part of Paseo's app that decides which Git actions it offers, with its texts |
 | `clients/paseo-pull-request/src` | Written in Rust after the part of Paseo's app that decides what its panel of a pull request shows and what an agent is given of it, with its texts |
 | `clients/paseo-pull-request/tests/original-pull-requests.jsonl` | What Paseo's app showed of 80 random pull requests, recorded from its source |
@@ -571,9 +573,21 @@ the same text as above.
 <https://codemirror.net>\
 Copyright (C) 2018-2021 by Marijn Haverbeke and others
 
-`crates/paseo-highlight/src/stream` was written in Rust after `@codemirror/language` 6.12.4, and the languages that use it
-in `crates/paseo-highlight/src/languages` after `@codemirror/legacy-modes` 6.5.3. Both are available under the MIT
-License, with the same text as above.
+`crates/paseo-highlight/src/stream` and `crates/paseo-highlight/src/syntax` were written in Rust after
+`@codemirror/language` 6.12.4, and the languages that use `stream` in `crates/paseo-highlight/src/languages` after
+`@codemirror/legacy-modes` 6.5.3. `moving.rs` in `syntax` was written after `@codemirror/commands` 6.10.4.
+`buffer.rs`, `commands.rs`, `comments.rs`, `going.rs` and `search.rs` in `clients/paseo-content/src/source` were written
+after `@codemirror/commands` 6.10.4, `@codemirror/state` 6.7.1 and `@codemirror/search` 6.7.1, and
+`clients/paseo-ui/src/content/source` after `@codemirror/view` 6.43.6. All are
+available under the MIT License, with the same text as above.
+
+## Vim keys for CodeMirror
+
+<https://github.com/replit/codemirror-vim>\
+Copyright (C) 2018-2021 by Marijn Haverbeke and others
+
+`clients/paseo-vim` is a translation of `@replit/codemirror-vim` 6.3.0 to Rust. It is under the MIT License, with the same
+text as above.
 
 ## Grammars for C#, Nix, HCL, Elixir and Svelte
 

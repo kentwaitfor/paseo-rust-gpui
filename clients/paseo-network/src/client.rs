@@ -7,6 +7,7 @@ use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Duration;
 
+use paseo_changes::{Diff, Wish};
 use paseo_client::address::Address;
 use paseo_client::background_work::{self, BackgroundWork};
 use paseo_client::chat::Place;
@@ -38,6 +39,7 @@ use tokio::sync::{oneshot, watch};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::archiving::Wishes;
+use crate::changes::{Beside, Views};
 use crate::network::{Network, Report, Reports, Socket};
 use crate::prompts::refused;
 use crate::providers::Held;
@@ -52,7 +54,7 @@ const ROOM_AGAIN: Duration = Duration::from_millis(10);
 /// A connection to one daemon. Copies share it, and it closes when the last one is gone.
 #[derive(Clone)]
 pub struct Client {
-    address: Arc<Address>,
+    address: watch::Receiver<Address>,
     pub(crate) orders: UnboundedSender<Order>,
     status: watch::Receiver<Status>,
     directory: watch::Receiver<directory::Shown>,
@@ -136,6 +138,9 @@ pub(crate) enum Order {
     WithChats(ChatWork),
     WithCheckouts(CheckoutWork),
     WithFiles(FileWork),
+    WatchChanges(Ticket, Wish, watch::Sender<Diff>),
+    SetChanges(Ticket, Wish),
+    UnwatchChanges(Ticket),
     WithTerminals(TerminalWork),
     WithSubagents(SubagentWork),
     WithBackgroundWork(InBackground),
@@ -144,7 +149,7 @@ pub(crate) enum Order {
 }
 
 /// Names a subscription before the connection knows of it.
-type Ticket = uuid::Uuid;
+pub(crate) type Ticket = uuid::Uuid;
 
 pub(crate) enum Heard {
     Snapshot(Arc<SessionOutboundMessage>),
@@ -185,9 +190,9 @@ impl Client {
         client
     }
 
-    /// Where it looks for the daemon.
-    pub fn address(&self) -> &Address {
-        &self.address
+    /// Where it looks for the daemon now.
+    pub fn address(&self) -> Address {
+        self.address.borrow().clone()
     }
 
     /// Waits until it is connected, or until nothing tries any more.
@@ -887,6 +892,7 @@ struct Driver<N: Network> {
     chats: Chats,
     checkouts: Checkouts,
     files: OpenFiles,
+    changes: Views,
     terminals: Terminals,
     subagents: Subagents,
     background_work: BackgroundWork,
@@ -911,6 +917,7 @@ struct Driver<N: Network> {
     reported: UnboundedReceiver<(SocketId, Report)>,
     orders: UnboundedReceiver<Order>,
     status: watch::Sender<Status>,
+    shown_address: watch::Sender<Address>,
     connecting: Vec<oneshot::Sender<Result<(), Failure>>>,
     asked: HashMap<QuestionId, Answered>,
     reading: HashMap<QuestionId, oneshot::Sender<Result<Read, Failure>>>,
@@ -965,7 +972,7 @@ impl<N: Network> Driver<N> {
         let (shown_background_work, background_work) =
             watch::channel(background_work::Shown::default());
         let (shown_config, config) = watch::channel(daemon_config::Shown::default());
-        let address = Arc::new(settings.address.clone());
+        let (shown_address, address) = watch::channel(settings.address.clone());
         let (answers, answered) = unbounded_channel();
         let mut driver = Self {
             connection: Connection::new(settings),
@@ -974,6 +981,7 @@ impl<N: Network> Driver<N> {
             chats: Chats::default(),
             checkouts: Checkouts::default(),
             files: OpenFiles::default(),
+            changes: Views::default(),
             wanting: 0,
             wishing: HashMap::new(),
             shown,
@@ -995,6 +1003,7 @@ impl<N: Network> Driver<N> {
             reported,
             orders,
             status,
+            shown_address,
             connecting: vec![],
             asked: HashMap::new(),
             reading: HashMap::new(),
@@ -1164,6 +1173,18 @@ impl<N: Network> Driver<N> {
             }
             Order::WithCheckouts(act) => act(&mut self.checkouts, &mut self.connection, now),
             Order::WithFiles(act) => act(&mut self.files, &mut self.connection, now),
+            Order::WatchChanges(ticket, wish, shows) => {
+                let (changes, mut beside) = self.changes();
+                changes.watch(&mut beside, ticket, wish, shows);
+            }
+            Order::SetChanges(ticket, wish) => {
+                let (changes, mut beside) = self.changes();
+                changes.set(&mut beside, ticket, wish);
+            }
+            Order::UnwatchChanges(ticket) => {
+                let (changes, mut beside) = self.changes();
+                changes.unwatch(&mut beside, ticket);
+            }
             Order::WithDirectory(act) => act(&mut self.directory, &mut self.connection, now),
             Order::Archive(wishes) => {
                 let (directory, connection) = (&mut self.directory, &mut self.connection);
@@ -1258,6 +1279,7 @@ impl<N: Network> Driver<N> {
                     self.give_up_next(Failure::Closed);
                 } else if let Some(next) = self.next.take() {
                     let now = self.now();
+                    self.shown_address.send_replace(next.address.clone());
                     self.connection.take_over(now, next.address, next.socket);
                     let _ = next.done.send(Ok(()));
                 }
@@ -1324,6 +1346,65 @@ impl<N: Network> Driver<N> {
     }
 
     fn carry_out(&mut self) {
+        loop {
+            self.carry_out_effects();
+            if !self.checkouts.take_changed() {
+                break;
+            }
+            self.shown_checkouts
+                .send_replace(self.checkouts.shown().clone());
+            // Which changes there are to ask for depends on it.
+            let (changes, mut beside) = self.changes();
+            changes.follow_checkouts(&mut beside);
+        }
+        self.keep();
+        self.publish();
+        if self.directory.take_changed() {
+            self.shown.send_replace(self.directory.shown().clone());
+        }
+        // The directory shows it before anybody hears of it.
+        for (wish, news) in self.directory.take_wish_news() {
+            let is_over = news == WishNews::Over;
+            if let Some(tell) = self.wishing.get(&wish) {
+                let _ = tell.send(news);
+            }
+            if is_over {
+                self.wishing.remove(&wish);
+            }
+        }
+        if self.chats.take_changed() {
+            self.shown_chats
+                .send_replace(self.chats.shown(&self.connection));
+        }
+        self.changes.publish(&self.connection);
+        if self.terminals.take_changed() {
+            self.shown_terminals
+                .send_replace(self.terminals.shown().clone());
+        }
+        if self.subagents.take_changed() {
+            self.shown_subagents
+                .send_replace(self.subagents.shown().clone());
+        }
+        if self.background_work.take_changed() {
+            self.shown_background_work
+                .send_replace(self.background_work.shown().clone());
+        }
+        if self.config.take_changed() {
+            self.shown_config.send_replace(self.config.shown().clone());
+        }
+    }
+
+    /// The views of changes, with what they need.
+    fn changes(&mut self) -> (&mut Views, Beside<'_>) {
+        let beside = Beside {
+            now: self.now(),
+            connection: &mut self.connection,
+            checkouts: &mut self.checkouts,
+        };
+        (&mut self.changes, beside)
+    }
+
+    fn carry_out_effects(&mut self) {
         while let Some(effect) = self.connection.next_effect() {
             let now = self.now();
             let connection = &mut self.connection;
@@ -1332,6 +1413,7 @@ impl<N: Network> Driver<N> {
                 .hear(now, connection, effect)
                 .and_then(|effect| self.checkouts.hear(now, connection, effect))
                 .and_then(|effect| self.files.hear(now, connection, effect))
+                .and_then(|effect| self.changes.hear(now, connection, effect))
                 .and_then(|effect| self.terminals.hear(now, connection, effect))
                 .and_then(|effect| self.subagents.hear(now, connection, effect))
                 .and_then(|effect| self.background_work.hear(now, connection, effect))
@@ -1419,44 +1501,6 @@ impl<N: Network> Driver<N> {
                 Effect::Interrupted => self.slots.clear(),
                 Effect::Unreadable(what) => self.spread(&News::Unreadable(what)),
             }
-        }
-        self.keep();
-        self.publish();
-        if self.directory.take_changed() {
-            self.shown.send_replace(self.directory.shown().clone());
-        }
-        // The directory shows it before anybody hears of it.
-        for (wish, news) in self.directory.take_wish_news() {
-            let is_over = news == WishNews::Over;
-            if let Some(tell) = self.wishing.get(&wish) {
-                let _ = tell.send(news);
-            }
-            if is_over {
-                self.wishing.remove(&wish);
-            }
-        }
-        if self.chats.take_changed() {
-            self.shown_chats
-                .send_replace(self.chats.shown(&self.connection));
-        }
-        if self.checkouts.take_changed() {
-            self.shown_checkouts
-                .send_replace(self.checkouts.shown().clone());
-        }
-        if self.terminals.take_changed() {
-            self.shown_terminals
-                .send_replace(self.terminals.shown().clone());
-        }
-        if self.subagents.take_changed() {
-            self.shown_subagents
-                .send_replace(self.subagents.shown().clone());
-        }
-        if self.background_work.take_changed() {
-            self.shown_background_work
-                .send_replace(self.background_work.shown().clone());
-        }
-        if self.config.take_changed() {
-            self.shown_config.send_replace(self.config.shown().clone());
         }
     }
 

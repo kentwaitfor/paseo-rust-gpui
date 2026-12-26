@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::{App, FontWeight, Pixels, Role, SharedString, Window, div, px};
 
+use crate::button;
 use crate::color::Color;
 use crate::control::{Control, PALE, Ring};
 use crate::font::lines;
@@ -12,6 +13,7 @@ use crate::layout::Sizing;
 use crate::loader::spinner_of;
 use crate::names::{Name, Named};
 use crate::theme::{ActiveTheme, icon, radius};
+use crate::tight::tight;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
@@ -25,6 +27,11 @@ pub enum Look {
     Outlined,
     /// Its text alone.
     Bare,
+}
+
+/// Of all but the small ones.
+pub fn height(sizing: Sizing) -> Pixels {
+    form::height(sizing)
 }
 
 /// Of what turns in a button without an icon.
@@ -42,6 +49,7 @@ pub struct TextButton {
     is_disabled: bool,
     is_running: bool,
     shows_label: bool,
+    is_small: bool,
 }
 
 impl TextButton {
@@ -56,6 +64,7 @@ impl TextButton {
             is_disabled: false,
             is_running: false,
             shows_label: true,
+            is_small: false,
         }
     }
 
@@ -100,6 +109,13 @@ impl TextButton {
         self
     }
 
+    /// For a row or a small box.
+    #[must_use]
+    pub const fn small(mut self) -> Self {
+        self.is_small = true;
+        self
+    }
+
     /// Something turns in it until what it began is done. Meanwhile it is disabled.
     #[must_use]
     pub const fn running(mut self, is_running: bool) -> Self {
@@ -118,6 +134,7 @@ impl TextButton {
             is_disabled,
             is_running,
             shows_label,
+            is_small,
         } = self;
         let is_disabled = is_disabled || is_running;
         let theme = cx.theme();
@@ -137,16 +154,30 @@ impl TextButton {
             true => (back.alpha(PALE), front.over(theme.colors.surface0, PALE)),
             false => (back, front),
         };
-        let size = theme.font_sizes.base;
+        let (line, small_line) = lines(window);
+        // The width of the border comes on top of the room at the sides.
+        let (size, line, height, room, glyph) = match (is_small, sizing) {
+            (true, _) => {
+                let height = button::Look::Small.height(sizing);
+                (theme.font_sizes.sm, small_line, height, px(12.), icon::XS)
+            }
+            (false, Sizing::Pointer) => {
+                let size = theme.font_sizes.base;
+                (size, line, height(sizing), px(16.), icon::SM)
+            }
+            (false, Sizing::Touch) => {
+                let size = theme.font_sizes.base;
+                (size, line, height(sizing), px(24.), icon::SM)
+            }
+        };
         let button = div()
             .named(name.clone())
             .role(Role::Button)
             .aria_label(spoken.unwrap_or_else(|| label.clone()))
-            .h(form::height(sizing))
-            .map(|button| match sizing {
-                _ if !shows_label => button.w(form::height(sizing)),
-                Sizing::Pointer => button.px(px(16.)),
-                Sizing::Touch => button.px(px(24.)),
+            .h(height)
+            .map(|button| match shows_label {
+                true => button.px(room),
+                false => button.w(height),
             })
             .flex()
             .items_center()
@@ -155,7 +186,7 @@ impl TextButton {
             .rounded(radius::FULL)
             .bg(back)
             .text_size(size)
-            .line_height(lines(window).0)
+            .line_height(line)
             .font_weight(FontWeight::MEDIUM)
             .text_color(front)
             // The others have one that nobody sees.
@@ -172,16 +203,16 @@ impl TextButton {
             })
             .map(|button| match (is_running, icon) {
                 (true, icon) => {
-                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(icon::SM));
+                    let size = icon.map_or(SPINNER, |(_, size)| size.unwrap_or(glyph));
                     button.child(spinner_of(Name::of(name.as_str(), "spinner"), size, front))
                 }
                 (false, Some((icon, size))) => {
-                    let icon = icon.draw(size.unwrap_or(icon::SM), sizing);
+                    let icon = icon.draw(size.unwrap_or(glyph), sizing);
                     button.child(icon.text_color(front))
                 }
                 (false, None) => button,
             })
-            .children(shows_label.then_some(label));
+            .children(shows_label.then(|| tight(label)));
         Control::new(name, button, Ring::Around(radius::FULL)).inert(is_disabled)
     }
 }

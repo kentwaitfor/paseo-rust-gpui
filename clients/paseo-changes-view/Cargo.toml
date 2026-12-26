@@ -12,12 +12,14 @@ jiff = { version = "0.2.46", default-features = false, features = ["std"] }
 paseo-changes = { path = "../paseo-changes" }
 paseo-content = { path = "../paseo-content" }
 paseo-git-actions = { path = "../paseo-git-actions" }
+paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-review = { path = "../paseo-review" }
 paseo-ui = { path = "../paseo-ui" }
 
 [dev-dependencies]
 # On Linux there is only a font system together with a kind of window.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["wayland", "x11"] }
+paseo-client = { path = "../paseo-client" }
 paseo-highlight = { path = "../../crates/paseo-highlight" }
-paseo-protocol = { path = "../../crates/paseo-protocol" }
 paseo-ui = { path = "../paseo-ui", features = ["driver"] }
 serde_json = "1"

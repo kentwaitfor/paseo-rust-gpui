@@ -35,7 +35,8 @@ pub fn callout(own: Callout, open: Press, window: &Window, cx: &App) -> Div {
     let sign = Icon::of_provider(own.provider.as_deref().unwrap_or_default());
     let backdrop = Backdrop::of_panel(names::PARENT.as_str().to_owned().into());
     let sign = (sign, icon::MD);
-    let sign = mark::tab(sign, own.state, colors.foreground, &backdrop, theme);
+    let sign = mark::tab_icon(sign, colors.foreground, &backdrop, theme);
+    let sign = mark::tab(sign, own.state, &backdrop, theme);
     let title = div()
         .flex_1()
         .min_w_0()

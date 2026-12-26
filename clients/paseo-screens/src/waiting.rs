@@ -30,6 +30,17 @@ pub(crate) fn loading(name: Name, label: &'static str, cx: &App) -> Stateful<Div
         .aria_label(label)
 }
 
+/// Paseo leaves the look of this text to the browser.
+pub(crate) fn no_folder(window: &Window, cx: &App) -> Stateful<Div> {
+    let size = cx.theme().font_sizes.base;
+    middle()
+        .p_4()
+        .text_size(size)
+        .line_height(line_height(size, window))
+        .child("Workspace directory not found.")
+        .named(names::FOLDER_MISSING)
+}
+
 pub(crate) fn failed(why: String, retry: Press, window: &Window, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let base = theme.font_sizes.base;
