@@ -1,0 +1,21 @@
+[package]
+name = "paseo-shell-environment"
+description = "The variables of a desktop app: those that the person's shell sets, and those that other programs may get"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[test]]
+name = "app"
+# The shell starts the app again, which has to answer by itself.
+harness = false
+
+[dependencies]
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
