@@ -38,7 +38,7 @@ impl Home {
         let user = user.filter(|user| user.is_absolute());
         let user = user.ok_or(NoHome::NoUser)?;
         let home = match chosen.map(PathBuf::from) {
-            None => user.join(".paseo-rust"),
+            None => user.join(".paseo-rs"),
             Some(path) => match path.strip_prefix("~") {
                 Ok(rest) => user.join(rest),
                 Err(_) => std::path::absolute(path).map_err(|_| NoHome::NoUser)?,

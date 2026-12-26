@@ -14,7 +14,7 @@ is compared with the original, and [docs/findings.md](docs/findings.md) for what
 ## The user's own Paseo
 
 It may be running on the same machine. Never write to `~/.paseo`, stop its daemon, or use port 6767. The port's own
-home is `~/.paseo-rust`, at `127.0.0.1:6869`. Tests use temporary folders and ports of their own.
+home is `~/.paseo-rs`, at `127.0.0.1:6869`. Tests use temporary folders and ports of their own.
 
 ## Code
 

@@ -8,7 +8,7 @@ running 0.22.4 daemon. The port matches all of it except the points under "Where
 
 ## Where the port differs
 
-- Data folder `~/.paseo-rust` and address `127.0.0.1:6869`, in place of `~/.paseo` and `127.0.0.1:6767`.
+- Data folder `~/.paseo-rs` and address `127.0.0.1:6869`, in place of `~/.paseo` and `127.0.0.1:6767`.
 - Its own start command. Paseo's app starts a fixed script inside its own package, so the existing desktop
   app cannot start the port. It can connect to a port daemon that is already running.
 - The messages between supervisor and worker are private to the daemon. The port may use another form, but
