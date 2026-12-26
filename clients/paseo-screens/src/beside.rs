@@ -102,7 +102,9 @@ impl Screens {
                 self.show_soon(cx);
             }
             (Wanted::Attach(parts), _) => self.attach_parts(key, parts, cx),
-            (Wanted::Request, _) => self.show_request_soon(cx),
+            (Wanted::Request, _) => {
+                self.open_beside_soon(|pane, _, cx| pane.show_request(cx), cx);
+            }
             (Wanted::Download(file), _) => download(file.clone(), &*self.daemon, cx),
             // As in Paseo, on a phone the explorer still covers it.
             (Wanted::Commit(sha), _) => {
@@ -112,27 +114,6 @@ impl Screens {
                 self.show_soon(cx);
             }
         }
-    }
-
-    /// Opens the explorer at the pull request. The window is busy with what led here.
-    fn show_request_soon(&self, cx: &mut Context<Self>) {
-        let (window, screens) = (self.window, cx.weak_entity());
-        cx.defer(move |cx| {
-            let show = |screens: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                let open = |shell: &mut Shell, cx: &mut Context<Shell>| {
-                    shell.open_explorer(window, cx);
-                };
-                // Without the shell there is nothing left to show it in.
-                let _ = screens.shell.update(cx, open);
-                if let Some(pane) = screens.explorer().cloned() {
-                    pane.update(cx, |pane, cx| pane.show_request(cx));
-                }
-                screens.show(window, cx);
-            };
-            let _ = window.update(cx, |_, window, cx| {
-                screens.update(cx, |screens, cx| show(screens, window, cx))
-            });
-        });
     }
 
     /// Opens the explorer at a file or folder of the workspace.
