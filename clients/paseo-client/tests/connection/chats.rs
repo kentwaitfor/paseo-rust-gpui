@@ -336,6 +336,39 @@ fn a_prompt_is_on_its_way_until_the_daemon_has_it() {
     assert_eq!(rows.settled.len() + rows.live.len(), 2);
 }
 
+/// The daemon answers with an empty page and the reason.
+#[test]
+fn a_chat_that_can_t_be_read_is_not_an_empty_one() {
+    let agent = "a0";
+    let mut rig = Rig::connected();
+    rig.does_with_chats(|chats, around| {
+        chats.show(around, "left", [agent.to_owned()]);
+        chats.return_to_end(around, agent);
+    });
+    let mut asked = rig.sent.iter().map(|(_, message)| &message["message"]);
+    let request = asked.find(|one| one["type"] == "fetch_agent_timeline_request");
+    let request = request.expect("a request")["requestId"].clone();
+    rig.say(
+        0,
+        &json!({
+            "type": "fetch_agent_timeline_response",
+            "payload": {
+                "requestId": request, "agentId": agent, "agent": null, "direction": "tail",
+                "projection": "projected", "epoch": "", "reset": false, "staleCursor": false,
+                "gap": false, "window": { "minSeq": 0, "maxSeq": 0, "nextSeq": 0 },
+                "startCursor": null, "endCursor": null, "hasOlder": false, "hasNewer": false,
+                "entries": [], "error": "No such agent",
+            },
+        }),
+    );
+    let open = rig.chats.get(agent).unwrap();
+    let Load::Failed(why) = &open.newest else {
+        panic!("{:?}", open.newest);
+    };
+    assert_eq!(why.to_string(), "No such agent");
+    assert!(!open.is_synced);
+}
+
 #[test]
 fn the_end_of_a_chat_is_asked_for() {
     let agent = "a0";
