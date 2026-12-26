@@ -70,7 +70,7 @@ test("nothing starts with the home folder, the Paseo or the port of the user", (
     { HOME: undefined },
     { HOME: homedir },
     { PASEO_HOME: path.join(homedir, ".paseo") },
-    { PASEO_HOME: path.join(homedir, ".paseo-rust", "inside") },
+    { PASEO_HOME: path.join(homedir, ".paseo-rs", "inside") },
     { PASEO_LISTEN: "127.0.0.1:6767" },
     { PASEO_HOST: "localhost:6869" },
   ]) {
