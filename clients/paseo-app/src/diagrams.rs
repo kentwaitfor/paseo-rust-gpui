@@ -73,8 +73,18 @@ fn own(text: &str) -> Cow<'_, str> {
     } else {
         return text.into();
     };
-    text.replace("verdana, arial", "verdana,arial")
-        .replace("verdana,arial", known)
+    let named = text
+        .replace("verdana, arial", "verdana,arial")
+        .replace("verdana,arial", known);
+    if !cfg!(target_family = "wasm") {
+        return named.into();
+    }
+    // Dates have no family of their own.
+    if named == "sans-serif" {
+        return known.into();
+    }
+    named
+        .replace(r#"font-family="sans-serif""#, r#"font-family="Inter""#)
         .into()
 }
 
