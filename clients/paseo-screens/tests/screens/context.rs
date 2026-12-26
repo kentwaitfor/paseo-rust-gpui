@@ -1,5 +1,7 @@
 //! The details about how full the context of an agent is.
 
+use paseo_ui::theme::{FontSizes, set_font_sizes};
+
 use super::*;
 
 const NEXT_TAB: &str = if cfg!(target_os = "macos") {
@@ -99,4 +101,27 @@ fn the_details_that_the_keyboard_opened_go_with_the_tab_and_with_escape() {
     assert!(has_details(&mut app));
     app.driver.press("escape");
     assert!(!has_details(&mut app));
+}
+
+#[test]
+fn a_menu_is_wide_enough_for_the_largest_text() {
+    let mut app = open();
+    app.driver
+        .update(|_, cx| set_font_sizes(FontSizes::new(21, 15, 12), cx));
+    app.settle();
+    app.driver.right_click(&agent_tab("a"));
+    app.settle();
+    let own = Subject::Agent("a".into());
+    let item = list::tab_menu_item(&own, "copy-resume-command");
+    let place = app.driver.find(&item).expect("the item");
+    let text = app.driver.update(|window, _| {
+        let text = "Copy resume command";
+        let run = window.text_style().to_run(text.len());
+        let shaped = window
+            .text_system()
+            .shape_line(text.into(), px(21.), &[run], None);
+        shaped.width()
+    });
+    // Beside it are an icon and the usual space.
+    assert!(place.size.width > text + px(40.), "{place:?} {text:?}");
 }
