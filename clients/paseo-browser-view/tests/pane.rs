@@ -192,6 +192,15 @@ fn a_tab_opens_its_page_in_the_room_below_the_bar() {
 #[test]
 fn somebody_types_an_address() {
     let mut person = Person::at(None);
+    person.driver.update(|_, cx| {
+        shortcuts::pretend(
+            Platform {
+                is_mac: false,
+                is_desktop: true,
+            },
+            cx,
+        )
+    });
     assert_eq!(person.address(), "");
     person.asked();
     person.driver.click(&names::ADDRESS);
