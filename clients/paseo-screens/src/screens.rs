@@ -204,7 +204,7 @@ pub struct Screens {
     pub(crate) is_compact: bool,
     /// The user wants only the open workspace to be to see, in a wide window.
     pub(crate) wants_focus_mode: bool,
-    switcher: Entity<SwitcherView>,
+    pub(crate) switcher: Entity<SwitcherView>,
     pub(crate) switching: Switching,
     pub(crate) finding: Finding,
     /// What the daemons know of this.
@@ -777,7 +777,11 @@ impl Screens {
             }
             // In a narrow window, one pane is to see.
             if focused.is_none_or(|focused| focused == pane) {
-                self.switcher.update(cx, |view, cx| view.show(&tabs, cx));
+                let folder = self.folder().map(Into::into);
+                self.switcher.update(cx, |view, cx| {
+                    view.set_files(folder, near.clone());
+                    view.show(&tabs, cx);
+                });
             }
             let folder = self.folder().map(Into::into);
             row.update(cx, |view, cx| {
