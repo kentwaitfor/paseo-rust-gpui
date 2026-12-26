@@ -69,3 +69,34 @@ fn details_that_were_about_to_go_are_not_there_when_the_user_returns() {
     app.load("a", Status::Ready, true);
     assert!(!has_details(&mut app));
 }
+
+/// Whoever gets to the meter with the keyboard sees them too.
+#[test]
+fn the_details_that_the_keyboard_opened_go_with_the_tab_and_with_escape() {
+    let mut app = open();
+    let reach = |app: &mut App| {
+        for _ in 0..40 {
+            if app.driver.has_focus(&composer::METER) {
+                return;
+            }
+            app.driver.press("tab");
+        }
+        panic!("the keyboard does not get to the meter");
+    };
+    reach(&mut app);
+    assert!(has_details(&mut app));
+    app.driver.press(NEXT_TAB);
+    assert!(!has_details(&mut app));
+    app.driver.press(TAB_BEFORE);
+    app.load("a", Status::Ready, true);
+    assert!(!has_details(&mut app));
+    reach(&mut app);
+    assert!(has_details(&mut app));
+    app.driver.press("escape");
+    assert!(!has_details(&mut app));
+    assert!(app.driver.has_focus(&composer::METER));
+    app.driver.press("enter");
+    assert!(has_details(&mut app));
+    app.driver.press("escape");
+    assert!(!has_details(&mut app));
+}

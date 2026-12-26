@@ -166,6 +166,12 @@ fn each_chat_has_its_own_queue() {
     app.asked.take();
     app.driver.click(&composer::cancel("second"));
     assert_eq!(app.asked.take(), ["cancel b second"]);
+    // Somebody else let more wait, and took one back.
+    app.queue("a", &["first", "elsewhere"]);
+    assert!(app.is_there(&composer::cancel("elsewhere")));
+    app.queue("a", &["elsewhere"]);
+    assert!(!app.is_there(&composer::cancel("first")));
+    assert!(app.is_there(&composer::cancel("elsewhere")));
 }
 
 #[test]
