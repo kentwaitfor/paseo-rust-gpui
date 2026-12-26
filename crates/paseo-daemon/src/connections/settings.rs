@@ -16,7 +16,7 @@ use super::server_info::status;
 use super::{Daemon, Relay};
 use crate::adapters::git;
 use crate::agent_tools::Switches;
-use crate::config::{PASSWORD, Settings};
+use crate::config::{LISTEN, PASSWORD, Settings};
 use crate::updates::Update;
 
 /// There are no meters of what the user's plans have left. The makers of the providers document
@@ -103,14 +103,18 @@ pub async fn reload(
     let password = daemon.passwords.hold().await;
     let reloaded = daemon.settings.reload().await;
     let mut reloaded = reloaded.map_err(|error| error.to_string())?;
+    let more = std::mem::take(&mut reloaded.more);
+    if daemon.more_addresses.follow(daemon, more).await {
+        reloaded.applied.push(LISTEN.into());
+    }
     if let Some(is_set) = password.follow(daemon.settings.saved_password()) {
         if is_set {
             daemon.sessions.cut_off(None);
         }
         daemon.updates.publish(Update::Password);
         reloaded.applied.push(PASSWORD.into());
-        reloaded.applied.sort();
     }
+    reloaded.applied.sort();
     if reloaded.is_different {
         git::limit(daemon.settings.git());
         let followed = follow(daemon).await;
