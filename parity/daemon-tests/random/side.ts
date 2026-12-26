@@ -1,4 +1,5 @@
 // One of the two daemons of daemon-random, with everything that the actions so far made there.
+import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,6 +28,13 @@ const PROMPTS = {
   asks: "run: echo done > made-by-agent.txt",
   // The turn goes on until somebody stops it.
   slow: "run: sleep 600",
+};
+
+/** What Paseo's app says that it can do, besides what every client of its version can. */
+const APP = {
+  [CLIENT_CAPS.projectlessWorkspaces]: true,
+  [CLIENT_CAPS.workspaceArchiveWarnings]: true,
+  [CLIENT_CAPS.providerSubagentArchive]: true,
 };
 
 export class Side {
@@ -83,7 +91,11 @@ export class Side {
   }
 
   async #connect(): Promise<void> {
-    this.#client = new DaemonClient({ url: this.#daemon.url, clientId: `random_${this.#original}_${(this.#clients += 1)}` });
+    this.#clients += 1;
+    // Every second client is an older one, which can do less than Paseo's app.
+    const capabilities = this.#clients % 2 === 1 ? APP : undefined;
+    const clientId = `random_${this.#original}_${this.#clients}`;
+    this.#client = new DaemonClient({ url: this.#daemon.url, clientId, capabilities });
     await this.#client.connect();
     // As Paseo's app does. It also lets a daemon watch the repositories.
     await this.#client.fetchAgents({ subscribe: {} });
