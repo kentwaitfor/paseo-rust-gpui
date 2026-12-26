@@ -51,6 +51,9 @@ to another part than the rest of `connections/`.
 | Left out | [Are not ported](https://github.com/kentwaitfor/paseo-rust-gpui/issues/759), or are only about building Paseo |
 | Only ours | Have nothing like them in Paseo |
 
+A part counts as ported once its code is in `main`. So "Usage of accounts" stays under Later until the screens for it are
+there, and then moves to App.
+
 Name folders where you can, so that new files need no new line. Some folders hold files of many parts, such as Paseo's
 `packages/app/src/utils` and our `crates/paseo-daemon/src/adapters`. There, name the files. Never give such a folder of
 Paseo to one part as a whole, because new files in it would then go unnoticed.
