@@ -266,6 +266,8 @@ impl NewTabView {
         let (lit, bright) = (theme.colors.surface2, theme.colors.foreground);
         let group = SharedString::new_static("show-all-archived");
         let label = div()
+            // Without an ID, GPUI does not color its letters under a mouse.
+            .id("label")
             .text_size(theme.font_sizes.sm)
             .line_height(LABEL)
             .text_color(theme.colors.foreground_muted)

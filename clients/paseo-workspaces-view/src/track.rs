@@ -266,6 +266,8 @@ impl TrackView {
             .children(starter.state.map(|state| mark::plain(state, theme)))
             .child(
                 div()
+                    // Without an ID, GPUI does not color its letters under a mouse.
+                    .id("label")
                     .flex()
                     .min_w_0()
                     .max_w(if is_compact { px(140.) } else { px(240.) })

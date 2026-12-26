@@ -66,6 +66,8 @@ impl Line<'_> {
             )
             .child(
                 div()
+                    // Without an ID, GPUI does not color its letters under a mouse.
+                    .id("label")
                     .min_w_0()
                     .truncate()
                     .text_size(size)
