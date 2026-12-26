@@ -429,9 +429,11 @@ impl Outbox {
             Update::Label(news) => self.label(news),
             Update::Queue { agent, .. } => self.queue(agent, daemon).await,
             // These are for agents that follow other agents.
-            Update::Message { .. } | Update::Leaves(_) | Update::Stays(_) | Update::Left(_) => {
-                vec![]
-            }
+            Update::Message { .. }
+            | Update::Leaves(_)
+            | Update::Stays(_)
+            | Update::Left(_)
+            | Update::Missed(_) => vec![],
             Update::Settings => self.settings(daemon),
             Update::Providers(offer) => self.providers(offer),
             Update::Mark(_) => Vec::new(),

@@ -70,6 +70,8 @@ pub enum Update {
     /// The agent could not be deleted.
     Stays(String),
     Left(Box<Departure>),
+    /// The agent was gone already, and messages for it were still in the queue.
+    Missed(Box<Departure>),
     /// The user should look at an agent.
     Notice(Box<Notice>),
     /// The user went back to an earlier message, so the end of a conversation is gone.
