@@ -22,6 +22,8 @@ const DESKTOP_APP: &str = "paseo://app";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Peer {
     Network,
+    /// A socket on this machine that the user chose as the daemon's address.
+    Socket,
     /// The socket that only the user can open.
     Owner,
 }
@@ -45,12 +47,19 @@ pub async fn check(
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
         .unwrap_or_default();
-    if peer == Peer::Network && !is_own_name(host) {
+    let path = request.uri().path();
+    let is_allowed = daemon.host_names.allow(host);
+    if path == "/ws" && !host.is_empty() && !is_allowed {
+        tracing::warn!(host, "Rejected connection from disallowed host");
+        return refuse(StatusCode::FORBIDDEN, "Host not allowed");
+    }
+    if peer == Peer::Network && !is_allowed {
         return refuse(StatusCode::FORBIDDEN, "Invalid Host header");
     }
-    let path = request.uri().path();
     let known = is_known_origin(headers, host, &daemon.origins);
     if path == "/ws" && !known {
+        let origin = headers.get(header::ORIGIN);
+        tracing::warn!(host, ?origin, "Rejected connection from origin");
         return refuse(StatusCode::FORBIDDEN, "Origin not allowed");
     }
     // The browser keeps answers without these headers from pages of others.
@@ -69,6 +78,16 @@ pub async fn check(
             Some(password) => daemon.passwords.check(password).await,
             None => Err(Refusal::PasswordRequired),
         };
+        if right.is_err() {
+            let (method, path) = (request.method().as_str(), request.uri().path());
+            let has_token = bearer(headers).is_some();
+            tracing::warn!(
+                path,
+                method,
+                has_token,
+                "Rejected HTTP request with invalid daemon password"
+            );
+        }
         match right {
             Ok(()) => next.run(request).await,
             Err(Refusal::Throttled) => refuse(
@@ -116,14 +135,6 @@ pub fn bearer_protocol(headers: &HeaderMap) -> Option<&str> {
 }
 
 pub const BEARER_PROTOCOL: &str = "paseo.bearer.";
-
-/// An IP address is safe: a page can only point a name it owns at this machine.
-fn is_own_name(host: &str) -> bool {
-    let name = without_port(host).to_lowercase();
-    name == "localhost"
-        || name.ends_with(".localhost")
-        || name.trim_matches(['[', ']']).parse::<IpAddr>().is_ok()
-}
 
 /// Programs send no origin. Pages always do.
 fn is_known_origin(headers: &HeaderMap, host: &str, allowed: &[String]) -> bool {
@@ -180,22 +191,6 @@ pub fn without_port(host: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_answers_to_its_own_names() {
-        for host in [
-            "localhost:6869",
-            "127.0.0.1:6869",
-            "[::1]:6869",
-            "a.localhost",
-            "192.168.1.5:6869",
-        ] {
-            assert!(is_own_name(host), "{host}");
-        }
-        for host in ["", "evil.example:6869", "localhost.evil.example"] {
-            assert!(!is_own_name(host), "{host}");
-        }
-    }
 
     #[test]
     fn a_password_is_found_in_both_places() {

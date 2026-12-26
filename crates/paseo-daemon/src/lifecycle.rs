@@ -45,7 +45,8 @@ pub enum Notice {
     Ready {
         listen: String,
         server_id: String,
-        owner: String,
+        /// `None` if the user's own socket could not be opened.
+        owner: Option<String>,
     },
     /// A client asked for a new worker. The reason is for the log.
     Restart {

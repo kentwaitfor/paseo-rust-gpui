@@ -34,6 +34,8 @@ use serde_json::json;
 
 #[path = "message_box/creating.rs"]
 mod creating;
+#[path = "message_box/large.rs"]
+mod large;
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -43,7 +45,10 @@ const NOW: When = When::Now(ActiveTurnBehavior::Steer);
 struct Place(Entity<MessageBox>);
 
 impl Render for Place {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.0.read(cx).is_large() {
+            return div().size_full().child(self.0.clone());
+        }
         let is_wide = window.viewport_size().width > px(500.);
         let sidebar = if is_wide { px(320.) } else { px(0.) };
         let own = div().w_full().max_w(px(820.)).child(self.0.clone());

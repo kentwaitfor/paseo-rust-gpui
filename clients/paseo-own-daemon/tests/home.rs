@@ -38,7 +38,7 @@ impl Drop for User {
 fn the_app_has_a_folder_of_its_own() {
     let user = User::new("own");
     let home = Home::find(Some(user.0.clone()), None).expect("a home");
-    assert_eq!(home.path(), user.0.join(".paseo-rust"));
+    assert_eq!(home.path(), user.0.join(".paseo-rs"));
     assert_eq!(user.find("~/other"), Ok(user.0.join("other")));
     assert_eq!(user.find("/somewhere"), Ok("/somewhere".into()));
     assert_eq!(

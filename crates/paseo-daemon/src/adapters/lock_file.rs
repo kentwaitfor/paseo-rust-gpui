@@ -47,7 +47,8 @@ struct Owner {
 pub struct Endpoints {
     pub listen: String,
     pub server_id: String,
-    pub owner: String,
+    /// The user's own socket, if it could be opened.
+    pub owner: Option<String>,
 }
 
 /// This process owns the data folder while the file says so.
@@ -129,7 +130,9 @@ impl LockFile {
         fields.insert("serverId".into(), json!(endpoints.map(|at| &at.server_id)));
         if let Some(at) = endpoints {
             fields.insert("listen".into(), json!(at.listen));
-            fields.insert("ownerEndpoint".into(), json!(at.owner));
+            if let Some(owner) = &at.owner {
+                fields.insert("ownerEndpoint".into(), json!(owner));
+            }
         }
         let text = serde_json::to_string(&fields).map_err(io::Error::from)?;
         Ok(files::write_private(&self.path, &text)?)
@@ -246,7 +249,7 @@ mod tests {
         let endpoints = Endpoints {
             listen: "l".into(),
             server_id: "s".into(),
-            owner: "o".into(),
+            owner: Some("o".into()),
         };
         lock.publish(Some(&endpoints)).unwrap();
         lock.refresh().unwrap();

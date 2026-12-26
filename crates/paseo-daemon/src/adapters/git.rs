@@ -24,6 +24,7 @@ mod notes;
 mod removing;
 mod report;
 mod sending;
+mod shared;
 mod turns;
 mod watching;
 mod worktrees;

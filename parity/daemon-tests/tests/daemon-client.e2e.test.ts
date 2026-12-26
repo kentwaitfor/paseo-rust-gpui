@@ -1322,7 +1322,7 @@ test("opens an exact gitignored workspace path without offering it as a suggesti
   }
 }, 30000);
 
-test("receives server_info on websocket connect", async () => {
+test("receives server_info on websocket connect (phase 7)", async () => {
   const client = new DaemonClient({
     url: ctx.daemon.url,
     clientId: `cid-e2e-${randomUUID()}`,

@@ -8,7 +8,7 @@ use std::time::Duration;
 use gpui::{Entity, px, size};
 use paseo_ui::driver::Driver;
 use paseo_ui::names::{self as shell, Name};
-use paseo_workspaces::{Fold, GroupKey, HostId, ProjectKey, State, WorkspaceKey};
+use paseo_workspaces::{Action, Body, Fold, GroupKey, HostId, ProjectKey, State, WorkspaceKey};
 use paseo_workspaces_view::{ListEvent, names};
 use sample::{App, look, started};
 
@@ -192,4 +192,191 @@ fn rows_fade_below_the_top_of_a_wide_sidebar() {
     assert_eq!((scrim.top(), scrim.size.height), (list.top(), px(16.)));
     let (mut phone, _app) = started(&look("nothing-phone"));
     assert_eq!(phone.find(&names::TOP_SCRIM), None);
+}
+
+/// Moves the mouse over a row, and lets the list draw what it shows then.
+fn point_at(driver: &mut Driver, row: &str) {
+    driver.hover(&names::row(&workspace(row)));
+    driver.wait(FRAME);
+}
+
+#[test]
+fn a_row_under_the_mouse_has_a_menu() {
+    let (mut driver, app) = started(&look("projects"));
+    let (own, other) = (workspace("w3"), workspace("w4"));
+    assert_eq!(driver.find(&names::kebab(&own)), None);
+    point_at(&mut driver, "w3");
+    let kebab = driver.find(&names::kebab(&own)).unwrap();
+    let row = driver.find(&names::row(&own)).unwrap();
+    assert_eq!(kebab.size, size(px(18.), px(18.)));
+    // The end of a row has 12 points, and the button goes 7 into them.
+    assert_eq!(kebab.right(), row.right() - px(5.));
+    assert!(driver.find(&names::SCRIM).is_some());
+    assert_eq!(driver.find(&names::kebab(&other)), None);
+    assert_eq!(
+        driver.heard(&names::kebab(&own)).unwrap().label.as_deref(),
+        Some("Workspace actions")
+    );
+
+    // It stays while its menu is open, wherever the mouse is.
+    driver.click(&names::kebab(&own));
+    driver.wait(Duration::from_secs(1));
+    let item = names::menu_item("copy-path", &own);
+    assert!(driver.find(&item).is_some());
+    driver.hover(&item);
+    driver.wait(FRAME);
+    assert!(driver.find(&names::kebab(&own)).is_some());
+    assert!(driver.find(&names::SCRIM).is_some());
+    driver.click(&item);
+    let wanted = [ListEvent::Act(own.clone(), Action::CopyPath)];
+    assert_eq!(
+        events(&mut driver, &app),
+        wanted,
+        "it does not open the row"
+    );
+
+    point_at(&mut driver, "w4");
+    assert_eq!(driver.find(&names::kebab(&own)), None);
+    assert!(driver.find(&names::kebab(&other)).is_some());
+}
+
+#[test]
+fn the_menu_offers_what_fits_the_workspace() {
+    let (mut driver, _app) = started(&look("projects"));
+    let mut offers = |id: &str| {
+        let key = workspace(id);
+        driver.right_click(&names::row(&key));
+        driver.wait(Duration::from_secs(1));
+        let row = driver.find(&names::row(&key)).unwrap();
+        let menu = driver.find(&names::context_menu(&key)).expect(id);
+        assert_eq!(menu.left(), row.center().x, "{id}: where the mouse is");
+        let all = ["mark-as-read", "mark-as-unread", "pin"];
+        let there = all.map(|what| driver.find(&names::menu_item(what, &key)).is_some());
+        let pin = driver.heard(&names::menu_item("pin", &key)).unwrap();
+        driver.press("escape");
+        driver.wait(Duration::from_secs(1));
+        (there, pin.label.unwrap_or_default())
+    };
+    assert_eq!(offers("w8"), ([true, false, true], "Pin to top".into()));
+    assert_eq!(offers("w10"), ([false, true, true], "Pin to top".into()));
+    assert_eq!(offers("w3"), ([false, false, true], "Pin to top".into()));
+    assert_eq!(offers("w1").1, "Unpin");
+}
+
+#[test]
+fn a_workspace_is_archived_with_one_press() {
+    let (mut driver, app) = started(&look("projects"));
+    let own = workspace("w3");
+    let button = names::archive_button(&own);
+    point_at(&mut driver, "w3");
+    let place = driver.find(&button).unwrap();
+    let kebab = driver.find(&names::kebab(&own)).unwrap();
+    assert_eq!(place.size, size(px(18.), px(18.)));
+    assert_eq!(
+        (place.right(), place.top()),
+        (kebab.left() - px(8.), kebab.top())
+    );
+    driver.click(&button);
+    let wanted = [ListEvent::Act(own.clone(), Action::Archive)];
+    assert_eq!(
+        events(&mut driver, &app),
+        wanted,
+        "it does not open the row"
+    );
+
+    // The menu has it too.
+    driver.click(&names::kebab(&own));
+    driver.wait(Duration::from_secs(1));
+    driver.click(&names::menu_item("archive", &own));
+    assert_eq!(events(&mut driver, &app), wanted);
+}
+
+#[test]
+fn a_project_has_a_menu_at_the_mouse() {
+    let (mut driver, app) = started(&look("projects"));
+    let (key, title) = driver.update(|_, cx| {
+        let list = app.update(cx, |app, _| app.list());
+        let Body::Groups(groups) = list.workspaces.body else {
+            panic!("no groups");
+        };
+        let mut projects = groups.into_iter().filter_map(|own| match own.key {
+            GroupKey::Project(key) => Some((key, own.title.unwrap(), own.homes)),
+            _ => None,
+        });
+        let (key, title, homes) = projects.next().unwrap();
+        assert_eq!(homes.len(), 1);
+        ((key, homes), title)
+    });
+    let (key, homes) = key;
+    let header = names::group_header(&GroupKey::Project(key.clone()));
+    let item = names::remove_project(&key);
+    driver.right_click(&header);
+    driver.wait(Duration::from_secs(1));
+    let menu = driver.find(&names::project_menu(&key)).unwrap();
+    assert_eq!(menu.size.width, px(220.));
+    assert_eq!(menu.left(), driver.find(&header).unwrap().center().x);
+    driver.click(&item);
+    driver.wait(Duration::from_secs(1));
+    let wanted = [ListEvent::RemoveProject(homes[0].clone(), title)];
+    assert_eq!(events(&mut driver, &app), wanted, "it does not fold");
+
+    // While that goes on, it says so and can't be chosen again.
+    driver.update(|_, cx| {
+        app.update(cx, |app, cx| {
+            app.removing.insert(homes[0].id.clone());
+            app.show(cx);
+        });
+    });
+    driver.wait(FRAME);
+    assert!(driver.find(&names::REMOVING).is_some());
+    driver.right_click(&header);
+    driver.wait(Duration::from_secs(1));
+    let heard = driver.heard(&item).unwrap();
+    assert_eq!(heard.label.as_deref(), Some("Removing..."));
+    driver.click(&item);
+    assert_eq!(events(&mut driver, &app), []);
+}
+
+fn begin_to_rename(driver: &mut Driver, key: &WorkspaceKey) {
+    driver.right_click(&names::row(key));
+    driver.wait(Duration::from_secs(1));
+    driver.click(&names::menu_item("rename", key));
+    driver.wait(FRAME);
+}
+
+#[test]
+fn a_title_is_written_in_its_row() {
+    let (mut driver, app) = started(&look("projects"));
+    let key = workspace("w10");
+    let (row, title) = (names::row(&key), names::title(&key));
+    let (field, before) = (names::rename_field(&key), driver.find(&row));
+    let place = driver.find(&title).unwrap();
+
+    begin_to_rename(&mut driver, &key);
+    assert!(driver.has_focus(&field));
+    assert_eq!(driver.find(&title), None);
+    assert_eq!(driver.find(&row), before, "nothing moves");
+    let own = driver.find(&names::TITLE_PLACE).unwrap();
+    assert_eq!((own.origin, own.size.height), (place.origin, px(20.)));
+
+    driver.press("escape");
+    assert!(driver.find(&title).is_some());
+    assert_eq!(events(&mut driver, &app), []);
+
+    // A press elsewhere is as good as Return, and what is as before is not saved.
+    begin_to_rename(&mut driver, &key);
+    driver.click(&names::LIST);
+    driver.wait(FRAME);
+    assert!(driver.find(&title).is_some());
+
+    begin_to_rename(&mut driver, &key);
+    driver.type_text("new");
+    driver.press("enter");
+    driver.wait(FRAME);
+    let renamed: Vec<_> = events(&mut driver, &app)
+        .into_iter()
+        .filter(|event| matches!(event, ListEvent::Rename(..)))
+        .collect();
+    assert_eq!(renamed, [ListEvent::Rename(key, "new".into())]);
+    assert!(driver.find(&field).is_some(), "it waits for the daemon");
 }

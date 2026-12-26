@@ -18,20 +18,20 @@ use serde::de::DeserializeOwned;
 use super::host_program::{HostProgram, opened, says_any};
 use super::kept::Kept;
 use super::program::Launch;
-use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, Tool};
+use super::response::{self, Response};
+use crate::code_hosts::{AskedCheck, CodeHost, Failure, Opened, Place, Tool, Watching};
 
 mod checks;
 mod finding;
 mod logins;
 mod offered;
 mod reading;
-mod response;
 mod tickets;
+mod watching;
 mod writing;
 
 use logins::login_for;
 use reading::RepositoryView;
-use response::Response;
 
 const TOOL: Tool = Tool {
     brand: "Gitea",
@@ -54,6 +54,7 @@ pub struct Gitea {
     lists: Kept<(Address, String), String>,
     /// The newest commits of pull requests, by folder.
     commits: Kept<(String, Of), String>,
+    watched: watching::Watched,
 }
 
 /// Which pull request is meant.
@@ -87,6 +88,7 @@ impl Default for Gitea {
             pauses: Mutex::default(),
             lists: Kept::lasting(SHARED),
             commits: Kept::lasting(NEWEST_COMMIT),
+            watched: Default::default(),
         }
     }
 }
@@ -149,17 +151,17 @@ impl Gitea {
                     let response = Response::read(printed, said);
                     let is_busy = says_any(said, &["too many requests"]);
                     if is_busy || response.status == Some(429) {
-                        return Err(self.pause(host, &response));
+                        return Err(self.leave_alone(host, &response));
                     }
                 }
                 return Err(failure);
             }
         };
         match response.status {
-            Some(429) => return Err(self.pause(host, &response)),
+            Some(429) => return Err(self.leave_alone(host, &response)),
             Some(status) if !(200..300).contains(&status) => {
                 let said = format!("Gitea API returned HTTP {status}");
-                return Err(self.program.refused(&args, &said));
+                return Err(self.program.refused(&args, &said, ""));
             }
             _ => {}
         }
@@ -178,7 +180,7 @@ impl Gitea {
         }
     }
 
-    fn pause(&self, host: &str, response: &Response) -> Failure {
+    fn leave_alone(&self, host: &str, response: &Response) -> Failure {
         let until = response.free_again(Timestamp::now());
         let mut pauses = self.pauses();
         let known = pauses.entry(host.to_owned()).or_insert(until);
@@ -224,7 +226,7 @@ impl Gitea {
         ];
         let printed = self.run(place, &args).await?;
         let nothing = "tea reported a created pull request but returned no URL";
-        opened(&printed, "/pulls/").ok_or_else(|| self.program.refused(&args, nothing))
+        opened(&printed, "/pulls/").ok_or_else(|| self.program.refused(&args, nothing, ""))
     }
 
     async fn act(&self, place: &Place, allowed: Allowed) -> Result<(), Failure> {
@@ -332,6 +334,10 @@ impl CodeHost for Gitea {
         most: Option<i64>,
     ) -> BoxFuture<'a, Result<Vec<Ticket>, Failure>> {
         self.tickets(place, kind, asked, most).boxed()
+    }
+
+    fn watching(&self) -> Option<&dyn Watching> {
+        Some(self)
     }
 
     fn forget(&self, folder: &str) {

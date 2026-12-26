@@ -10,8 +10,8 @@ use indexmap::IndexMap;
 use paseo_core::agents::letters::{self, Sender};
 use paseo_core::agents::mailbox::Haste;
 use paseo_core::agents::{
-    Agent, Config, NoAgent, Plan, Reach, Target, ToolPolicy, ToolRef, ToolServers, Visibility,
-    title_from,
+    Agent, Config, Heartbeat, NoAgent, Plan, Reach, Target, ToolPolicy, ToolRef, ToolServers,
+    Visibility, Watch, is_the_daemons, title_from,
 };
 use paseo_core::search::{Closeness, Search};
 use paseo_core::timeline::{End, Finder, Item, items_until, retell};
@@ -38,13 +38,13 @@ use paseo_protocol::{
     ClearAgentAttentionMessageAgentId, ClearAgentAttentionResponseMessage,
     ClearAgentAttentionResponseMessagePayload, ClearAgentAttentionResponseMessagePayloadAgentId,
     CreateAgentRequestMessage, CreateAgentWorktreeTarget, CreationSnapshot, CreationSnapshotKind,
-    CreationSnapshotPhase, FetchAgentHistoryRequestMessage, FetchAgentHistoryResponseMessage,
-    FetchAgentHistoryResponseMessagePayload, FetchAgentRequestMessage, FetchAgentResponseMessage,
-    FetchAgentResponseMessagePayload, FetchAgentsRequestMessage, FetchAgentsRequestMessageFilter,
-    FetchAgentsRequestMessageOrder, FetchAgentsRequestMessageSortItemKey,
-    FetchAgentsResponseMessagePayload, FetchAgentsResponseMessagePayloadEntriesItem,
-    FetchAgentsResponseMessagePayloadPageInfo, SendAgentMessageRequest,
-    SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
+    CreationSnapshotPhase, DaemonPermission, FetchAgentHistoryRequestMessage,
+    FetchAgentHistoryResponseMessage, FetchAgentHistoryResponseMessagePayload,
+    FetchAgentRequestMessage, FetchAgentResponseMessage, FetchAgentResponseMessagePayload,
+    FetchAgentsRequestMessage, FetchAgentsRequestMessageFilter, FetchAgentsRequestMessageOrder,
+    FetchAgentsRequestMessageSortItemKey, FetchAgentsResponseMessagePayload,
+    FetchAgentsResponseMessagePayloadEntriesItem, FetchAgentsResponseMessagePayloadPageInfo,
+    SendAgentMessageRequest, SendAgentMessageRequestImagesItem, SendAgentMessageResponseMessage,
     SendAgentMessageResponseMessagePayload, SessionOutboundMessage, WaitForFinishRequest,
     WaitForFinishResponseMessage, WaitForFinishResponseMessagePayload,
     WaitForFinishResponseMessagePayloadStatus, WorkspaceCreateRequest,
@@ -827,6 +827,7 @@ pub async fn create_workspace(
                 metadata: request.metadata.unwrap_or_default().into_iter().collect(),
                 background: request.background,
                 parent: None,
+                expects_agent: agent.is_some() || first.is_some(),
             },
             refused,
             caller: request.caller_agent_id.filter(|id| !id.is_empty()),
@@ -1078,6 +1079,7 @@ pub async fn background_work(
 pub async fn stop_work(
     daemon: &Daemon,
     request: AgentBackgroundWorkStopRequestMessage,
+    outbox: &Outbox,
 ) -> SessionOutboundMessage {
     let AgentBackgroundWorkStopRequestMessage {
         agent_id,
@@ -1086,8 +1088,29 @@ pub async fn stop_work(
         request_id,
         ..
     } = request;
-    let stopped = daemon.agents.stop_work(&agent_id, &item_id, &stop_token);
-    let error = stopped.await.err().map(|error| error.to_string());
+    let can_manage = outbox
+        .session
+        .rights()
+        .has(DaemonPermission::AutomationManage);
+    let of_schedule = Heartbeat::schedule_in(&item_id);
+    let error = match (Watch::url_in(&item_id), of_schedule) {
+        _ if is_the_daemons(&item_id) && !can_manage => {
+            Some("Managing automation is required to stop daemon background work".into())
+        }
+        (Some(url), _) => {
+            let stopped = daemon.watches.stop(&agent_id, url, &stop_token);
+            stopped.await.err()
+        }
+        (None, Some(schedule)) => {
+            let schedules = &daemon.schedules;
+            let stopped = schedules.stop_heartbeat(&agent_id, schedule, &stop_token);
+            stopped.await.err().map(|error| error.to_string())
+        }
+        (None, None) => {
+            let stopped = daemon.agents.stop_work(&agent_id, &item_id, &stop_token);
+            stopped.await.err().map(|error| error.to_string())
+        }
+    };
     SessionOutboundMessage::AgentBackgroundWorkStopResponse(Box::new(
         AgentBackgroundWorkStopResponseMessage {
             r#type: Default::default(),

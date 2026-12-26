@@ -28,6 +28,7 @@ use self::entries::{Does, Front, Mark, Path, Status};
 pub use self::entries::{Entry, Fact, Item};
 pub use self::row::{Draw, Row};
 use crate::color::Color;
+use crate::content::thumbnail;
 use crate::floating::{Align, Side, Spot, beside_at, over};
 use crate::font::lines;
 use crate::icon::Icon;
@@ -506,7 +507,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                     .text_color(DONE)
                     .into_any_element(),
             ),
-            Status::Idle => item.front.map(|front| match front {
+            Status::Idle => item.front.clone().map(|front| match front {
                 Front::Icon(drawing, size, color) => {
                     let usual = if item.has_bright_icon {
                         colors.foreground
@@ -519,6 +520,7 @@ impl<A: Clone + PartialEq + 'static> Menu<A> {
                         .into_any_element()
                 }
                 Front::Swatch(color) => swatch(color, theme).into_any_element(),
+                Front::Picture(picture) => thumbnail(picture, icon::MD, px(0.)).into_any_element(),
             }),
         };
         let (label, is_idle) = match &item.status {
@@ -940,12 +942,14 @@ impl<A: Clone + PartialEq + 'static> Render for Menu<A> {
         let behind = behind.on_mouse_down(MouseButton::Right, move |_, window, cx| {
             by_right(window, cx);
         });
+        // From a point it always goes down and to the right.
+        let opens = self.at.map_or(self.opens, |_| Opens::Below);
         let spot = Spot {
             distance: self.distance,
             margin: MARGIN,
             turns: true,
             uncounted: LINE_AROUND,
-            ..self.opens.spot_everywhere()
+            ..opens.spot_everywhere()
         };
         over(spot, behind, move |_, window, cx| {
             own.update(cx, |menu, cx| menu.draw(window, cx))

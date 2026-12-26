@@ -3,13 +3,23 @@
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 
+use paseo_relay::PublicKey;
 use url::{Host, Url};
 
 /// The address of a daemon's WebSocket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     url: Url,
-    socket: Option<PathBuf>,
+    way: Way,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Way {
+    Network,
+    /// Past every network.
+    Socket(PathBuf),
+    /// Everything goes to the owner of this key, and nobody between can read it.
+    Relay(PublicKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -22,8 +32,11 @@ impl std::str::FromStr for Address {
     fn from_str(text: &str) -> Result<Self, NotAnAddress> {
         let url = Url::parse(text).map_err(|_| NotAnAddress(text.into()))?;
         let fits = matches!(url.scheme(), "ws" | "wss") && url.has_host();
-        fits.then_some(Self { url, socket: None })
-            .ok_or_else(|| NotAnAddress(text.into()))
+        fits.then_some(Self {
+            url,
+            way: Way::Network,
+        })
+        .ok_or_else(|| NotAnAddress(text.into()))
     }
 }
 
@@ -32,8 +45,30 @@ impl Address {
     pub fn at_socket(path: impl Into<PathBuf>) -> Self {
         Self {
             url: Url::parse("ws://localhost/ws").expect("a good address"),
-            socket: Some(path.into()),
+            way: Way::Socket(path.into()),
         }
+    }
+
+    /// A daemon that waits at a relay. `relay` is the host and port, and `place` is what the daemon
+    /// is called there.
+    pub fn at_relay(
+        relay: &str,
+        is_secure: bool,
+        place: &str,
+        daemon: PublicKey,
+    ) -> Result<Self, NotAnAddress> {
+        let scheme = if is_secure { "wss" } else { "ws" };
+        let mut address: Self = format!("{scheme}://{relay}/ws").parse()?;
+        if address.url.path() != "/ws" || address.url.query().is_some() {
+            return Err(NotAnAddress(relay.into()));
+        }
+        address.url.query_pairs_mut().extend_pairs([
+            ("serverId", place),
+            ("role", "client"),
+            ("v", "2"),
+        ]);
+        address.way = Way::Relay(daemon);
+        Ok(address)
     }
 
     pub fn as_str(&self) -> &str {
@@ -42,7 +77,18 @@ impl Address {
 
     /// The Unix socket to connect to. The text of the address is only for the greeting then.
     pub fn socket(&self) -> Option<&Path> {
-        self.socket.as_deref()
+        match &self.way {
+            Way::Socket(path) => Some(path),
+            Way::Network | Way::Relay(_) => None,
+        }
+    }
+
+    /// The key of the daemon, if there is a relay between.
+    pub fn relayed_to(&self) -> Option<&PublicKey> {
+        match &self.way {
+            Way::Relay(daemon) => Some(daemon),
+            Way::Network | Way::Socket(_) => None,
+        }
     }
 
     /// Whether what is sent there never leaves this machine.
@@ -87,6 +133,21 @@ mod tests {
         let address = Address::at_socket("/a/owner.sock");
         assert!(address.is_local());
         assert_eq!(address.socket(), Some(Path::new("/a/owner.sock")));
+    }
+
+    #[test]
+    fn a_relay_is_told_where_the_daemon_waits() {
+        let key = PublicKey::read(&format!("{}=", "A".repeat(43))).unwrap();
+        let at = |relay: &str| Address::at_relay(relay, true, "srv a&b", key);
+        let address = at("relay.example:8443").unwrap();
+        assert_eq!(
+            address.as_str(),
+            "wss://relay.example:8443/ws?serverId=srv+a%26b&role=client&v=2"
+        );
+        assert_eq!(address.relayed_to(), Some(&key));
+        for wrong in ["", "relay.example/x", "relay.example?x", "relay.example#x"] {
+            assert!(at(wrong).is_err(), "{wrong}");
+        }
     }
 
     #[test]

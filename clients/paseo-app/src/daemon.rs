@@ -31,7 +31,8 @@ use paseo_client::subagents::SubagentKey;
 use paseo_client::terminals;
 use paseo_client::upload::File;
 use paseo_hosts::{
-    Direct, Endpoint, Password, Reached, Refusal, Registry, ServerId, Target, describe_failure,
+    Connection, Direct, Endpoint, Password, Reached, Refusal, Registry, ServerId, Target,
+    describe_failure,
 };
 use paseo_hosts_view::{AddHost, Connecting};
 use paseo_network::{
@@ -55,7 +56,6 @@ use paseo_ui::shell::{Asked, Shell};
 use paseo_ui::storage::Storage;
 use paseo_workspaces::adding;
 
-use crate::Kept;
 use crate::host_config::{providers as host_providers, settings as host_settings};
 use crate::hosts::Hosts;
 use crate::profiles;
@@ -63,30 +63,34 @@ use crate::project_config::{Remote, projects};
 use crate::say;
 use crate::setup::Guide;
 use crate::workspaces::describe;
+use crate::{Kept, background_work};
 
 /// A page connects to the daemon that it came from.
 #[cfg(target_family = "wasm")]
-pub(crate) fn nearest() -> Option<Direct> {
+pub(crate) fn nearest() -> Option<Connection> {
     let page = web_sys::window()?.location();
     let use_tls = page.protocol().ok()? == "https:";
     let port = page.port().ok().filter(|port| !port.is_empty());
     let port = port.unwrap_or_else(|| if use_tls { "443" } else { "80" }.into());
     let endpoint = Endpoint::read(&format!("{}:{port}", page.hostname().ok()?))?;
-    Some(Direct { endpoint, use_tls })
+    Some(Direct { endpoint, use_tls }.into())
 }
 
 /// The port's own daemon on this machine, or what `PASEO_LOCAL_DAEMON` names, such as
 /// `127.0.0.1:6869`.
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn nearest() -> Option<Direct> {
+pub(crate) fn nearest() -> Option<Connection> {
     let place = std::env::var("PASEO_LOCAL_DAEMON").unwrap_or_else(|_| "127.0.0.1:6869".into());
-    Some(Direct {
-        endpoint: Endpoint::read(&place)?,
-        use_tls: false,
-    })
+    let endpoint = Endpoint::read(&place)?;
+    let use_tls = false;
+    Some(Direct { endpoint, use_tls }.into())
 }
 
-fn address(connection: &Direct) -> Option<Address> {
+fn address(connection: &Connection) -> Option<Address> {
+    let connection = match connection {
+        Connection::Tcp(direct) => direct,
+        Connection::Socket(path) => return Some(Address::at_socket(path.as_str())),
+    };
     let scheme = if connection.use_tls { "wss" } else { "ws" };
     format!("{scheme}://{}/ws", connection.endpoint)
         .parse()
@@ -228,6 +232,7 @@ impl std::ops::Deref for Shared {
 impl Daemon for Shared {
     fn view(&self, agent: Option<&str>) {
         self.viewer.show(agent.map(Into::into));
+        self.client.follow_background_work(agent);
         match agent {
             Some(agent) => {
                 self.0.follow_queue(agent);
@@ -661,9 +666,13 @@ fn from_terminal(event: Result<Event<SubscribeTerminalRequest>, Failure>) -> Opt
 }
 
 /// Whether the app can look at the daemon's folders by itself.
-fn is_near(connection: &Direct) -> bool {
+fn is_near(connection: &Connection) -> bool {
     let is_desktop = cfg!(not(any(target_family = "wasm", target_os = "ios")));
-    is_desktop && connection.endpoint.is_loopback()
+    is_desktop
+        && match connection {
+            Connection::Tcp(direct) => direct.endpoint.is_loopback(),
+            Connection::Socket(_) => true,
+        }
 }
 
 struct Internet;
@@ -720,6 +729,13 @@ fn told(
             searches_repositories: can("workspaceGithubRepositorySearch"),
             creates_folders: can("projectCreateDirectory"),
         },
+        workspaces: paseo_workspaces::Abilities {
+            pins: can("workspacePinning"),
+            marks_unread: can("workspaceMarkUnread"),
+            archives: can("workspaceArchiveWarnings") && can("workspaceArchiveUndo"),
+            tells_losses: can("workspaceArchiveWarnings"),
+            removes_projects: can("projectRemove"),
+        },
         directory,
     }
 }
@@ -733,7 +749,7 @@ fn show_screens(
     machine: paseo_screens::Machine,
     window: &mut Window,
     cx: &mut App,
-) -> [Task<()>; 6] {
+) -> [Task<()>; 7] {
     let connected = Rc::new(Connected {
         client: client.clone(),
         viewer: client.viewer(),
@@ -779,6 +795,7 @@ fn show_screens(
 
     let kept = profiles::follow(client, &screens, window, cx);
     let providers = profiles::follow_providers(client, &screens, window, cx);
+    let background_work = background_work::follow(client, &screens, window, cx);
     let (mut subagents, view) = (client.subagents(), screens.clone());
     let subagents = window.spawn(cx, async move |cx| {
         while let Some(shown) = subagents.changed().await {
@@ -794,13 +811,21 @@ fn show_screens(
             let _ = screens.update_in(cx, |view, window, cx| view.follow_chats(shown, window, cx));
         }
     });
-    [directories, states, kept, providers, subagents, chats]
+    [
+        directories,
+        states,
+        kept,
+        providers,
+        background_work,
+        subagents,
+        chats,
+    ]
 }
 
 /// A daemon that the app is connected to, or tries to reach.
 struct Link {
     client: Client,
-    connection: Direct,
+    connection: Connection,
     password: Option<Password>,
     /// When it was connected last.
     online: Option<String>,
@@ -837,7 +862,7 @@ pub(crate) struct Daemons {
     last: Option<ServerId>,
     links: BTreeMap<LinkId, Link>,
     next: LinkId,
-    shown: Option<(LinkId, [Task<()>; 6])>,
+    shown: Option<(LinkId, [Task<()>; 7])>,
     /// Whose projects and own settings the settings show, and what follows them.
     pages: Option<(LinkId, [Task<()>; 3])>,
 }
@@ -848,7 +873,7 @@ pub(crate) fn connect(
     settings: Entity<SettingsScreen>,
     guide: Entity<Guide>,
     kept: &Kept,
-    near: Option<Direct>,
+    near: Option<Connection>,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Daemons> {
@@ -878,6 +903,8 @@ pub(crate) fn connect(
             // The screens, the settings or the menu for help hear it.
             Asked::AddProject
             | Asked::NewWorkspace
+            | Asked::ArchiveWorkspace
+            | Asked::UndoArchive
             | Asked::OpenSettings
             | Asked::ToggleSettings
             | Asked::Diagnostics => {}
@@ -892,7 +919,7 @@ impl Daemons {
         settings: Entity<SettingsScreen>,
         guide: Entity<Guide>,
         kept: &Kept,
-        near: Option<Direct>,
+        near: Option<Connection>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -949,7 +976,7 @@ impl Daemons {
     fn follow(
         &mut self,
         client: Client,
-        connection: Direct,
+        connection: Connection,
         password: Option<Password>,
         window: &Window,
         cx: &Context<Self>,
@@ -1232,7 +1259,7 @@ impl Daemons {
     /// Connects, and goes on trying.
     fn reach_out(
         &mut self,
-        connection: Direct,
+        connection: Connection,
         password: Option<Password>,
         window: &Window,
         cx: &Context<Self>,
@@ -1354,7 +1381,8 @@ impl Daemons {
             return;
         };
         let password = password.and_then(|password| password.trimmed());
-        let connection = Direct { endpoint, use_tls };
+        let host = endpoint.to_string();
+        let connection = Connection::Tcp(Direct { endpoint, use_tls });
         let Some(address) = address(&connection) else {
             form.update(cx, |form, cx| form.fail(describe_failure(&uri, &[]), cx));
             return;
@@ -1379,7 +1407,6 @@ impl Daemons {
                     client.close();
                     let _ = form.update(cx, |form, cx| match failure {
                         Unreached::Refused(why) => {
-                            let host = connection.endpoint.to_string();
                             let message = why.message.as_deref();
                             let refusal = Refusal::new(&why.reason, &why.accepts, message, &host);
                             form.refuse(refusal, window, cx);
@@ -1533,10 +1560,10 @@ mod tests {
         Reached {
             server_id: ServerId::new(id).unwrap(),
             label: None,
-            connection: Direct {
+            connection: Connection::Tcp(Direct {
                 endpoint: Endpoint::read(&format!("127.0.0.1:{port}")).unwrap(),
                 use_tls: false,
-            },
+            }),
             password: None,
         }
     }

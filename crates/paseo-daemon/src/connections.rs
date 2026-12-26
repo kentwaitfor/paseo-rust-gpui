@@ -46,6 +46,7 @@ mod requests;
 mod retiring;
 mod rights;
 mod rows;
+pub mod schedule_runs;
 mod screens;
 mod script_requests;
 mod server_info;
@@ -100,7 +101,7 @@ use crate::agent_keys::AgentKeys;
 use crate::agents::Agents;
 use crate::catalogs::Known;
 use crate::code_hosts::CodeHosts;
-use crate::config::Settings;
+use crate::config::{HostNames, Settings};
 use crate::followers::Followers;
 use crate::icons::Icons;
 use crate::installations::Installations;
@@ -108,9 +109,11 @@ use crate::lifecycle::{Stopping, TerminalFate, begun};
 use crate::live_diffs::LiveDiffs;
 use crate::passwords::{Cut, Passwords};
 use crate::pushes::Pushes;
+use crate::schedules::Schedules;
 use crate::scripts::Scripts;
 use crate::terminals::Terminals;
 use crate::updates::Updates;
+use crate::watches::Watches;
 use crate::workspaces::Directory;
 pub use config_requests::follow_projects;
 pub use creations::Creations;
@@ -152,6 +155,8 @@ pub struct Daemon {
     pub agent_keys: Arc<AgentKeys>,
     /// Web pages that may use this daemon, besides its own. `*` stands for all.
     pub origins: Vec<String>,
+    /// What clients may call this machine.
+    pub host_names: HostNames,
     /// What clients can see and change.
     pub settings: Settings,
     /// Makes the providers that the settings ask for.
@@ -161,7 +166,9 @@ pub struct Daemon {
     pub followers: Followers,
     pub icons: Icons,
     pub installations: Arc<Installations>,
-    pub code_hosts: CodeHosts,
+    pub code_hosts: Arc<CodeHosts>,
+    pub watches: Arc<Watches>,
+    pub schedules: Arc<Schedules>,
     pub creations: Creations,
     pub diffs: Arc<LiveDiffs>,
     pub lists: Lists,
@@ -270,6 +277,17 @@ async fn welcome(
     let mut proof = (origin.peer == Peer::Owner).then_some(Proof::OwnerSocket);
     if let Some(password) = password.filter(|_| proof.is_none() && daemon.passwords.is_set()) {
         if let Err(refusal) = daemon.passwords.check(password).await {
+            let address = origin.address.map(tracing::field::display);
+            match refusal {
+                Refusal::Throttled => tracing::warn!(
+                    address,
+                    "Throttled WebSocket connection due to password verification load"
+                ),
+                _ => tracing::warn!(
+                    address,
+                    "Rejected WebSocket connection with invalid daemon password"
+                ),
+            }
             return close(socket, handshake::goodbye(refusal)).await;
         }
         proof = Some(Proof::Header);
@@ -380,12 +398,17 @@ async fn serve(
         Ok(Ok(Some(hello))) => hello,
     };
     if let Err(refusal) = handshake::check(&hello, &daemon.passwords, proof.is_some()).await {
+        if refusal == Refusal::IncompatibleProtocol {
+            let version = hello.protocol_version;
+            tracing::warn!(version, "Rejected hello due to protocol version mismatch");
+        }
         if let Some(notice) = handshake::notice(&hello, refusal) {
             send(&mut socket, &DaemonFrame::HelloRejected(Box::new(notice))).await?;
         }
         return close(socket, handshake::goodbye(refusal)).await;
     }
     if hello.client_id.trim().is_empty() {
+        tracing::warn!("Rejected hello with empty clientId");
         return close(socket, Goodbye::INVALID_HELLO).await;
     }
     let mut rights = Rights::owner();

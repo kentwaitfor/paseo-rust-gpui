@@ -1,6 +1,7 @@
 //! Settings from the environment and `config.json`.
 
 mod file;
+mod host_names;
 mod log;
 mod profiles;
 mod providers;
@@ -18,6 +19,7 @@ use paseo_core::git::Limits;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub use self::host_names::HostNames;
 pub use self::log::{LogFormat, LogLevel, LogPlace, LogStyle};
 pub use self::providers::{ModelSettings, ProviderSettings};
 pub use self::proxies::Proxies;
@@ -25,6 +27,7 @@ pub use self::relay::{RelayPlace, RelaySettings};
 pub use self::reload::Variables;
 pub use self::settings::{Settings, SettingsError, catalog_limit};
 use crate::adapters::files;
+use crate::adapters::listening::Address;
 
 /// The option that turns the tools of the daemon off.
 pub const NO_TOOLS: &str = "--no-mcp";
@@ -36,8 +39,10 @@ const WEB_APP: &str = "https://app.paseo.sh";
 const RESUME: &str = "Resume working.";
 const FILE: &str = "config.json";
 const DEFAULT_LISTEN: &str = "127.0.0.1:6869";
+/// For which `PORT` names another port, as hosting services do.
+const DEFAULT_HOST: &str = "127.0.0.1";
 /// Where an installed Paseo listens. Two daemons never share an address or a data folder.
-const PASEO_PORT: &str = "6767";
+const PASEO_PORT: u16 = 6767;
 
 /// Where the web app is if the user names no other folder: next to the program.
 const WEB_FILES: &str = "web-ui";
@@ -60,7 +65,7 @@ impl Places {
                 Some(rest) => user_home.join(rest),
                 None => std::path::absolute(path)?,
             },
-            None => user_home.join(".paseo-rust"),
+            None => user_home.join(".paseo-rs"),
         };
         Ok(Self { user_home, home })
     }
@@ -71,11 +76,13 @@ pub struct Config {
     /// The user's own folder, for paths that start with `~`.
     pub user_home: PathBuf,
     pub home: PathBuf,
-    pub listen: String,
+    pub listen: Address,
     pub server_id: Option<String>,
     pub password: Password,
     /// Web pages that may use this daemon, besides its own.
     pub origins: Vec<String>,
+    /// What clients may call this machine.
+    pub host_names: HostNames,
     /// The folder with the web app that the daemon serves, if it does.
     pub web_app: Option<PathBuf>,
     /// The folder for new worktrees, if the user chose one.
@@ -115,8 +122,10 @@ impl Config {
 
         let listen = variable("PASEO_LISTEN")
             .or_else(|| text_at(&saved, "/daemon/listen"))
+            .or_else(|| Some(format!("{DEFAULT_HOST}:{}", variable("PORT")?)))
             .unwrap_or_else(|| DEFAULT_LISTEN.into());
-        if listen.rsplit(':').next() == Some(PASEO_PORT) {
+        let listen: Address = listen.parse()?;
+        if matches!(listen, Address::Network { port, .. } if port == PASEO_PORT) {
             bail!("port {PASEO_PORT} belongs to an installed Paseo");
         }
         let password = match variable("PASEO_PASSWORD") {
@@ -134,6 +143,8 @@ impl Config {
             relay,
             git,
         } = Resolved::read(file, &saved, &variable)?;
+        let host_names = variable("PASEO_HOSTNAMES").or_else(|| variable("PASEO_ALLOWED_HOSTS"));
+        let host_names = HostNames::read(host_names.as_deref(), &saved);
         let web_app = web_app(&home, &saved, &variable)?;
         let worktrees = worktrees(&home, &user_home, &saved);
         Ok(Self {
@@ -142,6 +153,7 @@ impl Config {
             home,
             listen,
             origins,
+            host_names,
             web_app,
             worktrees,
             git,
@@ -330,16 +342,19 @@ mod tests {
 
     #[test]
     fn the_environment_wins_over_the_saved_settings() {
-        let saved = r#"{"daemon":{"listen":"127.0.0.1:7000","auth":{"password":"hash"}}}"#;
+        let hash = file::HASH;
+        let saved =
+            json!({ "daemon": { "listen": "127.0.0.1:7000", "auth": { "password": hash } } });
+        let saved = &*saved.to_string();
         let config = load(&[], Some(saved)).unwrap();
-        assert_eq!(config.listen, "127.0.0.1:7000");
-        assert_eq!(config.password, Password::Saved("hash".into()));
+        assert_eq!(config.listen.to_string(), "127.0.0.1:7000");
+        assert_eq!(config.password, Password::Saved(hash.into()));
         let settings = [
             ("PASEO_LISTEN", "127.0.0.1:7001"),
             ("PASEO_PASSWORD", "secret"),
         ];
         let config = load(&settings, Some(saved)).unwrap();
-        assert_eq!(config.listen, "127.0.0.1:7001");
+        assert_eq!(config.listen.to_string(), "127.0.0.1:7001");
         assert_eq!(config.password, Password::Environment("secret".into()));
     }
 
@@ -429,8 +444,25 @@ mod tests {
     }
 
     #[test]
+    fn a_port_from_outside_counts_only_if_no_address_was_chosen() {
+        let set = [("PORT", "7002")];
+        let at = |settings: &[(&str, &str)], saved| {
+            load(settings, saved).map(|config| config.listen.to_string())
+        };
+        assert_eq!(at(&set, Some("{}")).unwrap(), "127.0.0.1:7002");
+        let saved = Some(r#"{"daemon":{"listen":"127.0.0.1:7000"}}"#);
+        assert_eq!(at(&set, saved).unwrap(), "127.0.0.1:7000");
+        let both = [("PORT", "7002"), ("PASEO_LISTEN", "7001")];
+        assert_eq!(at(&both, Some("{}")).unwrap(), "127.0.0.1:7001");
+        for wrong in ["", "x", "6767"] {
+            assert!(at(&[("PORT", wrong)], Some("{}")).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_blank_password_and_the_port_of_an_installed_paseo_are_refused() {
-        assert_eq!(load(&[], None).unwrap().listen, DEFAULT_LISTEN);
+        let listen = load(&[], None).unwrap().listen;
+        assert_eq!(listen.to_string(), DEFAULT_LISTEN);
         assert!(load(&[("PASEO_PASSWORD", "  ")], None).is_err());
         assert!(load(&[("PASEO_LISTEN", "127.0.0.1:6767")], None).is_err());
         assert!(load(&[], Some("not json")).is_err());

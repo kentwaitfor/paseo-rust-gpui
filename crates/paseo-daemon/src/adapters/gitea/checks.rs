@@ -15,25 +15,25 @@ use super::{AskedCheck, Failure, Gitea, Manner, Place, path_of};
 use crate::adapters::host_program::{moment, not_null};
 
 /// Gitea gives no more than this at once, and some hosts give less.
-const PAGE: usize = 50;
-const MOST_PAGES: usize = 5;
+pub(super) const PAGE: usize = 50;
+pub(super) const MOST_PAGES: usize = 5;
 
 /// Only to read addresses that name no host.
 static NOWHERE: LazyLock<Url> =
     LazyLock::new(|| Url::parse("https://gitea.invalid").expect("this is an address"));
 
 #[derive(Default, Deserialize)]
-struct Statuses {
-    statuses: Option<Vec<Status>>,
+pub(super) struct Statuses {
+    pub(super) statuses: Option<Vec<Status>>,
 }
 
 /// What somebody reported about a commit.
 #[derive(Debug, Clone, Deserialize)]
-struct Status {
-    id: u64,
-    status: String,
-    target_url: Option<String>,
-    description: Option<String>,
+pub(super) struct Status {
+    pub(super) id: u64,
+    pub(super) status: String,
+    pub(super) target_url: Option<String>,
+    pub(super) description: Option<String>,
     url: Option<String>,
     #[serde(default)]
     context: String,
@@ -41,26 +41,26 @@ struct Status {
 
 /// A page of tasks or of runs. Each is read alone, so a strange one does not hide the others.
 #[derive(Deserialize)]
-struct Page {
-    workflow_runs: Option<Vec<Value>>,
+pub(super) struct Page {
+    pub(super) workflow_runs: Option<Vec<Value>>,
     #[serde(default, deserialize_with = "not_null")]
-    total_count: Option<usize>,
+    pub(super) total_count: Option<usize>,
 }
 
 /// One job of an action.
 #[derive(Debug, Clone, Deserialize)]
-struct Task {
-    id: u64,
+pub(super) struct Task {
+    pub(super) id: u64,
     name: Option<String>,
-    head_sha: String,
+    pub(super) head_sha: String,
     #[serde(default, deserialize_with = "not_null")]
     run_number: Option<u64>,
     display_title: Option<String>,
-    status: String,
+    pub(super) status: String,
     #[serde(default)]
     need_approval: bool,
     workflow_id: Option<String>,
-    url: Option<String>,
+    pub(super) url: Option<String>,
     created_at: Option<String>,
     run_started_at: Option<String>,
 }
@@ -250,7 +250,7 @@ fn optional<T: Default>(found: Result<T, Failure>) -> Result<T, Failure> {
 }
 
 impl Status {
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         match self.context.is_empty() {
             true => format!("status-{}", self.id),
             false => self.context.clone(),
@@ -350,7 +350,7 @@ impl Task {
         self.status.eq_ignore_ascii_case("blocked")
     }
 
-    fn name(&self) -> String {
+    pub(super) fn name(&self) -> String {
         let names = [&self.name, &self.display_title, &self.workflow_id];
         let name = names.into_iter().flatten().find(|name| !name.is_empty());
         name.cloned()
@@ -459,7 +459,7 @@ impl Run {
 }
 
 /// The jobs of the last start of each workflow. Two of them can have the same name.
-fn newest(tasks: Vec<Task>) -> Vec<Task> {
+pub(super) fn newest(tasks: Vec<Task>) -> Vec<Task> {
     let mut last = HashMap::<Workflow, &Task>::new();
     for task in &tasks {
         let known = last.entry(task.workflow()).or_insert(task);

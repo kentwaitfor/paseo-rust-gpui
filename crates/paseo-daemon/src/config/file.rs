@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, anyhow, ensure};
 use serde_json::{Map, Value};
 
 use super::providers::{self, BUILT_IN};
@@ -12,7 +12,7 @@ use super::shape::Shape::{
     OrNull, Some as OneOrMore, Switch, Text, Trimmed, Whole, With,
 };
 use super::shape::{Mistakes, Shape, field, needed};
-use crate::adapters::files;
+use crate::adapters::{files, folder};
 
 /// The longest time that Node.js can wait, in milliseconds.
 const LONGEST: f64 = 2_147_483_647.0;
@@ -101,8 +101,7 @@ const DAEMON: Shape = Group(&[
             field("publicBaseUrl", Address),
         ]),
     ),
-    // The password. It is not checked here yet.
-    field("auth", Any),
+    field("auth", Group(&[field("password", With(&Text, check_hash))])),
     field(
         "mcpServer",
         Group(&[
@@ -120,6 +119,29 @@ const DAEMON: Shape = Group(&[
         ]),
     ),
 ]);
+
+/// The form that the password is saved in.
+fn check_hash(found: &Value, mistakes: &mut Mistakes) {
+    let hash = found.as_str().unwrap_or_default();
+    let rest = ["$2a$", "$2b$", "$2y$"].iter();
+    let rest = rest.filter_map(|kind| hash.strip_prefix(kind)).next();
+    let is_right = rest
+        .and_then(|rest| rest.split_once('$'))
+        .is_some_and(|(cost, rest)| {
+            let is_known = |byte: u8| byte.is_ascii_alphanumeric() || b"./".contains(&byte);
+            cost.len() == 2
+                && cost.bytes().all(|byte| byte.is_ascii_digit())
+                && rest.len() == 53
+                && rest.bytes().all(is_known)
+        });
+    if !is_right {
+        mistakes.add("Expected a bcrypt hash");
+    }
+}
+
+/// Of `correct-password`, for tests.
+#[cfg(test)]
+pub const HASH: &str = "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW";
 
 const PERMISSION: Shape = OneOf(&[
     "daemon.read",
@@ -442,7 +464,10 @@ const LOG: Shape = Group(&[
 /// `None` if there is no such file.
 pub fn open(path: &Path) -> anyhow::Result<Option<Value>> {
     let text = files::read_optional(path);
-    let text = text.with_context(|| format!("cannot read {}", path.display()))?;
+    let text = text.map_err(|error| {
+        let why = folder::unread(&error, path);
+        anyhow!("[Config] Failed to read {}: {why}", path.display())
+    })?;
     let Some(text) = text else { return Ok(None) };
     let read = serde_json::from_str(text.trim_start_matches('\u{feff}'));
     let mut saved = read.with_context(|| format!("[Config] Invalid JSON in {}", path.display()))?;
@@ -573,6 +598,31 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_password_has_to_be_hashed() {
+        let of = |password| found(json!({ "daemon": { "auth": { "password": password } } }));
+        assert_eq!(of(json!(HASH)), [""; 0]);
+        let wrong = "daemon.auth.password: Expected a bcrypt hash";
+        let other = HASH.replace("$2b$", "$2x$");
+        let long = format!("{HASH}a");
+        for password in [
+            "",
+            "plain",
+            &other,
+            &HASH[1..],
+            &long,
+            &HASH.replace('/', "-"),
+        ] {
+            assert_eq!(of(json!(password)), [wrong]);
+        }
+        let number = "daemon.auth.password: Invalid input: expected string, received number";
+        assert_eq!(of(json!(1)), [number]);
+        assert_eq!(
+            found(json!({ "daemon": { "auth": { "token": "a" } } })),
+            ["daemon.auth: Unrecognized key: \"token\""]
+        );
+    }
 
     fn found(saved: Value) -> Vec<String> {
         let mistakes = mistakes(&saved).to_string();

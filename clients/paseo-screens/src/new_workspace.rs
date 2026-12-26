@@ -343,7 +343,7 @@ impl Screens {
         let Some(id) = self.host() else {
             return Candidates::default();
         };
-        Candidates::of(&self.told_host(&id))
+        Candidates::of(&self.told_host(&id, &self.going(&id)))
     }
 
     fn offer<'a>(&self, projects: &'a Candidates) -> Offer<'a> {
@@ -739,12 +739,14 @@ impl Screens {
         let Some(own) = self.new_agents.box_of(&page.origin.draft).cloned() else {
             return div().into_any_element();
         };
-        let whole = div().size_full().flex().flex_col();
-        let whole = if is_compact(window) {
+        let whole = div().relative().size_full().flex().flex_col();
+        let whole = if own.read(cx).is_large() {
+            whole.child(dock(own.clone(), Sides::PLAIN, window, cx))
+        } else if is_compact(window) {
             whole
                 .child(div().flex_1())
                 .child(page.fields.clone())
-                .child(dock(own.clone(), Sides::PLAIN, window))
+                .child(dock(own.clone(), Sides::PLAIN, window, cx))
         } else {
             let theme = cx.theme();
             let size = theme.font_sizes.xl2;

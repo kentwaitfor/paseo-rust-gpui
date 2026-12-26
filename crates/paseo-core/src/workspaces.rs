@@ -273,6 +273,8 @@ pub struct Wishes {
     pub background: Option<bool>,
     /// The workspace of the agent that asks for this one.
     pub parent: Option<String>,
+    /// Its first agent starts at once, so clients see it as running before that agent is there.
+    pub expects_agent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

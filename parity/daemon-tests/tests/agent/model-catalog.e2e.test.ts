@@ -1,5 +1,4 @@
-// From Paseo 0.22.4, packages/server/src/server/agent/model-catalog.e2e.test.ts. Only the setup was changed. The test
-// about OpenCode is not here, because that needs the real program.
+// From Paseo 0.22.4, packages/server/src/server/agent/model-catalog.e2e.test.ts. Only the setup was changed.
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
 
@@ -7,7 +6,7 @@ describe("provider model catalogs (e2e)", { timeout: 60_000 }, () => {
   let ctx: DaemonTestContext;
 
   beforeEach(async () => {
-    ctx = await createDaemonTestContext({ claude: true });
+    ctx = await createDaemonTestContext({ claude: true, opencode: true });
   });
 
   afterEach(() => ctx.cleanup());
@@ -23,14 +22,17 @@ describe("provider model catalogs (e2e)", { timeout: 60_000 }, () => {
     expect(texts.some((text) => text.includes("haiku"))).toBe(true);
   });
 
-  test("Codex catalog exposes normalized models", async () => {
-    const result = await ctx.client.listProviderModels("codex");
+  test.each([
+    ["Codex catalog exposes normalized models", "codex"],
+    ["OpenCode catalog returns models from multiple providers", "opencode"],
+  ])("%s", async (_name, provider) => {
+    const result = await ctx.client.listProviderModels(provider);
 
     expect(result.error).toBeNull();
     expect(result.models).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          provider: "codex",
+          provider,
           id: expect.any(String),
           label: expect.any(String),
         }),

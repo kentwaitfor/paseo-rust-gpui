@@ -95,6 +95,14 @@ pub fn group(id: &str) -> Name {
     Name::of("tool-call-group", id)
 }
 
+/// What a phone shows of a group.
+pub const GROUP_SHEET: Name = Name::new("tool-call-group-sheet");
+pub const GROUP_SHEET_CLOSE: Name = Name::new("tool-call-group-sheet-close");
+
+/// What a phone shows of a call. In Paseo it has no name.
+pub const CALL_SHEET: Name = Name::new("tool-call-sheet");
+pub const CALL_SHEET_CLOSE: Name = Name::new("tool-call-sheet-close");
+
 /// Of the line that stands for a whole turn.
 pub fn turn(id: &str) -> Name {
     Name::of("turn-summary", id)

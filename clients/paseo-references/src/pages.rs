@@ -24,6 +24,13 @@ pub struct Place {
     pub last_line: Option<NonZeroU32>,
 }
 
+impl Place {
+    /// All of its path. `None` if nobody can tell where it is.
+    pub fn whole(&self, workspace: &str) -> Option<String> {
+        Some(paths::resolve(&self.path, workspace)?.whole)
+    }
+}
+
 /// How a kind of host writes its addresses.
 struct Site {
     forge: &'static str,

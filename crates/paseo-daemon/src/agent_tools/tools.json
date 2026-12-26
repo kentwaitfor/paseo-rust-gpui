@@ -814,6 +814,44 @@
     }
   },
   {
+    "name": "subscribe_change_request",
+    "title": "Watch change request",
+    "description": "Watch a pull request or merge request for check failures, passing checks, new comments, reviews, approvals, merge queue removals, and closure. Returns the current state and sends future updates after your current turn. While active, this watch keeps your status as waiting so subscribers are not notified until your watch ends; if you need to contact your parent or another agent before the watch finishes, call send_agent_prompt explicitly or call unsubscribe_change_request.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "URL of a pull request or merge request on a supported forge."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "unsubscribe_change_request",
+    "title": "Stop watching change request",
+    "description": "Stop your watch and discard its unsent updates.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "URL of a pull request or merge request on a supported forge."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
     "name": "list_providers",
     "title": "List providers",
     "description": "List configured agent providers, availability, and their modes.",

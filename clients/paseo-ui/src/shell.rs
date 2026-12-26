@@ -49,6 +49,8 @@ actions!(
         ToggleExplorer,
         ToggleSidebars,
         AddProject,
+        ArchiveWorkspace,
+        UndoArchive,
         ToggleSettings,
         FocusNext,
         FocusPrevious
@@ -68,9 +70,9 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
     question::init(cx);
     toast::init(cx);
     content::init(keyboard, cx);
-    let [sidebar, explorer, both, settings] = match keyboard {
-        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-,"],
-        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-.", "ctrl-,"],
+    let [sidebar, explorer, both, undo, settings] = match keyboard {
+        Keyboard::Mac => ["cmd-b", "cmd-e", "cmd-.", "cmd-z", "cmd-,"],
+        Keyboard::Other => ["ctrl-b", "ctrl-e", "ctrl-.", "ctrl-z", "ctrl-,"],
     };
     cx.bind_keys([
         KeyBinding::new(sidebar, ToggleSidebar, None),
@@ -82,6 +84,14 @@ pub fn init(preference: Preference, device: Device, cx: &mut App) {
             Keyboard::Other => KeyBinding::new("ctrl-o", AddProject, Some("!Terminal")),
         },
         KeyBinding::new(both, ToggleSidebars, None),
+        match keyboard {
+            Keyboard::Mac => KeyBinding::new("cmd-shift-backspace", ArchiveWorkspace, None),
+            Keyboard::Other => {
+                KeyBinding::new("ctrl-shift-backspace", ArchiveWorkspace, Some("!Terminal"))
+            }
+        },
+        // Text has its own.
+        KeyBinding::new(undo, UndoArchive, Some("!Terminal && !TextField")),
     ]);
     cx.bind_keys([
         KeyBinding::new(settings, ToggleSettings, None),
@@ -138,6 +148,8 @@ pub struct Shell {
     has_tabs: bool,
     has_usage: bool,
     menus: Menus,
+    /// The screen needs the place of the header.
+    is_header_hidden: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -177,6 +189,10 @@ pub enum Asked {
     AddProject,
     /// Not in a certain project.
     NewWorkspace,
+    /// The one that is open.
+    ArchiveWorkspace,
+    /// The last one, as long as that is offered.
+    UndoArchive,
     OpenSettings,
     /// By the key, which also leaves them.
     ToggleSettings,
@@ -237,10 +253,11 @@ impl Shell {
             workspaces: None,
             explorer: None,
             sheets: vec![],
-            toasts: Toasts::of(cx),
+            toasts: Toasts::of_app(cx),
             has_tabs: false,
             has_usage: true,
             menus: Menus::default(),
+            is_header_hidden: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -317,6 +334,14 @@ impl Shell {
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);
         cx.notify();
+    }
+
+    /// Gives the place of the header to the screen, also what the system covers of it.
+    pub fn hide_header(&mut self, is_hidden: bool, cx: &mut Context<Self>) {
+        if self.is_header_hidden != is_hidden {
+            self.is_header_hidden = is_hidden;
+            cx.notify();
+        }
     }
 
     /// Tells whether the screen starts with a row of tabs, which short messages leave free.
@@ -791,7 +816,7 @@ impl Shell {
             self.has_usage,
             Self::press_toggle(cx),
             Self::sidebar_presses(cx),
-            cx.theme(),
+            cx,
         );
         div()
             .named(names::SIDEBAR)
@@ -943,7 +968,7 @@ impl Shell {
                     sidebar::top_of_list(layout, self.has_usage, !self.intent.touch, close, theme)
                 },
                 Self::sidebar_presses(cx),
-                theme,
+                cx,
             )
         } else {
             sidebar::wide(
@@ -953,7 +978,7 @@ impl Shell {
                 self.has_usage,
                 Self::press_toggle(cx),
                 Self::sidebar_presses(cx),
-                theme,
+                cx,
             )
         };
         Self::covering(names::SIDEBAR_BACKDROP, place, cx).child(
@@ -1165,6 +1190,8 @@ impl Render for Shell {
         if let Some(menu) = self.menus.rest.clone().filter(|_| !layout.compact) {
             (menu.show)(&layout.footer(self.has_usage).rest, cx);
         }
+        let has_sidebar = matches!(self.stage, Stage::Started) && self.is_sidebar_open(window);
+        cx.defer(move |cx| toast::follow_sidebar(has_sidebar, cx));
         let buttons = self.window_buttons(window);
         let drawn = buttons == WindowButtons::Drawn;
         // A window that fills the screen has no edge to grab.
@@ -1236,6 +1263,8 @@ impl Render for Shell {
             shell.toggle_sidebars(window, cx);
         }))
         .on_action(cx.listener(|_, _: &AddProject, _, cx| cx.emit(Asked::AddProject)))
+        .on_action(cx.listener(|_, _: &ArchiveWorkspace, _, cx| cx.emit(Asked::ArchiveWorkspace)))
+        .on_action(cx.listener(|_, _: &UndoArchive, _, cx| cx.emit(Asked::UndoArchive)))
         .on_action(|_: &FocusNext, window, cx| window.focus_next(cx))
         .on_action(|_: &FocusPrevious, window, cx| window.focus_prev(cx))
         .on_action(cx.listener(|_, _: &ToggleSettings, _, cx| cx.emit(Asked::ToggleSettings)))
@@ -1260,7 +1289,9 @@ impl Render for Shell {
                         .h_full()
                         .flex()
                         .flex_col()
-                        .child(self.header(&layout, buttons, cx))
+                        .when(!self.is_header_hidden, |main| {
+                            main.child(self.header(&layout, buttons, cx))
+                        })
                         .children(self.screen.as_ref().map(|screen| {
                             div()
                                 .flex_1()

@@ -36,6 +36,7 @@ use tokio::sync::{Mutex, RwLock};
 use uuid::Uuid;
 
 pub use self::callers::ambiguous;
+pub use self::live::failure as turn_failure;
 use self::live::{Live, RewindError};
 pub use self::live::{Refreshed, SwitchError};
 use crate::adapters::storage::{Conversation, Listed, Moving, Storage, digest};
@@ -582,6 +583,7 @@ impl Agents {
             resume,
             waiting: vec![],
             passing: false,
+            ..Opening::default()
         };
         let Opened {
             session,

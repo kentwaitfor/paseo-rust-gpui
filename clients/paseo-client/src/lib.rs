@@ -5,6 +5,7 @@
 //! and when, and says what to do about it.
 
 pub mod address;
+pub mod background_work;
 pub mod cache;
 pub mod chat;
 pub mod chats;
@@ -27,6 +28,7 @@ pub mod synced;
 pub mod terminals;
 pub mod time;
 pub mod upload;
+pub mod workspaces;
 
 pub use connection::{Connection, Effect, Settings, State};
 pub use questions::{Ask, Failure, Question};

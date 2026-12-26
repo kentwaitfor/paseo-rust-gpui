@@ -1,7 +1,7 @@
 //! The app with a made-up daemon.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::poll_fn;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -59,6 +59,10 @@ use serde_json::{Value, json};
 mod adding;
 #[path = "screens/archiving.rs"]
 mod archiving;
+#[path = "screens/background_work.rs"]
+mod background_work;
+#[path = "screens/changing.rs"]
+mod changing;
 #[path = "screens/commands.rs"]
 mod commands;
 #[path = "screens/find.rs"]
@@ -67,6 +71,8 @@ mod find;
 mod forks;
 #[path = "screens/issues.rs"]
 mod issues;
+#[path = "screens/large_box.rs"]
+mod large_box;
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
 #[path = "screens/new_agents.rs"]
@@ -81,6 +87,8 @@ mod own_commands;
 mod pictures;
 #[path = "screens/profiles.rs"]
 mod profiles;
+#[path = "screens/removing.rs"]
+mod removing;
 #[path = "screens/rewind.rs"]
 mod rewind;
 #[path = "screens/sending.rs"]
@@ -93,6 +101,8 @@ mod subagents;
 mod tasks;
 #[path = "screens/web.rs"]
 mod web;
+#[path = "screens/workspace_archives.rs"]
+mod workspace_archives;
 
 const WIDE: Size<Pixels> = size(px(1200.), px(800.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -102,6 +112,7 @@ const TIME: &str = "2026-01-01T00:00:00.000Z";
 /// Writes down what is asked of it, and says yes to everything unless it is `broken`.
 struct Asked {
     page: new_workspace::AskedByPage,
+    background_work: background_work::Wishes,
     notes: RefCell<Vec<String>>,
     folders: RefCell<Vec<Option<String>>>,
     lists: Heard<List>,
@@ -118,6 +129,11 @@ struct Asked {
     commands: RefCell<Result<Vec<String>, String>>,
     /// Who asked for them.
     asked_commands: RefCell<Vec<String>>,
+    /// What would be lost with a workspace, or nothing if the daemon does not say it.
+    losses: RefCell<Option<Vec<paseo_protocol::WorkspaceArchiveWarning>>>,
+    /// How the next archives end. All others are done.
+    archives: RefCell<VecDeque<paseo_client::workspaces::Archived>>,
+    removals: RefCell<VecDeque<paseo_client::workspaces::Removed>>,
     /// Its answers do not come.
     is_slow: Cell<bool>,
     /// It refuses to archive agents or to make them active again, for this reason.
@@ -132,6 +148,7 @@ impl Default for Asked {
     fn default() -> Self {
         Self {
             page: Default::default(),
+            background_work: Default::default(),
             notes: RefCell::default(),
             folders: RefCell::default(),
             lists: Heard::default(),
@@ -143,6 +160,9 @@ impl Default for Asked {
             profile: RefCell::default(),
             commands: RefCell::new(Ok(vec![])),
             asked_commands: RefCell::default(),
+            losses: RefCell::default(),
+            archives: RefCell::default(),
+            removals: RefCell::default(),
             is_slow: Cell::default(),
             refuses: RefCell::default(),
             started: Rc::default(),

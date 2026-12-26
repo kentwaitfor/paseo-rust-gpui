@@ -2,6 +2,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{env, fs, process};
 
@@ -26,18 +27,23 @@ write '"127.0.0.1:1"'
 while :; do sleep 0.1; done
 "#;
 
-struct Folder(PathBuf);
+/// One test at a time. A program that starts in one can hold a script open that another just wrote, and
+/// then Linux does not run it.
+static TURN: Mutex<()> = Mutex::new(());
+
+struct Folder(PathBuf, #[expect(dead_code)] MutexGuard<'static, ()>);
 
 impl Folder {
     fn new(name: &str) -> Self {
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let folder = env::temp_dir().join(format!("paseo-computer-{name}-{}", process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).expect("a folder");
-        Self(folder)
+        Self(folder, turn)
     }
 
     fn home(&self) -> PathBuf {
-        self.0.join(".paseo-rust")
+        self.0.join(".paseo-rs")
     }
 
     fn computer(&self, script: &str) -> Computer {
