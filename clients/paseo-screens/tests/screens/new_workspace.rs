@@ -164,6 +164,15 @@ impl App {
         new.agent.as_ref().map(|agent| agent.prompt.text.clone())
     }
 
+    /// How many bytes each picture of the first message has.
+    pub(crate) fn first_pictures(&self) -> Vec<usize> {
+        let order = self.asked.page.order.borrow();
+        let new = order.new.as_ref().expect("an order");
+        let agent = new.agent.as_ref().expect("an agent");
+        let pictures = agent.prompt.pictures.iter();
+        pictures.map(|picture| picture.bytes.len()).collect()
+    }
+
     /// The model of the first agent, and how much goes with its message.
     pub(crate) fn first_agent(&self) -> (Option<String>, usize) {
         let order = self.asked.page.order.borrow();

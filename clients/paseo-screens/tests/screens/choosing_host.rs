@@ -65,6 +65,28 @@ fn a_workspace_is_made_on_the_chosen_host() {
 }
 
 #[test]
+fn a_picture_goes_to_the_host_that_is_chosen_later() {
+    let files = Files::new("later-host", &["a.png"]);
+    let mut app = open_page(WIDE);
+    app.meet_second();
+    app.driver.click(&composer::ATTACH);
+    app.driver.click(&composer::ADD_PICTURE);
+    app.driver.choose_files(files.paths(&["a.png"]));
+    app.pick(&fields::HOST, &fields::host(SECOND));
+    app.host = HostId(SECOND.into());
+    app.provide();
+    assert!(app.is_there(&composer::TRAY));
+    app.pick_first_model();
+    app.driver.type_text("Look");
+    app.driver.press("enter");
+    let pictures = app.first_pictures();
+    assert_eq!(pictures.len(), 1);
+    assert!(pictures[0] > 0, "it is not on any host yet");
+    app.make("three");
+    assert_eq!(app.open_host(), Some(HostId(SECOND.into())));
+}
+
+#[test]
 fn a_fork_takes_what_was_said_to_another_host() {
     let mut app = fork_to_page(&Rc::default());
     app.meet_second();
