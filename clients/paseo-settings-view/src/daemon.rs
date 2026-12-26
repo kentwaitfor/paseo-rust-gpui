@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, Context, Div, Entity, SharedString, WeakEntity, Window, div, px};
-use paseo_hosts::address;
+use paseo_hosts::place;
 use paseo_settings::host::{Change, HostSettings, Phase, Resume, Runtime};
 use paseo_ui::alert::{Alert, Kind, Size};
 use paseo_ui::card::{Room, Texts, line, row, rows, section};
@@ -292,7 +292,7 @@ impl DaemonPage {
         };
         let way = known.active().map(|way| {
             let glyph = Icon::Monitor.draw(icon::SM, Sizing::Pointer);
-            let place = address(&way.connection.endpoint);
+            let place = place(&way.connection);
             plain()
                 .child(glyph.text_color(muted))
                 .child(div().min_w_0().truncate().child(place))
