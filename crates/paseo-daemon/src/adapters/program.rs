@@ -144,7 +144,7 @@ impl Launch {
     }
 }
 
-fn can_run(program: &PathBuf) -> bool {
+pub fn can_run(program: &PathBuf) -> bool {
     program.is_file() && rustix::fs::access(program, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
