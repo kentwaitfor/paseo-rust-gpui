@@ -8,10 +8,14 @@ use paseo_terminals::{
     Attention, CannotStart, Environment, Exit, Host, Id, News, Opened, Reported, Request, Start,
     Starter, Working,
 };
+use tokio::sync::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::time::timeout;
 
 const LONG: Duration = Duration::from_secs(10);
+/// The daemon opens one terminal after the other, so the tests, which run side by side, do too. When several are opened
+/// at the same moment, macOS now and then refuses one with the error -6.
+static OPENING: Mutex<()> = Mutex::const_new(());
 
 struct Terminals {
     host: Host,
@@ -68,6 +72,7 @@ impl Terminals {
     }
 
     async fn start(&self, request: Request) -> Result<Opened, CannotStart> {
+        let _one_after_the_other = OPENING.lock().await;
         let started = self.host.start(request).await?;
         Ok(self.host.announce(started).0)
     }
