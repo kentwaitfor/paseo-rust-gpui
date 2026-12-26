@@ -25,6 +25,7 @@ mod label_requests;
 mod lanes;
 mod lists;
 pub mod merge_archives;
+mod more_addresses;
 mod naming;
 mod new_worktrees;
 mod order;
@@ -128,6 +129,8 @@ pub type Lanes = lanes::Lanes<workspace_requests::Put>;
 
 pub use guard::Peer;
 pub use lists::Lists;
+use more_addresses::Ended;
+pub use more_addresses::MoreAddresses;
 pub use pairing::Pairing;
 pub use relay::Relay;
 pub use screens::Screens;
@@ -182,6 +185,7 @@ pub struct Daemon {
     pub sessions: Sessions,
     /// The address that clients reach.
     pub listen: String,
+    pub more_addresses: MoreAddresses,
     pub stopping: Stopping,
     pub pairing: Pairing,
     pub relay: Relay,
@@ -222,6 +226,7 @@ async fn open(
     State(daemon): State<Arc<Daemon>>,
     Extension(peer): Extension<Peer>,
     address: Option<Extension<ConnectInfo<SocketAddr>>>,
+    ended: Option<Extension<Ended>>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
@@ -248,9 +253,19 @@ async fn open(
         .max_message_size(wire::LARGEST)
         .max_frame_size(wire::LARGEST)
         .on_upgrade(move |socket| async move {
-            // An error here means the client is gone, which is an ordinary end.
-            if let Err(error) = welcome(&daemon, socket, origin, password, cut, stopping).await {
-                tracing::debug!(%error, "connection lost");
+            let serve = welcome(&daemon, socket, origin, password, cut, stopping);
+            let over = async {
+                match ended {
+                    Some(Extension(ended)) => ended.over().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                // An error here means the client is gone, which is an ordinary end.
+                served = serve => if let Err(error) = served {
+                    tracing::debug!(%error, "connection lost");
+                },
+                () = over => {}
             }
         })
 }
