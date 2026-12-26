@@ -15,8 +15,10 @@ use paseo_ui::names::Name;
 use paseo_ui::shell::{Screen, Shell};
 use paseo_ui::theme::Preference;
 use paseo_ui::window_buttons::WindowButtons;
-use paseo_workspaces::{Heading, State, Subject, Tab};
-use paseo_workspaces_view::{HeaderOffers, HeaderView, SwitcherView, TabsEvent, TabsView, names};
+use paseo_workspaces::{Closing, Heading, Launch, State, Subject, Tab};
+use paseo_workspaces_view::{
+    HeaderOffers, HeaderView, NewTab, SwitcherView, TabsEvent, TabsView, names,
+};
 
 const WIDE: Size<Pixels> = size(px(1440.), px(900.));
 const PHONE: Size<Pixels> = size(px(390.), px(844.));
@@ -284,6 +286,68 @@ fn on_a_phone_the_header_opens_a_list_of_the_tabs() {
     assert_eq!(handle.borrow().events, chosen);
     driver.wait(Duration::from_secs(1));
     assert!(driver.find(&option(0)).is_none());
+}
+
+/// A phone with the list of three tabs open.
+fn listed() -> (Driver, Handle) {
+    let (mut driver, handle) = opened(PHONE, heading("main", None), tabs(3, 1));
+    driver.click(&names::SWITCHER_BUTTON);
+    driver.wait(Duration::from_secs(1));
+    (driver, handle)
+}
+
+#[test]
+fn a_tab_in_the_list_has_a_menu() {
+    let (mut driver, handle) = listed();
+    let item = |at: usize, name: &str| {
+        let menu = names::listed_tab_menu(&agent(&format!("agent-{at}")));
+        Name::of(menu.as_str(), name)
+    };
+    let button = |at: usize| names::listed_tab_menu_button(&agent(&format!("agent-{at}")));
+    assert_eq!(place(&mut driver, &button(0)).size, size(px(28.), px(28.)));
+    let said = driver.heard(&button(0)).and_then(|heard| heard.label);
+    assert_eq!(
+        said.as_deref(),
+        Some("Open menu for A title of some length")
+    );
+
+    for (name, closing) in [
+        ("close-above", Closing::Left),
+        ("close-below", Closing::Right),
+    ] {
+        driver.click(&button(1));
+        driver.wait(Duration::from_secs(1));
+        driver.click(&item(1, name));
+        driver.wait(Duration::from_secs(1));
+        let events = std::mem::take(&mut handle.borrow_mut().events);
+        assert_eq!(events, [TabsEvent::Close(closing, agent("agent-1"))]);
+        // The list is still there.
+        assert!(driver.find(&item(1, name)).is_none());
+        assert!(driver.find(&button(1)).is_some());
+    }
+
+    // There is none above the first.
+    driver.click(&button(0));
+    driver.wait(Duration::from_secs(1));
+    driver.click(&item(0, "close-above"));
+    assert!(handle.borrow().events.is_empty());
+}
+
+#[test]
+fn the_list_of_the_tabs_ends_with_buttons_for_new_ones() {
+    for (button, launch) in [
+        (names::SWITCHER_NEW_AGENT, Launch::Agent),
+        (names::SWITCHER_NEW_TERMINAL, Launch::Terminal),
+    ] {
+        let (mut driver, handle) = listed();
+        driver.click(&button);
+        driver.wait(Duration::from_secs(1));
+        assert_eq!(
+            handle.borrow().events,
+            [TabsEvent::New(NewTab::Launch(launch))]
+        );
+        assert!(driver.find(&button).is_none());
+    }
 }
 
 #[test]

@@ -39,6 +39,7 @@ mod shade;
 mod sizes;
 mod switcher;
 mod tab_dragging;
+mod tab_menu;
 mod tabs;
 mod track;
 mod view;

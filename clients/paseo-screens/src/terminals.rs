@@ -68,6 +68,8 @@ impl Screens {
         for (_, row) in self.paned.rows() {
             row.update(cx, |row, cx| row.offer(new.clone(), cx));
         }
+        self.switcher
+            .update(cx, |view, cx| view.can_make_terminal(making.is_none(), cx));
     }
 
     /// The daemon may have lost it since the user saw it.

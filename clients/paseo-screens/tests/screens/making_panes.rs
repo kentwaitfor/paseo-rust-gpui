@@ -51,7 +51,7 @@ impl App {
     }
 
     /// Whether a tab is in this pane.
-    fn is_in(&mut self, pane: &Name, tab: &Name) -> bool {
+    pub fn is_in(&mut self, pane: &Name, tab: &Name) -> bool {
         let tab = self.middle(tab);
         self.place(pane).contains(&tab)
     }

@@ -74,6 +74,9 @@ pub fn script_button(button: &str, script: &str) -> Name {
 pub const TABS: Name = Name::new("workspace-tabs-row");
 pub const SWITCHER: Name = Name::new("workspace-tab-switcher");
 pub const SWITCHER_BUTTON: Name = Name::new("workspace-tab-switcher-trigger");
+/// At its end.
+pub const SWITCHER_NEW_AGENT: Name = Name::new("workspace-tab-switcher-new-agent");
+pub const SWITCHER_NEW_TERMINAL: Name = Name::new("workspace-tab-switcher-new-terminal");
 pub const TABS_SCROLL: Name = Name::new("workspace-tabs-scroll");
 /// How its agent or terminal is. Not in Paseo either.
 pub const TAB_BADGE: Name = Name::new("workspace-tab-badge");
@@ -267,6 +270,18 @@ pub fn tab_menu(subject: &Subject) -> Name {
 /// One of the items of [`tab_menu`], such as `close-left`.
 pub fn tab_menu_item(subject: &Subject, item: &str) -> Name {
     Name::of(tab_menu(subject).as_str(), item)
+}
+
+/// The menu of a tab in the list of a phone.
+pub fn listed_tab_menu(subject: &Subject) -> Name {
+    let own = tab_menu(subject);
+    let own = own.as_str().trim_start_matches("workspace-tab-context-");
+    Name::of("workspace-tab-menu", own)
+}
+
+/// What opens it.
+pub fn listed_tab_menu_button(subject: &Subject) -> Name {
+    Name::of(listed_tab_menu(subject).as_str(), "trigger")
 }
 
 pub fn row(key: &WorkspaceKey) -> Name {
