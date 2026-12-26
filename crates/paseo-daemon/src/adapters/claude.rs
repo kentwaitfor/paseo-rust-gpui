@@ -336,6 +336,7 @@ impl Claude {
             resume,
             passing,
             title,
+            has_own_tools,
             ..
         } = opening;
         // A saved agent goes on in the mode that its user saw.
@@ -419,6 +420,7 @@ impl Claude {
             own: own.clone(),
             cwd,
             passing,
+            has_own_tools,
             launch,
             program: installed.program,
             version,
@@ -462,6 +464,8 @@ struct Talk {
     cwd: String,
     /// Claude Code does not save the conversation.
     passing: bool,
+    /// Whether the user has no tool server with the daemon's name, so that it is the daemon's.
+    has_own_tools: bool,
     launch: Launch,
     /// The whole path of `claude`.
     program: PathBuf,
@@ -669,7 +673,12 @@ impl Talk {
             let (prompt, events) = state.conversation.system_prompt();
             options["systemPrompt"] = prompt;
             self.publish(events).await;
-            let skipped = own_tools::add(&mut options, &state.config, self.version);
+            let skipped = own_tools::add(
+                &mut options,
+                &state.config,
+                self.version,
+                self.has_own_tools,
+            );
             warning = skipped
                 .filter(|_| !state.warned)
                 .map(|skipped| skipped.to_string());
