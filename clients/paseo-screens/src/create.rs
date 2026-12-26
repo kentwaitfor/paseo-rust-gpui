@@ -91,6 +91,7 @@ impl Screens {
         let choice = self.choice(page);
         let project = match &choice {
             Choice::Project(project) => project,
+            Choice::Gone(_) => return Err("Choose a host for this project".into()),
             Choice::NoProject => return Ok(loose_source()),
             Choice::Nothing if self.told.adds_loose_workspaces => {
                 return Err("Choose a project".into());

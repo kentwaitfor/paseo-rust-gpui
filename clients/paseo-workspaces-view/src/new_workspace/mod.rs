@@ -375,7 +375,7 @@ impl FieldsView {
         });
         let choices = none.into_iter().chain(projects).collect();
         let chosen = match &shown.choice {
-            Choice::Project(project) => Some(Some(project.key.clone())),
+            Choice::Project(project) | Choice::Gone(project) => Some(Some(project.key.clone())),
             Choice::NoProject => Some(None),
             Choice::Nothing => None,
         };
@@ -401,7 +401,7 @@ impl FieldsView {
         let local = row(Spot::Local).named(names::LOCAL);
         let local = match &shown.choice {
             Choice::Project(project) => local.description(without_home(&project.folder)),
-            Choice::NoProject | Choice::Nothing => local,
+            Choice::Gone(_) | Choice::NoProject | Choice::Nothing => local,
         };
         let new = row(Spot::NewWorktree).named(names::NEW_WORKTREE);
         let old = row(Spot::Existing).named(names::EXISTING_WORKTREE);
@@ -638,7 +638,7 @@ impl FieldsView {
 
     fn project_field(&self, theme: &Theme) -> Field {
         let says = match &self.shown.choice {
-            Choice::Project(project) => {
+            Choice::Project(project) | Choice::Gone(project) => {
                 Says::new(project_icon(Some(project), theme), project.name.clone())
             }
             Choice::NoProject => Says::new(project_icon(None, theme), "No project"),
