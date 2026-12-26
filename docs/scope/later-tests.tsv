@@ -2,22 +2,20 @@ file	test	daemon	needs
 packages/app/e2e/browser/agent-profile-modeless-preferences.spec.ts	applying a profile heals a stale mode before returning to Pi	7	The Pi provider
 packages/app/e2e/browser/archive-finished-subagents.spec.ts	clears mixed Paseo and provider finished rows across reload and second client, and restores when provider resumes running	7	Third-party plugins
 packages/app/e2e/browser/archive-finished-subagents.spec.ts	per-row hover Archive hides provider child durably while open tab stays readable across reload, and nested track supports Archive finished	7	Third-party plugins
-packages/app/e2e/browser/assistant-fork-menu.spec.ts	forks an assistant turn into New Workspace and keeps the attachment across host changes	3	Git branches
 packages/app/e2e/browser/chat-find.spec.ts	finds text in a prompt a timeline plugin draws	7	Plugin screens
 packages/app/e2e/browser/chat-outline.spec.ts	jumps to prompts a timeline plugin draws	7	Plugin screens
 packages/app/e2e/browser/chat-outline.spec.ts	jumps to a loaded virtualized prompt a timeline plugin draws without fetching	7	Plugin screens
 packages/app/e2e/browser/client-slash-commands.spec.ts	keeps the draft when a typed plugin slash command has an attachment	7	Third-party plugins
-packages/app/e2e/browser/composer-autocomplete.spec.ts	shows autocomplete after closing the New Workspace branch picker and hides it while submitting	3	Git branches
 packages/app/e2e/browser/context-window-meter.spec.ts	shows account usage before the first turn (compact)	7	A plugin that reports usage
 packages/app/e2e/browser/context-window-meter.spec.ts	shows account usage before the first turn (desktop)	7	A plugin that reports usage
-packages/app/e2e/browser/context-window-meter.spec.ts	an open with loaded usage paints it in its first frame and never moves	3	Usage reports
-packages/app/e2e/browser/context-window-meter.spec.ts	context details paint above two browser panes	3	Usage reports
-packages/app/e2e/browser/context-window-meter.spec.ts	context details support keyboard entry and dismiss when the viewport moves	3	Usage reports
-packages/app/e2e/browser/context-window-meter.spec.ts	the context window hover card shows the agent's usage (dark)	3	Usage reports
-packages/app/e2e/browser/context-window-meter.spec.ts	the context window hover card shows the agent's usage (light)	3	Usage reports
-packages/app/e2e/browser/context-window-meter.spec.ts	the context window sheet shows the agent's usage and refreshes it (dark)	3	Usage reports
-packages/app/e2e/browser/context-window-meter.spec.ts	the context window sheet shows the agent's usage and refreshes it (light)	3	Usage reports
-packages/app/e2e/browser/context-window-meter.spec.ts	usage arriving after the card opens never moves its bottom edge	3	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	an open with loaded usage paints it in its first frame and never moves	7	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	context details paint above two browser panes	7	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	context details support keyboard entry and dismiss when the viewport moves	7	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	the context window hover card shows the agent's usage (dark)	7	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	the context window hover card shows the agent's usage (light)	7	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	the context window sheet shows the agent's usage and refreshes it (dark)	7	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	the context window sheet shows the agent's usage and refreshes it (light)	7	Usage reports
+packages/app/e2e/browser/context-window-meter.spec.ts	usage arriving after the card opens never moves its bottom edge	7	Usage reports
 packages/app/e2e/browser/creation-idempotency.spec.ts	reopening a pending new-workspace draft creates one workspace and one agent	7	The Node host for plugins
 packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace navigation and optimistic prompt precede agent initialization	7	The Node host for plugins
 packages/app/e2e/browser/creation-idempotency.spec.ts	retrying failed agent initialization preserves its workspace	7	The Node host for plugins
@@ -30,8 +28,6 @@ packages/app/e2e/browser/creation-idempotency.spec.ts	switching only the launch 
 packages/app/e2e/browser/creation-idempotency.spec.ts	failing New workspace creation after switching workspaces shows an error toast	7	The Node host for plugins
 packages/app/e2e/browser/creation-idempotency.spec.ts	agent draft becomes an agent tab when the first prompt is rejected	7	The Node host for plugins
 packages/app/e2e/browser/creation-idempotency.spec.ts	new workspace becomes an agent tab when the first prompt is rejected	7	The Node host for plugins
-packages/app/e2e/browser/creation-idempotency.spec.ts	repeated Create clicks before a render create only one worktree workspace	3	Git worktrees
-packages/app/e2e/browser/creation-idempotency.spec.ts	editing a failed New workspace submission starts without a request key conflict	3	Git worktrees
 packages/app/e2e/browser/provider-removal.spec.ts	does not offer Remove for a plugin-registered provider	7	Third-party plugins
 packages/app/e2e/browser/provider-settings-refresh.spec.ts	keeps a wrapped discovery error away from both picker edges at 1200px	7	The Pi provider
 packages/app/e2e/browser/provider-settings-refresh.spec.ts	keeps a wrapped discovery error away from both picker edges at 390px	7	The Pi provider
@@ -40,13 +36,8 @@ packages/app/e2e/browser/streaming-markdown.spec.ts	ACP plugin chunks preserve M
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	MCP delegates to self and B and opens both qualified children in ordinary conversations	7	Connected hosts
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	a directly connected B opens and archives its MCP child from A's track	7	Connected hosts
 packages/app/e2e/browser/subagent-origin-pane.spec.ts	an unavailable B child opens its cached workspace with existing reconnecting behavior	7	Connected hosts
-packages/app/e2e/browser/turn-collapse.spec.ts	received messages show their sender and open that agent	2	Messages between agents
-packages/app/e2e/browser/turn-collapse.spec.ts	a delegated child holds its compact finish notice until its own delegate settles	2	Messages between agents
-packages/app/e2e/browser/turn-collapse.spec.ts	long sender attribution stays on one line in compact chat	2	Messages between agents
-packages/app/e2e/browser/turn-collapse.spec.ts	opening a turn keeps the received message above it clipped on every frame	2	Messages between agents
 packages/app/e2e/browser/turn-collapse.spec.ts	folds work before a plugin-rendered reply and reopens it	7	Plugin screens
 packages/app/e2e/browser/turn-collapse.spec.ts	a scheduled heartbeat opens a separate turn without reopening the previous response	7	Schedules
-packages/app/e2e/browser/workspace-waiting-status.spec.ts	a lead waiting on agents in other workspaces shows waiting and a count that drops as each reports	2	Messages between agents
 packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host scopes/version on A and flat servesHostLink + via sessions on B	7	Connected hosts
 packages/server/src/server/daemon-client.e2e.test.ts	handles session actions	7	Voice
 packages/server/src/server/daemon-client.e2e.test.ts	DaemonClient delivers uploaded image attachments to plugin providers without leaking uploadedImage metadata	7	Third-party plugins
