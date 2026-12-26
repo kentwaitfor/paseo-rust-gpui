@@ -114,25 +114,17 @@ COPY PROJECTS AND CHATS FROM PASEO TO THE PORT
   From: {}
   To:   {}
 
-WARNING: PASEO AND THE PORT USE THE SAME WORKSPACE FOLDERS.
-If you archive a copied workspace in the port, the port can delete its folder.
-Then the folder is also gone for Paseo.
-You cannot get back work that is not in Git.
+WARNING: A COPIED WORKSPACE USES THE SAME CODE FOLDER AS PASEO.
+If you archive it in one app, that app can delete the folder.
+Then the two apps lose the folder, and all work that is not in Git.
 
 Before you continue:
   ✓ Commit your work in Git.
-  ✓ Stop Paseo.
-  ✓ Stop the port.
+  ✓ Stop Paseo and the port.
 
-What this command does:
-  ✓ It copies your projects, workspaces and chats.
-  ✓ It does not change the data of Paseo.
-  ✓ It does not copy the settings, the schedules, the password or the paired devices.
-  ✓ It does not copy messages that wait in a queue.
-
-After the copy:
-  ✓ Do not archive a workspace if the other app needs its folder.
-  ✓ Do not use the same chat in the two apps at the same time.
+This command copies your projects, workspaces and chats.
+It does not copy settings, schedules, passwords, paired devices or queued messages.
+It does not change the data of Paseo.
 
 Type yes to start the copy. Type no to stop: ",
         from.display(),

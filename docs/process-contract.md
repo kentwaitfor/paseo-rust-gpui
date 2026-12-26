@@ -15,6 +15,8 @@ running 0.22.4 daemon. The port matches all of it except the points under "Where
   must keep the behaviour described here.
 - `paseo-daemon import` copies projects and chats from Paseo's data folder, or from the one after `--from`. It only
   reads there, asks before it copies, and adds only what the port does not have. Both daemons must be stopped.
+  A copied workspace uses the same code folder as before, so archiving it in one app can delete the folder for both.
+  Don't use one chat in both apps at the same time.
 - Windows rules are left out.
 
 ## Two processes
