@@ -214,7 +214,7 @@ impl Daemons {
                 link.is_some_and(|link| link.connection == *way || host.connections().len() == 1);
             let probe = status.as_ref().filter(|_| is_active).map(probe);
             Connection {
-                way: Way::Direct,
+                way: way_of(way),
                 is_active,
                 probe: probe.unwrap_or(Probe::Unknown),
             }
@@ -230,7 +230,7 @@ impl Daemons {
             let has_agents = known.agents.iter().next().is_some();
             Link {
                 reach,
-                active: Some(Way::Direct),
+                active: Some(way_of(&link.connection)),
                 online: link.online.as_deref(),
                 error,
                 directory: directory(&known.agents_progress, has_agents),
@@ -245,6 +245,14 @@ impl Daemons {
         let is_connected = status.is_some_and(|status| status.state == State::Connected);
         link.filter(|_| is_connected)
             .map(|link| link.client.clone())
+    }
+}
+
+/// What the report calls a kept connection.
+fn way_of(connection: &paseo_hosts::Connection) -> Way {
+    match connection {
+        paseo_hosts::Connection::Tcp(_) => Way::Direct,
+        paseo_hosts::Connection::Socket(_) => Way::Socket,
     }
 }
 

@@ -6,7 +6,7 @@ use paseo_client::checkouts::Git;
 use paseo_client::checkouts::branches::BranchDetail;
 use paseo_client::creation::NewWorkspace;
 use paseo_client::references::{Found, readable};
-use paseo_hosts::{Direct, Host};
+use paseo_hosts::{Connection, Host, place};
 use paseo_network::Client;
 use paseo_protocol::{CheckoutWorktree, CreationSnapshotWorkspace};
 use paseo_screens::{Answer, Hear, Machine, Workspaces};
@@ -68,7 +68,7 @@ impl Workspaces for Shared {
 }
 
 /// How the user tells this daemon from others. `host` is what the app keeps of it.
-pub(crate) fn describe(client: &Client, host: Option<&Host>, connection: &Direct) -> Machine {
+pub(crate) fn describe(client: &Client, host: Option<&Host>, connection: &Connection) -> Machine {
     let status = client.status();
     let hostname = status
         .server
@@ -82,26 +82,6 @@ pub(crate) fn describe(client: &Client, host: Option<&Host>, connection: &Direct
             .unwrap_or_default()
             .to_owned(),
         icon: Some(icon_of(look.machine_or(machine(&status)))),
-        address: Some(short(&connection.endpoint.to_string())),
-    }
-}
-
-/// Without a port that a browser leaves out, too.
-fn short(address: &str) -> String {
-    let short = [":443", ":80"].iter();
-    let mut short = short.filter_map(|port| address.strip_suffix(port));
-    short.next().unwrap_or(address).to_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_usual_port_is_left_out() {
-        assert_eq!(short("box.example.com:443"), "box.example.com");
-        assert_eq!(short("box.example.com:80"), "box.example.com");
-        assert_eq!(short("127.0.0.1:6869"), "127.0.0.1:6869");
-        assert_eq!(short("[::1]:80"), "[::1]");
+        address: Some(place(connection)),
     }
 }
