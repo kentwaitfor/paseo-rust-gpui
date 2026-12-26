@@ -160,3 +160,17 @@ fn a_lost_connection_counts_more_than_a_failure() {
     assert!(!app.is_there(&names::NOT_UPDATED));
     assert_eq!(notice(&mut app).as_deref(), Some("Reconnecting"));
 }
+
+#[test]
+fn a_kept_chat_shows_before_the_daemon_said_who_it_is() {
+    let mut app = opened();
+    let none = json!({});
+    let agents = vec![agent("a", "one", &none), agent("b", "one", &none)];
+    app.asked.take();
+    app.follow(Told {
+        host: None,
+        ..App::told(agents, false)
+    });
+    app.driver.click(&agent_tab("b"));
+    assert!(app.asked.take().contains(&"view b".to_owned()));
+}

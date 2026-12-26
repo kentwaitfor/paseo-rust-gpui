@@ -51,7 +51,7 @@ use paseo_hosts::{
 use paseo_hosts_view::{AddHost, Connecting, Trust, Trusted, names::TRUST};
 use paseo_network::{
     Archiving, Client, Delivered, Event, Followed as FollowedDirectory, FollowedConfig, LookAgain,
-    NewTerminal, News, Queue, Shows, Status, Viewer,
+    NewTerminal, News, Queue, Shelf, Shows, Status, Viewer,
 };
 use paseo_protocol::{
     ActiveTurnBehavior, AgentAttachmentText, AgentPermissionResponse, AgentRewindMode,
@@ -1022,7 +1022,8 @@ impl Connected {
 /// A daemon that the app is connected to, or tries to reach.
 struct Link {
     client: Client,
-    server: Option<ServerId>,
+    /// Whom it was made for. Nothing if nobody knows yet who is there.
+    host: Option<ServerId>,
     connection: Connection,
     password: Option<Password>,
     /// When it was connected last.
@@ -1205,6 +1206,8 @@ pub(crate) struct Daemons {
     /// The link to the daemon that the setup is for.
     set_up: Option<LinkId>,
     storage: Rc<dyn Storage>,
+    /// What the hosts told before. `None` if nothing can be kept.
+    shelf: Option<Shelf>,
     /// The same for all windows.
     hosts: Entity<Hosts>,
     links: BTreeMap<LinkId, Link>,
@@ -1279,7 +1282,12 @@ impl Daemons {
                 link.client.hurry_archiving();
             }
             // The connections need a moment to send it. GPUI waits no longer than a little more.
-            cx.background_executor().timer(Duration::from_millis(50))
+            let sent = cx.background_executor().timer(Duration::from_millis(50));
+            let kept = daemons.write_kept();
+            async move {
+                kept.await;
+                sent.await;
+            }
         })
         .detach();
         // This window or another one changed them.
@@ -1288,11 +1296,16 @@ impl Daemons {
         })
         .detach();
         // A connection may have died unnoticed while nobody looked.
-        cx.observe_window_activation(window, |daemons, window, _| {
+        cx.observe_window_activation(window, |daemons, window, cx| {
             if window.is_window_active() {
                 for link in daemons.links.values() {
                     link.client.came_to_front();
                 }
+            } else {
+                // A phone can end the app at any time then.
+                cx.foreground_executor()
+                    .spawn(daemons.write_kept())
+                    .detach();
             }
         })
         .detach();
@@ -1302,6 +1315,7 @@ impl Daemons {
             settings,
             guide,
             set_up: None,
+            shelf: kept.shelf.clone(),
             hosts: kept.hosts.clone(),
             storage: kept.storage.clone(),
             links: BTreeMap::new(),
@@ -1310,6 +1324,10 @@ impl Daemons {
             shown: None,
             pages: None,
         };
+        // This tells at once if it does not work.
+        cx.foreground_executor()
+            .spawn(daemons.write_kept())
+            .detach();
         let last = paseo_screens::last_host(&*kept.storage);
         let hosts = daemons.hosts.read(cx);
         let places = hosts.places(near, last.as_deref());
@@ -1331,6 +1349,17 @@ impl Daemons {
 
     pub(crate) fn each(&self, tell: impl Fn(&Client)) {
         self.links.values().for_each(|link| tell(&link.client));
+    }
+
+    /// Writes what the hosts told and is not on the disk yet.
+    fn write_kept(&self) -> impl Future<Output = ()> + use<> {
+        let shelf = self.shelf.clone();
+        async move {
+            let Some(shelf) = shelf else { return };
+            if let Err(error) = shelf.flush().await {
+                say(&format!("Can't keep what the daemons told: {error}"));
+            }
+        }
     }
 
     /// Leaves the logo for the page for a new workspace, as soon as there is a host to make one on.
@@ -1391,7 +1420,7 @@ impl Daemons {
         let link = Link {
             is_known: self.hosts.read(cx).at(&connection).is_some(),
             client,
-            server,
+            host: server,
             connection,
             password,
             online: None,
@@ -1455,6 +1484,9 @@ impl Daemons {
     /// Makes that the screens know just the hosts that the app keeps, each one over one link.
     fn follow_hosts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let registry = self.hosts.read(cx);
+        if let Some(shelf) = &self.shelf {
+            shelf.set_hosts(registry.ids());
+        }
         self.links.retain(|_, link| {
             let is_there = registry.at(&link.connection).is_some();
             let stays = is_there || !link.is_known;
@@ -1703,16 +1735,26 @@ impl Daemons {
         self.links.get(&self.best_link(host, now, cx)?)
     }
 
-    /// Connects, and goes on trying.
+    /// Connects, and goes on trying. A known host shows first what it told before, and another daemon
+    /// at its address does not count.
     fn reach_out(
         &mut self,
         place: Destination,
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<LinkId> {
+        let known = self.hosts.read(cx).at(&place.connection);
+        let known = known.map(|host| host.server_id().clone());
         let address = address(&place.connection, place.server.as_ref())?;
         let introduction = introduction(&*self.storage, place.password.as_ref());
-        let client = Client::start(address, introduction);
+        let mut settings = Client::settings(address, introduction);
+        settings.server_id = known.as_ref().map(|known| known.as_str().to_owned());
+        let client = match self.shelf.as_ref().zip(known.as_ref()) {
+            Some((shelf, known)) => Client::start_kept(settings, shelf.of(known.as_str())),
+            None => Client::start_with(settings),
+        };
+        let server = known.or_else(|| place.server.clone());
+        let place = Destination { server, ..place };
         let id = self.follow(client.clone(), place, window, cx);
         client.came_to_front();
         Some(id)
@@ -1726,24 +1768,30 @@ impl Daemons {
         let Some(server) = link.client.status().server else {
             return;
         };
-        // The relay finds a daemon by this name, and its key shows that it is the right one.
-        let is_relayed = matches!(link.connection, Connection::Relay(_));
-        let paired = link.server.clone().filter(|_| is_relayed);
-        if let Some(server_id) = paired.or_else(|| ServerId::new(&server.server_id)) {
+        // As in Paseo, a host stays the same if another daemon takes its place while the app runs.
+        // The relay finds a daemon by its name, and its key shows that it is the right one.
+        let host = link.host.clone();
+        if let Some(server_id) = host.or_else(|| ServerId::new(&server.server_id)) {
+            link.host = Some(server_id.clone());
             link.is_known = true;
             // Only the newer encryption lets a daemon in.
             if let Connection::Relay(relayed) = &mut link.connection {
                 relayed.is_protected = true;
             }
             let reached = Reached {
-                server_id,
+                server_id: server_id.clone(),
                 label: server.hostname.clone(),
                 connection: link.connection.clone(),
                 password: link.password.clone(),
             };
+            let client = link.client.clone();
             self.hosts.update(cx, |hosts, cx| {
                 hosts.change(|hosts, now| hosts.keep(reached, now), cx);
             });
+            if let Some(shelf) = &self.shelf {
+                shelf.set_hosts(self.hosts.read(cx).ids());
+                client.keep_in(shelf.of(server_id.as_str()));
+            }
         }
     }
 

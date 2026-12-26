@@ -119,6 +119,7 @@ pub(crate) enum Order {
     CameToFront,
     SetReconnects(bool),
     MoveTo(Address, oneshot::Sender<Result<(), Failure>>),
+    KeepIn(Kept),
     Close,
     Ask(Question, Answered),
     Upload(File, Answered),
@@ -167,7 +168,12 @@ impl Client {
     /// Starts a client on the Tokio runtime around the call, or on the page. It does nothing before
     /// [`Client::connect`] or [`Client::came_to_front`].
     pub fn start(address: Address, introduction: Introduction) -> Self {
-        Self::start_with(Settings::new(address, introduction, new_id))
+        Self::start_with(Self::settings(address, introduction))
+    }
+
+    /// The usual ones, for [`Client::start_kept`].
+    pub fn settings(address: Address, introduction: Introduction) -> Settings {
+        Settings::new(address, introduction, new_id)
     }
 
     pub fn start_with(settings: Settings) -> Self {
@@ -251,6 +257,12 @@ impl Client {
     /// and nothing does if it fails or nobody waits for this any more.
     pub async fn move_to(&self, address: Address) -> Result<(), Failure> {
         self.order(|done| Order::MoveTo(address, done)).await
+    }
+
+    /// Keeps what is known of its daemon from now on, for one that was not known before. It does
+    /// nothing if something is kept already.
+    pub fn keep_in(&self, kept: Kept) {
+        let _ = self.orders.send(Order::KeepIn(kept));
     }
 
     /// Closes it for all copies, and for good.
@@ -1186,6 +1198,7 @@ impl<N: Network> Driver<N> {
             Order::CameToFront => self.connection.came_to_front(now),
             Order::SetReconnects(reconnects) => self.connection.set_reconnects(reconnects),
             Order::MoveTo(address, done) => self.prepare(address, done),
+            Order::KeepIn(kept) => self.keep_in(kept),
             Order::Close => self.connection.close(),
             Order::Ask(question, answered) => {
                 let id = self.connection.ask(now, question);
@@ -1597,6 +1610,13 @@ impl<N: Network> Driver<N> {
                 };
                 self.chats.restore(&mut around, &agent, kept.as_ref());
             }
+        }
+    }
+
+    fn keep_in(&mut self, kept: Kept) {
+        if self.kept.is_none() {
+            self.connection.expect(kept.host.to_string());
+            self.kept = Some(kept);
         }
     }
 
