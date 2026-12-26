@@ -1,7 +1,6 @@
 //! The page for a new workspace.
 
 use paseo_attachments_view::names as attached;
-
 use paseo_client::checkouts::Git;
 use paseo_client::checkouts::branches::BranchDetail;
 use paseo_client::creation::NewWorkspace;
@@ -111,7 +110,7 @@ fn told() -> Told {
 }
 
 /// The page, with a daemon that can do everything.
-fn open_page(size: Size<Pixels>) -> App {
+pub(crate) fn open_page(size: Size<Pixels>) -> App {
     let mut app = App::open(size);
     app.follow(told());
     app.provide();
