@@ -1,8 +1,9 @@
-//! What the agent that the user looks at runs in the background, kept up to date.
+//! What the agents that the user looks at run in the background, kept up to date.
 //!
-//! The daemon tells of every change, and is asked for the whole list once after each connection.
+//! The daemon tells of every change, and is asked for the whole list of each one once after each
+//! connection.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use paseo_protocol::{
@@ -184,31 +185,30 @@ pub enum Wish {
     Retry,
 }
 
-/// What the agent with this ID runs.
+/// What agents run, by their IDs. Copies cost little.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shown {
-    pub agent: Option<String>,
-    pub work: Work,
+    pub agents: BTreeMap<String, Work>,
 }
 
 impl Shown {
     pub fn get(&self, agent: &str) -> Work {
-        match &self.agent {
-            Some(own) if own == agent => self.work.clone(),
-            _ => Work::default(),
-        }
+        self.agents.get(agent).cloned().unwrap_or_default()
     }
 }
 
 /// Hand every effect of the connection to [`BackgroundWork::hear`].
 #[derive(Default)]
 pub struct BackgroundWork {
+    /// All that are followed.
     shown: Shown,
-    /// `None` if the daemon does not tell of changes.
+    /// Of all of them. `None` if the daemon does not tell of changes.
     news: Option<SubscriptionId>,
-    /// Only what the last question brings counts.
-    asked: Option<QuestionId>,
-    stops: HashMap<QuestionId, StopToken>,
+    /// The daemon tells of every change by now.
+    is_told: bool,
+    /// Whose list each question is for. Only what the last one for an agent brings counts.
+    asked: HashMap<QuestionId, String>,
+    stops: HashMap<QuestionId, (String, StopToken)>,
     has_changed: bool,
 }
 
@@ -222,37 +222,49 @@ impl BackgroundWork {
         std::mem::take(&mut self.has_changed)
     }
 
-    /// Follows this agent from now on, and no other.
-    pub fn follow(&mut self, now: Moment, connection: &mut Connection, agent: Option<&str>) {
-        if self.shown.agent.as_deref() == agent {
+    /// Follows these agents from now on, and no others.
+    pub fn follow(&mut self, now: Moment, connection: &mut Connection, agents: &BTreeSet<String>) {
+        if self.shown.agents.keys().eq(agents) {
             return;
         }
-        self.end(now, connection);
-        self.shown = Shown {
-            agent: agent.map(Into::into),
-            work: Work::default(),
-        };
         self.has_changed = true;
-        self.start(now, connection);
+        self.shown.agents.retain(|agent, _| agents.contains(agent));
+        if self.shown.agents.is_empty() {
+            self.end(now, connection);
+        }
+        self.forget(connection, |agent| !agents.contains(agent));
+        let known: BTreeSet<_> = self.shown.agents.keys().cloned().collect();
+        let new: Vec<_> = agents.difference(&known).cloned().collect();
+        let work = new.iter().map(|agent| (agent.clone(), Work::default()));
+        self.shown.agents.extend(work);
+        if self.is_told {
+            for agent in &new {
+                self.ask(now, connection, agent);
+            }
+        } else {
+            self.start(now, connection);
+        }
     }
 
-    pub fn act(&mut self, now: Moment, connection: &mut Connection, wish: Wish) {
+    /// Does what the user wants with the work of this agent.
+    pub fn act(&mut self, now: Moment, connection: &mut Connection, agent: &str, wish: Wish) {
         match wish {
-            Wish::Stop(token) => self.stop(now, connection, token),
-            Wish::Dismiss(token) => self.change(|work| {
+            Wish::Stop(token) => self.stop(now, connection, agent, token),
+            Wish::Dismiss(token) => self.change(agent, |work| {
                 Arc::make_mut(&mut work.stops).remove(&token);
             }),
             Wish::Retry => {
-                self.change(|work| work.progress = Progress::Waiting);
-                match self.news {
-                    Some(_) => self.ask(now, connection),
-                    None => self.start(now, connection),
+                self.change(agent, |work| work.progress = Progress::Waiting);
+                if self.is_told {
+                    self.ask(now, connection, agent);
+                } else {
+                    self.start(now, connection);
                 }
             }
         }
     }
 
-    /// Takes what is for the list, and gives back everything else.
+    /// Takes what is for the lists, and gives back everything else.
     pub fn hear(
         &mut self,
         now: Moment,
@@ -270,35 +282,36 @@ impl BackgroundWork {
             }
             // The daemon tells of every change from here on, so nothing is missed.
             Effect::Snapshot(id, _) if self.news == Some(id) => {
-                self.ask(now, connection);
+                self.is_told = true;
+                for agent in self.agents() {
+                    self.ask(now, connection, &agent);
+                }
                 None
             }
             Effect::Update(id, message) if self.news == Some(id) => {
-                if let SessionOutboundMessage::AgentBackgroundWorkUpdate(told) = &*message
-                    && self.shown.agent.as_ref() == Some(&told.payload.agent_id)
-                {
-                    self.take(connection, &told.payload.items);
+                if let SessionOutboundMessage::AgentBackgroundWorkUpdate(told) = &*message {
+                    self.take(connection, &told.payload.agent_id, &told.payload.items);
                 }
                 None
             }
             Effect::Refused(id, _) if self.news == Some(id) => {
                 self.news = None;
-                self.fail();
+                self.is_told = false;
+                self.fail_all();
                 None
             }
             Effect::Answer(id, answer) => {
                 let message = answer.as_deref().ok();
-                if let Some(token) = self.stops.remove(&id) {
-                    self.stopped(&token, message);
-                } else if self.asked == Some(id) {
-                    self.asked = None;
+                if let Some((agent, token)) = self.stops.remove(&id) {
+                    self.stopped(&agent, &token, message);
+                } else if let Some(agent) = self.asked.remove(&id) {
                     match message {
                         Some(SessionOutboundMessage::AgentBackgroundWorkListResponse(list))
                             if is_fine(list.payload.error.as_ref()) =>
                         {
-                            self.take(connection, &list.payload.items);
+                            self.take(connection, &agent, &list.payload.items);
                         }
-                        _ => self.fail(),
+                        _ => self.fail(&agent),
                     }
                 } else {
                     return Some(Effect::Answer(id, answer));
@@ -309,14 +322,19 @@ impl BackgroundWork {
         }
     }
 
+    fn agents(&self) -> Vec<String> {
+        self.shown.agents.keys().cloned().collect()
+    }
+
     /// Without a connection, this comes again with the next one.
     fn start(&mut self, now: Moment, connection: &mut Connection) {
-        let Some(server) = connection.server().filter(|_| self.shown.agent.is_some()) else {
+        let is_wanted = !self.shown.agents.is_empty();
+        let Some(server) = connection.server().filter(|_| is_wanted) else {
             return;
         };
         if !server.can(LISTS) {
             self.end(now, connection);
-            self.fail();
+            self.fail_all();
         } else if self.news.is_none() {
             let request = SessionEventsSetSubscriptionRequest {
                 r#type: Default::default(),
@@ -329,47 +347,65 @@ impl BackgroundWork {
     }
 
     fn end(&mut self, now: Moment, connection: &mut Connection) {
+        self.is_told = false;
         if let Some(id) = self.news.take() {
             connection.unsubscribe(now, id);
         }
-        if let Some(asked) = self.asked.take() {
-            connection.forget(asked);
-        }
+        self.forget(connection, |_| true);
+    }
+
+    /// Waits for no answer any more that is about one of these agents.
+    fn forget(&mut self, connection: &mut Connection, is_left: impl Fn(&str) -> bool) {
+        let asked = self.asked.extract_if(|_, agent| is_left(agent));
+        let asked = asked.map(|(id, _)| id);
         // The daemon goes on with these.
-        for (asked, _) in self.stops.drain() {
-            connection.forget(asked);
+        let stops = self.stops.extract_if(|_, (agent, _)| is_left(agent));
+        for id in asked.chain(stops.map(|(id, _)| id)) {
+            connection.forget(id);
         }
     }
 
     fn interrupt(&mut self) {
-        self.asked = None;
+        self.is_told = false;
+        self.asked.clear();
         self.stops.clear();
-        self.change(|work| {
-            work.progress = Progress::Waiting;
-            for (stopping, _) in Arc::make_mut(&mut work.stops).values_mut() {
-                *stopping = Stopping::Failed;
-            }
-        });
+        for agent in self.agents() {
+            self.change(&agent, |work| {
+                work.progress = Progress::Waiting;
+                for (stopping, _) in Arc::make_mut(&mut work.stops).values_mut() {
+                    *stopping = Stopping::Failed;
+                }
+            });
+        }
     }
 
-    fn ask(&mut self, now: Moment, connection: &mut Connection) {
-        let Some(agent) = self.shown.agent.clone() else {
+    fn ask(&mut self, now: Moment, connection: &mut Connection, agent: &str) {
+        if !self.shown.agents.contains_key(agent) {
             return;
-        };
-        self.change(|work| work.progress = Progress::Waiting);
+        }
+        self.change(agent, |work| work.progress = Progress::Waiting);
         let question = AgentBackgroundWorkListRequestMessage {
             r#type: Default::default(),
-            agent_id: agent,
+            agent_id: agent.to_owned(),
             request_id: String::new(),
         };
-        self.asked = Some(connection.ask(now, question));
+        self.ignore_answers(agent);
+        self.asked
+            .insert(connection.ask(now, question), agent.to_owned());
     }
 
-    fn stop(&mut self, now: Moment, connection: &mut Connection, token: StopToken) {
-        let work = &self.shown.work;
+    /// Those that are on their way to what is asked of this agent are older.
+    fn ignore_answers(&mut self, agent: &str) {
+        self.asked.retain(|_, own| own != agent);
+    }
+
+    fn stop(&mut self, now: Moment, connection: &mut Connection, agent: &str, token: StopToken) {
+        let Some(work) = self.shown.agents.get(agent) else {
+            return;
+        };
         let mut items = work.items.iter().flat_map(|items| items.iter());
         let item = items.find(|item| item.token.as_ref() == Some(&token));
-        let (Some(item), Some(agent)) = (item.cloned(), self.shown.agent.clone()) else {
+        let Some(item) = item.cloned() else {
             return;
         };
         if matches!(work.stops.get(&token), Some((Stopping::Asked, _))) {
@@ -377,25 +413,27 @@ impl BackgroundWork {
         }
         let question = AgentBackgroundWorkStopRequestMessage {
             r#type: Default::default(),
-            agent_id: agent,
+            agent_id: agent.to_owned(),
             item_id: item.id.clone(),
             stop_token: token.0.clone(),
             request_id: String::new(),
         };
-        self.stops
-            .insert(connection.ask(now, question), token.clone());
-        self.change(|work| {
+        self.stops.insert(
+            connection.ask(now, question),
+            (agent.to_owned(), token.clone()),
+        );
+        self.change(agent, |work| {
             Arc::make_mut(&mut work.stops).insert(token, (Stopping::Asked, item));
         });
     }
 
-    fn stopped(&mut self, token: &StopToken, answer: Option<&SessionOutboundMessage>) {
+    fn stopped(&mut self, agent: &str, token: &StopToken, answer: Option<&SessionOutboundMessage>) {
         let is_done = matches!(
             answer,
             Some(SessionOutboundMessage::AgentBackgroundWorkStopResponse(answer))
                 if is_fine(answer.payload.error.as_ref())
         );
-        self.change(|work| {
+        self.change(agent, |work| {
             let stops = Arc::make_mut(&mut work.stops);
             if is_done {
                 stops.remove(token);
@@ -405,26 +443,34 @@ impl BackgroundWork {
         });
     }
 
-    fn take(&mut self, connection: &Connection, items: &[AgentBackgroundWorkItem]) {
-        // An answer that is on its way is older.
-        self.asked = None;
+    fn take(&mut self, connection: &Connection, agent: &str, items: &[AgentBackgroundWorkItem]) {
+        self.ignore_answers(agent);
         let stops = connection.server().is_some_and(|server| server.can(STOPS));
         let items = items.iter().map(|item| Item::new(item, stops)).collect();
-        self.change(|work| {
+        self.change(agent, |work| {
             work.progress = Progress::Ready;
             work.items = Some(items);
         });
     }
 
-    fn fail(&mut self) {
-        self.asked = None;
-        self.change(|work| work.progress = Progress::Failed);
+    fn fail(&mut self, agent: &str) {
+        self.ignore_answers(agent);
+        self.change(agent, |work| work.progress = Progress::Failed);
     }
 
-    fn change(&mut self, act: impl FnOnce(&mut Work)) {
-        let before = self.shown.work.clone();
-        act(&mut self.shown.work);
-        self.has_changed |= self.shown.work != before;
+    fn fail_all(&mut self) {
+        for agent in self.agents() {
+            self.fail(&agent);
+        }
+    }
+
+    /// Nothing happens to an agent that is not followed.
+    fn change(&mut self, agent: &str, act: impl FnOnce(&mut Work)) {
+        if let Some(work) = self.shown.agents.get_mut(agent) {
+            let before = work.clone();
+            act(work);
+            self.has_changed |= *work != before;
+        }
     }
 }
 
