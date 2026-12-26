@@ -136,6 +136,8 @@ mod launching;
 mod links;
 #[path = "screens/making_panes.rs"]
 mod making_panes;
+#[path = "screens/marks.rs"]
+mod marks;
 #[path = "screens/new_agent_box.rs"]
 mod new_agent_box;
 #[path = "screens/new_agents.rs"]
