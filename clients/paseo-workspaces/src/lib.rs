@@ -67,7 +67,7 @@ pub use change::{ChangeRequest, ChangeState, CheckKind, Checks};
 pub use closed::{ClosedTab, ClosedTabs};
 pub use closing::{Closing, Loss, Question};
 pub use draft_setup::DraftSetup;
-pub use dragging::{Spot, TabDrop, TabPlaces, row_speed};
+pub use dragging::{Arrow, Scrolled, Spot, Step, TabDrop, TabPlaces, row_speed};
 pub use drops::{DropPlace, Insertion};
 pub use elsewhere::{Elsewhere, changed_lines};
 pub use everywhere::{Everywhere, Found};
@@ -91,7 +91,7 @@ pub use on_host::{
 };
 pub use paned_tabs::{PanedTabs, TabPlace};
 pub use panes::{Direction, Group as PaneGroup, GroupId, Node, PaneId, Panes, Part, Side, moved};
-pub use project::{Host, Placed, Told, placed};
+pub use project::{Host, Placed, Told, pictured, placed};
 pub use recent::{RECENT, Recent};
 pub use removing::{
     Impact, REMOVE_TITLE, WorkspaceLoss, active_workspaces, question_before_removing,

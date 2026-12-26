@@ -337,7 +337,7 @@ impl Screens {
     }
 
     /// To where the user was before, if that is still there.
-    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let before = {
             let mut visited = self.switching.visited();
             visited.find(|key| self.listed(key).is_some()).cloned()
@@ -357,7 +357,13 @@ impl Screens {
         let name = told.name.clone();
         let name = name.unwrap_or_else(|| away.key.host.0.clone());
         if !told.is_connected && !away.is_returning {
-            return Some(Self::draw_unreachable(&told.reach, &name, window, cx));
+            return Some(Self::draw_unreachable(
+                &away.key.host,
+                &told.reach,
+                &name,
+                window,
+                cx,
+            ));
         }
         Some(match away.gone.page(told.archive.help()) {
             Page::Loading => waiting::loading(names::WORKSPACE_LOADING, "Loading workspace", cx)
@@ -394,7 +400,11 @@ impl Screens {
             .into_any_element()
     }
 
-    fn back_button(look: Look, window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn back_button(
+        look: Look,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let press: Press = Box::new(cx.listener(|screens, _, window, cx| {
             screens.go_back(window, cx);
         }));

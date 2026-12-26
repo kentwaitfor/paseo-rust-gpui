@@ -46,6 +46,7 @@ use paseo_workspaces::{
 use crate::adding::AddsProjects;
 use crate::away::KnowsArchived;
 use crate::changing::ChangesWorkspaces;
+use crate::icons::HasIcons;
 use crate::importing::ImportsSessions;
 use crate::labels::LabelsWorkspaces;
 use crate::removing::RemovesProjects;
@@ -109,6 +110,7 @@ pub trait Daemon:
     + ArchivesWorkspaces
     + BackgroundWork
     + ChangesWorkspaces
+    + HasIcons
     + ImportsSessions
     + KnowsArchived
     + LabelsWorkspaces
@@ -138,6 +140,8 @@ pub trait Daemon:
     fn clear_attention(&self, agent: &AgentId) -> Answer<()>;
     /// Starts an agent with its first prompt, and tells its ID.
     fn start_agent(&self, new: NewAgent) -> Answer<String>;
+    /// The workspace where an agent works that is not in the list.
+    fn find_agent(&self, agent: &AgentId) -> Answer<Option<String>>;
     /// Gets what a new agent has to know to go on from a chat.
     fn fork_context(&self, agent: &AgentId, boundary: Boundary) -> Answer<AgentAttachmentText>;
     /// Tells which terminals a workspace has, now and after each change, until the task is dropped.
@@ -430,6 +434,8 @@ pub struct Told {
     pub workspaces: WorkspaceAbilities,
     /// Whether its workspaces can have labels.
     pub has_labels: bool,
+    /// Whether somebody can choose the icons of its projects. `None` until it said what it can do.
+    pub has_custom_icons: Option<bool>,
     /// What the user can start in a new terminal.
     pub profiles: Vec<Profile>,
     /// The machine that it runs on as a URL has it, if the app reaches it directly.

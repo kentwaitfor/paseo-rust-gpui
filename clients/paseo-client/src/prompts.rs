@@ -311,7 +311,8 @@ fn outdated(why: &str) -> Failure {
     Failure::NotAsked(why.into())
 }
 
-pub(crate) fn base64(bytes: &[u8]) -> String {
+/// As the daemon takes bytes in a message.
+pub fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for three in bytes.chunks(3) {

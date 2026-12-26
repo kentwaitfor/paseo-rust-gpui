@@ -20,6 +20,7 @@ use jiff::Zoned;
 use paseo_client::background_work::Wish;
 use paseo_client::chat::Task;
 use paseo_ui::control::{Control, Ring};
+use paseo_ui::host_badge::HostBadge;
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
 use paseo_ui::menu::{Menu, MenuEvent, Opens};
@@ -28,7 +29,7 @@ use paseo_ui::pill::{self, pill};
 use paseo_ui::theme::{ActiveTheme, icon};
 use paseo_ui::tight::tight;
 use paseo_workspaces::subagents::{Child, Part, Row, summary};
-use paseo_workspaces::{Elsewhere, State};
+use paseo_workspaces::{Elsewhere, HostId, State};
 
 use crate::card::changed_lines;
 use crate::sizes::Sizes;
@@ -43,7 +44,7 @@ const SHADE: Pixels = px(24.);
 type Clock = Rc<dyn Fn(&App) -> Zoned>;
 
 /// What there is to see.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
     /// `None` if nothing runs there.
     pub background: Option<Background>,
@@ -66,13 +67,23 @@ pub struct Starter {
     pub state: Option<State>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Another daemon than that of the agent which started a subagent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OtherHost {
+    pub id: HostId,
+    pub label: SharedString,
+    pub badge: HostBadge,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct TrackRow {
     pub row: Row,
     /// Below its name.
     pub facts: Option<String>,
     /// Only if it works in another workspace.
     pub elsewhere: Option<Elsewhere>,
+    /// Only if it is on another daemon.
+    pub other_host: Option<OtherHost>,
 }
 
 /// What the user wants.

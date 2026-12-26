@@ -353,6 +353,7 @@ fn track(ids: &[&str]) -> Track {
         row,
         facts: None,
         elsewhere: None,
+        other_host: None,
     };
     Track {
         rows: rows.into_iter().map(row).collect(),

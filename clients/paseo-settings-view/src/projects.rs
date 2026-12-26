@@ -1,15 +1,18 @@
 //! The projects of a host: the list of them, and the page of one.
 //!
-//! Not there yet: a project's own icon, and removing a project.
+//! Not there yet: removing a project.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Div, Entity, FontWeight, Role, SharedString, Task, WeakEntity, Window, div, px,
+    App, AsyncApp, Context, Div, Entity, FontWeight, Role, SharedString, Task, WeakEntity, Window,
+    div, px,
 };
 use paseo_settings::project::{File, ReadProblem, Revision, SaveProblem};
+use paseo_settings::project_icon::NewIcon;
 use paseo_ui::alert::{Alert, Kind as AlertKind, Size};
 use paseo_ui::card::{
     Density, Detail, Room, detail_row, line, round, row, rows, section, text_name,
@@ -29,7 +32,7 @@ use serde_json::Value;
 
 use crate::heading::{Parent, Subject, heading};
 use crate::names;
-use crate::project_edit::{ProjectEdit, Rename};
+use crate::project_edit::{Part, ProjectEdit, Save};
 use crate::project_form::{FormWish, ProjectForm};
 
 /// A project of the host that the settings are about.
@@ -45,11 +48,17 @@ pub struct Project {
     pub own_name: Option<SharedString>,
     /// The folder with its `paseo.json`.
     pub root: SharedString,
+    /// Whether somebody chose its icon.
+    pub has_own_icon: bool,
 }
 
 /// All that is known of the projects of a host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Projects {
+    /// The id of the host.
+    pub host: SharedString,
+    /// Whether somebody can choose their icons.
+    pub takes_icons: bool,
     /// In the order in which they are listed.
     pub all: Vec<Project>,
     pub is_loading: bool,
@@ -72,6 +81,12 @@ pub trait ProjectStore {
 
     /// Without a name, the daemon goes back to its own. An error says why it was refused.
     fn rename(&self, id: &str, name: Option<&str>, cx: &App) -> Task<Result<(), String>>;
+
+    /// Gives a project this picture, or lets the daemon find one again.
+    fn set_icon(&self, id: &str, picture: Option<&[u8]>, cx: &App) -> Task<Result<(), String>>;
+
+    /// Gets a picture, or the icon of a website, for a project.
+    fn load_icon(&self, address: &str, cx: &App) -> Task<Result<Arc<[u8]>, String>>;
 }
 
 /// What was read of a project. It stays while it is read again.
@@ -241,14 +256,16 @@ impl ProjectPages {
     }
 
     fn edit(&self, project: &Project, window: &mut Window, cx: &mut Context<Self>) {
-        let sheet = cx.new(|cx| ProjectEdit::new(project, window, cx));
+        let (host, takes_icons) = (self.projects.host.clone(), self.projects.takes_icons);
+        let sheet = cx.new(|cx| ProjectEdit::new(project, host, takes_icons, window, cx));
         let id = project.id.clone();
-        cx.subscribe(&sheet, move |this, sheet, Rename(name), cx| {
-            let Some(store) = &this.store else { return };
-            let renamed = store.rename(&id, name.as_deref(), cx);
-            let sheet = sheet.downgrade();
+        cx.subscribe(&sheet, move |this, sheet, wanted: &Save, cx| {
+            let Some(store) = this.store.clone() else {
+                return;
+            };
+            let (sheet, id, wanted) = (sheet.downgrade(), id.clone(), wanted.clone());
             cx.spawn(async move |_, cx| {
-                let result = renamed.await;
+                let result = save(&*store, &id, wanted, cx).await;
                 cx.update(|cx| {
                     if result.is_ok() {
                         toast::show(Toast::success("Project updated"), cx);
@@ -331,6 +348,7 @@ impl ProjectPages {
         let last = self.projects.all.len().saturating_sub(1);
         let own = self.projects.all.iter().enumerate().map(|(at, project)| {
             let tile = project_tile(&project.key, initial_or_mark(&project.name), icon::MD)
+                .on(&self.projects.host, &project.id)
                 .text_size(theme.font_sizes.sm)
                 .line_height(line(theme.font_sizes.sm, window));
             let detail = Detail {
@@ -360,6 +378,7 @@ impl ProjectPages {
         let size = theme.font_sizes.base;
         let subject = project.map(|project| {
             let tile = project_tile(&project.key, initial_or_mark(&project.name), px(28.))
+                .on(&self.projects.host, &project.id)
                 .text_size(size)
                 .line_height(line(size, window))
                 .font_weight(FontWeight::MEDIUM);
@@ -511,7 +530,35 @@ impl ProjectPages {
     }
 }
 
-fn initial_or_mark(name: &str) -> Option<String> {
+/// The picture comes first, because it is what fails most often. All of it can be done once more.
+async fn save(
+    store: &dyn ProjectStore,
+    id: &str,
+    wanted: Save,
+    cx: &AsyncApp,
+) -> Result<(), (Part, String)> {
+    let of = |part| move |why| (part, why);
+    let icon = match wanted.icon {
+        None => None,
+        Some(NewIcon::Automatic) => Some(None),
+        Some(NewIcon::Picture(bytes)) => Some(Some(bytes)),
+        Some(NewIcon::From(address)) => {
+            let loading = cx.update(|cx| store.load_icon(&address, cx));
+            Some(Some(loading.await.map_err(of(Part::Icon))?))
+        }
+    };
+    if let Some(name) = wanted.name {
+        let renamed = cx.update(|cx| store.rename(id, name.as_deref(), cx));
+        renamed.await.map_err(of(Part::Name))?;
+    }
+    if let Some(picture) = icon {
+        let set = cx.update(|cx| store.set_icon(id, picture.as_deref(), cx));
+        set.await.map_err(of(Part::Icon))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn initial_or_mark(name: &str) -> Option<String> {
     initial(name).or_else(|| Some("?".into()))
 }
 

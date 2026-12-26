@@ -7,8 +7,8 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, Entity,
-    FocusHandle, Global, MouseButton, Pixels, Role, SharedString, Stateful, Subscription, Task,
-    WeakFocusHandle, Window, div, px,
+    FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Role, SharedString, Stateful,
+    Subscription, Task, WeakFocusHandle, Window, div, px,
 };
 
 use crate::floating::{Align, Side, Spot, beside, beside_made, over};
@@ -466,6 +466,18 @@ impl Control {
         if !self.is_disabled {
             self.button = self.button.on_click(press);
         }
+        self
+    }
+}
+
+impl Control {
+    /// Hears a key that is not a shortcut while the keyboard is here, before it is a press.
+    #[must_use]
+    pub fn on_key(
+        mut self,
+        heard: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.button = self.button.capture_key_down(heard);
         self
     }
 }

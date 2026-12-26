@@ -161,7 +161,7 @@ fn workspaces_of_two_hosts_stand_beside_each_other() {
 }
 
 impl App {
-    fn remove_host(&mut self, host: &str) {
+    pub(crate) fn remove_host(&mut self, host: &str) {
         let (screens, host) = (self.screens.clone(), HostId(host.into()));
         self.driver.update(|window, cx| {
             screens.update(cx, |screens, cx| screens.remove_host(&host, window, cx));

@@ -9,7 +9,7 @@ use super::panes::right;
 use super::*;
 
 /// Workspace "one" with a chat, in which the agent said only this.
-fn said(text: &str) -> App {
+pub fn said(text: &str) -> App {
     let mut app = App::open(WIDE);
     let own = agent("a", "one", &json!({ "cwd": "/repo" }));
     app.tell_files(vec![own], true);
@@ -49,7 +49,7 @@ fn start(app: &mut App) -> gpui::Point<Pixels> {
     text.origin + point(px(24.), px(16.))
 }
 
-fn press(app: &mut App) -> Vec<String> {
+pub fn press(app: &mut App) -> Vec<String> {
     let start = start(app);
     app.driver.click_at(start);
     settle(app);

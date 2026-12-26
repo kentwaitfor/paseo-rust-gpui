@@ -13,6 +13,7 @@ use paseo_ui::names::Named;
 use paseo_ui::shell::Asked;
 use paseo_ui::text_button::{Look, TextButton};
 use paseo_ui::theme::ActiveTheme;
+use paseo_workspaces::HostId;
 
 use crate::away::{middle, muted, problem, sizing, texts};
 use crate::screens::Screens;
@@ -47,6 +48,7 @@ impl Screens {
 
     /// `name` is what the user calls the daemon.
     pub(crate) fn draw_unreachable(
+        host: &HostId,
         reach: &Reach,
         name: &str,
         window: &Window,
@@ -57,7 +59,7 @@ impl Screens {
                 return waiting::loading(names::WORKSPACE_LOADING, "Connecting", cx)
                     .into_any_element();
             }
-            Reach::Refused(refusal) => return Self::draw_refused(refusal, window, cx),
+            Reach::Refused(refusal) => return Self::draw_refused(host, refusal, window, cx),
             Reach::Offline => (format!("{name} is offline"), "Offline", None),
             Reach::Failed(why) => (format!("Cannot reach {name}"), "Error", Some(why)),
         };
@@ -70,14 +72,19 @@ impl Screens {
             .child(texts)
             .child(
                 buttons()
-                    .child(Self::retry_button(Some(Icon::RotateCw), window, cx))
+                    .child(Self::retry_button(host, Some(Icon::RotateCw), window, cx))
                     .child(Self::manage_button(window, cx)),
             )
             .named(names::UNREACHABLE)
             .into_any_element()
     }
 
-    fn draw_refused(refusal: &Refusal, window: &Window, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn draw_refused(
+        host: &HostId,
+        refusal: &Refusal,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let (large, small) = (theme.font_sizes.lg, theme.font_sizes.sm);
         let line = |name, text: SharedString| {
@@ -111,7 +118,7 @@ impl Screens {
                 .children(said),
         );
         // There is no form for another password yet, but the user can add the host anew.
-        let retry = (!refusal.wants_password).then(|| Self::retry_button(None, window, cx));
+        let retry = (!refusal.wants_password).then(|| Self::retry_button(host, None, window, cx));
         middle(window, cx)
             .gap_4()
             .child(texts)
@@ -124,9 +131,15 @@ impl Screens {
             .into_any_element()
     }
 
-    fn retry_button(icon: Option<Icon>, window: &Window, cx: &Context<Self>) -> impl IntoElement {
-        let press: Press = Box::new(cx.listener(|screens, _, _, _| {
-            if let Some(daemon) = screens.daemon_here() {
+    pub(crate) fn retry_button(
+        host: &HostId,
+        icon: Option<Icon>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let host = host.clone();
+        let press: Press = Box::new(cx.listener(move |screens, _, _, _| {
+            if let Some(daemon) = screens.hosts.daemon(&host) {
                 daemon.reach_again();
             }
         }));
@@ -135,7 +148,7 @@ impl Screens {
         button.draw(sizing(window), window, cx).on_click(press)
     }
 
-    fn manage_button(window: &Window, cx: &Context<Self>) -> impl IntoElement {
+    pub(crate) fn manage_button(window: &Window, cx: &Context<Self>) -> impl IntoElement + use<> {
         let press: Press = Box::new(cx.listener(|screens, _, _, cx| {
             // Without the shell there is nothing left to show them in.
             let _ = screens
@@ -167,7 +180,7 @@ fn cut_problem(why: &str, window: &Window, cx: &gpui::App) -> impl IntoElement {
     })
 }
 
-fn buttons() -> Div {
+pub(crate) fn buttons() -> Div {
     div()
         .flex()
         .flex_wrap()

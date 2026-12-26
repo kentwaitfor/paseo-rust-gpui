@@ -60,6 +60,7 @@ pub use scripts::{Scripts, ScriptsEvent, ScriptsView};
 pub use setup_panel::{Observed, SetupEvent, SetupPanel};
 pub use switcher::SwitcherView;
 pub use tabs::{NearFiles, NewTab, NewTabs, TabsEvent, TabsView, TerminalProfile};
+pub use track::OtherHost;
 pub use track::{
     Background, OpenChanges, PageClosed, Starter, Track, TrackEvent, TrackRow, TrackView,
 };

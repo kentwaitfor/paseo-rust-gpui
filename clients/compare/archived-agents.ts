@@ -24,9 +24,10 @@ export interface Look {
   archived: number;
 }
 
-/** Calls `use` with a client of the daemon, and with a function that opens the workspace on a page of its own. */
+/** Calls `use` with a client of the daemon, with a function that opens the workspace on a page of its own, and with that
+ * workspace. */
 export async function withArchivedAgents(
-  use: (client: any, open: (look: Look) => Promise<any>) => Promise<void>,
+  use: (client: any, open: (look: Look) => Promise<any>, workspace: { id: string; folder: string }) => Promise<void>,
 ): Promise<void> {
   const env = { PASEO_WEB_UI_ENABLED: "1", PATH: withoutProviders("/usr/bin:/bin") };
   const world = await World.create(originalDaemon(), "archived", env);
@@ -71,7 +72,7 @@ export async function withArchivedAgents(
       await page.getByTestId("workspace-tabs-row").filter({ visible: true }).first().waitFor();
       await page.waitForTimeout(1500);
       return page;
-    });
+    }, { id: workspace!.id, folder: world.repo });
   } finally {
     await browser.close();
     await world.dispose();

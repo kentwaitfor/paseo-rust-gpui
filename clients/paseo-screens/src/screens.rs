@@ -54,10 +54,12 @@ use crate::daemon::Told;
 use crate::explorer::{ExplorerEvent, ExplorerPane};
 use crate::file::FilePane;
 use crate::hosts::{HostState, Hosts, album};
+use crate::icons::Icons;
 use crate::importing::Sessions;
 use crate::kept_tabs::KeptTabs;
 use crate::keys::Switching;
 use crate::links::Links;
+use crate::looking::Looking;
 use crate::managing;
 use crate::new_agent::NewAgents;
 use crate::new_tabs::NewTabPages;
@@ -139,6 +141,8 @@ pub struct Screens {
     pub(crate) setups: BTreeMap<WorkspaceKey, Entity<SetupPane>>,
     pub(crate) failed_setups: FailedSetups,
     pub(crate) setup_notice: SetupNotice,
+    /// Those of the projects.
+    pub(crate) icons: Entity<Icons>,
     /// What stands beside each workspace that was open since the app started.
     pub(crate) explorers: BTreeMap<WorkspaceKey, Entity<ExplorerPane>>,
     /// Whether it covers the main area, in a narrow window.
@@ -183,6 +187,7 @@ pub struct Screens {
     pub(crate) archives: Archives,
     /// The open workspace is not there.
     pub(crate) away: Option<Away>,
+    pub(crate) looking: Option<Looking>,
     pub(crate) removals: Removals,
 
     pub(crate) managing: managing::Open,
@@ -294,6 +299,7 @@ impl Screens {
                 open_project: None,
                 awaited: None,
                 away: None,
+                looking: None,
                 page: None,
                 ordered: vec![],
                 tabs: BTreeMap::new(),
@@ -306,6 +312,7 @@ impl Screens {
                 setups: BTreeMap::new(),
                 failed_setups: FailedSetups::default(),
                 setup_notice: SetupNotice::new(cx),
+                icons: Icons::of(cx),
                 explorers: BTreeMap::new(),
                 explorer_covers: false,
                 making: BTreeMap::new(),
@@ -532,6 +539,7 @@ impl Screens {
         self.last = Some(key.clone());
         self.selected = Some(key);
         self.page = None;
+        self.looking = None;
         self.attention.focus();
         self.make_explorer(cx);
     }
@@ -631,6 +639,7 @@ impl Screens {
         self.is_compact = is_compact(window);
         self.follow_width(window, cx);
         self.follow_away(window, cx);
+        self.follow_looking(window, cx);
         self.follow_arrival(cx);
         self.remember_project();
         self.show_page(window, cx);
@@ -683,6 +692,7 @@ impl Screens {
         self.show_files(window, cx);
         self.show_setups(window, cx);
         self.follow_setup_notice(cx);
+        self.follow_icons(cx);
         self.follow_explorers(window, cx);
         self.show_open_button(cx);
         self.show_tracks(window, cx);
@@ -1469,6 +1479,9 @@ impl Screens {
     fn body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         if let Some(page) = &self.page {
             return self.draw_page(page, window, cx);
+        }
+        if let Some(looking) = &self.looking {
+            return self.draw_looking(looking, window, cx);
         }
         if self.selected.is_none() {
             return div().into_any_element();

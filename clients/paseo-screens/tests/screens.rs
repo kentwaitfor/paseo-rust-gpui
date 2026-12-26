@@ -66,6 +66,8 @@ use serde_json::{Value, json};
 
 #[path = "screens/adding.rs"]
 mod adding;
+#[path = "screens/app_links.rs"]
+mod app_links;
 #[path = "screens/archived.rs"]
 mod archived;
 #[path = "screens/archiving.rs"]
@@ -104,8 +106,12 @@ mod find;
 mod forks;
 #[path = "screens/header_menu.rs"]
 mod header_menu;
+#[path = "screens/host_subagents.rs"]
+mod host_subagents;
 #[path = "screens/hosts.rs"]
 mod hosts;
+#[path = "screens/icons.rs"]
+mod icons;
 #[path = "screens/importing.rs"]
 mod importing;
 #[path = "screens/issues.rs"]
@@ -209,6 +215,7 @@ struct Asked {
     setup: Cell<Option<bool>>,
     /// How often it was read.
     setups_read: Cell<usize>,
+    icons: icons::Given,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
@@ -237,6 +244,8 @@ struct Asked {
     started: Rc<RefCell<Option<Started>>>,
     /// It makes no terminals and gives none a name, for this reason.
     refuses: RefCell<Option<String>>,
+    /// The workspace of an agent that is in no list.
+    works_in: RefCell<Option<String>>,
 }
 
 impl Default for Asked {
@@ -244,6 +253,7 @@ impl Default for Asked {
         Self {
             page: Default::default(),
             background_work: Default::default(),
+            icons: Default::default(),
             archive: Default::default(),
             notes: Rc::default(),
             focuses: RefCell::default(),
@@ -273,6 +283,7 @@ impl Default for Asked {
             has_diverged: Cell::default(),
             rewinds_later: Rc::default(),
             revision: RefCell::default(),
+            works_in: RefCell::default(),
         }
     }
 }
@@ -613,6 +624,11 @@ impl Daemon for Asked {
     fn find_file(&self, folder: &str, ending: &str) -> Answer<Option<String>> {
         self.note(format!("find {ending} in {folder}"));
         self.answer(self.files.find(ending))
+    }
+
+    fn find_agent(&self, agent: &AgentId) -> Answer<Option<String>> {
+        self.note(format!("find agent {agent}"));
+        self.answer(self.works_in.borrow().clone())
     }
 
     fn list_folder(&self, workspace: &str, path: &str) -> Answer<Folder> {

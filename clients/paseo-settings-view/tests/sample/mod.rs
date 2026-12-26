@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, Task, Window};
@@ -184,7 +185,12 @@ pub struct Files {
     pub refusal: Cell<Option<SaveProblem>>,
     /// The projects that got a name, or lost it.
     pub renamed: RefCell<Vec<(String, Option<String>)>>,
+    /// Those that got an icon, or lost it.
+    pub icons: RefCell<Vec<(String, Option<Vec<u8>>)>>,
 }
+
+/// The icon of the only website that there is.
+pub const ICON: &[u8] = b"an icon";
 
 impl Files {
     pub fn config(&self, name: &str) -> Value {
@@ -248,6 +254,24 @@ impl ProjectStore for Files {
         self.renamed.borrow_mut().push(renamed);
         Task::ready(Ok(()))
     }
+
+    fn set_icon(
+        &self,
+        id: &str,
+        picture: Option<&[u8]>,
+        _: &gpui::App,
+    ) -> Task<Result<(), String>> {
+        let set = (id.to_owned(), picture.map(<[u8]>::to_vec));
+        self.icons.borrow_mut().push(set);
+        Task::ready(Ok(()))
+    }
+
+    fn load_icon(&self, address: &str, _: &gpui::App) -> Task<Result<Arc<[u8]>, String>> {
+        Task::ready(match address {
+            "https://example.com" => Ok(ICON.into()),
+            _ => Err("Download failed (404)".into()),
+        })
+    }
 }
 
 /// What the original was measured with.
@@ -283,8 +307,11 @@ pub fn projects() -> Projects {
         name: name.to_owned().into(),
         own_name: None,
         root: format!("/{name}").into(),
+        has_own_icon: name == "shop",
     };
     Projects {
+        host: "host".into(),
+        takes_icons: true,
         all: ["blank", "broken", "shop"].map(project).into(),
         ..Projects::default()
     }
