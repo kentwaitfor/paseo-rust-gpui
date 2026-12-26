@@ -38,14 +38,15 @@ fn read_pictures(paths: &[PathBuf]) -> io::Result<Vec<Item>> {
 }
 
 fn read_files(paths: &[PathBuf]) -> io::Result<Vec<File>> {
-    let files = paths.iter().map(|path| {
-        Ok(File {
-            name: name_of(path),
-            mime: type_of(path).unwrap_or(UNKNOWN_TYPE).into(),
-            bytes: std::fs::read(path)?.into(),
-        })
-    });
-    files.collect()
+    paths.iter().map(|path| read_file(path)).collect()
+}
+
+pub(crate) fn read_file(path: &Path) -> io::Result<File> {
+    Ok(File {
+        name: name_of(path),
+        mime: type_of(path).unwrap_or(UNKNOWN_TYPE).into(),
+        bytes: std::fs::read(path)?.into(),
+    })
 }
 
 impl Screens {

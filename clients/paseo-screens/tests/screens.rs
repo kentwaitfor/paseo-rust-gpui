@@ -1805,7 +1805,7 @@ fn a_pasted_picture_becomes_the_path_of_a_file() {
     assert_eq!(sent_files(&app), [sent(1)]);
     assert!(app.is_there(&names::FILE_UPLOADING));
     app.driver.wait(WHILE);
-    assert_eq!(sent_files(&app), [sent(2), typed.clone()]);
+    assert_eq!(sent_files(&app), [typed.clone(), sent(2)]);
     app.driver.wait(WHILE);
     assert_eq!(sent_files(&app), [typed]);
     assert!(!app.is_there(&names::FILE_UPLOADING));
@@ -2457,6 +2457,8 @@ fn a_box_that_sends_takes_no_files() {
 
 #[path = "screens/agent_tab.rs"]
 mod agent_tab;
+#[path = "screens/dropped.rs"]
+mod dropped;
 #[path = "screens/files_to_chat.rs"]
 mod files_to_chat;
 #[path = "screens/programs.rs"]

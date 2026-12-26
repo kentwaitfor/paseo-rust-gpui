@@ -1,6 +1,7 @@
 //! One terminal of the open workspace, with what there is to say about it.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, Focusable, Pixels, Point, Subscription, Task, Window, div,
     px, rgba,
 };
-use paseo_client::upload::File;
+
 use paseo_content::links::{FileTarget, Lead, Origin};
 use paseo_protocol::TerminalDefaultColors;
 use paseo_terminal::attachment::{Attachment, State, TerminalId};
@@ -26,6 +27,7 @@ use paseo_terminal_view::font::TerminalFont;
 use paseo_terminal_view::view::{TerminalEvent, TerminalView};
 use paseo_ui::color::Color;
 use paseo_ui::device::PhoneApp;
+use paseo_ui::drop_zone::DropZone;
 use paseo_ui::font::line_height;
 use paseo_ui::layout::Viewport;
 use paseo_ui::loader::{SpinnerSize, spinner};
@@ -62,6 +64,8 @@ impl EventEmitter<TookKeyboard> for TerminalPane {}
 pub(crate) struct TerminalPane {
     /// Where the workspace is, once somebody knows.
     pub(crate) folder: Option<String>,
+    /// The daemon is on this device.
+    pub(crate) is_near: bool,
     /// Where the paths under the mouse lead.
     leads: HashMap<String, FileTarget>,
     looking: Option<Task<()>>,
@@ -96,6 +100,7 @@ impl TerminalPane {
         let colors = default_colors(&cx.theme().colors.terminal);
         Self {
             folder: None,
+            is_near: false,
             leads: HashMap::new(),
             looking: None,
             daemon,
@@ -222,7 +227,7 @@ impl TerminalPane {
                 return;
             }
             TerminalEvent::PasteImage(image) => {
-                self.paste_file(files::pasted(image), cx);
+                self.paste_file(Task::ready(Ok(files::pasted(image))), cx);
                 return;
             }
             TerminalEvent::Find => {
@@ -406,35 +411,62 @@ impl TerminalPane {
     }
 
     /// Gives a file to the daemon and types where it is. Others that wait go first.
-    fn paste_file(&mut self, file: File, cx: &mut Context<Self>) {
+    fn paste_file(&mut self, file: files::Read, cx: &mut Context<Self>) {
         self.files.add(file);
         self.send_files(cx);
     }
 
+    /// A daemon on this device can read the files where they are, and any other one gets them.
+    fn take_drop(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_near {
+            let paths = paths.iter().map(|path| quote_path(&path.to_string_lossy()));
+            let text = paths.collect::<Vec<_>>().join(" ");
+            self.change_view(cx, |view, cx| view.insert(&text, cx));
+        } else {
+            for path in paths {
+                let file = files::dropped(path, cx);
+                self.paste_file(file, cx);
+            }
+        }
+        if let Some((view, _)) = &self.view {
+            view.focus_handle(cx).focus(window, cx);
+        }
+    }
+
     fn send_files(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.files.next(cx) else {
+        let Some(file) = self.files.next() else {
             return;
         };
-        let sent = self.daemon.send_file(file, cx);
         let task = cx.spawn(async move |pane, cx| {
-            let sent = sent.await;
+            let sent = match file.await {
+                Ok(file) => {
+                    let sending = pane.update(cx, |pane, cx| {
+                        let file = pane.files.send(file, cx)?;
+                        Ok(pane.daemon.send_file(file, cx))
+                    });
+                    // The terminal is gone without it.
+                    let Ok(sending) = sending else { return };
+                    match sending {
+                        Ok(sending) => sending.await,
+                        Err(why) => Err(why),
+                    }
+                }
+                Err(why) => Err(why),
+            };
             let _ = pane.update(cx, |pane, cx| pane.sent(sent, cx));
         });
         self.files.wait_for(task);
     }
 
     fn sent(&mut self, file: Result<String, String>, cx: &mut Context<Self>) {
+        self.files.sent(cx);
         match file {
             Ok(path) => {
                 let text = format!("{} ", quote_path(&path));
                 self.change_view(cx, |view, cx| view.insert(&text, cx));
-                self.files.sent(cx);
                 toast::show(Toast::success("File uploaded"), cx);
             }
-            Err(why) => {
-                self.files.sent(cx);
-                files::say_failed(&why, cx);
-            }
+            Err(why) => files::say_failed(&why, cx),
         }
         self.send_files(cx);
     }
@@ -565,6 +597,17 @@ impl Render for TerminalPane {
                 .named(names::TERMINAL_PROBLEM)
         });
         let selected = PhoneApp::is_here(cx) && view.read(cx).terminal().has_selection();
+        let output = div()
+            .size_full()
+            .child(view.clone())
+            .children(self.search.as_ref().and_then(Search::draw))
+            .children(loading)
+            .children(selected.then(|| key_bar::copy_button(window, cx)));
+        let own = cx.weak_entity();
+        let takes_files = DropZone::new("terminal-drop", output, move |paths, window, cx| {
+            // The terminal may be closing.
+            let _ = own.update(cx, |pane, cx| pane.take_drop(paths, window, cx));
+        });
         div()
             .size_full()
             .pb(room)
@@ -577,10 +620,7 @@ impl Render for TerminalPane {
                     .flex_1()
                     .min_h_0()
                     .bg(colors.background)
-                    .child(view.clone())
-                    .children(self.search.as_ref().and_then(Search::draw))
-                    .children(loading)
-                    .children(selected.then(|| key_bar::copy_button(window, cx)))
+                    .child(takes_files)
                     .children(self.menu.as_ref().map(|(menu, _)| menu.clone())),
             )
             .children(problem)

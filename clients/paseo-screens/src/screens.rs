@@ -948,6 +948,7 @@ impl Screens {
                 if is_open && folder.is_some() {
                     pane.folder.clone_from(&folder);
                 }
+                pane.is_near = told.workspaces.opens_folders;
                 pane.follow(abilities, place, takes_focus, window, cx);
             });
         }
