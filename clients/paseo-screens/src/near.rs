@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use gpui::{App, AppContext, Context};
+use paseo_ui::shell::WindowWanted;
 use paseo_ui::toast::{self, Toast};
 use paseo_workspaces::WorkspaceKey;
 
@@ -11,6 +12,20 @@ use crate::screens::Screens;
 const FAILED: &str = "Couldn't open folder";
 
 impl Screens {
+    /// Lets the user open a project in another window. The app hears that as [`WindowWanted`] from
+    /// the shell.
+    pub fn offer_windows(&self, has_windows: bool, cx: &mut Context<Self>) {
+        self.list
+            .update(cx, |list, cx| list.offer_windows(has_windows, cx));
+    }
+
+    pub(crate) fn open_window(&self, folder: &str, cx: &mut Context<Self>) {
+        // Without the shell nobody can hear it.
+        let _ = self
+            .shell
+            .update(cx, |_, cx| cx.emit(WindowWanted(folder.trim().into())));
+    }
+
     pub(crate) fn open_folder_of(&self, key: &WorkspaceKey, cx: &Context<Self>) {
         let own = self.list.read(cx).workspace(key);
         if let Some(folder) = own.and_then(|own| own.near_folder.clone()) {

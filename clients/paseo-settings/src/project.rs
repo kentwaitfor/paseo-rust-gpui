@@ -26,6 +26,16 @@ pub struct Revision {
     pub size: f64,
 }
 
+/// Whether new worktrees run anything to get ready.
+pub fn has_setup(config: &Value) -> bool {
+    let is_command = |text: &str| !trim(text).is_empty();
+    match config.get(WORKTREE).and_then(|own| own.get(SETUP)) {
+        Some(Value::String(text)) => is_command(text),
+        Some(Value::Array(all)) => all.iter().filter_map(Value::as_str).any(is_command),
+        _ => false,
+    }
+}
+
 /// Why the file can't be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadProblem {
@@ -234,6 +244,7 @@ pub struct Draft {
 }
 
 const WORKTREE: &str = "worktree";
+const SETUP: &str = "setup";
 const SCRIPTS: &str = "scripts";
 const PROMPTS: &str = "metadataGeneration";
 const INSTRUCTIONS: &str = "instructions";

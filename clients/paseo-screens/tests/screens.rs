@@ -161,6 +161,8 @@ mod senders;
 mod sending;
 #[path = "screens/settings.rs"]
 mod settings;
+#[path = "screens/setup_notice.rs"]
+mod setup_notice;
 #[path = "screens/setups.rs"]
 mod setups;
 #[path = "screens/subagents.rs"]
@@ -200,6 +202,10 @@ struct Asked {
     remotes: Heard<Option<String>>,
     forges: Heard<Option<String>>,
     setups: Heard<paseo_screens::FromSetup>,
+    /// Whether the file of every project has a setup.
+    setup: Cell<Option<bool>>,
+    /// How often it was read.
+    setups_read: Cell<usize>,
     is_broken: Cell<bool>,
     /// What a provider says about the next choice.
     notice: Cell<Option<Notice>>,
@@ -247,6 +253,8 @@ impl Default for Asked {
             remotes: Heard::default(),
             forges: Heard::default(),
             setups: Rc::default(),
+            setup: Cell::default(),
+            setups_read: Cell::default(),
             is_broken: Cell::default(),
             notice: Cell::default(),
             profile: RefCell::default(),

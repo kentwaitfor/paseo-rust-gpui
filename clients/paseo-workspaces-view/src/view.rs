@@ -75,6 +75,9 @@ pub enum ListEvent {
     AddProject,
     /// The user has not agreed to it yet. With its name.
     RemoveProject(ProjectHome, String),
+    OpenProjectSettings(ProjectHome),
+    /// Opens another window with the project in this folder.
+    OpenWindow(String),
     /// Shows this folder in the program of the system for that.
     OpenFolder(String),
     ImportSession,
@@ -134,6 +137,8 @@ pub struct ListView {
     _menu: Subscription,
     _submenu: Subscription,
     project_menu: Entity<Menu<ProjectAction>>,
+    /// Whether the app can open more than one.
+    has_windows: bool,
     /// Whose menu that is, or was last.
     project: Option<ProjectKey>,
     _project_menu: Subscription,
@@ -201,6 +206,7 @@ impl ListView {
             display: Display::default(),
             _project_menu: cx.subscribe(&project_menu, Self::hear_project_menu),
             project_menu,
+            has_windows: false,
             project: None,
             _menu: cx.subscribe_in(&menu, window, Self::hear_menu),
             _submenu: cx.subscribe_in(&menu, window, Self::open_labels),
@@ -546,9 +552,15 @@ impl ListView {
         Some((key, own))
     }
 
+    /// Whether a project can open in a window of its own.
+    pub fn offer_windows(&mut self, has_windows: bool, cx: &mut Context<Self>) {
+        self.has_windows = has_windows;
+        self.fill_project_menu(cx);
+    }
+
     fn fill_project_menu(&self, cx: &mut Context<Self>) {
         let entries = self.project_group();
-        let entries = entries.map(|(key, own)| menu::project_entries(key, own));
+        let entries = entries.map(|(key, own)| menu::project_entries(key, own, self.has_windows));
         if let Some(entries) = entries {
             self.project_menu
                 .update(cx, |menu, cx| menu.show(entries, cx));
@@ -582,6 +594,11 @@ impl ListView {
             return;
         };
         let event = match action {
+            ProjectAction::OpenSettings => {
+                let home = own.homes.first().cloned();
+                home.map(ListEvent::OpenProjectSettings)
+            }
+            ProjectAction::OpenWindow => own.near_folder.clone().map(ListEvent::OpenWindow),
             ProjectAction::OpenFolder => own.near_folder.clone().map(ListEvent::OpenFolder),
             // The app has one daemon at a time.
             ProjectAction::Remove => own.homes.first().map(|home| {
