@@ -19,8 +19,9 @@ The plan leaves the in-app browser for later. The maintainer wants it in Phase 4
 
 The desktop apps for Linux and macOS show the browser pane with Chromium, through the [Chromium Embedded
 Framework](https://chromiumembedded.github.io/cef/) (CEF). Its pages are drawn off screen, and GPUI shows the pictures. The
-previews of HTML files on the iPhone and the Mac use the WebKit of the system. On Linux, the preview uses Chromium too, and
-until then shows the file's source with a notice. The web app keeps its sandboxed frame.
+previews of HTML files on Linux and macOS use Chromium too, and until then show the file's source with a notice. The
+maintainer decided this, so that a desktop has one engine for all web pages. Only the iPhone uses the WebKit of the system.
+The web app keeps its sandboxed frame.
 
 - **A program of its own.** CEF runs in a separate program, the browser host. The app talks to it over a pipe and gets the
   pictures through shared memory. A crash of the browser then does not end the app. It also keeps CEF's demands on the main
@@ -44,7 +45,7 @@ until then shows the file's source with a notice. The web app keeps its sandboxe
 2. **The browser host and its protocol**, with tests that need no window.
 3. **The pane**, in crates of its own: address bar and tabs, then profiles, picking elements and comments, control by agents,
    and the proxy to other hosts. Each part is a pull request.
-4. **The preview of HTML files on Linux**, with the rules that the web app already has.
+4. **The preview of HTML files on Linux and macOS**, with the rules that the web app already has.
 5. **The download, its signature and the scheduled check**, before the first release with the pane.
 
 ## Other options
@@ -57,8 +58,8 @@ until then shows the file's source with a notice. The web app keeps its sandboxe
   on GTK 3, which WebKit will drop one day.
 - **WPE WebKit**, made for drawing off screen. Its new interface needs version 2.54, which Ubuntu 24.04 does not have. We
   would have to build and ship WebKit ourselves, about 30 MB packed, and still have the differences from Chromium.
-- **The web view of the system on the Mac too.** It costs nothing to ship. But a person would see and test pages in one
-  engine on the Mac and in another on Linux.
+- **The web view of the system on the Mac**, for the pane or only for the preview. It costs nothing to ship. But a person
+  would see pages in one engine on the Mac and in another on Linux, and we would keep two ways to show them.
 - **`wry`**, which wraps the web views of the systems. On Linux it needs X11.
 - **Servo.** It is written in Rust, under MPL-2.0, and has a library for this. But it still supports less of the web.
 - **The Chrome that a person has installed**, controlled from outside. Nothing to ship, but it is not there for everybody,
