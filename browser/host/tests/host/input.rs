@@ -2,10 +2,10 @@
 
 use paseo_browser_link::{Button, Cursor, Held, Key, PageAsk, PageId, PageTell, Point};
 
-use crate::program::{Program, serve};
+use crate::program::{Picture, Program, serve};
 
 const PAGE: &str = "<!doctype html><title>Input</title>
-<style>body { margin: 0; height: 3000px } * { position: absolute; left: 0; width: 200px; height: 40px }
+<style>body { margin: 0; height: 3000px; background: green } * { position: absolute; left: 0; width: 200px; height: 40px }
 html, body { position: static; width: auto; height: auto } body { height: 3000px }</style>
 <button style='top:0;cursor:pointer' onclick='clicks++'>Press</button>
 <input style='top:50px'>
@@ -17,18 +17,14 @@ html, body { position: static; width: auto; height: auto } body { height: 3000px
 </script>";
 
 const ONE: PageId = PageId(1);
+const GREEN: [u8; 3] = [0, 128, 0];
 
 fn start() -> Program {
     let mut program = Program::start(&[]);
     program.open_fully(ONE, &format!("http://127.0.0.1:{}/", serve(PAGE)));
     program.of(ONE, PageAsk::Focus { focused: true });
     // Chromium drops the input that comes before the first picture.
-    program
-        .run(
-            ONE,
-            "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
-        )
-        .unwrap();
+    program.see(ONE, "the page", |picture| picture.at(300, 200) == GREEN);
     program
 }
 
@@ -162,10 +158,10 @@ fn an_input_method_changes_its_text_until_it_is_done() {
 #[test]
 fn a_list_is_part_of_the_picture() {
     let mut program = start();
-    let white = |picture: &crate::program::Picture| picture.at(190, 146) == [255; 3];
-    program.see(ONE, "nothing below the choice", white);
+    let clear = |picture: &Picture| picture.at(190, 146) == GREEN;
+    program.see(ONE, "nothing below the choice", clear);
     click(&mut program, Button::Left, 20., 120.);
-    program.see(ONE, "the list", |picture| !white(picture));
+    program.see(ONE, "the list", |picture| !clear(picture));
     press(&mut program, "down", None, Held::default());
     press(&mut program, "enter", None, Held::default());
     program.becomes(ONE, "document.querySelector('select').value", "Two");
