@@ -69,7 +69,7 @@ impl Places {
                 Some(rest) => user_home.join(rest),
                 None => std::path::absolute(path)?,
             },
-            None => user_home.join(".paseo-rust"),
+            None => user_home.join(".paseo-rs"),
         };
         Ok(Self { user_home, home })
     }
