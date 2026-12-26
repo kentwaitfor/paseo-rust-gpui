@@ -65,6 +65,7 @@ mod terminal;
 mod terminals;
 mod themes;
 mod tree;
+mod unsent;
 mod waiting;
 mod web;
 mod workspace_archives;

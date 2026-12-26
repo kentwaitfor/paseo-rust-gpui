@@ -73,6 +73,7 @@ use crate::sidebar_view;
 use crate::subagents::Subagents;
 use crate::terminal::TerminalPane;
 use crate::terminals::{Making, copy, copy_id};
+use crate::unsent::Unsent;
 use crate::web::Web;
 use crate::workspace_archives::Archives;
 use crate::{last, names, waiting};
@@ -188,7 +189,7 @@ pub struct Screens {
     kept_open: BTreeSet<String>,
     /// What the open chat waits for.
     pub(crate) notice: Entity<Notice>,
-    _subscriptions: [Subscription; 14],
+    _subscriptions: [Subscription; 15],
 }
 
 impl Screens {
@@ -206,7 +207,7 @@ impl Screens {
         let top = Shell::top_of_list(cx);
         let (weak, own_shell) = (cx.weak_entity(), cx.entity());
         let selected = last::read(&*storage(cx));
-        let layouts = KeptTabs::of(cx);
+        let (layouts, unsent) = (KeptTabs::of(cx), Unsent::of(cx));
         let (mut arrangement, arranged) = sidebar_view::read(&*storage(cx));
         arrangement.order = sidebar_order::read(&*storage(cx));
         let screens = cx.new(|cx| {
@@ -235,6 +236,7 @@ impl Screens {
                     cx.subscribe_in(&row, window, Self::hear_tabs),
                     cx.subscribe_in(&subagents.view, window, Self::hear_track),
                     cx.subscribe_in(&switcher, window, Self::hear_tabs),
+                    cx.subscribe_in(&unsent, window, Self::follow_unsent),
                     cx.subscribe(&header, Self::hear_header),
                     cx.subscribe_in(&scripts, window, Self::hear_scripts),
                     cx.observe_window_activation(window, Self::show),
@@ -300,7 +302,7 @@ impl Screens {
                 album: cx.new(|_| Album::new(Rc::new(ask), Rc::new(load))),
                 lightbox: cx.new(|cx| Lightbox::new(cx)),
                 enlarged_in: None,
-                boxes: Boxes::new(&*storage(cx)),
+                boxes: Boxes::new(unsent),
                 attached: Attached::default(),
                 reviews: cx.new(|cx| Reviews::new(storage(cx))),
                 new_agents: NewAgents::new(&*storage(cx)),
@@ -1145,7 +1147,10 @@ impl Screens {
 
     /// Opens a workspace, and on a phone goes from the list to it.
     pub(crate) fn go_to(&mut self, key: WorkspaceKey, cx: &mut Context<Self>) {
-        last::write(&*storage(cx), &key);
+        // In another window something else may have been opened since then.
+        if self.last.as_ref() != Some(&key) {
+            last::write(&*storage(cx), &key);
+        }
         self.open_workspace(key, cx);
         // Without the shell there is nothing left to show it in.
         let _ = self.shell.update(cx, |shell, cx| shell.uncover(cx));
