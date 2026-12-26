@@ -381,6 +381,34 @@ impl Connection {
         }
     }
 
+    /// A name for a socket that is opened aside, for [`Connection::take_over`].
+    pub fn reserve(&mut self) -> SocketId {
+        self.sockets += 1;
+        SocketId(self.sockets - 1)
+    }
+
+    /// Goes another way to the same daemon from now on. `socket` is open there already, so only the
+    /// hello is missing.
+    pub fn take_over(&mut self, now: Moment, address: Address, socket: SocketId) {
+        if self.state == State::Closed {
+            self.effects.push_back(Effect::Close {
+                socket,
+                code: 1000,
+                reason: "Client closed",
+            });
+            return;
+        }
+        self.settings.address = address;
+        self.failures = 0;
+        self.replace_socket(now, socket, "Reconnecting");
+        self.opened(socket);
+    }
+
+    /// The one in use, open or not.
+    pub fn socket(&self) -> Option<SocketId> {
+        self.socket.as_ref().map(|socket| socket.id)
+    }
+
     /// Whether to connect again by itself after a loss.
     pub fn set_reconnects(&mut self, reconnects: bool) {
         self.reconnects = reconnects;
@@ -710,6 +738,12 @@ impl Connection {
 
     /// Opens a socket in place of any other. Requests that wait for the connection stay.
     fn open(&mut self, now: Moment, reason: &'static str) {
+        let id = self.reserve();
+        self.replace_socket(now, id, reason);
+        self.effects.push_back(Effect::Open(id));
+    }
+
+    fn replace_socket(&mut self, now: Moment, id: SocketId, reason: &'static str) {
         self.timers.cancel(&Due::Retry);
         self.drop_socket(1001, reason);
         self.effects.push_back(Effect::Interrupted);
@@ -719,8 +753,6 @@ impl Connection {
         self.set_state(State::Connecting {
             failures: self.failures,
         });
-        let id = SocketId(self.sockets);
-        self.sockets += 1;
         self.socket = Some(Socket {
             id,
             wire: Wire::new(Limits::of(&self.settings.address)),
@@ -729,7 +761,6 @@ impl Connection {
         });
         let patience = self.settings.connect_patience;
         self.timers.set(now, patience, Due::Handshake);
-        self.effects.push_back(Effect::Open(id));
     }
 
     fn drop_socket(&mut self, code: u16, reason: &'static str) {
