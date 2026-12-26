@@ -19,6 +19,7 @@ mod shelf;
 mod sqlite;
 mod subagents;
 mod terminals;
+mod tunnel;
 mod web;
 
 #[cfg(target_family = "wasm")]

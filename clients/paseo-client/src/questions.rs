@@ -186,8 +186,8 @@ pub enum Failure {
     /// The client did not even ask. It says why.
     #[error("{0}")]
     NotAsked(String),
-    #[error("Message is too large to send ({:.1} MiB). The limit is {:.1} MiB, so send fewer or smaller attachments.", mib(*.0), mib(crate::frames::LARGEST))]
-    TooLarge(usize),
+    #[error("Message is too large to send ({:.1} MiB). The limit is {:.1} MiB, so send fewer or smaller attachments.", mib(.0.size), mib(.0.largest))]
+    TooLarge(TooLarge),
     #[error(transparent)]
     Rejected(#[from] Rejection),
     #[error("Daemon client closed")]
@@ -214,8 +214,8 @@ fn describe_refusal(
 }
 
 impl From<TooLarge> for Failure {
-    fn from(TooLarge(size): TooLarge) -> Self {
-        Self::TooLarge(size)
+    fn from(why: TooLarge) -> Self {
+        Self::TooLarge(why)
     }
 }
 

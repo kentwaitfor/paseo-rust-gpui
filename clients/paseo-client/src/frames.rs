@@ -7,6 +7,9 @@ use std::io::{self, Read};
 
 use flate2::Compression;
 use flate2::read::{DeflateDecoder, DeflateEncoder};
+use paseo_relay::longest_sealed_in;
+
+use crate::address::Address;
 
 /// The largest message, in either direction. The daemon closes the connection on a larger one.
 pub const LARGEST: usize = 100 * 1024 * 1024;
@@ -48,9 +51,44 @@ impl Frame {
 #[error("Invalid frame transport")]
 pub struct Malformed;
 
-/// How many bytes the message has.
+/// The message cannot go in one frame, and the daemon takes no chunks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TooLarge(pub usize);
+pub struct TooLarge {
+    /// How many bytes it has.
+    pub size: usize,
+    pub largest: usize,
+}
+
+/// How much the way to the daemon takes at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Limits {
+    /// A frame when a message goes in chunks.
+    pub frame: usize,
+    /// A frame that is a whole message.
+    pub whole: usize,
+}
+
+impl Limits {
+    pub fn of(address: &Address) -> Self {
+        let relayed = longest_sealed_in(paseo_relay::LARGEST);
+        match address.relayed_to() {
+            Some(_) => Self {
+                frame: relayed,
+                whole: relayed,
+            },
+            None => Self::default(),
+        }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            frame: FRAME,
+            whole: LARGEST,
+        }
+    }
+}
 
 /// What both sides of this connection can take.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -63,6 +101,7 @@ pub struct Agreed {
 #[derive(Debug, Default)]
 pub(crate) struct Wire {
     pub agreed: Agreed,
+    limits: Limits,
     begun: Option<Begun>,
 }
 
@@ -74,9 +113,16 @@ struct Begun {
 }
 
 impl Wire {
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
     /// Puts a message in the frames that suit its size.
     pub fn pack(&self, message: Frame) -> Result<Vec<Frame>, TooLarge> {
-        pack(self.agreed, message, FRAME)
+        pack(self.agreed, message, self.limits)
     }
 
     /// Takes a frame. `None` if there is more to come.
@@ -130,12 +176,19 @@ impl Wire {
     }
 }
 
-fn pack(agreed: Agreed, message: Frame, largest: usize) -> Result<Vec<Frame>, TooLarge> {
+fn pack(agreed: Agreed, message: Frame, limits: Limits) -> Result<Vec<Frame>, TooLarge> {
     let (kind, bytes) = message.as_bytes();
     if bytes.len() > LARGEST {
-        return Err(TooLarge(bytes.len()));
+        return Err(TooLarge {
+            size: bytes.len(),
+            largest: LARGEST,
+        });
     }
-    let largest = if agreed.chunks { largest } else { usize::MAX };
+    let largest = if agreed.chunks {
+        limits.frame
+    } else {
+        usize::MAX
+    };
     if agreed.compressed && bytes.len() >= WORTHWHILE {
         // Writing to memory does not fail. If it did, the message could still go as it is.
         let small = compress(bytes).ok();
@@ -145,6 +198,12 @@ fn pack(agreed: Agreed, message: Frame, largest: usize) -> Result<Vec<Frame>, To
     }
     if bytes.len() > largest {
         return Ok(chunks(bytes, kind, 0, largest));
+    }
+    if bytes.len() > limits.whole {
+        return Err(TooLarge {
+            size: bytes.len(),
+            largest: limits.whole,
+        });
     }
     Ok(vec![message])
 }
@@ -205,7 +264,7 @@ mod tests {
     fn wire(agreed: Agreed) -> Wire {
         Wire {
             agreed,
-            begun: None,
+            ..Wire::default()
         }
     }
 
@@ -222,6 +281,10 @@ mod tests {
     #[test]
     fn every_message_arrives_as_it_was() {
         const SMALL: usize = 1000;
+        let limits = Limits {
+            frame: SMALL,
+            ..Limits::default()
+        };
         for agreed in [NOTHING, CHUNKS, ALL] {
             for message in [
                 Frame::Text("small".into()),
@@ -230,7 +293,7 @@ mod tests {
             ] {
                 let mut incoming = wire(agreed);
                 let mut arrived = vec![];
-                for frame in pack(agreed, message.clone(), SMALL).unwrap() {
+                for frame in pack(agreed, message.clone(), limits).unwrap() {
                     assert!(frame.as_bytes().1.len() <= SMALL || !agreed.chunks);
                     arrived.extend(incoming.take(frame).unwrap());
                 }
@@ -256,7 +319,23 @@ mod tests {
     fn a_message_that_the_daemon_would_refuse_is_not_sent() {
         let size = LARGEST + 1;
         let sent = wire(ALL).pack(Frame::Binary(vec![0; size]));
-        assert_eq!(sent, Err(TooLarge(size)));
+        let largest = LARGEST;
+        assert_eq!(sent, Err(TooLarge { size, largest }));
+    }
+
+    #[test]
+    fn a_relay_takes_less() {
+        let key = paseo_relay::PublicKey::read(&format!("{}=", "A".repeat(43))).unwrap();
+        let address = Address::at_relay("relay.example:1", true, "s", key).unwrap();
+        let limits = Limits::of(&address);
+        let size = limits.whole + 1;
+        let message = Frame::Binary(vec![0; size]);
+        let largest = limits.whole;
+        let too_large = Err(TooLarge { size, largest });
+        assert_eq!(pack(NOTHING, message.clone(), limits), too_large);
+        let frames = pack(CHUNKS, message, limits).unwrap();
+        assert!(frames.iter().all(|it| it.as_bytes().1.len() <= largest));
+        assert_eq!(frames.len(), 2);
     }
 
     #[test]
