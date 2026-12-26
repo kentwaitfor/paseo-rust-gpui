@@ -98,7 +98,7 @@ fn terminal(window: &mut Window, cx: &mut Context<TerminalView<Lines>>) -> Termi
         size: Size::new(24, 80).unwrap(),
         modes: Modes::default(),
     };
-    let font = TerminalFont::new(None, None, cx);
+    let font = TerminalFont::new(vec![], None, cx);
     TerminalView::new(engine, palette(), font, window, cx)
 }
 
@@ -163,7 +163,7 @@ impl<'a> Used<'a> {
     fn cell(&mut self, row: usize, column: usize) -> Point<Pixels> {
         let scale = self.cx.update(|window, _| window.scale_factor());
         let cell = self.cx.update(|_, cx| {
-            let font = TerminalFont::new(None, None, cx);
+            let font = TerminalFont::new(vec![], None, cx);
             font.cell(scale, cx).unwrap()
         });
         let (width, height) = cell.in_points();

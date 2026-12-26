@@ -5,7 +5,7 @@ use std::cell::RefCell;
 #[cfg(target_os = "linux")]
 use std::{process::Command, sync::LazyLock};
 
-use gpui::{App, Font, Global, Pixels, SharedString, Window, font, px};
+use gpui::{App, Context, Font, Global, Pixels, SharedString, Subscription, Window, font, px};
 
 /// The system's own, as in the original.
 #[cfg(not(target_family = "wasm"))]
@@ -60,6 +60,8 @@ struct Families {
     installed: Vec<String>,
     interface: SharedString,
     code: SharedString,
+    /// What the user chose for code, as far as the device has it.
+    chosen_code: Vec<SharedString>,
 }
 
 impl Global for Families {}
@@ -76,6 +78,7 @@ pub(crate) fn init(cx: &mut App) {
     let families = Families {
         interface: family(),
         code: own_code(&installed),
+        chosen_code: vec![],
         installed,
     };
     INTERFACE.set(Some(families.interface.clone()));
@@ -86,14 +89,25 @@ pub(crate) fn init(cx: &mut App) {
 /// in a family that is missing would stop the app.
 pub fn choose(interface: &[String], code: &[String], cx: &mut App) {
     let interface = first(interface, cx).unwrap_or_else(family);
-    let code = code_of(code, cx);
+    let chosen_code: Vec<_> = found(code, cx).collect();
     let families = cx.global::<Families>();
-    if families.interface != interface || families.code != code {
+    if families.interface != interface || families.chosen_code != chosen_code {
+        let own = || own_code(&families.installed);
+        let code = chosen_code.first().cloned().unwrap_or_else(own);
         let families = cx.global_mut::<Families>();
         INTERFACE.set(Some(interface.clone()));
         (families.interface, families.code) = (interface, code);
+        families.chosen_code = chosen_code;
         cx.refresh_windows();
     }
+}
+
+/// Calls `act` whenever the user chose other families, for views that keep something of them.
+pub fn on_change<V: 'static>(
+    cx: &mut Context<V>,
+    act: impl FnMut(&mut V, &mut Context<V>) + 'static,
+) -> Subscription {
+    cx.observe_global::<Families>(act)
 }
 
 /// The family that code would have with this list.
@@ -102,8 +116,12 @@ pub fn code_of(wanted: &[String], cx: &App) -> SharedString {
 }
 
 fn first(wanted: &[String], cx: &App) -> Option<SharedString> {
+    found(wanted, cx).next()
+}
+
+fn found(wanted: &[String], cx: &App) -> impl Iterator<Item = SharedString> {
     let families = cx.global::<Families>();
-    wanted.iter().find_map(|wanted| {
+    wanted.iter().filter_map(|wanted| {
         let is_it = |name: &&str| name.eq_ignore_ascii_case(wanted);
         if OF_THE_INTERFACE.iter().any(&is_it) {
             return Some(family());
@@ -133,6 +151,11 @@ pub fn interface(cx: &App) -> SharedString {
 /// The family of code, whose letters are all equally wide.
 pub fn code(cx: &App) -> SharedString {
     cx.global::<Families>().code.clone()
+}
+
+/// The families that the user chose for code, for text that has a list of its own without any.
+pub fn chosen_code(cx: &App) -> Vec<SharedString> {
+    cx.global::<Families>().chosen_code.clone()
 }
 
 /// The height that a browser gives to a line of the interface that asks for none. It depends on the

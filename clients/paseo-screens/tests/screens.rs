@@ -129,6 +129,8 @@ mod subagents;
 mod syncing;
 #[path = "screens/tasks.rs"]
 mod tasks;
+#[path = "screens/terminal_moments.rs"]
+mod terminal_moments;
 #[path = "screens/web.rs"]
 mod web;
 #[path = "screens/workspace_archives.rs"]
