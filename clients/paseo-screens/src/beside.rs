@@ -397,7 +397,7 @@ impl Screens {
     }
 }
 
-fn is_compact(window: &Window) -> bool {
+pub(crate) fn is_compact(window: &Window) -> bool {
     let size = window.viewport_size();
     Viewport::new(size.width.into(), size.height.into()).is_compact()
 }

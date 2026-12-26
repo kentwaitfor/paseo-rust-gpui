@@ -1,12 +1,17 @@
 //! Importing a session: the sheet for it, and what it needs of a daemon.
 
 use gpui::prelude::*;
-use gpui::{AnyView, App, Context, Div, Entity, MouseButton, WeakEntity, Window, div};
+use gpui::{
+    AnyView, App, Context, Div, Entity, MouseButton, SharedString, WeakEntity, Window, div,
+};
 use paseo_client::providers::Catalog;
-use paseo_ui::control::Control;
+use paseo_ui::control::{Control, Ring};
 use paseo_ui::icon::Icon;
 use paseo_ui::layout::Sizing;
+use paseo_ui::pill::{self, pill};
 use paseo_ui::text_button::{Look, TextButton};
+use paseo_ui::theme::{ActiveTheme, icon};
+use paseo_ui::tight::tight;
 use paseo_workspaces::adding::Wish as NewProject;
 use paseo_workspaces::importing::{
     self, Found, Goal, Home, Provider, Question, Scope, Target, Wish,
@@ -14,6 +19,7 @@ use paseo_workspaces::importing::{
 use paseo_workspaces::{HostId, Subject, WorkspaceKey};
 use paseo_workspaces_view::{ImportSession, ImportSessionEvent, names};
 
+use crate::beside::is_compact;
 use crate::boxes::SPACE;
 use crate::daemon::Answer;
 use crate::screens::Screens;
@@ -90,6 +96,45 @@ impl Screens {
     pub(crate) fn draw_import(window: &Window, cx: &Context<Self>) -> Div {
         let button = button(cx.weak_entity(), Look::Faint, Sizing::Pointer, window, cx);
         div().flex_none().flex().px(SPACE).pt(SPACE).child(button)
+    }
+
+    /// Above the box of a new agent in a workspace.
+    pub(crate) fn draw_import_above(window: &Window, cx: &Context<Self>) -> Div {
+        const LABEL: &str = "Import session";
+        let name = crate::names::NEW_AGENT_IMPORT;
+        let group = SharedString::from(name.as_str().to_owned());
+        let colors = &cx.theme().colors;
+        let (muted, bright) = (colors.foreground_muted, colors.foreground);
+        let button = pill((name.clone(), LABEL), false, window, cx)
+            .group(group.clone())
+            .child(
+                Icon::Import
+                    .draw(icon::SM, Sizing::Pointer)
+                    .text_color(muted),
+            )
+            .child(
+                div()
+                    // Without an ID, GPUI doesn't color text for this.
+                    .id("label")
+                    .group_hover(group, move |label| label.text_color(bright))
+                    .child(tight(LABEL)),
+            );
+        let button = Control::new(name, button, Ring::Around(pill::RADIUS)).on_click(Box::new(
+            cx.listener(|screens, _, window, cx| screens.import_here(window, cx)),
+        ));
+        div()
+            .flex_none()
+            .px(SPACE)
+            .py(pill::below(is_compact(window)))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(cx.theme().content_width)
+                    .flex()
+                    .child(button),
+            )
     }
 
     fn import_target(&self) -> Target {
