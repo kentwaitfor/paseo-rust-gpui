@@ -6,7 +6,8 @@ use std::sync::PoisonError;
 
 use indexmap::IndexMap;
 use paseo_core::workspaces::{
-    Folder, Managed, Resident, Surroundings, Wishes, Workspace, WorkspaceKind, Workspaces,
+    Checkout, CreateError, Folder, Managed, Resident, Surroundings, Wishes, Workspace,
+    WorkspaceKind, Workspaces,
 };
 
 use super::{Directory, Entry, OpenError, real_path};
@@ -47,7 +48,7 @@ impl Directory {
     /// Makes a new workspace, also if the folder has one already.
     pub async fn create(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
         self.change(asked, |known, folder, around| {
-            Ok(known.create(folder, around, wishes)?)
+            self.announced(wishes, |wishes| known.create(folder, around, wishes))
         })
         .await
     }
@@ -55,7 +56,7 @@ impl Directory {
     /// The same, but in the project of the workspace that the folder has already.
     pub async fn create_beside(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
         self.change(asked, |known, folder, around| {
-            Ok(known.create_beside(folder, around, wishes)?)
+            self.announced(wishes, |wishes| known.create_beside(folder, around, wishes))
         })
         .await
     }
@@ -65,9 +66,62 @@ impl Directory {
     pub async fn create_for_agent(&self, asked: &str, wishes: Wishes) -> Result<Entry, OpenError> {
         let path = self.absolute(asked);
         self.change_at(path, |known, folder, around| {
-            Ok(known.create(folder, around, wishes)?)
+            self.announced(wishes, |wishes| known.create(folder, around, wishes))
         })
         .await
+    }
+
+    /// Makes a workspace, and tells clients that its first agent is about to start if that is so.
+    pub(super) fn announced(
+        &self,
+        wishes: Wishes,
+        make: impl FnOnce(Wishes) -> Result<String, CreateError>,
+    ) -> Result<String, OpenError> {
+        let expects_agent = wishes.expects_agent;
+        let id = make(wishes)?;
+        if expects_agent {
+            self.publish(Update::Expects(id.clone()));
+        }
+        Ok(id)
+    }
+
+    /// Like [`Self::create_for_agent`], but a worktree that Paseo made stays in the project of its repository.
+    pub async fn create_for_schedule(
+        &self,
+        asked: &str,
+        wishes: Wishes,
+    ) -> Result<Entry, OpenError> {
+        let path = self.absolute(asked);
+        let checkout = self.checkout(&path).await?;
+        let Some(main) = self.repository_of_ours(&path, &checkout) else {
+            return self.create_for_agent(asked, wishes).await;
+        };
+        let real = real_path(&path);
+        self.change_at(main, |known, repository, around| {
+            let folder = Folder {
+                path: &path,
+                real_path: &real,
+                checkout: &checkout,
+                managed: self.managed(&path, &real),
+            };
+            Ok(known.create_in_known_worktree(&folder, repository, around, wishes)?)
+        })
+        .await
+    }
+
+    /// The first folder of the repository, if this is a worktree that Paseo made.
+    fn repository_of_ours(&self, path: &str, checkout: &Checkout) -> Option<String> {
+        let Checkout::Git {
+            root,
+            main_root,
+            ours: Some(_),
+            ..
+        } = checkout
+        else {
+            return None;
+        };
+        let is_outside = self.managed(path, &real_path(path)) == Managed::Outside;
+        is_outside.then(|| main_root.as_ref().unwrap_or(root).clone())
     }
 
     /// Looks at a folder, changes what is known, and saves it.

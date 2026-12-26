@@ -105,14 +105,17 @@ pub fn activity<S: Shelf>(history: &History<S>, limit: usize) -> Result<String, 
         format!("Showing all {total} {noun}")
     };
     let recent = history.latest(shown)?;
-    let parts: Vec<_> = recent
-        .iter()
-        .flat_map(|entry| all_parts(&entry.item))
-        .collect();
-    if parts.is_empty() {
-        return Ok(format!("{head}\n\nNo activity to display."));
+    let recent = told(recent.iter().map(|entry| &entry.item));
+    Ok(format!("{head}\n\n{recent}"))
+}
+
+/// What an agent did, as text.
+pub fn told<'a>(items: impl Iterator<Item = &'a Item>) -> String {
+    let parts: Vec<_> = items.flat_map(all_parts).collect();
+    match parts.is_empty() {
+        true => "No activity to display.".into(),
+        false => parts.join("\n"),
     }
-    Ok(format!("{head}\n\n{}", parts.join("\n")))
 }
 
 /// What an item says to somebody who looks at the agent's work.

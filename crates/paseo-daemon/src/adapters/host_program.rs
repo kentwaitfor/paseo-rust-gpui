@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use url::Url;
 
 use crate::adapters::program::Launch;
 use crate::code_hosts::{Failure, Opened, Tool};
@@ -37,12 +38,12 @@ impl HostProgram {
     }
 
     /// A failure of this program that only its answer shows.
-    pub fn refused(&self, args: &[&str], said: &str) -> Failure {
+    pub fn refused(&self, args: &[&str], said: &str, printed: &str) -> Failure {
         Failure::Refused {
             tool: self.tool,
             command: self.shown(args),
             said: said.to_owned(),
-            printed: String::new(),
+            printed: printed.to_owned(),
         }
     }
 
@@ -195,6 +196,13 @@ pub fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 pub fn moment(text: Option<&str>) -> i64 {
     let at = text.and_then(|text| text.parse::<jiff::Timestamp>().ok());
     at.map_or(0, jiff::Timestamp::as_millisecond)
+}
+
+/// The address of a page, if it is one for a browser.
+pub fn web_address(text: Option<String>) -> Option<String> {
+    let is_web =
+        |text: &String| Url::parse(text).is_ok_and(|url| matches!(url.scheme(), "http" | "https"));
+    text.filter(is_web)
 }
 
 /// The address of a pull request in what a program printed. `part` comes before its number.

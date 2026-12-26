@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use paseo_core::agents::{Plan, Reason, Visibility};
 use paseo_core::workspaces::{Wishes, Workspace};
@@ -14,7 +14,8 @@ use crate::adapters::phones::PushService;
 use crate::adapters::storage::Storage;
 use crate::agents::{Agents, When};
 use crate::catalogs::{Catalogs, Known, Providers};
-use crate::config::{Password, Proxies, RelayPlace, Settings};
+use crate::code_hosts::CodeHosts;
+use crate::config::{HostNames, Password, Proxies, RelayPlace, Settings};
 use crate::connections::outbox::{Inbox, Outgoing};
 use crate::connections::provider_requests::{self, Form, Old};
 use crate::connections::sessions::Session;
@@ -28,10 +29,12 @@ use crate::lifecycle::Stopping;
 use crate::passwords::Passwords;
 use crate::providers::Provider;
 use crate::pushes::Pushes;
+use crate::schedules::Schedules;
 use crate::scripts::Scripts;
 use crate::terminal_worker::launch_inside;
 use crate::terminals::{self, Terminals};
 use crate::updates::{Notice, Updates};
+use crate::watches::Watches;
 use crate::workspaces::Directory;
 
 /// Keeps the test provider busy.
@@ -58,6 +61,12 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
     let start = terminals::start(None);
     let terminals = Terminals::load(home, launch, start, None, Arc::clone(&updates));
     let terminals = terminals.await;
+    let code_hosts = Arc::new(CodeHosts::default());
+    let sources = Arc::<CodeHosts>::clone(&code_hosts);
+    let audience = Arc::new(Arc::downgrade(&agents));
+    let schedules = Schedules::load(&folder.0, Arc::<Weak<Agents>>::clone(&audience));
+    let schedules = schedules.await.unwrap();
+    let watches = Watches::start(&folder.0, sources, audience).await;
     Daemon {
         home: folder.0.clone(),
         followers: agents.tell_followers("s".into()).await.unwrap(),
@@ -71,13 +80,16 @@ pub async fn daemon(folder: &TestFolder) -> Daemon {
         passwords: Passwords::new(Password::None).unwrap(),
         agent_keys: Arc::default(),
         origins: Vec::new(),
+        host_names: HostNames::All,
         settings: Settings::default(),
         providers: Box::new(|_| Ok(Known::new(Providers::new()))),
         workspaces: workspaces.unwrap(),
         agents,
         icons: Icons::new(&folder.0),
         installations: Arc::new(Installations::new(Arc::clone(&updates))),
-        code_hosts: Default::default(),
+        code_hosts,
+        schedules,
+        watches,
         creations: Creations::new(folder.0.join("creations"), Arc::default()),
         diffs: Arc::default(),
         lists: Lists::default(),

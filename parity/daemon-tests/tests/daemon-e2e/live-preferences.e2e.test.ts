@@ -1,5 +1,4 @@
 // From Paseo 0.22.4, packages/server/src/server/daemon-e2e/live-preferences.e2e.test.ts. Only the setup was changed.
-// The tests about OpenCode are not here, because they need the real program.
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { createDaemonTestContext, type DaemonTestContext } from "../../support/daemon-test-context.ts";
@@ -9,7 +8,7 @@ let ctx: DaemonTestContext;
 let collector: MessageCollector;
 
 beforeEach(async () => {
-  ctx = await createDaemonTestContext({ claude: true });
+  ctx = await createDaemonTestContext({ claude: true, opencode: true });
   collector = createMessageCollector(ctx.client);
   await ctx.client.fetchAgents({ subscribe: {} });
 });
@@ -32,7 +31,7 @@ async function hears(id: string, fits: (agent: AgentSnapshotPayload) => boolean)
   await expect.poll(heard, { timeout: 20_000 }).toBe(true);
 }
 
-describe.each(["claude", "codex"] as const)("live switching (%s)", { timeout: 60_000 }, (provider) => {
+describe.each(["claude", "codex", "opencode"] as const)("live switching (%s)", { timeout: 60_000 }, (provider) => {
   test("updates agent model without restarting", async () => {
     const { models } = await ctx.client.listProviderModels(provider);
     // The daemon only switches to a model the provider lists.

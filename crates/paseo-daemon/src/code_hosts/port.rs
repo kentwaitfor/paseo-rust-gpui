@@ -1,5 +1,7 @@
 //! What every kind of code host can do. There is an adapter for each kind.
 
+use std::collections::HashSet;
+
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all};
 use jiff::Timestamp;
@@ -9,7 +11,9 @@ use paseo_core::pull_requests::{
 };
 use paseo_core::remotes::{Address, HostKind, ProjectPath, Repository};
 use paseo_core::tickets::{Kind, Ticket};
+use paseo_core::watches::Snapshot;
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 /// A repository on a code host, and the user's copy of it.
 #[derive(Debug, Clone)]
@@ -141,6 +145,57 @@ impl Failure {
     }
 }
 
+/// A pull request that agents watch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskedRequest {
+    /// As [`Watching::url`] returned it.
+    pub url: String,
+    /// When each thing that people did was last changed, by its id, as far as agents know of it.
+    pub known: Map<String, Value>,
+    /// The ids of everything that agents know of, also of what cannot change.
+    pub seen: HashSet<String>,
+}
+
+/// How to go on with the looks at the pull requests on a host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pace {
+    /// One question is about all of them, so they are looked at together.
+    Together,
+    /// Each one has questions of its own. This many are looked at side by side.
+    Apart(usize),
+}
+
+/// A time without questions, because the host allows only so many.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pause {
+    pub until: Timestamp,
+    pub why: String,
+}
+
+/// Looks at pull requests by their addresses, without a copy of the repository.
+pub trait Watching: Send + Sync {
+    /// The one way to write the address of a pull request. Fails if this is none.
+    fn url(&self, address: &str) -> Result<String, String>;
+
+    /// Its short name for people.
+    fn describe(&self, url: &str) -> String;
+
+    /// The host that is asked about a pull request. Pauses are for all that is on it.
+    fn host(&self, url: &str) -> String;
+
+    /// Whether a host should not be asked for a while.
+    fn pause(&self, host: &str) -> Option<Pause>;
+
+    fn pace(&self, host: &str) -> Pace;
+
+    /// What they are like now, in the order in which they are asked for. All are on this host.
+    fn look<'a>(
+        &'a self,
+        host: &'a str,
+        asked: &'a [AskedRequest],
+    ) -> BoxFuture<'a, Vec<Result<Snapshot, Failure>>>;
+}
+
 pub trait CodeHost: Send + Sync {
     /// What a host is, if this adapter knows it and the user signed in on it.
     fn recognize<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Option<HostKind>>;
@@ -222,6 +277,11 @@ pub trait CodeHost: Send + Sync {
 
     fn search_rules(&self) -> SearchRules {
         SearchRules::default()
+    }
+
+    /// `None` if agents cannot watch pull requests there.
+    fn watching(&self) -> Option<&dyn Watching> {
+        None
     }
 
     /// Something was done in a folder, so what is remembered about it is old.

@@ -33,7 +33,7 @@ use serde_json::{Map, Value, json};
 use crate::updates::{News, Notice, Stream};
 
 /// What goes on in the background, for a client.
-pub fn background(items: &[Going]) -> Vec<AgentBackgroundWorkItem> {
+pub fn background<'a>(items: impl IntoIterator<Item = &'a Going>) -> Vec<AgentBackgroundWorkItem> {
     let item = |Going { work, since, stop }: &Going| AgentBackgroundWorkItem {
         id: work.id.clone(),
         kind: work.kind.clone(),
@@ -43,7 +43,7 @@ pub fn background(items: &[Going]) -> Vec<AgentBackgroundWorkItem> {
         can_stop: work.can_stop.then_some(true),
         stop_token: stop.clone(),
     };
-    items.iter().map(item).collect()
+    items.into_iter().map(item).collect()
 }
 
 pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
@@ -89,10 +89,13 @@ pub fn agent(agent: &Agent) -> AgentSnapshotPayload {
             Status::Closed => AgentStatus::Closed,
         },
         background_work: agent.background().filter(|_| !hidden).map(|all| {
+            let count = |number: usize| i64::try_from(number).unwrap_or(i64::MAX);
+            let heartbeats = agent.heartbeats();
+            let some = |number: usize| (heartbeats > 0).then(|| count(number));
             AgentBackgroundWorkSummary {
-                count: i64::try_from(all.len()).unwrap_or(i64::MAX),
-                running_count: None,
-                heartbeat_count: None,
+                count: count(all.len()),
+                running_count: some(all.len() - heartbeats),
+                heartbeat_count: some(heartbeats),
             }
         }),
         waiting_on: waiting,

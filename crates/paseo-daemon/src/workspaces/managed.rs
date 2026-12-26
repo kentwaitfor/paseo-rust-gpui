@@ -42,7 +42,9 @@ impl Directory {
         wishes.id = Some(id);
         let text = path.to_string_lossy();
         let made = self.change(&text, |known, folder, around| {
-            Ok(known.create_managed(folder, around, wishes)?)
+            self.announced(wishes, |wishes| {
+                known.create_managed(folder, around, wishes)
+            })
         });
         let made = made.await;
         if made.is_err() && !was_there {

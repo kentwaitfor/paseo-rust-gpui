@@ -39,13 +39,16 @@ pub struct Beginner<'a> {
     pub silencer: Option<&'a str>,
     /// The agent that asks for it, with the mode that it is in.
     pub caller: Option<InMode<'a>>,
+    /// Nobody asks for it, such as when a schedule starts it. So nobody watches it either.
+    pub unattended: bool,
 }
 
 impl Beginner<'_> {
     /// The mode that it begins in. `None` leaves it to the provider. Nobody watches the agents of
     /// one that asks nobody, so these ask nobody either, unless they were told to.
     pub fn begin(&self, options: &mut Map<String, Value>) -> Result<Option<String>, NoMode> {
-        let unwatched = self.caller.is_some_and(|caller| caller.is_unattended());
+        let by_unwatched = self.caller.is_some_and(|caller| caller.is_unattended());
+        let unwatched = self.unattended || by_unwatched;
         if let (true, Some(silencer)) = (unwatched, self.silencer) {
             let entry = options.entry(silencer);
             entry.or_insert(true.into());
@@ -60,8 +63,10 @@ impl Beginner<'_> {
                 known: self.known(),
             });
         }
+        let silent = || self.modes.iter().find(|mode| mode.is_unattended());
         let Some(caller) = self.caller else {
-            return Ok(None);
+            let silent = silent().filter(|_| self.unattended);
+            return Ok(silent.map(|mode| mode.id.clone()));
         };
         if caller.provider == self.provider {
             return Ok(caller.mode.map(str::to_owned));
@@ -70,7 +75,7 @@ impl Beginner<'_> {
             if self.silencer.is_some() {
                 return Ok(None);
             }
-            if let Some(mode) = self.modes.iter().find(|mode| mode.is_unattended()) {
+            if let Some(mode) = silent() {
                 return Ok(Some(mode.id.clone()));
             }
         }
@@ -131,6 +136,7 @@ mod tests {
                 modes,
                 silencer: None,
                 caller,
+                unattended: false,
             };
             let mut options = Map::new();
             let begun = beginner.begin(&mut options);
@@ -188,6 +194,7 @@ mod tests {
                 modes: &offered,
                 silencer: Some("auto_accept"),
                 caller,
+                unattended: false,
             };
             let mut options = options.as_object().unwrap().clone();
             let mode = beginner.begin(&mut options).ok();
@@ -212,5 +219,40 @@ mod tests {
         );
         assert_eq!(begin("q", None, json!({}), Some(false)), (None, json!({})));
         assert_eq!(begin("q", None, json!({}), None), found("", &json!({})));
+    }
+
+    #[test]
+    fn an_agent_that_nobody_watches_asks_nobody() {
+        let offered = modes(&[("ask", false), ("free", true)]);
+        let watched = modes(&[("ask", false)]);
+        let begin = |mode, modes: &[Mode], silencer| {
+            let beginner = Beginner {
+                provider: "p",
+                mode,
+                modes,
+                silencer,
+                caller: None,
+                unattended: true,
+            };
+            let mut options = Map::new();
+            let mode = beginner.begin(&mut options);
+            (mode, Value::from(options))
+        };
+        let on = json!({ "auto_accept": true });
+        assert_eq!(
+            begin(None, &offered, None),
+            (Ok(Some("free".into())), json!({}))
+        );
+        assert_eq!(begin(None, &watched, None), (Ok(None), json!({})));
+        let chosen = begin(Some("ask"), &offered, None);
+        assert_eq!(chosen, (Ok(Some("ask".into())), json!({})));
+        let silenced = begin(Some("ask"), &watched, Some("auto_accept"));
+        assert_eq!(silenced, (Ok(Some("ask".into())), on.clone()));
+        assert_eq!(begin(None, &watched, Some("auto_accept")), (Ok(None), on));
+        let error = begin(Some("lost"), &watched, None).0.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Invalid mode 'lost' for provider 'p'. Available modes: ask"
+        );
     }
 }

@@ -179,6 +179,14 @@ impl Schedule {
         Ok(())
     }
 
+    /// What the agent of a heartbeat gets to read.
+    pub fn message(&self, run: &str) -> String {
+        let name = self.name.as_ref().map(|name| format!(" \"{name}\""));
+        let (name, id) = (name.unwrap_or_default(), self.id.as_str());
+        let prompt = &self.prompt;
+        format!("Schedule{name} fired (id={id}, run={run}).\n{prompt}")
+    }
+
     /// Whether the workspace of a run goes away after it. A workspace in which no agent started
     /// always does.
     pub fn archives_after(&self, agent: Option<&str>) -> bool {
@@ -399,5 +407,19 @@ mod tests {
         let before = schedule.clone();
         assert_eq!(schedule.recover(later(99), &TwoZones), Ok((false, None)));
         assert_eq!(schedule, before);
+    }
+
+    #[test]
+    fn a_heartbeat_says_where_it_comes_from() {
+        let mut heartbeat = schedule();
+        assert_eq!(
+            heartbeat.message("r1"),
+            "Schedule fired (id=a1, run=r1).\nLook around"
+        );
+        heartbeat.name = Some("Daily".into());
+        assert_eq!(
+            heartbeat.message("r1"),
+            "Schedule \"Daily\" fired (id=a1, run=r1).\nLook around"
+        );
     }
 }

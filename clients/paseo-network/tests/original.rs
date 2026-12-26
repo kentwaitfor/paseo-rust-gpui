@@ -1520,10 +1520,15 @@ async fn the_terminals_of_a_workspace_follow_the_daemon() {
     client.close_terminal(&second).await.unwrap();
     lists(&mut terminals, |list| names(list) == ["one"]).await;
 
-    let lost = client.until(|status| status.state != State::Connected);
-    tokio::join!(daemon.order("restart"), lost);
+    // Right after, before the daemon is back and tells what it has then.
+    let lost = async {
+        let lost = client.until(|status| status.state != State::Connected);
+        lost.await;
+        terminals.shown()
+    };
+    let (_, shown) = tokio::join!(daemon.order("restart"), lost);
     // It stays to see meanwhile, and what comes later is heard again.
-    assert_eq!(names(&terminals.shown()), ["one"]);
+    assert_eq!(names(&shown), ["one"]);
     writer.connect().await.unwrap();
     let mut news = vec![];
     for name in ["new", "newer", "newest"] {

@@ -7,8 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+getrandom = "0.4"
 paseo-client = { path = "../paseo-client" }
 paseo-protocol = { path = "../../crates/paseo-protocol" }
+paseo-relay = { path = "../../crates/paseo-relay" }
 thiserror = "2"
 tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
 url = "2"
@@ -28,6 +30,7 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
 js-sys = "0.3"
 uuid = { version = "1", features = ["js"] }
 wasm-bindgen = "0.2"

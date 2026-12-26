@@ -35,6 +35,7 @@ use crate::slide::Slide;
 use crate::startup::splash;
 use crate::storage::{Kept, Panels};
 use crate::swipe::{self, Step, Swipe};
+use crate::system_view::{covers, shades};
 use crate::theme::{self, ActiveTheme, Preference};
 use crate::toast::{self, Toasts};
 use crate::welcome::welcome;
@@ -137,6 +138,8 @@ pub struct Shell {
     has_tabs: bool,
     has_usage: bool,
     menus: Menus,
+    /// The screen needs the place of the header.
+    is_header_hidden: bool,
     /// None to ask the window.
     window_buttons: Option<WindowButtons>,
     scrollers_keep_fingers: bool,
@@ -240,6 +243,7 @@ impl Shell {
             has_tabs: false,
             has_usage: true,
             menus: Menus::default(),
+            is_header_hidden: false,
             window_buttons: None,
             scrollers_keep_fingers: MOBILE_APP,
             intent: Intent {
@@ -316,6 +320,14 @@ impl Shell {
     pub fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = Some(screen);
         cx.notify();
+    }
+
+    /// Gives the place of the header to the screen, also what the system covers of it.
+    pub fn hide_header(&mut self, is_hidden: bool, cx: &mut Context<Self>) {
+        if self.is_header_hidden != is_hidden {
+            self.is_header_hidden = is_hidden;
+            cx.notify();
+        }
     }
 
     /// Tells whether the screen starts with a row of tabs, which short messages leave free.
@@ -964,6 +976,7 @@ impl Shell {
                 .left(px((place - 1.) * width))
                 .w(px(width))
                 .occlude()
+                .child(covers(px(0.)))
                 .child(content),
         )
     }
@@ -982,6 +995,7 @@ impl Shell {
                     .absolute()
                     .size_full()
                     .bg(gpui::black().opacity(0.5 * place))
+                    .child(shades(0.5 * place))
                     .on_click(Self::press_close(cx.weak_entity())),
             )
     }
@@ -1257,7 +1271,9 @@ impl Render for Shell {
                         .h_full()
                         .flex()
                         .flex_col()
-                        .child(self.header(&layout, buttons, cx))
+                        .when(!self.is_header_hidden, |main| {
+                            main.child(self.header(&layout, buttons, cx))
+                        })
                         .children(self.screen.as_ref().map(|screen| {
                             div()
                                 .flex_1()

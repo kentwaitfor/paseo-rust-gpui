@@ -2,10 +2,14 @@
 
 use serde_json::{Map, Value};
 
+/// The tools that watch pull requests.
+const WATCHES: [&str; 2] = ["subscribe_change_request", "unsubscribe_change_request"];
+
 /// What the settings say about one caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
-    on: bool,
+    of_agents: bool,
+    watches: bool,
     without: Vec<String>,
 }
 
@@ -14,8 +18,10 @@ pub struct Rules {
 pub struct Switches {
     /// Whether agents get the tools.
     pub are_on: bool,
-    /// The tools that work on other agents, which are all there are.
+    /// The tools that work on other agents, which are almost all there are.
     pub of_agents: bool,
+    /// The tools that watch pull requests.
+    pub watches: bool,
     /// Whether the tools can be reached.
     pub are_served: bool,
 }
@@ -28,19 +34,21 @@ impl Switches {
         Self {
             are_on: is("tools/enabled").unwrap_or(older),
             of_agents: is("tools/groups/orchestration") != Some(false),
+            watches: is("tools/groups/changeRequests") != Some(false),
             are_served,
         }
     }
 }
 
 impl Rules {
-    /// For an agent of this provider. `None` is the user, who has the tools in any case. All of
-    /// them work on other agents, so one switch for that kind turns them off for everybody.
+    /// For an agent of this provider. `None` is the user, who has the tools in any case. The switch
+    /// for a kind of tools turns them off for everybody.
     pub fn read(settings: &Map<String, Value>, provider: Option<&str>) -> Self {
         let switches = Switches::read(settings);
         let Some(provider) = provider else {
             return Self {
-                on: switches.of_agents,
+                of_agents: switches.of_agents,
+                watches: switches.watches,
                 without: vec![],
             };
         };
@@ -49,21 +57,25 @@ impl Rules {
         let own = |name: &str| own.and_then(|own| own.get(name));
         let without = own("disabledTools").and_then(Value::as_array);
         let without = without.into_iter().flatten().filter_map(Value::as_str);
+        let is_on = switches.are_on && own("enabled") != Some(&Value::Bool(false));
         Self {
-            on: switches.of_agents
-                && switches.are_on
-                && own("enabled") != Some(&Value::Bool(false)),
+            of_agents: is_on && switches.of_agents,
+            watches: is_on && switches.watches,
             without: without.map(str::to_owned).collect(),
         }
     }
 
     /// Whether there is any tool at all.
     pub fn is_on(&self) -> bool {
-        self.on
+        self.of_agents || self.watches
     }
 
     pub fn allow(&self, tool: &str) -> bool {
-        self.on && !self.without.iter().any(|name| name == tool)
+        let is_on = match WATCHES.contains(&tool) {
+            true => self.watches,
+            false => self.of_agents,
+        };
+        is_on && !self.without.iter().any(|name| name == tool)
     }
 }
 
@@ -93,8 +105,17 @@ mod tests {
         }
         let on = json!({ "tools": { "enabled": true }, "mcp": { "injectIntoAgents": false } });
         assert!(read(on, agent).is_on());
-        let group = json!({ "tools": { "groups": { "orchestration": false } } });
-        assert!(!read(group.clone(), agent).is_on() && !read(group, None).is_on());
+        let without = |kind: &str| json!({ "tools": { "groups": { (kind): false } } });
+        for caller in [agent, None] {
+            let rules = read(without("orchestration"), caller);
+            assert!(!rules.allow("list_agents") && rules.allow(WATCHES[0]) && rules.is_on());
+            let rules = read(without("changeRequests"), caller);
+            assert!(rules.allow("list_agents") && !rules.allow(WATCHES[0]));
+            let both = json!({
+                "tools": { "groups": { "orchestration": false, "changeRequests": false } },
+            });
+            assert!(!read(both, caller).is_on());
+        }
 
         let some = json!({
             "providers": { "claude": { "paseoTools": { "disabledTools": ["kill_agent"] } } },

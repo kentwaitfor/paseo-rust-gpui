@@ -1,6 +1,6 @@
 //! Reads and extends the lists of hosts that `compare/record-registry.mjs` gave to the original.
 
-use paseo_hosts::{Direct, Password, Reached, Registry, ServerId, Target};
+use paseo_hosts::{Connection, Direct, Password, Reached, Registry, ServerId, Target};
 use paseo_hosts::{DirectConnection, DirectUri};
 use serde_json::Value;
 
@@ -20,10 +20,10 @@ fn reached(step: &Value) -> Reached {
     Reached {
         server_id: ServerId::new(&text("serverId").unwrap()).unwrap(),
         label: text("label"),
-        connection: Direct {
+        connection: Connection::Tcp(Direct {
             endpoint,
             use_tls: step["useTls"] == true,
-        },
+        }),
         password: text("password").and_then(Password::new),
     }
 }
