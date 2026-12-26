@@ -1,12 +1,16 @@
 //! The sheet for adding a project.
 
-use paseo_screens::{Added, AddsProjects, Answer, Matches};
+use paseo_composer_view::names as composer;
+use paseo_screens::{Added, AddsProjects, Answer, Matches, names};
 use paseo_ui::names as shell;
 use paseo_ui::shortcut::Keyboard;
 use paseo_workspaces::adding::{Repository, Wish};
 use paseo_workspaces_view::names as list;
+use paseo_workspaces_view::new_workspace::names as fields;
+use serde_json::{Value, json};
 
-use super::{App, Asked, WIDE, agents};
+use super::new_workspace::open_page;
+use super::{App, Asked, PHONE, WIDE, agents, from, row};
 
 const COMMAND_O: &str = match Keyboard::NATIVE {
     Keyboard::Mac => "cmd-o",
@@ -40,8 +44,12 @@ impl AddsProjects for Asked {
             } => format!("clone {address} into {location}"),
             Wish::Create { name, location } => format!("create {name} in {location}"),
         });
+        let added = from(json!({
+            "projectId": "new", "projectDisplayName": "New one", "projectRootPath": "/src/new",
+            "projectKind": "git", "projectCustomName": null,
+        }));
         let is_broken = self.is_broken.get();
-        Box::pin(async move { if is_broken { Err(None) } else { Ok(()) } })
+        Box::pin(async move { if is_broken { Err(None) } else { Ok(added) } })
     }
 }
 
@@ -79,4 +87,47 @@ fn a_project_is_added() {
     assert_eq!(asked[0], asked[1]);
     assert!(asked[0].starts_with("create beta in "), "{asked:?}");
     assert!(!app.is_there(&list::ADDING));
+}
+
+impl App {
+    fn add_beta(&mut self) {
+        self.settle();
+        self.driver.click(&list::ADDING_NEW_FOLDER);
+        self.driver.type_text("beta");
+        self.driver.press("enter");
+        self.settle();
+    }
+
+    /// Where a workspace goes that is made now.
+    fn folder(&mut self) -> Value {
+        self.driver.click(&composer::CREATE);
+        self.source()["path"].clone()
+    }
+}
+
+#[test]
+fn an_added_project_gets_a_new_workspace() {
+    let mut app = open_page(WIDE);
+    app.driver.click(&row("one"));
+    assert!(!app.is_there(&names::NEW_WORKSPACE));
+    app.driver.press(COMMAND_O);
+    app.add_beta();
+    assert!(!app.is_there(&list::ADDING));
+    // The daemon has not told of the project with all others yet.
+    assert!(app.is_there(&names::NEW_WORKSPACE));
+    assert_eq!(app.folder(), "/src/new");
+}
+
+#[test]
+fn the_page_for_a_new_workspace_adds_a_project_too() {
+    for size in [WIDE, PHONE] {
+        let mut app = open_page(size);
+        app.pick(&fields::PROJECT, &fields::ADD_PROJECT);
+        assert!(!app.is_there(&fields::ADD_PROJECT));
+        assert!(app.is_there(&list::ADDING));
+        app.add_beta();
+        assert!(!app.is_there(&list::ADDING));
+        assert!(app.is_there(&names::NEW_WORKSPACE));
+        assert_eq!(app.folder(), "/src/new");
+    }
 }

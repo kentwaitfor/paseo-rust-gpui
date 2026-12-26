@@ -41,7 +41,6 @@ packages/server/src/server/connected-clients.e2e.test.ts	reports outbound host s
 packages/server/src/server/daemon-client.e2e.test.ts	handles session actions	7	Voice
 packages/server/src/server/daemon-client.e2e.test.ts	DaemonClient delivers uploaded image attachments to plugin providers without leaking uploadedImage metadata	7	Third-party plugins
 packages/server/src/server/daemon-e2e/agent-rpc-durability.e2e.test.ts	MCP discovery enforces compact output, cross-workspace search, inspect_workspace, and >200 remote parity	7	Connected hosts and the daemon's tools for agents
-packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	measures real wire bytes and latency over local E2EE relay (ProtectedChannel Noise_NK) on Paseo-shaped workloads	3	The relay
 packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts	compresses large timeline and file reads across a routed host channel with Web Streams codec	7	Connected hosts
 packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled fx requires a config entry and lists models instead of its providers	7	The fx provider
 packages/server/src/server/daemon-e2e/models.e2e.test.ts	bundled Hoplite requires a config entry and removal survives restart	7	The Hoplite provider

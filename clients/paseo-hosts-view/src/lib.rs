@@ -9,6 +9,7 @@ mod fields;
 pub mod names;
 mod pair_link;
 mod refusal;
+mod trust;
 mod ways;
 
 use gpui::{Context, EventEmitter, SharedString, Window};
@@ -18,6 +19,7 @@ use paseo_ui::sheet::Filling;
 
 pub use add_host::AddHost;
 pub use pair_link::PairLink;
+pub use trust::{Trust, Trusted};
 pub use ways::{Way, Ways};
 
 /// The user wants to reach this. The form waits until it is told how that went.
@@ -33,6 +35,8 @@ pub trait Connecting: Filling + EventEmitter<Connect> + EventEmitter<Back> {
 
     /// It is done. The sheet goes away.
     fn succeed(&mut self, cx: &mut Context<Self>);
+    /// The user went back on it, and can try again.
+    fn cancel(&mut self, cx: &mut Context<Self>);
     /// Says what went wrong, and lets the user try again.
     fn fail(&mut self, what: impl Into<SharedString>, cx: &mut Context<Self>);
     /// The daemon is there, and does not take the app in.

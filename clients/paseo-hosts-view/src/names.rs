@@ -21,6 +21,10 @@ pub const LINK_PASSWORD_EYE: Name = Name::new("pair-link-password-visibility-tog
 pub const LINK_CANCEL: Name = Name::new("pair-link-cancel");
 pub const LINK_SUBMIT: Name = Name::new("pair-link-submit");
 
+pub const TRUST: Name = Name::new("host-confirmation");
+pub const TRUST_CANCEL: Name = Name::new("host-confirmation-cancel");
+pub const TRUST_CONNECT: Name = Name::new("host-confirmation-connect");
+
 pub const MODE: Name = Name::new("direct-mode");
 pub const MODE_FORM: Name = Name::new("direct-mode-form");
 pub const MODE_URI: Name = Name::new("direct-mode-uri");

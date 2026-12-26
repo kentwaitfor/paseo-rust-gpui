@@ -30,7 +30,7 @@ use paseo_protocol::{
 
 use super::Daemon;
 use super::clearing::{self, Lost, Stopped};
-use super::lanes::{Cancel, Ended};
+use super::lanes::{Cancel, Ended, Return};
 use super::outbox::Outbox;
 use crate::adapters::git;
 use crate::agents::now;
@@ -405,9 +405,11 @@ pub async fn inspect(daemon: &Daemon, request: WorkspaceArchiveInspectRequest) -
     let mut results = vec![];
     let leaving = request.workspace_ids.clone();
     for id in request.workspace_ids {
+        // One that comes back as soon as it is away can be archived again.
+        let queued = daemon.lanes.returned(&id).await == Return::Queued;
         let error = match daemon.workspaces.find(&id).await {
             None => Some(ArchiveError::Unknown(id.clone())),
-            Some(entry) if !entry.active => Some(ArchiveError::Away),
+            Some(entry) if !entry.active && !queued => Some(ArchiveError::Away),
             Some(_) => None,
         };
         let warnings = match error {

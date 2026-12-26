@@ -5,7 +5,7 @@ use gpui::{Context, Entity, Window};
 use paseo_hosts_view::names::WAYS;
 use paseo_hosts_view::{Back, Connect, Connecting, PairLink, Way, Ways};
 
-use super::Daemons;
+use super::{Agreed, Daemons};
 
 impl Daemons {
     /// Lists the ways to add a daemon.
@@ -33,11 +33,12 @@ impl Daemons {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let agreed = Agreed::default();
         cx.subscribe_in(
             &form,
             window,
-            |daemons, form, Connect(target), window, cx| {
-                daemons.try_out(form, target.clone(), window, cx);
+            move |daemons, form, Connect(target), window, cx| {
+                daemons.try_out(form, target.clone(), &agreed, window, cx);
             },
         )
         .detach();

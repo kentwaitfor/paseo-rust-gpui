@@ -5,10 +5,26 @@ use serde_json::{Map, Value};
 /// The tools that watch pull requests.
 const WATCHES: [&str; 2] = ["subscribe_change_request", "unsubscribe_change_request"];
 
+/// The tools for schedules and heartbeats.
+const SCHEDULES: [&str; 11] = [
+    "create_schedule",
+    "create_heartbeat",
+    "delete_heartbeat",
+    "list_schedules",
+    "inspect_schedule",
+    "pause_schedule",
+    "resume_schedule",
+    "delete_schedule",
+    "update_schedule",
+    "schedule_logs",
+    "run_schedule_once",
+];
+
 /// What the settings say about one caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
     of_agents: bool,
+    schedules: bool,
     watches: bool,
     without: Vec<String>,
 }
@@ -20,6 +36,8 @@ pub struct Switches {
     pub are_on: bool,
     /// The tools that work on other agents, which are almost all there are.
     pub of_agents: bool,
+    /// The tools for schedules and heartbeats.
+    pub schedules: bool,
     /// The tools that watch pull requests.
     pub watches: bool,
     /// Whether the tools can be reached.
@@ -34,6 +52,7 @@ impl Switches {
         Self {
             are_on: is("tools/enabled").unwrap_or(older),
             of_agents: is("tools/groups/orchestration") != Some(false),
+            schedules: is("tools/groups/schedules") != Some(false),
             watches: is("tools/groups/changeRequests") != Some(false),
             are_served,
         }
@@ -48,6 +67,7 @@ impl Rules {
         let Some(provider) = provider else {
             return Self {
                 of_agents: switches.of_agents,
+                schedules: switches.schedules,
                 watches: switches.watches,
                 without: vec![],
             };
@@ -60,6 +80,7 @@ impl Rules {
         let is_on = switches.are_on && own("enabled") != Some(&Value::Bool(false));
         Self {
             of_agents: is_on && switches.of_agents,
+            schedules: is_on && switches.schedules,
             watches: is_on && switches.watches,
             without: without.map(str::to_owned).collect(),
         }
@@ -67,13 +88,16 @@ impl Rules {
 
     /// Whether there is any tool at all.
     pub fn is_on(&self) -> bool {
-        self.of_agents || self.watches
+        self.of_agents || self.schedules || self.watches
     }
 
     pub fn allow(&self, tool: &str) -> bool {
-        let is_on = match WATCHES.contains(&tool) {
-            true => self.watches,
-            false => self.of_agents,
+        let is_on = if WATCHES.contains(&tool) {
+            self.watches
+        } else if SCHEDULES.contains(&tool) {
+            self.schedules
+        } else {
+            self.of_agents
         };
         is_on && !self.without.iter().any(|name| name == tool)
     }
@@ -111,10 +135,15 @@ mod tests {
             assert!(!rules.allow("list_agents") && rules.allow(WATCHES[0]) && rules.is_on());
             let rules = read(without("changeRequests"), caller);
             assert!(rules.allow("list_agents") && !rules.allow(WATCHES[0]));
-            let both = json!({
-                "tools": { "groups": { "orchestration": false, "changeRequests": false } },
-            });
-            assert!(!read(both, caller).is_on());
+            let rules = read(without("schedules"), caller);
+            assert!(rules.allow("list_agents") && !rules.allow("create_schedule"));
+            let kinds = ["orchestration", "schedules", "changeRequests"];
+            let off: Map<_, _> = kinds
+                .map(|kind| (kind.into(), false.into()))
+                .into_iter()
+                .collect();
+            let all = json!({ "tools": { "groups": off } });
+            assert!(!read(all, caller).is_on());
         }
 
         let some = json!({

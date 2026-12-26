@@ -31,6 +31,15 @@ impl Cancel {
     }
 }
 
+/// What brings a workspace back at the moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Return {
+    /// Nothing, or it is over by now.
+    Over,
+    /// It waits until the workspace is away, which can take long.
+    Queued,
+}
+
 struct Leaving<T> {
     cancel: Cancel,
     done: Done<Ended<T>>,
@@ -227,6 +236,24 @@ impl<T: Clone + Send + Sync + 'static> Lanes<T> {
         done
     }
 
+    /// Waits for what brings a workspace back now, unless that has to wait itself.
+    pub async fn returned(&self, id: &str) -> Return {
+        loop {
+            let turn = {
+                let turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+                turns.get(id).map(|(_, turn)| turn.clone())
+            };
+            let Some(Turn::Returning { behind, done, .. }) = turn else {
+                return Return::Over;
+            };
+            if behind.is_some_and(|leaving| leaving.done.peek().is_none()) {
+                return Return::Queued;
+            }
+            // Whoever asked for it hears how it went.
+            let _ = done.await;
+        }
+    }
+
     /// Runs on its own, so that it also ends if whoever asked is gone. It waits for `Begin::now`, which comes when the
     /// turn is known.
     fn start<A: Clone + Send + Sync + 'static>(
@@ -354,6 +381,29 @@ mod tests {
         again.await.unwrap();
         assert_eq!(*heard.lock().unwrap(), [("undo", Some("then".into()))]);
         assert!(lanes.turns.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_return_is_waited_for_unless_it_waits_itself() {
+        let lanes = Lanes::default();
+        assert_eq!(lanes.returned("w").await, Return::Over);
+        let go = Arc::new(Notify::new());
+        let away = lanes.leave("w", false, slow(&go));
+        assert_eq!(lanes.returned("w").await, Return::Over);
+        let begin = Arc::new(Notify::new());
+        let begun = Arc::clone(&begin);
+        let undone = lanes.come_back("w", true, |_| async move {
+            begun.notified().await;
+            Ok(())
+        });
+        assert_eq!(lanes.returned("w").await, Return::Queued);
+        go.notify_one();
+        away.await;
+        let mut returned = std::pin::pin!(lanes.returned("w"));
+        assert_eq!((&mut returned).now_or_never(), None);
+        begin.notify_one();
+        assert_eq!(returned.await, Return::Over);
+        undone.await.unwrap();
     }
 
     #[tokio::test]
