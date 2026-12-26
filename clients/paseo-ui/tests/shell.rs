@@ -924,6 +924,28 @@ fn an_explorer_over_the_main_area_is_gone_after_the_window_was_wide() {
 }
 
 #[test]
+fn the_row_and_the_button_ask_for_the_usage() {
+    let own = [names::SIDEBAR_USAGE, names::SIDEBAR_USAGE_ICON];
+    for (has_row, name) in [true, false].into_iter().zip(own) {
+        let asked = Rc::new(RefCell::new(vec![]));
+        let hears = asked.clone();
+        let mut driver = Driver::open(DESKTOP, Preference::Auto, move |window, cx| {
+            let mut shell = Shell::new(window, cx);
+            shell.show_usage(has_row, cx);
+            shell.start(cx);
+            let own = cx.entity();
+            cx.subscribe(&own, move |_, _, asked: &Asked, _| {
+                hears.borrow_mut().push(*asked);
+            })
+            .detach();
+            shell
+        });
+        driver.click(&name);
+        assert_eq!(asked.take(), [Asked::Usage]);
+    }
+}
+
+#[test]
 fn the_buttons_for_a_new_workspace_ask_for_one() {
     for (size, opens) in [(DESKTOP, false), (PHONE, true)] {
         let asked = Rc::new(RefCell::new(0));

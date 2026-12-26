@@ -12,8 +12,8 @@ mod panel;
 mod tab;
 
 pub use cover::{Closed, Cover, CoverGone};
+pub(crate) use form::{CloseSheet, Form, init};
 pub use form::{Done, Filling};
-pub(crate) use form::{Form, init};
 pub use header::{Action, subtitle};
 pub(crate) use header::{header, search_field, search_row};
 pub(crate) use panel::{Gone, Leave, Panel, Stops, panel};

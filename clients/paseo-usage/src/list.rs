@@ -11,6 +11,15 @@ pub const FRESH: Duration = Duration::from_secs(60);
 const AGAIN: Duration = Duration::from_secs(5 * 60);
 const AFTER_FAILURE: Duration = Duration::from_secs(60);
 
+/// Which reports a host is asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Wanted {
+    /// One of them, or else all.
+    pub only: Option<ReportId>,
+    /// Also if the host still knows it from before.
+    pub is_forced: bool,
+}
+
 /// The one that was fetched later. What the user asked for can come while a list is still on its
 /// way that was fetched before.
 fn later(shown: Report, new: Report) -> Report {

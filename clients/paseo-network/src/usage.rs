@@ -6,7 +6,8 @@ use paseo_protocol::{
     ProviderUsageListRequestMessage, SessionEventSubscription, SessionEventsSetSubscriptionRequest,
     SessionOutboundMessage, UsageListReportsRequestMessage,
 };
-use paseo_usage::Report;
+use paseo_usage::list::Wanted;
+use paseo_usage::{Report, ReportId};
 
 use crate::client::{Client, Event, News, Subscription, new_id};
 use crate::prompts::refused;
@@ -14,15 +15,6 @@ use crate::prompts::refused;
 /// Whether a daemon can tell of usage.
 pub fn tells_of_usage(server: &ServerInfo) -> bool {
     server.can("usageSources") || server.can("providerUsageList")
-}
-
-/// Which reports to ask for.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Wanted {
-    /// One of them, or else all.
-    pub only: Option<String>,
-    /// Also those that the daemon still knows from before.
-    pub is_forced: bool,
 }
 
 /// The reports that a daemon tells by itself.
@@ -62,7 +54,7 @@ impl Client {
             r#type: Default::default(),
             agent_id: None,
             request_id: new_id(),
-            report_ids: wanted.only.map(|id| vec![id]),
+            report_ids: wanted.only.map(|id| vec![id.0]),
             force_refresh: Some(wanted.is_forced),
         };
         let id = asked.request_id.clone();
@@ -97,14 +89,14 @@ impl Client {
     }
 
     /// From a daemon before 0.11, which can't look again before its time.
-    async fn usage_of_providers(&self, only: Option<String>) -> Result<Vec<Report>, Failure> {
+    async fn usage_of_providers(&self, only: Option<ReportId>) -> Result<Vec<Report>, Failure> {
         let asked = ProviderUsageListRequestMessage {
             r#type: Default::default(),
             request_id: String::new(),
         };
         let answer = self.ask(asked).await?;
         let said = answer.payload.clone();
-        let is_wanted = |id: &String| only.as_ref().is_none_or(|only| only == id);
+        let is_wanted = |id: &String| only.as_ref().is_none_or(|only| only.0 == *id);
         let providers = said.providers.into_iter();
         Ok(providers
             .filter(|own| is_wanted(&own.provider_id))

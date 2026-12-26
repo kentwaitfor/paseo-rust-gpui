@@ -4054,6 +4054,8 @@ dependencies = [
  "paseo-shortcuts",
  "paseo-terminal",
  "paseo-ui",
+ "paseo-usage",
+ "paseo-usage-view",
  "paseo-workspaces",
  "serde_json",
  "tokio",
@@ -4704,6 +4706,19 @@ dependencies = [
  "paseo-protocol",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paseo-usage-view"
+version = "0.22.4-alpha.1"
+dependencies = [
+ "gpui",
+ "jiff",
+ "paseo-protocol",
+ "paseo-ui",
+ "paseo-usage",
+ "serde_json",
+ "web-time",
 ]
 
 [[package]]

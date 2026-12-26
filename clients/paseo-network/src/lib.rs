@@ -59,6 +59,6 @@ pub use providers::Providers;
 pub use shelf::{Kept, Shelf, StoreError};
 pub use subagents::FollowedSubagents;
 pub use terminals::{NewTerminal, WorkspaceTerminals};
-pub use usage::{UsageNews, Wanted, tells_of_usage};
+pub use usage::{UsageNews, tells_of_usage};
 pub use web::{LoadError, load};
 pub use website_icon::website_icon;

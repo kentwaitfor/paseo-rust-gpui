@@ -6,7 +6,7 @@ use paseo_settings::{
     ChatDisplay, Device, MIGRATIONS, PullRequestPlace, SETTINGS, SendBehavior, SendShortcut,
     ServiceUrls, Settings, SyntaxTheme, ThemeChoice, TitleSource, Trailing, Write, load,
 };
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 type Texts = BTreeMap<String, String>;
 
@@ -112,4 +112,18 @@ fn a_phone_keeps_choices_as_the_original_does() {
     let stories = include_str!("original-settings-phone.jsonl");
     assert!(stories.lines().count() >= 100);
     compare(stories, Device::Phone);
+}
+
+#[test]
+fn what_is_chosen_for_the_usage_is_kept_as_it_is() {
+    let chosen = json!({"mode": "remaining", "later": [1]});
+    let mut kept = load(Device::Desk, |_| None).kept;
+    let before: Value = serde_json::from_str(&kept.change(|_| ()).text).unwrap();
+    assert_eq!(before.get("usage"), None);
+
+    let write = kept.change(|settings| settings.usage = chosen.clone());
+    let again = load(Device::Desk, |name| {
+        (name == write.name).then(|| write.text.clone())
+    });
+    assert_eq!(again.kept.settings().usage, chosen);
 }

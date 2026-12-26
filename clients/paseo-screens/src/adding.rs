@@ -65,7 +65,8 @@ impl Screens {
             | Asked::ToggleSettings
             | Asked::Diagnostics
             | Asked::DaemonSettings
-            | Asked::TerminalProfiles => {}
+            | Asked::TerminalProfiles
+            | Asked::Usage => {}
         }
     }
 
