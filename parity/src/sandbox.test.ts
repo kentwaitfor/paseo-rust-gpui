@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { Daemon, type DaemonProgram } from "./daemon.ts";
 import { HOME, isInSandbox, sandboxed, sandboxRules } from "./sandbox.ts";
+import { World } from "./world.ts";
 
 const skip = process.platform !== "darwin" && "only macOS has this sandbox";
 const folder = mkdtempSync(path.join(os.tmpdir(), "sandbox-test-"));
@@ -79,4 +80,40 @@ test("a daemon in the sandbox cannot start a provider's program", { skip }, asyn
   // Without the sandbox, the same daemon does start it.
   await start(program);
   assert.equal(existsSync(marker), true);
+});
+
+test("a script that opens the app continues in the sandbox and can save its results", { skip }, () => {
+  // Below the home folder, where nothing else can be written.
+  const results = mkdtempSync(path.join(import.meta.dirname, "..", "sandbox-results-"));
+  try {
+    const script = path.join(folder, "script.ts");
+    writeFileSync(script, `
+      import { writeFileSync } from "node:fs";
+      import { continueInSandbox, isInSandbox } from ${JSON.stringify(path.join(import.meta.dirname, "sandbox.ts"))};
+      continueInSandbox(${JSON.stringify(results)});
+      writeFileSync(${JSON.stringify(path.join(results, "result"))}, JSON.stringify([isInSandbox(), ...process.argv.slice(2)]));
+      process.exit(3);`);
+    assert.equal(spawnSync(process.execPath, [script, "--only", "one"], { stdio: "inherit" }).status, 3);
+    assert.deepEqual(JSON.parse(readFileSync(path.join(results, "result"), "utf8")), [true, "--only", "one"]);
+  } finally {
+    rmSync(results, { recursive: true, force: true });
+  }
+});
+
+test("the daemon of a world runs in the sandbox", { skip }, async () => {
+  const marker = path.join(folder, "allowed");
+  const main = `
+    let allowed = true;
+    try {
+      require("node:fs").accessSync(require("node:os").userInfo().homedir, require("node:fs").constants.W_OK);
+    } catch {
+      allowed = false;
+    }
+    require("node:fs").writeFileSync(${JSON.stringify(marker)}, String(allowed));
+    new (require("ws").WebSocketServer)({ host: "127.0.0.1", port: process.env.PASEO_LISTEN.split(":")[1] });`;
+  const program: DaemonProgram = { name: "daemon", command: process.execPath, args: ["-e", main], cwd: import.meta.dirname };
+  const world = await World.create(program, `sandbox-test-${process.pid}`);
+  await world.dispose();
+  rmSync(world.root, { recursive: true, force: true });
+  assert.equal(readFileSync(marker, "utf8"), "false");
 });

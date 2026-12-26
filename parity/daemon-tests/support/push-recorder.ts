@@ -1,4 +1,6 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,16 +14,35 @@ export interface Push {
 }
 
 /**
- * Records what a daemon sends to the push service. It only works for a daemon that runs in Node. Another daemon
- * needs a way of its own to send its messages here, once it has any.
+ * Records what a daemon sends to the push service, and sends nothing on. In a daemon that runs in Node, a file that is
+ * loaded first takes the messages. Another daemon sends them to the server here.
  */
 export class PushRecorder {
   readonly #folder = mkdtempSync(path.join(os.tmpdir(), "paseo-pushes-"));
+  readonly #server = http.createServer(async (request, response) => {
+    let text = "";
+    for await (const part of request.setEncoding("utf8")) text += part;
+    const messages = JSON.parse(text) as unknown[];
+    appendFileSync(this.#log, `${JSON.stringify(messages)}\n`);
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ data: messages.map((_, index) => ({ status: "ok", id: `ticket-${index}` })) }));
+  });
+
+  static async start(): Promise<PushRecorder> {
+    const recorder = new PushRecorder();
+    await new Promise<void>((resolve) => recorder.#server.listen(0, "127.0.0.1", resolve));
+    return recorder;
+  }
 
   /** The variables that the daemon needs. */
   get env(): Record<string, string> {
     const standIn = path.join(import.meta.dirname, "..", "stand-ins", "push-service.mjs");
-    return { NODE_OPTIONS: `--import=${pathToFileURL(standIn)}`, PARITY_PUSH_LOG: this.#log };
+    const { port } = this.#server.address() as AddressInfo;
+    return {
+      NODE_OPTIONS: `--import=${pathToFileURL(standIn)}`,
+      PARITY_PUSH_LOG: this.#log,
+      PASEO_PUSH_URL: `http://127.0.0.1:${port}/`,
+    };
   }
 
   /** Every push so far. It waits a moment, because the daemon is another process. */
@@ -37,6 +58,8 @@ export class PushRecorder {
   }
 
   remove(): void {
+    this.#server.close();
+    this.#server.closeAllConnections();
     rmSync(this.#folder, { recursive: true, force: true });
   }
 

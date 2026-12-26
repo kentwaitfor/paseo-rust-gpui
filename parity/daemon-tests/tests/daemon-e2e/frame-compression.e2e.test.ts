@@ -1,6 +1,6 @@
 // After Paseo 0.22.4, packages/server/src/server/daemon-e2e/frame-compression.e2e.test.ts.
-// Large timelines are saved before a daemon starts. The test over a relay is left out: it needs Paseo's relay, which runs
-// in Cloudflare's development tools.
+// Large timelines are saved before a daemon starts. Codex's stand-in takes the place of the made-up agents inside Paseo's
+// test. The relay is Paseo's own, on this machine.
 // The test marked (phase 7) needs connected hosts.
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
@@ -11,6 +11,7 @@ import { deflateRawSync } from "node:zlib";
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient, type WebSocketLike } from "@getpaseo/client/internal/daemon-client";
 import { createHostChannelTransport } from "@getpaseo/client/node";
+import { buildRelayWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
 import {
   DEFAULT_FRAME_COMPRESSION_MIN_BYTES,
   FRAME_CODEC_DEFLATE_RAW,
@@ -21,6 +22,8 @@ import { createWebDeflateRawCodec } from "@getpaseo/protocol/web-frame-codec";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import { TestDaemon } from "../../support/daemon-program.ts";
+import { LocalRelay } from "../../support/local-relay.ts";
+import { decodeOffer, useRelay } from "../../support/relay-context.ts";
 import { createContextWithTimelines, type SeededContext } from "../../support/saved-timeline.ts";
 
 interface WireStats {
@@ -161,6 +164,12 @@ function sourceFixture(chars: number, seed = 1): string {
     length += line.length + 1;
   }
   return lines.join("\n").slice(0, chars);
+}
+
+function diffMarker(lineIndex: number): string {
+  if (lineIndex % 7 === 0) return "+";
+  if (lineIndex % 11 === 0) return "-";
+  return " ";
 }
 
 /** Wire frames that a codec compressed (FrameTransport opcode 0x31 with the ENCODED flag). */
@@ -491,6 +500,193 @@ describe("FrameTransport deflate-raw E2E", () => {
       await new Promise<void>((resolve) => wss.close(() => resolve()));
     }
   }, 45_000);
+
+  test("measures real wire bytes and latency over local E2EE relay (ProtectedChannel Noise_NK) on Paseo-shaped workloads", async () => {
+    const relay = await LocalRelay.start();
+    let ctx: SeededContext | undefined;
+    try {
+      const timelineTexts = Array.from({ length: 8 }, (_, i) => sourceFixture(24_000, i + 1));
+      const gitDiffText = sourceFixture(220_000, 99)
+        .split("\n")
+        .map((line, i) => `${diffMarker(i)}${line}`)
+        .join("\n");
+      const largeFileContent = sourceFixture(311_000, 7);
+      const base64Image = randomBytes(150 * 1024).toString("base64");
+      const randomUploadBytes = new Uint8Array(randomBytes(200 * 1024));
+
+      ctx = await createContextWithTimelines(
+        [
+          timelineTexts.map((text, i) => ({ type: i % 2 === 0 ? "user_message" : "assistant_message", text })),
+          [{ type: "assistant_message", text: gitDiffText }],
+        ],
+        { env: useRelay(relay.port) },
+      );
+      const [timelineAgentId, diffAgentId] = ctx.agentIds;
+      const { workDir } = ctx.daemon;
+      const expectedTimelineChars = timelineTexts.join("").length;
+      await writeFile(path.join(workDir, "large-file.ts"), largeFileContent, "utf8");
+      const offer = decodeOffer((await ctx.client.getDaemonPairingOffer()).url);
+      const relayUrl = buildRelayWebSocketUrl({
+        endpoint: `127.0.0.1:${relay.port}`,
+        useTls: false,
+        serverId: offer.serverId,
+        role: "client",
+      });
+
+      interface Measurement {
+        name: string;
+        bytes: number;
+        wallMs: number;
+        cpuMs: number;
+      }
+      const sumTimelineChars = (
+        entries: Array<{ item: { type: string; text?: string } }>,
+      ): number => {
+        let total = 0;
+        for (const entry of entries) {
+          if (entry.item.type === "assistant_message" || entry.item.type === "user_message") {
+            total += entry.item.text?.length ?? 0;
+          }
+        }
+        return total;
+      };
+      const hasAssistantTextOfLength = (
+        entries: Array<{ item: { type: string; text?: string } }>,
+        length: number,
+      ): boolean => {
+        for (const entry of entries) {
+          if (entry.item.type === "assistant_message" && entry.item.text?.length === length) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const runProfile = async (label: string, frameCodecs?: readonly FrameCodec[]) => {
+        const metered = createMeteredWebSocketFactory();
+        const client = new DaemonClient({
+          url: relayUrl,
+          clientId: `relay-bench-${label}`,
+          webSocketFactory: metered.webSocketFactory,
+          e2ee: { enabled: true, daemonPublicKeyB64: offer.daemonPublicKeyB64 },
+          ...(frameCodecs ? { frameCodecs } : {}),
+          reconnect: { enabled: false },
+        });
+        await client.connect();
+        try {
+          await client.ping();
+          // The send acknowledgment can arrive before the foreground turn ends.
+          const promptAgent = await client.createAgent({
+            provider: "codex",
+            cwd: workDir,
+          });
+          const measure = async (name: string, fn: () => Promise<void>): Promise<Measurement> => {
+            metered.stats.reset();
+            const cpu0 = process.cpuUsage();
+            const t0 = performance.now();
+            await fn();
+            const wallMs = performance.now() - t0;
+            const cpu = process.cpuUsage(cpu0);
+            return {
+              name,
+              bytes: metered.stats.totalOutboundBytes + metered.stats.totalInboundBytes,
+              wallMs,
+              cpuMs: (cpu.user + cpu.system) / 1000,
+            };
+          };
+
+          const rows: Measurement[] = [];
+          rows.push(
+            await measure("Timeline sync (8 x 24 KB source text)", async () => {
+              const res = await client.fetchAgentTimeline(timelineAgentId, {
+                projection: "canonical",
+              });
+              expect(sumTimelineChars(res.entries)).toBeGreaterThanOrEqual(expectedTimelineChars);
+            }),
+          );
+          rows.push(
+            await measure("Git diff (220 KB in timeline)", async () => {
+              const res = await client.fetchAgentTimeline(diffAgentId, {
+                projection: "canonical",
+              });
+              expect(hasAssistantTextOfLength(res.entries, gitDiffText.length)).toBe(true);
+            }),
+          );
+          rows.push(
+            await measure("File read (311 KB source file via binary stream)", async () => {
+              const res = await client.readFile(workDir, "large-file.ts");
+              expect(res.bytes.byteLength).toBe(Buffer.byteLength(largeFileContent, "utf8"));
+            }),
+          );
+          rows.push(
+            await measure("Base64 PNG in JSON prompt (150 KB raw)", async () => {
+              await client.sendMessage(promptAgent.id, "Inspect screenshot", {
+                images: [{ data: base64Image, mimeType: "image/png" }],
+              });
+            }),
+          );
+          rows.push(
+            await measure("Random binary upload (200 KB incompressible)", async () => {
+              const res = await client.uploadFile({
+                fileName: `rand-${label}.bin`,
+                mimeType: "application/octet-stream",
+                bytes: randomUploadBytes,
+              });
+              expect(res.error).toBeNull();
+              expect(res.file?.size).toBe(randomUploadBytes.byteLength);
+            }),
+          );
+          rows.push(
+            await measure("Small frames (10x ping/pong)", async () => {
+              for (let i = 0; i < 10; i++) await client.ping();
+            }),
+          );
+          return rows;
+        } finally {
+          await client.close();
+        }
+      };
+
+      const baseline = await runProfile("baseline", undefined);
+      const nodeRes = await runProfile("node", [createNodeDeflateRawCodec()]);
+      const webCodec = createWebDeflateRawCodec();
+      expect(webCodec).not.toBeNull();
+      const webRes = await runProfile("web", [webCodec!]);
+
+      const fmtKB = (b: number) => `${(b / 1024).toFixed(1)} KB`;
+      const pct = (after: number, before: number) =>
+        `${(((after - before) / before) * 100).toFixed(1)}%`;
+
+      // eslint-disable-next-line no-console
+      console.log("\n=== LIVE E2EE RELAY WIRE BENCHMARK (ProtectedChannel Noise_NK) ===");
+      for (let i = 0; i < baseline.length; i++) {
+        const b = baseline[i]!;
+        const n = nodeRes[i]!;
+        const w = webRes[i]!;
+        // eslint-disable-next-line no-console
+        console.log(
+          `${b.name} | base=${fmtKB(b.bytes)} | node=${fmtKB(n.bytes)} (${pct(n.bytes, b.bytes)}) | web=${fmtKB(w.bytes)} (${pct(w.bytes, b.bytes)}) | wallMs=${b.wallMs.toFixed(1)}/${n.wallMs.toFixed(1)}/${w.wallMs.toFixed(1)} | cpuMs=${b.cpuMs.toFixed(1)}/${n.cpuMs.toFixed(1)}/${w.cpuMs.toFixed(1)}`,
+        );
+      }
+
+      // Compressed wire bytes are measured against the raw payload, so a change to how the
+      // uncompressed path frames bytes cannot move the bar. Source text compresses to ~0.27.
+      for (const res of [nodeRes, webRes]) {
+        expect(res[0]!.bytes).toBeLessThan(expectedTimelineChars * 0.35);
+        expect(res[1]!.bytes).toBeLessThan(gitDiffText.length * 0.35);
+        expect(res[2]!.bytes).toBeLessThan(largeFileContent.length * 0.35);
+        // Base64 carries 6 bits per byte, so deflate saves about a quarter of it.
+        expect(res[3]!.bytes).toBeLessThan(base64Image.length * 0.8);
+      }
+      // Incompressible random upload should not expand (< 1% overhead)
+      expect(nodeRes[4]!.bytes).toBeLessThanOrEqual(baseline[4]!.bytes * 1.01);
+      // Small frames (ping/pong) must stay uncompressed (within requestId/timestamp variance)
+      expect(Math.abs(nodeRes[5]!.bytes - baseline[5]!.bytes)).toBeLessThanOrEqual(64);
+      expect(Math.abs(webRes[5]!.bytes - baseline[5]!.bytes)).toBeLessThanOrEqual(64);
+    } finally {
+      await ctx?.cleanup();
+      await relay.stop();
+    }
+  }, 120_000);
 
   test("compresses large timeline and file reads across a routed host channel with Web Streams codec (phase 7)", async () => {
     let originDaemon: TestDaemon | undefined;

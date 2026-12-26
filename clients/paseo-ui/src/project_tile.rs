@@ -19,8 +19,8 @@ const IDENTITIES: [Color; 10] = [
     Color::hex(0x5179b0),
 ];
 
-/// The color that a project has everywhere.
-fn identity(key: &str) -> Color {
+/// The color that a project or a person has everywhere.
+pub fn identity(key: &str) -> Color {
     let first_unit = |letter: char| u32::from(letter.encode_utf16(&mut [0; 2])[0]);
     let hash = key
         .chars()

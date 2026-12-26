@@ -334,6 +334,7 @@ async function play(thread: Thread, turn: Turn, prompt: string, earlier: string[
   else if (prompt.startsWith(LEAVE)) startCommand(thread, prompt.slice(LEAVE.length));
   else if (command) outcome = await runCommand(thread, turn, command);
   else if (prompt.startsWith("SCREENSHOT ")) showScreenshot(about, Number(prompt.slice("SCREENSHOT ".length)));
+  else if (prompt.startsWith("EDIT ")) edit(about, prompt.slice("EDIT ".length));
   else if (prompt === "Emit a provider child") showChild(about);
   const steps = /^PLAN (.+)$/m.exec(prompt)?.[1]?.split(" | ");
   if (steps) notify("turn/plan/updated", { ...about, plan: steps.map((step) => ({ step, status: "pending" })) });
@@ -503,6 +504,18 @@ function showScreenshot(about: Fields, bytes: number): void {
   const result = { content: [], _meta: { "codex/toolSurface": { screenshot: { url } } } };
   notify("item/started", { ...about, item: { ...item, status: "inProgress" } });
   notify("item/completed", { ...about, item: { ...item, status: "completed", result, error: null } });
+}
+
+/** Changes the first line of a file. `wanted` is "/path/of/file | new line". */
+function edit(about: Fields, wanted: string): void {
+  const [file = "", line = ""] = wanted.split(" | ");
+  const [before = "", ...others] = readFileSync(file, "utf8").split("\n");
+  writeFileSync(file, [line, ...others].join("\n"));
+  const diff = `@@ -1 +1 @@\n-${before}\n+${line}\n`;
+  const changes = [{ path: file, kind: { type: "update", move_path: null }, diff }];
+  const item = { type: "fileChange", id: `call_${randomUUID()}`, changes };
+  notify("item/started", { ...about, item: { ...item, status: "inProgress" } });
+  notify("item/completed", { ...about, item: { ...item, status: "completed" } });
 }
 
 /** An agent that Codex starts itself. */

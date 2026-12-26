@@ -1,0 +1,15 @@
+[package]
+name = "paseo-own-daemon"
+description = "Starts the desktop app's daemon, and knows which one the app may stop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jiff = { version = "0.2.46", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["process", "time"] }

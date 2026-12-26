@@ -9,6 +9,7 @@ use paseo_core::agents::{
     About, Answer, Block, Catalog, Change, Command, Config, Earlier, Mode, Outcome, Prompt,
     Request, Saved, Session, Setting, Thinking, Usage, Variables, Work,
 };
+use paseo_core::program_updates::{self, Check, Piece};
 use paseo_core::timeline::{Cut, Item, Metric};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
@@ -252,6 +253,26 @@ pub enum Installation {
     },
 }
 
+/// Knows where to ask for the latest release of a provider's program. This goes online.
+pub trait Checker: Send + Sync {
+    /// Compares it with the installed version. `None` if the program did not tell its version.
+    fn check(&self, installed: Option<String>) -> BoxFuture<'_, Result<Check, ProviderError>>;
+}
+
+/// Takes what an updater writes.
+pub type Report<'a> = &'a (dyn Fn(Piece) + Send + Sync);
+/// Ends when the daemon stops.
+pub type Stop = BoxFuture<'static, ()>;
+
+/// Runs the program's own updater. Only ever used because the user asked for it.
+pub trait Updater: Send + Sync {
+    fn update<'a>(
+        &'a self,
+        report: Report<'a>,
+        stop: Stop,
+    ) -> BoxFuture<'a, Result<program_updates::Outcome, ProviderError>>;
+}
+
 pub trait Provider: Send + Sync {
     fn about(&self) -> About;
 
@@ -387,6 +408,16 @@ pub trait Provider: Send + Sync {
     /// Looks whether it is installed now. Only asked if there are [`Provider::pages`].
     fn inspect(&self) -> BoxFuture<'_, Result<Installation, ProviderError>> {
         Box::pin(async { Ok(Installation::Missing) })
+    }
+
+    /// `None` if nobody knows where the latest release is named.
+    fn checker(&self) -> Option<&dyn Checker> {
+        None
+    }
+
+    /// `None` if the program cannot update itself.
+    fn updater(&self) -> Option<&dyn Updater> {
+        None
     }
 
     /// Tells people who look for a fault what this daemon finds of it. `None` if it cannot say.

@@ -154,6 +154,19 @@ impl HostKind {
         }
     }
 
+    pub const ALL: [Self; 5] = [
+        Self::GitHub,
+        Self::GitLab,
+        Self::Gitea,
+        Self::Forgejo,
+        Self::Codeberg,
+    ];
+
+    /// The kind that Paseo calls so.
+    pub fn named(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.id() == id)
+    }
+
     /// Its name for people.
     pub fn label(self) -> &'static str {
         match self {

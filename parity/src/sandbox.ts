@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +25,12 @@ export function sandboxRules(searchPath: string, port = 6767): string {
 ${installed.length > 0 ? `(deny process-exec ${installed.join(" ")})` : ""}`;
 }
 
+/**
+ * For a browser that shows Paseo's app: without a known host, the app asks for one at the port of the user's Paseo. This
+ * makes the browser find nothing there, by any name or address, also outside the sandbox and on other systems.
+ */
+export const BROWSER_KEEPS_AWAY = "--host-resolver-rules=MAP *:6767 ~NOTFOUND, MAP *:6869 ~NOTFOUND";
+
 /** Whether this process is in the sandbox of the tests, where nobody can write to the user's home folder. */
 export function isInSandbox(): boolean {
   if (process.platform !== "darwin") return false;
@@ -35,9 +42,29 @@ export function isInSandbox(): boolean {
   }
 }
 
-/** The same program in the sandbox of the tests, with everything that it starts. Only macOS has one. */
-export function sandboxed(program: DaemonProgram, searchPath = process.env.PATH ?? ""): DaemonProgram {
-  if (process.platform !== "darwin") return program;
+/**
+ * The same program in the sandbox of the tests, with everything that it starts. Only macOS has one, and it cannot start
+ * another one inside. There, a program is safe already.
+ */
+export function sandboxed<Program extends Pick<DaemonProgram, "command" | "args">>(
+  program: Program,
+  searchPath = process.env.PATH ?? "",
+): Program {
+  if (process.platform !== "darwin" || isInSandbox()) return program;
   const args = ["-p", sandboxRules(searchPath), program.command, ...program.args];
   return { ...program, command: "/usr/bin/sandbox-exec", args };
+}
+
+/**
+ * Starts this script again in the sandbox, and ends with its result. For scripts that open Paseo's own app, also in a
+ * browser: without a known host, it asks for one at the port of the user's Paseo. Only `results`, the folder for what
+ * the script makes, can be written in the user's home folder.
+ */
+export function continueInSandbox(results: string): void {
+  if (process.platform !== "darwin" || isInSandbox()) return;
+  if (process.env.PASEO_PARITY_SANDBOX) throw new Error("The sandbox does not work, so nothing starts");
+  const rules = `${sandboxRules(process.env.PATH ?? "")}\n(allow file-write* (subpath ${JSON.stringify(path.resolve(results))}))`;
+  const args = ["-p", rules, process.execPath, ...process.execArgv, ...process.argv.slice(1)];
+  const env = { ...process.env, PASEO_PARITY_SANDBOX: "1" };
+  process.exit(spawnSync("/usr/bin/sandbox-exec", args, { stdio: "inherit", env }).status ?? 1);
 }
